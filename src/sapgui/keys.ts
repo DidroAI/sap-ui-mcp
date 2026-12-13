@@ -51,3 +51,10 @@ export function tabKey(key: unknown): "tab" | "backtab" | undefined {
   if (s === "shift+tab") return "backtab";
   return undefined;
 }
+
+/**
+ * The answer to a key SAP GUI has no virtual key for ("Control+a"): nothing can be sent, so it is no write to hand
+ * over (0.7.2 release check, INV-06: the user was asked to press Ctrl+A). Names the keys there are, and what instead.
+ */
+export const noSuchKey = (key: unknown): string =>
+  `${String(key)} is not a key of SAP GUI, so nothing was sent. SAP GUI's keys: Enter, F1 to F12 (also with Shift, Ctrl or Ctrl+Shift), Ctrl+S, Ctrl+E, Ctrl+F, Ctrl+G, Ctrl+P, PageUp, PageDown, Tab. For what the key does elsewhere (select all, copy), use the screen's button or menu entry for it.`;

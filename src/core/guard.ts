@@ -6,7 +6,7 @@
  * - what happens to actions that may write to the database (SAP_WRITE);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
-import { isCommandField, sentForHome, WDA_NAME } from "./action.js";
+import { asksHome, isCommandField, WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
 import { okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
@@ -312,8 +312,9 @@ export function startWdaApps(text: string): string[] | undefined {
  * startWdaApps). An address that does not decode, or names no Web Dynpro application, is refused while a list is set.
  */
 export function listRefusal(policy: Policy, action: Action): string | undefined {
-  // "/nSMEN" goes as "/n" (normalizeAction): a blocked SMEN stays refused as asked; an allow list judges the "/n" that runs.
-  if (sentForHome(action) && policy.blockTcodes.includes("SMEN")) return tcodeRefusal(policy, "SMEN");
+  // "/nSMEN", also sent as "/n" from a transaction (homeOkcode): SAP Easy Access. A blocked SMEN is refused; an allow
+  // list need not name it, as a session may sit on Easy Access under one (stayRefusal).
+  if (asksHome(action)) return policy.blockTcodes.includes("SMEN") ? tcodeRefusal(policy, "SMEN") : undefined;
   const outer = tcodeOf(action);
   const refused = tcodeRefusal(policy, outer);
   if (refused || (outer !== START_GUI && outer !== START_WDA)) return refused;

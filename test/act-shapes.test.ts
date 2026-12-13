@@ -84,7 +84,7 @@ describe('sap_act with "app" a transaction code, in SAP GUI and Web GUI', () => 
     expect(again.surface.acts()).toEqual([OK("CS03")]);
   });
   test("the screen as the guard reads it: SMEN on Easy Access (SESSION_MANAGER) and VA02 at \"VA02 (start)\" run nothing", async () => {
-    // On Easy Access already, {"app":"SMEN"} sends nothing (elsewhere it is /nSMEN, which runs as /n): the echo answers the screen.
+    // On Easy Access already, {"app":"SMEN"} sends nothing (elsewhere it is /nSMEN, which runs as /n in a transaction): the echo answers the screen.
     for (const surfaceName of ["sapgui", "webgui"] as const) {
       const home = await setup({ surface: surfaceName, transaction: "SESSION_MANAGER", env: { SAP_ALLOW_TCODES: "VA03" } });
       const r = await home.call({ app: "SMEN" });

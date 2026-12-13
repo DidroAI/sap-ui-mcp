@@ -8,7 +8,7 @@ import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from 
 import { type BatchStep, idOn, isEnter, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
-import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, tabReadBack } from "./core/reads.js";
+import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import type { Attached } from "./core/registry.js";
 import { type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
@@ -24,7 +24,7 @@ import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
 export type Judged =
   | { driver: Driver; info: SessionInfo; refused: string; screen: string | undefined; unsettled?: undefined; assessment?: undefined; verdict?: undefined }
   | { driver: Driver; info: SessionInfo; unsettled: { why: "busy" | "lost"; screen: string }; refused?: undefined; screen?: undefined; assessment?: undefined; verdict?: undefined }
-  | { driver: Driver; info: SessionInfo; assessment: Assessment; verdict: Verdict; screen: string | undefined; refused?: undefined; unsettled?: undefined };
+  | { driver: Driver; info: SessionInfo; assessment: Assessment; verdict: Verdict; screen: string | undefined; refused?: undefined; unsettled?: undefined; /** What is sent for the action asked (homeOkcode): judged so. */ action: NormalizedAction };
 
 /** What the batch runner reads and calls of the server: its state and its steps, each as server.ts defines it. */
 export interface BatchContext {
@@ -312,7 +312,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       }
       let recorded: Awaited<ReturnType<typeof runWithHistory>> | undefined;
       // An id written nearly right: the act goes to the control the guard judged (asJudged).
-      let acting = asJudged(s.action, j.assessment);
+      let acting = asJudged(j.action, j.assessment);
       const label = labelOn(view ?? views.lastComplete(j.info.id), acting.id);
       const actOnce = async (d: Driver, a: NormalizedAction, risk: string, judged: string, named?: boolean) => {
         const asSaid = asWritten(a, s.action.id, named);
@@ -345,7 +345,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
               again.screen !== undefined &&
               !readChanged(before, parseScreen(again.screen))
             ) {
-              const a2 = asJudged(s.action, again.assessment);
+              const a2 = asJudged(again.action, again.assessment);
               recorded = await actOnce(again.driver, a2, again.assessment.risk, again.screen, again.assessment.named);
               acting = a2;
               before = parseScreen(again.screen);
@@ -370,7 +370,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       tell(j.info, acting, "ran", label);
       if (token !== undefined)
         await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-      lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
+      lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(acting)}`);
       codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
       // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
       // read, not even the header (a read that still reached the closing window would forget the Exit).
@@ -441,7 +441,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const next = steps.slice(i + 1).find((x) => !x.read);
       // A tab SAP did not open, what a popup an okcode raised says: on the step's line. Steps meant for that tab wait.
       const tabMiss = tabReadBack(acting, view);
-      const said = tabMiss || okcodePopup(acting, before.text, view);
+      const said = tabMiss || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
       if (said) lines[lines.length - 1] += ` (${said})`;
       const stop = stopAfter(acting, before, after, s.expect) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
       const readsNext = !!steps[i + 1]?.read;

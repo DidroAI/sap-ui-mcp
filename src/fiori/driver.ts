@@ -12,7 +12,7 @@
  *   Web GUI frame.
  * - idle: UI5's own state (see ui5Idle), after every action and before a look.
  */
-import type { Frame, Page } from "playwright-core";
+import type { Dialog, Frame, Page } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
@@ -533,6 +533,19 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     else if (gui) apps.push({ title: `transaction ${a.tcode} in Web GUI`, intent: address });
   }
   return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}) };
+}
+
+/**
+ * The answer to an open that SAP answered with a browser dialog ("Invalid transaction code S_EPM_FPM_PO / Start of
+ * transaction failed (rc=1)"): nothing was opened, what SAP said, and what to do instead.
+ */
+export function openDialogText(app: string, dialogs: string[]): string {
+  const said = dialogs.map((d) => `"${d}"`).join(", ");
+  const tcode = startGuiTcodes(app)?.[0];
+  const instead = tcode && /invalid transaction|transaction .*(?:does not exist|failed)/i.test(said)
+    ? ` ${tcode} is no transaction of this system: search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps).`
+    : " Look at the screen, then choose another app.";
+  return `open ${app}: SAP answered in a browser dialog ${said} (closed by the server), and nothing was opened.${instead}`;
 }
 
 /** The apps an answer names: title, subtitle and the open action for each. */
@@ -1605,12 +1618,28 @@ export class FioriDriver implements Driver {
   private async open(action: Action): Promise<string> {
     const app = intentOf(action.app);
     if (!app) throw new ActionError(OPEN_HELP);
-    const r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
-    if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
-    if (r === "NOANSWER") throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
-    const note = await this.idle();
-    if (action.key !== undefined) return this.openObject(app, action.key as string | Record<string, string>);
-    return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
+    // A browser dialog the open raised blocks the page, and every read of it, until it is answered: "Invalid
+    // transaction code" for a word Shell-startGUI took for a transaction (0.7.2 release check: two runs hung 900 s).
+    // Dismissed (OK of an alert, Cancel of a question: nothing is left or confirmed) and said.
+    const dialogs: string[] = [];
+    const onDialog = (d: Dialog) => {
+      dialogs.push(d.message().replace(/\s+/g, " ").trim());
+      void d.dismiss().catch(() => {});
+    };
+    const listens = typeof this.page.on === "function";
+    if (listens) this.page.on("dialog", onDialog);
+    try {
+      const r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
+      if (r === "NOANSWER" && !dialogs.length) throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
+      // Bounded: a page that stops answering does not hold the call.
+      const note = await within(this.idle(), this.options.idleTimeoutMs + 10_000, "busy: the launchpad did not finish loading the app");
+      if (dialogs.length) throw new ActionError(openDialogText(app, dialogs));
+      if (action.key !== undefined) return this.openObject(app, action.key as string | Record<string, string>);
+      return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
+    } finally {
+      if (listens) this.page.off("dialog", onDialog);
+    }
   }
 
   /**

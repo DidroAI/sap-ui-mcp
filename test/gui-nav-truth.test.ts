@@ -1,7 +1,8 @@
 /**
  * Field test 2026-12-13: two answers that did not tell the truth.
  * - okcode "/nSMEN": SAP left the transaction, then answered "Cannot start transaction SMEN" in a popup (6 runs,
- *   SAP GUI and Web GUI). The server sends "/n", which opens SAP Easy Access, and says so.
+ *   SAP GUI and Web GUI). In a transaction the server sends "/n", which goes back to SAP Easy Access, and says so
+ *   (only there: test/home-okcode.test.ts).
  * - A tab select answered "selected tabpPAYM" while SAP kept Basic data open after "E: Enter valid date" (FB70 in
  *   Web GUI, FB50 in SAP GUI). The answer says the tab did not change, and a batch stops before steps meant for it.
  * Synthetic views only.
@@ -41,20 +42,6 @@ async function serve(name: SurfaceName, env: Record<string, string> = { SAP_WRIT
 }
 
 describe("okcode /nSMEN", () => {
-  test('is sent as "/n", and the answer says why', () => {
-    for (const v of ["/nSMEN", "/nsmen", " /n SMEN "]) {
-      const a = normalizeAction({ do: "okcode", value: v });
-      expect([v, a.value]).toEqual([v, "/n"]);
-      expect(setAsOkcode(a)).toContain("SAP does not start SMEN by its code");
-    }
-  });
-
-  test("set on the command field is sent as \"/n\" too, and the answer says both", () => {
-    const a = normalizeAction({ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSMEN" });
-    expect([a.do, a.value]).toEqual(["okcode", "/n"]);
-    expect(setAsOkcode(a)).toBe(" (set on the command field ran as okcode: it submitted, no Enter needed; sent for /nSMEN: SAP does not start SMEN by its code; /n opens SAP Easy Access)");
-  });
-
   test("SAP_BLOCK_TCODES=SMEN still refuses /nSMEN, in every form; a plain /n is judged as before", () => {
     const block = policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "SMEN" });
     const nav = { risk: "navigate", reason: "okcode" } as const;
@@ -90,7 +77,7 @@ describe("okcode /nSMEN", () => {
         s.add({ id: "s1", system: "XYZ", client: "100", transaction: "FB70" }, { view: fb70("tabpMAIN"), actNote: (a) => `okcode ${a.value}` });
         const r = await call({ do: "okcode", value: "/nSMEN" });
         expect(r.isError).toBeFalsy();
-        expect(r.text).toContain("okcode /n (sent for /nSMEN: SAP does not start SMEN by its code; /n opens SAP Easy Access)");
+        expect(r.text).toContain('okcode /n (sent as /n: in a transaction, SAP answers /nSMEN with "Cannot start transaction SMEN"; /n leaves the transaction)');
         expect(s.acts().map((a) => a.value)).toEqual(["/n"]);
         expect(s.log.filter((l) => l.op === "assess").map((l) => l.action?.value)).toEqual(["/n"]);
       });

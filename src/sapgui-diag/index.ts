@@ -39,7 +39,7 @@ import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type Di
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
-import { tabKey, vkeyNumber } from "../sapgui/keys.js";
+import { noSuchKey, tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
 import { type ComboEntry, type ComboHow, type Geometry, lastClickRow, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
@@ -539,7 +539,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
       const tab = tabKey(action.key ?? action.value);
       if (tab) return { risk: "navigate", reason: `${tab === "backtab" ? "Shift+Tab" : "Tab"} moves the cursor` };
       const n = vkeyNumber(action.key ?? action.value);
-      if (n === undefined) return commit(`key ${String(action.key ?? action.value)} is not a key SAP GUI has`);
+      if (n === undefined) throw new ActionError(noSuchKey(action.key ?? action.value));
       return assessKey(n, `key ${n}`);
     }
     case "combo":

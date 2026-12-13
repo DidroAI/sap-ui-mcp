@@ -33,7 +33,7 @@ import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
-import { vkeyNumber } from "./keys.js";
+import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
 
@@ -619,7 +619,7 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       return assessOkcode(screen, action.value);
     case "key": {
       const n = vkeyNumber(action.key ?? action.value);
-      if (n === undefined) return commit(`key ${String(action.key ?? action.value)} is not a key SAP GUI has`);
+      if (n === undefined) throw new ActionError(noSuchKey(action.key ?? action.value));
       return assessKey(screen, active, n, `key ${n}`);
     }
     case "press":

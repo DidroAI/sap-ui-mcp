@@ -85,7 +85,7 @@ const COMMAND_LIKE = /^\/[A-Za-z*$]?(\/[A-Za-z0-9_]+\/)?[^\s/[\]]*(\s.*)?$/;
 
 /** Okcodes that were a set on the command field (normalizeAction). */
 const FROM_SET = new WeakSet<object>();
-/** Okcodes "/nSMEN" that were sent as "/n" (normalizeAction). */
+/** Okcodes "/nSMEN" that were sent as "/n" (homeOkcode). */
 const HOME_AS_N = new WeakSet<object>();
 /**
  * What the answer adds to the line of an okcode the server changed: a set on the command field submitted already;
@@ -94,22 +94,31 @@ const HOME_AS_N = new WeakSet<object>();
 export const setAsOkcode = (a: Action): string => {
   const said = [
     FROM_SET.has(a) ? "set on the command field ran as okcode: it submitted, no Enter needed" : "",
-    HOME_AS_N.has(a) ? "sent for /nSMEN: SAP does not start SMEN by its code; /n opens SAP Easy Access" : "",
+    HOME_AS_N.has(a) ? "sent as /n: in a transaction, SAP answers /nSMEN with \"Cannot start transaction SMEN\"; /n leaves the transaction" : "",
   ].filter(Boolean);
   return said.length ? ` (${said.join("; ")})` : "";
 };
-/** Whether this okcode "/n" was sent for "/nSMEN": the transaction lists judge SMEN as asked (guard.ts listRefusal). */
-export const sentForHome = (a: Action): boolean => HOME_AS_N.has(a);
+
+/** "/nSMEN" as asked, or the "/n" sent for it: SAP Easy Access (guard.ts listRefusal judges it as SMEN). */
+export const asksHome = (a: Action): boolean => HOME_AS_N.has(a) || (a.do === "okcode" && /^\/n\s*SMEN$/i.test(String(a.value ?? "").trim()));
+
+/** The screens where "/nSMEN" goes as written: SAP Easy Access, and SAP's start screen (SAPMSYST 0040: S000, or none on S/4). */
+const HOME_SCREENS = new Set(["SMEN", "SESSION_MANAGER", "S000"]);
 
 /**
- * SAP Easy Access by its code: SAP leaves the transaction, then answers "Cannot start transaction SMEN" in a popup
- * that blocks the next action (field test 2026-12-13: 6 runs, ECC and S/4, SAP GUI and Web GUI). "/n" opens it.
+ * The okcode the server sends for "/nSMEN" on a session in `transaction`. Inside a transaction SAP leaves it, then
+ * answers "Cannot start transaction SMEN" in a popup that blocks the next action (field test 2026-12-13, SAP GUI and
+ * Web GUI, ECC and S/4): "/n" goes back to SAP Easy Access instead. On Easy Access and on the start screen it goes as
+ * written: there "/n" leaves Easy Access for the start screen, or does nothing (lab 2026-12-13). Judged as sent.
  */
-function homeAsN(okcode: NormalizedAction): NormalizedAction {
-  if (!/^\/n\s*SMEN$/i.test(String(okcode.value))) return okcode;
-  const home = Object.freeze({ ...okcode, value: "/n" }) as NormalizedAction;
+export function homeOkcode<A extends Action>(a: A, info: { surface: string; transaction?: string | undefined }): A {
+  if (a.do !== "okcode" || HOME_AS_N.has(a) || !/^\/n\s*SMEN$/i.test(String(a.value ?? "").trim())) return a;
+  if (info.surface !== "sapgui" && info.surface !== "webgui") return a;
+  const here = (info.transaction ?? "").trim().split(/\s+/)[0]?.toUpperCase() ?? "";
+  if (!here || HOME_SCREENS.has(here)) return a;
+  const home = Object.freeze({ ...a, value: "/n" });
   HOME_AS_N.add(home);
-  if (FROM_SET.has(okcode)) FROM_SET.add(home);
+  if (FROM_SET.has(a)) FROM_SET.add(home);
   return home;
 }
 
@@ -280,7 +289,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
     const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
     FROM_SET.add(okcode);
-    return homeAsN(okcode);
+    return okcode;
   }
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
@@ -315,7 +324,6 @@ export function normalizeAction(input: unknown): NormalizedAction {
   if (verb === "okcode") {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
-    return homeAsN(Object.freeze({ ...out, do: doing }) as NormalizedAction);
   }
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
 }
