@@ -67,23 +67,26 @@ export function focusChain(): { ids: string[]; press: boolean } {
 }
 
 /**
- * The system and client a frame runs on. The client is the address's sap-client (SAP rewrites it to the client logged
- * on to). The system is the one the page names (WdaFacts.system) unless the host's session cookies for that client
- * name only other systems: then page and cookie disagree and the system is unknown. A page that names none: the
- * cookie, when one logon of the host fits the client (webgui/screen.ts cookieIdentity).
+ * The system and client a frame runs on. The client is the address's sap-client; the system is the one the page names
+ * (WdaFacts.system), else the one session cookie that fits (webgui/screen.ts cookieIdentity). Every doubt leaves the
+ * system unknown, never another: the host's cookies name logons, and none of them of the page's system and the
+ * address's client means the address or the page is not this tab's logon (GitHub #183). Without an address client the
+ * client comes from a cookie only when it is the host's one logon.
  */
 export function identityOf(f: Pick<WdaFacts, "client" | "system"> | undefined, cookies: { system: string; client: string }[]): { system?: string; client?: string } {
   const client = f?.client || "";
-  const fits = client ? cookies.filter((c) => c.client === client) : cookies;
-  const only = (ids: { system: string; client: string }[]) => (ids.length === 1 ? ids[0] : undefined);
-  if (f?.system) {
-    if (fits.length && !fits.some((c) => c.system === f.system)) return client ? { client } : {};
-    const mine = client || only(fits.filter((c) => c.system === f.system))?.client;
-    return { system: f.system, ...(mine ? { client: mine } : {}) };
+  const system = f?.system || "";
+  const only = cookies.length === 1 ? cookies[0] : undefined;
+  if (client) {
+    const fits = cookies.filter((c) => c.client === client && (!system || c.system === system));
+    if (system) return !cookies.length || fits.length ? { system, client } : { client };
+    return fits.length === 1 && fits[0] ? { system: fits[0].system, client } : { client };
   }
-  const c = only(client ? fits : cookies);
-  if (c) return { system: c.system, client: client || c.client };
-  return client ? { client } : {};
+  if (system) {
+    if (cookies.length && !cookies.some((c) => c.system === system)) return {};
+    return only ? { system, client: only.client } : { system };
+  }
+  return only ? { ...only } : {};
 }
 
 async function systemOf(frame: Frame, f: WdaFacts | undefined): Promise<{ system?: string; client?: string }> {
@@ -306,6 +309,7 @@ export async function describeWda(page: Page, id: string, f: WdaFacts | undefine
   return {
     id,
     surface: "webdynpro",
+    ...(f?.logon ? { logon: true } : {}),
     ...(who.system ? { system: who.system } : {}),
     ...(client ? { client } : {}),
     ...(f?.app ? { transaction: f.app } : {}),

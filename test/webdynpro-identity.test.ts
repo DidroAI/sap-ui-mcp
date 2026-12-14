@@ -77,12 +77,17 @@ describe("a Web Dynpro tab's system and client: page, address, cookies", () => {
     expect(identityOf({ system: "DEV", client: "100" }, c("DEV/100", "QAS/100"))).toEqual({ system: "DEV", client: "100" });
     expect(identityOf({ system: "DEV", client: "110" }, [])).toEqual({ system: "DEV", client: "110" });
   });
-  test("page and cookie disagree: the system is unknown", () => {
+  test("page, address and cookies disagree: the system is unknown", () => {
     expect(identityOf({ system: "DEV", client: "100" }, c("QAS/100"))).toEqual({ client: "100" });
     expect(identityOf({ system: "DEV", client: "" }, c("QAS/100", "QAS/110"))).toEqual({});
+    // The address names 110, the host's only logon is DEV/100: the tab may well run in 100 (review of #183).
+    expect(identityOf({ system: "DEV", client: "110" }, c("DEV/100"))).toEqual({ client: "110" });
+    expect(identityOf({ system: "DEV", client: "110" }, c("DEV/100", "QAS/110"))).toEqual({ client: "110" });
   });
-  test("no client in the address: the cookie of the page's system, when one", () => {
-    expect(identityOf({ system: "DEV", client: "" }, c("DEV/110", "QAS/100"))).toEqual({ system: "DEV", client: "110" });
+  test("no client in the address: a client only from the host's one logon, of the page's system", () => {
+    expect(identityOf({ system: "DEV", client: "" }, c("DEV/110"))).toEqual({ system: "DEV", client: "110" });
+    // A logon that sets no cookie (another service) must not borrow another logon's client.
+    expect(identityOf({ system: "DEV", client: "" }, c("DEV/110", "QAS/100"))).toEqual({ system: "DEV" });
     expect(identityOf({ system: "DEV", client: "" }, c("DEV/100", "DEV/110"))).toEqual({ system: "DEV" });
   });
   test("the page names none: the one cookie of the address's client", () => {

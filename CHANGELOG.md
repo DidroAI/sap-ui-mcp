@@ -85,8 +85,9 @@ refused write now hands the step to the user.
   clients of one host (#183, reported with a fix by @andenor). The tab's
   system now comes from the page itself (the `sap-contextid` of its form),
   its client from its address; SAP's session cookie is only the fallback,
-  and only the one of the address's client. `sap_sessions` says when it
-  hides a tab because SAP shows no system for it, and what to do.
+  and only the one of the address's client; any doubt leaves the system
+  unknown. `sap_sessions` says why it hides a tab with no system, on a
+  logon page, or with no client in its address, and what to do.
 - With `SAP_WRITE=off`, every refusal of a write hands it over again: on a
   screen the user sees, the agent stops and asks the user to press the
   control it names, by label and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`,
