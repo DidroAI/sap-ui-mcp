@@ -440,7 +440,7 @@ describe("handshake", () => {
     const internal = relay as unknown as { ext?: { ws: WebSocket }; request(type: string, fields?: Msg): Promise<unknown> };
     for (let i = 0; i < 500 && internal.ext?.ws.readyState === WebSocket.OPEN; i++) await new Promise((r) => setTimeout(r, 10));
     const oldSocket = internal.ext?.ws;
-    expect(oldSocket?.readyState).toBe(WebSocket.CLOSING);
+    expect(oldSocket?.readyState).toBe(2); // CLOSING
     const fresh = await FakeExtension.connect(relay);
     fresh.onCdp = () => new Promise(() => {}); // the new extension has not answered yet
     let answer: unknown = "pending";
@@ -450,8 +450,8 @@ describe("handshake", () => {
     old.send({ id: 1, result: { result: "stale" } });
     old.client.ws.close();
     raw.resume();
-    for (let i = 0; i < 500 && oldSocket?.readyState !== WebSocket.CLOSED; i++) await new Promise((r) => setTimeout(r, 10));
-    expect(oldSocket?.readyState).toBe(WebSocket.CLOSED);
+    for (let i = 0; i < 500 && oldSocket?.readyState !== 3; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(oldSocket?.readyState).toBe(3); // CLOSED
     expect(answer).toBe("pending");
     expect(relay.extensionInfo()).toMatchObject({ connected: true });
     fresh.client.ws.close();
