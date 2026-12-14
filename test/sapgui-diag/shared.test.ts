@@ -72,6 +72,17 @@ function reader(l: Lab, name: string): DiagSurface {
   return s;
 }
 
+/**
+ * A reader whose link to the router is attached: what SAP sends from now on reaches it. A reader made
+ * with reader() attaches in the background, and may come after a logon's history was trimmed (SAP-122).
+ */
+async function attachedReader(l: Lab, name: string): Promise<DiagSurface> {
+  const s = reader(l, name);
+  await s.link?.connect();
+  expect(s.link?.state).toBe("attached");
+  return s;
+}
+
 async function fakeSap(): Promise<{ port: number; socks: Socket[]; got: Buffer[] }> {
   const socks: Socket[] = [];
   const got: Buffer[] = [];
@@ -111,8 +122,8 @@ describe("two readers of one routed logon", () => {
   test("both read it; closing one keeps the logon and the other reader's view of it", async () => {
     const l = await lab();
     const sap = await fakeSap();
-    const a = reader(l, "reader A");
-    await until(async () => (await titles(a)).length === 0 && a.link?.state === "attached");
+    const a = await attachedReader(l, "reader A");
+    expect(await titles(a)).toEqual([]);
     const { gui, sapSide, closed } = await logon(l.host, sap, "Synthetic One");
     await until(async () => (await titles(a)).includes("Synthetic One"));
     // The second reader comes later, and reads the logon from its start.
@@ -245,7 +256,7 @@ describe("the status", () => {
   test("a logon too long ago for a new reader is said, with what to do", async () => {
     const l = await lab({ historyLimit: 2000 });
     const sap = await fakeSap();
-    const a = reader(l, "reader A");
+    const a = await attachedReader(l, "reader A");
     const { sapSide } = await logon(l.host, sap, "Synthetic One");
     for (let i = 0; i < 5; i++) sapSide.write(screenMsg(`Synthetic ${i} ${"x".repeat(600)}`));
     await until(() => l.host.status().connections[0]?.replayable === false);
