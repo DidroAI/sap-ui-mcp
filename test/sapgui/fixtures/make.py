@@ -143,7 +143,9 @@ VA05 = chrome(
       N("shellcont", "GuiContainerShell",
         N("shell", "GuiShell", SubType="GridView",
           grid={"cols": [["VBELN", "Sales Doc."], ["AUDAT", "Doc. Date"], ["NETWR", "Net value"]],
-                "rows": [[str(4700 + i), "01.02.2005", f"{100 * (i + 1)}.00"] for i in range(52)]}))),
+                "rows": [[str(4700 + i), "01.02.2005", f"{100 * (i + 1)}.00"] for i in range(52)],
+                # Out of view at first: it reads as a stand-in until the grid has shown it (fake-sapgui.wsc).
+                "unshown": [48]}))),
     status=("", ""),
 )
 

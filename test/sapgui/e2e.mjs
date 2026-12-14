@@ -74,6 +74,12 @@ if (real) {
   r = await call("sap_look", { full: true });
   check("sap_look, full", r.text.includes("tblSAPMV45ATCTRL_U_ERF_AUFTRAG/txtVBAP-POSNR[0,0]  field   = \"10\"  (read-only)"), `${r.ms} ms`);
   check("sap_look, full: the open tab is marked", r.text.includes("tabpT\\01  tab  Sales (selected)\nwnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02  tab  Item overview\n"));
+  // Row 48 is out of view and reads as a stand-in until the grid has shown it (fake-sapgui.wsc): the first read
+  // already has its cells, and leaves the grid where it was.
+  r = await call("sap_look", { session: "VA05" });
+  check("a grid's rows out of view are read as SAP shows them", r.text.includes("row 48: 4748 | 01.02.2005 | 4900.00") && !r.text.includes("0000000049"), r.text.split("\n").find((l) => l.includes("row 48")));
+  r = await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
+  check("the read leaves the grid at the row it showed", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
   const times = [];
   for (let i = 0; i < 5; i++) times.push((await call("sap_look", { session: "VA05" })).ms);
   check("sap_look, host warm (ALV list, 50 rows)", true, `${times.join(", ")} ms`);

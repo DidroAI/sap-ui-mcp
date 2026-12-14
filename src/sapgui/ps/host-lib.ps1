@@ -654,6 +654,56 @@ function Editor-Scroll($o, $a) {
   @{ done = $true; from = $first; first = $nf; visible = [Math]::Max(1, $nl - $nf + 1); total = $lc }
 }
 
+# Rows $from to $end - 1 of a grid into $rows, a list of cells per row. SAP GUI fills a grid's rows as they come into
+# view: a row never shown can read as a stand-in, the row's number in every cell but the first ones (live, ECC VA05
+# 2026-12-12: row 68 of 71 read "0000000069" from its third column on; right once the grid had shown it). So rows
+# out of view are brought into view a page at a time and read there, as a person scrolls, and the grid goes back to
+# the row it showed first. A grid whose rows are all in view is read as it is. Answers the grid object to read on.
+function Grid-Rows($o, [int]$from, [int]$end, $cols, $rows) {
+  $id = Rel ([string](T $o 'Id'))
+  $vis = 0
+  $v = T $o 'VisibleRowCount'
+  if ($null -ne $v) { $vis = [int]$v }
+  $back = 0
+  $fv = T $o 'FirstVisibleRow'
+  if ($null -ne $fv) { $back = [int]$fv }
+  $at = $back
+  $moved = $false
+  # A grid that does not move (held by an error in the status bar) is read as it is, without more tries.
+  $held = $vis -lt 1 -or $null -eq $script:ses
+  $r = $from
+  while ($r -lt $end) {
+    if (-not $held -and ($r -lt $at -or $r -ge $at + $vis)) {
+      try {
+        S $o 'FirstVisibleRow' $r
+        Wait-Ready $script:ses
+        $o = G $script:ses 'FindById' @($id)
+        $nf = T $o 'FirstVisibleRow'
+        if ($null -ne $nf) { $at = [int]$nf }
+      } catch { }
+      if ($at -ne $back) { $moved = $true }
+      if ($r -lt $at -or $r -ge $at + $vis) { $held = $true }
+    }
+    $stop = $end
+    if (-not $held) { $stop = [Math]::Min($end, $at + $vis) }
+    for (; $r -lt $stop; $r++) {
+      $cells = New-List
+      foreach ($c in $cols) {
+        try { [void]$cells.Add([string](G $o 'GetCellValue' @($r, $c))) } catch { [void]$cells.Add('') }
+      }
+      [void]$rows.Add($cells)
+    }
+  }
+  if ($moved) {
+    try {
+      S $o 'FirstVisibleRow' $back
+      Wait-Ready $script:ses
+      $o = G $script:ses 'FindById' @($id)
+    } catch { }
+  }
+  , $o
+}
+
 function Shell-Facts($o, $n) {
   $sub = [string](T $o 'SubType')
   $n.sub = $sub
@@ -672,13 +722,8 @@ function Shell-Facts($o, $n) {
       if ($null -ne $fv) { $first = [int]$fv }
       $first = [Math]::Max(0, [Math]::Min($first, $rc - $script:maxGridRows))
       $rows = New-List
-      for ($r = $first; $r -lt [Math]::Min($rc, $first + $script:maxGridRows); $r++) {
-        $cells = New-List
-        foreach ($c in $cols) {
-          try { [void]$cells.Add([string](G $o 'GetCellValue' @($r, $c))) } catch { [void]$cells.Add('') }
-        }
-        [void]$rows.Add($cells)
-      }
+      $end = [Math]::Min($rc, $first + $script:maxGridRows)
+      $o = Grid-Rows $o $first $end $cols $rows
       $n.grid = @{ cols = $cols; titles = $titles; rowCount = $rc; rows = $rows; first = $first }
       # The grid's own toolbar is methods on the grid, not a child control. A grid with none costs one call.
       Grid-Toolbar $o $n

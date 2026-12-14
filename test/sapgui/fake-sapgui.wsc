@@ -97,7 +97,15 @@ function control(node, ses, index) {
     o.FirstVisibleRow = 0;
     o.VisibleRowCount = 20;
     o.GetDisplayedColumnTitle = function (c) { return titles[c]; };
-    o.GetCellValue = function (r, c) { return g.rows[r][pos[c]]; };
+    // SAP GUI fills a row as it comes into view: a row in `unshown` reads as its number from the third cell on
+    // until the grid has shown it (live, ECC VA05, 2026-12-12: "0000000069" in row 68).
+    var shown = {};
+    o.GetCellValue = function (r, c) {
+      if (r >= o.FirstVisibleRow && r < o.FirstVisibleRow + o.VisibleRowCount) shown[r] = true;
+      for (var u = 0; g.unshown && u < g.unshown.length; u++)
+        if (g.unshown[u] == r && !shown[r] && pos[c] >= 2) return ("000000000" + (r + 1)).slice(-10);
+      return g.rows[r][pos[c]];
+    };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
   }
