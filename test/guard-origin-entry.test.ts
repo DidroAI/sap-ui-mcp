@@ -83,6 +83,24 @@ describe("sap_sessions and the registry", () => {
       `1 launchpad session(s) at ${FLP} hidden: SAP names no system there. To allow them, the user adds origin:${FLP} to SAP_ALLOW_SYSTEMS.`,
     ]);
   });
+  test("hidden Web GUI or Web Dynpro tabs with no system, on a logon page, or with no client are said apart, with what to do (GitHub #183)", async () => {
+    const wda = new FakeSurface("webdynpro");
+    wda.add({ id: "chrome:1", url: "https://sap.test/sap/bc/webdynpro/sap/app" });
+    wda.add({ id: "chrome:2", system: "PRD", client: "100" });
+    wda.add({ id: "chrome:3", url: "https://sap.test/sap/bc/webdynpro/sap/app", logon: true });
+    wda.add({ id: "chrome:5", system: "DEV", url: "https://sap.test/sap/bc/webdynpro/sap/app" });
+    const fiori = new FakeSurface("fiori");
+    fiori.add({ id: "chrome:4", url: `${FLP}/cp.portal/site` });
+    const found = await new Registry([wda, fiori], policyFromEnv({ SAP_ALLOW_SYSTEMS: "DEV/100" })).discover();
+    expect(found.sessions).toEqual([]);
+    expect(hiddenLines(found)).toEqual([
+      "1 session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.",
+      `1 launchpad session(s) at ${FLP} hidden: SAP names no system there. To allow them, the user adds origin:${FLP} to SAP_ALLOW_SYSTEMS.`,
+      "1 browser tab(s) on SAP's logon page hidden: SAP names their system once the user has logged on.",
+      "1 browser tab(s) hidden: SAP shows no system for them, so SAP_ALLOW_SYSTEMS cannot allow them. With logons to two clients of one host, open each tab from an address with its sap-client.",
+      "1 browser tab(s) hidden: their address names no client (sap-client), so SAP_ALLOW_SYSTEMS cannot tell which client they run in. Open each from an address with its sap-client.",
+    ]);
+  });
   test("a driver that checks again before it acts in an app's frame gets the list's check, only while a list is set", async () => {
     for (const [env, set] of [[{ SAP_ALLOW_SYSTEMS: `origin:${FLP}` }, true], [{}, false]] as const) {
       const fiori = new FakeSurface("fiori");

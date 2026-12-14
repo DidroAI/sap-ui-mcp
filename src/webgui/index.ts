@@ -92,6 +92,7 @@ async function describe(page: Page, id: string, f: PageFacts | undefined): Promi
   return {
     id,
     surface: "webgui",
+    ...(f?.logon ? { logon: true } : {}),
     ...(system ? { system } : {}),
     ...(client ? { client } : {}),
     ...(f?.user ? { user: f.user } : {}),

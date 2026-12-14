@@ -495,21 +495,39 @@ const snapshotScript = (ended: boolean, gridRows = MAX_GRID_ROWS): string => `((
 const SNAPSHOT = snapshotScript(false);
 const SNAPSHOT_UNLESS_ENDED = snapshotScript(true);
 
-/**
- * The system and client from SAP's session cookie (SAP_SESSIONID_<system>_<client>)
- * for this URL, when the browser holds exactly one: two logons in one browser
- * share the cookies of a host (any port), and then the cookie does not tell
- * which is this one. Empty when it cannot tell.
- */
-export async function cookieIdentity(page: Page, url: string): Promise<{ system?: string; client?: string }> {
+/** The logons SAP's session cookies (SAP_SESSIONID_<system>_<client>) name for this URL's host (any port, any tab). */
+export async function sessionCookies(page: Page, url: string): Promise<{ system: string; client: string }[]> {
   const cookies = await page
     .context()
     .cookies(url)
     .catch(() => []);
-  const ids = [...new Set(cookies.map((c) => /^SAP_SESSIONID_([A-Z0-9]{3})_(\d{3})$/.exec(c.name)).flatMap((m) => (m?.[1] && m[2] ? [`${m[1]} ${m[2]}`] : [])))];
-  if (ids.length !== 1) return {};
-  const [system = "", client = ""] = (ids[0] ?? "").split(" ");
-  return { system, client };
+  const ids = new Set(cookies.map((c) => /^SAP_SESSIONID_([A-Z0-9]{3})_(\d{3})$/.exec(c.name)).flatMap((m) => (m?.[1] && m[2] ? [`${m[1]} ${m[2]}`] : [])));
+  return [...ids].map((id) => {
+    const [system = "", client = ""] = id.split(" ");
+    return { system, client };
+  });
+}
+
+/** sap-client of an address, "" when it has none. */
+export function addressClient(url: string): string {
+  try {
+    for (const [k, v] of new URL(url).searchParams) if (k.toLowerCase() === "sap-client" && /^\d{3}$/.test(v)) return v;
+  } catch {
+    // No address: no client.
+  }
+  return "";
+}
+
+/**
+ * The system and client from SAP's session cookie for this URL, when one logon fits it: two logons in one browser
+ * share the cookies of a host (any port), and only the address's sap-client tells which is this tab's (GitHub #183).
+ * Empty when it cannot tell, or when the only cookie is of another client than the address's.
+ */
+export async function cookieIdentity(page: Page, url: string): Promise<{ system?: string; client?: string }> {
+  // The address's client, when it has one, is this tab's: a cookie of another client is another logon's.
+  const wanted = addressClient(url);
+  const ids = (await sessionCookies(page, url)).filter((i) => !wanted || i.client === wanted);
+  return ids.length === 1 && ids[0] ? { ...ids[0] } : {};
 }
 
 /** "S4H (100)" from SAP's session cookie (see cookieIdentity); "" when it does not tell. */

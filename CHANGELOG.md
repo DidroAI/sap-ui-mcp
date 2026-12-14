@@ -4,6 +4,18 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- Web Dynpro tabs are listed again when the browser holds logons to two
+  clients of one host (#183, reported with a fix by @andenor). The tab's
+  system now comes from the page itself (the `sap-contextid` of its form),
+  its client from its address; SAP's session cookie is only the fallback,
+  and only the one of the address's client; any doubt leaves the system
+  unknown. `sap_sessions` says why it hides a tab with no system, on a
+  logon page, or with no client in its address, and what to do.
+
 ## 0.7.2 (2026-12-14)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and

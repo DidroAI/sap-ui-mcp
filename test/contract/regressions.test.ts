@@ -225,6 +225,17 @@ describe("Web GUI, without a browser", () => {
     expect(await cookieIdentity(page(["SAP_SESSIONID_S4H_300", "SAP_SESSIONID_ECC_100"]), "https://sap.test/")).toEqual({});
     expect(await cookieIdentity(page([]), "https://sap.test/")).toEqual({});
   });
+  test("REG-webgui-2: two logons to two clients of one host hid the Web Dynpro tab; the address's sap-client names the tab's (GitHub #183)", async () => {
+    const page = (names: string[]) => ({ context: () => ({ cookies: async () => names.map((name) => ({ name, value: "x" })) }) }) as never;
+    const two = page(["SAP_SESSIONID_DEV_100", "SAP_SESSIONID_DEV_110", "sap-usercontext"]);
+    expect(await cookieIdentity(two, "https://sap.test/sap/bc/webdynpro/sap/app?sap-client=110")).toEqual({ system: "DEV", client: "110" });
+    expect(await cookieIdentity(two, "https://sap.test/sap/bc/webdynpro/sap/app?SAP-Client=100")).toEqual({ system: "DEV", client: "100" });
+    expect(await cookieIdentity(two, "https://sap.test/sap/bc/webdynpro/sap/app")).toEqual({});
+    // Two systems with one client on one host: the cookie cannot tell.
+    expect(await cookieIdentity(page(["SAP_SESSIONID_DEV_100", "SAP_SESSIONID_QAS_100"]), "https://sap.test/?sap-client=100")).toEqual({});
+    // The only cookie is of another client than the address's: another logon's, not this tab's.
+    expect(await cookieIdentity(page(["SAP_SESSIONID_DEV_100"]), "https://sap.test/?sap-client=110")).toEqual({});
+  });
 });
 
 describe.skipIf(!CHROME)("Web GUI", () => {

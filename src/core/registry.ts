@@ -21,6 +21,12 @@ export interface Discovery {
   hidden: number;
   /** Of the hidden sessions, those that name no system (a cloud launchpad), by origin: an origin entry can allow them. */
   hiddenOrigins?: Record<string, number>;
+  /** Of the hidden sessions, the other browser tabs that name no system (Web GUI, Web Dynpro: e.g. two logons of one host). */
+  hiddenUnnamed?: number;
+  /** Of the hidden sessions, the browser tabs on SAP's logon page. */
+  hiddenLogon?: number;
+  /** Of the hidden sessions, the browser tabs of a listed system that show no client (an address without sap-client). */
+  hiddenNoClient?: number;
   /** One line per failure; surfaces that failed the same way share a line ("webgui, fiori: ..."). */
   errors: string[];
   /** Did every surface fail? */
@@ -33,13 +39,24 @@ export interface Discovery {
  * What sap_sessions says of the sessions SAP_ALLOW_SYSTEMS hides: those that name no system by their origin, with the
  * entry that would allow them; the others in one line.
  */
-export function hiddenLines(d: Pick<Discovery, "hidden" | "hiddenOrigins">): string[] {
+export function hiddenLines(d: Pick<Discovery, "hidden" | "hiddenOrigins" | "hiddenUnnamed" | "hiddenLogon" | "hiddenNoClient">): string[] {
   const lines: string[] = [];
   let rest = d.hidden;
   for (const [origin, n] of Object.entries(d.hiddenOrigins ?? {})) {
     rest -= n;
     lines.push(`${n} launchpad session(s) at ${origin} hidden: SAP names no system there. To allow them, the user adds origin:${origin} to SAP_ALLOW_SYSTEMS.`);
   }
+  const logon = Math.min(rest, d.hiddenLogon ?? 0);
+  rest -= logon;
+  if (logon > 0) lines.push(`${logon} browser tab(s) on SAP's logon page hidden: SAP names their system once the user has logged on.`);
+  const unknown = Math.min(rest, d.hiddenUnnamed ?? 0);
+  rest -= unknown;
+  if (unknown > 0)
+    lines.push(`${unknown} browser tab(s) hidden: SAP shows no system for them, so SAP_ALLOW_SYSTEMS cannot allow them. With logons to two clients of one host, open each tab from an address with its sap-client.`);
+  const noClient = Math.min(rest, d.hiddenNoClient ?? 0);
+  rest -= noClient;
+  if (noClient > 0)
+    lines.push(`${noClient} browser tab(s) hidden: their address names no client (sap-client), so SAP_ALLOW_SYSTEMS cannot tell which client they run in. Open each from an address with its sap-client.`);
   if (rest > 0) lines.unshift(`${rest} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
   return lines;
 }
@@ -117,11 +134,20 @@ export class Registry {
     this.lastHint = sessions.length || found.length ? undefined : this.surfaces.map((s) => s.whenEmpty?.()).find(Boolean);
     // Stored before the closes below are awaited: an older discovery that ends meanwhile answers this list.
     const hiddenOrigins: Record<string, number> = {};
+    let hiddenUnnamed = 0;
+    let hiddenLogon = 0;
+    let hiddenNoClient = 0;
+    const listed = new Set(this.policy.allowSystems.map((a) => (a.split("/")[0] ?? "").toUpperCase()));
     for (const s of found) {
-      const o = !sessions.includes(s) && unnamedLaunchpad(s) ? originOf(s) : undefined;
+      if (sessions.includes(s)) continue;
+      const o = unnamedLaunchpad(s) ? originOf(s) : undefined;
       if (o) hiddenOrigins[o] = (hiddenOrigins[o] ?? 0) + 1;
+      else if (!s.system?.trim() && (s.surface === "webgui" || s.surface === "webdynpro")) {
+        if (s.logon) hiddenLogon++;
+        else hiddenUnnamed++;
+      } else if ((s.surface === "webgui" || s.surface === "webdynpro") && !s.client?.trim() && listed.has(s.system?.trim().toUpperCase() ?? "")) hiddenNoClient++;
     }
-    const discovery: Discovery = { sessions, hidden: found.length - sessions.length, ...(Object.keys(hiddenOrigins).length ? { hiddenOrigins } : {}), errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
+    const discovery: Discovery = { sessions, hidden: found.length - sessions.length, ...(Object.keys(hiddenOrigins).length ? { hiddenOrigins } : {}), ...(hiddenUnnamed ? { hiddenUnnamed } : {}), ...(hiddenLogon ? { hiddenLogon } : {}), ...(hiddenNoClient ? { hiddenNoClient } : {}), errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
     this.lastDiscovery = discovery;
     // A surface that failed this time says nothing about its sessions: they may still be open.
     const unread = new Set<string>([...failed.values()].flat());

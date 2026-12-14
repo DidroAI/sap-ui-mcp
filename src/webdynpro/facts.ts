@@ -1,6 +1,6 @@
 /**
  * What a Web Dynpro page says about itself: its application and
- * configuration, its title, its language and client, and
+ * configuration, its title, its language, client and system, and
  * whether it is SAP's logon page. Runs in the page (`extractWdaFacts`), so
  * it uses nothing from outside itself.
  */
@@ -18,6 +18,11 @@ export interface WdaFacts {
   language: string;
   /** sap-client of the address, "" when it has none. */
   client: string;
+  /**
+   * The system ID in the page's form action (sap-contextid "SID:ANON:<host>_<SID>_<nn>:<session>"; only the SID is
+   * read): "" when the page has none, its forms disagree, or it is a logon page.
+   */
+  system: string;
   /** SAP's logon page (a password field in a logon form), or its question about the user's other logons. */
   logon: boolean;
 }
@@ -69,6 +74,28 @@ export function extractWdaFacts(): WdaFacts {
   const logonForm = !!document.querySelector("#sap-user, [name='sap-user'], [name='sap-password'], #sap-password, form[name='loginForm'], form[name='logonForm'], #LOGON_BUTTON, #LOGIN_FORM");
   // The question after a logon whether to end the user's other logons is the logon's too: the user answers it.
   const logon = (passwords.length > 0 && (logonForm || !wda)) || !!document.getElementById("SESSION_QUERY_CONTINUE_BUTTON");
+  // The system this page's session runs on, from sap-contextid in its form's action, a form of this page's own origin
+  // (the instance name ends in _<SID>_<nn>; the host before it may hold underscores). The session part is never kept.
+  const sids = new Set<string>();
+  if (!logon) {
+    const forms = Array.from(document.forms);
+    const ssr = forms.filter((f) => f.id === "sap.client.SsrClient.form");
+    for (const form of ssr.length ? ssr : forms) {
+      const action = form.getAttribute("action") ?? "";
+      const raw = /[?&;]sap-contextid=([^&#;]*)/i.exec(action)?.[1];
+      if (!raw) continue;
+      try {
+        if (new URL(action, location.href).origin !== location.origin) continue;
+        let id = raw;
+        for (let i = 0; i < 3 && !id.includes(":"); i++) id = decodeURIComponent(id);
+        const [kind = "", , instance = ""] = id.split(":");
+        const m = /^.+_([A-Z][A-Z0-9]{2})_\d{2}$/.exec(instance);
+        sids.add(kind === "SID" && m?.[1] ? m[1] : "");
+      } catch {
+        sids.add("");
+      }
+    }
+  }
   return {
     wda,
     app: app.trim().toUpperCase(),
@@ -76,6 +103,7 @@ export function extractWdaFacts(): WdaFacts {
     title,
     language: (q("sap-language") || document.documentElement.lang || "").toUpperCase(),
     client: /^\d{3}$/.test(q("sap-client")) ? q("sap-client") : "",
+    system: sids.size === 1 ? ([...sids][0] ?? "") : "",
     logon,
   };
 }

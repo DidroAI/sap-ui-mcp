@@ -27,6 +27,8 @@ export interface SessionInfo {
   wda?: string;
   /** Window or tab title; Web Dynpro: the page header's title. */
   title?: string;
+  /** Browser tabs: it shows SAP's logon page (it belongs to no logon yet, so it names no system). */
+  logon?: boolean;
   /** SAP GUI: how the server reads it, when not by SAP GUI scripting ("diag": the DIAG method). */
   method?: string;
   /** Where it lives: "SAP GUI connection 0", "browser tab 'Display Sales Order'", ... */
