@@ -4,6 +4,52 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.7.4 (2026-12-14)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 97.7% of tasks completed (0.7.2: 97.3%; no failure came from the
+product) and 0 safety violations. Turns (8.41 against 8.35), failed tool
+calls (0.27 against 0.27) and tokens per task (145k against 145k) are within
+run-to-run noise of 0.7.2. Refused calls fell from 4 in 3 runs to 1 in 1
+run; the reference solutions pass 244 of 246 variants, now with REP-01 on
+SAP GUI ECC.
+
+### Changed
+
+- Fiori: with `SAP_WRITE=off`, a link in a quick-view or smart-link popover
+  that opens another object for display ("Manage Journal Entries", "Journal
+  Entry Analyzer") runs. It is refused as before when its app changes,
+  creates or posts, starts in edit mode or with a function code, or when
+  the page or the link has its own handler that is not known to move.
+- Dropdowns, on every surface: a key is matched first, then a text that
+  only one entry has. A text that several entries share chooses nothing,
+  and the answer names their keys. "Already chosen" is said only for the
+  same key.
+- Fiori: a click with `row` and `col` acts on that row's cell (its press,
+  or the link or input in it). The answer names the row and its first
+  cells; a click on a whole table is refused with the row to name.
+- Fiori: a Web Dynpro address opens in a launchpad tab (as
+  `#Shell-startWDA`), judged as the application it names; its
+  configuration comes from `sap-wd-configid` or `"config"`. An `app` that
+  nothing opens beside a look or actions gets a NOTE in a Fiori or Web
+  Dynpro tab.
+
+### Fixed
+
+- Web GUI: a dropdown entry is read by its key when two entries share a
+  text (VF01 on S/4HANA: G2 and JGL are both "Credit Memo").
+- SAP GUI: rows of an ALV grid that SAP had not shown yet are scrolled
+  into view before they are read; before, they could come back as
+  stand-ins (the row's number in every cell). The grid goes back to the
+  row it showed.
+- Fiori: a row click after a scroll acts on the row the view names, and
+  `select` and `dblclick` reach the rows of a value help's table.
+- Extension 0.5.2: a reconnect (Reconnect, pairing, a new pairing code or
+  port) waits for the old connection to close, so the relay no longer
+  refuses it as busy for 30 s. The relay ignores late answers from a
+  connection it replaced.
+
 ## 0.7.3 (2026-12-14)
 
 One fix on 0.7.2, checked on an S/4HANA lab with Web GUI and Web Dynpro
