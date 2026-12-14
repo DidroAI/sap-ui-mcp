@@ -96,8 +96,22 @@ function control(node, ses, index) {
     // Scrolling: the grid shows twenty rows from the first visible one.
     o.FirstVisibleRow = 0;
     o.VisibleRowCount = 20;
+    // A grid with "held" does not move (an error in the status bar holds it); one with "opens" opens its session's
+    // "later" window when it moves (an editable grid's check of a changed cell). Both play out in ses.FindById, as
+    // a property set cannot run code here: the host finds the grid again after each scroll.
+    o.held = !!g.held;
+    o.opens = !!g.opens;
+    o.snaps = 0;
     o.GetDisplayedColumnTitle = function (c) { return titles[c]; };
-    o.GetCellValue = function (r, c) { return g.rows[r][pos[c]]; };
+    // SAP GUI fills a row as it comes into view: a row in `unshown` reads as its number from the third cell on
+    // until the grid has shown it (live, ECC VA05, 2026-12-12: "0000000069" in row 68).
+    var shown = {};
+    o.GetCellValue = function (r, c) {
+      if (r >= o.FirstVisibleRow && r < o.FirstVisibleRow + o.VisibleRowCount) shown[r] = true;
+      for (var u = 0; g.unshown && u < g.unshown.length; u++)
+        if (g.unshown[u] == r && !shown[r] && pos[c] >= 2) return ("000000000" + (r + 1)).slice(-10);
+      return g.rows[r][pos[c]];
+    };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
   }
@@ -158,6 +172,17 @@ function session(spec) {
   ses.FindById = function (id, raise) {
     var o = ses.find(id);
     if (!o && raise !== false) throw new Error("The control could not be found by id.");
+    if (o && o.held && o.FirstVisibleRow != 0) {
+      o.FirstVisibleRow = 0;
+      o.snaps++;
+      ses.say("held " + o.snaps + "x:");
+    }
+    if (o && o.opens && o.FirstVisibleRow != 0 && spec.later && spec.later.length) {
+      var w = control(spec.later.shift(), ses, index);
+      wins.push(w);
+      ses.Children = coll(wins);
+      ses.ActiveWindow = w;
+    }
     return o;
   };
   return ses;

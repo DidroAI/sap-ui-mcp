@@ -654,6 +654,79 @@ function Editor-Scroll($o, $a) {
   @{ done = $true; from = $first; first = $nf; visible = [Math]::Max(1, $nl - $nf + 1); total = $lc }
 }
 
+# The id of the session's active window, '' when there is none.
+function Window-Now {
+  if ($null -eq $script:ses) { return '' }
+  $w = T $script:ses 'ActiveWindow'
+  if ($null -eq $w) { return '' }
+  Rel ([string](T $w 'Id'))
+}
+
+# Rows $from to $end - 1 of a grid into $rows, a list of cells per row. SAP GUI fills a grid's rows as they come into
+# view: a row never shown can read as a stand-in, the row's number in every cell but the first ones (live, ECC VA05
+# 2026-12-12: row 68 of 71 read "0000000069" from its third column on; right once the grid had shown it). So rows
+# out of view are brought into view a page at a time and read there, as a person scrolls, and the grid goes back to
+# the row it showed first. A grid whose rows are all in view is read as it is. Answers the grid object to read on.
+function Grid-Rows($o, [int]$from, [int]$end, $cols, $rows) {
+  $id = Rel ([string](T $o 'Id'))
+  $vis = 0
+  $v = T $o 'VisibleRowCount'
+  if ($null -ne $v) { $vis = [int]$v }
+  $back = 0
+  $fv = T $o 'FirstVisibleRow'
+  if ($null -ne $fv) { $back = [int]$fv }
+  $at = $back
+  $moved = $false
+  # A scroll is a round trip to the server, and one can open a popup (an editable grid's check of a changed cell):
+  # the next action goes to that popup. So a grid is scrolled only while its window is the active one, and the
+  # read stops scrolling once another window is (Op-Screen then reads that window too).
+  $aw0 = Window-Now
+  # A grid that does not move (held by an error in the status bar) is read as it is, without more tries.
+  $held = $vis -lt 1 -or $null -eq $script:ses -or -not $id.StartsWith($aw0 + '/')
+  $r = $from
+  while ($r -lt $end) {
+    if (-not $held -and ($r -lt $at -or $r -ge $at + $vis)) {
+      try {
+        S $o 'FirstVisibleRow' $r
+        # Set: the grid may have moved, also when what follows fails (BUSY after the wait).
+        $moved = $true
+        Wait-Ready $script:ses
+        $o = G $script:ses 'FindById' @($id)
+        if ((Window-Now) -ne $aw0) {
+          $held = $true
+          $moved = $false
+        } else {
+          $nf = T $o 'FirstVisibleRow'
+          if ($null -ne $nf) { $at = [int]$nf }
+        }
+      } catch { }
+      if ($r -lt $at -or $r -ge $at + $vis) { $held = $true }
+    }
+    $stop = $end
+    if (-not $held) { $stop = [Math]::Min($end, $at + $vis) }
+    for (; $r -lt $stop; $r++) {
+      $cells = New-List
+      foreach ($c in $cols) {
+        try { [void]$cells.Add([string](G $o 'GetCellValue' @($r, $c))) } catch { [void]$cells.Add('') }
+      }
+      [void]$rows.Add($cells)
+    }
+  }
+  # Back to the row it showed, unless a popup came up (no scroll under it).
+  if ($moved -and (Window-Now) -eq $aw0) {
+    try {
+      $o = G $script:ses 'FindById' @($id)
+      $now = T $o 'FirstVisibleRow'
+      if ($null -eq $now -or [int]$now -ne $back) {
+        S $o 'FirstVisibleRow' $back
+        Wait-Ready $script:ses
+        $o = G $script:ses 'FindById' @($id)
+      }
+    } catch { }
+  }
+  , $o
+}
+
 function Shell-Facts($o, $n) {
   $sub = [string](T $o 'SubType')
   $n.sub = $sub
@@ -672,13 +745,8 @@ function Shell-Facts($o, $n) {
       if ($null -ne $fv) { $first = [int]$fv }
       $first = [Math]::Max(0, [Math]::Min($first, $rc - $script:maxGridRows))
       $rows = New-List
-      for ($r = $first; $r -lt [Math]::Min($rc, $first + $script:maxGridRows); $r++) {
-        $cells = New-List
-        foreach ($c in $cols) {
-          try { [void]$cells.Add([string](G $o 'GetCellValue' @($r, $c))) } catch { [void]$cells.Add('') }
-        }
-        [void]$rows.Add($cells)
-      }
+      $end = [Math]::Min($rc, $first + $script:maxGridRows)
+      $o = Grid-Rows $o $first $end $cols $rows
       $n.grid = @{ cols = $cols; titles = $titles; rowCount = $rc; rows = $rows; first = $first }
       # The grid's own toolbar is methods on the grid, not a child control. A grid with none costs one call.
       Grid-Toolbar $o $n
@@ -920,6 +988,26 @@ function More-Buttons([string]$bar, $list) {
   }
 }
 
+# The session's windows and controls into $res, with the active window and the control that has the focus.
+function Read-Windows($ses, $res) {
+  $res.Remove('activeWindow')
+  $res.Remove('focus')
+  $aw = T $ses 'ActiveWindow'
+  if ($null -ne $aw) {
+    $res.activeWindow = Rel ([string](T $aw 'Id'))
+    # The control that has the keyboard focus: Enter acts on it.
+    $gf = T $aw 'GuiFocus'
+    if ($null -ne $gf) { $res.focus = Rel ([string](T $gf 'Id')) }
+  }
+  $wins = New-List
+  foreach ($w in (Items (G $ses 'Children'))) {
+    $ctl = New-List
+    Walk $w $ctl
+    [void]$wins.Add(@{ id = (Rel ([string](T $w 'Id'))); title = [string](T $w 'Text'); controls = $ctl })
+  }
+  $res.windows = $wins
+}
+
 function Op-Screen($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
@@ -942,20 +1030,10 @@ function Op-Screen($req) {
     user = [string](T $info 'User')
     language = [string](T $info 'Language')
   }
-  $aw = T $ses 'ActiveWindow'
-  if ($null -ne $aw) {
-    $res.activeWindow = Rel ([string](T $aw 'Id'))
-    # The control that has the keyboard focus: Enter acts on it.
-    $gf = T $aw 'GuiFocus'
-    if ($null -ne $gf) { $res.focus = Rel ([string](T $gf 'Id')) }
-  }
-  $wins = New-List
-  foreach ($w in (Items (G $ses 'Children'))) {
-    $ctl = New-List
-    Walk $w $ctl
-    [void]$wins.Add(@{ id = (Rel ([string](T $w 'Id'))); title = [string](T $w 'Text'); controls = $ctl })
-  }
-  $res.windows = $wins
+  Read-Windows $ses $res
+  # Reading a grid can scroll it (Grid-Rows), and a scroll can open a popup. The next action goes to the active
+  # window: read the windows again, so the view judged is the one acted on. The grid behind the popup is not scrolled.
+  if ((Window-Now) -ne [string]$res.activeWindow) { Read-Windows $ses $res }
   Add-Boxes $ses $res
   $res
 }

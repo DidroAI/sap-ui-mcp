@@ -143,8 +143,40 @@ VA05 = chrome(
       N("shellcont", "GuiContainerShell",
         N("shell", "GuiShell", SubType="GridView",
           grid={"cols": [["VBELN", "Sales Doc."], ["AUDAT", "Doc. Date"], ["NETWR", "Net value"]],
-                "rows": [[str(4700 + i), "01.02.2005", f"{100 * (i + 1)}.00"] for i in range(52)]}))),
+                "rows": [[str(4700 + i), "01.02.2005", f"{100 * (i + 1)}.00"] for i in range(52)],
+                # Out of view at first: it reads as a stand-in until the grid has shown it (fake-sapgui.wsc).
+                "unshown": [48]}))),
     status=("", ""),
+)
+
+# A grid held by an error in the status bar: it does not move, and is read as it is (fake-sapgui.wsc, "held").
+HELD = chrome(
+    "Data Browser: Table ZDEMO",
+    N("cntlRESULT_LIST", "GuiCustomControl",
+      N("shellcont", "GuiContainerShell",
+        N("shell", "GuiShell", SubType="GridView",
+          grid={"cols": [["NR", "Number"], ["TEXT", "Text"]],
+                "rows": [[str(i + 1), f"Line {i + 1}"] for i in range(30)],
+                "held": True}))),
+    status=("E", "Enter a valid value"),
+)
+
+# An editable grid whose scroll opens a popup (its check of a changed cell): fake-sapgui.wsc, "opens", shows the
+# session's "later" window then.
+OPENS = chrome(
+    "Change Prices",
+    N("cntlGRID1", "GuiCustomControl",
+      N("shellcont", "GuiContainerShell",
+        N("shell", "GuiShell", SubType="GridView",
+          grid={"cols": [["MATNR", "Material"], ["PRICE", "Price"]],
+                "rows": [[f"M-{i + 1:02d}", f"{10 * (i + 1)}.00"] for i in range(30)],
+                "opens": True}))),
+)
+OPENS_POPUP = popup(
+    1, "Save Data",
+    N("txtSPOP-TEXTLINE1", "GuiTextField", Text="Do you want to save the changed prices?", Changeable=False),
+    N("btnSPOP-OPTION1", "GuiButton", Text="Yes", Changeable=True),
+    N("btnSPOP-OPTION2", "GuiButton", Text="No", Changeable=True),
 )
 
 SE80_TREE = {
@@ -223,6 +255,10 @@ WORLD = {
             {"name": "f4", "Info": info("VA01", "SAPLSDH4", 120, 6), "active": "wnd[1]", "windows": [F4_MAIN, F4_POPUP]},
             {"name": "ask", "Info": info("VA02", "SAPLSPO1", 100, 7), "active": "wnd[1]", "windows": [ASK_MAIN, ASK_POPUP]},
             {"name": "easy", "Info": info("SESSION_MANAGER", "SAPLSMTR_NAVIGATION", 100, 8), "active": "wnd[0]", "windows": [EASY]},
+            # Played by e2e.mjs only (no facts/ or expected/ file): a grid read's scroll on a held grid, and one that opens
+            # a popup.
+            {"name": "held", "Info": info("SE16N", "SAPLSE16N", 200, 9), "active": "wnd[0]", "windows": [HELD]},
+            {"name": "opens", "Info": info("ZPRICES", "ZPRICES", 100, 10), "active": "wnd[0]", "windows": [OPENS], "later": [OPENS_POPUP]},
         ]},
         {"Description": "Server without scripting", "DisabledByServer": True, "sessions": []},
     ],
@@ -247,6 +283,8 @@ def build() -> dict:
         for si, ses in enumerate(con["sessions"]):
             ses["Id"] = f"{con['Id']}/ses[{si}]"
             ses["windows"] = [expand(x, ses["Id"]) for x in ses["windows"]]
+            if "later" in ses:
+                ses["later"] = [expand(x, ses["Id"]) for x in ses["later"]]
     return w
 
 

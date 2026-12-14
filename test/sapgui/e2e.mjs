@@ -74,6 +74,24 @@ if (real) {
   r = await call("sap_look", { full: true });
   check("sap_look, full", r.text.includes("tblSAPMV45ATCTRL_U_ERF_AUFTRAG/txtVBAP-POSNR[0,0]  field   = \"10\"  (read-only)"), `${r.ms} ms`);
   check("sap_look, full: the open tab is marked", r.text.includes("tabpT\\01  tab  Sales (selected)\nwnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02  tab  Item overview\n"));
+  // Row 48 is out of view and reads as a stand-in until the grid has shown it (fake-sapgui.wsc): the first read
+  // already has its cells, and leaves the grid where it was.
+  r = await call("sap_look", { session: "VA05" });
+  check("a grid's rows out of view are read as SAP shows them", r.text.includes("row 48: 4748 | 01.02.2005 | 4900.00") && !r.text.includes("0000000049"), r.text.split("\n").find((l) => l.includes("row 48")));
+  r = await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
+  check("the read leaves the grid at the row it showed", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
+  // ses[8]: a grid held by an error in the status bar does not move (fake-sapgui.wsc, "held"). The read tries once
+  // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
+  r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
+  check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
+  check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
+  // ses[9]: the grid's scroll opens a popup (fake-sapgui.wsc, "opens"). The first read already shows it as the active
+  // window, so the guard judges the next action on the popup it goes to.
+  const sc = await host.request("screen", { session: "/app/con[0]/ses[9]" }, 60_000);
+  check("a popup opened by a grid read's scroll is read, as the active window", sc.activeWindow === "wnd[1]" && sc.windows.some((w) => w.id === "wnd[1]" && w.title === "Save Data"), `${sc.activeWindow} ${sc.windows.map((w) => w.id).join(",")}`);
+  r = await act({ do: "key", key: 0 }, "sapgui:/app/con[0]/ses[9]");
+  check("Enter on that popup is refused", r.error && r.text.startsWith("Refused:") && r.text.includes("Save Data"), r.text.split("\n")[0]);
   const times = [];
   for (let i = 0; i < 5; i++) times.push((await call("sap_look", { session: "VA05" })).ms);
   check("sap_look, host warm (ALV list, 50 rows)", true, `${times.join(", ")} ms`);
