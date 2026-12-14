@@ -54,7 +54,7 @@ describe("looking for the server", () => {
       "scanResult",
       "setTimeout",
       `${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS")}
-       let ws = null, connecting = null, failures = 0, retryTimer = null, nextScanAt = 0;
+       let ws = null, connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0;
        const status = { state: "starting" };
        async function scan() { status.state = scanResult; return false; }
        ${source("scheduleRetry")}
@@ -92,9 +92,12 @@ describe("reconnecting", () => {
     const calls: string[] = [];
     const run = new Function(
       "calls",
-      `let sock = { close() { calls.push("close"); sock.onclose && sock.onclose(); } };
+      `const WebSocket = { CLOSED: 3 };
+       const closeListeners = [];
+       let sock = { readyState: 1, addEventListener(_e, f) { closeListeners.push(f); }, close() { calls.push("close"); sock.readyState = 3; sock.onclose && sock.onclose(); for (const f of closeListeners) f(); } };
        let ws = sock, chan = {}, serverRequests = ["record"], pingTimer = 1, known = new Map([[1, {}]]);
-       let connecting = null, failures = 3, nextScanAt = 99;
+       let connecting = null, dropping = null, failures = 3, nextScanAt = 99;
+       ${consts("CLOSE_WAIT_MS")}
        const serverPending = new Map();
        let recording = { state: "on" };
        function setRecording(r) { recording = r; }
@@ -104,7 +107,7 @@ describe("reconnecting", () => {
        function scheduleRetry() { calls.push("retry"); }
        const status = { port: 1 };
        async function ensureConnected(o) { calls.push("ensure:" + o.force); return true; }
-       ${sources("dropConnection", "teardown", "reconnect")}
+       ${sources("dropConnection", "teardown", "reconnect", "dropForReconnect", "socketClosed")}
        // the socket's close event, as adopt() sets it
        sock.onclose = () => teardown(sock, "disconnected", false);
        let error = null;
@@ -117,6 +120,78 @@ describe("reconnecting", () => {
     expect(calls).not.toContain("retry");
     expect(calls).toContain("close");
     expect(calls.at(-1)).toBe("ensure:true");
+  });
+
+  /**
+   * reconnect and ensureConnected with a socket whose close event comes when the test says (the relay
+   * answering the close). The relay refuses a new extension as busy until it saw the old socket close (SAP-114).
+   */
+  function reconnectLab() {
+    const calls: string[] = [];
+    const lab = new Function(
+      "calls",
+      `const WebSocket = { CLOSED: 3 };
+       const closeListeners = [];
+       const timers = [];
+       const sock = { readyState: 1, addEventListener(_e, f) { closeListeners.push(f); }, close() { calls.push("close sent"); sock.readyState = 2; } };
+       let ws = sock, chan = {}, serverRequests = [], pingTimer = null, known = new Map();
+       let connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0;
+       const serverPending = new Map();
+       const status = { state: "connected", port: 1 };
+       ${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS", "CLOSE_WAIT_MS")}
+       function setRecording() {}
+       async function detachAll() {}
+       function clearInterval() {}
+       function clearTimeout() {}
+       function setTimeout(f, ms) { timers.push({ f, ms }); return timers.length; }
+       function setStatus() {}
+       // The relay refuses as busy while the old socket is not closed.
+       async function scan() {
+         const busy = sock.readyState !== 3;
+         calls.push(busy ? "scan: busy" : "scan: connected");
+         if (busy) { status.state = "busy"; return false; }
+         ws = {}; status.state = "connected"; return true;
+       }
+       ${sources("dropConnection", "scheduleRetry", "ensureConnected", "reconnect", "dropForReconnect", "socketClosed")}
+       return {
+         reconnect, ensureConnected, timers,
+         closed() { calls.push("closed"); sock.readyState = 3; for (const f of closeListeners) f(); },
+       };`,
+    );
+    return { calls, ...(lab(calls) as { reconnect(): Promise<boolean>; ensureConnected(o?: { force?: boolean }): Promise<boolean>; timers: { f(): void; ms: number }[]; closed(): void }) };
+  }
+
+  test("a reconnect looks for the server only once the old socket closed: the relay would refuse it as busy (SAP-114)", async () => {
+    const lab = reconnectLab();
+    const done = lab.reconnect();
+    await flush();
+    expect(lab.calls).toEqual(["close sent"]);
+    lab.closed();
+    expect(await done).toBe(true);
+    expect(lab.calls).toEqual(["close sent", "closed", "scan: connected"]);
+  });
+
+  test("a look for the server while a reconnect drops the old socket (a tab event, the alarm) waits for that reconnect (SAP-114)", async () => {
+    const lab = reconnectLab();
+    const done = lab.reconnect();
+    const meanwhile = lab.ensureConnected();
+    const forced = lab.ensureConnected({ force: true });
+    await flush();
+    expect(lab.calls).toEqual(["close sent"]);
+    lab.closed();
+    expect(await Promise.all([done, meanwhile, forced])).toEqual([true, true, true]);
+    expect(lab.calls).toEqual(["close sent", "closed", "scan: connected"]);
+  });
+
+  test("a relay that never answers the close: the reconnect looks again after CLOSE_WAIT_MS", async () => {
+    const lab = reconnectLab();
+    const done = lab.reconnect();
+    await flush();
+    const wait = lab.timers.find((t) => t.ms === 3000);
+    expect(wait).toBeDefined();
+    wait?.f();
+    expect(await done).toBe(false);
+    expect(lab.calls).toEqual(["close sent", "scan: busy"]);
   });
 });
 

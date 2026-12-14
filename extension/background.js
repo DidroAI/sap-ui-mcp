@@ -42,6 +42,7 @@ const SILENCE_LIMIT_MS = 65000; // three pings without any frame back: drop
 const MAX_BACKOFF_MS = 3000;
 const MAX_REFUSED_BACKOFF_MS = 30000;
 const REFUSALS = ["wrong_code", "busy"]; // a relay answered and said no: asking again at once changes nothing
+const CLOSE_WAIT_MS = 3000; // a reconnect waits this long at most for the old socket to close before it looks again
 const ALARM = "bridge-wake";
 const TARGETS_CACHE_MS = 150; // how stale the tab URL checked before each cdp command may be
 
@@ -50,6 +51,7 @@ const TARGETS_CACHE_MS = 150; // how stale the tab URL checked before each cdp c
 let ws = null; // the authenticated relay socket, or null
 let chan = null; // its encrypted channel
 let connecting = null; // promise of a scan in progress
+let dropping = null; // promise of a reconnect ending the old socket: no scan until the relay saw it close
 let failures = 0;
 let retryTimer = null;
 let nextScanAt = 0;
@@ -1263,6 +1265,8 @@ function scheduleRetry(refused = false) {
 // force: user action or settings change, skips the backoff.
 function ensureConnected({ force = false } = {}) {
   if (ws) return Promise.resolve(true);
+  // The relay still holds the old socket: a scan now would be refused as busy, and wait 30 s.
+  if (dropping) return dropping.then(() => ensureConnected({ force }));
   if (connecting) return connecting;
   if (!force && Date.now() < nextScanAt) return Promise.resolve(false);
   clearTimeout(retryTimer);
@@ -1281,18 +1285,42 @@ function ensureConnected({ force = false } = {}) {
 }
 
 async function reconnect() {
-  if (ws) {
-    const s = ws;
-    // ws is null before the close: the socket's close event is not taken for a lost server (teardown).
-    await dropConnection();
-    try {
-      s.close(1000, "reconnect");
-    } catch {}
-  }
+  if (!dropping)
+    dropping = dropForReconnect()
+      .catch((e) => console.warn("reconnect", e))
+      .finally(() => (dropping = null));
+  await dropping;
   failures = 0;
   nextScanAt = 0;
-  if (connecting) await connecting;
   return ensureConnected({ force: true });
+}
+
+// Ends the connection for a reconnect, and waits until the old socket closed: until then the relay
+// refuses the next connection as busy (one extension at a time).
+async function dropForReconnect() {
+  // A scan in flight ends first: a socket it adopts is dropped too, so the next one uses the new settings.
+  if (connecting) await connecting;
+  if (!ws) return;
+  const s = ws;
+  const closed = socketClosed(s, CLOSE_WAIT_MS);
+  // ws is null before the close: the socket's close event is not taken for a lost server (teardown).
+  await dropConnection();
+  try {
+    s.close(1000, "reconnect");
+  } catch {}
+  await closed;
+}
+
+// Resolves when the socket closed, or after ms (a relay that never answers the close).
+function socketClosed(s, ms) {
+  return new Promise((resolve) => {
+    if (s.readyState === WebSocket.CLOSED) return resolve();
+    const t = setTimeout(resolve, ms);
+    s.addEventListener("close", () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
 }
 
 // ---------------------------------------------------------------- SAP systems

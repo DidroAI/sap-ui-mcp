@@ -411,6 +411,25 @@ describe("handshake", () => {
     expect((await err.client.closed).code).toBe(4002);
     expect(relay.extensionInfo()).toMatchObject({ connected: true, lastRefusal: "busy" });
   });
+  test("an extension that reconnects is not refused as busy while its old socket still closes (SAP-114)", async () => {
+    const relay = await startRelay();
+    const old = await FakeExtension.connect(relay);
+    // The old socket sends its close and reads nothing more: the relay holds it closing, not closed.
+    const raw = (old.client.ws as unknown as { _socket: { pause(): void; destroy(): void } })._socket;
+    raw.pause();
+    old.client.ws.close(1000, "reconnect");
+    const held = () => (relay as unknown as { ext?: { ws: { readyState: number } } }).ext?.ws.readyState;
+    for (let i = 0; i < 500 && held() === WebSocket.OPEN; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(held()).toBe(2); // CLOSING
+    const fresh = await FakeExtension.connect(relay);
+    expect(relay.extensionInfo()).toMatchObject({ connected: true });
+    expect(relay.extensionInfo().lastRefusal).toBeUndefined();
+    // The old socket's close, when it comes, does not end the new extension.
+    raw.destroy();
+    await old.client.closed;
+    expect(await relay.waitForExtension(50)).toBe(true);
+    fresh.client.ws.close();
+  });
   test("no auth within the timeout closes with 4000", async () => {
     const relay = await startRelay({ authTimeoutMs: 100 });
     const c = await Client.connect(`ws://127.0.0.1:${relay.port}/extension`, EXT_ORIGIN);

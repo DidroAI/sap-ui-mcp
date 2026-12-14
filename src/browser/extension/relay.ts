@@ -429,6 +429,8 @@ export class ExtensionRelay {
         ws.close(4001, "code");
         return;
       }
+      // An extension that sent its close (a reconnect) is gone, though its socket has not closed yet.
+      if (this.ext && this.ext.ws.readyState !== WebSocket.OPEN) this.extensionGone();
       if (this.ext) {
         this.lastRefusal = "busy";
         ws.send(JSON.stringify({ type: "refused", reason: "busy" }));
