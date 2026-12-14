@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## 0.7.2 (2026-12-13)
+## 0.7.2 (2026-12-14)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
 S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
