@@ -35,7 +35,11 @@ under an alias). It is found in the same Chrome as Web GUI and Fiori: see
   leaves Web Dynpro tabs alone.
 
 A Web Dynpro app opened from the launchpad (`#Shell-startWDA`, or a tile)
-stays part of the Fiori session: its screen is read below a
+stays part of the Fiori session. In a launchpad tab, `open` with the app's
+address (`{"do":"open","app":"/sap/bc/webdynpro/scmtms/fre_order"}`, also
+as a whole URL of the tab's host and client) opens it as
+`#Shell-startWDA?sap-ui2-wd-app-id=/SCMTMS/FRE_ORDER`; the address may carry
+`sap-wd-configid`, no other parameter. Its screen is read below a
 `WEBDYNPRO FRAME` line of the launchpad's view, and its ids and keys are
 judged by the Web Dynpro rules below. A key there whose control those rules
 cannot see (the focus on none they read) may write, but Tab and Shift+Tab.

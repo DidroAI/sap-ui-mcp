@@ -21,7 +21,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { sessionCookies } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
-import { WDA_NAME } from "../core/action.js";
+import { WDA_NAME, wdaOfAddress } from "../core/action.js";
 import { assessWda, OPEN_HELP_WDA } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
 import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
@@ -261,8 +261,17 @@ export function wdaAppUrl(at: string, app: string, f: { client?: string | undefi
 /** Opens an application in the tab, on the host it is on, and waits until its first screen reads. */
 async function wdaOpen(page: Page, action: Action, client: string | undefined): Promise<string> {
   const f = await wdaFacts(page.mainFrame());
-  const app = String(action.app ?? "").toUpperCase();
-  const url = wdaAppUrl(page.url(), app, { client: f?.client || client, language: f?.language, ...(typeof action.config === "string" ? { config: action.config } : {}) });
+  const sent = String(action.app ?? "").trim();
+  // The app's address: the application it names, on this tab's host and client (assess.ts assessOpen).
+  const address = wdaOfAddress(sent);
+  if (address && "why" in address) throw new ActionError(`open ${sent.slice(0, 120)}: ${address.why}. Nothing was opened.`);
+  const here = new URL(page.url()).origin;
+  if (address?.origin && address.origin.toLowerCase() !== here.toLowerCase()) throw new ActionError(`open ${sent.slice(0, 120)}: that address is on ${address.origin}, and this tab on ${here}; nothing was opened.`);
+  const tabClient = f?.client || client;
+  if (address?.client && tabClient && address.client !== tabClient) throw new ActionError(`open ${sent.slice(0, 120)}: that address is for client ${address.client}, and this tab is logged on to client ${tabClient}; nothing was opened.`);
+  const app = (address?.app ?? sent).toUpperCase();
+  const config = typeof action.config === "string" ? action.config : address?.config;
+  const url = wdaAppUrl(page.url(), app, { client: tabClient, language: f?.language, ...(config ? { config } : {}) });
   const frame = page.mainFrame();
   const mark = wdaMark(frame);
   await page.goto(url, { waitUntil: "load", timeout: OPEN_MS });

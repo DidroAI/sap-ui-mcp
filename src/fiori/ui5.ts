@@ -1108,7 +1108,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
               ? "  (press a row to open it; a link in a row has its own action)"
               : "  (press a row to open it; its links: sap_look with the row's id)";
         }
-        bits.push(`row: ${sel}${row}${hint}`);
+        // A grid table's row ids are places on screen: after a scroll "rows-row0" shows another row, said by its number
+        // (field test 2026-12-12, F6: "rows-row0" was taken for row 0 and opened item 4).
+        let at = "";
+        if (isA(c, "sap.ui.table.Row")) {
+          const n = Number(c.getIndex?.());
+          if (Number.isInteger(n) && n >= 0 && n !== (tbl?.getRows?.() ?? []).indexOf(c)) at = ` ${n}`;
+        }
+        bits.push(`row${at}: ${sel}${row}${hint}`);
       }
       // An object page's Edit: what follows it in the same call (bench 2026-12-07: a turn after each Edit only to read
       // the ids of the fields it opened).
@@ -2182,7 +2189,28 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (!c) return { status: "NOTFOUND", note: h };
   /** The control as the compact view names it: its short type and its shortest tail that finds it again (answers of a batch echo it). */
   const shortId = (x: C): string => ids.handle(x);
-  const what = `${name(c).split(".").pop()} #${shortId(c)}`;
+  /**
+   * The table row the control is or sits in, as the view numbers it, with its first cells ("row 3: 4 | Standard |
+   * Wheels"): the answer names the row acted on. A grid table's row ids are places on screen that show other rows
+   * after a scroll (field test 2026-12-12, F6: "rows-row0" opened item 4).
+   */
+  const rowTag = ((): string => {
+    try {
+      let r: C = c;
+      for (let i = 0; r && i < 12 && !isA(r, "sap.m.ColumnListItem") && !isA(r, "sap.ui.table.Row"); i++) r = r.getParent?.();
+      if (!r) return "";
+      const n = isA(r, "sap.ui.table.Row") ? Number(r.getIndex?.()) : (r.getParent?.()?.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem")).indexOf(r);
+      const cells = ((r.getCells?.() ?? []) as C[])
+        // A password cell is "***", as the look writes it: its value never goes into an answer.
+        .map((x) => (x && isPassword(x) ? "***" : text(x?.getText?.() ?? x?.getTitle?.() ?? x?.getValue?.() ?? x?.getDomRef?.()?.innerText ?? "").slice(0, 40)))
+        .filter(Boolean)
+        .slice(0, 3);
+      return Number.isInteger(n) && n >= 0 ? `row ${n}${cells.length ? `: ${cells.join(" | ")}` : ""}` : "";
+    } catch {
+      return "";
+    }
+  })();
+  const what = `${name(c).split(".").pop()} #${shortId(c)}${rowTag ? ` (${rowTag})` : ""}`;
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
 
   // ---- dropdown entry through the control's API
@@ -2431,7 +2459,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
     // A grid-table row whose table selects only through row selectors (V2 value help): click its selector.
     const t = c.getParent?.();
     const i = (t?.getRows?.() ?? []).indexOf(c);
-    if (t && i >= 0 && t.getSelectionMode?.() !== "None" && (a.op === "select" || t.getSelectionBehavior?.() === "RowSelector")) dom = document.getElementById(`${t.getId()}-rowsel${i}`);
+    const selector = document.getElementById(`${t?.getId()}-rowsel${i}`);
+    const drawn = !!selector && selector.getBoundingClientRect().width > 0;
+    if (t && i >= 0 && drawn && t.getSelectionMode?.() !== "None" && (a.op === "select" || t.getSelectionBehavior?.() === "RowSelector")) dom = selector;
+    // No selector drawn (a value help's table selects by a click on the row): a cell of the row, as a click takes. The
+    // row's own element is as wide as all its columns, and its middle can be outside what the table shows: a click
+    // there never lands (field test 2026-12-12, F7: select and dblclick waited, then blamed the value help).
+    if (!dom && (a.op === "select" || a.op === "dblclick")) dom = quietCell(c);
   } else if (a.op === "select" && isA(c, "sap.m.ListItemBase")) {
     // A list item's own selection control, where the list has one; else the item.
     dom = c.getModeControl?.()?.getDomRef?.() ?? null;
@@ -2470,6 +2504,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
     dom = quietCell(c);
     if (!dom && isA(c, "sap.m.ColumnListItem") && /Navigation|Active|Detail/.test(c.getType?.() ?? "")) return mark(c.getDomRef?.(), what, "FOCUSENTER");
   }
+  // A table as a whole: a click lands on whatever row is in its middle, which opens an object nobody named (field
+  // test 2026-12-12, F6: "row" and "col" were not used, and another document opened). The row is named instead.
+  if (!dom && (a.op === "click" || a.op === "dblclick") && ["sap.m.ListBase", "sap.ui.table.Table", "sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table"].some((t) => isA(c, t)))
+    return { status: "NOTFIT", note: `${what} is a table: a click on it lands on whichever row is in its middle, and nothing was done. Name the row: {"do":"${a.op === "dblclick" ? "dblclick" : "press"}","id":"${shortId(c)}","row":0}` };
   const r = mark(dom ?? c.getDomRef?.(), what);
   // An object page's Edit (Fiori elements' standard action): the page needs a moment to open its fields for input.
   if (r.status === "TARGET" && a.op === "click" && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId()))) r.edit = true;
@@ -3070,6 +3108,34 @@ export function ui5PopupOpen(): boolean {
   try {
     const im: C = sap?.ui?.require?.("sap/m/InstanceManager");
     return !!im && ((im.getOpenDialogs?.() ?? []).length > 0 || (im.getOpenPopovers?.() ?? []).length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `el` is inside the popup on top (the open dialog or popover drawn highest): then no popup covers it. False
+ * when no popup is open or the top one does not hold it. Runs in the browser, on the element the action marked.
+ */
+export function ui5InTopPopup(el: Element): boolean {
+  const sap = (window as C).sap;
+  try {
+    const im: C = sap?.ui?.require?.("sap/m/InstanceManager");
+    const open: C[] = [...(im?.getOpenDialogs?.() ?? []), ...(im?.getOpenPopovers?.() ?? [])];
+    let top: Element | null = null;
+    let z = Number.NEGATIVE_INFINITY;
+    for (const p of open) {
+      const d: Element | null = p?.getDomRef?.() ?? null;
+      if (!d) continue;
+      // UI5 sets the z-index on the popup's own element; a later popup with the same one is drawn above.
+      const zi = Number.parseInt(getComputedStyle(d).zIndex, 10);
+      const at = Number.isNaN(zi) ? 0 : zi;
+      if (at >= z) {
+        z = at;
+        top = d;
+      }
+    }
+    return !!top && top.contains(el);
   } catch {
     return false;
   }

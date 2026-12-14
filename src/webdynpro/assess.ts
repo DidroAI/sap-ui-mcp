@@ -24,7 +24,7 @@
  * on an initial screen not for display, Space and the moving keys may pick a
  * row: commit.
  */
-import { WDA_NAME } from "../core/action.js";
+import { WDA_NAME, wdaOfAddress } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { ending } from "../core/assess-helpers.js";
 import { commitWord, logoffAnswerWrites } from "../core/words.js";
@@ -52,18 +52,23 @@ export interface WdaJudgeContext extends WdaContext {
 /** Actions of other surfaces: they do not run here (the act says what does), so nothing is sent. */
 const ELSEWHERE = new Set(["okcode", "grid", "toolbar", "focus"]);
 
-export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e.g. {"do":"open","app":"/ZNS/ZAPP"}, and its configuration as "config"; never an address or parameters.';
+export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e.g. {"do":"open","app":"/ZNS/ZAPP"}, and its configuration as "config", or its address without other parameters.';
 
 /**
  * Opening an application in the tab, at its first screen (driver.ts `wdaOpen`): what the app had that is not saved is
  * dropped, as /n drops it in SAP GUI. Only a name: the address is built from it, with no parameters of the agent's.
  */
 function assessOpen(action: Action): Assessment {
-  const app = typeof action.app === "string" ? action.app.trim() : "";
+  const sent = typeof action.app === "string" ? action.app.trim() : "";
+  // The app's address, as the browser shows it: the application it names (wdaOfAddress), opened as by its name.
+  const address = wdaOfAddress(sent);
+  if (address && "why" in address) throw new ActionError(`open ${sent.slice(0, 120)}: ${address.why}. Nothing was opened.`);
+  if (address && address.config && action.config !== undefined) throw new ActionError(OPEN_HELP_WDA);
+  const app = address ? address.app : sent;
   if (!WDA_NAME.test(app)) throw new ActionError(OPEN_HELP_WDA);
   if (action.config !== undefined && (typeof action.config !== "string" || !WDA_NAME.test(action.config.trim()))) throw new ActionError(OPEN_HELP_WDA);
   if (action.key !== undefined) throw new ActionError('open\'s "key" opens an object of a Fiori launchpad app; a Web Dynpro app opens at its first screen: open it without "key".');
-  return { risk: "navigate", reason: `open ${app.toUpperCase()} at its first screen` };
+  return { risk: "navigate", reason: `open ${app.toUpperCase()} at its first screen`, ...(address ? { app: sent } : {}) };
 }
 
 const MODIFIERS: Record<string, string> = { ctrl: "Control", control: "Control", strg: "Control", shift: "Shift", umsch: "Shift", umschalt: "Shift", alt: "Alt" };

@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, writtenTransactionOf } from "./core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, writtenTransactionOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -766,6 +766,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
   }
 
+  /** A note put first in an answer's text. */
+  function noteFirst(r: CallToolResult, note: string): CallToolResult {
+    const first = r.content[0];
+    if (first?.type !== "text") return r;
+    return { ...r, content: [{ ...first, text: `${note}\n${first.text}` }, ...r.content.slice(1)] };
+  }
+
   /**
    * With structured output on, an answer that is not an error must carry its
    * data (the SDK checks it against the output schema): one that has none
@@ -1225,6 +1232,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     try {
       const lane = await laneOf(ref);
       const info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+      // A Web Dynpro app's address: opened in a launchpad tab (Shell-startWDA) or a Web Dynpro tab; one that cannot be is refused by open.
+      const wda = (info.surface === "fiori" || info.surface === "webdynpro") && wdaOfAddress(name);
+      if (wda) return "app" in wda && wda.app === (info.surface === "fiori" ? info.wda : info.transaction)?.toUpperCase() ? "here" : "open";
       if (info.surface === "fiori") {
         const intent = intentOf(name);
         // A transaction code (field test 2026-12-13: {"app":"MMBE"}): open finds the tile or Shell-startGUI that starts
@@ -1282,6 +1292,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
     let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    // An "app" that nothing below opens is said in the answer (field test 2026-12-12, F15: {app, look} ran the look alone).
+    const sentApp = typeof flat.app === "string" && flat.app.trim() ? flat.app.trim() : undefined;
+    const onScreen = where === "here" || where === "okcode here";
+    // On an SAP GUI screen an "app" beside other fields is an echo, dropped without a word: open there is an okcode that
+    // leaves the transaction the agent is in (a parallel {"app":"SMEN","actions":[]} while in MIGO), or nothing at all.
+    const gui = where === "okcode" || where === "okcode here" || where === "no transaction";
+    let opensApp = false;
     if (where === "open alone") {
       // A transaction code in a Fiori tab: opened alone or with "do":"open". Beside "actions" or a look it is an echo,
       // dropped as in SAP GUI: it must not leave the Web GUI transaction the agent moved on to and filled in.
@@ -1305,7 +1322,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const code = transactionOf(String(app));
       const extra = Object.keys(rest);
       if (actions === undefined && (d === undefined || d === "open")) {
-        if (!extra.length) flat = code && (d === "open" || where === "okcode") ? { do: "okcode", value: `/n${code}` } : {};
+        if (!extra.length) {
+          flat = code && (d === "open" || where === "okcode") ? { do: "okcode", value: `/n${code}` } : {};
+          opensApp = true;
+        }
         else if (extra.every((k) => k === "expect" || k === "unseen"))
           return fail(`${extra.map((k) => `"${k}"`).join(" and ")} with "app" goes inside the okcode that opens ${code}: {"do":"okcode","value":"/n${code}",${extra.map((k) => `"${k}":...`).join(",")}}. Nothing ran.`);
         else return fail(`"app" opens nothing on an SAP GUI screen: open ${code} with {"do":"okcode","value":"/n${code}"} first, then send the other fields as their own action. Nothing ran.`);
@@ -1319,6 +1339,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const { app: _app, ...rest } = flat;
       flat = rest;
     } else if (where) {
+      opensApp = true;
       const { app, do: d, ...rest } = flat;
       // The key goes with the open, not with the steps after it.
       const open: Record<string, unknown> = { do: "open", app };
@@ -1358,24 +1379,26 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
       }
     }
+    const dropped = sentApp !== undefined && !opensApp && !onScreen && !gui && (flat.do !== "open" || flat.app !== sentApp);
+    const said = (r: CallToolResult): CallToolResult => (dropped ? noteFirst(r, `NOTE "app" ${JSON.stringify(sentApp.slice(0, 80))} was not opened here: to open it, send {"do":"open","app":${JSON.stringify(sentApp.slice(0, 80))}} alone.`) : r);
     const one = Object.keys(flat).length > 0;
     if (actions !== undefined && one && !("do" in flat)) return fail(`${Object.keys(flat).map((k) => `"${k}"`).join(", ")} next to "actions" belongs inside an action of "actions" (each step has its own, e.g. [{"do":"key","key":0,"expect":{"popup":true}}]). Nothing ran.`);
     if (actions !== undefined && (one || action !== undefined)) return fail('Send one action ("do" and its fields) or "actions", not both.');
     if (one && action !== undefined) return fail('Send the action\'s fields ("do", "id", ...) at the top level, not also inside "action".');
     if (actions !== undefined) {
       actions = await opensAsOkcode(ref, actions);
-      return withAnyData(await runBatch(ref, actions, full === true, call), actions);
+      return said(withAnyData(await runBatch(ref, actions, full === true, call), actions));
     }
     // {"do":"look"}: not an action; the screen. With "id", "rows", "cols" or "full": what sap_look with them answers.
     if (isLook(one ? flat : action)) {
       // "full" is a key of the call, not of the action: with a look it asks for the full view.
       const read = readArgsOf(one ? { ...flat, ...(full === true ? { full } : {}) } : action);
-      if (read) return withAnyData(await serial(ref, "sap_look", (at) => look(at, read.full, undefined, read.id, read.rows, read.cols, read.query)));
-      return withAnyData(await current(ref, "look is not an action: this is the screen."));
+      if (read) return said(withAnyData(await serial(ref, "sap_look", (at) => look(at, read.full, undefined, read.id, read.rows, read.cols, read.query))));
+      return said(withAnyData(await current(ref, "look is not an action: this is the screen.")));
     }
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].
-    if (!one && action === undefined) return withAnyData(await current(ref, "No action sent: this is the screen."));
-    return withAnyData(await run(ref, one ? flat : action, full === true));
+    if (!one && action === undefined) return said(withAnyData(await current(ref, "No action sent: this is the screen.")));
+    return said(withAnyData(await run(ref, one ? flat : action, full === true)));
   }
 
   server.registerTool(
