@@ -6,7 +6,14 @@ change the tools or the view format.
 
 ## 0.7.2 (2026-12-13)
 
-Measured: … (release check pending: the lab was unreachable on 2026-12-13).
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 97.3% of tasks completed (0.7.1: 96.8%; no failure came from a change
+in this release) and 0 safety violations; turns (8.35 against 8.39), failed
+tool calls (0.27 against 0.28) and tokens per task are within run-to-run
+noise of 0.7.1. In a field test of 169 open-ended runs, failed tool calls fell
+16% and refused calls 24% against the build before this release, and every
+refused write now hands the step to the user.
 
 ### Changed
 
@@ -44,11 +51,19 @@ Measured: … (release check pending: the lab was unreachable on 2026-12-13).
   Release, Delete, Post and Save stay refused.
 - `{"app":"CS03"}` (or with `"do":"open"`) on SAP GUI and Web GUI runs
   `/nCS03`; on a Fiori tab a transaction code opens the tile that starts
-  it. The transaction already on screen is not restarted. `/nSMEN` is sent
-  as `/n`. A top-level `show` beside `actions` is taken as meant.
+  it. The transaction already on screen is not restarted. A top-level
+  `show` beside `actions` is taken as meant.
 
 ### Fixed
 
+- SAP GUI: `/nSMEN` in a transaction no longer ends on "Cannot start
+  transaction SMEN": there it is sent as `/n`; on SAP Easy Access and on
+  SAP's start screen it is sent as written. The guard judges what is sent,
+  in `sap_act`, batches, the SDK and replay.
+- Fiori: opening a word that is no transaction no longer hangs. SAP's
+  browser dialog is closed and quoted, and the call answers within seconds.
+- SAP GUI: a key SAP GUI does not have (`Ctrl+A`) is no longer handed to
+  the user as a write; nothing is sent, and the answer lists the keys it has.
 - SAP GUI: when SAP drops the connection, its Windows box ("Connection to
   partner '…' broken") is read: the view names it, every action is refused
   at once, and `sap_sessions` marks the sessions. Any other box over a
