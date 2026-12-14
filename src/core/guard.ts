@@ -6,7 +6,7 @@
  * - what happens to actions that may write to the database (SAP_WRITE);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
-import { asksHome, isCommandField, WDA_NAME } from "./action.js";
+import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
 import { okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
@@ -208,6 +208,9 @@ export function tcodeOf(action: Action): string | undefined {
     if (typeof action.app !== "string") return undefined;
     // A Web Dynpro application by its name ("/SCMTMS/FRE_ORDER"): the lists judge it as a transaction, as the session's.
     if (WDA_NAME.test(action.app.trim())) return action.app.trim().toUpperCase();
+    // A Web Dynpro application's address ("/sap/bc/webdynpro/scmtms/fre_order"): the application it opens, by its name.
+    const wda = wdaOfAddress(action.app);
+    if (wda) return "app" in wda ? wda.app : undefined;
     return /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(action.app.trim())?.[1]?.toUpperCase();
   }
   if (action.do !== "okcode") return undefined;

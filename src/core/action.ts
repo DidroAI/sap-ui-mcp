@@ -32,6 +32,48 @@ import { type Action, ActionError } from "./types.js";
  */
 export const WDA_NAME = /^(?:\/[A-Za-z0-9_]{1,20}\/)?[A-Za-z0-9_]{1,40}$/;
 
+/** What a Web Dynpro application's address names (`wdaOfAddress`). */
+export interface WdaAddress {
+  /** The application as the lists spell it: "/SCMTMS/FRE_ORDER", "S_EPM_FPM_PO" (namespace "sap" has none). */
+  app: string;
+  config?: string;
+  client?: string;
+  /** The address's origin, when it was a whole URL. */
+  origin?: string;
+}
+
+/** The parameters of a Web Dynpro address an open takes: the configuration, the client and the language (the tab's own is used). */
+const WDA_PARAMS = new Set(["sap-wd-configid", "sap-client", "sap-language", "sap-ui-language"]);
+
+/**
+ * A Web Dynpro application's address as "app" ("https://host/sap/bc/webdynpro/scmtms/fre_order?sap-client=300",
+ * "/sap/bc/webdynpro/sap/s_epm_fpm_po"): the application it names, its configuration (sap-wd-configid) and client.
+ * Undefined for anything else; `why` for an address with parameters an open does not pass, or names that are not
+ * plain (WDA_NAME), since the address is built again from the names only.
+ */
+export function wdaOfAddress(app: string): WdaAddress | { why: string } | undefined {
+  const raw = app.trim();
+  if (!/^(?:https?:\/\/[^/?#\s]+)?\/sap\/bc\/webdynpro\//i.test(raw)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw, "https://wda.invalid");
+  } catch {
+    return { why: "the Web Dynpro address does not parse" };
+  }
+  const m = /^\/sap\/bc\/webdynpro\/([^/;%]+)\/([^/;%]+)\/?$/i.exec(u.pathname);
+  const ns = m?.[1] ?? "";
+  const name = m?.[2] ?? "";
+  const full = ns.toLowerCase() === "sap" ? name.toUpperCase() : `/${ns}/${name}`.toUpperCase();
+  const help = m && WDA_NAME.test(full) ? `: open it with {"do":"open","app":"/sap/bc/webdynpro/${ns.toLowerCase()}/${name.toLowerCase()}"}` : "";
+  if (!m || !WDA_NAME.test(full) || u.hash) return { why: `that address names no Web Dynpro application by a plain name${help}` };
+  const extra = [...u.searchParams.keys()].filter((k) => !WDA_PARAMS.has(k.toLowerCase()));
+  if (extra.length) return { why: `open passes no parameters of an address (${extra.slice(0, 3).join(", ")}); the app opens at its first screen${help}` };
+  const config = u.searchParams.get("sap-wd-configid") ?? undefined;
+  if (config !== undefined && !WDA_NAME.test(config)) return { why: `sap-wd-configid is no plain name${help}` };
+  const client = u.searchParams.get("sap-client") ?? undefined;
+  return { app: full, ...(config ? { config: config.toUpperCase() } : {}), ...(client ? { client } : {}), ...(/^https?:/i.test(raw) ? { origin: u.origin } : {}) };
+}
+
 /**
  * A transaction code sent as "app" ("CS03", "se38", "/nSM59", "F-02", "/SCWM/MON"), upper case and without "/n";
  * undefined for anything else: a launchpad intent, a surface's name, a command (/o, /i, the logoffs EX, END, ENDE), words.

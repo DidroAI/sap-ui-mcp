@@ -17,7 +17,7 @@ import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
-import { ONE_LINE_NOTE, oneLine, writtenTransactionOf } from "../core/action.js";
+import { ONE_LINE_NOTE, oneLine, WDA_NAME, wdaOfAddress, writtenTransactionOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { originOf, startGuiTcodes } from "../core/guard.js";
@@ -27,7 +27,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -57,7 +57,7 @@ const OPS: Record<string, ControlRequest["op"]> = {
 
 const KEY_HELP = "Fiori keys: Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Back, Control+S, Control+Enter (or SAP GUI's 0, 3, 4, 11, 12).";
 const unknownKey = (action: Action) => new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")}. ${KEY_HELP}`);
-const OPEN_HELP = 'open takes the intent of a launchpad app, e.g. {"do":"open","app":"#SalesOrder-manage"} (parameters allowed: "#SalesOrder-display?SalesOrder=4711"); never a URL: the tab stays on its launchpad.';
+const OPEN_HELP = 'open takes the intent of a launchpad app, e.g. {"do":"open","app":"#SalesOrder-manage"} (parameters allowed: "#SalesOrder-display?SalesOrder=4711"), or a Web Dynpro app\'s address ("/sap/bc/webdynpro/sap/<app>"); never a URL of anything else: the tab stays on its launchpad.';
 
 /** A control whose press leaves the page: the launchpad's back and home buttons. */
 const LEAVES_PAGE = /(?:^|[-:])(backBtn|homeBtn|shell-header-logo)$/;
@@ -141,9 +141,11 @@ type RowOf = { id: string; table?: string } | { why: string } | null;
 /**
  * In the page: the id of row `row` (counted from 0) of a UI5 table or list,
  * found by the table's id from the view; null when no control of this frame
- * has that id. Runs in the browser: it uses nothing from outside itself.
+ * has that id. With `col` (a column's title or id): the control in that row's
+ * cell, or the row itself when the cell holds only text (a click there is the
+ * row's press). Runs in the browser: it uses nothing from outside itself.
  */
-export function ui5RowOf(a: { handle: string; row: number }): RowOf {
+export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowOf {
   // biome-ignore lint/suspicious/noExplicitAny: UI5 objects in the page
   type U = any;
   const sap = (window as U).sap;
@@ -328,10 +330,35 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   // A smart or an mdc table wraps the table that holds the rows.
   for (let i = 0; i < 3 && c && !c.getItems && !c.getRows; i++) c = c.getTable?.() ?? c._oTable;
   if (!c) return { why: `${h} is not a table or a list` };
+  const norm = (x: unknown) => String(x ?? "").replace(/\s+/g, " ").trim();
+  /**
+   * The row's id, or with `col` the control of its cell in that column (by the column's title, or its id or a tail of
+   * it). A cell of text alone, or one whose control takes no input or press, gives the row: a click there presses it.
+   */
+  const inCell = (row: U, cols: U[], header: (x: U) => U): RowOf => {
+    if (a.col === undefined || a.col === "") return { id: row.getId(), table };
+    const want = norm(a.col).toLowerCase();
+    const titles = cols.map((x: U) => norm(header(x)?.getText?.() ?? ""));
+    const k = cols.findIndex((x: U, i: number) => {
+      const id = String(x.getId?.() ?? "").toLowerCase();
+      return titles[i]?.toLowerCase() === want || id === want || (/[-:]$/.test(id.slice(0, id.length - want.length)) && id.endsWith(want));
+    });
+    if (k < 0) return { why: `${h} has no column "${a.col}"; its columns are: ${titles.filter(Boolean).join(" | ")}` };
+    const cell: U = (row.getCells?.() ?? [])[k];
+    if (!cell) return { id: row.getId(), table };
+    const d: Element | null = cell.getDomRef?.() ?? null;
+    const own = "a, button, input, textarea, select, [role='button'], [role='link'], [role='checkbox'], [role='switch'], [role='combobox']";
+    const inner: Element | null = d ? (d.matches?.(own) ? d : (d.querySelector?.(own) ?? null)) : null;
+    if (!inner) return { id: row.getId(), table };
+    // The control that drew that element: the cell's own, or one inside it (a link in a box).
+    const host = inner.closest?.("[data-sap-ui]");
+    const at = host && d?.contains?.(host) && host.id ? host.id : String(cell.getId());
+    return { id: at, table };
+  };
   if (typeof c.getItems === "function") {
     const items: U[] = c.getItems().filter((x: U) => !x.isA?.("sap.m.GroupHeaderListItem"));
     const it = items[a.row];
-    return it ? { id: it.getId(), table } : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
+    return it ? inCell(it, c.getColumns?.() ?? [], (x: U) => x.getHeader?.()) : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
   }
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
@@ -345,7 +372,8 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     const byIndex = rows.find((x: U) => !!data(x) && typeof x.getIndex === "function" && x.getIndex() === a.row);
     const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
     if (!r || !data(r)) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
-    return { id: r.getId(), table };
+    // A grid row has a cell for each visible column, in their order.
+    return inCell(r, (c.getColumns?.() ?? []).filter((x: U) => x.getVisible?.() !== false), (x: U) => x.getLabel?.() ?? x.getMultiLabels?.()?.[0]);
   }
   return { why: `${h} is not a table or a list` };
 }
@@ -486,7 +514,12 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     const t = titles.get(norm(title)) ?? new Set<string>();
     t.add(intent);
     titles.set(norm(title), t);
-    if (a.tcode && params.some(([k, v]) => /^sap-ui2-tcode$/i.test(k) && v.replace(/^\s*(?:\*|\/[nNoO*])?\s*/, "").split(/[\s;]/)[0]?.toUpperCase() === a.tcode)) byTcode.set(intent, app);
+    // A Web Dynpro app's tile starts it by sap-ui2-wd-app-id ("/SCMTMS/FRE_ORDER", "scmtms/fre_order/"): a name the agent wrote as a code.
+    const wdaId = (v: string) => {
+      const t = (v.trim().toUpperCase().split(/[;?\s]/)[0] ?? "").replace(/\/+$/, "");
+      return /^[A-Z0-9_]+\/[A-Z0-9_]+$/.test(t) ? `/${t}` : t;
+    };
+    if (a.tcode && params.some(([k, v]) => (/^sap-ui2-tcode$/i.test(k) && v.replace(/^\s*(?:\*|\/[nNoO*])?\s*/, "").split(/[\s;]/)[0]?.toUpperCase() === a.tcode) || (/^sap-ui2-wd-app-id$/i.test(k) && wdaId(v) === a.tcode))) byTcode.set(intent, app);
     if (want && pickable(intent)) {
       if (norm(title) === want) exact.add(intent);
       if (bo && bare.slice(1, bare.indexOf("-")).toLowerCase() === bo && !byObject.has(intent)) byObject.set(intent, app);
@@ -546,8 +579,10 @@ const DIALOG_GRACE_MS = 2500;
 export function openDialogText(app: string, dialogs: string[]): string {
   const said = dialogs.map((d) => `"${d}"`).join(", ");
   const tcode = startGuiTcodes(app)?.[0];
+  // A name that is no transaction may be a Web Dynpro application's (0.7.2 release check: S_EPM_FPM_PO).
+  const wda = tcode && WDA_NAME.test(tcode) ? ` If it is a Web Dynpro application, open it with {"do":"open","app":"#Shell-startWDA?sap-ui2-wd-app-id=${tcode}"}; else` : "";
   const instead = tcode && /invalid transaction|transaction .*(?:does not exist|failed)/i.test(said)
-    ? ` ${tcode} is no transaction of this system: search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps).`
+    ? ` ${tcode} is no transaction of this system.${wda || " Instead,"} search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps).`
     : " Look at the screen, then choose another app.";
   return `open ${app}: SAP answered in a browser dialog ${said} (closed by the server), and nothing was opened.${instead}`;
 }
@@ -1182,6 +1217,13 @@ export class FioriDriver implements Driver {
   private async assessHere(action: Action, options: AssessOptions): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
+      // A Web Dynpro app's address (field test 2026-12-12, F15: refused as a URL, so no WDA task could start): the
+      // launchpad's own start of it, Shell-startWDA, judged and opened as that intent.
+      const wda = await this.startWda(action);
+      if (wda) {
+        const { resolved: _r, named: _n, ...judged } = await this.assessHere({ ...action, app: wda }, options);
+        return { ...judged, app: wda };
+      }
       const app = intentOf(action.app);
       // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
       // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
@@ -1259,6 +1301,26 @@ export class FioriDriver implements Driver {
     const whole = hit?.result.facts ? hit.result.id : undefined;
     const told = await editing(judged);
     return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
+  }
+
+  /**
+   * The Shell-startWDA intent that opens the Web Dynpro app an open's address names ("/sap/bc/webdynpro/sap/x"), on
+   * this tab's host and client; undefined when "app" is no such address. An address that cannot open here is refused.
+   */
+  private async startWda(action: Action): Promise<string | undefined> {
+    const w = typeof action.app === "string" ? wdaOfAddress(action.app) : undefined;
+    if (!w) return undefined;
+    const sent = String(action.app).trim().slice(0, 120);
+    if ("why" in w) throw new ActionError(`open ${sent}: ${w.why}. Nothing was opened.`);
+    const here = originOf({ url: this.page.url() });
+    if (w.origin && here && w.origin.toLowerCase() !== here.toLowerCase())
+      throw new ActionError(`open ${sent}: that address is on ${w.origin}, and this tab on ${here}; nothing was opened. Open it in a session of that host (sap_sessions lists them).`);
+    if (w.client && this.info.client && w.client !== this.info.client) throw new ActionError(`open ${sent}: that address is for client ${w.client}, and this tab is logged on to client ${this.info.client}; nothing was opened.`);
+    if (action.key !== undefined) throw new ActionError('open\'s "key" opens an object of a launchpad app; a Web Dynpro app opens at its first screen: open it without "key".');
+    const intent = `#Shell-startWDA?sap-ui2-wd-app-id=${w.app}${w.config ? `&sap-ui2-wd-conf-id=${w.config}` : ""}`;
+    const can = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: intent }), 8000, { apps: [] } as Awaited<ReturnType<typeof ui5Apps>>);
+    if (can.ok === false) throw new ActionError(`open ${sent}: this launchpad cannot start Web Dynpro apps (#Shell-startWDA), so nothing was opened. Press a tile that starts the app (search the launchpad for its title).`);
+    return intent;
   }
 
   /**
@@ -1513,7 +1575,17 @@ export class FioriDriver implements Driver {
       if (win === "restored") throw (r.status === "TARGET" || r.status === "FOCUSENTER") && !/performing/i.test((e as Error).message) ? new WindowRestored() : new ActionError(RESTORED_LOOK);
       if (win === "minimised") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}). ${windowNote(win)}`);
       const hint = windowNote(win);
-      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${popup ? "a popup covers it; answer or close the popup first" : /Table|List|Tree/.test(r.note) && typeof action.row !== "number" ? `no popup is open; name a row: {"do":"${action.do}","id":"${id}","row":0}` : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`}.${hint ? ` ${hint}` : ""}`);
+      // A popup covers it only when it is outside the popup on top (field test 2026-12-12, F7: a row of the value help
+      // itself was said to be covered by that value help).
+      const covered = popup && !(await Promise.resolve().then(() => target.evaluate(ui5InTopPopup, undefined, { timeout: 1000 })).catch(() => false));
+      const why = covered
+        ? "a popup covers it; answer or close the popup first"
+        : /Table|List|Tree/.test(r.note) && typeof action.row !== "number"
+          ? `${popup ? "it is in the popup on top, but" : "no popup is open;"} name a row: {"do":"${action.do}","id":"${id}","row":0}`
+          : popup
+            ? `it is in the popup on top, but hidden or not ready: act on a control it holds (sap_look {"id":"${id}"} lists them)`
+            : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`;
+      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${why}.${hint ? ` ${hint}` : ""}`);
     } finally {
       await unmark();
     }
@@ -1589,15 +1661,15 @@ export class FioriDriver implements Driver {
    * assess and act both go through it, so the row judged is the row acted on.
    */
   private async onRow(action: Action, ui5: Frame[]): Promise<{ action: Action; table?: string } | undefined> {
-    if (typeof action.row !== "number" || !ROW_VERBS.has(action.do) || action.col !== undefined || !action.id) return undefined;
+    if (typeof action.row !== "number" || !ROW_VERBS.has(action.do) || !action.id) return undefined;
     for (const f of ui5) {
-      const r = await f.evaluate(ui5RowOf, { handle: String(action.id), row: action.row }).catch((): RowOf => null);
+      const r = await f.evaluate(ui5RowOf, { handle: String(action.id), row: action.row, ...(action.col !== undefined ? { col: String(action.col) } : {}) }).catch((): RowOf => null);
       if (!r) continue;
       if ("why" in r) {
         if (/is not a table or a list$/.test(r.why)) return undefined;
         throw new ActionError(r.why);
       }
-      const { row: _row, ...rest } = action;
+      const { row: _row, col: _col, ...rest } = action;
       return { action: { ...rest, id: r.id }, ...(r.table ? { table: r.table } : {}) };
     }
     return undefined;
@@ -1620,7 +1692,7 @@ export class FioriDriver implements Driver {
 
   /** Opens a launchpad app by its intent: the launchpad's own hash, on the page the tab is on. */
   private async open(action: Action): Promise<string> {
-    const app = intentOf(action.app);
+    const app = intentOf(action.app) ?? (await this.startWda(action));
     if (!app) throw new ActionError(OPEN_HELP);
     // A browser dialog the open raised blocks the page, and every read of it, until it is answered: "Invalid
     // transaction code" for a word Shell-startGUI took for a transaction (0.7.2 release check: two runs hung 900 s).

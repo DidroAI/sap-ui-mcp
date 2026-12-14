@@ -42,13 +42,13 @@ export class FakeEl {
   matches(sel: string) {
     return sel.split(",").some((s) => s.trim() === this.tag);
   }
-  closest() {
+  closest(_sel?: string): FakeEl | null {
     return null;
   }
-  querySelector() {
+  querySelector(_sel?: string): FakeEl | null {
     return null;
   }
-  querySelectorAll() {
+  querySelectorAll(_sel?: string): FakeEl[] {
     return [];
   }
 }

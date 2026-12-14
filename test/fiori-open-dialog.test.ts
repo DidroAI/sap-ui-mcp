@@ -74,7 +74,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     expect(Date.now() - t0).toBeLessThan(12_000);
     expect("error" in r && r.error instanceof ActionError).toBe(true);
     expect(String((r as { error: Error }).error.message)).toBe(
-      'open #Shell-startGUI?sap-ui2-tcode=S_EPM_FPM_PO: SAP answered in a browser dialog "Invalid transaction code S_EPM_FPM_PO Start of transaction failed (rc=1)." (closed by the server), and nothing was opened. S_EPM_FPM_PO is no transaction of this system: search the launchpad for the task\'s words ({"do":"open","app":"<words>"} names its apps).',
+      'open #Shell-startGUI?sap-ui2-tcode=S_EPM_FPM_PO: SAP answered in a browser dialog "Invalid transaction code S_EPM_FPM_PO Start of transaction failed (rc=1)." (closed by the server), and nothing was opened. S_EPM_FPM_PO is no transaction of this system. If it is a Web Dynpro application, open it with {"do":"open","app":"#Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO"}; else search the launchpad for the task\'s words ({"do":"open","app":"<words>"} names its apps).',
     );
     // The page answers again: the launchpad went home.
     await page.waitForFunction(() => location.hash === "#Shell-home", undefined, { timeout: 5000 });
