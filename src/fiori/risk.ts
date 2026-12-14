@@ -267,12 +267,17 @@ export function displayIntent(app: string | undefined): boolean {
 }
 /**
  * A link of a quick view (sap.m.QuickView, QuickViewCard) or of a smart link's popover of navigation targets: UI5
- * makes it from the target's address and presses it with its own handler, which navigates there. It is judged by
- * that address (a display app: navigation) and by what the page listens to on the popover; a handler of the link's
- * own named for a write is judged as such first.
+ * makes it from the target's address and presses it with its own handler, which navigates there (one with no name,
+ * or "press": seen live). It is judged by that address (a display app: navigation) and by what the page runs on the
+ * popover. A handler of the link's own with another name is the app's: the link is judged by the rules below.
  */
+export const QUICK_VIEW_RULE = "link of a quick view to a display app";
 const quickViewLink = (f: ControlFacts) =>
-  isLink(f) && !!f.quickView && displayIntent(appOf(address(f))) && !(f.handlers ?? []).some(handlerWrites) && (f.quickView.handlers ?? []).every(movesOnly);
+  isLink(f) &&
+  !!f.quickView &&
+  displayIntent(appOf(address(f))) &&
+  (f.handlers ?? []).every((h) => h === ANONYMOUS || h === "press" || movesOnly(h)) &&
+  (f.quickView.handlers ?? []).every(movesOnly);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
  * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
@@ -494,7 +499,7 @@ export const RULES: Rule[] = [
   { name: "text says it writes", risk: "commit", when: (f) => (isButton(f) || isPressable(f)) && !!commitText(f.text) },
   // A link in a quick view to a display app ("Manage Journal Entries" to #AccountingDocument-manageV2?…; bench 0.7.2,
   // O2C-08 and REP-03): UI5's own press handler only navigates there. Links to change or create apps are judged below.
-  { name: "link of a quick view to a display app", risk: "navigate", when: quickViewLink },
+  { name: QUICK_VIEW_RULE, risk: "navigate", when: quickViewLink },
   { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
   { name: "agrees to a filter, sort or layout dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && personalizes(f, ctx) },

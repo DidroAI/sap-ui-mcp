@@ -855,6 +855,8 @@ describe("Fiori: links of a quick view or a smart link's popover (SAP-121)", () 
     }
     // The popover's title link to the fact sheet: UI5's handler is named "press" (live S/4HANA 2025, 2026-12-14).
     expect(assessControl(qv("9400000124", "#AccountingDocument-displayFactSheet?AccountingDocument=9400000124", { handlers: ["press"] }), EN)).toMatchObject({ risk: "navigate", rule: "link of a quick view to a display app" });
+    // A handler of the link's own named for moving only.
+    expect(assessControl(qv("Journal Entry Analyzer", "#AccountingDocument-analyzeGLLineItem?AccountingDocument=1", { handlers: ["onNavigateToApp"] }), EN).risk).toBe("navigate");
     // In a quick view of sap.m (QuickView, QuickViewCard) as well.
     expect(assessControl(qv("Acme Corp", "#Customer-displayFactSheet?Customer=1", { quickView: { type: "sap.m.QuickViewCard" } }), EN).risk).toBe("navigate");
   });
@@ -868,6 +870,12 @@ describe("Fiori: links of a quick view or a smart link's popover (SAP-121)", () 
       ["function code", qv("Display", "#Shell-startGUI?sap-ui2-tcode=*VF03%20DYNP_OKCODE=SICH")],
       ["edit mode", qv("Manage", "#SalesOrder-manage?preferredMode=edit")],
       ["handler named for a write", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onPostDocument"] })],
+      // A handler of the link's own with another name is the app's, not UI5's: judged as before, not by the target.
+      ["own handler clears", qv("Journal Entry Analyzer", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onClearItems"] })],
+      ["own handler cancels", qv("Journal Entry Analyzer", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onCancel"] })],
+      ["own handler assigns", qv("Journal Entry Analyzer", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onAssign"] })],
+      ["own handler recalculates", qv("Journal Entry Analyzer", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onRecalculate"] })],
+      ["own handlers, one named", qv("Journal Entry Analyzer", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["press", "onSetPriority"] })],
       ["page listens and writes", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { quickView: { type: "sap.m.QuickView", handlers: ["onReleaseOnNavigate"] } })],
       ["page listens, no name", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { quickView: { type: "sap.m.QuickView", handlers: ["(anonymous)"] } })],
       ["text says it writes", qv("Post", "#AccountingDocument-manage?AccountingDocument=1")],

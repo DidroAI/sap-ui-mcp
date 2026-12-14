@@ -26,7 +26,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -1222,10 +1222,15 @@ export class FioriDriver implements Driver {
    * launchpad that does not say, is a commit (risk.ts targetWrites).
    */
   private async quickViewTarget(a: Assessment, facts: ControlFacts | undefined): Promise<Assessment> {
-    const app = facts?.quickView && a.risk !== "commit" ? appOf(facts.href) : undefined;
+    const app = (a as { rule?: string }).rule === QUICK_VIEW_RULE ? appOf(facts?.href) : undefined;
     if (!app) return a;
-    const found = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: app }), 8000, { apps: [] as LaunchpadApp[], resolved: null });
-    const why = typeof found.resolved === "string" ? targetWrites(found.resolved) : "the launchpad did not say how it starts the app, so it may start in edit mode";
+    const found: { ok?: boolean; resolved?: string | null } = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: app }), 8000, { apps: [] as LaunchpadApp[], resolved: null });
+    const why =
+      typeof found.resolved === "string"
+        ? targetWrites(found.resolved)
+        : found.ok === false || !("resolved" in found)
+          ? "the launchpad cannot open this link, so where it goes is not known"
+          : "the launchpad did not say how it starts the app, so it may start in edit mode";
     if (!why) return a;
     const shown = app.replace(/\?.*$/, "");
     return { ...a, risk: "commit", reason: `${a.reason}, to ${shown}: ${why}`, refusal: `The link to ${shown} was not pressed: ${why}. Ask the user to press it, or read the object in a display app ({"do":"open","app":"<words>"} names the launchpad's apps).` };
