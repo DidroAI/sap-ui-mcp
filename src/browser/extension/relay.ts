@@ -401,7 +401,8 @@ export class ExtensionRelay {
         } catch {
           return;
         }
-        if (isObject(msg)) this.onExtensionMessage(msg);
+        // A socket that is no longer the extension (closed by the relay, then replaced) answers nothing.
+        if (isObject(msg) && this.ext?.ws === ws) this.onExtensionMessage(msg);
         return;
       }
       if (isBinary || bytes.length > PRE_AUTH_MAX_BYTES) {

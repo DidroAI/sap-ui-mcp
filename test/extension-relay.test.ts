@@ -430,6 +430,32 @@ describe("handshake", () => {
     expect(await relay.waitForExtension(50)).toBe(true);
     fresh.client.ws.close();
   });
+  test("a late frame from an extension the relay closed does not answer the next extension's request", async () => {
+    const relay = await startRelay();
+    const old = await FakeExtension.connect(relay);
+    // The old extension reads nothing more, so it does not answer the relay's close: its socket stays closing.
+    const raw = (old.client.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+    raw.pause();
+    old.client.ws.send(JSON.stringify({ type: "ping" })); // a text frame: the relay closes with 4003
+    const internal = relay as unknown as { ext?: { ws: WebSocket }; request(type: string, fields?: Msg): Promise<unknown> };
+    for (let i = 0; i < 500 && internal.ext?.ws.readyState === WebSocket.OPEN; i++) await new Promise((r) => setTimeout(r, 10));
+    const oldSocket = internal.ext?.ws;
+    expect(oldSocket?.readyState).toBe(WebSocket.CLOSING);
+    const fresh = await FakeExtension.connect(relay);
+    fresh.onCdp = () => new Promise(() => {}); // the new extension has not answered yet
+    let answer: unknown = "pending";
+    void internal.request("cdp", { method: "Runtime.evaluate" }).then((r) => (answer = r), (e: Error) => (answer = e.message));
+    await fresh.client.next((m) => m.type === "cdp");
+    // The old extension's late answer to the same id, sealed with its own keys, then its close.
+    old.send({ id: 1, result: { result: "stale" } });
+    old.client.ws.close();
+    raw.resume();
+    for (let i = 0; i < 500 && oldSocket?.readyState !== WebSocket.CLOSED; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(oldSocket?.readyState).toBe(WebSocket.CLOSED);
+    expect(answer).toBe("pending");
+    expect(relay.extensionInfo()).toMatchObject({ connected: true });
+    fresh.client.ws.close();
+  });
   test("no auth within the timeout closes with 4000", async () => {
     const relay = await startRelay({ authTimeoutMs: 100 });
     const c = await Client.connect(`ws://127.0.0.1:${relay.port}/extension`, EXT_ORIGIN);
