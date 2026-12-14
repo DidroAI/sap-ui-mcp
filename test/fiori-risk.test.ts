@@ -838,7 +838,7 @@ describe("Fiori: reads refused by their labels in the field test run under write
 describe("Fiori: links of a quick view or a smart link's popover (SAP-121)", () => {
   const off = policyFromEnv({ SAP_WRITE: "off" });
   const popover = { dialog: { type: "sap.m.Popover", title: "1400000003", text: "1400000003 Journal Entry Analyzer Manage Journal Entries" } };
-  const qv = (text: string, href: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Link", id: "__link51", text, href, handlers: ["(anonymous)"], quickView: { type: "sap.ui.mdc.link.Panel" }, ...popover, ...more });
+  const qv = (text: string, href: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Link", id: "__link51", text, href, handlers: ["(anonymous)"], quickView: { type: "sap.ui.comp.navpopover.Panel" }, ...popover, ...more });
   const run = (f: ControlFacts) => decide(off, normalizeAction({ do: "press", id: f.id }), assessAction({ do: "press", id: f.id }, f, EN)).run;
   test("a link to a display app runs with writes off", () => {
     for (const [text, href] of [
@@ -853,6 +853,8 @@ describe("Fiori: links of a quick view or a smart link's popover (SAP-121)", () 
       expect([text, a.risk]).toEqual([text, "navigate"]);
       expect([text, run(qv(text, href))]).toEqual([text, true]);
     }
+    // The popover's title link to the fact sheet: UI5's handler is named "press" (live S/4HANA 2025, 2026-12-14).
+    expect(assessControl(qv("9400000124", "#AccountingDocument-displayFactSheet?AccountingDocument=9400000124", { handlers: ["press"] }), EN)).toMatchObject({ risk: "navigate", rule: "link of a quick view to a display app" });
     // In a quick view of sap.m (QuickView, QuickViewCard) as well.
     expect(assessControl(qv("Acme Corp", "#Customer-displayFactSheet?Customer=1", { quickView: { type: "sap.m.QuickViewCard" } }), EN).risk).toBe("navigate");
   });

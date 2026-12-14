@@ -22,20 +22,26 @@ const ANALYZER = "#AccountingDocument-analyzeGLLineItem?AccountingDocument=14000
 const CHANGE = "#BillingDocument-changeBillingDocument?BillingDocument=90000001";
 
 /**
- * A smart link in a table cell opened a popover whose panel (sap.ui.mdc.link.Panel) holds links UI5 made with a press
- * handler of its own. `listens`: what the page listens to on the smart link when a link of its popover is pressed.
+ * A smart link in a table cell opened its popover (sap.ui.comp.navpopover.Panel in a Popover of the smart link), as
+ * live on S/4HANA 2025 (2026-12-14): its title link to the fact sheet has UI5's handler "press", the links of its
+ * targets a bound handler with no name. `listens`: what the page listens to on the smart link when a link of its
+ * popover is pressed.
  */
 function popoverPage(listens: string[] = []) {
-  const smart = new FakeControl({ type: "sap.ui.comp.navpopover.SmartLink", id: "__link0-__clone4", isA: ["sap.m.Link"], props: { text: "1400000003" }, handlers: { navigate: listens } });
-  const popover = new FakeControl({ type: "sap.m.Popover", id: "popover-popover", isA: ["sap.m.Popover"], props: { title: "1400000003" } });
+  const smart = new FakeControl({ type: "sap.ui.comp.navpopover.SmartLink", id: "app--LinkAccountingDocument-__clone24", isA: ["sap.m.Link"], props: { text: "9400000001" }, handlers: { press: ["(anonymous)"], navigate: listens } });
+  const info = new FakeControl({ type: "sap.ui.comp.navpopover.SmartLinkFieldInfo", id: "__link4-nsl", parent: smart });
+  const responsive = new FakeControl({ type: "sap.m.ResponsivePopover", id: "popover", parent: info });
+  const popover = new FakeControl({ type: "sap.m.Popover", id: "popover-popover", isA: ["sap.m.Popover"], parent: responsive, props: { title: "9400000001" } });
   popover._oOpenBy = smart;
-  const panel = new FakeControl({ type: "sap.ui.mdc.link.Panel", id: "panel", parent: popover });
-  const link = (id: string, text: string, href: string) => new FakeControl({ type: "sap.m.Link", id, isA: ["sap.m.Link"], parent: panel, props: { text, href, enabled: true }, handlers: { press: ["onPressLink"] } });
-  const analyzer = link("__link51", "Journal Entry Analyzer", ANALYZER);
-  const change = link("__link52", "Change Billing Documents", CHANGE);
-  // A link of the app's own view, outside any quick view, with the same handler name.
-  const plain = new FakeControl({ type: "sap.m.Link", id: "app--other", isA: ["sap.m.Link"], props: { text: "Journal Entry Analyzer", href: ANALYZER, enabled: true }, handlers: { press: ["onPressLink"] } });
-  return [smart, popover, panel, analyzer, change, plain];
+  const panel = new FakeControl({ type: "sap.ui.comp.navpopover.Panel", id: "app--navpopover---AccountingDocument", parent: popover });
+  const box = new FakeControl({ type: "sap.m.VBox", id: "__vbox3", parent: panel });
+  const link = (id: string, text: string, href: string, handler: string) => new FakeControl({ type: "sap.m.Link", id, isA: ["sap.m.Link"], parent: box, props: { text, href, enabled: true }, handlers: { press: [handler] } });
+  const title = link("__link26", "9400000001", "#AccountingDocument-displayFactSheet?AccountingDocument=9400000001", "press");
+  const analyzer = link("__link51", "Journal Entry Analyzer", ANALYZER, "(anonymous)");
+  const change = link("__link52", "Change Billing Documents", CHANGE, "(anonymous)");
+  // A link of the app's own view, outside any quick view, with the same handler.
+  const plain = new FakeControl({ type: "sap.m.Link", id: "app--other", isA: ["sap.m.Link"], props: { text: "Journal Entry Analyzer", href: ANALYZER, enabled: true }, handlers: { press: ["(anonymous)"] } });
+  return [smart, info, responsive, popover, panel, box, title, analyzer, change, plain];
 }
 
 const verdict = (id: string, policy = off) => {
@@ -47,12 +53,13 @@ const verdict = (id: string, policy = off) => {
 describe("the reader: a link of a quick view or a smart link's popover", () => {
   test("names its container and what the page listens to there", () => {
     installPage(popoverPage(["onNavigateTargets"]));
-    expect(verdict("__link51").facts?.quickView).toEqual({ type: "sap.ui.mdc.link.Panel", handlers: ["onNavigateTargets"] });
+    expect(verdict("__link51").facts?.quickView).toEqual({ type: "sap.ui.comp.navpopover.Panel", handlers: ["onNavigateTargets"] });
     expect(verdict("app--other").facts?.quickView).toBeUndefined();
   });
   test("a link to a display app runs with writes off; one to a change app and the app's own link do not", () => {
     installPage(popoverPage());
     expect(verdict("__link51").run).toBe(true);
+    expect(verdict("__link26").run).toBe(true);
     expect(verdict("__link52").run).toBe(false);
     expect(verdict("app--other").run).toBe(false);
     expect(verdict("__link52", on).run).toBe(true);
