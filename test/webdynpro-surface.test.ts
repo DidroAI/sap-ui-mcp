@@ -14,8 +14,10 @@ import { readSigns } from "../src/browser/classify.js";
 import { readOf } from "../src/cli/route.js";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
+import { Registry } from "../src/core/registry.js";
 import type { Surface } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
+import { sessionLine } from "../src/server.js";
 import { webdynproSurface } from "../src/webdynpro/index.js";
 import { webguiSurface } from "../src/webgui/index.js";
 import { devToolsActivePort } from "./devtools-port.js";
@@ -41,6 +43,11 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     "/portal/alias/order": WDA_ECC_MIN,
     "/sap/bc/webdynpro/ztest/ovp": wdaOvp("s4"),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM,
+    // GitHub #183: the page names its system in its form's action (made-up host and session part).
+    "/sap/bc/webdynpro/zdev/book": WDA_MIN.replace(
+      "<body>",
+      `<body><form id="sap.client.SsrClient.form" method="post" action="/sap/bc/webdynpro/zdev/book?sap-contextid=${encodeURIComponent("SID:ANON:vhcala4hci_DEV_00:MADEUPSESSION0123")}"></form>`,
+    ),
   };
 
   /** Why Chrome or the page server did not start: said by the first test, by its name (a failed hook is "(unnamed)"). */
@@ -62,8 +69,12 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         const html = pages[path] ?? "<!doctype html><title>Not SAP</title>";
         // SAP's session cookie names the system and client (webgui/screen.ts cookieIdentity); a logon page sets none.
         const headers: Record<string, string> = { "content-type": "text/html" };
-        if (html !== WDA_LOGON) headers["set-cookie"] = "SAP_SESSIONID_ZTS_100=abc; Path=/";
-        return new Response(html, { headers });
+        const out = new Headers(headers);
+        if (html !== WDA_LOGON) out.append("set-cookie", "SAP_SESSIONID_ZTS_100=abc; Path=/");
+        // Two clients of one system logged on at one host (#183), and another system's 110 there too: the cookies cannot
+        // tell this tab's system. The path keeps them from the other tests' tabs.
+        if (path.startsWith("/sap/bc/webdynpro/zdev/")) for (const c of ["DEV_100", "DEV_110", "QAS_110"]) out.append("set-cookie", `SAP_SESSIONID_${c}=abc; Path=/sap/bc/webdynpro/zdev`);
+        return new Response(html, { headers: out });
       },
     });
     base = `http://127.0.0.1:${server.port}`;
@@ -277,6 +288,26 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect(await rejected(d.assess(normalizeAction({ do: "open", app: "http://evil.example/x" })))).toThrow("open takes a Web Dynpro application by its name");
       expect(await rejected(d.act(normalizeAction({ do: "open", app: "/ZTEST/OVP?x=1" })))).toThrow("open takes a Web Dynpro application by its name");
       expect(requested).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  test("two clients of one system at one host: the tab is listed with the system its page names and the address's client (#183)", async () => {
+    const p = await context.newPage();
+    await p.goto(`${base}/sap/bc/webdynpro/zdev/book?sap-client=110&sap-language=EN`);
+    try {
+      const names = (await context.cookies(p.url())).map((c) => c.name);
+      expect(names).toEqual(expect.arrayContaining(["SAP_SESSIONID_DEV_100", "SAP_SESSIONID_DEV_110", "SAP_SESSIONID_QAS_110"]));
+      expect(await listed("/zdev/book")).toHaveLength(1);
+      const { sessions } = await new Registry([surface], policyFromEnv({ SAP_ALLOW_SYSTEMS: "DEV/100,DEV/110" })).discover();
+      const i = sessions.findIndex((s) => s.url?.endsWith("/zdev/book"));
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(sessionLine(sessions[i]!, i, false)).toMatch(/webdynpro DEV \(110\) /);
+      expect(sessionLine(sessions[i]!, i, false)).not.toContain("MADEUPSESSION");
+      // The other tests' system is not on the list: hidden, not taken for DEV.
+      expect(sessions.every((s) => s.system === "DEV")).toBe(true);
+      expect((await webdynproSurface({ SAP_CHROME_CDP: cdp }).discover()).find((s) => s.url?.endsWith("/zdev/book"))?.system).toBe("DEV");
     } finally {
       await p.close();
     }

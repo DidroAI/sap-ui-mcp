@@ -18,7 +18,7 @@ import { screenshotTab } from "../browser/window.js";
 import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { cookieIdentity } from "../webgui/screen.js";
+import { sessionCookies } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
 import { WDA_NAME } from "../core/action.js";
@@ -66,14 +66,31 @@ export function focusChain(): { ids: string[]; press: boolean } {
   return { ids, press };
 }
 
-/** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
+/**
+ * The system and client a frame runs on. The client is the address's sap-client (SAP rewrites it to the client logged
+ * on to). The system is the one the page names (WdaFacts.system) unless the host's session cookies for that client
+ * name only other systems: then page and cookie disagree and the system is unknown. A page that names none: the
+ * cookie, when one logon of the host fits the client (webgui/screen.ts cookieIdentity).
+ */
+export function identityOf(f: Pick<WdaFacts, "client" | "system"> | undefined, cookies: { system: string; client: string }[]): { system?: string; client?: string } {
+  const client = f?.client || "";
+  const fits = client ? cookies.filter((c) => c.client === client) : cookies;
+  const only = (ids: { system: string; client: string }[]) => (ids.length === 1 ? ids[0] : undefined);
+  if (f?.system) {
+    if (fits.length && !fits.some((c) => c.system === f.system)) return client ? { client } : {};
+    const mine = client || only(fits.filter((c) => c.system === f.system))?.client;
+    return { system: f.system, ...(mine ? { client: mine } : {}) };
+  }
+  const c = only(client ? fits : cookies);
+  if (c) return { system: c.system, client: client || c.client };
+  return client ? { client } : {};
+}
+
 async function systemOf(frame: Frame, f: WdaFacts | undefined): Promise<{ system?: string; client?: string }> {
-  const c = await Promise.resolve()
-    .then(() => cookieIdentity(frame.page(), frame.url()))
-    .catch(() => ({}) as { system?: string; client?: string });
-  // The cookie names a logon of this host; the address's client, when it has one, is the one this page runs in.
-  if (f?.client && c.client && c.client !== f.client) return { client: f.client };
-  return { ...c, ...(f?.client ? { client: f.client } : {}) };
+  const cookies = await Promise.resolve()
+    .then(() => sessionCookies(frame.page(), frame.url()))
+    .catch(() => [] as { system: string; client: string }[]);
+  return identityOf(f, cookies);
 }
 
 /** The screen of a frame just read, or an ActionError that says why there is none. */

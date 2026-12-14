@@ -83,6 +83,17 @@ describe("sap_sessions and the registry", () => {
       `1 launchpad session(s) at ${FLP} hidden: SAP names no system there. To allow them, the user adds origin:${FLP} to SAP_ALLOW_SYSTEMS.`,
     ]);
   });
+  test("a hidden Web GUI or Web Dynpro tab that names no system is said apart, with what to do (GitHub #183)", async () => {
+    const wda = new FakeSurface("webdynpro");
+    wda.add({ id: "chrome:1", url: "https://sap.test/sap/bc/webdynpro/sap/app" });
+    wda.add({ id: "chrome:2", system: "PRD", client: "100" });
+    const found = await new Registry([wda], policyFromEnv({ SAP_ALLOW_SYSTEMS: "DEV" })).discover();
+    expect(found.sessions).toEqual([]);
+    expect(hiddenLines(found)).toEqual([
+      "1 session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.",
+      "1 browser tab(s) hidden: SAP shows no system for them, so SAP_ALLOW_SYSTEMS cannot allow them. With logons to two clients of one host, open each tab from an address with its sap-client.",
+    ]);
+  });
   test("a driver that checks again before it acts in an app's frame gets the list's check, only while a list is set", async () => {
     for (const [env, set] of [[{ SAP_ALLOW_SYSTEMS: `origin:${FLP}` }, true], [{}, false]] as const) {
       const fiori = new FakeSurface("fiori");
