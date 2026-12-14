@@ -12,12 +12,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ChromeTab } from "../src/browser/chrome.js";
 import { normalizeAction, wdaOfAddress } from "../src/core/action.js";
-import { decide, listRefusal, policyFromEnv, tcodeOf } from "../src/core/guard.js";
+import { asJudged, decide, listRefusal, policyFromEnv, tcodeOf } from "../src/core/guard.js";
 import type { Action, Assessment, SessionInfo } from "../src/core/types.js";
 import { FioriDriver, ui5RowOf } from "../src/fiori/driver.js";
 import { ui5Control, ui5InTopPopup, ui5Look } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { assessWda } from "../src/webdynpro/assess.js";
+import { WebDynproDriver } from "../src/webdynpro/driver.js";
+import type { Page } from "playwright-core";
 import { FakeSurface } from "./fakes.js";
 import { FakeControl, FakeEl, installPage, namedModelTreeTable, removePage } from "./fiori-fixtures.js";
 
@@ -129,6 +131,20 @@ describe("F6: a table's row and column are the ones acted on, and the answer nam
     const { controls } = materialDocuments();
     installPage(controls);
     expect(ui5Control({ handle: "__clone1", op: "click" }).note).toContain("(row 1: 4900000002 | 2026 | Supplier 1)");
+  });
+
+  test("a password cell in the row is *** in the answer, never its value", () => {
+    const items: FakeControl[] = [];
+    const table = new FakeControl({ type: "sap.m.Table", id: "app::Users--table", isA: ["sap.m.Table", "sap.m.ListBase"], methods: { getItems: () => items } });
+    const pw = new FakeControl({ type: "sap.m.Input", id: "app::Users--pw-__clone0", isA: ["sap.m.Input", "sap.m.InputBase"], props: { type: "Password", value: "s3cret" }, methods: { getValue: () => "s3cret" } });
+    const cells = [textCell("__user0", "alice"), pw];
+    const item = new FakeControl({ type: "sap.m.ColumnListItem", id: "app::Users--table-__clone0", isA: ["sap.m.ListItemBase", "sap.m.ColumnListItem"], parent: table, methods: { getCells: () => cells, getType: () => "Navigation" } });
+    pw.spec.parent = item;
+    items.push(item);
+    installPage([table, item, pw]);
+    const note = String(ui5Control({ handle: "Users--table-__clone0", op: "click" }).note);
+    expect(note).toContain("(row 0: alice | ***)");
+    expect(note).not.toContain("s3cret");
   });
 
   test("a click on a table as a whole is refused with the row to name: it would open whatever row is in its middle", () => {
@@ -327,6 +343,10 @@ describe("F15: a Web Dynpro app's address", () => {
     expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list")).toEqual({ app: "ZTEST_LIST" });
     expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list/?sap-wd-configid=ztest_cfg&sap-language=EN")).toEqual({ app: "ZTEST_LIST", config: "ZTEST_CFG" });
     expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list?ORDER=4711")).toEqual({ why: 'open passes no parameters of an address (ORDER); the app opens at its first screen: open it with {"do":"open","app":"/sap/bc/webdynpro/sap/ztest_list"}' });
+    // Keys in any case are read, not dropped; one key with two values is refused.
+    expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list?SAP-WD-CONFIGID=ztest_cfg&SAP-CLIENT=200")).toEqual({ app: "ZTEST_LIST", config: "ZTEST_CFG", client: "200" });
+    expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list?sap-client=100&SAP-Client=200")).toEqual({ why: 'sap-client is given twice, as 100 and 200: open it with {"do":"open","app":"/sap/bc/webdynpro/sap/ztest_list"}' });
+    expect(wdaOfAddress("/sap/bc/webdynpro/sap/ztest_list?sap-client=100&sap-client=100")).toEqual({ app: "ZTEST_LIST", client: "100" });
     expect(wdaOfAddress("/sap/bc/webdynpro/sap/a%2Fb")).toHaveProperty("why");
     expect(wdaOfAddress("/sap/bc/webdynpro/../../ui2/flp")).toHaveProperty("why");
     for (const not of ["#SalesOrder-manage", "ZTEST_LIST", "/ZNS/ZTEST_ORDER", "https://flp.test/sap/bc/ui2/flp#Shell-home"]) expect(wdaOfAddress(not)).toBeUndefined();
@@ -354,10 +374,33 @@ describe("F15: a Web Dynpro app's address", () => {
     expect(w.opened).toEqual(["#Shell-startWDA?sap-ui2-wd-app-id=ZTEST_LIST"]);
   });
 
+  test('in a launchpad tab: "config" opens that configuration, as in a Web Dynpro tab; named twice or without an address, refused', async () => {
+    const w = world([]);
+    const action = normalizeAction({ do: "open", app: "/sap/bc/webdynpro/sap/s_epm_fpm_po", config: "my_cfg" });
+    const a = await w.driver.assess(action);
+    expect(a).toMatchObject({ risk: "navigate", app: "#Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO&sap-ui2-wd-conf-id=MY_CFG" });
+    // Acted as judged (the server acts with asJudged's action), and acted on directly: that configuration opens.
+    expect(await w.driver.act(asJudged(action, a))).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO&sap-ui2-wd-conf-id=MY_CFG");
+    expect(await w.driver.act(action)).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO&sap-ui2-wd-conf-id=MY_CFG");
+    expect(w.opened).toEqual(["#Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO&sap-ui2-wd-conf-id=MY_CFG", "#Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO&sap-ui2-wd-conf-id=MY_CFG"]);
+    const refused: [Record<string, unknown>, string][] = [
+      [{ app: "/sap/bc/webdynpro/sap/s_epm_fpm_po?sap-wd-configid=other_cfg", config: "my_cfg" }, 'the address names configuration OTHER_CFG, and "config" MY_CFG'],
+      [{ app: "#PurchaseOrder-manage", config: "my_cfg" }, 'open\'s "config" is a Web Dynpro app\'s configuration'],
+      [{ app: "#Shell-startWDA?sap-ui2-wd-app-id=S_EPM_FPM_PO", config: "my_cfg" }, 'open\'s "config" is a Web Dynpro app\'s configuration'],
+    ];
+    for (const [x, why] of refused) {
+      const v = world([]);
+      expect(await v.driver.assess(normalizeAction({ do: "open", ...x })).catch((e: Error) => e.message)).toContain(why);
+      expect(await v.driver.act(normalizeAction({ do: "open", ...x })).catch((e: Error) => e.message)).toContain(why);
+      expect(v.opened).toEqual([]);
+    }
+  });
+
   test("in a launchpad tab: another host, another client, parameters, a key or a launchpad that cannot start it are refused, and nothing opens", async () => {
     const cases: [string, Record<string, unknown>, string, Parameters<typeof world>[1]?][] = [
       ["other host", { app: "https://other.test/sap/bc/webdynpro/sap/ztest_list" }, "that address is on https://other.test, and this tab on https://flp.test"],
       ["other client", { app: "/sap/bc/webdynpro/sap/ztest_list?sap-client=200" }, "that address is for client 200, and this tab is logged on to client 100"],
+      ["other client, key in capitals", { app: "/sap/bc/webdynpro/sap/ztest_list?SAP-CLIENT=200" }, "that address is for client 200, and this tab is logged on to client 100"],
       ["parameters", { app: "/sap/bc/webdynpro/sap/ztest_list?ORDER=4711" }, "open passes no parameters of an address (ORDER)"],
       ["key", { app: "/sap/bc/webdynpro/sap/ztest_list", key: "4711" }, "a Web Dynpro app opens at its first screen"],
       ["no Shell-startWDA", { app: "/sap/bc/webdynpro/sap/ztest_list" }, "this launchpad cannot start Web Dynpro apps (#Shell-startWDA)", { apps: { ok: false, apps: [] } }],
@@ -381,9 +424,9 @@ describe("F15: a Web Dynpro app's address", () => {
 
 describe('F15: sap_act with "app"', () => {
   const assess = (a: Action): Assessment => ({ risk: "navigate", reason: a.do });
-  async function setup(surface: "fiori" | "webdynpro" | "webgui", transaction: string) {
+  async function setup(surface: "fiori" | "webdynpro" | "webgui" | "sapgui", transaction: string, more: Partial<SessionInfo> = {}) {
     const s = new FakeSurface(surface);
-    s.add({ id: "chrome:1", system: "S4D", transaction }, { assess });
+    s.add({ id: "chrome:1", system: "S4D", transaction, ...more }, { assess });
     const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [s], pollMs: 5 });
     const client = new Client({ name: "test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -407,11 +450,73 @@ describe('F15: sap_act with "app"', () => {
     const r = await call({ app: "Test Orders", do: "look" });
     expect(r.text).toStartWith('NOTE "app" "Test Orders" was not opened here: to open it, send {"do":"open","app":"Test Orders"} alone.');
     expect(s.acts()).toEqual([]);
-    const web = await setup("webgui", "VA02");
-    const r2 = await web.call({ app: "VA03", actions: [{ do: "key", key: "Enter" }] });
-    expect(r2.text).toContain('NOTE "app" "VA03" was not opened here');
     // The app on screen is no news.
     const same = await setup("webgui", "VA02");
     expect((await same.call({ app: "VA02", actions: [{ do: "key", key: "Enter" }] })).text).not.toContain("was not opened");
+  });
+  test("on an SAP GUI screen an app beside other fields stays a silent echo: open there would leave the transaction, or is refused", async () => {
+    for (const surface of ["sapgui", "webgui"] as const) {
+      // A transaction beside actions while in MIGO (the parallel {"app":"SMEN","actions":[]}): MIGO is not left, and not advised.
+      const migo = await setup(surface, "MIGO");
+      const r = await migo.call({ app: "SMEN", actions: [{ do: "key", key: "Enter" }] });
+      expect([surface, r.text]).toEqual([surface, expect.not.stringContaining("was not opened")]);
+      expect(migo.s.acts()).toEqual([{ do: "key", key: "Enter" }]);
+      // A name that is no transaction, with a look: no advice to open what open would refuse.
+      const named = await setup(surface, "MIGO");
+      const r2 = await named.call({ app: "Goods Movement", do: "look" });
+      expect([surface, r2.error, r2.text]).toEqual([surface, false, expect.not.stringContaining("was not opened")]);
+      expect(named.s.acts()).toEqual([]);
+    }
+  });
+  test("a Web Dynpro address of the app on screen, beside a look or actions, is not opened again, and is no news", async () => {
+    const address = "/sap/bc/webdynpro/zns/ztest_order";
+    const cases = [await setup("fiori", "Shell-startWDA", { wda: "/ZNS/ZTEST_ORDER" }), await setup("webdynpro", "/ZNS/ZTEST_ORDER")];
+    for (const { s, call } of cases) {
+      const r = await call({ app: address, actions: [{ do: "key", key: "Enter" }] });
+      expect(r.text).not.toContain("was not opened");
+      const r2 = await call({ app: address, do: "look" });
+      expect(r2.text).not.toContain("was not opened");
+      expect(s.acts()).toEqual([{ do: "key", key: "Enter" }]);
+    }
+  });
+});
+
+describe("F15: in a Web Dynpro tab, open refuses an address of another host or client before the tab moves", () => {
+  /** A Web Dynpro tab on https://flp.test, client 100: goto is recorded, then stops the open (its first screen is another test's). */
+  function wdaTab(url = "https://flp.test/sap/bc/webdynpro/sap/ztest_list?sap-client=100") {
+    const gone: string[] = [];
+    const frame: Record<string, unknown> = {
+      evaluate: async (fn: { name?: string }) => (fn.name === "extractWdaFacts" ? { wda: true, app: "ZTEST_LIST", config: "", title: "Test List", language: "EN", client: "100" } : undefined),
+      parentFrame: () => null,
+    };
+    const page = {
+      url: () => url,
+      mainFrame: () => frame,
+      isClosed: () => false,
+      on: () => page,
+      goto: async (to: string) => {
+        gone.push(to);
+        throw new Error("stop after goto");
+      },
+    };
+    frame.page = () => page;
+    const info: SessionInfo = { id: "chrome:wda", surface: "webdynpro", where: "Test List", client: "100", transaction: "ZTEST_LIST" };
+    return { driver: new WebDynproDriver(info, page as unknown as Page, {} as never), gone };
+  }
+
+  test("another host and another client are refused, and the tab is not moved; the same host and client open", async () => {
+    const refused: [string, string][] = [
+      ["https://other.test/sap/bc/webdynpro/sap/ztest_order", "that address is on https://other.test, and this tab on https://flp.test; nothing was opened."],
+      ["/sap/bc/webdynpro/sap/ztest_order?sap-client=200", "that address is for client 200, and this tab is logged on to client 100; nothing was opened."],
+      ["https://flp.test/sap/bc/webdynpro/sap/ztest_order?SAP-CLIENT=200", "that address is for client 200, and this tab is logged on to client 100; nothing was opened."],
+    ];
+    for (const [app, why] of refused) {
+      const t = wdaTab();
+      expect([app, await t.driver.act(normalizeAction({ do: "open", app })).catch((e: Error) => e.message)]).toEqual([app, expect.stringContaining(why)]);
+      expect(t.gone).toEqual([]);
+    }
+    const t = wdaTab();
+    expect(await t.driver.act(normalizeAction({ do: "open", app: "https://flp.test/sap/bc/webdynpro/sap/ztest_order?sap-client=100" })).catch((e: Error) => e.message)).toBe("stop after goto");
+    expect(t.gone).toEqual(["https://flp.test/sap/bc/webdynpro/sap/ztest_order?sap-client=100&sap-language=EN"]);
   });
 });

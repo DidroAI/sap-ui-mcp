@@ -267,6 +267,26 @@ describe("a transaction code on a launchpad (F12 on Fiori)", () => {
     }
   });
 
+  test("ui5Apps: a Web Dynpro app's code is the tile that starts it by sap-ui2-wd-app-id, as SAP writes the id or as the code", async () => {
+    for (const id of ["scmtms/fre_order/", "/SCMTMS/FRE_ORDER"]) {
+      const tile = { title: "Freight Orders", targetURL: `#Shell-startWDA?sap-ui2-wd-app-id=${id}` };
+      const other = { title: "Freight Units", targetURL: "#Shell-startWDA?sap-ui2-wd-app-id=scmtms/fre_unit/" };
+      const back = launchpad([...CATALOG, other, tile], (h) => OPENS(h) || h.startsWith("#Shell-startWDA?"));
+      try {
+        expect([id, (await ui5Apps({ title: "/SCMTMS/FRE_ORDER", tcode: "/SCMTMS/FRE_ORDER" })).pick]).toEqual([id, `#Shell-startWDA?sap-ui2-wd-app-id=${encodeURIComponent(id)}`]);
+      } finally {
+        back();
+      }
+    }
+    // A tile of another app is not picked for the code.
+    const back = launchpad([...CATALOG, { title: "Freight Units", targetURL: "#Shell-startWDA?sap-ui2-wd-app-id=scmtms/fre_unit/" }], OPENS);
+    try {
+      expect((await ui5Apps({ title: "/SCMTMS/FRE_ORDER", tcode: "/SCMTMS/FRE_ORDER" })).pick).toBeUndefined();
+    } finally {
+      back();
+    }
+  });
+
   test("the driver: opened as Shell-startGUI and judged so (the transaction lists check MMBE); none: what to do instead", async () => {
     const o = await openFiori(ORDER_EN, "display");
     let answer: unknown;

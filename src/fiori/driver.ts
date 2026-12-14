@@ -57,6 +57,8 @@ const OPS: Record<string, ControlRequest["op"]> = {
 
 const KEY_HELP = "Fiori keys: Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Back, Control+S, Control+Enter (or SAP GUI's 0, 3, 4, 11, 12).";
 const unknownKey = (action: Action) => new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")}. ${KEY_HELP}`);
+/** "config" in a launchpad tab: a Web Dynpro configuration, opened with that app's address. */
+const CONFIG_HELP = 'open\'s "config" is a Web Dynpro app\'s configuration: in a launchpad tab send it with the app\'s address, e.g. {"do":"open","app":"/sap/bc/webdynpro/sap/<app>","config":"<config>"}. Nothing was opened.';
 const OPEN_HELP = 'open takes the intent of a launchpad app, e.g. {"do":"open","app":"#SalesOrder-manage"} (parameters allowed: "#SalesOrder-display?SalesOrder=4711"), or a Web Dynpro app\'s address ("/sap/bc/webdynpro/sap/<app>"); never a URL of anything else: the tab stays on its launchpad.';
 
 /** A control whose press leaves the page: the launchpad's back and home buttons. */
@@ -1221,9 +1223,11 @@ export class FioriDriver implements Driver {
       // launchpad's own start of it, Shell-startWDA, judged and opened as that intent.
       const wda = await this.startWda(action);
       if (wda) {
-        const { resolved: _r, named: _n, ...judged } = await this.assessHere({ ...action, app: wda }, options);
+        const { config: _c, ...plain } = action;
+        const { resolved: _r, named: _n, ...judged } = await this.assessHere({ ...plain, app: wda }, options);
         return { ...judged, app: wda };
       }
+      if (action.config !== undefined) throw new ActionError(CONFIG_HELP);
       const app = intentOf(action.app);
       // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
       // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
@@ -1317,7 +1321,11 @@ export class FioriDriver implements Driver {
       throw new ActionError(`open ${sent}: that address is on ${w.origin}, and this tab on ${here}; nothing was opened. Open it in a session of that host (sap_sessions lists them).`);
     if (w.client && this.info.client && w.client !== this.info.client) throw new ActionError(`open ${sent}: that address is for client ${w.client}, and this tab is logged on to client ${this.info.client}; nothing was opened.`);
     if (action.key !== undefined) throw new ActionError('open\'s "key" opens an object of a launchpad app; a Web Dynpro app opens at its first screen: open it without "key".');
-    const intent = `#Shell-startWDA?sap-ui2-wd-app-id=${w.app}${w.config ? `&sap-ui2-wd-conf-id=${w.config}` : ""}`;
+    // The configuration named as "config", as a Web Dynpro tab takes it; named twice, refused as there.
+    const own = typeof action.config === "string" ? action.config.trim().toUpperCase() : undefined;
+    if (own && w.config) throw new ActionError(`open ${sent}: the address names configuration ${w.config}, and "config" ${own}; send one of them. Nothing was opened.`);
+    const config = own ?? w.config;
+    const intent = `#Shell-startWDA?sap-ui2-wd-app-id=${w.app}${config ? `&sap-ui2-wd-conf-id=${config}` : ""}`;
     const can = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: intent }), 8000, { apps: [] } as Awaited<ReturnType<typeof ui5Apps>>);
     if (can.ok === false) throw new ActionError(`open ${sent}: this launchpad cannot start Web Dynpro apps (#Shell-startWDA), so nothing was opened. Press a tile that starts the app (search the launchpad for its title).`);
     return intent;
@@ -1692,7 +1700,11 @@ export class FioriDriver implements Driver {
 
   /** Opens a launchpad app by its intent: the launchpad's own hash, on the page the tab is on. */
   private async open(action: Action): Promise<string> {
-    const app = intentOf(action.app) ?? (await this.startWda(action));
+    const wda = await this.startWda(action);
+    const app = wda ?? intentOf(action.app);
+    // "config" opens a Web Dynpro app's configuration: here only in the Shell-startWDA intent judged with it (asJudged).
+    const conf = typeof action.config === "string" ? `&sap-ui2-wd-conf-id=${action.config.trim().toUpperCase()}` : undefined;
+    if (!wda && conf !== undefined && !(app && /^#?Shell-startWDA\?/i.test(app) && app.toUpperCase().endsWith(conf.toUpperCase()))) throw new ActionError(CONFIG_HELP);
     if (!app) throw new ActionError(OPEN_HELP);
     // A browser dialog the open raised blocks the page, and every read of it, until it is answered: "Invalid
     // transaction code" for a word Shell-startGUI took for a transaction (0.7.2 release check: two runs hung 900 s).

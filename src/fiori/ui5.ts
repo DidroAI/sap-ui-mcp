@@ -2201,7 +2201,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (!r) return "";
       const n = isA(r, "sap.ui.table.Row") ? Number(r.getIndex?.()) : (r.getParent?.()?.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem")).indexOf(r);
       const cells = ((r.getCells?.() ?? []) as C[])
-        .map((x) => text(x?.getText?.() ?? x?.getTitle?.() ?? x?.getValue?.() ?? x?.getDomRef?.()?.innerText ?? "").slice(0, 40))
+        // A password cell is "***", as the look writes it: its value never goes into an answer.
+        .map((x) => (x && isPassword(x) ? "***" : text(x?.getText?.() ?? x?.getTitle?.() ?? x?.getValue?.() ?? x?.getDomRef?.()?.innerText ?? "").slice(0, 40)))
         .filter(Boolean)
         .slice(0, 3);
       return Number.isInteger(n) && n >= 0 ? `row ${n}${cells.length ? `: ${cells.join(" | ")}` : ""}` : "";

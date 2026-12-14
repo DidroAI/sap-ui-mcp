@@ -1295,6 +1295,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // An "app" that nothing below opens is said in the answer (field test 2026-12-12, F15: {app, look} ran the look alone).
     const sentApp = typeof flat.app === "string" && flat.app.trim() ? flat.app.trim() : undefined;
     const onScreen = where === "here" || where === "okcode here";
+    // On an SAP GUI screen an "app" beside other fields is an echo, dropped without a word: open there is an okcode that
+    // leaves the transaction the agent is in (a parallel {"app":"SMEN","actions":[]} while in MIGO), or nothing at all.
+    const gui = where === "okcode" || where === "okcode here" || where === "no transaction";
     let opensApp = false;
     if (where === "open alone") {
       // A transaction code in a Fiori tab: opened alone or with "do":"open". Beside "actions" or a look it is an echo,
@@ -1376,7 +1379,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
       }
     }
-    const dropped = sentApp !== undefined && !opensApp && !onScreen && (flat.do !== "open" || flat.app !== sentApp);
+    const dropped = sentApp !== undefined && !opensApp && !onScreen && !gui && (flat.do !== "open" || flat.app !== sentApp);
     const said = (r: CallToolResult): CallToolResult => (dropped ? noteFirst(r, `NOTE "app" ${JSON.stringify(sentApp.slice(0, 80))} was not opened here: to open it, send {"do":"open","app":${JSON.stringify(sentApp.slice(0, 80))}} alone.`) : r);
     const one = Object.keys(flat).length > 0;
     if (actions !== undefined && one && !("do" in flat)) return fail(`${Object.keys(flat).map((k) => `"${k}"`).join(", ")} next to "actions" belongs inside an action of "actions" (each step has its own, e.g. [{"do":"key","key":0,"expect":{"popup":true}}]). Nothing ran.`);

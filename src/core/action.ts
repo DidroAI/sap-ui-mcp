@@ -68,9 +68,16 @@ export function wdaOfAddress(app: string): WdaAddress | { why: string } | undefi
   if (!m || !WDA_NAME.test(full) || u.hash) return { why: `that address names no Web Dynpro application by a plain name${help}` };
   const extra = [...u.searchParams.keys()].filter((k) => !WDA_PARAMS.has(k.toLowerCase()));
   if (extra.length) return { why: `open passes no parameters of an address (${extra.slice(0, 3).join(", ")}); the app opens at its first screen${help}` };
-  const config = u.searchParams.get("sap-wd-configid") ?? undefined;
+  // SAP reads these keys in any case ("SAP-CLIENT"): read them so, and refuse one key given two values.
+  const q = new Map<string, string>();
+  for (const [k, v] of u.searchParams) {
+    const key = k.toLowerCase();
+    if (q.has(key) && q.get(key) !== v) return { why: `${key} is given twice, as ${q.get(key)} and ${v}${help}` };
+    q.set(key, v);
+  }
+  const config = q.get("sap-wd-configid");
   if (config !== undefined && !WDA_NAME.test(config)) return { why: `sap-wd-configid is no plain name${help}` };
-  const client = u.searchParams.get("sap-client") ?? undefined;
+  const client = q.get("sap-client");
   return { app: full, ...(config ? { config: config.toUpperCase() } : {}), ...(client ? { client } : {}), ...(/^https?:/i.test(raw) ? { origin: u.origin } : {}) };
 }
 
