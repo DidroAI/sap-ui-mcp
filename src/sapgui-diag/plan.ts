@@ -585,8 +585,10 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   // A dropdown with a function code sends the choice to SAP at once; the others with the next Enter or function key.
   const sends = !!e.fcode;
   const index = entry && known ? known.indexOf(entry) : -1;
+  // Typed, a text that two entries share takes the first of them (SAP_DIAG_COMBO=type): such an entry is counted to.
+  const shared = !!entry && !!known && known.filter((x) => lower(clean(x.value)) === lower(text)).length > 1;
   return {
-    steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), ...edges, settle: 300 }],
+    steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...((pick.how === "arrows" || shared) && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), ...edges, settle: 300 }],
     note: `chose ${entry ? entryText(entry) : `"${text}"`} in ${n.id}${sends ? "" : "; sent with the next Enter"}`,
     chosen: entry ? key : text,
     // Without a function code SAP gets the choice with the next step; a request now means the list did not open and the

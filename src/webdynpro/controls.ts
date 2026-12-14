@@ -215,7 +215,14 @@ export function markWda(req: MarkRequest): Marked | string {
       const box = document.getElementById(String(lsv(el, "3") ?? "") || inputOf(el).getAttribute("aria-controls") || "");
       const items = Array.from(box?.querySelectorAll("[ct=LIB_I], [role=option]") ?? []).map((e) => ({ e, texts: [norm(e.getAttribute("data-itemvalue1")) || norm(e.textContent), norm(e.getAttribute("data-itemkey"))].filter(Boolean) }));
       if (!items.length) return "its list of entries is not open";
-      return pick(items, req.name ?? "");
+      // A key first, then a text one entry has alone: entries may share a text (G2 and JGL, both "Credit Memo").
+      const w = norm(req.name ?? "").toLowerCase();
+      const key = (i: (typeof items)[number]) => norm(i.e.getAttribute("data-itemkey"));
+      const byKey = items.find((i) => key(i).toLowerCase() === w);
+      const same = items.filter((i) => (i.texts[0] ?? "").toLowerCase() === w);
+      const keys = same.map(key).filter(Boolean);
+      if (w && !byKey && same.length > 1) return `"${norm(req.name ?? "")}" is the text of more than one entry${keys.length ? ` (keys ${keys.join(", ")})` : ""}: nothing was chosen. Choose by key`;
+      return pick(byKey ? [byKey] : items, req.name ?? "");
     }
     case "menu": {
       const menu = document.getElementById(String(lsv(el, "14") ?? "") || el.getAttribute("aria-controls") || "");

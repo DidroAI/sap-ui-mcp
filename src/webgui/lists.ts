@@ -291,6 +291,18 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
             e.setAttribute("data-sapui-chosen", a.key);
             e.setAttribute("data-sapui-text", a.after);
             e.setAttribute("data-sapui-drawn", e.getAttribute("data-ls") ?? "");
+            // A later choice in the page (a click in the list, a key on the input) is not this server's: the mark goes.
+            const drop = () => {
+              for (const n of ["data-sapui-chosen", "data-sapui-text", "data-sapui-drawn"]) e.removeAttribute(n);
+              for (const [t, ev] of on) t.removeEventListener(ev, drop, true);
+            };
+            const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
+            const lb = document.getElementById(e.getAttribute("aria-controls") ?? "") ?? document.getElementById(/[{,]2:'([^']*)'/.exec(ls)?.[1] ?? "");
+            const on: [EventTarget, string][] = [
+              ...["keydown", "input", "change"].map((ev): [EventTarget, string] => [e, ev]),
+              ...(lb ? ["mousedown", "click"].map((ev): [EventTarget, string] => [lb, ev]) : []),
+            ];
+            for (const [t, ev] of on) t.addEventListener(ev, drop, true);
           },
           { key, after },
         )

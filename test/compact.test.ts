@@ -159,7 +159,7 @@ describe("compact", () => {
     expect(compact(t).split("\n")).toEqual([
       "tblT  table  rows 9 (visible 5); rows can be selected; selected rows 1  (cell id: <id>[col,row], e.g. txtZ-POSNR[0,0])",
       '  columns: 0 Item=txtZ-POSNR (read-only in rows 0,1), 1 Material=ctxtZ-MATNR (read-only), 2 Stock type=cmbZ-STYPE; 2 more to the right (scroll "to":"right"): Net value, Currency',
-      "  row 0: Item=10; Material=M-1; Stock type=Unrestricted use",
+      "  row 0: Item=10; Material=M-1; Stock type=F Unrestricted use", // no entries listed: the key stays (another may share the text)
       "  row 1 (selected): Item=20; Material=M-2",
       "  rows 2 to 4: (empty)",
     ]);

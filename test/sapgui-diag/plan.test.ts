@@ -394,12 +394,17 @@ describe("dropdowns", () => {
       { key: "OR", value: "Standard Order" },
       { key: "G2", value: "Credit Memo" },
       { key: "JGL", value: "Credit Memo" },
+      { key: "F2", value: "Invoice" },
     ];
     const by = (key: string) => planCombo(screen(), { do: "combo", id: "ZHDR-TYPE", key }, geo, entries);
     expect(() => by("credit memo")).toThrow('"credit memo" is ambiguous in ZHDR-TYPE: G2, JGL (each "Credit Memo"): nothing was chosen. Give the key of the entry you mean.');
     expect(by("JGL").steps[0]).toMatchObject({ do: "combo", value: "Credit Memo", index: 2 });
     expect(by("G2").steps[0]).toMatchObject({ do: "combo", value: "Credit Memo", index: 1 });
     expect(by("JGL").chosen).toBe("JGL");
+    // Typed (SAP_DIAG_COMBO=type, as here), a shared text takes the first entry with it: such an entry is counted to.
+    expect(by("JGL").steps[0]).toMatchObject({ how: "arrows", index: 2 });
+    expect(by("F2").steps[0]).toMatchObject({ do: "combo", value: "Invoice", index: 3 });
+    expect(by("F2").steps[0]).not.toHaveProperty("how");
     const next = (key: string) => screen([win({ elements: [el({ kind: "dropdown", name: "ZHDR-TYPE", key, row: 1, col: 20 })] })]);
     expect(by("JGL").later?.(next("G2"))).toBe('ZHDR-TYPE now has G2 "Credit Memo", not the entry meant by "JGL"');
   });

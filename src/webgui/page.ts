@@ -600,7 +600,8 @@ export function extractLook(limits: {
             : undefined;
         if (marked) {
           key = marked.k;
-          text = shown;
+          // S/4HANA shows the chosen entry as key and text ("JGL Credit Memo"): the key is said once.
+          text = shown === `${marked.k} ${marked.v}` ? marked.v : shown;
         } else if (
           shown &&
           shown !== drawn &&

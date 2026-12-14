@@ -2289,8 +2289,11 @@ export function ui5Control(a: ControlRequest): ControlResult {
    * must name one entry ("Standard PO" is not "Standard PO DFPS" when both are there).
    */
   const entryOf = (items: C[], want: string, only = false): C => {
-    const exact = items.find((x: C) => norm(x.getKey?.()) === norm(want) || norm(x.getText?.()) === norm(want));
-    if (exact || !want) return exact;
+    // A key first, then a text one entry has alone: entries may share a text (G2 and JGL, both "Credit Memo").
+    const byKey = items.find((x: C) => norm(x.getKey?.()) === norm(want));
+    if (byKey || !want) return byKey;
+    const same = items.filter((x: C) => norm(x.getText?.()) === norm(want));
+    if (same.length) return same.length === 1 ? same[0] : undefined;
     for (const fits of [(t: string) => t.startsWith(norm(want)), (t: string) => t.includes(norm(want))]) {
       const hits = items.filter((x: C) => fits(norm(x.getText?.())));
       if (hits.length) return only && hits.length > 1 ? undefined : hits[0];

@@ -184,6 +184,19 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "Urgent" }))).toThrow('No entry "Urgent" in dropdown ddlb_priority. Entries: High | Normal | Low.');
     });
 
+    test("combo: a text two entries share chooses neither and names their keys; a key chooses its own entry", async () => {
+      // Low (key 3) made a second "Normal": entries may share a text (VF01's G2 and JGL, both "Credit Memo").
+      await page.evaluate(() => {
+        const it = document.getElementById("WD22") as HTMLElement;
+        it.setAttribute("data-itemvalue1", "Normal");
+        it.textContent = "Normal";
+      });
+      expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "Normal" }))).toThrow('"Normal" is the text of more than one entry (keys 2, 3): nothing was chosen. Choose by key.');
+      expect((await events()).some((e) => e.dom === "WD21" || e.dom === "WD22")).toBe(false);
+      expect(await act({ do: "combo", id: "ddlb_priority", key: "3" })).toBe('combo "Priority" = "Normal"; idle');
+      expect((await events()).filter((e) => e.dom === "WD21" || e.dom === "WD22").map((e) => e.dom)).toEqual(["WD22"]);
+    });
+
     test("check: clicks only when the box is not as asked", async () => {
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent" on; idle');
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent": already checked');

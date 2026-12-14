@@ -947,7 +947,10 @@ export function compact(full: string, options: CompactOptions = {}): string {
         const q1 = q0 >= 0 ? s.indexOf('"', q0 + 3) : -1;
         const key = q1 >= 0 ? s.slice(q0 + 3, q1) : "";
         const text = q1 >= 0 ? s.slice(q1 + 1).trim() || key : "";
-        const twice = !!key && text !== key && (o?.list.split(", ").filter((e) => e.slice(e.indexOf(":") + 1) === text).length ?? 0) > 1;
+        // Without the whole list (a read-only dropdown lists none, nor one not opened yet; a long one is cut) the key is kept:
+        // nothing shows that no other entry has the text. An entry is counted as ":text" before ", " or the end.
+        const twins = o && !o.list.endsWith(", ...") ? `${o.list}, `.split(`:${text}, `).length - 1 : 2;
+        const twice = !!key && text !== key && twins > 1;
         cell = text ? `${col}=${twice ? `${key} ` : ""}${text}` : null;
       } else {
         const q0 = cellRest.indexOf('= "');

@@ -92,12 +92,57 @@ describe.skipIf(!exe)("Web GUI: dropdown entries that share a text are read and 
     // SAP drew Debit Memo (L2); the input shows "Credit Memo", clicked in the page by someone else: G2 or JGL.
     await tab.setContent(page(G2_FIRST).replace("4:'G2',5:'Credit\\x20Memo'", "4:'L2',5:'Debit\\x20Memo'"));
     expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "" Credit Memo (one of G2, JGL, which share this text; not sent yet: choose by key)  (edit)`);
+    // The list box marks the entry chosen: that one, when it marks one alone.
+    const selected = (...keys: string[]) =>
+      tab.evaluate((ks) => {
+        for (const it of Array.from(document.querySelectorAll("#ZBILL-FKART_ei [ct=LIB_I]"))) it.setAttribute("aria-selected", String(ks.includes(it.getAttribute("data-itemkey") ?? "")));
+      }, keys);
+    await selected("JGL");
+    expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "JGL" Credit Memo  (edit)`);
+    await selected("G2", "JGL");
+    expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "" Credit Memo (one of G2, JGL`);
+    await selected();
     // A text that one entry has names it.
     await tab.evaluate(() => {
       (document.getElementById("CB1") as HTMLInputElement).value = "Invoice";
     });
     expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "F2" Invoice  (edit)`);
   });
+
+  test("this server's choice is read by its key only while SAP has not drawn the dropdown again and the input shows it", async () => {
+    const f = tab.mainFrame();
+    const input = (fn: (e: HTMLInputElement) => void) => tab.evaluate(`(${fn.toString()})(document.getElementById("CB1"))`);
+    // SAP draws the dropdown again in place, with G2 (it took G2, not JGL): its key is read, not the mark.
+    await tab.setContent(page(G2_FIRST).replace("4:'G2',5:'Credit\\x20Memo'", "4:'L2',5:'Debit\\x20Memo'").replace('value="Credit Memo"', 'value="Debit Memo"'));
+    await webguiActInFrame(f, { do: "combo", id: SID, key: "JGL" });
+    expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "JGL" Credit Memo  (edit)`);
+    await input((e) => e.setAttribute("lsdata", e.getAttribute("lsdata")!.replace("4:'L2',5:'Debit\\x20Memo'", "4:'G2',5:'Credit\\x20Memo'")));
+    expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "G2" Credit Memo  (edit)`);
+    // The input shows another text: that entry.
+    await tab.setContent(page(G2_FIRST));
+    await webguiActInFrame(f, { do: "combo", id: SID, key: "JGL" });
+    await input((e) => {
+      e.value = "Debit Memo";
+    });
+    expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "L2" Debit Memo  (edit)`);
+  });
+
+  for (const how of ["a click in the list", "a key on the input"] as const)
+    test(`a choice made in the page after this server's (${how}) is not read as this server's`, async () => {
+      // SAP drew L2; this server chose JGL; then the page chose G2, which shows the same text.
+      await tab.setContent(page(G2_FIRST).replace("4:'G2',5:'Credit\\x20Memo'", "4:'L2',5:'Debit\\x20Memo'").replace('value="Credit Memo"', 'value="Debit Memo"'));
+      await webguiActInFrame(tab.mainFrame(), { do: "combo", id: SID, key: "JGL" });
+      expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "JGL" Credit Memo  (edit)`);
+      if (how === "a click in the list") await tab.evaluate(() => (document.querySelector('[data-itemkey="G2"]') as HTMLElement).click());
+      else
+        await tab.evaluate(() => {
+          const e = document.getElementById("CB1") as HTMLInputElement;
+          e.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+          (window as unknown as { picked?: string }).picked = "G2";
+        });
+      expect(await tab.evaluate(() => (window as unknown as { picked?: string }).picked)).toBe("G2");
+      expect(await line()).toStartWith(`${SID}  dropdown  Billing Type = "" Credit Memo (one of G2, JGL, which share this text; not sent yet: choose by key)  (edit)`);
+    });
 
   test("the guard judges a set by key and the refused set by text on the same dropdown alike", async () => {
     await tab.setContent(page(G2_FIRST));
@@ -119,6 +164,17 @@ describe.skipIf(!exe)("Web GUI: dropdown entries that share a text are read and 
     const c = compact(view);
     expect(c).toContain("Billing Type=JGL Credit Memo");
     expect(c).toContain("Billing Type=Invoice");
+    // A read-only cell lists no entries, a long list is cut: nothing shows the text is the entry's alone, so the key stays.
+    const ro = compact(view.replace(/\(edit\)  3 options: .*$/gm, "(read-only)"));
+    expect(ro).toContain("Billing Type=JGL Credit Memo");
+    expect(ro).toContain("Billing Type=F2 Invoice");
+    const cut = compact(view.replace(/3 options: (.*)$/gm, "31 options: $1, ..."));
+    expect(cut).toContain("Billing Type=JGL Credit Memo");
+    expect(cut).toContain("Billing Type=F2 Invoice");
+    // A text with ", " in it is still counted whole.
+    const comma = compact(view.replaceAll("Credit Memo", "Credit, Memo"));
+    expect(comma).toContain("Billing Type=JGL Credit, Memo");
+    expect(comma).toContain("Billing Type=Invoice");
   });
 });
 
@@ -167,9 +223,9 @@ describe.skipIf(!exe)("Web GUI: S/4HANA's VF01 dropdown markup (entries show the
     const f = tab.mainFrame();
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: SID, key: "Credit Memo" }))).toContain('"Credit Memo" is ambiguous in wnd[0]/usr/cmbZBILL-FKART: G2, JGL');
     expect(await webguiActInFrame(f, { do: "combo", id: SID, key: "JGL" })).toStartWith(`${SID} = JGL Credit Memo`);
-    expect(await line()).toStartWith(`${SID}  dropdown  Propose Billing Type = "JGL" JGL Credit Memo  (edit)`);
+    expect(await line()).toStartWith(`${SID}  dropdown  Propose Billing Type = "JGL" Credit Memo  (edit)`);
     expect(await webguiActInFrame(f, { do: "combo", id: SID, key: "G2" })).toStartWith(`${SID} = G2 Credit Memo`);
-    expect(await line()).toStartWith(`${SID}  dropdown  Propose Billing Type = "G2" G2 Credit Memo  (edit)`);
+    expect(await line()).toStartWith(`${SID}  dropdown  Propose Billing Type = "G2" Credit Memo  (edit)`);
   });
 
   test("an entry chosen in the page by someone else, shown as key and text, is read by that key", async () => {
