@@ -4,7 +4,10 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## Unreleased
+## 0.7.3 (2026-12-14)
+
+One fix on 0.7.2, checked on an S/4HANA lab with Web GUI and Web Dynpro
+logged on to two clients of one host.
 
 ### Fixed
 
