@@ -97,7 +97,7 @@ describe("the extension asks, the server answers", () => {
     expect(fn("adopt")).toContain("serverRequests = r.requests || [];");
     expect(fn("dropConnection")).toContain("serverRequests = [];");
     expect(fn("teardown")).toContain("await dropConnection();");
-    expect(fn("reconnect")).toContain("await dropConnection();");
+    expect(fn("dropForReconnect")).toContain("await dropConnection();");
     expect(fn("panelState")).toContain('serverRecords: !!ws && serverRequests.includes("record"),');
   });
 

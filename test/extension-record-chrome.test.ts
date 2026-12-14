@@ -21,7 +21,7 @@ const CODE = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-3";
 const APP = `<!doctype html><html><head><title>SAP Easy Access</title></head><body><input id="ToolbarOkCode"></body></html>`;
 
 declare const chrome: { action: { getBadgeText(d: Record<string, unknown>): Promise<string> } };
-declare const bridge: { command(m: Record<string, unknown>): Promise<Record<string, any>>; reconnect(): void };
+declare const bridge: { command(m: Record<string, unknown>): Promise<Record<string, any>>; reconnect(): Promise<boolean> };
 
 describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
   let dir: string;
@@ -120,10 +120,12 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
 
   test("recordingDisabled: the extension refuses Start, not Stop, and tells the server", async () => {
     const tabId = await appTab();
-    await worker.evaluate(() => {
+    // The reconnect is awaited: connected again, the extension has sent its settings to the relay.
+    const connected = await worker.evaluate(async () => {
       (globalThis as unknown as { testPolicy: unknown }).testPolicy = { recordingDisabled: true };
-      bridge.reconnect();
+      return bridge.reconnect();
     });
+    expect(connected).toBe(true);
     for (let i = 0; i < 100 && !relay.recordingRefused; i++) await new Promise((r) => setTimeout(r, 100));
     expect(relay.recordingRefused).toContain("recordingDisabled");
     const before = asked.length;

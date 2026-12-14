@@ -401,7 +401,8 @@ export class ExtensionRelay {
         } catch {
           return;
         }
-        if (isObject(msg)) this.onExtensionMessage(msg);
+        // A socket that is no longer the extension (closed by the relay, then replaced) answers nothing.
+        if (isObject(msg) && this.ext?.ws === ws) this.onExtensionMessage(msg);
         return;
       }
       if (isBinary || bytes.length > PRE_AUTH_MAX_BYTES) {
@@ -429,6 +430,8 @@ export class ExtensionRelay {
         ws.close(4001, "code");
         return;
       }
+      // An extension that sent its close (a reconnect) is gone, though its socket has not closed yet.
+      if (this.ext && this.ext.ws.readyState !== WebSocket.OPEN) this.extensionGone();
       if (this.ext) {
         this.lastRefusal = "busy";
         ws.send(JSON.stringify({ type: "refused", reason: "busy" }));
