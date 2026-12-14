@@ -4,6 +4,18 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- Web Dynpro tabs are listed again when the browser holds logons to two
+  clients of one host (#183, reported with a fix by @andenor). The tab's
+  system now comes from the page itself (the `sap-contextid` of its form),
+  its client from its address; SAP's session cookie is only the fallback,
+  and only the one of the address's client; any doubt leaves the system
+  unknown. `sap_sessions` says why it hides a tab with no system, on a
+  logon page, or with no client in its address, and what to do.
+
 ## 0.7.2 (2026-12-14)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
@@ -81,36 +93,6 @@ refused write now hands the step to the user.
   waits on an unreachable registry); VS Code is found and written to the
   Copilot user file; `--extension` updates entries setup wrote before;
   files with a UTF-8 BOM keep it. Windows PowerShell docs use `npx.cmd`.
-- Web Dynpro tabs are listed again when the browser holds logons to two
-  clients of one host (#183, reported with a fix by @andenor). The tab's
-  system now comes from the page itself (the `sap-contextid` of its form),
-  its client from its address; SAP's session cookie is only the fallback,
-  and only the one of the address's client; any doubt leaves the system
-  unknown. `sap_sessions` says why it hides a tab with no system, on a
-  logon page, or with no client in its address, and what to do.
-- With `SAP_WRITE=off`, every refusal of a write hands it over again: on a
-  screen the user sees, the agent stops and asks the user to press the
-  control it names, by label and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`,
-  a key as `Ctrl+S` or `F8`), and says what it prepared; on one they do not
-  see, it gives them the values to enter and save in their own SAP, and
-  leaves. Since the previous fix, refusals where nothing is open for
-  change had stopped naming the control, and more agents ended "failed"
-  where they had stopped to ask. Fiori list and overview pages (a table, a
-  filter bar, a select dialog or value help over them) now get the
-  "nothing is locked" text in place of the save and lock text. Text only:
-  what runs and what is refused is unchanged.
-- SAP GUI: when SAP drops the connection (the system restarts, the network
-  breaks), SAP GUI says so only in a Windows message box ("Connection to
-  partner '…' broken"), and scripting kept answering with the old screen,
-  so an action answered ok and reached nothing. The box is now read: the
-  view names it, every action is refused at once ("nothing was sent", the
-  user logs on again), `sap_sessions` marks the connection's sessions, and
-  a step after which the box appears never answers that it ran. Any other
-  Windows box over a session holds actions until the user closes it; SAP
-  GUI's own popups (wnd[1], F4 help) are screens, not boxes. `doctor` says
-  when the box reader cannot compile. A closed session's error says SAP
-  may have ended it. Not yet seen on a live system: the box reader runs
-  only on Windows.
 
 ## 0.7.1 (2026-12-12)
 
