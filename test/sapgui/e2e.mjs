@@ -81,11 +81,11 @@ if (real) {
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
   check("the read leaves the grid at the row it showed", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
   // ses[8]: a grid held by an error in the status bar does not move (fake-sapgui.wsc, "held"). The read tries once
-  // (the fake says in the status bar how often it held the grid back), reads every row as it is, and leaves the grid.
+  // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
-  r = await act({ do: "scroll", id: "cntlRESULT_LIST/shell", to: "first" }, "sapgui:/app/con[0]/ses[8]");
-  check("the read leaves a held grid at its first row", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
+  r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
+  check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
   // ses[9]: the grid's scroll opens a popup (fake-sapgui.wsc, "opens"). The first read already shows it as the active
   // window, so the guard judges the next action on the popup it goes to.
   const sc = await host.request("screen", { session: "/app/con[0]/ses[9]" }, 60_000);
