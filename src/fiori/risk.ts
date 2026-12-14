@@ -251,7 +251,33 @@ const runsScript = (f: ControlFacts) => {
   return !/^\s*(?:void\s*\(?\s*0?\s*\)?)?\s*;?\s*$/i.test(body);
 };
 /** The launchpad app an address opens ("#SalesOrder-create", "https://host/sap/bc/ui2/flp#SalesOrder-display?..."). */
-const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
+export const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
+/**
+ * The first word of an intent's action that only shows: "#BillingDocument-displayFactSheet",
+ * "#AccountingDocument-manageV2", "#AccountingDocument-analyzeGLLineItem". Not change, create, post, edit, or a word
+ * not on the list: those apps may start writing.
+ */
+const DISPLAY_ACTIONS = new Set("display|show|view|manage|analyze|analyse|list|monitor|track|explore|lookup|look|search|find|browse|overview|report|factsheet|fact|object".split("|"));
+/** Does an intent only display ("#BillingDocument-displayFactSheet?…")? Its action starts with a display word and holds no word that writes or acts. */
+export function displayIntent(app: string | undefined): boolean {
+  const action = /^#[A-Za-z0-9_]+-([A-Za-z0-9_]+)/.exec(app ?? "")?.[1];
+  if (!action) return false;
+  const words = handlerWords(action);
+  return DISPLAY_ACTIONS.has(words[0] ?? "") && !commitWord(words.join(" ")) && !actWord(words.join(" ")) && !words.some((w) => /^(change|edit|create|post|maintain|update|delete|copy)/.test(w));
+}
+/**
+ * A link of a quick view (sap.m.QuickView, QuickViewCard) or of a smart link's popover of navigation targets: UI5
+ * makes it from the target's address and presses it with its own handler, which navigates there (one with no name,
+ * or "press": seen live). It is judged by that address (a display app: navigation) and by what the page runs on the
+ * popover. A handler of the link's own with another name is the app's: the link is judged by the rules below.
+ */
+export const QUICK_VIEW_RULE = "link of a quick view to a display app";
+const quickViewLink = (f: ControlFacts) =>
+  isLink(f) &&
+  !!f.quickView &&
+  displayIntent(appOf(address(f))) &&
+  (f.handlers ?? []).every((h) => h === ANONYMOUS || h === "press" || movesOnly(h)) &&
+  (f.quickView.handlers ?? []).every(movesOnly);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
  * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
@@ -471,6 +497,9 @@ export const RULES: Rule[] = [
   // "Remove Condition" in a value help's conditions, a filter bar or a sort dialog: the condition leaves the filter, nothing is deleted.
   { name: "removes a filter condition", risk: "read", when: (f, ctx) => isButton(f) && (!!f.inValueHelp || !!f.inFilterBar || personalizes(f, ctx)) && removesViewCriterion(ctx.language, f.text) },
   { name: "text says it writes", risk: "commit", when: (f) => (isButton(f) || isPressable(f)) && !!commitText(f.text) },
+  // A link in a quick view to a display app ("Manage Journal Entries" to #AccountingDocument-manageV2?…; bench 0.7.2,
+  // O2C-08 and REP-03): UI5's own press handler only navigates there. Links to change or create apps are judged below.
+  { name: QUICK_VIEW_RULE, risk: "navigate", when: quickViewLink },
   { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
   { name: "agrees to a filter, sort or layout dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && personalizes(f, ctx) },

@@ -1473,6 +1473,12 @@ export interface ControlFacts {
   searchHandlers?: string[];
   /** Names of a field's change, select, selectionChange and selectionFinish handlers: they run as the value is left, picked or ticked. */
   changeHandlers?: string[];
+  /**
+   * A link that UI5 made in a quick view (sap.m.QuickView, QuickViewCard) or in a smart link's popover of navigation
+   * targets (sap.ui.comp.navpopover), not one the app put there: the class of that container, and `handlers`, the
+   * names of what the page runs there when a link is pressed (navigate, innerNavigate, linkPress, a beforeNavigationCallback).
+   */
+  quickView?: { type: string; handlers?: string[] };
 }
 
 export interface ControlRequest {
@@ -1584,6 +1590,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
   ];
   /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
   const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
+  /** What makes the links of a quick view or of a smart link's popover of navigation targets from their addresses. */
+  const QUICK_VIEW = /^sap\.m\.QuickView(Card|Page)?$|^sap\.ui\.comp\.navpopover\.(NavigationPopover|NavigationContainer|Panel)$/;
+  /** The aggregations of a quick view or a popover of navigation targets that hold what the app makes, not UI5. */
+  const APP_CONTENT = /^(additionalContent|extraContent)$/;
+  /** What fires when a link of a popover of navigation targets is pressed, beyond the popover: the smart link and its controller. */
+  const NAV_OWNER = /^sap\.ui\.comp\.navpopover\.|^sap\.m\.(QuickView|ResponsivePopover|Popover)/;
   /**
    * The row a control is judged as, or null: an item's own selection control ("-selectMulti", "-selectSingle",
    * "-imgDel"), whose press runs the list's selection or delete, and a plain cell (a text, a number, no press of
@@ -1737,6 +1749,60 @@ export function ui5Control(a: ControlRequest): ControlResult {
       /* handlers are optional */
     }
     if (names.length) f.handlers = names.splice(0);
+    // A link UI5 made in a quick view or a smart link's popover: what the page listens to there when a link is pressed,
+    // on the container, the popover around it and its parents, what opened that (the smart link) and its parents, and
+    // the smart link's controller. A link the app put there (extraContent, additionalContent) is not UI5's: no quickView.
+    // A beforeNavigationCallback runs app code before the navigation: it counts as a handler with no name. A
+    // sap.m.QuickView's own navigate is not read: it fires for its page links, which have no address.
+    if (isA(c, "sap.m.Link")) {
+      try {
+        let box: C = null;
+        let own = true;
+        for (let p = c, i = 0; p && i < 30 && !box; i++) {
+          if (APP_CONTENT.test(String(p.sParentAggregationName ?? ""))) own = false;
+          p = p.getParent?.();
+          if (p && QUICK_VIEW.test(name(p))) box = p;
+        }
+        if (box && own) {
+          const on: C[] = [];
+          const near = new Set<C>();
+          const climb = (from: C, close: boolean) => {
+            for (let p = from, i = 0; p && i < 30; p = p.getParent?.(), i++) {
+              if (!on.includes(p)) on.push(p);
+              if (close) near.add(p);
+              if (isA(p, "sap.m.Popover")) close = false;
+            }
+          };
+          climb(box, true);
+          for (const p of [...on]) {
+            if (!isA(p, "sap.m.Popover")) continue;
+            const by: C = p._oOpenBy ?? null;
+            const opener: C = by?.getId ? by : by?.id ? byId(String(by.id)) : null;
+            for (let q = opener, j = 0; q && j < 3; q = q.getParent?.(), j++) near.add(q);
+            climb(opener, false);
+          }
+          const controllers: C[] = [];
+          for (const x of on) {
+            if (near.has(x) || NAV_OWNER.test(name(x))) read(x, ["navigate", "innerNavigate", "linkPress"]);
+            let soc: C = null;
+            try {
+              soc = x.getSemanticObjectController?.() ?? null;
+            } catch {
+              soc = null;
+            }
+            if (soc && !controllers.includes(soc)) controllers.push(soc);
+            if (/navpopover\.SmartLink$/.test(name(x)) && typeof x.getBeforeNavigationCallback?.() === "function") names.push("(anonymous)");
+          }
+          for (const soc of controllers) {
+            read(soc, ["navigate", "innerNavigate"]);
+            if (typeof soc.getBeforeNavigationCallback?.() === "function") names.push("(anonymous)");
+          }
+          f.quickView = { type: name(box), ...(names.length ? { handlers: names.splice(0) } : {}) };
+        }
+      } catch {
+        names.splice(0);
+      }
+    }
     // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
     // and change or select as the value is left, picked or ticked (a multi-select dropdown's selectionFinish too: combo
     // and set fire it).
