@@ -26,8 +26,8 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { appOf, assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -1216,6 +1216,21 @@ export class FioriDriver implements Driver {
     return action.do === "open" ? a : this.refuseUnsureStart(a);
   }
 
+  /**
+   * A link of a quick view runs as its press navigates: to the address the launchpad resolves its intent to. Judged
+   * as open judges that intent: a target mapping that starts the app with a function code or in edit mode, or a
+   * launchpad that does not say, is a commit (risk.ts targetWrites).
+   */
+  private async quickViewTarget(a: Assessment, facts: ControlFacts | undefined): Promise<Assessment> {
+    const app = facts?.quickView && a.risk !== "commit" ? appOf(facts.href) : undefined;
+    if (!app) return a;
+    const found = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: app }), 8000, { apps: [] as LaunchpadApp[], resolved: null });
+    const why = typeof found.resolved === "string" ? targetWrites(found.resolved) : "the launchpad did not say how it starts the app, so it may start in edit mode";
+    if (!why) return a;
+    const shown = app.replace(/\?.*$/, "");
+    return { ...a, risk: "commit", reason: `${a.reason}, to ${shown}: ${why}`, refusal: `The link to ${shown} was not pressed: ${why}. Ask the user to press it, or read the object in a display app ({"do":"open","app":"<words>"} names the launchpad's apps).` };
+  }
+
   private async assessHere(action: Action, options: AssessOptions): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
@@ -1299,7 +1314,7 @@ export class FioriDriver implements Driver {
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
     if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
-    const judged = assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+    const judged = await this.quickViewTarget(assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language }), hit?.result.facts);
     // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged), a
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;

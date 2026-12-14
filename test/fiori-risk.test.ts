@@ -833,3 +833,52 @@ describe("Fiori: reads refused by their labels in the field test run under write
     expect(assessControl({ type: "sap.m.Link", id: "l", text: "Booking", handlers: [] }, EN).risk).toBe("commit");
   });
 });
+
+// SAP-121 (bench 0.7.2, O2C-08 and REP-03): links of a quick view, UI5's own, judged by the app they open.
+describe("Fiori: links of a quick view or a smart link's popover (SAP-121)", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  const popover = { dialog: { type: "sap.m.Popover", title: "1400000003", text: "1400000003 Journal Entry Analyzer Manage Journal Entries" } };
+  const qv = (text: string, href: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Link", id: "__link51", text, href, handlers: ["(anonymous)"], quickView: { type: "sap.ui.mdc.link.Panel" }, ...popover, ...more });
+  const run = (f: ControlFacts) => decide(off, normalizeAction({ do: "press", id: f.id }), assessAction({ do: "press", id: f.id }, f, EN)).run;
+  test("a link to a display app runs with writes off", () => {
+    for (const [text, href] of [
+      ["Journal Entry Analyzer", "#AccountingDocument-analyzeGLLineItem?AccountingDocument=1400000003&ClearingAccountingDocument=1400000003"],
+      ["Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1400000003"],
+      ["Manage Journal Entries - New version (recommended)", "#AccountingDocument-manageV2?AccountingDocument=1400000003"],
+      ["90000627", "#BillingDocument-displayFactSheet?%2524C_BillingDocument_F0797.basicSearch=&AccountingDocument=1"],
+      ["Display Billing Documents", "#BillingDocument-displayBillingDocument?BillingDocument=90000627"],
+      ["Michael Muller", "https://host/sap/bc/ui2/flp#Supplier-displayFactSheet?Supplier=100"],
+    ] as const) {
+      const a = assessControl(qv(text, href), EN);
+      expect([text, a.risk]).toEqual([text, "navigate"]);
+      expect([text, run(qv(text, href))]).toEqual([text, true]);
+    }
+    // In a quick view of sap.m (QuickView, QuickViewCard) as well.
+    expect(assessControl(qv("Acme Corp", "#Customer-displayFactSheet?Customer=1", { quickView: { type: "sap.m.QuickViewCard" } }), EN).risk).toBe("navigate");
+  });
+  test("links that may write stay refused: change and create apps, function codes, edit mode, handlers that write", () => {
+    const refused: [string, ControlFacts][] = [
+      ["change app", qv("Change Billing Documents", "#BillingDocument-changeBillingDocument?BillingDocument=90000627")],
+      ["create app", qv("Create Billing Documents - VF01", "#BillingDocument-createBillingDocuments?sap-xapp-state=X")],
+      ["post app", qv("Post Incoming Payments", "#Customer-postIncomingPayment?Customer=1")],
+      ["display word, then a write", qv("Display and Release", "#PurchaseOrder-displayAndRelease?PurchaseOrder=1")],
+      ["action not known to only show", qv("Clear Items", "#Customer-clearOpenItems?Customer=1")],
+      ["function code", qv("Display", "#Shell-startGUI?sap-ui2-tcode=*VF03%20DYNP_OKCODE=SICH")],
+      ["edit mode", qv("Manage", "#SalesOrder-manage?preferredMode=edit")],
+      ["handler named for a write", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { handlers: ["onPostDocument"] })],
+      ["page listens and writes", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { quickView: { type: "sap.m.QuickView", handlers: ["onReleaseOnNavigate"] } })],
+      ["page listens, no name", qv("Manage Journal Entries", "#AccountingDocument-manage?AccountingDocument=1", { quickView: { type: "sap.m.QuickView", handlers: ["(anonymous)"] } })],
+      ["text says it writes", qv("Post", "#AccountingDocument-manage?AccountingDocument=1")],
+      ["no address", qv("Journal Entry Analyzer", "")],
+    ];
+    for (const [what, f] of refused) {
+      expect([what, assessControl(f, EN).risk]).toEqual([what, "commit"]);
+      expect([what, run(f)]).toEqual([what, false]);
+    }
+  });
+  test("the same link outside a quick view is judged as before: by its handler and its text", () => {
+    const f = qv("Journal Entry Analyzer", "#AccountingDocument-analyzeGLLineItem?AccountingDocument=1");
+    delete f.quickView;
+    expect(assessControl(f, EN)).toMatchObject({ risk: "commit", rule: "button that is not known to be safe" });
+  });
+});
