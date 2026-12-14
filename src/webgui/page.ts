@@ -569,26 +569,62 @@ export function extractLook(limits: {
         const opts: string[] = [];
         // The input shows the entry chosen now; lsdata holds what the server drew last.
         const shown = norm(spanCombo ? h.innerText : (h.value ?? ""));
+        // The entry SAP drew: its key (S/4HANA key 4, ECC key 3) and its text (S/4HANA key 5, ECC key 4).
         let key = s4 ? norm(prop(ls, 4)) : k3;
+        const drawn = norm(prop(ls, s4 ? 5 : 4));
         let text = s4 ? shown : shown || prop(ls, 4);
-        for (const it of Array.from(
+        const items = Array.from(
           lb?.querySelectorAll("[ct='LIB_I'],[data-itemkey]") ?? [],
-        )) {
+        ).map((it) => {
           const ils = it.getAttribute("data-ls") ?? "";
-          const k =
-            it.getAttribute("data-itemkey") ?? (prop(ils, 3) || prop(ils, 1));
-          const v =
-            prop(ils, 4) ||
-            norm(it.getAttribute("data-itemvalue2")) ||
-            norm((it as HTMLElement).innerText);
-          // Chosen in the page and not sent yet: the key of the entry the input shows.
-          if (shown && v === shown && k !== key && shown !== prop(ls, 4)) {
-            key = k;
-            text = v;
+          return {
+            k: it.getAttribute("data-itemkey") ?? (prop(ils, 3) || prop(ils, 1)),
+            v:
+              prop(ils, 4) ||
+              norm(it.getAttribute("data-itemvalue2")) ||
+              norm((it as HTMLElement).innerText),
+            sel: it.getAttribute("aria-selected") === "true",
+          };
+        });
+        // Entries may share a text (VF01 on S/4HANA: G2 and JGL are both "Credit Memo"): an entry is
+        // known by its key, never by the first or last entry with the text the input shows.
+        const own = items.find((e) => e.k === key);
+        // Chosen by this server in the page and not sent yet (lists.ts chooseEntry marks it): that
+        // entry, while SAP has not drawn the dropdown again and the input still shows its text.
+        const mark = h.getAttribute("data-sapui-chosen");
+        const marked =
+          mark !== null &&
+          h.getAttribute("data-sapui-drawn") === ls &&
+          h.getAttribute("data-sapui-text") === shown
+            ? items.find((e) => e.k === mark)
+            : undefined;
+        if (marked) {
+          key = marked.k;
+          text = shown;
+        } else if (
+          shown &&
+          shown !== drawn &&
+          !(own && own.v === shown)
+        ) {
+          // Chosen in the page and not sent yet: the entry the input shows, when its text names one
+          // (S/4HANA shows a chosen entry as key and text: "JGL Credit Memo").
+          const hits = items.filter((e) => e.v === shown || `${e.k} ${e.v}` === shown);
+          const pick =
+            hits.length === 1
+              ? hits[0]
+              : hits.filter((e) => e.sel).length === 1
+                ? hits.find((e) => e.sel)
+                : undefined;
+          if (pick) {
+            key = pick.k;
+            text = pick.v;
+          } else if (hits.length > 1) {
+            key = "";
+            text = `${shown} (one of ${hits.map((e) => e.k).join(", ")}, which share this text; not sent yet: choose by key)`;
           }
-          // A read-only dropdown (display transactions) cannot change: its entries add only tokens.
-          if (!ro && (k || v)) opts.push(`${k}:${v}`);
         }
+        // A read-only dropdown (display transactions) cannot change: its entries add only tokens.
+        if (!ro) for (const e of items) if (e.k || e.v) opts.push(`${e.k}:${e.v}`);
         out(
           modal,
           `${sid}  dropdown  ${lab} = "${key}" ${text}  (${ro ? "read-only" : "edit"})${opts.length ? `  ${opts.length} options: ${opts.slice(0, 30).join(", ")}${opts.length > 30 ? ", ..." : ""}` : ""}`,
@@ -2344,7 +2380,8 @@ export function comboEntries(sid: string): { key: string; text: string }[] | str
   for (const it of Array.from(lb?.querySelectorAll("[ct='LIB_I'],[data-itemkey]") ?? [])) {
     const ils = it.getAttribute("data-ls") ?? "";
     const key = it.getAttribute("data-itemkey") ?? (prop(ils, 3) || prop(ils, 1));
-    const text = prop(ils, 4) || norm((it as HTMLElement).innerText);
+    // S/4HANA 2025 (VF01, live 2026-12-14): the entry shows its key; its text is in data-itemvalue2, as extractLook reads it.
+    const text = prop(ils, 4) || norm(it.getAttribute("data-itemvalue2")) || norm((it as HTMLElement).innerText);
     if (key || text) out.push({ key, text });
   }
   return out;

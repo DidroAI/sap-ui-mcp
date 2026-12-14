@@ -938,14 +938,17 @@ export function compact(full: string, options: CompactOptions = {}): string {
         const v = cellRest.slice(7).trim();
         cell = v ? `${col}=${v}` : null;
       } else if (cellRest.startsWith("dropdown")) {
-        // A dropdown cell: the entry's text, else its key.
-        let s = (splitOptions(cellRest)?.before ?? cellRest).trimEnd();
+        // A dropdown cell: the entry's text, else its key; key and text when another entry has the same text.
+        const o = splitOptions(cellRest);
+        let s = (o?.before ?? cellRest).trimEnd();
         if (s.endsWith("(edit)")) s = s.slice(0, -6).trimEnd();
         else if (s.endsWith("(read-only)")) s = s.slice(0, -11).trimEnd();
         const q0 = s.indexOf('= "');
         const q1 = q0 >= 0 ? s.indexOf('"', q0 + 3) : -1;
-        const text = q1 >= 0 ? s.slice(q1 + 1).trim() || s.slice(q0 + 3, q1) : "";
-        cell = text ? `${col}=${text}` : null;
+        const key = q1 >= 0 ? s.slice(q0 + 3, q1) : "";
+        const text = q1 >= 0 ? s.slice(q1 + 1).trim() || key : "";
+        const twice = !!key && text !== key && (o?.list.split(", ").filter((e) => e.slice(e.indexOf(":") + 1) === text).length ?? 0) > 1;
+        cell = text ? `${col}=${twice ? `${key} ` : ""}${text}` : null;
       } else {
         const q0 = cellRest.indexOf('= "');
         let val = "";
