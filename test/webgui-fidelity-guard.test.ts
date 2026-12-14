@@ -213,3 +213,24 @@ describe("dropdown entries in the compact view (SAP-39): the guard reads the ful
     sameVerdicts(bare, listed, [{ do: "combo", id: "cmbZ-SUBC", key: "D" }, { do: "combo", id: "cmbZ-SUBC" }, { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { do: "key", key: "Enter" }], [2]);
   });
 });
+
+describe("dropdown entries that share a text (SAP-120): the key the view names does not change a verdict", () => {
+  test("G2 read as JGL before, as G2 after: the same verdicts; a set by key and by text are judged alike", () => {
+    const frame = (dd: string) => lines(HEADER, 'WINDOW wnd[0]  "Synthetic Billing"', ...TBAR, dd, MBAR);
+    const options = "4 options: F2:Invoice, G2:Credit Memo, JGL:Credit Memo, L2:Debit Memo";
+    const before = frame(`wnd[0]/usr/cmbZBILL-FKART  dropdown  Billing Type = "JGL" Credit Memo  (edit)  ${options}`);
+    const after = frame(`wnd[0]/usr/cmbZBILL-FKART  dropdown  Billing Type = "G2" Credit Memo  (edit)  ${options}`);
+    const unsent = frame(`wnd[0]/usr/cmbZBILL-FKART  dropdown  Billing Type = "" Credit Memo (one of G2, JGL, which share this text; not sent yet: choose by key)  (edit)  ${options}`);
+    const acts: Action[] = [
+      { do: "combo", id: "cmbZBILL-FKART", key: "G2" },
+      { do: "combo", id: "cmbZBILL-FKART", key: "JGL" },
+      { do: "combo", id: "cmbZBILL-FKART", key: "Credit Memo" },
+      { do: "combo", id: "cmbZBILL-FKART" },
+      { do: "press", id: "wnd[0]/tbar[0]/btn[11]" },
+      { do: "key", key: "Ctrl+S" },
+      { do: "key", key: "Enter" },
+    ];
+    sameVerdicts(before, after, acts, [4, 5]);
+    sameVerdicts(before, unsent, acts, [4, 5]);
+  });
+});

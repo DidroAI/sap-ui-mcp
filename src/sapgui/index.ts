@@ -954,7 +954,10 @@ class SapguiDriver implements Driver {
           return entries.length ? `${id} has ${entries.length} entries: ${entries.map(([k, v]) => `${k.trim()}:${v.trim()}`).join(", ")}` : `${id} has no entries`;
         // By key, or by the text the dropdown shows.
         const wanted = String(action.key ?? action.value ?? "");
-        const key = entries.find(([k]) => k === wanted) ?? entries.find(([k]) => k.trim() === wanted.trim()) ?? entries.find(([, v]) => v.trim().toLowerCase() === wanted.trim().toLowerCase());
+        const byText = entries.filter(([, v]) => v.trim().toLowerCase() === wanted.trim().toLowerCase());
+        const key = entries.find(([k]) => k === wanted) ?? entries.find(([k]) => k.trim() === wanted.trim()) ?? (byText.length === 1 ? byText[0] : undefined);
+        // Entries may share a text (VF01 on S/4HANA: G2 and JGL are both "Credit Memo"): the text names none of them.
+        if (!key && byText.length > 1) throw new ActionError(`"${wanted.trim()}" is ambiguous in ${id}: ${byText.map(([k]) => k.trim()).join(", ")} (each "${byText[0]?.[1].trim()}"). Give the key of the entry you mean.`);
         if (entries.length && !key) throw new ActionError(`No entry "${wanted}" in ${id}. Entries: ${entries.map(([k, v]) => `${k.trim()}:${v.trim()}`).join(", ")}`);
         return this.run({ do: "combo", id, key: key?.[0] ?? wanted }, `combo ${id} = "${(key?.[0] ?? wanted).trim()}"`, timeoutMs);
       }

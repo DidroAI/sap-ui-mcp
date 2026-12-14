@@ -237,6 +237,26 @@ describe("sapgui surface", () => {
     expect(asked.at(-1)?.params.action).toEqual({ do: "check", id: "wnd[0]/usr/chkZ-FLAG", value: true });
   });
 
+  test("a dropdown whose entries share a text: a set by that text is refused with their keys; a set by key picks that entry", async () => {
+    // VF01 on S/4HANA: G2 and JGL are both "Credit Memo" (SAP-120).
+    const BILL: Screen = {
+      ...FORM,
+      windows: win([
+        { id: "wnd[0]/usr/cmbZBILL-FKART", type: "GuiComboBox", name: "ZBILL-FKART", text: "Credit Memo", key: "G2", changeable: true, label: "Billing Type", entries: [["F2", "Invoice"], ["G2", "Credit Memo"], ["JGL", "Credit Memo"]] },
+      ]),
+    };
+    const { asked, open } = oneScreen(BILL);
+    const d = await open();
+    await expect(d.act({ do: "combo", id: "cmbZBILL-FKART", key: "Credit Memo" })).rejects.toThrow('"Credit Memo" is ambiguous in wnd[0]/usr/cmbZBILL-FKART: G2, JGL');
+    expect(asked.some((x) => x.op === "act")).toBe(false);
+    await d.act({ do: "combo", id: "cmbZBILL-FKART", key: "JGL" });
+    expect(asked.at(-1)?.params.action).toMatchObject({ do: "combo", key: "JGL" });
+    await d.act({ do: "combo", id: "cmbZBILL-FKART", key: "Invoice" });
+    expect(asked.at(-1)?.params.action).toMatchObject({ do: "combo", key: "F2" });
+    // The view names the entry by its key: G2, not the other "Credit Memo".
+    expect(await d.look({ compact: false })).toContain('wnd[0]/usr/cmbZBILL-FKART  dropdown  Billing Type = "G2" Credit Memo  (edit)  3 options: F2:Invoice, G2:Credit Memo, JGL:Credit Memo');
+  });
+
   test("select with row selects a row of a table control or a grid (the MM03 Select View(s) popup)", async () => {
     // Live, 2026-11-20: {"do":"select","id":"tblSAPLMGMMTC_VIEW","row":0} reached SAP GUI as Select() on the
     // table control, which has no such method (DISP_E_UNKNOWNNAME); the agent fell back to Select All.

@@ -173,7 +173,14 @@ export function othersSelected(view: string, sid: string, row: number): number[]
 /** The visible entries of an open list, as key and text. */
 async function listed(items: Locator): Promise<{ key: string; text: string }[]> {
   // One round trip for the whole list (two per entry before).
-  const raw = await items.evaluateAll((els) => els.map((e) => ({ key: e.getAttribute("data-itemkey") ?? "", text: (e as HTMLElement).innerText ?? "" })));
+  // The key as comboEntries reads it: data-itemkey, else lsdata key 3 or 1.
+  const raw = await items.evaluateAll((els) =>
+    els.map((e) => {
+      const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
+      const k = (n: number) => (new RegExp(`[{,]${n}:'((?:[^'\\\\]|\\\\.)*)'`).exec(ls)?.[1] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
+      return { key: e.getAttribute("data-itemkey") ?? (k(3) || k(1)), text: (e as HTMLElement).innerText ?? "" };
+    }),
+  );
   return raw.map((e) => ({ key: e.key, text: clean(e.text) }));
 }
 
@@ -268,19 +275,51 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
     throw new ActionError(typeof idx === "string" ? idx : `the list of ${c.sid} did not open, so nothing was chosen. Look at the screen.`);
   }
   const chosen = clean(await items.nth(idx).innerText());
-  const key = (await items.nth(idx).getAttribute("data-itemkey")) ?? "";
+  const key = entries[idx]?.key ?? "";
+  // Entries may share a text (VF01 on S/4HANA: G2 and JGL are both "Credit Memo"): "already chosen" only for the same key.
+  const beforeKey = await comboKey(loc);
   await session.roundtrip(() => items.nth(idx).click(), 800);
   // The answer says what the dropdown shows now, not what was asked for (the screen may have been drawn again).
   const again = await locate(session, c.sid).catch(() => undefined);
   const after = again ? await comboShown(again.loc) : "";
+  // The entry chosen, by its key, for the reader (page.ts) until SAP draws the dropdown again: its text alone may name two.
+  const mark = async () => {
+    if (again && after)
+      await again.loc
+        .evaluate(
+          (e, a) => {
+            e.setAttribute("data-sapui-chosen", a.key);
+            e.setAttribute("data-sapui-text", a.after);
+            e.setAttribute("data-sapui-drawn", e.getAttribute("data-ls") ?? "");
+            // A later choice in the page (a click in the list, a key on the input) is not this server's: the mark goes.
+            const drop = () => {
+              for (const n of ["data-sapui-chosen", "data-sapui-text", "data-sapui-drawn"]) e.removeAttribute(n);
+              for (const [t, ev] of on) t.removeEventListener(ev, drop, true);
+            };
+            const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
+            const lb = document.getElementById(e.getAttribute("aria-controls") ?? "") ?? document.getElementById(/[{,]2:'([^']*)'/.exec(ls)?.[1] ?? "");
+            const on: [EventTarget, string][] = [
+              ...["keydown", "input", "change"].map((ev): [EventTarget, string] => [e, ev]),
+              ...(lb ? ["mousedown", "click"].map((ev): [EventTarget, string] => [lb, ev]) : []),
+            ];
+            for (const [t, ev] of on) t.addEventListener(ev, drop, true);
+          },
+          { key, after },
+        )
+        .catch(() => {});
+  };
   // SAP may show the chosen entry under another text (a role taken up shows as "Customer (New)"): the key says which entry it is.
   if (after && after !== chosen && key && again && (await comboKey(again.loc)) === key) return `${c.sid} = ${key} ${after} (chosen as "${chosen}"; SAP shows it as "${after}")`;
   // The list may show an entry by its key alone ("F2") and the field by key and text ("F2 Invoice"), or the other
   // way round: the entry is in the field when one starts with the other at a word's end.
   const same = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
-  if (after && after !== chosen && same(after, chosen)) return `${c.sid} = ${key && !after.startsWith(key) ? `${key} ` : ""}${after}${before === after ? " (it was already chosen)" : ""}`;
+  if (after && after !== chosen && same(after, chosen)) {
+    await mark();
+    return `${c.sid} = ${key && !after.startsWith(key) ? `${key} ` : ""}${after}${before === after && (!beforeKey || !key || beforeKey === key) ? " (it was already chosen)" : ""}`;
+  }
   if (after && after !== chosen) throw new ActionError(`${c.sid} shows "${after}" after choosing "${chosen}" (it showed "${before}" before): SAP did not take the entry. Look at the screen.`);
-  return `${c.sid} = ${key ? `${key} ` : ""}${chosen}${before === chosen ? " (it was already chosen)" : ""}`;
+  await mark();
+  return `${c.sid} = ${key ? `${key} ` : ""}${chosen}${before === chosen && (!beforeKey || !key || beforeKey === key) ? " (it was already chosen)" : ""}`;
 }
 
 /** A cell of a table control in the full view: "<table>/<ctl><NAME>[c,r]  <kind>  ...". */

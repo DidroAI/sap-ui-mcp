@@ -938,14 +938,20 @@ export function compact(full: string, options: CompactOptions = {}): string {
         const v = cellRest.slice(7).trim();
         cell = v ? `${col}=${v}` : null;
       } else if (cellRest.startsWith("dropdown")) {
-        // A dropdown cell: the entry's text, else its key.
-        let s = (splitOptions(cellRest)?.before ?? cellRest).trimEnd();
+        // A dropdown cell: the entry's text, else its key; key and text when another entry has the same text.
+        const o = splitOptions(cellRest);
+        let s = (o?.before ?? cellRest).trimEnd();
         if (s.endsWith("(edit)")) s = s.slice(0, -6).trimEnd();
         else if (s.endsWith("(read-only)")) s = s.slice(0, -11).trimEnd();
         const q0 = s.indexOf('= "');
         const q1 = q0 >= 0 ? s.indexOf('"', q0 + 3) : -1;
-        const text = q1 >= 0 ? s.slice(q1 + 1).trim() || s.slice(q0 + 3, q1) : "";
-        cell = text ? `${col}=${text}` : null;
+        const key = q1 >= 0 ? s.slice(q0 + 3, q1) : "";
+        const text = q1 >= 0 ? s.slice(q1 + 1).trim() || key : "";
+        // Without the whole list (a read-only dropdown lists none, nor one not opened yet; a long one is cut) the key is kept:
+        // nothing shows that no other entry has the text. An entry is counted as ":text" before ", " or the end.
+        const twins = o && !o.list.endsWith(", ...") ? `${o.list}, `.split(`:${text}, `).length - 1 : 2;
+        const twice = !!key && text !== key && twins > 1;
+        cell = text ? `${col}=${twice ? `${key} ` : ""}${text}` : null;
       } else {
         const q0 = cellRest.indexOf('= "');
         let val = "";

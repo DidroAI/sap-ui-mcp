@@ -248,6 +248,22 @@ describe("FIORI-08, FIORI-09, FIORI-10", () => {
     expect(r).toMatchObject({ status: "DONE", note: expect.stringContaining("nothing chosen. Entries (key:text): A:Alpha, B:Beta") });
     expect(select.fired).toEqual([]);
   });
+  test("combo: a text two entries share chooses neither and asks for the key; a key chooses its own entry", () => {
+    // VF01 on S/4HANA: G2 and JGL are both "Credit Memo".
+    const items = [item("F2", "Invoice"), item("G2", "Credit Memo"), item("JGL", "Credit Memo")];
+    let chosen = "";
+    const select = new FakeControl({ type: "sap.m.Select", id: "app::Obj--BillingType", isA: ["sap.m.Select"], props: { enabled: true, editable: true }, methods: { getItems: () => items, setSelectedItem: ((x: (typeof items)[0]) => (chosen = x.getKey())) as never } });
+    installPage([select]);
+    const r = ui5Control({ handle: "BillingType", op: "combo", value: "Credit Memo" });
+    expect(r.status).toBe("NOITEM");
+    expect(r.note).toContain('"Credit Memo" is in more than one entry of');
+    expect(r.note).toContain("G2:Credit Memo, JGL:Credit Memo");
+    expect(chosen).toBe("");
+    expect(ui5Control({ handle: "BillingType", op: "combo", value: "JGL" }).status).toBe("DONE");
+    expect(chosen).toBe("JGL");
+    expect(ui5Control({ handle: "BillingType", op: "combo", value: "Invoice" }).status).toBe("DONE");
+    expect(chosen).toBe("F2");
+  });
   test("look with an id reads that control and what is inside it", () => {
     const form = new FakeControl({ type: "sap.m.Panel", id: "app::Obj--form", props: { headerText: "x" } });
     const inside = new FakeControl({ type: "sap.m.Title", id: "app::Obj--inside", props: { text: "Inside" }, parent: form });
