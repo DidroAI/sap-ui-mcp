@@ -80,6 +80,18 @@ if (real) {
   check("a grid's rows out of view are read as SAP shows them", r.text.includes("row 48: 4748 | 01.02.2005 | 4900.00") && !r.text.includes("0000000049"), r.text.split("\n").find((l) => l.includes("row 48")));
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
   check("the read leaves the grid at the row it showed", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
+  // ses[8]: a grid held by an error in the status bar does not move (fake-sapgui.wsc, "held"). The read tries once
+  // (the fake says in the status bar how often it held the grid back), reads every row as it is, and leaves the grid.
+  r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
+  check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await act({ do: "scroll", id: "cntlRESULT_LIST/shell", to: "first" }, "sapgui:/app/con[0]/ses[8]");
+  check("the read leaves a held grid at its first row", r.text.split("\n")[0].includes("already there"), r.text.split("\n")[0]);
+  // ses[9]: the grid's scroll opens a popup (fake-sapgui.wsc, "opens"). The first read already shows it as the active
+  // window, so the guard judges the next action on the popup it goes to.
+  const sc = await host.request("screen", { session: "/app/con[0]/ses[9]" }, 60_000);
+  check("a popup opened by a grid read's scroll is read, as the active window", sc.activeWindow === "wnd[1]" && sc.windows.some((w) => w.id === "wnd[1]" && w.title === "Save Data"), `${sc.activeWindow} ${sc.windows.map((w) => w.id).join(",")}`);
+  r = await act({ do: "key", key: 0 }, "sapgui:/app/con[0]/ses[9]");
+  check("Enter on that popup is refused", r.error && r.text.startsWith("Refused:") && r.text.includes("Save Data"), r.text.split("\n")[0]);
   const times = [];
   for (let i = 0; i < 5; i++) times.push((await call("sap_look", { session: "VA05" })).ms);
   check("sap_look, host warm (ALV list, 50 rows)", true, `${times.join(", ")} ms`);
