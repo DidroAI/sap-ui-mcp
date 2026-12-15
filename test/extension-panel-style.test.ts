@@ -138,4 +138,25 @@ describe("the side panel's look", () => {
     const settings = js.slice(js.indexOf("function renderSettings("), js.indexOf("\n}\n", js.indexOf("function renderSettings(")));
     for (const k of ["p.write", "p.systems", "p.transactions", "p.blocked", "p.logoff"]) expect({ k, shown: settings.includes(k) }).toEqual({ k, shown: true });
   });
+
+  test("a system's row: its menu button sits on the line of its main button (no rule for .more alone reaches it)", () => {
+    // .more is each row's menu button (panel.js): a bare .more rule (once the activity's "Show all" link) moved it down.
+    expect(css).not.toMatch(/(^|[\s,}])\.more\b/m);
+    expect(html).toContain('class="link show-more"');
+    expect(rule(".card-actions {")).toContain("align-items: center");
+    // A narrow panel: the kind tag gives way only to a name that needs the room (it wraps to a line never shown).
+    for (const d of ["flex-wrap: wrap", "height: 20px", "overflow: hidden"]) expect(rule(".card-title {")).toContain(d);
+    expect(rule(".card-name {")).toContain("max-width: 100%");
+  });
+
+  test("a system that is not reachable: the row says where, and Edit opens the form at the address", () => {
+    expect(js).toContain("is not reachable at ${hostOf(x.url)}${chromeCode(x.logonIssue.message)}. Check the address, or edit or remove the system.");
+    // The row's issue is announced once: its tab may be gone at once.
+    expect(js).toContain("if (issue) announce(issue.text);");
+    // A note for an issue the row could not show yet still reads in the user's words (unreachable's text is a function).
+    expect(js).toContain('const known = ISSUE[r.reason] && issueOf({ ...x, logonIssue: { reason: r.reason, message: r.message || "" } });');
+    expect(js).toMatch(/^  unreachable: \{ type: "error", .*, action: "edit" \},$/m);
+    expect(js).toContain('onclick: () => startEdit(x, null, "url")');
+    expect(js).toContain('focus === "url" ? $("f-url")');
+  });
 });

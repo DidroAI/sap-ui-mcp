@@ -361,18 +361,26 @@ const ISSUE = {
   multiple_logon: { type: "warning", text: "SAP asks whether to end your other logons. Answer in the tab." },
   identity_provider: { type: "warning", text: "Sign in on your organization's sign-in page in the tab." },
   page_changed: { type: "warning", text: "The logon page looks different from SAP's. Log on in the tab." },
-  timeout: { type: "warning", text: "SAP didn't answer within a minute. Check your VPN or the address." },
+  unreachable: { type: "error", text: (x) => `${x.name} is not reachable at ${hostOf(x.url)}${chromeCode(x.logonIssue.message)}. Check the address, or edit or remove the system.`, action: "edit" },
+  timeout: { type: "warning", text: "SAP didn't answer within a minute. Check your VPN or the address.", action: "edit" },
   sap_error: { type: "error", text: "SAP answered with an error page." },
   refused: { type: "error", text: "SAP didn't log you on." },
   // Before anything was opened; the row does not keep it, so a note says it.
   password_unreadable: { type: "error", text: "The saved password could not be read. Edit the system and type its password again." },
 };
 
+// Chrome's error code, " (ERR_NAME_NOT_RESOLVED)": why the address did not load.
+function chromeCode(message) {
+  const m = /\bERR_[A-Z_]+/.exec(message || "");
+  return m ? ` (${m[0]})` : "";
+}
+
 function issueOf(x) {
   const i = x.logonIssue && ISSUE[x.logonIssue.reason];
   if (!i) return null;
   const sap = x.logonIssue.message && ["user_locked", "refused", "sap_error"].includes(x.logonIssue.reason) ? ` SAP says: "${x.logonIssue.message}"` : "";
-  return { ...i, text: i.text + sap + (i.then ? `${sap ? "." : ""} ${i.then}` : "") };
+  const text = typeof i.text === "function" ? i.text(x) : i.text;
+  return { ...i, text: text + sap + (i.then ? `${sap ? "." : ""} ${i.then}` : "") };
 }
 
 /** The row's one button: Go to tab when open, Log on with a saved password, else Open. After SAP rejected
@@ -440,7 +448,13 @@ function systemRow(x, s) {
         { class: "card-body" },
         el("div", { class: "card-title item-title", title: x.url }, el("span", { class: "card-name" }, x.name), el("span", { class: "tag" }, KIND[x.kind] || "SAP")),
         shown
-          ? el("div", { class: `card-note item-note ${shown.type}` }, shown.type === "busy" ? el("span", { class: "spin-icon", icon: "spinner" }) : null, el("span", {}, shown.text))
+          ? el(
+              "div",
+              { class: `card-note item-note ${shown.type}` },
+              shown.type === "busy" ? el("span", { class: "spin-icon", icon: "spinner" }) : null,
+              // Not reachable, or no answer: the address may be wrong, and Edit opens the form at it.
+              el("span", {}, shown.text, ...(shown.action === "edit" ? [" ", el("button", { class: "link note-link", type: "button", "aria-label": `Edit ${x.name}`, onclick: () => startEdit(x, null, "url") }, "Edit")] : [])),
+            )
           : el("div", { class: "card-line" }, el("span", { class: "item-line" }, factsOf(x) || hostOf(x.url))),
       ),
       el(
@@ -556,7 +570,8 @@ async function openSystem(x) {
     if (issue) announce(issue.text);
     return;
   }
-  flash(x.id, { text: (ISSUE[r.reason] && ISSUE[r.reason].text) || r.error, type: "error" }, 15000);
+  const known = ISSUE[r.reason] && issueOf({ ...x, logonIssue: { reason: r.reason, message: r.message || "" } });
+  flash(x.id, { text: (known && known.text) || r.error, type: "error" }, 15000);
   // Only the rows: after a failed refresh, render(state) would draw the old status over its error.
   if ($("menu").hidden) renderSystems(state);
 }
@@ -701,7 +716,7 @@ function startEdit(x, prefill, focus, first = false) {
   $("add-current").hidden = true;
   if (collapsed.systems) $("systems-toggle").click();
   if (focus === "none") return;
-  (focus === "password" ? pw : v.name ? (v.sso ? $("save") : $("f-user")) : $("f-name")).focus();
+  (focus === "password" ? pw : focus === "url" ? $("f-url") : v.name ? (v.sso ? $("save") : $("f-user")) : $("f-name")).focus();
 }
 
 function stopEdit(savedId) {

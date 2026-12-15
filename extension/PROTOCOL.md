@@ -243,6 +243,7 @@ agent what to ask the user (never for the password):
 | `identity_provider` | a password system goes to another host's sign-in page | types nothing there |
 | `sap_error` | SAP answers with its error page (e.g. "Log on with a dialog user") | passes SAP's text on |
 | `page_changed` | the logon page has no user or password field it knows | the user logs on in the tab |
+| `unreachable` | Chrome cannot connect to the address (no such host, connection refused, no route: `net::ERR_…`, passed on), seen at once from the navigation's error; any other error page (a certificate warning, an address blocked by policy) stays in the tab for the user, as an `identity_provider` or `timeout` | closes the tab it opened (Chrome's error page); the side panel's row says so, with Chrome's code and Edit |
 | `timeout` | nothing SAP-like within 60 s | the tab stays open |
 | `refused` | any other message on SAP's logon page | passes it on |
 | `paused`, `not_registered`, `password_unreadable` | before anything is opened | |

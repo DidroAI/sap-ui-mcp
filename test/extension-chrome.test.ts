@@ -27,6 +27,8 @@ declare const chrome: {
 };
 const PASSWORD = "Made-up pw 1!";
 const WEBGUI = "/sap/bc/gui/sap/its/webgui";
+/** A system that no longer exists: its host name is not known. */
+const GONE = "old-ecc.example.com";
 
 // ---------------------------------------------------------------- a made-up SAP logon page
 
@@ -147,7 +149,7 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     const ext = join(dir, "ext");
     cpSync(resolve(import.meta.dir, "../extension"), ext, { recursive: true });
     const manifest = JSON.parse(readFileSync(join(ext, "manifest.json"), "utf8"));
-    manifest.host_permissions = ["http://127.0.0.1/*"];
+    manifest.host_permissions = ["http://127.0.0.1/*", `http://${GONE}/*`];
     writeFileSync(join(ext, "manifest.json"), JSON.stringify(manifest));
 
     // The helper, registered in the profile's own NativeMessagingHosts, with a stand-in keychain.
@@ -165,7 +167,8 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     context = await chromium.launchPersistentContext(profile, {
       executablePath: exe ?? "",
       headless: true,
-      args: ["--headless=new", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`],
+      // GONE is a host DNS does not know, without asking any DNS server.
+      args: ["--headless=new", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, `--host-resolver-rules=MAP ${GONE} ~NOTFOUND`],
       ignoreDefaultArgs: ["--disable-extensions"],
       env: { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: `${bin}:${process.env.PATH}` },
     });
@@ -516,6 +519,79 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     expect(r.message).toContain('No system named "nope" is registered in the extension. Registered: Fake ECC, Multi, Bad, Locked, Change, Sso.');
     expect(r.message).toContain("Never ask the user for a password.");
   });
+
+  test("a system that is not reachable (no such host, nothing listening): said within seconds, with the way to edit it", async () => {
+    // A port nothing listens on any more: Chrome's "This site can't be reached" (connection refused).
+    const closed = createServer().listen(0, "127.0.0.1");
+    await new Promise((r) => closed.once("listening", r));
+    const port = (closed.address() as { port: number }).port;
+    await new Promise((r) => closed.close(r));
+    const before = posts.length;
+    for (const [name, url, host] of [
+      ["Gone", `http://${GONE}${WEBGUI}`, GONE],
+      ["Closed", `http://127.0.0.1:${port}${WEBGUI}`, `127.0.0.1:${port}`],
+    ] as const) {
+      await panel.click("#add");
+      await panel.fill("#f-name", name);
+      await panel.fill("#f-url", url);
+      await panel.fill("#f-user", "jdoe");
+      await panel.fill("#f-password", PASSWORD);
+      await panel.click("#save");
+      await panel.waitForSelector("#edit-view", { state: "hidden" });
+      // The agent asks: a precise reason, at once, not after the minute a logon may take.
+      const start = Date.now();
+      const r = await refusal(relay.logon(name));
+      expect(Date.now() - start).toBeLessThan(10_000);
+      expect(r.reason).toBe("unreachable");
+      expect(r.message).toContain(`${name} is not reachable at ${host}`);
+      expect(r.message).toMatch(name === "Gone" ? /ERR_NAME_NOT_RESOLVED/ : /ERR_CONNECTION_REFUSED/);
+      expect((await relay.systems()).find((x) => x.name === name)?.issue?.reason).toBe("unreachable");
+      // The tab it opened showed only Chrome's error page: closed, not left for the user to find.
+      expect((await chromeTabs()).filter((t) => t.url?.includes(host))).toEqual([]);
+      // The user clicks Log on in the panel: the row says it as soon, and offers Edit.
+      const row = panel.locator(".item", { hasText: name });
+      const clicked = Date.now();
+      await row.locator(".go").click();
+      await row.locator(".item-note.error", { hasText: "not reachable" }).waitFor({ timeout: 10_000 });
+      expect(Date.now() - clicked).toBeLessThan(10_000);
+      const said = `${name} is not reachable at ${host} (${name === "Gone" ? "ERR_NAME_NOT_RESOLVED" : "ERR_CONNECTION_REFUSED"}). Check the address, or edit or remove the system.`;
+      expect(await row.locator(".item-note").textContent()).toContain(said);
+      // A screen reader hears it: the tab that opened is gone at once.
+      await panel.waitForFunction((t) => document.getElementById("announcer")?.textContent === t, said, { timeout: 5_000 });
+      await row.locator(".item-note button", { hasText: "Edit" }).click();
+      expect(await panel.evaluate(() => document.activeElement?.id)).toBe("f-url");
+      await panel.click("#cancel");
+      await panel.waitForSelector("#edit-view", { state: "hidden" });
+    }
+    // Nothing was typed anywhere: no page took a password.
+    expect(posts.length).toBe(before);
+    expect(wire.join("\n")).not.toContain(PASSWORD);
+  }, 90_000);
+
+  test("an address that answers with an error status and no page (a proxy's 502): not 'unreachable', the tab stays for the user", async () => {
+    // Chrome shows its own error page (net::ERR_HTTP_RESPONSE_CODE_FAILURE), as for a certificate warning: the host answered.
+    const proxy = createServer((_req, res) => res.writeHead(502).end()).listen(0, "127.0.0.1");
+    await new Promise((r) => proxy.once("listening", r));
+    const host = `127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    try {
+      const before = posts.length;
+      await panel.click("#add");
+      await panel.fill("#f-name", "Proxy");
+      await panel.fill("#f-url", `http://${host}${WEBGUI}`);
+      await panel.fill("#f-user", "jdoe");
+      await panel.fill("#f-password", PASSWORD);
+      await panel.click("#save");
+      await panel.waitForSelector("#edit-view", { state: "hidden" });
+      const r = await refusal(relay.logon("Proxy"));
+      expect(r.reason).not.toBe("unreachable");
+      expect(["identity_provider", "timeout"]).toContain(r.reason ?? "");
+      // The tab was left open, in front, for the user to see what the address answered.
+      expect((await chromeTabs()).filter((t) => t.url?.includes(host)).length).toBe(1);
+      expect(posts.length).toBe(before);
+    } finally {
+      await new Promise((r) => proxy.close(r));
+    }
+  }, 90_000);
 });
 
 /** A logon's refusal: its reason and message. */

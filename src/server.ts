@@ -262,6 +262,7 @@ const LOGON_NAME: Record<string, string> = {
 const ISSUE_NAME: Record<string, string> = {
   wrong_password: "SAP refused its saved password: the user updates it in the extension before the next logon",
   user_locked: "SAP said the user is locked: the user has it unlocked, then logs on from the extension's side panel",
+  unreachable: "Chrome could not reach its address: the user checks the address (or VPN), or edits or removes the system in the extension",
 };
 
 /** One line per registered system. */

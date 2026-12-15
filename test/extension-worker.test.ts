@@ -579,3 +579,112 @@ describe("a logon looks at a tab the relay is still attaching", () => {
     expect(log).toEqual(["attach", "probe", "detach"]);
   });
 });
+
+describe("a system that is not reachable", () => {
+  /** noteNavError and watch, with a tab whose probe answers `probed`; `logonTabs` holds tab 4. */
+  function setup(probed: Record<string, unknown> = { kind: "loading" }) {
+    const run = new Function(
+      "probed",
+      `const logonTabs = new Set([4]);
+       const navErrors = new Map();
+       const sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5)));
+       async function probe() { return probed; }
+       ${consts("CANNOT_CONNECT", "cannotConnect")}
+       ${source("noteNavError")}
+       ${source("watch")}
+       return { noteNavError, watch, navErrors };`,
+    );
+    return run(probed) as {
+      noteNavError: (tabId: number, method: string, params: Record<string, unknown>) => void;
+      watch: (tabId: number, ms: number, pick: (s: { kind: string }) => unknown) => Promise<{ kind: string; error?: string; host?: string }>;
+      navErrors: Map<number, unknown>;
+    };
+  }
+  const neverPicked = () => null;
+
+  test("Chrome's error page in the main frame ends the wait at once, with Chrome's reason", async () => {
+    const t = setup();
+    t.noteNavError(4, "Network.loadingFailed", { requestId: "L1", type: "Document", errorText: "net::ERR_NAME_NOT_RESOLVED", canceled: false });
+    t.noteNavError(4, "Page.frameNavigated", { frame: { id: "F", loaderId: "L1", url: "chrome-error://chromewebdata/", unreachableUrl: "http://old-ecc.example.com/sap" } });
+    const start = Date.now();
+    expect(await t.watch(4, 60_000, neverPicked)).toEqual({ kind: "unreachable", error: "net::ERR_NAME_NOT_RESOLVED" });
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  test("a frame inside the page, a canceled load, or a page that loaded: SAP is still waited for", async () => {
+    const t = setup();
+    t.noteNavError(4, "Network.loadingFailed", { requestId: "L2", type: "Document", errorText: "net::ERR_ABORTED", canceled: true });
+    t.noteNavError(4, "Network.loadingFailed", { requestId: "L3", type: "Image", errorText: "net::ERR_CONNECTION_REFUSED" });
+    t.noteNavError(4, "Page.frameNavigated", { frame: { id: "C", parentId: "F", loaderId: "L4", unreachableUrl: "http://elsewhere/" } });
+    t.noteNavError(4, "Page.frameNavigated", { frame: { id: "F", loaderId: "L5", url: "http://ecc.example.com/sap" } });
+    expect((await t.watch(4, 30, neverPicked)).kind).toBe("timeout");
+  });
+
+  for (const error of ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_TIMED_OUT", "net::ERR_ADDRESS_UNREACHABLE", "net::ERR_INTERNET_DISCONNECTED", "net::ERR_PROXY_CONNECTION_FAILED"]) {
+    test(`${error}: Chrome could not connect, so the wait ends`, async () => {
+      const t = setup();
+      t.noteNavError(4, "Network.loadingFailed", { requestId: "L1", type: "Document", errorText: error, canceled: false });
+      t.noteNavError(4, "Page.frameNavigated", { frame: { id: "F", loaderId: "L1", unreachableUrl: "http://old-ecc.example.com/sap" } });
+      expect(await t.watch(4, 60_000, neverPicked)).toEqual({ kind: "unreachable", error });
+    });
+  }
+
+  // The address is right and the user acts in the tab: Proceed past a certificate warning (self-signed lab and
+  // internal systems), an address the company's policy blocks, a load the user stopped, an HTTP error status.
+  for (const error of ["net::ERR_CERT_AUTHORITY_INVALID", "net::ERR_CERT_COMMON_NAME_INVALID", "net::ERR_BLOCKED_BY_ADMINISTRATOR", "net::ERR_ABORTED", "net::ERR_HTTP_RESPONSE_CODE_FAILURE", "Detached while handling command."]) {
+    test(`${error}: not 'unreachable', the tab stays for the user and SAP is still waited for`, async () => {
+      // The probe sees Chrome's error page (a plain page on "chromewebdata", as for every other use of the probe).
+      const t = setup({ kind: "page", host: "chromewebdata", mark: false, title: "", chromeError: true });
+      t.noteNavError(4, "Network.loadingFailed", { requestId: "L1", type: "Document", errorText: error, canceled: false });
+      t.noteNavError(4, "Page.frameNavigated", { frame: { id: "F", loaderId: "L1", unreachableUrl: "https://ecc.example.com/sap" } });
+      expect(t.navErrors.get(4)).toMatchObject({ failed: false });
+      const seen: string[] = [];
+      const r = await t.watch(4, 30, (s) => (seen.push(s.kind), null));
+      expect(r.kind).toBe("timeout");
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((k) => k === "page")).toBe(true);
+    });
+  }
+
+  test("the error page found by the probe ends the wait only on an error where Chrome could not connect", async () => {
+    const t = setup({ kind: "page", host: "chromewebdata", chromeError: true });
+    // Page.navigate's own errorText, its frame events missed: recorded only when Chrome could not connect.
+    t.navErrors.set(4, { failed: false, error: "net::ERR_CONNECTION_REFUSED", byRequest: new Map() });
+    expect(await t.watch(4, 60_000, neverPicked)).toEqual({ kind: "unreachable", error: "net::ERR_CONNECTION_REFUSED" });
+    t.navErrors.set(4, { failed: false, error: "", byRequest: new Map() });
+    expect((await t.watch(4, 30, neverPicked)).kind).toBe("timeout");
+  });
+
+  test("the probe reads Chrome's error page as a plain page (marked), and finds nothing to type into there", () => {
+    const probe = bg.slice(bg.indexOf("const PROBE = `") + "const PROBE = `".length, bg.indexOf("`;", bg.indexOf("const PROBE = `")));
+    const doc = { readyState: "complete", title: "old-ecc.example.com", documentElement: { hasAttribute: () => false }, querySelectorAll: () => [] };
+    const r = new Function("document", "location", `return ${probe.replace(/\\\\/g, "\\")}`)(doc, { protocol: "chrome-error:", hostname: "chromewebdata" });
+    expect(r).toEqual({ kind: "page", host: "chromewebdata", mark: false, title: "old-ecc.example.com", chromeError: true });
+  });
+
+  test("Page.navigate: only an error where Chrome could not connect counts; a rejection (tab closed, debugger detached) does not", () => {
+    const steps = source("doLogonSteps");
+    const nav = steps.slice(steps.indexOf('"Page.navigate"'), steps.indexOf("await sleep(300)"));
+    expect(nav).toContain("r && cannotConnect(r.errorText) && navErrors.set(");
+    expect(nav).toMatch(/\(\) => \{\},\s*\)/);
+    expect(nav).not.toContain("failed: true, error: String(");
+  });
+
+  test("the agent is told the system, its host and Chrome's reason, and what to ask the user", () => {
+    const agentText = new Function(`${consts("LOGON_TIMEOUT_MS")}\n${source("hostOfUrl")}\n${source("agentText")}\nreturn agentText;`)() as (r: string, sys: object, msg?: string, extra?: object) => string;
+    const text = agentText("unreachable", { name: "Old ECC", url: "http://old-ecc.example.com:8000/sap/bc/gui/sap/its/webgui", user: "JDOE" }, "net::ERR_NAME_NOT_RESOLVED");
+    expect(text).toBe(
+      "Old ECC is not reachable at old-ecc.example.com:8000 (net::ERR_NAME_NOT_RESOLVED): Chrome could not load its page. Ask the user to check the address (or VPN), or to edit or remove Old ECC in the extension's side panel. Do not retry before that.",
+    );
+  });
+
+  test("the logon stops on it, keeps it on the system's row, and closes the tab that shows only Chrome's error page", () => {
+    const steps = source("doLogonSteps");
+    expect(steps.match(/if \(state\.kind === "unreachable"\) throw unreachable\(state\);/g)).toHaveLength(2);
+    // Page.navigate is not awaited: a host that never answers would hold it past every timeout.
+    expect(steps).not.toMatch(/await chrome\.debugger\.sendCommand\(\{ tabId \}, "Page\.navigate"/);
+    expect(steps).toMatch(/if \(closeTab\) \{[\s\S]{0,300}chrome\.tabs\.remove\(tabId\)/);
+    expect(source("doLogon")).toContain('"unreachable"');
+    expect(bg).toMatch(/if \(logonTabs\.has\(tabId\) && !source\.sessionId\) noteNavError\(tabId, method, params \|\| \{\}\);/);
+  });
+});

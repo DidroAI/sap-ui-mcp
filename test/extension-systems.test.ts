@@ -449,6 +449,12 @@ describe("sap_systems and sap_logon", () => {
     expect(r).toContain("never asks the user for one");
   });
 
+  test("sap_systems: a system Chrome could not reach last time is said, with what the user does", async () => {
+    const gone = { ...ECC, issue: { reason: "unreachable", at: "2026-12-15T10:00:00.000Z" } };
+    const { call } = await setup({ list: async () => [gone], logon: async () => ({}) as LogonResult });
+    expect((await call("sap_systems")).text).toContain("Last logon: Chrome could not reach its address: the user checks the address (or VPN), or edits or removes the system in the extension.");
+  });
+
   test("sap_logon: a tab the server may not look at (SAP_ALLOW_ORIGINS) is said, not waited for", async () => {
     const { call } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
     const t0 = Date.now();
