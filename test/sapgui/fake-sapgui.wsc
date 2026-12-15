@@ -138,13 +138,38 @@ function control(node, ses, index) {
       o.GetColumnNames.ElementAt = function (i) { return names[i]; };
     }
     o.GetColumnTitleFromName = function (c) {
-      for (var i = 0; i < t.columns.length; i++) if (t.columns[i][0] == c) return t.columns[i][1];
+      for (var i = 0; i < t.columns.length; i++) if (t.columns[i][0] == c) {
+        // A column with no title (SPRO's icon columns): SAP GUI raises.
+        if (t.columns[i][1] === null) throw new Error("The column has no title.");
+        return t.columns[i][1];
+      }
       return "";
     };
     o.GetItemText = function (key, c) { return (by[key].items && by[key].items[c]) || ""; };
+    // Scrolling: TopNode is the node at the top; a tree with "height" shows height / nodeHeight nodes (SPRO's IMG).
+    // A set cannot run code here (see FindById): the view reads TopNode as it is, and the act sets it.
+    o.TopNode = keys[0];
+    o.Height = t.height || 400;
+    o.GetNodeHeight = function (key) { return t.nodeHeight || 20; };
+    o.GetItemToolTip = function (key, c) { return (by[key].tips && by[key].tips[c]) || ""; };
+    // Item types: 5 is a link (SPRO's documentation and activity icons), 2 a text.
+    o.GetItemType = function (key, c) {
+      for (var i = 0; by[key].links && i < by[key].links.length; i++) if (by[key].links[i] == c) return 5;
+      return 2;
+    };
+    // A column not shown ("hidden") has width 0; so has every item of a node above the top one (off screen, as
+    // SAP GUI gives it: live ECC 2026-12-15).
+    o.GetItemWidth = function (key, c) {
+      for (var i = 0; t.hidden && i < t.hidden.length; i++) if (t.hidden[i] == c) return 0;
+      for (var j = 0; j < keys.length && keys[j] != o.TopNode; j++) if (keys[j] == key) return 0;
+      return 23;
+    };
+    o.EnsureVisibleHorizontalItem = function (key, c) { };
+    o.ClickLink = function (key, c) { say("ClickLink [" + key + "] " + c + " top [" + o.TopNode + "] in"); };
+    o.SelectItem = function (key, c) { say("SelectItem [" + key + "] " + c + " in"); };
     o.ExpandNode = function (key) { by[key].expanded = true; };
     o.CollapseNode = function (key) { by[key].expanded = false; };
-    o.SelectNode = function (key) { say("SelectNode [" + key + "] in"); };
+    o.SelectNode = function (key) { say("SelectNode [" + key + "] top [" + o.TopNode + "] in"); };
     o.DoubleClickNode = function (key) { say("DoubleClickNode [" + key + "] in"); };
     o.DoubleClickItem = function (key, c) { say("DoubleClickItem [" + key + "] " + c + " in"); };
   }

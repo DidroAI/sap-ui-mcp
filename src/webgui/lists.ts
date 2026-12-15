@@ -6,7 +6,7 @@ import type { Locator } from "playwright-core";
 import { lookCall, ROW_CAP } from "../core/reads.js";
 import { ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
-import { comboEntries, type MarkedControl, markSelector, type Scrolled, scrollControl } from "./page.js";
+import { comboEntries, type MarkedControl, markRow, markSelector, nodeLine, type Scrolled, scrollControl } from "./page.js";
 import { freshView, kindIn, look } from "./screen.js";
 import type { WebGuiSession } from "./session.js";
 
@@ -82,6 +82,27 @@ export async function markScrolled<A, R>(session: WebGuiSession, sid: string, ro
     await session.page.waitForTimeout(200);
   }
   return { r, scrolled: scrolledNote(sc) };
+}
+
+/**
+ * Marks node `node` of tree `sid` (markRow) after scrolling the tree to it:
+ * the node's line is found among the nodes the page knows, drawn or not,
+ * and the tree scrolled so that it shows. The rows are drawn a moment after
+ * the scroll's round trip: the mark is tried again for up to 2 s. `first`
+ * is given back when the tree does not know the node or does not scroll.
+ */
+export async function nodeIntoView(session: WebGuiSession, sid: string, node: string, target: Parameters<typeof markRow>[0], first: string): Promise<{ r: string; scrolled: string }> {
+  const at = await evalLs(session, nodeLine, { sid, node }).catch(() => "");
+  if (typeof at !== "number") return { r: first, scrolled: "" };
+  const sc = await scrollTo(session, sid, at).catch(() => "");
+  if (typeof sc === "string") return { r: first, scrolled: "" };
+  let r = first;
+  for (let i = 0; i < 10; i++) {
+    r = await evalLs(session, markRow, target);
+    if (r === "ok" || !(notOnScreen(r) || r.startsWith("no node "))) break;
+    await session.page.waitForTimeout(200);
+  }
+  return { r, scrolled: ` (scrolled ${sid} to it: rows ${sc.first} to ${Math.min(sc.first + sc.visible, sc.total) - 1} of ${sc.total} on screen)` };
 }
 
 /** The most a row takes to show that its selector was clicked: after this long the click did not change it. */

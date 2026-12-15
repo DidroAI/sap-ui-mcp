@@ -910,6 +910,7 @@ export function extractLook(limits: {
         // The first line shown, by its index (iidx): the tree scrolls in the page, with no round trip, and its
         // scrollbar's lsdata keeps the line SAP drew first (bench 2026-12-12: SE80 and SM59 read "first 0" after a scroll).
         let firstShown = Infinity;
+        let lastShown = -1;
         for (const [, row] of m.rows) {
           if (!inView(row.tr, m.box)) continue;
           const key =
@@ -950,28 +951,24 @@ export function extractLook(limits: {
           nodes.push(`  ${"  ".repeat(depth)}${state}${text}${picked ? " (selected)" : ""}  {node ${key}}`);
           const at = Number(row.tr.getAttribute("iidx") ?? NaN);
           if (at >= 0 && at < firstShown) firstShown = at;
+          if (at >= 0 && at > lastShown) lastShown = at;
         }
-        // An item that says the same on every node is explained once, in the tree's line; the nodes name their items.
-        const titlesOf = new Map<string, Set<string>>();
-        for (const items of itemsOf)
-          for (const it of items) {
-            if (!titlesOf.has(it.name)) titlesOf.set(it.name, new Set());
-            titlesOf.get(it.name)!.add(it.title);
-          }
-        const common = [...titlesOf.entries()].filter(([, t]) => t.size === 1);
+        // Each node names its items by what SAP says they do (their tooltips): "[items 1=IMG activity documentation,
+        // 2=IMG - Activity]". A bare "2" that pointed at a legend in the tree's line was not read as the activity (Codex, SPRO).
         itemsOf.forEach((items, i) => {
           if (!items.length) return;
-          const said = items.map((it) => (titlesOf.get(it.name)!.size === 1 ? it.name : `${it.name}=${it.title}`)).join(", ");
+          const said = items.map((it) => `${it.name}=${it.title}`).join(", ");
           nodes[i] = (nodes[i] ?? "").replace(/ {2}\{node ([^}]*)\}$/, ` [items ${said}]  {node $1}`);
         });
-        const itemsNote = titlesOf.size ? `; node items${common.length ? ` ${common.map(([n, t]) => `${n}=${[...t][0]}`).join(", ")}` : ""} ("tree" with "node" and "col":"<item>" clicks one)` : "";
+        const itemsNote = itemsOf.some((x) => x.length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item` : "";
         out(
           modal,
           `${sid}  tree  ${nodes.length} nodes shown${(() => {
-            // A tree longer than its frame: the scrollbar counts its lines.
+            // A tree longer than its frame: the scrollbar counts its lines. The nodes listed are the ones on screen.
             const sc = scrollInfo(el.id);
+            const first = Number.isFinite(firstShown) ? firstShown : sc.first;
             return !Number.isNaN(sc.total) && sc.total > nodes.length
-              ? ` of ${sc.total} (first ${Number.isFinite(firstShown) ? firstShown : sc.first}; scroll for the others)`
+              ? ` of ${sc.total} (rows ${first} to ${lastShown >= first ? lastShown : first + nodes.length - 1} on screen; scroll for the others; an action on any node scrolls to it)`
               : "";
           })()}${itemsNote}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}`,
         );
@@ -1866,6 +1863,10 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   if (a.node !== undefined && a.col !== undefined && a.col !== "") {
     const tr = tds.find((td) => Number(td.getAttribute("lsmatrixrowindex")) === rowIdx)?.closest("tr");
     const item = Array.from(tr?.querySelectorAll("a[ct='LN']") ?? []).find((e) => e.id.endsWith(`#${a.col}#i`));
+    // An item of a row that is not drawn (the tree is scrolled past it) takes no click: the caller scrolls first.
+    const box = root.getBoundingClientRect();
+    const r = item?.getBoundingClientRect();
+    if (item && r && !(r.height > 0 && r.bottom > box.top + 2 && r.top < box.bottom - 2)) return `row ${a.node} is not on screen`;
     if (item) {
       item.setAttribute("data-sap-act", "cell");
       return "ok";
@@ -1916,6 +1917,42 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   );
   exp?.setAttribute("data-sap-act", "expander");
   return "ok";
+}
+
+/**
+ * The line of tree `sid` that node `node` is on (from 0, as the tree's
+ * scrollbar counts), for a scroll that brings the node into view: a read
+ * of the whole tree can leave it scrolled past the node (SPRO, Codex,
+ * 2026-12-15). The node is found by its key, else by its text, among the
+ * nodes the page knows (nodeindexes, also those not drawn). A text when the
+ * tree does not know it.
+ */
+export function nodeLine(a: { sid: string; node: string }): number | string {
+  const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
+    const out: RegExpExecArray[] = [];
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    for (let m = g.exec(text); m; m = g.exec(text)) out.push(m);
+    return out;
+  };
+  const sidOf = (el: Element) => {
+    const ls = el.getAttribute("data-ls") ?? "";
+    return (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
+  };
+  const trees = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiTree'\"]")).filter((el) => el.getBoundingClientRect().width > 0);
+  const root = trees.find((el) => sidOf(el) === a.sid) ?? (a.sid === "" && trees.length === 1 ? trees[0] : undefined);
+  if (!root) return `no tree named ${a.sid || "(no id given)"} on this screen`;
+  const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
+  const want = strip(String(a.node));
+  const keys = execAll(/nodeindexes:\[(.*?)\]\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "", /\['((?:[^'\\]|\\.)*)',/g).map((x) => strip(x[1] ?? ""));
+  const at = keys.indexOf(want);
+  if (at >= 0) return at;
+  // A row the page holds, drawn or not: its key, else its text as the view shows it.
+  const rows = Array.from(root.querySelectorAll("tr[iidx]"));
+  const tr =
+    rows.find((t) => strip((t.getAttribute("dddata") ?? "").split("#")[0] ?? "") === want) ??
+    rows.find((t) => want && strip(t.textContent ?? "").startsWith(want.split(" | ")[0] ?? want));
+  const i = Number(tr?.getAttribute("iidx") ?? NaN);
+  return Number.isNaN(i) ? `no node ${a.node} in ${sidOf(root)}` : i;
 }
 
 /**

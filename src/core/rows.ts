@@ -110,7 +110,8 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
   const named = / {2}(grid|table|tree|list|abap-editor) {2}/.exec(head)?.[1] ?? "other";
   const kind = (named === "abap-editor" ? "editor" : named) as Page["kind"];
   // Rows of a table control, a list and a tree are counted on the screen: `first` is where the screen starts.
-  const first = Number(/\bfirst (\d+)/.exec(head)?.[1] ?? 0);
+  // A Web GUI tree says which of its rows are on screen: "(rows 30 to 50 on screen; ...)".
+  const first = Number(/\bfirst (\d+)/.exec(head)?.[1] ?? /\(rows (\d+) to \d+ on screen\b/.exec(head)?.[1] ?? 0);
   const visible = /\bvisible (\d+)/.exec(head)?.[1];
   const total = Number(/\b(\d+) (?:rows|lines)\b|\brows (\d+)|\bof (\d+) \(/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
   const listed = new Map<number, string>();
@@ -575,6 +576,14 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   let at = read.first;
   // A scroll SAP refused (false) left it where the read did: the answer says so, and which row a cell id counts from.
   if (table && prior?.kind === "table" && prior.first !== read.first && (await source.scrollTo(prior.first)) !== false) at = prior.first;
+  // A tree goes back too: left at the end of a long read, its nodes near the top were off screen, and a click on one
+  // the read had just listed failed (SPRO, Codex 2026-12-15). Its head is then the one the screen showed.
+  const tree = page.kind === "tree";
+  let treeBack = false;
+  if (tree && prior?.kind === "tree" && prior.first !== read.first && (await source.scrollTo(prior.first)) !== false) {
+    treeBack = true;
+    page = { ...page, head: prior.head };
+  }
   // The head says where the table is now.
   if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
   // Nothing scrolled: what is not on show was not read, and is not said to be blank, missing or scrolled to.
@@ -590,7 +599,14 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   }
   const rows = [...got.values()].sort((a, b) => a.n - b.n);
   const total = page.total === undefined ? "" : ` of ${page.total}`;
-  const scrolledTo = table ? (at === read.first ? " the table is now scrolled there." : ` the table is scrolled back to row ${at}, as it was.`) : " the control is now scrolled there.";
+  const scrolledTo = table
+    ? at === read.first
+      ? " the table is now scrolled there."
+      : ` the table is scrolled back to row ${at}, as it was.`
+    : tree
+      ? // Only a Web GUI tree scrolls with a read ("rows N to M on screen"); SAP GUI's stays where it was, the view pages.
+        `${!/\(rows \d+ to \d+ on screen\b/.test(page.head) ? "" : treeBack ? ` the tree is scrolled back to row ${prior?.first ?? 0}, as it was;` : " the tree is now scrolled there;"} an action on any node scrolls to it.`
+      : " the control is now scrolled there.";
   const where = table
     ? ` Rows are numbered in the whole table: "row" in select, set and check takes these numbers, and the server scrolls to the row. A cell id counts rows on the screen instead${at ? `: <id>[col,0] is row ${at} now` : ""}.`
     : "";

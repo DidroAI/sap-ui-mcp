@@ -3278,6 +3278,1070 @@
       }
      ],
      "Id": "/app/con[0]/ses[9]"
+    },
+    {
+     "name": "img",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "SPRO",
+      "Program": "SAPLS_CUS_IMG_ACTIVITY",
+      "ScreenNumber": 200,
+      "SessionNumber": 11,
+      "Language": "EN"
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Text": "Display IMG",
+       "kids": [
+        {
+         "Type": "GuiMenubar",
+         "kids": [
+          {
+           "Type": "GuiMenu",
+           "Text": "Menu",
+           "kids": [
+            {
+             "Type": "GuiMenu",
+             "Text": "Create",
+             "kids": [],
+             "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[0]/menu[0]",
+             "Name": "menu[0]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Save",
+             "kids": [],
+             "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[0]/menu[1]",
+             "Name": "menu[1]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Exit",
+             "kids": [],
+             "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[0]/menu[2]",
+             "Name": "menu[2]"
+            }
+           ],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[0]",
+           "Name": "menu[0]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Edit",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[1]",
+           "Name": "menu[1]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Goto",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[2]",
+           "Name": "menu[2]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "System",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[3]",
+           "Name": "menu[3]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Help",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/mbar/menu[4]",
+           "Name": "menu[4]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/mbar",
+         "Name": "mbar"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Enter   (Enter)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/btn[0]",
+           "Name": "btn[0]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Save   (Ctrl+S)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/btn[11]",
+           "Name": "btn[11]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Back   (F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/btn[3]",
+           "Name": "btn[3]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Exit   (Shift+F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/btn[15]",
+           "Name": "btn[15]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Cancel   (F12)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]/btn[12]",
+           "Name": "btn[12]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]"
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Text": "Display IMG",
+         "kids": [],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/titl",
+         "Name": "titl"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/tbar[1]",
+         "Name": "tbar[1]"
+        },
+        {
+         "Type": "GuiUserArea",
+         "kids": [
+          {
+           "Type": "GuiCustomControl",
+           "kids": [
+            {
+             "Type": "GuiContainerShell",
+             "kids": [
+              {
+               "Type": "GuiShell",
+               "SubType": "Tree",
+               "tree": {
+                "columns": [
+                 [
+                  "1",
+                  null
+                 ],
+                 [
+                  "2",
+                  null
+                 ],
+                 [
+                  "4",
+                  null
+                 ],
+                 [
+                  "3",
+                  "Structure"
+                 ]
+                ],
+                "hidden": [
+                 "4"
+                ],
+                "height": 180,
+                "nodeHeight": 20,
+                "nodes": [
+                 {
+                  "key": "0000000000",
+                  "parent": "",
+                  "text": "Area 0",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 0"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000001",
+                  "parent": "0000000000",
+                  "text": "Activity 1",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 1"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000002",
+                  "parent": "0000000000",
+                  "text": "Activity 2",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 2"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000003",
+                  "parent": "0000000000",
+                  "text": "Activity 3",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 3"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000004",
+                  "parent": "0000000000",
+                  "text": "Activity 4",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 4"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000005",
+                  "parent": "",
+                  "text": "Area 5",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 5"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000006",
+                  "parent": "0000000005",
+                  "text": "Activity 6",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 6"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000007",
+                  "parent": "0000000005",
+                  "text": "Activity 7",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 7"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000008",
+                  "parent": "0000000005",
+                  "text": "Activity 8",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 8"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000009",
+                  "parent": "0000000005",
+                  "text": "Activity 9",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 9"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000010",
+                  "parent": "",
+                  "text": "Area 10",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 10"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000011",
+                  "parent": "0000000010",
+                  "text": "Activity 11",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 11"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000012",
+                  "parent": "0000000010",
+                  "text": "Activity 12",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 12"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000013",
+                  "parent": "0000000010",
+                  "text": "Activity 13",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 13"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000014",
+                  "parent": "0000000010",
+                  "text": "Activity 14",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 14"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000015",
+                  "parent": "",
+                  "text": "Area 15",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 15"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000016",
+                  "parent": "0000000015",
+                  "text": "Activity 16",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 16"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000017",
+                  "parent": "0000000015",
+                  "text": "Activity 17",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 17"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000018",
+                  "parent": "0000000015",
+                  "text": "Activity 18",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 18"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000019",
+                  "parent": "0000000015",
+                  "text": "Activity 19",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 19"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000020",
+                  "parent": "",
+                  "text": "Area 20",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 20"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000021",
+                  "parent": "0000000020",
+                  "text": "Activity 21",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 21"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000022",
+                  "parent": "0000000020",
+                  "text": "Activity 22",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 22"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000023",
+                  "parent": "0000000020",
+                  "text": "Activity 23",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 23"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000024",
+                  "parent": "0000000020",
+                  "text": "Activity 24",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 24"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000025",
+                  "parent": "",
+                  "text": "Area 25",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 25"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000026",
+                  "parent": "0000000025",
+                  "text": "Activity 26",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 26"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000027",
+                  "parent": "0000000025",
+                  "text": "Activity 27",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 27"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000028",
+                  "parent": "0000000025",
+                  "text": "Activity 28",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 28"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000029",
+                  "parent": "0000000025",
+                  "text": "Activity 29",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 29"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000030",
+                  "parent": "",
+                  "text": "Sales and Distribution",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Sales and Distribution"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000031",
+                  "parent": "0000000030",
+                  "text": "Activity 31",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 31"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000032",
+                  "parent": "0000000030",
+                  "text": "Activity 32",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 32"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000033",
+                  "parent": "0000000030",
+                  "text": "Activity 33",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 33"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000034",
+                  "parent": "0000000030",
+                  "text": "Activity 34",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 34"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000035",
+                  "parent": "",
+                  "text": "Area 35",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Area 35"
+                  },
+                  "folder": true,
+                  "expanded": true,
+                  "tips": {
+                   "4": "Note"
+                  }
+                 },
+                 {
+                  "key": "0000000036",
+                  "parent": "0000000035",
+                  "text": "Activity 36",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 36"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000037",
+                  "parent": "0000000035",
+                  "text": "Activity 37",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 37"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000038",
+                  "parent": "0000000035",
+                  "text": "Activity 38",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 38"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 },
+                 {
+                  "key": "0000000039",
+                  "parent": "0000000035",
+                  "text": "Activity 39",
+                  "items": {
+                   "1": "",
+                   "2": "",
+                   "4": "",
+                   "3": "Activity 39"
+                  },
+                  "folder": false,
+                  "expanded": false,
+                  "tips": {
+                   "1": "IMG activity documentation",
+                   "2": "IMG - Activity",
+                   "4": "Note"
+                  },
+                  "links": [
+                   "1",
+                   "2"
+                  ]
+                 }
+                ]
+               },
+               "kids": [],
+               "Id": "/app/con[0]/ses[10]/wnd[0]/usr/cntlTREE_CONTAINER/shellcont/shell",
+               "Name": "shell"
+              }
+             ],
+             "Id": "/app/con[0]/ses[10]/wnd[0]/usr/cntlTREE_CONTAINER/shellcont",
+             "Name": "shellcont"
+            }
+           ],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/usr/cntlTREE_CONTAINER",
+           "Name": "TREE_CONTAINER"
+          }
+         ],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/usr",
+         "Name": "usr"
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[10]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[10]/wnd[0]/sbar",
+         "Name": "sbar"
+        }
+       ],
+       "Id": "/app/con[0]/ses[10]/wnd[0]",
+       "Name": "wnd[0]"
+      }
+     ],
+     "Id": "/app/con[0]/ses[10]"
     }
    ],
    "Id": "/app/con[0]"

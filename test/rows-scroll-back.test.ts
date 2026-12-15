@@ -39,3 +39,31 @@ test("a table that does not scroll back after a read: the answer says where it i
   expect(out).not.toContain("scrolled back to row 10");
   expect(out).not.toContain("is row 10 now");
 });
+
+/** A Web GUI tree of 30 nodes that shows 5, at `start`: its head says which rows are on screen. */
+function tree(start: number) {
+  let first = start;
+  const TR = "wnd[0]/usr/cntlTREE/shellcont/shell";
+  const block = () =>
+    [...FRAME, `${TR}  tree  5 nodes shown of 30 (rows ${first} to ${first + 4} on screen; scroll for the others; an action on any node scrolls to it)`, ...Array.from({ length: 5 }, (_, i) => `  Node ${first + i}  {node K${first + i}}`)].join("\n");
+  const src: RowSource & { at: () => number } = {
+    at: () => first,
+    scrollTo: async (row) => {
+      first = Math.max(0, Math.min(row, 25));
+      return true;
+    },
+    block: async () => ({ block: block(), screen: block() }),
+  };
+  return src;
+}
+
+test("a read of a whole tree leaves it where the screen had it, and says that actions scroll to a node (SPRO, Codex 2026-12-15)", async () => {
+  const src = tree(10);
+  const before = (await src.block())!.block;
+  const out = await readRows(src, "cntlTREE/shellcont/shell", 0, 29, undefined, { block: before, screen: before });
+  expect(out).toContain("  Node 0  {node K0}");
+  expect(out).toContain("  Node 29  {node K29}");
+  expect(src.at()).toBe(10);
+  expect(out).toContain("tree  5 nodes shown of 30 (rows 10 to 14 on screen;");
+  expect(out).toContain("the tree is scrolled back to row 10, as it was; an action on any node scrolls to it.");
+});

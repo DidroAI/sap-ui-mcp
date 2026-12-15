@@ -972,7 +972,9 @@ class SapguiDriver implements Driver {
         if (action.node === undefined) throw new ActionError('tree needs "node": the key shown as {node <key>}');
         const how = action.how ?? "double";
         if (!["double", "select", "expand", "collapse"].includes(how)) throw new ActionError('tree "how" is double, select, expand or collapse');
-        return this.run({ do: "tree", id, node: String(action.node), how, ...(action.col ? { col: action.col } : {}) }, `tree ${how} node ${String(action.node).trim()} in ${id}`, timeoutMs);
+        // An item (SPRO's documentation or activity icon) is named as such: the host clicks a link once (ClickLink).
+        const what = action.col && how !== "expand" && how !== "collapse" ? `tree item ${String(action.col).trim()} of node ${String(action.node).trim()}` : `tree ${how} node ${String(action.node).trim()}`;
+        return this.run({ do: "tree", id, node: String(action.node), how, ...(action.col ? { col: action.col } : {}) }, `${what} in ${id}`, timeoutMs);
       }
       case "grid": {
         if (target.type === "GuiTableControl") {

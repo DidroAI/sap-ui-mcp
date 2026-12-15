@@ -34,7 +34,7 @@ import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, click
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -758,15 +758,6 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           return `${note}; ${sel}`;
         }
       }
-      // expand and collapse are one click on the node's expander: a node already in that state is left alone.
-      if (a.do === "tree" && (a.how === "expand" || a.how === "collapse") && a.node !== undefined) {
-        const node = String(a.node).replace(/^ +| +$/g, "");
-        const line = (await freshView(session)).split("\n").find((l) => l.endsWith(`{node ${node}}`));
-        const open = line ? /^ +\[-\] /.test(line) : undefined;
-        const leaf = line ? !/^ +\[[-+]\] /.test(line) : false;
-        if (leaf) throw new ActionError(`node ${node} has no children: there is nothing to ${a.how}.`);
-        if (open === (a.how === "expand")) return `node ${node} is already ${a.how === "expand" ? "expanded" : "collapsed"}: nothing changed`;
-      }
       const f = session.frame;
       // A grid's column by its id or its title, as sap_look's "cols" takes it.
       const col = a.do === "grid" ? (gridColumnId(await freshView(session), id, a.col) as Action["col"]) : a.col;
@@ -779,6 +770,18 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         if (typeof here !== "string" && a.row >= here.total) throw new ActionError(`row ${a.row}: the list has ${here.total} rows (0 to ${here.total - 1}).`);
         // The row is not drawn: scroll it into view first, as a person would.
         ({ r, scrolled } = await markScrolled(session, id, a.row, markRow, target, r));
+      }
+      // A node the tree is scrolled past (a read of the whole tree leaves it at its end): brought into view first,
+      // as a person scrolls to it, so that an id the server gave is one the agent can act on (SPRO, 2026-12-15).
+      if (a.do === "tree" && a.node !== undefined && typeof r === "string" && (notOnScreen(r) || r.startsWith("no node "))) ({ r, scrolled } = await nodeIntoView(session, id, String(a.node), target, r));
+      // expand and collapse are one click on the node's expander: a node already in that state is left alone.
+      if (r === "ok" && a.do === "tree" && (a.how === "expand" || a.how === "collapse") && a.node !== undefined) {
+        const node = String(a.node).replace(/^ +| +$/g, "");
+        const line = (await freshView(session)).split("\n").find((l) => l.endsWith(`{node ${node}}`));
+        const open = line ? /^ +\[-\] /.test(line) : undefined;
+        const leaf = line ? !/^ +\[[-+]\] /.test(line) : false;
+        if (leaf) throw new ActionError(`node ${node} has no children: there is nothing to ${a.how}.`);
+        if (open === (a.how === "expand")) return `node ${node} is already ${a.how === "expand" ? "expanded" : "collapsed"}: nothing changed${scrolled}`;
       }
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
       // An item of a tree node is clicked once (a double-click would open the node itself).

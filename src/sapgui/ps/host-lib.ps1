@@ -547,6 +547,45 @@ function Shown($tree, [string]$k, $seen) {
   $ok
 }
 
+# Where a tree is scrolled to: the index of its top node among the nodes on show ($keys), and about how many
+# nodes it shows (its height over a node's, less one for a scrollbar, and one more for a column tree's header).
+# Too few costs a scroll; too many leaves a node behind the scrollbar said on screen. $null when SAP GUI does not say.
+function Tree-View($o, $keys) {
+  $top = [string](T $o 'TopNode')
+  if (-not $top) { return $null }
+  $at = $keys.IndexOf($top)
+  if ($at -lt 0) { return $null }
+  $rows = 0
+  $h = T $o 'Height'
+  $nh = T $o 'GetNodeHeight' @($top)
+  if ($null -ne $h -and $null -ne $nh -and [int]$nh -gt 0) { $rows = [int][Math]::Floor([int]$h / [int]$nh) - 1 }
+  $cn = $null
+  try { $cn = G $o 'GetColumnNames' } catch { $cn = $null }
+  if ($null -ne $cn) { $rows-- }
+  if ($rows -lt 1) { return $null }
+  @{ top = $at; visible = $rows }
+}
+
+# Brings a node of a tree into view before an action on it (and an item, sideways): a read of the tree lists nodes
+# the tree is scrolled away from, and a click is made where a person sees the node. Nothing fails here: the action
+# itself says what SAP GUI refused.
+function Tree-Into-View($o, [string]$node, [string]$col) {
+  try {
+    $all = Strings (G $o 'GetAllNodeKeys')
+    $seen = New-Object 'System.Collections.Generic.Dictionary[string,bool]'
+    $keys = New-List
+    foreach ($k in $all) { if (Shown $o $k $seen) { [void]$keys.Add($k) } }
+    $at = $keys.IndexOf($node)
+    $v = Tree-View $o $keys
+    if ($at -ge 0 -and $null -ne $v -and ($at -lt $v.top -or $at -ge $v.top + $v.visible)) {
+      # SAP GUI takes a top node only with a page of nodes below it: near the end, the node that shows the last page.
+      try { S $o 'TopNode' $node }
+      catch { try { S $o 'TopNode' ([string]$keys[[Math]::Min($at, [Math]::Max(0, $keys.Count - $v.visible))]) } catch { } }
+    }
+  } catch { }
+  if ($col) { try { M $o 'EnsureVisibleHorizontalItem' @($node, $col) } catch { } }
+}
+
 # A GridView's toolbar buttons. An empty id is a separator. A failure here must not drop the rows already read.
 function Grid-Toolbar($o, $n) {
   $bc = T $o 'ToolbarButtonCount'
@@ -768,6 +807,16 @@ function Shell-Facts($o, $n) {
       }
       $nodes = New-List
       $count = 0
+      $tipCalls = 0
+      $noTip = @{}
+      # Columns SAP GUI does not show: width 0 on a node on screen (SPRO's status and note columns, which have
+      # tooltips; live ECC 2026-12-15). A node off screen has width 0 in every column, so the top node is asked.
+      $hidden = @{}
+      if ($null -ne $colNames -and $keys.Count) {
+        $topKey = [string](T $o 'TopNode')
+        if (-not $topKey) { $topKey = [string]$keys[0] }
+        foreach ($c in $colNames) { $cw = T $o 'GetItemWidth' @($topKey, $c); if ($null -ne $cw -and [int]$cw -eq 0) { $hidden[$c] = $true } }
+      }
       # A tree longer than the limit is read from the node {"do":"scroll"} asked for.
       $from = 0
       if ($null -ne $script:treeFrom -and $script:treeFrom.ContainsKey([string]$n.id)) { $from = [int]$script:treeFrom[[string]$n.id] }
@@ -782,26 +831,49 @@ function Shell-Facts($o, $n) {
         try { $nd.depth = [int](G $o 'GetHierarchyLevel' @($k)) } catch { $nd.depth = 0 }
         $nd.text = [string](G $o 'GetNodeTextByKey' @($k))
         $items = $null
+        $names = $null
         if ($null -ne $colNames) {
           try {
             $items = New-List
             foreach ($c in $colNames) { [void]$items.Add([string](G $o 'GetItemText' @($k, $c))) }
+            $names = $colNames
           } catch { $items = $null }
         }
         elseif ($listTree) {
           $ic = T $o 'GetListTreeNodeItemCount' @($k)
           if ($null -ne $ic -and [int]$ic -gt 1) {
             $items = New-List
-            for ($i = 1; $i -le [int]$ic; $i++) { [void]$items.Add([string](T $o 'GetItemText' @($k, [string]$i))) }
+            $names = New-List
+            for ($i = 1; $i -le [int]$ic; $i++) { [void]$items.Add([string](T $o 'GetItemText' @($k, [string]$i))); [void]$names.Add([string]$i) }
           }
         }
         $nd.items = $items
+        # An item with no text (an icon: SPRO's documentation and activity) is named by its tooltip, which says what
+        # it does. A column SAP GUI does not show is left out, and one that gave no tooltip for its first 25 such
+        # items is not asked again (one call per item).
+        if ($null -ne $items) {
+          $tips = $null
+          for ($i = 0; $i -lt $items.Count; $i++) {
+            $c = [string]$names[$i]
+            if ([string]$items[$i] -ne '' -or $tipCalls -ge 1500 -or $hidden.ContainsKey($c)) { continue }
+            if ($noTip.ContainsKey($c) -and $noTip[$c] -ge 25) { continue }
+            $tipCalls++
+            $tip = ([string](T $o 'GetItemToolTip' @($k, $c))).Trim()
+            if ($tip) { if ($null -eq $tips) { $tips = @{} }; $tips[$c] = $tip; $noTip[$c] = -1000 }
+            elseif ($noTip.ContainsKey($c)) { $noTip[$c]++ } else { $noTip[$c] = 1 }
+          }
+          if ($null -ne $tips) { $nd.tips = $tips }
+        }
         try {
           if ([bool](G $o 'IsFolder' @($k))) { $nd.folder = $true; $nd.expanded = [bool](G $o 'IsFolderExpanded' @($k)) }
         } catch { }
         [void]$nodes.Add($nd)
       }
       $n.tree = @{ shown = $keys.Count; headers = $heads; nodes = $nodes; first = $from }
+      # Which nodes are on screen: the view lists them all, the tree shows a part.
+      $tv = $null
+      try { $tv = Tree-View $o $keys } catch { $tv = $null }
+      if ($null -ne $tv) { $n.tree.top = $tv.top; $n.tree.visible = $tv.visible }
     }
     elseif ($sub -eq 'TextEdit') {
       $n.text = [string](T $o 'Text')
@@ -1140,10 +1212,23 @@ function Op-Act($req) {
     $node = [string]$a['node']
     foreach ($k in (Strings (G $o 'GetAllNodeKeys'))) { if ($k.Trim() -eq $node.Trim()) { $node = $k; break } }
     $how = [string]$a['how']
+    $col = ''
+    if ($a.ContainsKey('col')) { $col = [string]$a['col'] }
+    # The view shows column names trimmed, as it shows node keys.
+    if ($col) {
+      try { foreach ($c in (Strings (G $o 'GetColumnNames'))) { if ($c.Trim() -eq $col.Trim()) { $col = $c; break } } } catch { }
+    }
+    Tree-Into-View $o $node $col
     if ($how -eq 'expand') { M $o 'ExpandNode' @($node) }
     elseif ($how -eq 'collapse') { M $o 'CollapseNode' @($node) }
+    elseif ($col) {
+      # An item that is a link (SPRO's documentation and activity icons) takes one click, as a person gives it.
+      $type = T $o 'GetItemType' @($node, $col)
+      if ($null -ne $type -and [int]$type -eq 5) { M $o 'ClickLink' @($node, $col) }
+      elseif ($how -eq 'select') { M $o 'SelectItem' @($node, $col) }
+      else { M $o 'DoubleClickItem' @($node, $col) }
+    }
     elseif ($how -eq 'select') { M $o 'SelectNode' @($node) }
-    elseif ($a.ContainsKey('col') -and [string]$a['col']) { M $o 'DoubleClickItem' @($node, [string]$a['col']) }
     else { M $o 'DoubleClickNode' @($node) }
   }
   elseif ($do -eq 'scroll') {
