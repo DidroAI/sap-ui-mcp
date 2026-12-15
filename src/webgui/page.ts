@@ -398,6 +398,9 @@ export function extractLook(limits: {
         continue;
       }
       const c = Number(td.getAttribute("lsmatrixcolindex"));
+      // The row's line is the one of its cells: a row selector can sit in a line of its own (a fixed column at the
+      // left: S/4HANA's SPRO tree), and the line read for the node's items must be the one that holds them.
+      if (!rows.get(r)!.cells.size) rows.get(r)!.tr = tr;
       rows.get(r)!.cells.set(c, td);
     }
     const heads = new Map<number, Element>();
@@ -898,7 +901,9 @@ export function extractLook(limits: {
         let k = 0;
         for (const x of execAll(idx, /\['((?:[^'\\]|\\.)*)',/g))
           keyOf.set(k++, norm(unesc(x[1] ?? "")));
-        const heads = [...m.heads.entries()]
+        // The row selector's column (S/4HANA's SPRO: "Column for row selection") holds no value of a node.
+        const valueHeads = [...m.heads.entries()].filter(([, th]) => !/SELECTIONCOLUMN/.test(th.getAttribute("data-ls") ?? th.getAttribute("lsdata") ?? ""));
+        const heads = valueHeads
           .sort((a, b) => a[0] - b[0])
           .map(([, th]) => headTitle(th))
           .filter(Boolean);
@@ -906,7 +911,7 @@ export function extractLook(limits: {
         // Icons of a node that are links (documentation and activity in the IMG): its items, by name.
         const itemsOf: { name: string; title: string }[][] = [];
         // A tree with columns (MMBE): one value per column, empty ones kept, so each value stays under its title.
-        const columns = heads.length > 1 ? Math.max(...m.heads.keys()) : -1;
+        const columns = heads.length > 1 ? Math.max(...valueHeads.map(([c]) => c)) : -1;
         // The first line shown, by its index (iidx): the tree scrolls in the page, with no round trip, and its
         // scrollbar's lsdata keeps the line SAP drew first (bench 2026-12-12: SE80 and SM59 read "first 0" after a scroll).
         let firstShown = Infinity;
@@ -927,7 +932,7 @@ export function extractLook(limits: {
           let text: string;
           if (columns >= 0) {
             const vals: string[] = [];
-            for (let c = 0; c <= columns; c++) vals.push(row.cells.get(c) ? shownText(row.cells.get(c) as Element) : "");
+            for (let c = Math.min(...valueHeads.map(([i]) => i)); c <= columns; c++) vals.push(row.cells.get(c) ? shownText(row.cells.get(c) as Element) : "");
             while (vals.length > 1 && !vals[vals.length - 1]) vals.pop();
             text = vals.join(" | ");
           } else
@@ -943,7 +948,8 @@ export function extractLook(limits: {
           // The node that was clicked last: Web GUI marks its hierarchy cell (urST4Sel2).
           const picked = /\burST\d+Sel\d*\b/.test(typeof hier?.className === "string" ? hier.className : "");
           itemsOf.push(
-            Array.from(row.tr.querySelectorAll("a[ct='LN']"))
+            [...row.cells.values()]
+              .flatMap((td) => Array.from(td.querySelectorAll("a[ct='LN']")))
               // An icon without a tooltip is a spacer (it keeps the texts aligned): no item.
               .filter((x) => !norm((x as HTMLElement).innerText) && /#[^#]+#i$/.test(x.id) && norm(x.getAttribute("title")))
               .map((x) => ({ name: x.id.split("#").slice(-2)[0] ?? "", title: norm(x.getAttribute("title")) })),
@@ -1771,7 +1777,7 @@ export function markControl(ident: string): MarkedControl | string {
  * marked for Playwright; with a column and no row or node, the column's
  * header. A column the table does not have is said, not guessed.
  */
-export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; col?: string | number | undefined }): string {
+export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; col?: string | number | undefined; dbl?: boolean | undefined }): string {
   // Web GUI of S/4HANA 2025 breaks String.prototype.matchAll (as Web GUI breaks trim): loop with exec.
   const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
     const out: RegExpExecArray[] = [];
@@ -1895,14 +1901,21 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   if (named) cell = inRow.find((td) => Number(td.getAttribute("lsmatrixcolindex")) === named.ci);
   const hicCell = inRow.find((td) => td.getAttribute("subct") === "HIC");
   const isTree = /Type:'GuiTree'/.test(root.getAttribute("data-ls") ?? "");
+  // A tree's hierarchy column named by its title ("Dialog Structure"): the node's text in it, as without a column.
+  if (isTree && cell && cell === hicCell) cell = undefined;
   // A tree node is opened on its text (in the hierarchy cell); a grid row on its first filled cell.
   // (The first text element of the cell is an empty one without a size: a click on it waited 5 s and hit nothing.)
+  const sized = (e: Element) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  // A node whose text is a link (a view cluster's dialog structure: OVA2, VTLA) is double-clicked on that text: the
+  // middle of its cell is empty space past a short, indented text, and a double-click there stays in the page (SAP-135).
   if (!cell && isTree && hicCell)
     cell =
-      Array.from(hicCell.querySelectorAll("[ct='TV']")).find((e) => {
-        const r = e.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      }) ?? hicCell;
+      Array.from(hicCell.querySelectorAll("[ct='TV']")).find(sized) ??
+      (a.dbl ? Array.from(hicCell.querySelectorAll("a[ct='LN']")).find((e) => sized(e) && (e.textContent ?? "").replace(/[\s\u00a0]+/g, "")) : undefined) ??
+      hicCell;
   cell ??=
     inRow.find(
       (td) =>
@@ -1917,6 +1930,68 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   );
   exp?.setAttribute("data-sap-act", "expander");
   return "ok";
+}
+
+/** A node of a tree as the page holds it (treeRows). */
+export interface TreeRow {
+  /** Its line, from 0, as the tree's scrollbar counts. */
+  at: number;
+  key: string;
+  depth: number;
+  /** The node's own text: its hierarchy cell's, without the texts of other columns. */
+  text: string;
+  /** "+" collapsed, "-" expanded, "" a leaf. */
+  state: string;
+  /** Drawn in the tree's frame (Web GUI keeps lines it scrolled away from in the page, without a size). */
+  drawn: boolean;
+}
+
+/**
+ * The nodes tree `sid` holds in the page, drawn or not, in their order, and
+ * how many lines the tree has (its scrollbar's count; the nodes held when it
+ * has none). For a walk down a path of node texts and for what an expand
+ * showed (reader.ts). A text when there is no such tree.
+ */
+export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number } | string {
+  const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
+    const out: RegExpExecArray[] = [];
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    for (let m = g.exec(text); m; m = g.exec(text)) out.push(m);
+    return out;
+  };
+  const sidOf = (el: Element) => {
+    const ls = el.getAttribute("data-ls") ?? "";
+    return (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
+  };
+  const trees = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiTree'\"]")).filter((el) => el.getBoundingClientRect().width > 0);
+  const root = trees.find((el) => sidOf(el) === a.sid) ?? (a.sid === "" && trees.length === 1 ? trees[0] : undefined);
+  if (!root) return `no tree named ${a.sid || "(no id given)"} on this screen`;
+  const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
+  const ls = root.getAttribute("data-ls") ?? "";
+  const keys = execAll(/nodeindexes:\[(.*?)\]\]/.exec(ls)?.[1] ?? "", /\['((?:[^'\\]|\\.)*)',/g).map((x) => strip(x[1] ?? ""));
+  const box = root.getBoundingClientRect();
+  const rows: TreeRow[] = [];
+  for (const tr of Array.from(root.querySelectorAll("tr[iidx]"))) {
+    const at = Number(tr.getAttribute("iidx"));
+    const hic = tr.querySelector("td[subct='HIC']");
+    if (!hic || Number.isNaN(at)) continue;
+    const st = /[{,]5:'(EXPANDED|COLLAPSED)'/.exec(hic.getAttribute("data-ls") ?? "")?.[1];
+    const r = hic.getBoundingClientRect();
+    // The node's text: its text views and text links (S/4HANA's cell also holds hidden help for screen readers).
+    const said = Array.from(hic.querySelectorAll("[ct='TV'],a[ct='LN']"))
+      .map((e) => strip(e.textContent ?? ""))
+      .filter(Boolean);
+    rows.push({
+      at,
+      key: strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "") || (keys[at] ?? ""),
+      depth: Number(hic.getAttribute("lv") ?? 0),
+      text: said.length ? said.join(" ") : strip(hic.textContent ?? ""),
+      state: st === "EXPANDED" ? "-" : st === "COLLAPSED" ? "+" : "",
+      drawn: r.height > 0 && r.bottom > box.top + 2 && r.top < box.bottom - 2,
+    });
+  }
+  rows.sort((x, y) => x.at - y.at);
+  return { rows, total: Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0) };
 }
 
 /**

@@ -216,7 +216,7 @@ function text(v: Value | undefined): string {
 // ---- the recording -------------------------------------------------------------
 
 /** The procedures export/vbs.ts writes into every script: dropped with their bodies. */
-const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey"]);
+const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
 /** What the recorder writes that does not change what SAP does: the cursor, the window. */
@@ -581,18 +581,18 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "doubleclicknode": {
         flush();
         const how = member === "expandnode" ? "expand" : member === "collapsenode" ? "collapse" : member === "selectnode" ? "select" : undefined;
-        return push({ do: "tree", id, node: nodeKey(one(), line, code), ...(how ? { how } : {}) });
+        return push({ do: "tree", id, ...nodeRef(one(), line, code), ...(how ? { how } : {}) });
       }
       case "selectednode":
         if (st.assign === undefined) break;
         flush();
-        return push({ do: "tree", id, node: nodeKey(st.assign, line, code), how: "select" });
+        return push({ do: "tree", id, ...nodeRef(st.assign, line, code), how: "select" });
       case "doubleclickitem":
         flush();
-        return push({ do: "tree", id, node: nodeKey(args[0], line, code), col: text(args[1]) });
+        return push({ do: "tree", id, ...nodeRef(args[0], line, code), col: text(args[1]) });
       case "selectitem":
         flush();
-        return push({ do: "tree", id, node: nodeKey(args[0], line, code), how: "select" });
+        return push({ do: "tree", id, ...nodeRef(args[0], line, code), how: "select" });
     }
     // A table control's row: getAbsoluteRow(n).selected = True.
     if (/^getabsoluterow\.selected$/.test(member) && rest[0]?.args?.length === 1 && st.assign !== undefined) {
@@ -656,6 +656,12 @@ function truth(v: Value, line: number, code: string): boolean {
   if (v.t === "num") return v.v !== 0;
   if (v.t === "text" && /^(true|false)$/i.test(v.v)) return /^true$/i.test(v.v);
   throw new VbsImportError(`line ${line}: ${shortLine(code)}: expected True or False. ${HINT}`);
+}
+
+/** A tree node: its key (nodeKey), or the path of texts export/vbs.ts's NodeAtPath(tree, path, expandLast) walks. */
+function nodeRef(v: Value | undefined, line: number, code: string): { node: string } | { path: string } {
+  if (v?.t === "path" && v.path.length === 1 && v.path[0]?.name.toLowerCase() === "nodeatpath" && v.path[0].args?.length === 3) return { path: text(v.path[0].args[1]) };
+  return { node: nodeKey(v, line, code) };
 }
 
 /** A tree node key: as written, or inside export/vbs.ts's NodeKey(tree, key). */

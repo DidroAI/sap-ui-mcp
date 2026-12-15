@@ -33,6 +33,7 @@ import { assessAction, popupButton, questionRefusal, toolbarButtonIn } from "./a
 import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
+import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
@@ -746,6 +747,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     }
     case "tree":
     case "grid": {
+      // A node named by the texts from the top down to it: walked down, a step at a time (SAP-138).
+      if (a.do === "tree" && typeof a.path === "string" && a.path) return walkPath(session, id, a, (step) => run(session, step));
       // "select" on a grid row: the row is selected by its row selector, as a person clicks it; with a column,
       // the cell gets the cursor first. "cell" only puts the cursor on the cell.
       if (a.do === "grid" && (a.how ?? "double") === "select" && a.row !== undefined) {
@@ -761,7 +764,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const f = session.frame;
       // A grid's column by its id or its title, as sap_look's "cols" takes it.
       const col = a.do === "grid" ? (gridColumnId(await freshView(session), id, a.col) as Action["col"]) : a.col;
-      const target = { sid: id, row: a.row, node: a.node, col };
+      const target = { sid: id, row: a.row, node: a.node, col, dbl: a.do === "tree" && (a.how ?? "double") === "double" };
       let r = await evalLs(session, markRow, target);
       let scrolled = "";
       if (notOnScreen(r) && a.row !== undefined && a.node === undefined) {
@@ -800,6 +803,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // A column and no row: the column's header was clicked (it selects the column, for the toolbar's sort or total).
       if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;
+      // An expand whose new nodes run past the bottom of the tree: scrolled so that the answer shows them.
+      if (a.do === "tree" && how === "expand" && a.node !== undefined) scrolled += await showChildren(session, id, String(a.node)).catch(() => "");
       return `${a.do} ${how === "cell" ? "cursor on" : how} ${a.node ?? `row ${a.row}`}${a.col !== undefined && a.col !== "" && a.node === undefined ? ` column ${a.col}` : ""}${scrolled}`;
     }
     case "select": {

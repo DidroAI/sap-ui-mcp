@@ -85,6 +85,14 @@ function actionLines(s: Step, known: ReadonlySet<string>): string[] {
     case "dblclick":
       return [`${o}.setFocus`, "session.ActiveWindow.sendVKey 2"];
     case "tree": {
+      // A node named by the texts from the top down to it: NodeAtPath walks down, expanding each node on the way.
+      if (typeof a.path === "string" && a.path) {
+        const at = `NodeAtPath(${o}, ${vbsString(a.path, known)}, ${a.how === "expand" ? "True" : "False"})`;
+        if (a.how === "expand") return [`${o}.expandNode ${at}`];
+        if (a.how === "collapse") return [`${o}.collapseNode ${at}`];
+        if (a.col) return [`${o}.${a.how === "select" ? "selectItem" : "doubleClickItem"} ${at}, ${vbsString(String(a.col), known)}`];
+        return [`${o}.${a.how === "select" ? "selectNode" : "doubleClickNode"} ${at}`];
+      }
       const node = vbsString(String(a.node ?? ""), known);
       const call = a.how === "expand" ? "expandNode" : a.how === "collapse" ? "collapseNode" : a.how === "select" ? "selectNode" : "doubleClickNode";
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
@@ -179,6 +187,23 @@ Function Capture(n, actual, pattern)
       If found(0).SubMatches.Count > 0 Then Capture = found(0).SubMatches(0) Else Capture = found(0).Value
    End If
    If Capture = "" Then Fail n, "nothing to capture"
+End Function
+
+Function NodeAtPath(tree, path, expandLast)
+   parent = ""
+   steps = Split(path, " > ")
+   For i = 0 To UBound(steps)
+      found = ""
+      For Each k In tree.GetAllNodeKeys
+         If found = "" And (Trim(tree.GetParent(k)) = Trim(parent) Or (i = 0 And parent = "")) And LCase(Trim(tree.GetNodeTextByKey(k))) = LCase(Trim(steps(i))) Then found = k
+      Next
+      If found = "" Then Err.Raise vbObjectError + 1, , "no tree node """ & steps(i) & """ on the path " & path
+      If (i < UBound(steps) Or expandLast) And tree.IsFolder(found) Then
+         If Not tree.IsFolderExpanded(found) Then tree.expandNode found
+      End If
+      parent = found
+   Next
+   NodeAtPath = parent
 End Function
 
 Function NodeKey(tree, wanted)

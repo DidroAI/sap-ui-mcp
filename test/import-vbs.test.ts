@@ -41,6 +41,9 @@ const synthetic: SapTest = {
     { action: { do: "tree", id: TREE, node: "  1", how: "expand" } },
     { action: { do: "tree", id: TREE, node: "2", how: "select" } },
     { action: { do: "tree", id: TREE, node: "3" } },
+    // A node by the path of texts down to it (SAP-138): NodeAtPath in the script, the same path back.
+    { action: { do: "tree", id: TREE, path: "Sales > Orders", how: "expand" } },
+    { action: { do: "tree", id: TREE, path: "Sales > Orders > Create" } },
     { action: { do: "key", key: 11 }, capture: [{ var: "order", from: "status", pattern: "Order (\\d+)" }], expect: [{ check: "status", op: "contains", value: "saved" }] },
     { action: { do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "${order}" } },
     { expect: [{ check: "field", id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer", op: "equals", value: "${customer}" }, { check: "title", op: "contains", value: "Display" }] },

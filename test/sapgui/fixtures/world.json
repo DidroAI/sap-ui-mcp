@@ -4342,6 +4342,274 @@
       }
      ],
      "Id": "/app/con[0]/ses[10]"
+    },
+    {
+     "name": "dialog",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "OVA2",
+      "Program": "SAPL080I",
+      "ScreenNumber": 150,
+      "SessionNumber": 12,
+      "Language": "EN",
+      "RoundTrips": 0
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Text": "Display View \"Procedures\": Overview",
+       "kids": [
+        {
+         "Type": "GuiMenubar",
+         "kids": [
+          {
+           "Type": "GuiMenu",
+           "Text": "Menu",
+           "kids": [
+            {
+             "Type": "GuiMenu",
+             "Text": "Create",
+             "kids": [],
+             "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[0]/menu[0]",
+             "Name": "menu[0]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Save",
+             "kids": [],
+             "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[0]/menu[1]",
+             "Name": "menu[1]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Exit",
+             "kids": [],
+             "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[0]/menu[2]",
+             "Name": "menu[2]"
+            }
+           ],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[0]",
+           "Name": "menu[0]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Edit",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[1]",
+           "Name": "menu[1]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Goto",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[2]",
+           "Name": "menu[2]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "System",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[3]",
+           "Name": "menu[3]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Help",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/mbar/menu[4]",
+           "Name": "menu[4]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/mbar",
+         "Name": "mbar"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Enter   (Enter)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/btn[0]",
+           "Name": "btn[0]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Save   (Ctrl+S)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/btn[11]",
+           "Name": "btn[11]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Back   (F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/btn[3]",
+           "Name": "btn[3]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Exit   (Shift+F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/btn[15]",
+           "Name": "btn[15]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Cancel   (F12)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]/btn[12]",
+           "Name": "btn[12]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]"
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Text": "Display View \"Procedures\": Overview",
+         "kids": [],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/titl",
+         "Name": "titl"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/tbar[1]",
+         "Name": "tbar[1]"
+        },
+        {
+         "Type": "GuiUserArea",
+         "kids": [],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/usr",
+         "Name": "usr"
+        },
+        {
+         "Type": "GuiContainerShell",
+         "kids": [
+          {
+           "Type": "GuiShell",
+           "SubType": "Tree",
+           "tree": {
+            "columns": [
+             [
+              "Column1",
+              "Dialog Structure"
+             ]
+            ],
+            "itemOnly": true,
+            "noNodeText": true,
+            "nodes": [
+             {
+              "key": "          1",
+              "parent": "",
+              "text": "Groups",
+              "items": {
+               "Column1": "Groups"
+              },
+              "folder": true,
+              "expanded": true
+             },
+             {
+              "key": "          2",
+              "parent": "          1",
+              "text": "Procedures",
+              "items": {
+               "Column1": "Procedures"
+              },
+              "folder": true,
+              "expanded": true
+             },
+             {
+              "key": "          3",
+              "parent": "          2",
+              "text": "Fields",
+              "items": {
+               "Column1": "Fields"
+              },
+              "folder": false
+             },
+             {
+              "key": "          4",
+              "parent": "",
+              "text": "Partner",
+              "items": {
+               "Column1": "Partner"
+              },
+              "folder": true,
+              "expanded": false
+             },
+             {
+              "key": "          5",
+              "parent": "          4",
+              "text": "Functions",
+              "items": {
+               "Column1": "Functions"
+              },
+              "folder": true,
+              "expanded": false
+             },
+             {
+              "key": "          6",
+              "parent": "          5",
+              "text": "Fields",
+              "items": {
+               "Column1": "Fields"
+              },
+              "folder": false
+             }
+            ]
+           },
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/shellcont/shell",
+           "Name": "shell"
+          }
+         ],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/shellcont",
+         "Name": "shellcont"
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[11]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[11]/wnd[0]/sbar",
+         "Name": "sbar"
+        }
+       ],
+       "Id": "/app/con[0]/ses[11]/wnd[0]",
+       "Name": "wnd[0]"
+      }
+     ],
+     "Id": "/app/con[0]/ses[11]"
     }
    ],
    "Id": "/app/con[0]"

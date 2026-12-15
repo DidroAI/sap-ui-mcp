@@ -14,6 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { onlyTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
@@ -147,17 +148,18 @@ export function withNextStep(message: string, surface?: string): string {
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
   do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help."),
-  id: z.string().optional().describe("Control ID from the latest screen. For a table cell use the table ID with row and col."),
+  id: z.string().optional().describe("Control ID from the latest screen; a table cell: table ID, row and col."),
   value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command such as /nVA03, submitted at once. check: boolean. select: false deselects."),
   key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
   row: z.number().optional().describe("Zero-based row for set, select or grid; an ABAP editor's line from 1."),
   col: z.string().optional().describe("Column ID for a table or grid cell."),
-  how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
-  node: z.string().optional().describe("Tree node key."),
+  how: z.string().optional().describe("grid: double, select, cell. tree: double, select, expand, collapse."),
+  node: z.string().optional().describe("Tree node key; path: texts from the top."),
+  path: z.array(z.string()).optional(),
   button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
-  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row (ABAP editor: line from 1), next, prev, first, last, left or right."),
+  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row (ABAP editor: line from 1), next, prev, first, last, left, right."),
   app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or a Web Dynpro app (/SCMTMS/FRE_ORDER)."),
-  timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
+  timeout: z.number().optional().describe("Seconds (default 180)."),
 };
 /**
  * What a step of "actions" adds to an action (batch.ts reads them). Loose, so
@@ -1071,6 +1073,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
     }
     if (screen !== undefined) action = homeOkcode(asked, info, screen);
+    // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
+    if (action.do === "tree" && (typeof action.id !== "string" || !action.id.trim())) action = Object.freeze({ ...action, id: onlyTree(screen ?? (await driver.look({ compact: true }))) }) as NormalizedAction;
     const assessment = await driver.assess(action, { writes: policy.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };
@@ -1198,7 +1202,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal, an unexpected screen, popup or SAP status, or after a write. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
           newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session."),
           session,
-          full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
+          full: z.boolean().optional().describe("Return the full screen. A diff: ~ changed, + added, - removed, = unchanged."),
         })
         .passthrough(),
       ...(structured ? { outputSchema: actOutput } : {}),

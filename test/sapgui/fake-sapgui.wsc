@@ -128,7 +128,8 @@ function control(node, ses, index) {
     o.IsFolder = function (key) { return !!by[key].folder; };
     o.IsFolderExpanded = function (key) { return !!by[key].expanded; };
     o.GetHierarchyLevel = function (key) { return level(key); };
-    o.GetNodeTextByKey = function (key) { return by[key].text; };
+    // A tree with "noNodeText" keeps its nodes' texts in an item only (SPRO, live ECC 2026-12-15): the node's own text is empty.
+    o.GetNodeTextByKey = function (key) { return t.noNodeText ? "" : by[key].text; };
     o.GetColumnNames = null;
     if (t.columns) {
       var names = [];
@@ -170,8 +171,11 @@ function control(node, ses, index) {
     o.ExpandNode = function (key) { by[key].expanded = true; };
     o.CollapseNode = function (key) { by[key].expanded = false; };
     o.SelectNode = function (key) { say("SelectNode [" + key + "] top [" + o.TopNode + "] in"); };
-    o.DoubleClickNode = function (key) { say("DoubleClickNode [" + key + "] in"); };
-    o.DoubleClickItem = function (key, c) { say("DoubleClickItem [" + key + "] " + c + " in"); };
+    // A round trip is counted in the session's Info when it counts them (RoundTrips). A tree with "itemOnly" hears a
+    // double-click on an item only (a view cluster's dialog structure): one on a node sends nothing and says nothing.
+    var trip = function () { if (ses.Info && ses.Info.RoundTrips !== undefined) ses.Info.RoundTrips++; };
+    o.DoubleClickNode = function (key) { if (t.itemOnly) return; trip(); say("DoubleClickNode [" + key + "] in"); };
+    o.DoubleClickItem = function (key, c) { trip(); say("DoubleClickItem [" + key + "] " + c + " in"); };
   }
   if (tb) {
     o.ButtonCount = tb.length;

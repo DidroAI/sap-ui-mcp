@@ -138,6 +138,21 @@ if (real) {
   check("the view then says the nodes on screen from there", r.text.includes("on screen: {node 0000000031} to {node 0000000037}"), r.text.split("\n").find((l) => l.includes("  tree  ")));
   // An item of a node above the top one has width 0 (off screen): its icons are still named, the hidden column still not.
   check("icons of a node off screen are still named", r.text.includes("Activity 1 [items 1=IMG activity documentation, 2=IMG - Activity]  {node 0000000001}"), r.text.split("\n").find((l) => l.includes("{node 0000000001}")));
+  // ses[11]: a view cluster's dialog structure (OVA2, VTLA), which hears a double-click on its text item only
+  // (fake-sapgui.wsc "itemOnly"): the node's double-click made no round trip, so the host double-clicks its text.
+  const dialog = "sapgui:/app/con[0]/ses[11]";
+  r = await act({ do: "tree", id: "shell", node: "3", how: "double" }, dialog);
+  check("a dialog structure's node opens by a double-click on its text", r.text.includes("fake: DoubleClickItem [          3] Column1 in"), r.text.split("\n").find((l) => l.includes("status")));
+  // A node by its text; the column by its title, as the view shows it.
+  r = await act({ do: "tree", id: "shell", node: "Procedures", col: "Dialog Structure", how: "double" }, dialog);
+  check("a node by its text, a column by its title", r.text.includes("fake: DoubleClickItem [          2] Column1 in"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await act({ do: "tree", id: "shell", node: "Fields", how: "double" }, dialog);
+  check("a text two nodes have is refused with their keys", r.error && r.text.includes('"Fields" is the text of 2 nodes (3, 6)'), r.text.split("\n")[0]);
+  // A path of texts, without the tree's id (the screen's only tree): each node on it expanded, the last one too.
+  r = await act({ do: "tree", path: ["Partner", "Functions"] }, dialog);
+  check("a path expands each node down to the last", !r.error && r.text.includes("Fields  {node 6}"), r.text.split("\n").slice(0, 3).join(" / "));
+  r = await act({ do: "tree", path: "Partner > Roles" }, dialog);
+  check("a path with a text no node has names the nodes there", r.error && r.text.includes('tree path: no node "Roles" under "Partner"; its nodes are "Functions".'), r.text.split("\n")[0]);
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer

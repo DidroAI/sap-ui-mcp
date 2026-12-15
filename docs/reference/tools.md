@@ -190,6 +190,7 @@ The action's fields go at the top level of the call:
 | `col` | string | a grid column, a tree item |
 | `how` | string | `grid`, `tree` |
 | `node` | string | `tree` |
+| `path` | list of strings | `tree`: the node texts from the top down to the node, in place of `node` |
 | `button` | string | `toolbar`; on Web Dynpro, `press` of a menu entry |
 | `to` | number or string | `scroll` |
 | `app` | string | `open` (Fiori, Web Dynpro) |
