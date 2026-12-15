@@ -465,14 +465,20 @@ export async function columnsIntoView(session: WebGuiSession, view: string, sid:
   });
   let now = view;
   let moved = false;
+  let way = "";
   for (let i = 0; i < 12; i++) {
     const shown = drawnColumns(now, sid);
     const out = wanted.filter((c) => !shown.includes(c));
     if (!shown.length || !out.length) break;
     // The rightmost column asked for that is out of view: the fixed columns on the left stay in view.
     const target = Math.max(...out);
+    const next = target > Math.max(...shown) ? "right" : "left";
+    // A page past it each way (wide columns: MIGO's pages jump from 45-56 to 64-76 and back): no page shows it, and
+    // more scrolls only go back and forth (5 s, live 2026-12-15).
+    if (way && next !== way) break;
+    way = next;
     // Nothing to scroll sideways, or no way to: the read goes on with the columns it has.
-    const r = await scrollTo(session, sid, target > Math.max(...shown) ? "right" : "left").catch(() => "");
+    const r = await scrollTo(session, sid, next).catch(() => "");
     if (typeof r === "string" || r.first === r.from) break;
     moved = true;
     now = await look(session);

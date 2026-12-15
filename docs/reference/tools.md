@@ -163,8 +163,12 @@ Returns: text.
   Like `id`, it does not change
   what the server holds as the screen you saw last. With `id` of a control
   with rows, the rows found, and a last line `(QUERY "...": 3 rows match among
-  rows 0 to 259 (all rows read); ...)`; a longer control is searched 1,000 rows
-  at a time, and the line names the call that searches on.
+  rows 0 to 259 (all rows read); ...)`. Every column is searched: the columns
+  of a Web GUI table control out of view are read too. A longer control is
+  searched 1,000 rows at a time; what a search could not check (the rows
+  after, rows SAP did not show, columns it could not reach) is said with the
+  count, `no match in rows 0 to 999 of 13498, not all searched: rows 1000 to
+  13497 are not searched yet, ... searches on`, never as "no row matches".
 - `rows` or `cols` without `id` read the only grid, table, tree or list of
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.

@@ -738,7 +738,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (to < from) [from, to] = [to, from];
     }
     const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
-    const r = await searchRows((f, t) => driver.look({ compact: !a.full, id, rows: { from: f, to: t } }), id, a.query ?? "", from, to, cols);
+    const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols);
     return { text: notes.length ? `${notes.join("\n")}\n${r.text}` : r.text, view };
   }
 
