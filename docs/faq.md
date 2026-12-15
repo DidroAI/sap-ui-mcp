@@ -441,8 +441,8 @@ before a write. With `SAP_WRITE=off` every action that may write is refused
 (read-only). The rule fails closed, so some harmless buttons are refused
 too under `off` (for example "Continue" on a popup the server does not
 know as safe). SAP itself still saves some settings of your user during a
-read, such as the personal value list or, in SE24 and SE80, the ABAP
-Workbench settings with user parameter SCL
+read, such as the Workbench's "Last Object Selected" list or, in SE24
+and SE80, the ABAP Workbench settings with user parameter SCL
 ([Settings SAP saves by itself](concepts/safety.md#settings-sap-saves-by-itself)).
 For read-only work on production, use an SAP user with display
 authorisations only. See [Safety model](concepts/safety.md).
