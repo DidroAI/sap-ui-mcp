@@ -167,7 +167,7 @@ if (real) {
   // expand of a leaf. Its own functions, run by cscript on a tree written in VBScript.
   {
     const { exportVbs } = await import(dist("record/export/vbs.js"));
-    const script = exportVbs({ name: "p", steps: [{ action: { do: "tree", id: "wnd[0]/shellcont/shell", path: "x", how: "expand" } }] });
+    const script = exportVbs({ format: "sap-gui-test/1", name: "p", recorded: { at: "", surface: "sapgui" }, start: {}, variables: {}, steps: [{ action: { do: "tree", id: "wnd[0]/shellcont/shell", path: "x", how: "expand" } }] });
     const fns = script.slice(script.indexOf("Function NodeAtPath"), script.indexOf("End Function", script.indexOf("Function NodeText")) + "End Function".length);
     const tree = `Class FakeTree
    Public log

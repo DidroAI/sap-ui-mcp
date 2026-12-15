@@ -587,7 +587,8 @@ function Tree-Into-View($o, [string]$node, [string]$col) {
 }
 
 # What a double-click on a tree node may change, as one text: the session's last server communication (round trips,
-# flushes, response time: SAP GUI says them for the last one, not a running count), the screen, the window's title and
+# flushes, response and interpretation times: SAP GUI says them for the last one, not a running count, so each may
+# repeat: live ECC 2026-12-15, Enter twice gave 1, 0, 47 twice), the screen, the window's title, the status bar and
 # whether the node is expanded. $null when SAP GUI does not say its round trips: then nothing is sent after it.
 function Tree-Mark($ses, $o, [string]$node) {
   $info = T $ses 'Info'
@@ -598,7 +599,9 @@ function Tree-Mark($ses, $o, [string]$node) {
   try { if ([bool](G $o 'IsFolder' @($node))) { $open = [string][bool](G $o 'IsFolderExpanded' @($node)) } } catch { $open = '' }
   $title = ''
   try { $title = [string](T (T $ses 'ActiveWindow') 'Text') } catch { $title = '' }
-  @([string]$n, [string](T $info 'Flushes'), [string](T $info 'ResponseTime'), [string](T $info 'Program'), [string](T $info 'ScreenNumber'), $title, $open) -join '|'
+  $bar = ''
+  try { $bar = [string](T (T $ses 'FindById' @('wnd[0]/sbar', $false)) 'Text') } catch { $bar = '' }
+  @([string]$n, [string](T $info 'Flushes'), [string](T $info 'ResponseTime'), [string](T $info 'InterpretationTime'), [string](T $info 'Program'), [string](T $info 'ScreenNumber'), $title, $bar, $open) -join '|'
 }
 
 function Norm-Text([string]$t) { ($t -replace '\s+', ' ').Trim().ToLowerInvariant() }
