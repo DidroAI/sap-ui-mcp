@@ -586,13 +586,19 @@ function Tree-Into-View($o, [string]$node, [string]$col) {
   if ($col) { try { M $o 'EnsureVisibleHorizontalItem' @($node, $col) } catch { } }
 }
 
-# How many round trips SAP GUI has made in this session; $null when it does not say.
-function Round-Trips($ses) {
+# What a double-click on a tree node may change, as one text: the session's last server communication (round trips,
+# flushes, response time: SAP GUI says them for the last one, not a running count), the screen, the window's title and
+# whether the node is expanded. $null when SAP GUI does not say its round trips: then nothing is sent after it.
+function Tree-Mark($ses, $o, [string]$node) {
   $info = T $ses 'Info'
   if ($null -eq $info) { return $null }
   $n = T $info 'RoundTrips'
   if ($null -eq $n) { return $null }
-  [long]$n
+  $open = ''
+  try { if ([bool](G $o 'IsFolder' @($node))) { $open = [string][bool](G $o 'IsFolderExpanded' @($node)) } } catch { $open = '' }
+  $title = ''
+  try { $title = [string](T (T $ses 'ActiveWindow') 'Text') } catch { $title = '' }
+  @([string]$n, [string](T $info 'Flushes'), [string](T $info 'ResponseTime'), [string](T $info 'Program'), [string](T $info 'ScreenNumber'), $title, $open) -join '|'
 }
 
 function Norm-Text([string]$t) { ($t -replace '\s+', ' ').Trim().ToLowerInvariant() }
@@ -614,21 +620,21 @@ function Tree-Node($o, [string]$node) {
 }
 
 # A node's text: SAP GUI's node text, else (a column tree that keeps it in an item: SPRO) the text of the column that
-# holds it, found once per tree ($script:textCol, by the tree's id).
+# holds it, found once per tree and action ($script:textCol, by the tree's id and columns; Op-Act empties it: the same
+# id is another tree on another screen). A tree where no column held a text yet is looked at again for the next node.
 $script:textCol = @{}
 function Node-Text($o, [string]$k) {
   $t = [string](T $o 'GetNodeTextByKey' @($k))
   if ($t.Trim()) { return $t.Trim() }
-  $id = [string](T $o 'Id')
+  $names = $null
+  try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $names = Strings $cn } } catch { $names = $null }
+  if ($null -eq $names) { return '' }
+  $id = [string](T $o 'Id') + '|' + ($names -join '|')
   if (-not $script:textCol.ContainsKey($id)) {
-    $script:textCol[$id] = ''
-    $names = $null
-    try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $names = Strings $cn } } catch { $names = $null }
-    if ($null -ne $names) { foreach ($c in $names) { if (([string](T $o 'GetItemText' @($k, $c))).Trim()) { $script:textCol[$id] = $c; break } } }
+    foreach ($c in $names) { if (([string](T $o 'GetItemText' @($k, $c))).Trim()) { $script:textCol[$id] = $c; break } }
+    if (-not $script:textCol.ContainsKey($id)) { return '' }
   }
-  $c = $script:textCol[$id]
-  if (-not $c) { return '' }
-  ([string](T $o 'GetItemText' @($k, $c))).Trim()
+  ([string](T $o 'GetItemText' @($k, $script:textCol[$id]))).Trim()
 }
 
 # A column of a tree by its name as the view shows it (trimmed), else by its title ("Dialog Structure" for Column1).
@@ -641,15 +647,16 @@ function Tree-Column($o, [string]$col) {
   $col
 }
 
-# The column of a column tree that holds a node's text (its hierarchy column); '' for a tree without columns.
+# The column of a column tree whose item shows a node's text; '' for a tree without columns or without such an item.
 function Text-Column($o, [string]$node) {
   $names = $null
   try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $names = Strings $cn } } catch { $names = $null }
   if ($null -eq $names -or $names.Count -eq 0) { return '' }
   $text = Norm-Text (Node-Text $o $node)
-  foreach ($c in $names) { if ($text -and (Norm-Text ([string](T $o 'GetItemText' @($node, $c)))) -eq $text) { return $c } }
-  foreach ($c in $names) { if ([string](T $o 'GetItemText' @($node, $c))) { return $c } }
-  [string]$names[0]
+  if (-not $text) { return '' }
+  # Only the item that shows the node's text: another one (a checkbox, a button, a value) has its own event.
+  foreach ($c in $names) { if ((Norm-Text ([string](T $o 'GetItemText' @($node, $c)))) -eq $text) { return $c } }
+  ''
 }
 
 # Walks a tree down a path of node texts (" > " between them): each text names a node among the children of the one
@@ -1306,6 +1313,7 @@ function Op-Act($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
   $script:actSes = $ses
+  $script:textCol = @{}
   $a = $req['action']
   $do = [string]$a['do']
   # Never on the logon screen (program SAPMSYST; its screen 40 is the old start menu, after logon).
@@ -1369,17 +1377,17 @@ function Op-Act($req) {
     }
     elseif ($how -eq 'select') { M $o 'SelectNode' @($node) }
     else {
-      $before = Round-Trips $ses
+      $before = Tree-Mark $ses $o $node
       M $o 'DoubleClickNode' @($node)
       # A column tree may hear a double-click only on an item: a view cluster's dialog structure (OVA2, VTLA) gave
       # no round trip for the node's double-click and went on with one on its text (SAP-135). A person's double-click
-      # lands on that text: the same is done when SAP GUI sent nothing for the node.
+      # lands on that text: the same is done when the double-click changed nothing, no server communication, the
+      # same screen and title, the node as open as it was (a folder SAP GUI opens by itself is not clicked again).
       if ($null -ne $before) {
         Wait-Ready $ses
-        if ((Round-Trips $ses) -eq $before) {
-          $o = T $ses 'FindById' @($id, $false)
-          $text = $null
-          if ($null -ne $o) { $text = Text-Column $o $node }
+        $o = T $ses 'FindById' @($id, $false)
+        if ($null -ne $o -and (Tree-Mark $ses $o $node) -eq $before) {
+          $text = Text-Column $o $node
           if ($text) { M $o 'DoubleClickItem' @($node, $text) }
         }
       }

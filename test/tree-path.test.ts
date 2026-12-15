@@ -15,6 +15,9 @@ import type { Control, Screen, Transport } from "../src/sapgui/facts.js";
 import { assess as sapguiAssess } from "../src/sapgui/assess.js";
 import { HostError } from "../src/sapgui/host.js";
 import { sapguiSurface } from "../src/sapgui/index.js";
+import { FORMAT, type SapTest } from "../src/record/format.js";
+import { replay } from "../src/record/replay.js";
+import { connect } from "../src/sdk/index.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -42,8 +45,10 @@ describe("normalizeAction: a tree's path", () => {
     expect(() => normalizeAction({ do: "tree", id: "shell", path: ["A", " "] })).toThrow('tree "path" lists the texts of the nodes from the top');
     expect(() => normalizeAction({ do: "tree", id: "shell", path: [] })).toThrow('tree "path" lists');
     expect(() => normalizeAction({ do: "tree", id: "shell", path: [{ a: 1 }] })).toThrow('tree "path" lists');
-    // A path belongs to a tree: on another verb it is a field like any other, which must be a plain value.
-    expect(() => normalizeAction({ do: "press", id: "btn[8]", path: ["A"] })).toThrow('"path" must be a string');
+    // A path belongs to a tree: on another verb it is refused, not kept as a field that changes what the verb does
+    // (a grid's double-click turned into an expand).
+    expect(() => normalizeAction({ do: "press", id: "btn[8]", path: ["A"] })).toThrow('"path" names a tree node: use it with {"do":"tree"}, not "press".');
+    expect(() => normalizeAction({ do: "grid", id: "shell", row: 0, path: "x" })).toThrow('"path" names a tree node');
   });
 
   test("a tree action needs no id when it names a node or a path; without either it does", () => {
@@ -101,6 +106,13 @@ describe("server: a tree action without an id", () => {
     expect(acted).toBe(judged as Action);
   });
 
+  test("a path as one text, at the top level as the answers write it: judged and acted on", async () => {
+    const { surface, call } = await server(ONE);
+    const r = await call({ do: "tree", path: "Groups > Procedures" });
+    expect(r.error).toBe(false);
+    expect(surface.log.find((x) => x.op === "act")?.action).toEqual({ do: "tree", path: "Groups > Procedures", how: "expand", id: "shell" });
+  });
+
   test("a path without an id, in a batch: judged and acted on the only tree", async () => {
     const { surface, call } = await server(ONE);
     const r = await call({ actions: [{ do: "tree", path: ["Groups", "Procedures"] }] });
@@ -120,6 +132,44 @@ describe("server: a tree action without an id", () => {
       expect(r.text).toContain(said);
       expect(surface.acts()).toEqual([]);
     }
+  });
+});
+
+describe("SDK and replay: a tree action without an id", () => {
+  const ONE = ["TRANSACTION OVA2  PROGRAM SAPL080I  SCREEN 150", 'WINDOW wnd[0]  "Display View"', "shell  tree  3 nodes shown; columns: Dialog Structure", "  [-] Groups  {node 01}"].join("\n");
+  const TWO = `${ONE}\nshell[1]  tree  1 nodes shown`;
+  const fake = (view: string) => {
+    const surface = new FakeSurface("webgui");
+    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "OVA2" }, { view, assess: (a: Action): Assessment => (a.how === "expand" ? { risk: "read", reason: "expand" } : { risk: "navigate", reason: "tree node" }) });
+    return surface;
+  };
+  const recorded = (...actions: Action[]): SapTest =>
+    ({ format: FORMAT, name: "tree", recorded: { at: "now", surface: "webgui" }, start: {}, variables: {}, steps: actions.map((action) => ({ action })) }) as unknown as SapTest;
+  const judgedAndActed = (surface: FakeSurface) => [surface.log.find((x) => x.op === "assess")?.action, surface.log.find((x) => x.op === "act")?.action];
+
+  test("sap.act: the screen's only tree is named before the guard judges it, and acted on", async () => {
+    const surface = fake(ONE);
+    const sap = await connect({ surfaces: [surface], write: "off" });
+    await sap.act({ do: "tree", path: ["Groups", "Procedures"] });
+    const [judged, acted] = judgedAndActed(surface);
+    expect(judged).toEqual({ do: "tree", path: "Groups > Procedures", how: "expand", id: "shell" });
+    expect(acted).toEqual(judged as Action);
+    await sap.close();
+  });
+  test("sap.act on a screen with two trees: said with their ids, nothing judged or acted", async () => {
+    const surface = fake(TWO);
+    const sap = await connect({ surfaces: [surface], write: "off" });
+    await expect(sap.act({ do: "tree", node: "01", how: "double" })).rejects.toThrow('tree needs "id": this screen has 2 trees, shell, shell[1].');
+    expect(surface.log.filter((x) => x.op === "assess" || x.op === "act")).toEqual([]);
+    await sap.close();
+  });
+  test("replay: a recorded tree action without an id is judged and acted on the only tree", async () => {
+    const surface = fake(ONE);
+    const driver = await surface.open(surface.sessions[0]!.info);
+    await replay(driver, policyFromEnv({ SAP_WRITE: "off" }), recorded({ do: "tree", node: "03", how: "double" }), { pollMs: 5 });
+    const [judged, acted] = judgedAndActed(surface);
+    expect(judged).toEqual({ do: "tree", node: "03", how: "double", id: "shell" });
+    expect(acted).toEqual(judged as Action);
   });
 });
 

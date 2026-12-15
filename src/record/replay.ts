@@ -19,6 +19,7 @@
  * and a proposed test. No model is called here.
  */
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
+import { namedTree } from "../core/trees.js";
 import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
@@ -141,6 +142,8 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   if (outside) throw refuse(outside.replace(/\.$/, ""));
   // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
   action = homeOkcode(action, info);
+  // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
+  action = await namedTree(action, driver);
   const here = stayRefusal(policy, info, action);
   if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).

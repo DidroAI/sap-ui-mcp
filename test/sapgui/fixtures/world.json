@@ -4354,7 +4354,9 @@
       "ScreenNumber": 150,
       "SessionNumber": 12,
       "Language": "EN",
-      "RoundTrips": 0
+      "RoundTrips": 1,
+      "Flushes": 1,
+      "ResponseTime": 120
      },
      "active": "wnd[0]",
      "windows": [
@@ -4610,6 +4612,242 @@
       }
      ],
      "Id": "/app/con[0]/ses[11]"
+    },
+    {
+     "name": "heard",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "SE80",
+      "Program": "SAPLSEO_CLEDITOR",
+      "ScreenNumber": 100,
+      "SessionNumber": 13,
+      "Language": "EN",
+      "RoundTrips": 1,
+      "Flushes": 1,
+      "ResponseTime": 80
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Text": "Object Navigator",
+       "kids": [
+        {
+         "Type": "GuiMenubar",
+         "kids": [
+          {
+           "Type": "GuiMenu",
+           "Text": "Menu",
+           "kids": [
+            {
+             "Type": "GuiMenu",
+             "Text": "Create",
+             "kids": [],
+             "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[0]/menu[0]",
+             "Name": "menu[0]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Save",
+             "kids": [],
+             "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[0]/menu[1]",
+             "Name": "menu[1]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Exit",
+             "kids": [],
+             "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[0]/menu[2]",
+             "Name": "menu[2]"
+            }
+           ],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[0]",
+           "Name": "menu[0]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Edit",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[1]",
+           "Name": "menu[1]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Goto",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[2]",
+           "Name": "menu[2]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "System",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[3]",
+           "Name": "menu[3]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Help",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/mbar/menu[4]",
+           "Name": "menu[4]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/mbar",
+         "Name": "mbar"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Enter   (Enter)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/btn[0]",
+           "Name": "btn[0]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Save   (Ctrl+S)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/btn[11]",
+           "Name": "btn[11]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Back   (F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/btn[3]",
+           "Name": "btn[3]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Exit   (Shift+F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/btn[15]",
+           "Name": "btn[15]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Cancel   (F12)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]/btn[12]",
+           "Name": "btn[12]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]"
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Text": "Object Navigator",
+         "kids": [],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/titl",
+         "Name": "titl"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/tbar[1]",
+         "Name": "tbar[1]"
+        },
+        {
+         "Type": "GuiUserArea",
+         "kids": [],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/usr",
+         "Name": "usr"
+        },
+        {
+         "Type": "GuiContainerShell",
+         "kids": [
+          {
+           "Type": "GuiShell",
+           "SubType": "Tree",
+           "tree": {
+            "columns": [
+             [
+              "Column1",
+              "Structure"
+             ],
+             [
+              "Column2",
+              "Status"
+             ]
+            ],
+            "localToggle": true,
+            "nodes": [
+             {
+              "key": "          1",
+              "parent": "",
+              "text": "Objects",
+              "items": {
+               "Column1": "Objects",
+               "Column2": "X"
+              },
+              "folder": true,
+              "expanded": false
+             },
+             {
+              "key": "          2",
+              "parent": "          1",
+              "text": "Program",
+              "items": {
+               "Column1": "Program",
+               "Column2": "X"
+              },
+              "folder": false
+             }
+            ]
+           },
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/shellcont/shell",
+           "Name": "shell"
+          }
+         ],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/shellcont",
+         "Name": "shellcont"
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[12]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[12]/wnd[0]/sbar",
+         "Name": "sbar"
+        }
+       ],
+       "Id": "/app/con[0]/ses[12]/wnd[0]",
+       "Name": "wnd[0]"
+      }
+     ],
+     "Id": "/app/con[0]/ses[12]"
     }
    ],
    "Id": "/app/con[0]"

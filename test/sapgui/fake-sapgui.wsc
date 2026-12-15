@@ -171,10 +171,17 @@ function control(node, ses, index) {
     o.ExpandNode = function (key) { by[key].expanded = true; };
     o.CollapseNode = function (key) { by[key].expanded = false; };
     o.SelectNode = function (key) { say("SelectNode [" + key + "] top [" + o.TopNode + "] in"); };
-    // A round trip is counted in the session's Info when it counts them (RoundTrips). A tree with "itemOnly" hears a
-    // double-click on an item only (a view cluster's dialog structure): one on a node sends nothing and says nothing.
-    var trip = function () { if (ses.Info && ses.Info.RoundTrips !== undefined) ses.Info.RoundTrips++; };
-    o.DoubleClickNode = function (key) { if (t.itemOnly) return; trip(); say("DoubleClickNode [" + key + "] in"); };
+    // A server communication is said in the session's Info when it says them (RoundTrips), as SAP GUI does: for the
+    // last one, not a running count, so a round trip often leaves RoundTrips as it was (1); ResponseTime changes.
+    // A tree with "itemOnly" hears a double-click on an item only (a view cluster's dialog structure): one on a node
+    // sends nothing and says nothing. A tree with "localToggle" opens or closes a folder by itself on a node's
+    // double-click, with no round trip (a column tree whose children are loaded).
+    var trip = function () { if (ses.Info && ses.Info.RoundTrips !== undefined) { ses.Info.RoundTrips = 1; ses.Info.Flushes = 1; ses.Info.ResponseTime = (ses.Info.ResponseTime || 0) + 37; } };
+    o.DoubleClickNode = function (key) {
+      if (t.itemOnly) return;
+      if (t.localToggle && by[key].folder) { by[key].expanded = !by[key].expanded; say("DoubleClickNode [" + key + "] toggled in"); return; }
+      trip(); say("DoubleClickNode [" + key + "] in");
+    };
     o.DoubleClickItem = function (key, c) { trip(); say("DoubleClickItem [" + key + "] " + c + " in"); };
   }
   if (tb) {

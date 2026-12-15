@@ -216,7 +216,7 @@ function text(v: Value | undefined): string {
 // ---- the recording -------------------------------------------------------------
 
 /** The procedures export/vbs.ts writes into every script: dropped with their bodies. */
-const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath"]);
+const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
 /** What the recorder writes that does not change what SAP does: the cursor, the window. */
@@ -454,6 +454,14 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       return;
     }
 
+    // NodeAtPath session.findById("<tree>"), "<path>", True: export/vbs.ts's expand along a path.
+    if (head === "nodeatpath" && st.path.length === 1 && st.args?.length === 3) {
+      const tree = st.args[0];
+      const at = tree?.t === "path" && tree.path.length === 2 && tree.path[0]?.name.toLowerCase() === "session" && tree.path[1]?.name.toLowerCase() === "findbyid" ? text(tree.path[1].args?.[0]).replace(DROP_ID_PREFIX, "") : "";
+      if (!/^wnd\[\d+\]/.test(at)) fail(line, code, "NodeAtPath is not given a session.findById(...) tree");
+      flush();
+      return push({ do: "tree", id: at, path: text(st.args[1]), how: "expand" });
+    }
     // session.ActiveWindow.sendVKey n
     if (head === "session" && names[1] === "activewindow" && names[2] === "sendvkey" && names.length === 3) {
       vkey(num(st.args?.[0], line, code), line, code);

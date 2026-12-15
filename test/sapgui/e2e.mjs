@@ -153,6 +153,62 @@ if (real) {
   check("a path expands each node down to the last", !r.error && r.text.includes("Fields  {node 6}"), r.text.split("\n").slice(0, 3).join(" / "));
   r = await act({ do: "tree", path: "Partner > Roles" }, dialog);
   check("a path with a text no node has names the nodes there", r.error && r.text.includes('tree path: no node "Roles" under "Partner"; its nodes are "Functions".'), r.text.split("\n")[0]);
+  // RoundTrips counts the last communication (1 before, 1 after), so it alone cannot say whether SAP heard it.
+  r = await act({ do: "tree", id: "shell", node: "1", how: "double" }, dialog);
+  check("a node SAP did not hear is double-clicked on its text with RoundTrips as it was", r.text.includes("fake: DoubleClickItem [          1] Column1 in"), r.text.split("\n").find((l) => l.includes("status")));
+  // ses[12]: a tree that hears a node's double-click (a round trip that leaves RoundTrips at 1), and one that opens a
+  // folder by itself: neither gets a second double-click on an item.
+  const heard = "sapgui:/app/con[0]/ses[12]";
+  r = await act({ do: "tree", id: "shell", node: "2", how: "double" }, heard);
+  check("a node double-click SAP heard is not sent again on its text", r.text.includes("fake: DoubleClickNode [          2] in"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await act({ do: "tree", id: "shell", node: "1", how: "double" }, heard);
+  check("a folder SAP GUI opened by itself is not double-clicked again", r.text.includes("fake: DoubleClickNode [          1] toggled in"), r.text.split("\n").find((l) => l.includes("status")));
+  // The VBS export walks a path as the server does: texts in items only (SPRO), a step that starts a text, and no
+  // expand of a leaf. Its own functions, run by cscript on a tree written in VBScript.
+  {
+    const { exportVbs } = await import(dist("record/export/vbs.js"));
+    const script = exportVbs({ name: "p", steps: [{ action: { do: "tree", id: "wnd[0]/shellcont/shell", path: "x", how: "expand" } }] });
+    const fns = script.slice(script.indexOf("Function NodeAtPath"), script.indexOf("End Function", script.indexOf("Function NodeText")) + "End Function".length);
+    const tree = `Class FakeTree
+   Public log
+   Private k, p, t, f
+   Private Sub Class_Initialize
+      k = Array(" 1", " 2", " 3", " 4")
+      p = Array("", " 1", " 2", " 1")
+      t = Array("Sales and Distribution", "Basic Functions", "Log of Incomplete Items", "Billing")
+      f = Array(True, True, False, False)
+      log = ""
+   End Sub
+   Private Function At(key)
+      For i = 0 To UBound(k)
+         If k(i) = key Then At = i
+      Next
+   End Function
+   Public Function GetAllNodeKeys : GetAllNodeKeys = k : End Function
+   Public Function GetParent(key) : GetParent = p(At(key)) : End Function
+   Public Function GetNodeTextByKey(key) : GetNodeTextByKey = "" : End Function
+   Public Function GetColumnNames : GetColumnNames = Array("Column1") : End Function
+   Public Function GetItemText(key, c) : GetItemText = t(At(key)) : End Function
+   Public Function IsFolder(key) : IsFolder = f(At(key)) : End Function
+   Public Function IsFolderExpanded(key) : IsFolderExpanded = False : End Function
+   Public Sub expandNode(key) : log = log & "expand[" & key & "]" : End Sub
+End Class
+Set tree = New FakeTree
+WScript.Echo "found[" & NodeAtPath(tree, "Sales and Distribution > Basic > Log of Incomplete", True) & "] " & tree.log
+On Error Resume Next
+NodeAtPath tree, "Sales and Distribution > i", False
+WScript.Echo "two: " & Err.Description
+`;
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { spawnSync } = await import("node:child_process");
+    const file = join(mkdtempSync(join(tmpdir(), "nodeatpath-")), "walk.vbs");
+    writeFileSync(file, `${fns}\n${tree}`);
+    const out = spawnSync("cscript", ["//nologo", file], { encoding: "utf8" });
+    const said = `${out.stdout}${out.stderr}`.trim();
+    check("the VBS export finds a path by item texts and a step's start, and expands no leaf", said.startsWith("found[ 3] expand[ 1]expand[ 2]\n") || said.startsWith("found[ 3] expand[ 1]expand[ 2]\r\n"), said);
+    check("the VBS export refuses a step two nodes fit", /two: no single tree node "i" on the path/.test(said), said);
+  }
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer

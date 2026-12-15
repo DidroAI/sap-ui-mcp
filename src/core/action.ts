@@ -339,7 +339,8 @@ export function normalizeAction(input: unknown): NormalizedAction {
       continue;
     }
     // A tree's path: the texts of its nodes from the top, as a list or one text with ">" between them.
-    if (k === "path" && verb === "tree") {
+    if (k === "path") {
+      if (verb !== "tree") throw new ActionError(`"path" names a tree node: use it with {"do":"tree"}, not "${verb}".`);
       out[k] = treePath(v);
       continue;
     }
@@ -377,7 +378,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
     }
   }
   const doing: Verb = verb === "select" && typeof out.id === "string" && /(^|\/)cmb[A-Z0-9_]/.test(out.id) && (typeof out.value === "string" || typeof out.value === "number") ? "combo" : (verb as Verb);
-  if (out.path !== undefined) {
+  if (verb === "tree" && out.path !== undefined) {
     if (out.node !== undefined) throw new ActionError('tree takes "node" or "path", not both: "path" names the node by the texts from the top down to it.');
     // A path is walked down: every node on it is expanded, the last one too unless "how" or an item ("col") says otherwise.
     if (out.col === undefined || out.col === "") out.how ??= "expand";
