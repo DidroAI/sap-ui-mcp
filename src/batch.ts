@@ -34,7 +34,7 @@
  * This file is the part without a session: reading the batch, and the rules.
  */
 import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
-import { okcodeKind } from "./core/guard.js";
+import { okcodeKind, sameTransaction } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
 import { isPopupId, type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
@@ -353,7 +353,8 @@ export function stopAfter(action: NormalizedAction, before: ParsedScreen, after:
   if (!expect) return undefined;
   const unmet: string[] = [];
   if (expect.screen !== undefined && expect.screen !== ANY && number(expect.screen) !== number(after.screen)) unmet.push(`screen ${expect.screen} (it is ${after.screen ?? "unknown"})`);
-  if (expect.transaction !== undefined && expect.transaction !== ANY && !same(expect.transaction, after.transaction)) unmet.push(`transaction ${expect.transaction} (it is ${after.transaction ?? "unknown"})`);
+  // SAP Easy Access is SMEN on one surface and SESSION_MANAGER on another (S/4): the home screens are one (sameTransaction).
+  if (expect.transaction !== undefined && expect.transaction !== ANY && !sameTransaction(expect.transaction, after.transaction)) unmet.push(`transaction ${expect.transaction} (it is ${after.transaction ?? "unknown"})`);
   if (expect.title !== undefined && expect.title !== ANY && !(after.title ?? "").toLowerCase().includes(expect.title.toLowerCase())) unmet.push(`a title with "${expect.title}" (it is "${after.title ?? ""}")`);
   if (expect.status !== undefined && !statusMet(after, expect.status)) unmet.push(`status ${expect.status} (${st ? `it is ${st.type ? `${st.type}: ` : ""}${st.text}` : "the status bar is empty"})`);
   if (expect.popup === true && !opened) unmet.push("a popup (none opened)");

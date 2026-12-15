@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -181,7 +181,7 @@ export function keyName(k: string): string {
     .replace(/CONTROL|STRG/g, "CTRL")
     .replace(/UMSCHALT|UMSCH|MAYÚS|MAYUS|MAJ/g, "SHIFT")
     .replace(/^ESC$/, "ESCAPE")
-    .replace(/^RETURN$/, "ENTER");
+    .replace(/^(?:RETURN|EINGABE|ENTRÉE|INTRO)$/, "ENTER");
 }
 
 /**
@@ -497,53 +497,21 @@ function selectionMarked(scene: Scene | undefined, w: ViewWindow | undefined): b
 }
 
 /**
- * Why Execute (F8) on this selection screen may write, or undefined when it
- * is a selection screen like any list's. Execute is counted safe because
- * reports read; a report that updates the database shows it in one of two
- * ways, and then Execute is a write:
- * - a switch on the screen (runSwitch): "Test Run" not ticked, or "Update
- *   Run" chosen. With the test run ticked the report writes nothing;
- * - its title names what it does ("Deletion of Jobs", "Batch Input: Process
- *   All Sessions", "Close Period for Material Master Records") and not that
- *   it lists something. Read where the words are known (a covered language).
- *   Not read on a screen of a dialog program, whose title names an object,
- *   nor on a selection screen that asks how the report's list is to look
- *   ("Scope of List", a layout): that report ends in a list.
- * A report that updates without either sign is not caught: SAP_BLOCK_TCODES
- * is the tool for known update programs (README).
+ * Why Execute (F8) on this selection screen may write, or undefined: core/words.ts updateRunReason, on the main
+ * window's selection screen or a popup's (the Repository Info System's "Find" popups, by their own ids).
  */
-function updateRun(scene: Scene, ctx: AssessContext): string | undefined {
-  if (!isSelectionScreen(scene)) return undefined;
-  const main = scene.windows.find((w) => w.number === 0);
+function updateRun(scene: Scene, ctx: AssessContext, popup?: ViewWindow): string | undefined {
+  if (popup ? !selectionMarked(scene, popup) : !isSelectionScreen(scene)) return undefined;
+  const main = popup ?? scene.windows.find((w) => w.number === 0);
   if (!main) return undefined;
   const switches = main.controls
     .filter((c) => c.kind === "checkbox" || c.kind === "radio")
-    .map((c) => {
-      const label = c.text.replace(/^\[[x ]\] ?/, "").replace(/ {2}\(read-only\)$/, "");
-      const name = lastSegment(c.id).replace(/^(chk|rad)/, "");
-      return { label, on: c.text.startsWith("[x]"), is: runSwitch(name, label) };
-    });
-  const update = switches.find((x) => x.is === "update" && x.on);
-  if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
-  const tests = switches.filter((x) => x.is === "test");
-  if (tests.length && !tests.some((x) => x.on)) return `this report can update SAP and ${quote(tests[0]?.label ?? "")} is not chosen: choose it to run the report without writing`;
-  if (tests.some((x) => x.on)) return undefined;
-  // The title of an executable report names the report. A screen of a dialog program (a module pool SAPM...,
-  // a function group SAPL...) with an Execute button is titled after its object ("Update Requests: Initial
-  // Screen"), which says nothing about what Execute does.
-  if (/^SAP[ML]/i.test(scene.program)) return undefined;
-  // A report that asks how its list is to look ends in a list.
-  const asksForList = main.controls.some((c) => {
-    if (!["field", "checkbox", "radio", "dropdown"].includes(c.kind) || !c.id.includes("/usr/")) return false;
-    const name = lastSegment(c.id).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
-    return listChoice(name, c.text.replace(/^\[[x ]\] ?/, "").replace(/ = ".*$/, ""));
-  });
-  if (asksForList) return undefined;
-  if (languageCovered(ctx.language) && !listTitle(main.title)) {
-    const does = commitWord(main.title) ?? actWord(main.title);
-    if (does) return `the title of this selection screen, ${quote(main.title)}, names something the report does (${does}), not a list it shows`;
-  }
-  return undefined;
+    .map((c) => ({ name: lastSegment(c.id).replace(/^(chk|rad)/, ""), label: c.text.replace(/^\[[x ]\] ?/, "").replace(/ {2}\(read-only\)$/, ""), on: c.text.startsWith("[x]") }));
+  const inputs = main.controls
+    .filter((c) => ["field", "checkbox", "radio", "dropdown"].includes(c.kind) && c.id.includes("/usr/"))
+    .map((c) => ({ name: lastSegment(c.id).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, ""), label: c.text.replace(/^\[[x ]\] ?/, "").replace(/ = ".*$/, "") }));
+  // A dialog program's screen (SAPM..., SAPL...) is titled after its object; a popup's selection screen for its own report.
+  return updateRunReason({ switches, inputs, title: main.title, titleNamesReport: !!popup || !/^SAP[ML]/i.test(scene.program), language: ctx.language });
 }
 
 /**
@@ -646,7 +614,30 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
  */
 function enterNamesHold(win: ViewWindow | undefined, ctx: AssessContext): boolean {
   if (!win || win.number === 0) return false;
-  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win);
+  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win) || displayPopupTitle(ctx.language, win.title);
+}
+
+/**
+ * A button in the body of the top popup of a screen that only displays, as SAP GUI's rule (sapgui/assess.ts
+ * displayPopupButton): the popup's title says it displays, the main window's too (a transaction that displays
+ * whatever its title, ME23N, only where the system toolbar was read), and neither offers Save. XD03's and VD03's
+ * "Customer's sales areas...". Its toolbar is judged by its words.
+ */
+function displayPopupButton(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
+  const top = topOf(scene.windows);
+  if (control.kind !== "button" || control.window === 0 || control.window !== top?.number || !/^wnd\[[1-9]\d*\]\/usr\//.test(control.id) || control.id.includes("/shell") || actWord(text)) return false;
+  const main = scene.windows.find((w) => w.number === 0);
+  if (!main || !displayPopupTitle(ctx.language, top.title)) return false;
+  const systemBar = main.controls.some((c) => c.kind === "button" && /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id));
+  if (!displayTitle(ctx.language, main.title) && !(systemBar && displayScreen(ctx.language, main.title, scene.transaction))) return false;
+  return ![main, top].some((w) =>
+    w.controls.some((c) => {
+      if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
+      const key = buttonKey(c.id);
+      const sc = shortcutOf(c.text);
+      return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
+    }),
+  );
 }
 /** The words of an Enter button that only goes on: none, Enter's own names ("Copy", "Adopt"), or F8's ("Execute"). */
 function enterNamed(text: string): boolean {
@@ -754,6 +745,13 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     const writes = updateRun(scene, ctx);
     if (writes) return commit(`${named}: ${writes}`);
   }
+  // "Execute (Enter)" on a selection screen in a popup (the Repository Info System's "Find" popups, SE11, SE24, SE80
+  // F4): Enter there runs the popup's selection, as F8 runs a report's. Named Execute and nothing else, in a covered
+  // language; refused where the popup's switches or title say it updates (updateRun).
+  if (control && control.window > 0 && (key === 0 || sc === "ENTER") && win && languageCovered(ctx.language) && selectionMarked(scene, win) && namesExecute(bareText(text))) {
+    const writes = updateRun(scene, ctx, win);
+    return writes ? commit(`${named}: ${writes}`) : navigate(`${named} runs the popup's selection`);
+  }
   // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
   // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
   if (control && control.window === 0 && topOf(scene.windows)?.number === 0 && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && switchesMode(text))
@@ -788,6 +786,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // screen body, not the toolbar of a grid or a tree. A function named as one that acts (print, issue
   // output, start, execute...), or whose safe word was outweighed ("Close Posting Period"), is still held back.
   if (control && !safe && displayButton(control, text, scene, ctx)) return navigate(`${named} on a screen that only displays`);
+  if (control && !safe && displayPopupButton(control, text, scene, ctx)) return navigate(`${named} on a popup that only displays`);
+  // A button of SAP's own toolbar control that opens an object to work on (core/words.ts OPEN_BUTTONS: CJ20N's Open).
+  if (control && control.kind === "button" && control.id.includes("/shell") && opensObject(scene.program, buttonName(control.id), text)) return navigate(`${named} opens an object to work on`);
   // A popup's button that repeats such a button of the main window (the same text, shortcut included) is that button again.
   if (control && control.window > 0 && control.kind === "button") {
     const twin = mainTwin(text, scene);

@@ -143,7 +143,7 @@ const HOME_AS_N = new WeakSet<object>();
 export const setAsOkcode = (a: Action): string => {
   const said = [
     FROM_SET.has(a) ? "set on the command field ran as okcode: it submitted, no Enter needed" : "",
-    HOME_AS_N.has(a) ? "sent as /n: in a transaction, SAP answers /nSMEN with \"Cannot start transaction SMEN\"; /n leaves the transaction" : "",
+    HOME_AS_N.has(a) ? "sent as /n, which goes from a transaction to SAP Easy Access" : "",
   ].filter(Boolean);
   return said.length ? ` (${said.join("; ")})` : "";
 };

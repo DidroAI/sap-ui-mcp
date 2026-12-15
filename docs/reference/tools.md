@@ -337,7 +337,9 @@ it are still checked one by one: an id that is not on that screen fails
 and ends the batch, and a write there needs `unseen`. In a transaction,
 `/nSMEN` is sent as `/n`: SAP would leave the transaction, then answer
 "Cannot start transaction SMEN". On SAP Easy Access and on SAP's start
-screen it is sent as written.
+screen it is sent as written. SAP Easy Access is `SMEN`, `SESSION_MANAGER`
+or `S000` depending on the system and the surface: `/nSMEN` and
+`/nSESSION_MANAGER` are met by any of them.
 
 **A write never runs on a screen the agent has not seen in the batch.** An
 action that may write, after the first, does not run when the screen or

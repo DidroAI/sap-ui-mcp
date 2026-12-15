@@ -25,11 +25,12 @@ const HINTS = [/Press Enter to trigger an action and Arrow Down to open the menu
 
 /**
  * A shortcut as SAP writes it in a tooltip: "F3", "Shift+F5", "Ctrl+Shift+F1",
- * "Ctrl+S", "Escape", "Enter", "Strg+S", "Umsch+F8". A letter or digit alone
+ * "Ctrl+S", "Escape", "Enter" (de "Eingabe", fr "Entrée", es "Intro", as core/safe-text.ts reads them), "Strg+S",
+ * "Umsch+F8". A letter or digit alone
  * is no shortcut ("Type (A)"): it needs a modifier.
  */
 const MOD = "(?:Ctrl|Control|Strg|Shift|Umschalt|Umsch|Maj|Mayús|Mayus|Alt)";
-const KEY = `(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Escape|Esc|Page\\s?Up|Page\\s?Down|Bild\\s?auf|Bild\\s?ab|Tab|Space)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])`;
+const KEY = `(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Eingabe|Entrée|Intro|Escape|Esc|Page\\s?Up|Page\\s?Down|Bild\\s?auf|Bild\\s?ab|Tab|Space)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])`;
 const KEY_ONLY = new RegExp(`^${KEY}$`, "i");
 const KEY_IN_PARENS = new RegExp(`\\(\\s*(${KEY})\\s*\\)`, "gi");
 /** A combination after a space at the end of a name, as ME2xN's item area writes it: "Expand Items Ctrl+F3", "Anzeigen Strg+S". */

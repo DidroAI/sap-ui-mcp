@@ -25,7 +25,7 @@ import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
-import { assess, kindRefusal, stripTab, toolbarEntry } from "./assess.js";
+import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
@@ -776,7 +776,10 @@ class SapguiDriver implements Driver {
     // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts).
     const listed = listAction(screen, action, target);
     if (listed) return assess(screen, listed.action, await this.target(screen, listed.action));
-    const rated = assess(screen, action, target);
+    const judged = assess(screen, action, target);
+    // A toolbar button named by its text ("Open"): judged as that button, and acted, logged and recorded by its function code.
+    const pressed = action.do === "toolbar" ? toolbarButton(target, action.button)?.id : undefined;
+    const rated = pressed && pressed !== action.button ? { ...judged, button: pressed } : judged;
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
     const column = action.row !== undefined && !!cellParts(target?.id ?? "");
@@ -1004,12 +1007,14 @@ class SapguiDriver implements Driver {
         this.coveredCheck(screen, id, "toolbar");
         this.last = undefined;
         this.treeFrom = {};
-        const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
+        // The button the guard judged: by its id, or by its text when the agent wrote that (assess.ts toolbarButton).
+        const button = toolbarButton(target, action.button)?.id ?? action.button;
+        const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
         if (r?.menu)
           return r.menu.length
-            ? `${action.button} in ${id} is a menu: ${r.menu.map(([, t]) => t).join(", ")}. Choose one with "value", e.g. {"do":"toolbar","id":"${id}","button":"${action.button}","value":"${r.menu[0]?.[1]}"}.`
-            : `${action.button} in ${id} is a menu, and SAP GUI gave none of its entries.`;
-        return entry ? `toolbar button ${action.button} in ${id}, menu entry "${entry}"` : `toolbar button ${action.button} in ${id}`;
+            ? `${button} in ${id} is a menu: ${r.menu.map(([, t]) => t).join(", ")}. Choose one with "value", e.g. {"do":"toolbar","id":"${id}","button":"${button}","value":"${r.menu[0]?.[1]}"}.`
+            : `${button} in ${id} is a menu, and SAP GUI gave none of its entries.`;
+        return entry ? `toolbar button ${button} in ${id}, menu entry "${entry}"` : `toolbar button ${button} in ${id}`;
       }
       default:
         throw new ActionError(`Unknown action "${doing}". SAP GUI takes: set, press, key, select, check, combo, okcode, f4, focus, dblclick, tree, grid, toolbar, scroll.`);

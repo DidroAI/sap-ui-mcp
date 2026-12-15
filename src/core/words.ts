@@ -967,6 +967,27 @@ export function selectButton(program: string | undefined, name: string, ...texts
 }
 
 /**
+ * Buttons of a toolbar control (GuiToolbarControl) of SAP's own transactions that only open an object to work on, by
+ * program and function code (field test 2026-12-14): CJ20N's "Open" (SAPLCNPB_M OPEN) asks which project, WBS element
+ * or network to open, and loads it into the Project Builder. Opening it locks it at most, as a key entered on a change
+ * transaction's initial screen does; nothing is saved but by Save. "Open" is no safe word elsewhere ("Open Period").
+ */
+export const OPEN_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["SAPLCNPB_M", new Set(["OPEN"])]]);
+/** Is this toolbar button (its program and function code) one of OPEN_BUTTONS, with no text that writes or acts? */
+export function opensObject(program: string | undefined, code: string | undefined, ...texts: (string | undefined)[]): boolean {
+  const codes = OPEN_BUTTONS.get((program ?? "").trim().toUpperCase());
+  return !!code && !!codes?.has(code.trim().toUpperCase()) && !commitWord(...texts) && !actWord(...texts);
+}
+
+/**
+ * A popup's title that says it displays (displayTitle) and names no function that acts: SE09's "Display..." (Display
+ * Individually), XD03's and VD03's "Customer Display: Initial Screen". What the popup leads to is a display.
+ */
+export function displayPopupTitle(language: string | undefined | null, title: string | undefined): boolean {
+  return displayTitle(language, title) && !actWord(title);
+}
+
+/**
  * A button of a filter, sort or condition dialog that takes a criterion out of the view: "Remove filter
  * criterion (F6)" (ALV's Filter dialog), "Delete Sort Criterion", Fiori's "Remove Condition" in a value
  * help. "Remove" is a commit word, but here it only changes which rows the list shows. The text must mean
@@ -1159,15 +1180,16 @@ export function listTitle(title: string | undefined): boolean {
  * selection screen: a "Test Run" box (ticked: nothing is written), or an
  * "Update Run" choice. They are known by their label, in the languages of
  * COMMIT_WORDS, and by the name of the parameter in their id (TESTRUN,
- * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE), which is the same in every
- * logon language.
+ * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE, P_PROD), which is the same in every
+ * logon language. PROD is a whole part of the name: COOIS's SELECT_PRODORDS
+ * selects production orders.
  */
 const TEST_RUN_RE =
   /(?<!\p{L})(test\s?run|test\s?mode|test\s?only|trial run|dry run|simul|testlauf|testmodus|exécution (de |du )?test|mode (de )?test|ejecución de (test|prueba)|modo (de )?(test|prueba)|execução de teste|modo de teste|esecuzione (di )?test|proefrun)/iu;
 const UPDATE_RUN_RE =
   /(?<!\p{L})(update run|production run|productive run|live run|real run|update (the )?database|echtlauf|produktivlauf|verbuchungslauf|exécution réelle|mode réel|ejecución real|modo real|execução (real|produtiva)|esecuzione (reale|produttiva)|productierun)/iu;
 const TEST_RUN_ID_RE = /(?:^|_)X?(TEST|SIMU)/i;
-const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD)/i;
+const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD(?:UKTIV|UCTIVE|RUN|LAUF)?(?:$|_))/i;
 
 /** What a checkbox or radio button of a selection screen switches: a run without writing, a run that writes, or neither. */
 export function runSwitch(name: string, label: string): "test" | "update" | undefined {
@@ -1192,6 +1214,47 @@ const LIST_CHOICE_ID_RE = /^(LISTU|(P|PA|SO?)?_?(VARI|VARIANT|VARIA|LAYOUT|LAYO|
 /** Does a field, checkbox or radio button of a selection screen choose how the report's list looks? */
 export function listChoice(name: string, label: string): boolean {
   return LIST_CHOICE_ID_RE.test(name) || LIST_CHOICE_RE.test(label);
+}
+
+/** Names of SAP's monitors that hold a word that acts as a noun: SP01's "Output controller" lists spool requests. */
+const MONITOR_NAMES = /(?<!\p{L})(output controller|ausgabesteuerung)(?!\p{L})/giu;
+
+/** A selection screen as both GUIs read it for updateRun: its switches (checkbox or radio: SAP name, label, on), the names and labels of its inputs, its title. */
+export interface RunScreen {
+  switches: { name: string; label: string; on: boolean }[];
+  inputs: { name: string; label: string }[];
+  title: string;
+  /** The title names the report: not a dialog program's screen (SAPM..., SAPL...) titled after its object, unless a popup titled for its own report. */
+  titleNamesReport: boolean;
+  language: string | undefined | null;
+}
+
+/**
+ * Why Execute (F8, or Enter on a popup's selection screen) may write, or undefined when the selection screen is
+ * like any list's. Execute is counted safe because reports read; a report that updates the database shows it in
+ * one of two ways, and then Execute is a write:
+ * - a switch on the screen (runSwitch): "Test Run" not ticked, or "Update Run" chosen;
+ * - its title names what it does ("Deletion of Jobs") and not that it lists something, read in a covered language,
+ *   where the title names the report and the screen does not ask how the list is to look (listChoice).
+ * A report that updates without either sign is not caught: SAP_BLOCK_TCODES is the tool for known update programs.
+ * Both GUIs (webgui/assess.ts, sapgui/assess.ts updateRun).
+ */
+export function updateRunReason(s: RunScreen): string | undefined {
+  const quote = (t: string) => `"${t.replace(/\s+/g, " ").slice(0, 80)}"`;
+  // A switch with no label of its own (SAP GUI gives it beside, as a label) is named by its parameter.
+  const switches = s.switches.map((x) => ({ ...x, label: x.label || x.name, is: runSwitch(x.name, x.label) }));
+  const update = switches.find((x) => x.is === "update" && x.on);
+  if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
+  const tests = switches.filter((x) => x.is === "test");
+  if (tests.length && !tests.some((x) => x.on)) return `this report can update SAP and ${quote(tests[0]?.label ?? "")} is not chosen: choose it to run the report without writing`;
+  if (tests.some((x) => x.on) || !s.titleNamesReport) return undefined;
+  if (s.inputs.some((x) => listChoice(x.name, x.label))) return undefined;
+  if (languageCovered(s.language) && !listTitle(s.title)) {
+    const title = s.title.replace(MONITOR_NAMES, " ");
+    const does = commitWord(title) ?? actWord(title);
+    if (does) return `the title of this selection screen, ${quote(s.title)}, names something the report does (${does}), not a list it shows`;
+  }
+  return undefined;
 }
 
 // ---- what a popup or a menu is about ----------------------------------------------------

@@ -642,11 +642,13 @@ export function mayDestroy(policy: Policy): boolean {
 /**
  * The action as the guard judged it: with the id its control was read as
  * (`Assessment.resolved`) when the action's id named that control only
- * nearly, and with the intent an app's title stood for (`Assessment.app`).
+ * nearly, with the intent an app's title stood for (`Assessment.app`), and with a toolbar button named by its
+ * text as its function code (`Assessment.button`).
  * Every caller of `decide` acts with this, so the control or app acted on
  * is the one judged.
  */
 export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
-  const a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
+  let a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
+  if (assessment.button && action.do === "toolbar" && assessment.button !== action.button) a = { ...a, button: assessment.button };
   return assessment.resolved && assessment.resolved !== a.id ? { ...a, id: assessment.resolved } : a;
 }

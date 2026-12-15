@@ -105,6 +105,11 @@ export interface Assessment {
    */
   resolved?: string;
   /**
+   * A toolbar action's button as the guard judged it, when the action named it by its text (SAP GUI's "Open" for
+   * OPEN in CJ20N): the act, the ledger and the recording carry this function code (core/guard.ts `asJudged`).
+   */
+  button?: string;
+  /**
    * `resolved` is the whole id of the handle the agent wrote (a Fiori id's tail), not an id written nearly right:
    * the answer and the code line keep what the agent wrote.
    */
