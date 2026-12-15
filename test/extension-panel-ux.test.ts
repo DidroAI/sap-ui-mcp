@@ -115,41 +115,73 @@ describe("a system's notes, in the user's words", () => {
     primaryOf: (x: Sys) => { label: string };
   };
 
-  /** openSystem, with the extension's answer `r` and the state it has after. */
-  async function open(r: object, after: Sys) {
+  /** openSystem, with the extension's answer `r` and the state it has after (`after`; null: the refresh failed). */
+  async function open(r: object, after: Sys | null, x: Sys = after!, menuOpen = false) {
     const flashed: { text: string; type: string }[] = [];
-    const drawn: number[] = []; // how many notes there were at each draw
+    const said: string[] = [];
+    const drawn: number[] = []; // how many notes there were at each draw of the rows
+    let renders = 0; // whole-panel draws: they draw the status too
     const openSystem = new Function(
       "send",
       "flash",
+      "announce",
       "after",
       "render",
+      "renderSystems",
+      "$",
       `const opening = new Set(); const notes = new Map(); const startEdit = () => {}; let editing = null;
-       let state = { systems: [{ id: after.id }] };
-       const refresh = async () => { state = { systems: [after] }; };
+       let state = { systems: [{ id: ${JSON.stringify(x.id)} }] };
+       const refresh = async () => { if (after) state = { systems: [after] }; };
        ${slice("const ISSUE = {", "function issueOf(")}
        ${slice("async function openSystem(", "async function openSystem(")}
        return openSystem;`,
-    )(async () => r, (_id: string, note: { text: string; type: string }) => flashed.push(note), after, () => drawn.push(flashed.length)) as (x: Sys) => Promise<void>;
-    await openSystem({ id: after.id, name: after.name });
-    // A note is drawn: the last draw comes after it.
-    if (flashed.length) expect(drawn.at(-1)).toBe(flashed.length);
-    return flashed;
+    )(
+      async () => r,
+      (_id: string, note: { text: string; type: string }) => flashed.push(note),
+      (text: string) => said.push(text),
+      after,
+      () => renders++,
+      () => drawn.push(flashed.length),
+      () => ({ hidden: !menuOpen }),
+    ) as (x: Sys) => Promise<void>;
+    await openSystem({ id: x.id, name: x.name });
+    // Only the rows are drawn after a failure: render(state) would draw the status of an older state too.
+    expect(renders).toBe(1); // the "Logging on" draw, before the answer
+    // A note is drawn: the last draw comes after it (none while the menu is open: it keeps its anchor).
+    if (flashed.length) expect(drawn.length ? drawn.at(-1) : -1).toBe(menuOpen ? -1 : flashed.length);
+    return { flashed, said };
   }
 
-  test("a password the keychain could not give: the note says what to do here, not what the agent should ask", async () => {
+  test("a password the keychain could not give: the note says what to type here, not what the agent should ask", async () => {
     const agentText = "The saved password of ECC Dev could not be read from the keychain. Ask the user to open the extension's side panel, edit ECC Dev and save its password again.";
-    const flashed = await open({ ok: false, reason: "password_unreadable", error: agentText }, { id: "e", name: "ECC Dev" });
-    expect(flashed).toEqual([{ text: "The saved password could not be read. Edit the system and save it again.", type: "error" }]);
+    const { flashed } = await open({ ok: false, reason: "password_unreadable", error: agentText }, { id: "e", name: "ECC Dev" });
+    // "Save it again" kept the unreadable password: the form's password field is empty ("Saved"), and an empty one keeps it.
+    expect(flashed).toEqual([{ text: "The saved password could not be read. Edit the system and type its password again.", type: "error" }]);
+  });
+
+  test("the same answer again (a user still locked): no note on top of the row, and it is said again", async () => {
+    const locked: Sys = { id: "e", name: "ECC Dev", passwordIn: "keychain", logonIssue: { reason: "user_locked", message: "User is locked" } };
+    const { flashed, said } = await open({ ok: false, reason: "user_locked", error: "SAP says ..." }, locked);
+    expect(flashed).toEqual([]);
+    expect(said).toEqual([issues.issueOf(locked)!.text]);
+  });
+
+  test("the refresh after a failure failed: only the rows are drawn, the status keeps its error", async () => {
+    const x: Sys = { id: "e", name: "ECC Dev" };
+    const { flashed } = await open({ ok: false, error: "Extension context invalidated." }, null, x);
+    expect(flashed).toEqual([{ text: "Extension context invalidated.", type: "error" }]);
+    // With the menu open the rows stay as they are, so it keeps its anchor.
+    await open({ ok: false, error: "Extension context invalidated." }, null, x, true);
   });
 
   test("SAP's answer is kept in the row: no note on top of it", async () => {
-    const flashed = await open({ ok: false, reason: "wrong_password", error: "SAP refused..." }, { id: "e", name: "ECC Dev", logonIssue: { reason: "wrong_password" } });
+    const { flashed, said } = await open({ ok: false, reason: "wrong_password", error: "SAP refused..." }, { id: "e", name: "ECC Dev", logonIssue: { reason: "wrong_password" } });
     expect(flashed).toEqual([]);
+    expect(said).toEqual(["SAP rejected the saved password."]);
   });
 
   test("an error with no reason the panel knows: its own text", async () => {
-    const flashed = await open({ ok: false, error: "Chrome could not open https://ecc.example.com" }, { id: "e", name: "ECC Dev" });
+    const { flashed } = await open({ ok: false, error: "Chrome could not open https://ecc.example.com" }, { id: "e", name: "ECC Dev" });
     expect(flashed).toEqual([{ text: "Chrome could not open https://ecc.example.com", type: "error" }]);
   });
 

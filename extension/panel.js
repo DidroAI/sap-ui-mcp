@@ -365,7 +365,7 @@ const ISSUE = {
   sap_error: { type: "error", text: "SAP answered with an error page." },
   refused: { type: "error", text: "SAP didn't log you on." },
   // Before anything was opened; the row does not keep it, so a note says it.
-  password_unreadable: { type: "error", text: "The saved password could not be read. Edit the system and save it again." },
+  password_unreadable: { type: "error", text: "The saved password could not be read. Edit the system and type its password again." },
 };
 
 function issueOf(x) {
@@ -550,9 +550,15 @@ async function openSystem(x) {
   // there are some: r.error is written for the agent ("Ask the user to open the side panel").
   await refresh();
   const now = state && state.systems.find((y) => y.id === x.id);
-  if (now && now.logonIssue && now.logonIssue.reason === r.reason) return;
+  if (now && now.logonIssue && now.logonIssue.reason === r.reason) {
+    // The same answer as before (a user still locked): the row looks as it did, so it is said again.
+    const issue = issueOf(now);
+    if (issue) announce(issue.text);
+    return;
+  }
   flash(x.id, { text: (ISSUE[r.reason] && ISSUE[r.reason].text) || r.error, type: "error" }, 15000);
-  if (!editing) render(state);
+  // Only the rows: after a failed refresh, render(state) would draw the old status over its error.
+  if ($("menu").hidden) renderSystems(state);
 }
 
 async function removeSystem(x) {
