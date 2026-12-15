@@ -26,7 +26,7 @@ import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
-import { hasRows, searchRows } from "./core/rowsearch.js";
+import { hasRows, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -730,7 +730,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     let from = 0;
     let to = Number.MAX_SAFE_INTEGER;
     if (a.rows !== undefined) {
-      const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.|:)\s*(\d+))?\s*$/.exec(a.rows.trim().replace(/^["'`]+|["'`]+$/g, ""));
+      const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.|:)\s*(\d+))?\s*$/.exec(unquoted(a.rows.trim()));
       if (!m) throw new ActionError('"rows" is a range counted from 0, such as "120-180".');
       from = Number(m[1]);
       // "120" is row 120, as in a read of rows.

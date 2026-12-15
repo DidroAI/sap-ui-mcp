@@ -30,15 +30,25 @@ interface Answer extends Page {
 
 const ROW = /^ {2}row (\d+)((?: \((?:selected|total)\))*): /;
 
+/** A text without the quotes around it: by index, not a regular expression that runs slow on many quotes. */
+export function unquoted(t: string): string {
+  const q = (c: string | undefined) => c === '"' || c === "'" || c === "`";
+  let a = 0;
+  let b = t.length;
+  while (a < b && q(t[a])) a++;
+  while (b > a && q(t[b - 1])) b--;
+  return t.slice(a, b);
+}
+
 /** The terms of a query: "a|b" is either; "Col=value" is a value in a column. */
 export function termsOf(query: string): Term[] {
   return query
     .split("|")
-    .map((t) => t.trim().replace(/^["'`]+|["'`]+$/g, "").trim())
+    .map((t) => unquoted(t.trim()).trim())
     .filter(Boolean)
     .map((t) => {
       const m = /^([^=]*?[^=\s])\s*=\s*(.*)$/.exec(t);
-      return m ? { col: m[1] ?? "", value: (m[2] ?? "").replace(/^["'`]+|["'`]+$/g, ""), text: t } : { text: t };
+      return m ? { col: m[1] ?? "", value: unquoted(m[2] ?? ""), text: t } : { text: t };
     });
 }
 
