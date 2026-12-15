@@ -48,7 +48,7 @@ import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, stru
 export { labelOn, statusTop, withStatus } from "./answers.js";
 
 export const SERVER_NAME = "sap-ui-automation";
-export const SERVER_VERSION = "0.7.4";
+export const SERVER_VERSION = "0.7.5";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
 
