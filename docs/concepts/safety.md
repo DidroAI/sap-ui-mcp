@@ -421,3 +421,22 @@ This is a safety net, not a guarantee. A custom button whose name is on the
 safe list can still write, and so can a report started with F8 that shows
 no sign of updating. Use a test system and a user with the authorisations
 you want the agent to have.
+
+### Settings SAP saves by itself
+
+Some reads make SAP store a setting of your user in its own tables. The
+server sends no write, so `SAP_WRITE=off` cannot stop them. Business data
+does not change. Known cases:
+
+- Object value help (F4) in the ABAP Workbench (SE24, SE38, SE80) adds
+  what you pick to its "Last Object Selected" list.
+- The Object Navigator (SE80) remembers the last object it showed.
+- When SAP saves your ABAP Workbench settings (table RSEUMOD), it also
+  writes your user parameter SCL (upper and lower case in source code)
+  from the Pretty Printer setting. SE24 and SE80 can save these settings
+  while they only display a class. On S/4HANA new workbench settings say
+  "keyword upper case" (`G`), so SCL can change from `X` to `G` when the
+  agent only reads a class. To fix it for good, set the Pretty Printer in
+  SE38 (Utilities > Settings) to the case you want (lower case for `X`);
+  saving it also writes SCL. Setting SCL in SU3 alone lasts only until
+  SAP next saves the workbench settings, which writes `G` again.
