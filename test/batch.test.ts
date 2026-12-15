@@ -1171,6 +1171,29 @@ describe("the rules that end a batch", () => {
     expect(stopAfter(tree, screen([error]), screen([error]), undefined, "tree select 1")?.why).toBe("status");
     expect(stopAfter(tree, screen([]), screen([error]), undefined, "Nothing was sent to SAP for this action")?.why).toBe("status");
   });
+  test("SAP-142: a Web GUI app in the launchpad: its popup and status bar count as in a Web GUI tab", () => {
+    // ME23N by Shell-startGUI (field test 2026-12-15): "expected a popup (none opened)" with wnd[1] in the answer.
+    const fiori = (frame: string[]) =>
+      parseScreen(
+        [
+          "FIORI  Shell-startGUI  system S4H/300  user U",
+          "PAGE Display Purchase Order (#Shell-startGUI)",
+          "WEBGUI FRAME (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)",
+          "TRANSACTION ME23N  PROGRAM SAPLMEGUI  SCREEN 14  SYSTEM S4H (300)",
+          'WINDOW wnd[0]  "Display Purchase Order"',
+          "btn[17]  button  Other Purchase Order (Shift+F5)",
+          ...frame,
+        ].join("\n"),
+      );
+    const press = normalizeAction({ do: "press", id: "btn[17]" });
+    const before = fiori([]);
+    const after = fiori(['WINDOW wnd[1]  "Select Document"', "ctxtMEPO_SELECT-EBELN  field  Purchase Order = \"\"  (edit)"]);
+    expect(stopAfter(press, before, after, { popup: true })).toBeUndefined();
+    expect(stopAfter(press, before, after)).toEqual({ why: "popup", text: 'a popup opened ("Select Document")' });
+    expect(stopAfter(press, before, fiori([]), { popup: true })).toEqual({ why: "expect", text: "expected a popup (none opened)" });
+    expect(stopAfter(press, before, fiori(["sbar  status  E: Purchase order 9 does not exist"]))?.why).toBe("status");
+    expect(after.screen).toBe("14");
+  });
   test("a success or an information message does not end it", () => {
     expect(stopAfter(enter, screen([]), screen(["sbar  status  S: Saved"]))).toBeUndefined();
   });

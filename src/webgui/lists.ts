@@ -4,6 +4,7 @@
  */
 import type { Locator } from "playwright-core";
 import { lookCall, ROW_CAP } from "../core/reads.js";
+import { NO_ROW_SELECTOR } from "../core/action.js";
 import { ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markRow, markSelector, nodeLine, type Scrolled, scrollControl } from "./page.js";
@@ -162,7 +163,7 @@ export async function selectRow(session: WebGuiSession, sid: string, row: number
   }
   let r = await evalLs(session, markSelector, target);
   if (notOnScreen(r) && !table) ({ r, scrolled } = await markScrolled(session, sid, row, markSelector, target, r));
-  if (typeof r === "string") throw new ActionError(notOnScreen(r) ? `row ${row} of ${sid} is not on screen: scroll it into view.` : r);
+  if (typeof r === "string") throw new ActionError(notOnScreen(r) ? `row ${row} of ${sid} is not on screen: scroll it into view.` : / has no row selector\)$/.test(r) ? `${r}. ${NO_ROW_SELECTOR}` : r);
   if (r.selected === on) return `row ${row} of ${sid} was already ${on ? "selected" : "not selected"}: nothing changed${scrolled}`;
   await session.roundtrip(async () => {
     await session.frame.locator("[data-sap-act='selector']").first().click({ timeout: 10000 });

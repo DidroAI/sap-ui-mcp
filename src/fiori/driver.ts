@@ -1289,7 +1289,12 @@ export class FioriDriver implements Driver {
         if (found.pick) return { ...judged(assessAction({ ...action, app: found.pick }, undefined), found.pick), app: found.pick };
         const listed = found.unstartable?.find((x) => x.intent.replace(/[?&].*$/, "").toLowerCase() === app.replace(/[?&].*$/, "").toLowerCase());
         if (listed) throw new ActionError(`The user's catalogs have ${app} ("${listed.title}"), but the launchpad cannot start it from an address; nothing was opened. Press its tile: search the launchpad for "${listed.title}".`);
-        throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
+        // An intent with parameters of its own ("#PurchaseOrder-display?PurchaseOrder=4500000002", field test 2026-12-15):
+        // the app is named without them, and the object's key goes in "key".
+        const params = /\?(.+)$/.exec(app)?.[1];
+        const named = params ? `${app.slice(0, app.indexOf("?"))} that takes ${params}` : app;
+        const key = params ? ` An object's key goes in "key", not in the address: {"do":"open","app":"<intent>","key":${JSON.stringify(params)}}.` : "";
+        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}${key}`);
       }
       return judged(assessAction(action, undefined), app);
     }

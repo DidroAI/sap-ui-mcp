@@ -664,9 +664,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // The screen searched (core/query.ts): its lines that hold the query, with their containers; on Fiori the
       // whole page, also the part scrolled away. Not in the compact view: the full one (every id), in the same call.
       const all = await driver.look({ compact: !a.full, page: true });
-      let hit = searchView(all, a.query, a.full ? { full: true } : {});
+      let hit = searchView(all, a.query, a.full ? { full: true } : { anyWords: false });
       if (!hit.found && !a.full) {
-        const more = searchView(await driver.look({ compact: false, page: true }), a.query, { full: true });
+        const more = searchView(await driver.look({ compact: false, page: true }), a.query, { full: true, anyWords: false });
         // Found nowhere: said once, without {"full":true} (it was searched).
         hit = more.found ? { ...more, text: `(not in the compact view: found in the full view)\n${more.text}` } : searchView(all, a.query, { full: true, both: true });
       }

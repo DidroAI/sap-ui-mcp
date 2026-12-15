@@ -48,6 +48,40 @@ const GUI = [
 ].join("\n");
 
 describe("queryView", () => {
+  test("SAP-142: several words are a line that holds them all, in any order; a quoted text is one text", () => {
+    expect(searchView(GUI, "4711 customer").found).toBe(1);
+    expect(queryView(GUI, "customer 4711")).toContain('ctxtZHDR-CUST  field  Customer = "4711"  (edit)');
+    expect(searchView(GUI, '"customer 4711"').found).toBe(0);
+    expect(searchView(GUI, "4711 | organization").found).toBe(4);
+  });
+  test("SAP-142: words no one line holds together: the lines with any of them, and the answer says so", () => {
+    // MM03 (field test 2026-12-15): "DISMM DISLS BESKZ" matched nothing.
+    const r = searchView(GUI, "ZHDR-ORG ZHDR-CUST NOSUCH");
+    expect(r.found).toBe(2);
+    expect(r.text.split("\n")[0]).toBe('QUERY "ZHDR-ORG ZHDR-CUST NOSUCH": no line holds all of its words; the lines with any of them ("zhdr-org|zhdr-cust|nosuch"): 2 of 9 lines match, shown with their containers; without "query", the whole view.');
+    expect(r.text).toContain("ctxtZHDR-ORG  field");
+    expect(r.text).toContain("ctxtZHDR-CUST  field");
+    // Not while another view is still to be searched (the full view, in the same call).
+    expect(searchView(GUI, "ZHDR-ORG ZHDR-CUST", { anyWords: false }).found).toBe(0);
+  });
+  test("SAP-142: a table the view shows part of: nothing found says how to search all its rows", () => {
+    // SE16N (field test 2026-12-15): "Sold-To" was row 30 of 328 fields, 16 on screen.
+    const se16n = [
+      "TRANSACTION SE16N  PROGRAM SAPLSE16N  SCREEN 120  SYSTEM XYZ (100)",
+      'WINDOW wnd[0]  "General Table Display"',
+      "tblSAPLSE16NSELFIELDS_TC  table  rows 328 (visible 16)  (cell id: <id>[col,row])",
+      "  row 0: Fld Name=Client",
+      "  row 1: Fld Name=Delivery",
+    ].join("\n");
+    const r = searchView(se16n, "Sold-To");
+    expect(r.found).toBe(0);
+    expect(r.text.split("\n")[0]).toContain(
+      'Only the rows on screen were searched: tblSAPLSE16NSELFIELDS_TC shows 16 of its 328 rows: {"id":"tblSAPLSE16NSELFIELDS_TC","rows":"0-199","query":"Sold-To"} searches rows 0-199.',
+    );
+    // A match in it says so too; a table shown whole says nothing.
+    expect(searchView(se16n, "Delivery").text.split("\n")[0]).toContain("Only the rows on screen were searched");
+    expect(searchView(se16n.replace("rows 328 (visible 16)", "rows 2 (visible 16)"), "Sold-To").text).not.toContain("Only the rows");
+  });
   test("Fiori: a field, with the page and every container above it, and nothing else", () => {
     const r = queryView(FIORI, "payment terms");
     expect(r.split("\n")).toEqual([

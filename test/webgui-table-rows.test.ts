@@ -138,4 +138,11 @@ describe.skipIf(!exe)("Web GUI table control: one row number for the view and th
     expect(out.at(-1)).toContain("the table is scrolled back to row 7, as it was.");
     expect((await state()).first).toBe(7);
   });
+
+  test("SAP-142: a table without row selectors (the IMG's Select Activity): the answer says to double-click a cell", async () => {
+    await page.setContent(PAGE.replace('subct="SC"', 'subct="X"'));
+    const e = await refusal(act({ do: "select", id: "tblZVIEWS", row: 1 }));
+    expect(e).toStartWith(`the rows of ${T} cannot be selected (it has no row selector). To choose a row of such a table, double-click one of its cells`);
+    await page.setContent(PAGE);
+  });
 });
