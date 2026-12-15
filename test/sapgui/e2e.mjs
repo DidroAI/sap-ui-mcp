@@ -118,6 +118,21 @@ if (real) {
   check("tree double-click", r.text.includes("fake: DoubleClickNode [          3] in"));
   r = await act({ do: "tree", id: tree, node: "4", how: "expand" }, "sapgui:/app/con[0]/ses[2]");
   check("tree expand shows the hidden node", r.text.includes("Hidden under a closed folder  {node 5}"));
+  // ses[10]: SPRO's IMG, 40 nodes of which SAP GUI shows 8 (fake-sapgui.wsc: height over node height, less one). The view
+  // says which are on screen and names an activity's icons by their tooltips; an action on a node off screen sets
+  // TopNode to it first (the fake says the top node it had then), one on screen leaves the tree where it is.
+  const img = "sapgui:/app/con[0]/ses[10]";
+  r = await call("sap_look", { session: img });
+  check("an IMG tree says which nodes are on screen", r.text.includes("on screen: {node 0000000000} to {node 0000000007} (an action on any node scrolls to it)"), r.text.split("\n").find((l) => l.includes("  tree  ")));
+  check("an IMG activity's icons are named by their tooltips", r.text.includes("Activity 1 [items 1=IMG activity documentation, 2=IMG - Activity]  {node 0000000001}"), r.text.split("\n").find((l) => l.includes("{node 0000000001}")));
+  r = await act({ do: "tree", id: "cntlTREE_CONTAINER/shellcont/shell", node: "0000000031", how: "select" }, img);
+  check("a node off screen is scrolled to before it is selected", r.text.includes("fake: SelectNode [0000000031] top [0000000031] in"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await act({ do: "tree", id: "cntlTREE_CONTAINER/shellcont/shell", node: "0000000032", col: "2" }, img);
+  check("an activity's icon, a link, takes ClickLink; on screen, no scroll", r.text.includes("fake: ClickLink [0000000032] 2 top [0000000031] in"), r.text.split("\n").find((l) => l.includes("status")));
+  r = await call("sap_look", { session: img });
+  check("the view then says the nodes on screen from there", r.text.includes("on screen: {node 0000000031} to {node 0000000038}"), r.text.split("\n").find((l) => l.includes("  tree  ")));
+  // An item of a node above the top one has width 0 (off screen): its icons are still named, the hidden column still not.
+  check("icons of a node off screen are still named", r.text.includes("Activity 1 [items 1=IMG activity documentation, 2=IMG - Activity]  {node 0000000001}"), r.text.split("\n").find((l) => l.includes("{node 0000000001}")));
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer

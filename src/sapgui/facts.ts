@@ -56,7 +56,12 @@ export interface Control {
   /** `rows` are the rows from `first` on (the first row the grid shows; 0 when absent). */
   grid?: { cols: string[]; titles: string[]; rowCount: number; rows: string[][]; first?: number };
   /** `nodes` are the nodes on show from the `first` one on (0 when absent), up to the host's limit. */
-  tree?: { shown: number; headers: string[]; nodes: TreeNode[]; first?: number };
+  /**
+   * `first`: the node the host read from (a long tree is read in parts). `top` and `visible`: where SAP GUI has
+   * the tree scrolled to (its top node, as an index among the nodes shown) and about how many nodes it shows;
+   * absent when SAP GUI does not say.
+   */
+  tree?: { shown: number; headers: string[]; nodes: TreeNode[]; first?: number; top?: number; visible?: number };
   /** A toolbar's buttons, or an ALV grid's own toolbar; `type` as SAP GUI names it: Button, Menu, ButtonAndMenu, ... */
   buttons?: { id: string; text: string; tip: string; type?: string; disabled?: boolean }[];
   /**
@@ -75,6 +80,8 @@ export interface TreeNode {
   text: string;
   /** Texts of the item columns of a column tree; null for a simple tree. */
   items: string[] | null;
+  /** Tooltips of items that have no text (icons: SPRO's documentation and activity), by column name. */
+  tips?: Record<string, string>;
   folder?: boolean;
   expanded?: boolean;
 }

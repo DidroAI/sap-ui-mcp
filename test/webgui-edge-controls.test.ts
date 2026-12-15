@@ -289,7 +289,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("a tree scrolled in the page says the first line it shows, not the one its scrollbar's lsdata kept", async () => {
     await show(SCROLLED_TREE);
     const lines = (await full()).split("\n");
-    expect(lines).toContain(`${T2}  tree  3 nodes shown of 6 (first 3; scroll for the others)`);
+    expect(lines).toContain(`${T2}  tree  3 nodes shown of 6 (rows 3 to 5 on screen; scroll for the others; an action on any node scrolls to it)`);
     expect(lines).toContain("  Line 3  {node N3}");
     expect(lines).not.toContain("  Line 0  {node N0}");
   });
@@ -297,8 +297,9 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("ECCSCR-09: the icons of a tree node that are links are its items, and tree with col clicks one", async () => {
     const f = await show(TREE);
     const lines = (await full()).split("\n");
-    expect(lines).toContain(`${T}  tree  3 nodes shown; node items 2=IMG - Activity ("tree" with "node" and "col":"<item>" clicks one)`);
-    expect(lines).toContain("          Define company [items 1=IMG activity documentation, 2]  {node 05 3 1}");
+    expect(lines).toContain(`${T}  tree  3 nodes shown; "tree" with "node" and "col":"<item>" clicks a node's item`);
+    // Each item by its tooltip, on each node: a bare "2" (its title in the tree's line) was not read as the activity (Codex, SPRO).
+    expect(lines).toContain("          Define company [items 1=IMG activity documentation, 2=IMG - Activity]  {node 05 3 1}");
     expect(lines).toContain("        [-] Financial Accounting [items 1=Documentation]  {node 04 2 3}");
     expect(await webguiActInFrame(f, { do: "tree", id: T, node: "05 3 2", col: "1" })).toContain("tree clicked item 1 of node 05 3 2");
     // One click on that item of that node: no double-click (it would open the node).

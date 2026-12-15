@@ -161,6 +161,32 @@ HELD = chrome(
     status=("E", "Enter a valid value"),
 )
 
+# SPRO's IMG: a column tree of 40 nodes that shows 8 (height over node height, less one), the text in the last item;
+# an activity's icons are links with tooltips and no text (fake-sapgui.wsc: "tips", "links"); their columns have no
+# title, which SAP GUI refuses to give (fake-sapgui.wsc: a title None throws). Column 4 is not shown (width 0, "hidden")
+# and has a tooltip on every node, as SPRO's status and note columns. It is scrolled to the
+# top: a node further down is off screen until an action brings it into view (TopNode).
+def img_node(i: int) -> dict:
+    folder = i % 5 == 0
+    text = "Sales and Distribution" if i == 30 else (f"Area {i}" if folder else f"Activity {i}")
+    n = {"key": f"{i:010d}", "parent": "" if folder else f"{i - i % 5:010d}", "text": text,
+         "items": {"1": "", "2": "", "4": "", "3": text}, "folder": folder, "expanded": folder,
+         "tips": {"4": "Note"}}
+    if not folder:
+        n["tips"] = {"1": "IMG activity documentation", "2": "IMG - Activity", "4": "Note"}
+        n["links"] = ["1", "2"]
+    return n
+
+
+IMG_TREE = {"columns": [["1", None], ["2", None], ["4", None], ["3", "Structure"]], "hidden": ["4"], "height": 180, "nodeHeight": 20,
+            "nodes": [img_node(i) for i in range(40)]}
+
+IMG = chrome(
+    "Display IMG",
+    N("cntlTREE_CONTAINER", "GuiCustomControl",
+      N("shellcont", "GuiContainerShell", N("shell", "GuiShell", SubType="Tree", tree=IMG_TREE))),
+)
+
 # An editable grid whose scroll opens a popup (its check of a changed cell): fake-sapgui.wsc, "opens", shows the
 # session's "later" window then.
 OPENS = chrome(
@@ -259,6 +285,8 @@ WORLD = {
             # a popup.
             {"name": "held", "Info": info("SE16N", "SAPLSE16N", 200, 9), "active": "wnd[0]", "windows": [HELD]},
             {"name": "opens", "Info": info("ZPRICES", "ZPRICES", 100, 10), "active": "wnd[0]", "windows": [OPENS], "later": [OPENS_POPUP]},
+            # SPRO's IMG tree, longer than SAP GUI shows (e2e.mjs only).
+            {"name": "img", "Info": info("SPRO", "SAPLS_CUS_IMG_ACTIVITY", 200, 11), "active": "wnd[0]", "windows": [IMG]},
         ]},
         {"Description": "Server without scripting", "DisabledByServer": True, "sessions": []},
     ],

@@ -114,7 +114,19 @@ function shellLines(c: Control): string[] {
     const titled = heads.some(Boolean);
     // A tree longer than the host reads at once says which part this is.
     const part = c.tree.nodes.length < c.tree.shown ? ` (${c.tree.nodes.length} listed, first ${c.tree.first ?? 0}; scroll for the others)` : "";
-    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${titled ? `; columns: ${heads.join(" | ")}` : ""}`);
+    // The view lists nodes the tree is scrolled away from; the line says which are on screen. An action on any
+    // node brings it into view first (host-lib.ps1 Tree-Into-View).
+    const { top, visible } = c.tree;
+    let onScreen = "";
+    if (top !== undefined && visible !== undefined && visible < c.tree.shown) {
+      const last = Math.min(top + visible, c.tree.shown) - 1;
+      const keyAt = (i: number) => c.tree?.nodes[i - (c.tree.first ?? 0)]?.key;
+      const a = keyAt(top);
+      const b = keyAt(last);
+      onScreen = `; on screen: ${a !== undefined && b !== undefined ? `{node ${esc(a.trim())}} to {node ${esc(b.trim())}}` : `nodes ${top} to ${last}`} (an action on any node scrolls to it)`;
+    }
+    const items = c.tree.nodes.some((n) => n.tips && Object.keys(n.tips).length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item` : "";
+    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${onScreen}${items}${titled ? `; columns: ${heads.join(" | ")}` : ""}`);
     for (const n of c.tree.nodes) {
       // A column tree: one value per column, a blank one too (VA03's document flow: a delivery has no value or
       // currency, and its date went under "Ref. value"). The first column is the node's text.
@@ -125,7 +137,10 @@ function shellLines(c: Control): string[] {
           ? columnCells(esc(n.text), n.items.map(esc))
           : [...new Set([esc(n.text), ...n.items.map(esc)].filter(Boolean))].join(" | ");
       const state = n.folder ? (n.expanded ? "[-] " : "[+] ") : "";
-      out.push(`  ${"  ".repeat(n.depth)}${state}${text}  {node ${esc(n.key)}}`);
+      // Icons that do something, by their tooltips: "[items 1=IMG activity documentation, 2=IMG - Activity]".
+      const tips = Object.entries(n.tips ?? {});
+      const named = tips.length ? ` [items ${tips.map(([col, tip]) => `${esc(col.trim())}=${esc(tip)}`).join(", ")}]` : "";
+      out.push(`  ${"  ".repeat(n.depth)}${state}${text}${named}  {node ${esc(n.key)}}`);
     }
   } else if (c.sub === "TextEdit") {
     out.push(`${c.id}  text-editor  "${esc(c.text).slice(0, 2000)}"`);
