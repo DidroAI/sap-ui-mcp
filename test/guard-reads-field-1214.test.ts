@@ -5,7 +5,9 @@
  * Now run:
  * - "Execute (Enter)" on a selection screen in a popup: the Repository Info System's "Find" popup (SE11, SE24, SE80
  *   F4 when the personal value list is empty). Enter there runs the search, as F8 runs a report; a popup whose switches
- *   say it updates still refuses it (Web GUI's updateRun). SAP GUI ran it already.
+ *   say it updates still refuses it (updateRun). SAP GUI ran it already.
+ * - Still refused, and now on SAP GUI too (it ran there): Execute (F8, or Enter on a popup's selection screen) where the
+ *   screen's switches ("Test Run" not ticked, "Update Run" chosen) or its title say the report updates (core updateRunReason).
  * - Enter's own names ("Copy (Enter)", "Übernehmen") on a popup whose title says it displays: SE09's "Display..."
  *   (Display Individually) takes the request to display.
  * - A button in the body of a display popup over a display screen: XD03's and VD03's "Customer's sales areas..." and
@@ -13,14 +15,17 @@
  * - CJ20N's toolbar "Open" (SAPLCNPB_M OPEN): asks which project to open; on SAP GUI also when named by its text.
  *
  * Still refused: the same names elsewhere (SE38's "Copy Program", a change transaction's popup, another program's OPEN),
- * the popup's own Create, and any button whose words write or act.
+ * the popup's own Create, any button whose words write or act, and a display popup over a screen whose own title does
+ * not say display while its system toolbar is not read (ME23N switched to change in place keeps its title).
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
-import { decide, policyFromEnv } from "../src/core/guard.js";
+import { asJudged, decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import { assess, toolbarButton } from "../src/sapgui/assess.js";
-import type { Control, Screen } from "../src/sapgui/facts.js";
+import type { Control, Screen, Transport } from "../src/sapgui/facts.js";
+import { HostError } from "../src/sapgui/host.js";
+import { sapguiSurface } from "../src/sapgui/index.js";
 import { resolve } from "../src/sapgui/resolve.js";
 import { assessAction as webAssess } from "../src/webgui/assess.js";
 
@@ -185,12 +190,16 @@ const AREAS = [
   { lang: "ES", main: "Visualizar deudor: Imagen inicial", all: "Todas las áreas de ventas...", own: "Áreas de ventas del cliente..." },
 ];
 
-function vd03Web(a: (typeof AREAS)[number], opts: { main?: string; popup?: string; tcode?: string; body?: string[]; save?: boolean } = {}): string[] {
+function vd03Web(
+  a: (typeof AREAS)[number],
+  opts: { main?: string; popup?: string; tcode?: string; body?: string[]; save?: boolean; noBar?: boolean; mainLines?: string[]; after?: string[] } = {},
+): string[] {
   return [
     `TRANSACTION ${opts.tcode ?? "VD03"}  PROGRAM SAPMF02D  SCREEN 108  SYSTEM S4H (300) host`,
     `WINDOW wnd[0]  "${opts.main ?? a.main}"`,
-    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    ...(opts.noBar ? [] : ["wnd[0]/tbar[0]/btn[3]  button  Back (F3)"]),
     ...(opts.save ? ["wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)"] : []),
+    ...(opts.mainLines ?? []),
     `WINDOW wnd[1]  "${opts.popup ?? opts.main ?? a.main}"`,
     "wnd[1]/usr/btnSEARCH_CUSTOMER  button  Find",
     'wnd[1]/usr/ctxtRF02D-KUNNR  field  Customer = "17100001"  (edit)  (f4)',
@@ -202,20 +211,28 @@ function vd03Web(a: (typeof AREAS)[number], opts: { main?: string; popup?: strin
     "wnd[1]/tbar[0]/btn[7]  button  Create (F7)",
     "wnd[1]/tbar[0]/btn[8]  button  Change (F8)",
     "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ...(opts.after ?? []),
   ];
 }
-function vd03Com(a: (typeof AREAS)[number], opts: { main?: string; tcode?: string; body?: Control[]; save?: boolean } = {}): Screen {
+function vd03Com(
+  a: (typeof AREAS)[number],
+  opts: { main?: string; popup?: string; tcode?: string; body?: Control[]; save?: boolean | "greyed"; bar?: boolean; top?: boolean } = {},
+): Screen {
   const title = opts.main ?? a.main;
   return {
     transaction: opts.tcode ?? "XD03",
     program: "SAPMF02D",
     screen: "0101",
     language: a.lang,
-    activeWindow: "wnd[1]",
+    activeWindow: opts.top ? "wnd[2]" : "wnd[1]",
     windows: [
       // Under a popup SAP GUI often gives the main window's command field only: the titles decide.
-      win("wnd[0]", title, opts.save ? [btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)")] : []),
-      win("wnd[1]", title, [
+      win("wnd[0]", title, [
+        ...(opts.bar ? [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")] : []),
+        ...(opts.save ? [btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)", opts.save !== "greyed")] : []),
+      ]),
+      ...(opts.top ? [win("wnd[2]", "Display Details", [btn("wnd[2]/tbar[0]/btn[0]", "", "Continue   (Enter)")])] : []),
+      win("wnd[1]", opts.popup ?? title, [
         btn("wnd[1]/usr/btnSEARCH_CUSTOMER", "Find"),
         field("wnd[1]/usr/ctxtRF02D-KUNNR", "1033"),
         btn("wnd[1]/usr/btnBUTTON1", a.all),
@@ -249,12 +266,58 @@ describe("a button in the body of a display popup over a display screen: XD03 / 
     // XD02: the same popup over a change transaction.
     expect(web(vd03Web(en, { main: "Customer Change: Initial Screen", tcode: "XD02" }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })).toEqual(REFUSED);
     expect(com(vd03Com(en, { main: "Customer Change: Initial Screen", tcode: "XD02" }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })).toEqual(REFUSED);
-    // A display popup over a screen whose own title does not say display (and no display transaction).
+    // A display popup over a screen whose own title does not say display: a change transaction, or none that displays.
+    for (const [main, tcode] of [["Customer Change: Initial Screen", "XD02"], ["Customer Master", "ZCUST"]] as const) {
+      expect([tcode, ...web(vd03Web(en, { main, popup: en.main, tcode }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })]).toEqual([tcode, ...REFUSED]);
+      expect([tcode, ...com(vd03Com(en, { main, popup: en.main, tcode }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })]).toEqual([tcode, ...REFUSED]);
+    }
     expect(web(vd03Web(en, { main: "Customer Master", popup: "Display Customer", tcode: "ZCUST" }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })).toEqual(REFUSED);
     // Save on offer in the main window.
     expect(web(vd03Web(en, { save: true }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })).toEqual(REFUSED);
     expect(com(vd03Com(en, { save: true }), { do: "press", id: "wnd[1]/usr/btnBUTTON2" })).toEqual(REFUSED);
     expect(web(vd03Web(en), { do: "press", id: "wnd[1]/usr/btnBUTTON2" }, "IT")).toEqual(REFUSED);
+  });
+  test("still refused: a button of a popup that is not the top one, Save read in the application toolbar by its shortcut", () => {
+    const en = AREAS[0]!;
+    const press = { do: "press", id: "wnd[1]/usr/btnBUTTON2" } as const;
+    expect(com(vd03Com(en, { top: true }), press)).toEqual(REFUSED);
+    // The popup on top displays too: the button under it is still not on the popup in front.
+    expect(web(vd03Web(en, { after: ['WINDOW wnd[2]  "Display Details"', "wnd[2]/tbar[0]/btn[0]  button  Continue (Enter)"] }), press)).toEqual(REFUSED);
+    expect(web(vd03Web(en, { mainLines: ["wnd[0]/tbar[1]/btn[20]  button  Save (Ctrl+S)"] }), press)).toEqual(REFUSED);
+  });
+  test("a Save that is greyed out offers nothing to save: the button still runs", () => {
+    const en = AREAS[0]!;
+    const press = { do: "press", id: "wnd[1]/usr/btnBUTTON2" } as const;
+    expect(com(vd03Com(en, { save: "greyed" }), press)).toEqual(RUNS);
+    expect(web(vd03Web(en, { mainLines: ["wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)  (greyed out)"] }), press)).toEqual(RUNS);
+  });
+});
+
+// ---- a display popup over ME23N in change mode -------------------------------------------------------------------
+
+describe("a display popup over a transaction that displays only by its code: ME23N switched to change in place", () => {
+  // ME23N keeps its title ("Standard PO ... Created by ...") in change mode; only a missing Save shows display mode, and
+  // under a popup the system toolbar, where Save is, is often not read.
+  const en = AREAS[0]!;
+  const po = "Standard PO 4500000061 Created by X";
+  test("a neutral or icon-only body button of a 'Display ...' popup stays refused while the system toolbar is not read", () => {
+    for (const [tcode, popup] of [["ME23N", "Display Details"], ["ME23N", "Display Conditions"], ["XD03", "Display Details"]] as const) {
+      for (const [id, text] of [["wnd[1]/usr/btnX", ""], ["wnd[1]/usr/btnAPPLY", "Apply"]] as const)
+        expect([tcode, popup, id, ...com(vd03Com(en, { main: po, popup, tcode, body: [btn(id, text)] }), { do: "press", id })]).toEqual([tcode, popup, id, ...REFUSED]);
+      for (const text of ["Apply", "Reprocess", "Finish", "Proceed", "Set", "Reset"])
+        expect([tcode, popup, text, ...web(vd03Web(en, { main: po, popup, tcode, noBar: true, body: [`wnd[1]/usr/btnX  button  ${text}`] }), { do: "press", id: "wnd[1]/usr/btnX" })]).toEqual([
+          tcode,
+          popup,
+          text,
+          ...REFUSED,
+        ]);
+    }
+  });
+  test("with the system toolbar read and no Save in it, the transaction that displays decides, as on its own screen", () => {
+    const press = { do: "press", id: "wnd[1]/usr/btnBUTTON2" } as const;
+    expect(com(vd03Com(en, { main: po, popup: "Display Details", tcode: "ME23N", bar: true }), press)).toEqual(RUNS);
+    expect(web(vd03Web(en, { main: po, popup: "Display Details", tcode: "ME23N" }), press)).toEqual(RUNS);
+    expect(com(vd03Com(en, { main: po, popup: "Display Details", tcode: "ME23N", bar: true, save: true }), press)).toEqual(REFUSED);
   });
 });
 
@@ -294,6 +357,31 @@ describe("CJ20N's toolbar Open (SAPLCNPB_M OPEN)", () => {
     expect(toolbarButton(cj20nCom().windows[0]!.controls[1], "Open")?.id).toBe("OPEN");
     expect(toolbarButton(cj20nCom().windows[0]!.controls[1], "OPEN")?.id).toBe("OPEN");
   });
+  test("SAP GUI: named by its text, the act, the ledger and the recording carry its function code OPEN", async () => {
+    const acts: unknown[] = [];
+    const transport: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        if (op === "screen") return cj20nCom() as T;
+        if (op === "describe") return { found: false } as T;
+        if (op === "act") {
+          acts.push(params.action);
+          return { done: true } as T;
+        }
+        throw new HostError(`UNKNOWN_OP: ${op}`);
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+    const a = { do: "toolbar", id: TB, button: "Open" };
+    const r = await d.assess(a);
+    expect(r).toMatchObject({ risk: "navigate", button: "OPEN" });
+    expect(decide(off, a, r).run).toBe(true);
+    expect(asJudged(a, r)).toEqual({ do: "toolbar", id: TB, button: "OPEN" });
+    await d.act(asJudged(a, r));
+    expect(acts).toEqual([expect.objectContaining({ do: "toolbar", button: "OPEN" })]);
+    // By its code: nothing to carry.
+    expect((await d.assess({ do: "toolbar", id: TB, button: "OPEN" })).button).toBeUndefined();
+  });
   test("Web GUI: pressed or named in a toolbar action, it runs with writes off", () => {
     expect(web(cj20nWeb(), { do: "press", id: `${TB}/btnOPEN` })).toEqual(RUNS);
     expect(web(cj20nWeb(), { do: "toolbar", id: TB, button: "OPEN" })).toEqual(RUNS);
@@ -303,12 +391,63 @@ describe("CJ20N's toolbar Open (SAPLCNPB_M OPEN)", () => {
     expect(web(cj20nWeb("ZPROJECT"), { do: "press", id: `${TB}/btnOPEN` })).toEqual(REFUSED);
     for (const button of ["DELE", "Delete", "PCPY", "Copy"]) expect([button, ...com(cj20nCom(), { do: "toolbar", id: TB, button })]).toEqual([button, ...REFUSED]);
     expect(web(cj20nWeb(), { do: "press", id: `${TB}/btnDELE` })).toEqual(REFUSED);
-    // OPEN with a text that writes is not CJ20N's Open.
-    const odd = [{ id: "OPEN", text: "Open and Release", tip: "", type: "Button" }];
+    // OPEN with a text that acts is not CJ20N's Open ("Print" acts, and writes nothing: opensObject's own word check).
+    const odd = [{ id: "OPEN", text: "Open and Print", tip: "", type: "Button" }];
     expect(com(cj20nCom("SAPLCNPB_M", odd), { do: "toolbar", id: TB, button: "OPEN" })).toEqual(REFUSED);
+    expect(web([...cj20nWeb().slice(0, 3), `${TB}/btnOPEN  button  Open and Print`], { do: "press", id: `${TB}/btnOPEN` })).toEqual(REFUSED);
+    // A menu entry of OPEN is no Open; a body button named OPEN is no button of the toolbar control.
+    expect(com(cj20nCom(), { do: "toolbar", id: TB, button: "OPEN", value: "x" })).toEqual(REFUSED);
+    expect(web([...cj20nWeb(), "wnd[0]/usr/btnOPEN  button  Open"], { do: "press", id: "wnd[0]/usr/btnOPEN" })).toEqual(REFUSED);
     // Two buttons with the text: neither is taken for it.
     const twice = [...CJ_BUTTONS, { id: "OPEN2", text: "Open", tip: "", type: "Button" }];
     expect(toolbarButton(cj20nCom("SAPLCNPB_M", twice).windows[0]!.controls[1], "Open")).toBeUndefined();
     expect(com(cj20nCom("SAPLCNPB_M", twice), { do: "toolbar", id: TB, button: "Open" })).toEqual(REFUSED);
+  });
+});
+
+// ---- SAP GUI: Execute on a selection screen of a report that updates (as Web GUI's updateRun) ---------------------
+
+const box = (id: string, text: string, selected: boolean, type = "GuiCheckBox"): Control => ({ id, type, name: name(id).replace(/^(chk|rad)/, ""), text, tip: "", changeable: true, selected });
+const selLabel = (w: string, p: string, text: string): Control => ({ id: `${w}/usr/txt%_${p}_%_APP_%-TEXT`, type: "GuiTextField", name: `%_${p}_%_APP_%-TEXT`, text, tip: "", changeable: false });
+
+function reportCom(opts: { title?: string; program?: string; switches?: Control[]; popup?: boolean; list?: boolean } = {}): Screen {
+  const w = opts.popup ? "wnd[1]" : "wnd[0]";
+  const body = [selLabel(w, "S_JOB", "Job Name"), field(`${w}/usr/ctxtS_JOB-LOW`, "Z*"), ...(opts.list ? [field(`${w}/usr/ctxtP_VARI`, "")] : []), ...(opts.switches ?? [])];
+  const execute = opts.popup ? btn("wnd[1]/tbar[0]/btn[0]", "", "Execute   (Enter)") : btn("wnd[0]/tbar[1]/btn[8]", "", "Execute   (F8)");
+  const title = opts.title ?? (opts.popup ? "Settlement Run Parameters" : "Deletion of Jobs");
+  return {
+    transaction: opts.popup ? "KO88" : "SM36",
+    program: opts.program ?? (opts.popup ? "SAPLKO71" : "RSBTCDEL2"),
+    screen: "1000",
+    language: "EN",
+    activeWindow: w,
+    windows: opts.popup
+      ? [win("wnd[0]", "Actual Settlement: Order", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]), win("wnd[1]", title, [...body, execute])]
+      : [win("wnd[0]", title, [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), execute, ...body])],
+  };
+}
+
+describe("SAP GUI: Execute on a selection screen whose switches or title say the report updates", () => {
+  const f8 = { do: "press", id: "wnd[0]/tbar[1]/btn[8]" } as const;
+  const enter = { do: "press", id: "wnd[1]/tbar[0]/btn[0]" } as const;
+  const test0 = (on: boolean, w = "wnd[0]") => box(`${w}/usr/chkP_TEST`, "Test Run", on);
+  test("refused: Test Run not ticked, Update Run chosen, a title that acts; F8 and Enter, by button and by key", () => {
+    expect(com(reportCom({ title: "Job Overview", switches: [test0(false)] }), f8)).toEqual(REFUSED);
+    expect(com(reportCom({ title: "Job Overview", switches: [test0(false)] }), { do: "key", key: 8 })).toEqual(REFUSED);
+    expect(com(reportCom({ title: "Job Overview", switches: [box("wnd[0]/usr/radP_UPD", "Update Run", true, "GuiRadioButton"), box("wnd[0]/usr/radP_SIM", "Simulation", false, "GuiRadioButton")] }), f8)).toEqual(REFUSED);
+    expect(com(reportCom(), f8)).toEqual(REFUSED);
+    expect(com(reportCom({ popup: true, switches: [test0(false, "wnd[1]")] }), enter)).toEqual(REFUSED);
+    expect(com(reportCom({ popup: true, switches: [test0(false, "wnd[1]")] }), { do: "key", key: 0 })).toEqual(REFUSED);
+    // A screen without Execute's button: F8 is judged as the key of the selection screen.
+    const bare = reportCom({ title: "Job Overview", switches: [test0(false)] });
+    bare.windows[0]!.controls = bare.windows[0]!.controls.filter((c) => c.id !== "wnd[0]/tbar[1]/btn[8]");
+    expect(com(bare, { do: "key", key: 8 })).toEqual(REFUSED);
+  });
+  test("runs: Test Run ticked, a list's title, a report that asks for its list's layout, a dialog program's screen", () => {
+    expect(com(reportCom({ switches: [test0(true)] }), f8)).toEqual(RUNS);
+    expect(com(reportCom({ title: "Job Overview" }), f8)).toEqual(RUNS);
+    expect(com(reportCom({ list: true }), f8)).toEqual(RUNS);
+    expect(com(reportCom({ program: "SAPMSSY0" }), f8)).toEqual(RUNS);
+    expect(com(reportCom({ popup: true, switches: [test0(true, "wnd[1]")] }), enter)).toEqual(RUNS);
   });
 });

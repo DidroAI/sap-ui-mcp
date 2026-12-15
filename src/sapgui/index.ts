@@ -776,7 +776,10 @@ class SapguiDriver implements Driver {
     // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts).
     const listed = listAction(screen, action, target);
     if (listed) return assess(screen, listed.action, await this.target(screen, listed.action));
-    const rated = assess(screen, action, target);
+    const judged = assess(screen, action, target);
+    // A toolbar button named by its text ("Open"): judged as that button, and acted, logged and recorded by its function code.
+    const pressed = action.do === "toolbar" ? toolbarButton(target, action.button)?.id : undefined;
+    const rated = pressed && pressed !== action.button ? { ...judged, button: pressed } : judged;
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
     const column = action.row !== undefined && !!cellParts(target?.id ?? "");

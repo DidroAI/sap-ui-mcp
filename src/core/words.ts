@@ -1215,6 +1215,42 @@ export function listChoice(name: string, label: string): boolean {
   return LIST_CHOICE_ID_RE.test(name) || LIST_CHOICE_RE.test(label);
 }
 
+/** A selection screen as both GUIs read it for updateRun: its switches (checkbox or radio: SAP name, label, on), the names and labels of its inputs, its title. */
+export interface RunScreen {
+  switches: { name: string; label: string; on: boolean }[];
+  inputs: { name: string; label: string }[];
+  title: string;
+  /** The title names the report: not a dialog program's screen (SAPM..., SAPL...) titled after its object, unless a popup titled for its own report. */
+  titleNamesReport: boolean;
+  language: string | undefined | null;
+}
+
+/**
+ * Why Execute (F8, or Enter on a popup's selection screen) may write, or undefined when the selection screen is
+ * like any list's. Execute is counted safe because reports read; a report that updates the database shows it in
+ * one of two ways, and then Execute is a write:
+ * - a switch on the screen (runSwitch): "Test Run" not ticked, or "Update Run" chosen;
+ * - its title names what it does ("Deletion of Jobs") and not that it lists something, read in a covered language,
+ *   where the title names the report and the screen does not ask how the list is to look (listChoice).
+ * A report that updates without either sign is not caught: SAP_BLOCK_TCODES is the tool for known update programs.
+ * Both GUIs (webgui/assess.ts, sapgui/assess.ts updateRun).
+ */
+export function updateRunReason(s: RunScreen): string | undefined {
+  const quote = (t: string) => `"${t.replace(/\s+/g, " ").slice(0, 80)}"`;
+  const switches = s.switches.map((x) => ({ ...x, is: runSwitch(x.name, x.label) }));
+  const update = switches.find((x) => x.is === "update" && x.on);
+  if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
+  const tests = switches.filter((x) => x.is === "test");
+  if (tests.length && !tests.some((x) => x.on)) return `this report can update SAP and ${quote(tests[0]?.label ?? "")} is not chosen: choose it to run the report without writing`;
+  if (tests.some((x) => x.on) || !s.titleNamesReport) return undefined;
+  if (s.inputs.some((x) => listChoice(x.name, x.label))) return undefined;
+  if (languageCovered(s.language) && !listTitle(s.title)) {
+    const does = commitWord(s.title) ?? actWord(s.title);
+    if (does) return `the title of this selection screen, ${quote(s.title)}, names something the report does (${does}), not a list it shows`;
+  }
+  return undefined;
+}
+
 // ---- what a popup or a menu is about ----------------------------------------------------
 
 /**

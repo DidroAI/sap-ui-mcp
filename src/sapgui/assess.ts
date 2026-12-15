@@ -31,7 +31,7 @@
 import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, displayPopupTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -103,17 +103,21 @@ function enterNamesHold(screen: Screen, win: string): boolean {
 
 /**
  * A button in the body of the active popup of a screen that only displays: the popup's title says it displays
- * (displayPopupTitle), the main window's says so too or the transaction displays (displayScreen), and neither offers
- * Save. XD03's and VD03's initial popup ("Customer Display: Initial Screen") lists sales areas with "All sales areas..."
- * and "Customer's sales areas...". The main window's toolbar is often not read under a popup: the titles decide, and a
- * Save that was read still counts. Its own toolbar (Create, Change) is not the body: judged by its words.
+ * (displayPopupTitle), the main window's title says so too (displayTitle), and neither offers Save. XD03's and VD03's
+ * initial popup ("Customer Display: Initial Screen") lists sales areas with "All sales areas..." and "Customer's sales
+ * areas...". The main window's toolbar is often not read under a popup, and without it a missing Save proves nothing:
+ * a transaction that displays whatever its title (DISPLAY_TCODES: ME23N, which switches to change in place) counts
+ * only where the system toolbar was read (displayScreen). A Save that was read counts. Its own toolbar (Create,
+ * Change) is not the body: judged by its words.
  */
 function displayPopupButton(screen: Screen, b: Control): boolean {
   const win = /^(wnd\[[1-9]\d*\])\/usr\//.exec(b.id)?.[1];
   if (!win || win !== screen.activeWindow || b.id.includes("/shell") || actWord(b.text, b.tip)) return false;
   const w = screen.windows.find((x) => x.id === win);
   const main = screen.windows.find((x) => x.id === "wnd[0]");
-  if (!w || !main || !displayPopupTitle(screen.language, w.title) || !displayScreen(screen.language, main.title, screen.transaction)) return false;
+  if (!w || !main || !displayPopupTitle(screen.language, w.title)) return false;
+  const systemBar = main.controls.some((c) => c.type === "GuiButton" && /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id));
+  if (!displayTitle(screen.language, main.title) && !(systemBar && displayScreen(screen.language, main.title, screen.transaction))) return false;
   return ![main, w].some((x) =>
     x.controls.some((c) => {
       if (c.type !== "GuiButton" || c.changeable === false) return false;
@@ -248,6 +252,26 @@ function selectionScreen(screen: Screen, windowId: string): boolean {
   return !!screen.windows.find((w) => w.id === windowId)?.controls.some((c) => SELECTION_SCREEN_ID.test(c.id));
 }
 
+/**
+ * Why Execute on this window's selection screen may write, as Web GUI's rule (core/words.ts updateRunReason): F8 on
+ * the main window's, Enter or F8 on a popup's ("Settlement Run Parameters"). Its switches are its checkboxes and radio
+ * buttons, ticked when selected. Undefined where the window is no selection screen.
+ */
+function updateRun(screen: Screen, windowId: string): string | undefined {
+  const w = screen.windows.find((x) => x.id === windowId);
+  if (!w) return undefined;
+  const main = windowId === "wnd[0]";
+  if (!selectionScreen(screen, windowId) && !(main && screen.screen === "1000" && !!button(screen, windowId, 8))) return undefined;
+  const body = w.controls.filter((c) => c.id.startsWith(`${windowId}/usr/`));
+  const name = (c: Control) => (c.name || lastSegment(c.id)).replace(/^(chk|rad|ctxt|txt|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
+  const switches = body.filter((c) => c.type === "GuiCheckBox" || c.type === "GuiRadioButton").map((c) => ({ name: name(c), label: clean(c.text) || clean(c.tip), on: c.selected === true }));
+  const inputs = body
+    .filter((c) => ["GuiTextField", "GuiCTextField", "GuiComboBox", "GuiCheckBox", "GuiRadioButton"].includes(c.type))
+    .map((c) => ({ name: name(c), label: c.type === "GuiCheckBox" || c.type === "GuiRadioButton" ? clean(c.text) : clean(c.label) }));
+  // A dialog program's screen (SAPM..., SAPL...) is titled after its object; a popup's selection screen for its own report.
+  return updateRunReason({ switches, inputs, title: w.title, titleNamesReport: !main || !/^SAP[ML]/i.test(screen.program), language: screen.language });
+}
+
 function button(screen: Screen, windowId: string, n: number): Control | undefined {
   const w = screen.windows.find((x) => x.id === windowId);
   const ids = [`${windowId}/tbar[0]/btn[${n}]`, `${windowId}/tbar[1]/btn[${n}]`];
@@ -311,6 +335,11 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   // Said once, that holds on every path below: a key, a display screen or a twin does not excuse it.
   const safe = safeTexts(screen.language, b.text, b.tip);
   if (typeof safe === "string") return outweighed(named, safe);
+  // Execute on a selection screen of a report that updates: F8, or Enter on a popup's (updateRun).
+  if (key === 8 || (key === 0 && win !== "wnd[0]")) {
+    const writes = updateRun(screen, win);
+    if (writes) return commit(`${named}: ${writes}`);
+  }
   if (key !== undefined && SAFE_VKEYS.has(key)) {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
     // Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are no act in a list's view
@@ -497,6 +526,9 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
   // F8 with no button is Execute only on a selection screen: elsewhere the program may bind anything to it unseen.
+  // There, and Enter on a popup's selection screen, it writes where the report updates (updateRun).
+  const writes = !b && (n === 8 || (n === 0 && windowId !== "wnd[0]")) ? updateRun(screen, windowId) : undefined;
+  if (writes) return commit(`${how}: ${writes}`);
   if (b || (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(screen, windowId)))) return { risk: "navigate", reason: how };
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }

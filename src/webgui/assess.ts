@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, opensObject, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -497,55 +497,21 @@ function selectionMarked(scene: Scene | undefined, w: ViewWindow | undefined): b
 }
 
 /**
- * Why Execute (F8) on this selection screen may write, or undefined when it
- * is a selection screen like any list's. Execute is counted safe because
- * reports read; a report that updates the database shows it in one of two
- * ways, and then Execute is a write:
- * - a switch on the screen (runSwitch): "Test Run" not ticked, or "Update
- *   Run" chosen. With the test run ticked the report writes nothing;
- * - its title names what it does ("Deletion of Jobs", "Batch Input: Process
- *   All Sessions", "Close Period for Material Master Records") and not that
- *   it lists something. Read where the words are known (a covered language).
- *   Not read on a screen of a dialog program, whose title names an object,
- *   nor on a selection screen that asks how the report's list is to look
- *   ("Scope of List", a layout): that report ends in a list.
- * A report that updates without either sign is not caught: SAP_BLOCK_TCODES
- * is the tool for known update programs (README).
+ * Why Execute (F8) on this selection screen may write, or undefined: core/words.ts updateRunReason, on the main
+ * window's selection screen or a popup's (the Repository Info System's "Find" popups, by their own ids).
  */
 function updateRun(scene: Scene, ctx: AssessContext, popup?: ViewWindow): string | undefined {
-  // A popup's selection screen (the Repository Info System's "Find" popups) by its own ids; the main window's as ever.
   if (popup ? !selectionMarked(scene, popup) : !isSelectionScreen(scene)) return undefined;
   const main = popup ?? scene.windows.find((w) => w.number === 0);
   if (!main) return undefined;
   const switches = main.controls
     .filter((c) => c.kind === "checkbox" || c.kind === "radio")
-    .map((c) => {
-      const label = c.text.replace(/^\[[x ]\] ?/, "").replace(/ {2}\(read-only\)$/, "");
-      const name = lastSegment(c.id).replace(/^(chk|rad)/, "");
-      return { label, on: c.text.startsWith("[x]"), is: runSwitch(name, label) };
-    });
-  const update = switches.find((x) => x.is === "update" && x.on);
-  if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
-  const tests = switches.filter((x) => x.is === "test");
-  if (tests.length && !tests.some((x) => x.on)) return `this report can update SAP and ${quote(tests[0]?.label ?? "")} is not chosen: choose it to run the report without writing`;
-  if (tests.some((x) => x.on)) return undefined;
-  // The title of an executable report names the report. A screen of a dialog program (a module pool SAPM...,
-  // a function group SAPL...) with an Execute button is titled after its object ("Update Requests: Initial
-  // Screen"), which says nothing about what Execute does. A popup's selection screen is titled for its own report
-  // ("Settlement Run Parameters"), whatever program the header names.
-  if (!popup && /^SAP[ML]/i.test(scene.program)) return undefined;
-  // A report that asks how its list is to look ends in a list.
-  const asksForList = main.controls.some((c) => {
-    if (!["field", "checkbox", "radio", "dropdown"].includes(c.kind) || !c.id.includes("/usr/")) return false;
-    const name = lastSegment(c.id).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
-    return listChoice(name, c.text.replace(/^\[[x ]\] ?/, "").replace(/ = ".*$/, ""));
-  });
-  if (asksForList) return undefined;
-  if (languageCovered(ctx.language) && !listTitle(main.title)) {
-    const does = commitWord(main.title) ?? actWord(main.title);
-    if (does) return `the title of this selection screen, ${quote(main.title)}, names something the report does (${does}), not a list it shows`;
-  }
-  return undefined;
+    .map((c) => ({ name: lastSegment(c.id).replace(/^(chk|rad)/, ""), label: c.text.replace(/^\[[x ]\] ?/, "").replace(/ {2}\(read-only\)$/, ""), on: c.text.startsWith("[x]") }));
+  const inputs = main.controls
+    .filter((c) => ["field", "checkbox", "radio", "dropdown"].includes(c.kind) && c.id.includes("/usr/"))
+    .map((c) => ({ name: lastSegment(c.id).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, ""), label: c.text.replace(/^\[[x ]\] ?/, "").replace(/ = ".*$/, "") }));
+  // A dialog program's screen (SAPM..., SAPL...) is titled after its object; a popup's selection screen for its own report.
+  return updateRunReason({ switches, inputs, title: main.title, titleNamesReport: !!popup || !/^SAP[ML]/i.test(scene.program), language: ctx.language });
 }
 
 /**
@@ -653,14 +619,17 @@ function enterNamesHold(win: ViewWindow | undefined, ctx: AssessContext): boolea
 
 /**
  * A button in the body of the top popup of a screen that only displays, as SAP GUI's rule (sapgui/assess.ts
- * displayPopupButton): the popup's title says it displays, the main window's too (or the transaction displays), and
- * neither offers Save. XD03's and VD03's "Customer's sales areas...". Its toolbar is judged by its words.
+ * displayPopupButton): the popup's title says it displays, the main window's too (a transaction that displays
+ * whatever its title, ME23N, only where the system toolbar was read), and neither offers Save. XD03's and VD03's
+ * "Customer's sales areas...". Its toolbar is judged by its words.
  */
 function displayPopupButton(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
   const top = topOf(scene.windows);
   if (control.kind !== "button" || control.window === 0 || control.window !== top?.number || !/^wnd\[[1-9]\d*\]\/usr\//.test(control.id) || control.id.includes("/shell") || actWord(text)) return false;
   const main = scene.windows.find((w) => w.number === 0);
-  if (!main || !displayPopupTitle(ctx.language, top.title) || !displayScreen(ctx.language, main.title, scene.transaction)) return false;
+  if (!main || !displayPopupTitle(ctx.language, top.title)) return false;
+  const systemBar = main.controls.some((c) => c.kind === "button" && /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id));
+  if (!displayTitle(ctx.language, main.title) && !(systemBar && displayScreen(ctx.language, main.title, scene.transaction))) return false;
   return ![main, top].some((w) =>
     w.controls.some((c) => {
       if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
