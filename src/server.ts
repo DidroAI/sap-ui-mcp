@@ -23,6 +23,7 @@ import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } fr
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
+import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
@@ -290,7 +291,8 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
 
 export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env) }: ServerOptions) {
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
-  const views = new Views(view, hints);
+  // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
+  const views = new Views(view, hints, (v, session) => (registry.resolve(session)?.method === "diag" ? v : withMode(v, policy.write === "off")));
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
   const recorder = new Recorder(pollMs !== undefined && recordOpts.pollMs === undefined ? { ...recordOpts, pollMs } : recordOpts);
   const server = new McpServer(
@@ -641,7 +643,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // start over (the agent holds the full view's columns, not the compact one's).
       const c = await driver.look({ compact: true });
       views.shownFull(info.id, c);
-      return text(await said(driver, info.id, c, whole));
+      return text(await said(driver, info.id, c, views.decorate(whole, info.id)));
     }
     const view = await driver.look({ compact: true });
     // Asked for the changes ("diff"): those, also right after an action (live 2026-11-23: the whole 8 KB view came back).
