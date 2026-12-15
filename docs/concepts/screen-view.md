@@ -181,7 +181,7 @@ compact view leaves out.
 - A SAP GUI or Web GUI screen that offers Save in its system toolbar (a
   "Change View" of the IMG, a document in change or create mode) has a
   `MODE change` line under the header; with `SAP_WRITE=off` it reads
-  `MODE change  (writes are off: nothing here can be saved)`. Selection
+  `MODE change  (writes are off: Save is left for the user)`. Selection
   screens, reports, lists and a Save that keeps a variant have none.
 - The header counts the changed lines of the new view against its lines;
   lines that are gone are counted apart: `CHANGED 15 of 18 lines (30 gone)`.

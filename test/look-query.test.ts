@@ -83,6 +83,22 @@ describe("queryView", () => {
     expect(searchView(se16n.replace("rows 328 (visible 16)", "rows 2 (visible 16)"), "Sold-To").text).not.toContain("Only the rows");
     // A grid whose view ends in "... N more rows": that read, with the query (SU3's parameters, live 2026-12-15).
     expect(searchView(GUI, "nosuch").text.split("\n")[0]).toContain('Only the rows on screen were searched: cntlGRID1/shell has 90 more rows: {"id":"cntlGRID1/shell","rows":"3-92","query":"nosuch"} searches them.');
+    // A call that reads 200 of the rows not shown names its range; one stub of two ranges, the one it names last.
+    const big = GUI.replace('  ... 90 more rows (shown: 0 to 2): sap_look {"id":"cntlGRID1/shell","rows":"3-92"} reads them', '  ... 800 more rows (shown: 0 to 99): sap_look {"id":"cntlGRID1/shell","rows":"100-299"} reads them (200 at a time)');
+    expect(searchView(big, "nosuch").text).toContain('{"id":"cntlGRID1/shell","rows":"100-299","query":"nosuch"} searches rows 100-299.');
+    const two = GUI.replace('  ... 90 more rows (shown: 0 to 2): sap_look {"id":"cntlGRID1/shell","rows":"3-92"} reads them', '  ... 260 more rows (shown: 100 to 119): sap_look {"id":"cntlGRID1/shell","rows":"0-99"} or sap_look {"id":"cntlGRID1/shell","rows":"120-279"} reads them');
+    expect(searchView(two, "nosuch").text).toContain('{"id":"cntlGRID1/shell","rows":"120-279","query":"nosuch"} searches rows 120-279.');
+  });
+  test("SAP-142: the rows read by id and rows (read): the table's line names no call; the next range is still named", () => {
+    const read = [
+      "tblSAPLSE16NSELFIELDS_TC  table  rows 328 (visible 16, first 0)  (cell id: <id>[col,row])",
+      "  row 29: Fld Name=Sold-To Party",
+      "  row 150: Fld Name=Field 150",
+      '  ... 128 more rows (shown: 0 to 199): sap_look {"id":"tblSAPLSE16NSELFIELDS_TC","rows":"200-327"} reads them',
+    ].join("\n");
+    for (const q of ["Nope", "Sold-To", "Field 150"]) expect(searchView(read, q, { full: true, read: true }).text).not.toContain("shows 16 of its 328 rows");
+    expect(searchView(read, "Nope", { full: true, read: true }).text).toContain('{"id":"tblSAPLSE16NSELFIELDS_TC","rows":"200-327","query":"Nope"} searches them.');
+    expect(searchView(read, "Nope", { full: true }).text).toContain("shows 16 of its 328 rows");
   });
   test("Fiori: a field, with the page and every container above it, and nothing else", () => {
     const r = queryView(FIORI, "payment terms");
@@ -271,6 +287,15 @@ describe("sap_look and sap_act with query", () => {
     expect(r.text).toContain("  row 7: 9007 | 4711");
     expect(r.text).not.toContain("row 1:");
     expect(r.text.match(/\| 4711$/gm)).toHaveLength(8);
+    // id and rows: the answer is that read searched, and does not name it again (SAP-142).
+    const table = new FakeSurface("webgui");
+    table.add(
+      { id: "chrome:1", system: "XYZ", transaction: "SE16N" },
+      { view: GUI, lookId: () => ["tblT  table  rows 328 (visible 16, first 0)", ...Array.from({ length: 200 }, (_, i) => `  row ${i}: Fld Name=Field ${i}`)].join("\n") },
+    );
+    const rows = await (await setup(table))("sap_look", { id: "tblT", rows: "0-199", query: "Nope" });
+    expect(rows.text).toContain('QUERY "Nope": no line');
+    expect(rows.text).not.toContain("Only the rows on screen");
     const full = await call("sap_look", { full: true, query: "zt05" });
     expect(full.text).toStartWith('QUERY "zt05"');
     expect(gui.log.some((l) => l.op === "look" && l.options?.compact === false)).toBe(true);

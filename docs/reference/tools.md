@@ -159,8 +159,8 @@ Returns: text.
   saw last" does not change.
 - With `query`, the lines found, under a `QUERY "...": 3 of 120 lines match`
   line; none found says so, with what to try. A table the view shows only
-  part of is named, with the `id`, `rows` and `query` that search all its
-  rows. Like `id`, it does not change
+  part of is named, with the `id`, `rows` and `query` that search its rows
+  (200 per call). Like `id`, it does not change
   what the server holds as the screen you saw last.
 - `rows` or `cols` without `id` read the only grid, table, tree or list of
   the screen. With several or none, the answer names them and shows the

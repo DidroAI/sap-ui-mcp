@@ -1,6 +1,6 @@
 /**
- * SAP-141: a screen in change mode says so under the view's header, and that nothing there can be saved when writes
- * are off (field test 2026-12-15: "OVAK and OVA8 opened as 'Change View' although the tool is read-only", 22 of 64
+ * SAP-141: a screen in change mode says so under the view's header, and with writes off that Save is left to the user
+ * (the guard's handover) (field test 2026-12-15: "OVAK and OVA8 opened as 'Change View' although the tool is read-only", 22 of 64
  * runs). The guard is not touched: Save is refused as before.
  */
 import { describe, expect, test } from "bun:test";
@@ -23,7 +23,7 @@ const CHANGE = [
   "btn[28]  button  Change -> Display (Ctrl+F4)",
   "tblSAPL080OTCTRL_V_T184  table  rows 3 (visible 10)",
 ].join("\n");
-const OFF = "MODE change  (writes are off: nothing here can be saved)";
+const OFF = "MODE change  (writes are off: Save is left for the user)";
 
 describe("the mode line", () => {
   test("Save on offer in the system toolbar: change mode, in the compact and in the full view, in any language", () => {
@@ -48,6 +48,15 @@ describe("the mode line", () => {
     expect(modeLine(se16n, true)).toBeUndefined();
     // ECC's SE16N: Save without "variant", F8 "Online".
     expect(modeLine(se16n.replace("Save: Save as Variant", "Save"), true)).toBeUndefined();
+  });
+  test('Execute behind the toolbar\'s "More" or ">>", or greyed out, in the compact view: a report, no line', () => {
+    const narrow = (line: string) => [HEAD, 'WINDOW wnd[0]  "Customer Line Items"', "tbar[0]  toolbar  Save {btn[11]} (Ctrl+S), Back {btn[3]} (F3)", line, 'ctxtDD_KUNNR-LOW  field  Customer = ""  (edit)'].join("\n");
+    expect(modeLine(narrow('behind "More": Get Variant {btn[17]} (Shift+F5), Execute {btn[8]} (F8)'), true)).toBeUndefined();
+    expect(modeLine(narrow('behind ">>": Execute: Run the report {tbar[1]/btn[8]} (F8)'), true)).toBeUndefined();
+    expect(modeLine(narrow('behind "More": Online {btn[8]} (F8)'), true)).toBeUndefined();
+    expect(modeLine(narrow("greyed out (SAP does not offer these now): Execute {btn[8]}, Delete {btn[14]}"), true)).toBeUndefined();
+    // Another button behind "More" is no report.
+    expect(modeLine(narrow('behind "More": Other View {btn[17]} (Shift+F5), Print {btn[86]} (Ctrl+P)'), true)).toBe(OFF);
   });
   test("a classic list (a report's output): no line", () => {
     const list = ["TRANSACTION V.14  PROGRAM SAPMSSY0  SCREEN 120  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Sales Orders Blocked for Delivery"', "tbar[0]  toolbar  Save {btn[11]} (Ctrl+S), Back {btn[3]} (F3)", "usr  list  3 rows"].join("\n");
@@ -80,7 +89,7 @@ async function server(write: "on" | "off") {
 }
 
 describe("the answers say it", () => {
-  test("writes off: the overview with Save says change mode and that nothing can be saved; Save is still refused", async () => {
+  test("writes off: the overview with Save says change mode and that Save is left for the user; Save is still refused and handed over", async () => {
     const { sap, call } = await server("off");
     const r = await call("sap_act", { actions: [{ do: "okcode", value: "/nZA01" }, { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0, expect: { screen: "200" } }] });
     expect(r.text).toContain(`SYSTEM ABA (800)\n${OFF}\n`);
@@ -91,6 +100,7 @@ describe("the answers say it", () => {
     const save = await call("sap_act", { action: { do: "key", key: 11 } });
     expect(save.error).toBe(true);
     expect(save.text).toContain("writes are off");
+    expect(save.text).toContain("is left for the user");
     expect(sap.orders.size).toBe(1);
   });
   test("writes on: the line says the mode only; display and initial screens have none", async () => {

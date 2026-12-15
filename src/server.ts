@@ -708,7 +708,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return v.split("\n").find((l) => /^(?:wnd\[0\]\/)?sbar {2}status {2}/.test(l)) ?? "sbar  status  (empty: no message)";
     });
     // One control searched: its line, and the rows that hold the query.
-    const shown = a.query !== undefined ? queryView(got, a.query, { full: true }) : got;
+    const shown = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
     return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${shown}` : shown) };
   }
 

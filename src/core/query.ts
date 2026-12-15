@@ -88,10 +88,11 @@ export interface QueryResult {
 /**
  * The lines of `view` that hold one of the query's terms, with their frame and containers, in the view's
  * order; the first line says how many matched. With none, the frame and what to do instead (`full`: the view
- * searched was the full one already; `both`: the compact and the full one were, `view` is the compact one). Words no
+ * searched was the full one already; `both`: the compact and the full one were, `view` is the compact one; `read`: `view`
+ * is a control's rows as read by id and rows, so its table line's "rows N (visible M)" says nothing of what was searched). Words no
  * line holds together: the lines with any of them, unless `anyWords` is false (another view is searched first).
  */
-export function searchView(view: string, query: string, opts: { full?: boolean; both?: boolean; anyWords?: boolean } = {}): QueryResult {
+export function searchView(view: string, query: string, opts: { full?: boolean; both?: boolean; anyWords?: boolean; read?: boolean } = {}): QueryResult {
   const terms = termsOf(query);
   const lines = view.split("\n");
   const keep = new Map<number, string>();
@@ -146,8 +147,9 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
   }
   // Tables the view holds only some rows of: a search of the view did not see the others (field test 2026-12-15:
   // "Sold-To" was row 30 of SE16N's 328 fields, 16 on screen). Said when nothing matched, or a match is in one.
+  // Not after a read of the rows (sap_look id+rows): that read is the call the hint would name.
   const partRead = lines.flatMap((l, i) => {
-    const m = PART_READ.exec(l);
+    const m = opts.read ? null : PART_READ.exec(l);
     if (!m || Number(m[3]) >= Number(m[2]) || (found && !keep.has(i))) return [];
     const n = Number(m[2]);
     const rows = `0-${Math.min(n, MAX_READ_ROWS) - 1}`;
@@ -158,7 +160,12 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     for (const l of lines) {
       const call = isMore(l) ? /sap_look (\{"id":"[^"]+","rows":"[^"]+"\}) reads them/.exec(l)?.[1] : undefined;
       const more = call && /^ +\.\.\. (\d+) more /.exec(l)?.[1];
-      if (call && more) partRead.push(`${JSON.parse(call).id} has ${more} more rows: ${call.slice(0, -1)},"query":${q}} searches them`);
+      if (!call || !more) continue;
+      // The call reads a range (200 rows at most, one of two when the stub offers two): the rows it searches, named.
+      const { id, rows } = JSON.parse(call) as { id: string; rows: string };
+      const [from = 0, to = from] = rows.split("-").map(Number);
+      const all = to - from + 1 >= Number(more);
+      partRead.push(`${id} has ${more} more rows: ${call.slice(0, -1)},"query":${q}} searches ${all ? "them" : `rows ${rows}`}`);
     }
   const unread = partRead.length ? ` Only the rows on screen were searched: ${partRead.slice(0, 2).join("; ")}.` : "";
   if (!found) {
@@ -229,4 +236,4 @@ function offScreenHint(matched: string[]): string {
 }
 
 /** `searchView`'s answer. */
-export const queryView = (view: string, query: string, opts: { full?: boolean; both?: boolean } = {}): string => searchView(view, query, opts).text;
+export const queryView = (view: string, query: string, opts: { full?: boolean; both?: boolean; read?: boolean } = {}): string => searchView(view, query, opts).text;
