@@ -50,8 +50,12 @@ const list = (v: string | undefined) =>
     .filter(Boolean)
     .map((s) => (ORIGIN_PREFIX.test(s) ? s : s.toUpperCase()));
 
-/** A transaction ("VA03", "/SAPAPO/SDP94") or a Fiori app ("SALESORDER-MANAGE"), as the lists spell them. */
-const TCODE_ENTRY = /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]+$|^[A-Z0-9_]+-[A-Z0-9_]+$/;
+/**
+ * A transaction ("VA03", "/SAPAPO/SDP94", "V/08") or a Fiori app ("SALESORDER-MANAGE"), as the lists spell them. A slash
+ * inside only after one or two characters (V/08, V/LD): "SAPAPO/SDP94" is a namespace without its first slash, which
+ * would match nothing.
+ */
+const TCODE_ENTRY = /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]+$|^[A-Z0-9]{1,2}\/[A-Z0-9_.]+$|^[A-Z0-9_]+-[A-Z0-9_]+$/;
 /** A system ("ABA") or a system and client ("ABA/800"). */
 const SYSTEM_ENTRY = /^[A-Z0-9_]+(\/\d{1,3})?$/;
 /** An origin entry of SAP_ALLOW_SYSTEMS, by its prefix, in any case. */
@@ -106,7 +110,7 @@ export function checkedList(name: string, entries: string[], kind: "tcode" | "sy
   const bad = out.filter((e) => !(kind === "tcode" ? TCODE_ENTRY : SYSTEM_ENTRY).test(e) && !(kind === "system" && e.startsWith(ORIGIN)));
   if (bad.length)
     throw new Error(
-      `${name}: ${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "is" : "are"} not ${kind === "tcode" ? "a transaction code (VA03, /SAPAPO/SDP94) or a Fiori app (SalesOrder-manage); no wildcards or /n" : "a system (ABA), system/client (ABA/800) or origin:https://host[:port]"}`,
+      `${name}: ${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "is" : "are"} not ${kind === "tcode" ? "a transaction code (VA03, V/08, /SAPAPO/SDP94; a namespace starts with /) or a Fiori app (SalesOrder-manage); no wildcards or /n" : "a system (ABA), system/client (ABA/800) or origin:https://host[:port]"}`,
     );
   return out;
 }

@@ -11,6 +11,12 @@ export const commit = (reason: string): Assessment => ({ risk: "commit", reason 
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
 export const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 export const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
+/**
+ * An okcode the server cannot read as a transaction, a key or a known function code ("/nVA03 X=1", "=ZPOST"): what it
+ * does is unknown, which the guard says as such (core/guard.ts unknownEffect), not as a write the user saves: no lock,
+ * no hand-over (field test 2026-12-15: "/nV/08" was refused as a write that holds "the document" locked).
+ */
+export const UNCLASSIFIED = (how: string) => `${how} is a command or function code the server cannot classify, so what it does is unknown (a transaction: /n and its code alone, as /nVA03)`;
 /** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
 export const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 
@@ -70,6 +76,13 @@ export function editingScreen(f: { toolbar: boolean; save: boolean; selection: b
  * screen (editingScreen). Not "Park (F8)", "Refresh (F8)", nor "Test/Execute (F8)" (SE37's editor, which holds a lock).
  */
 export const namesExecute = (...texts: (string | undefined)[]) => texts.some((t) => /^(?:execute|ausführen|exécuter|ejecutar)(?:\s*\(F8\))?$/iu.test(t?.trim() ?? ""));
+
+/**
+ * A Save that keeps a variant of the screen's criteria ("Save: Save as Variant (Ctrl+S)" in S/4 SE16N, whose F8 is
+ * "Online"): no document is open for change behind it (editingScreen; field test 2026-12-15, "/n releases the lock" on
+ * SE16N's selection). Text only.
+ */
+export const savesVariant = (...texts: (string | undefined)[]) => texts.some((t) => /(?<![\p{L}\p{N}])(?:variant|variante|variantes|varianten)(?![\p{L}\p{N}])/iu.test(t ?? ""));
 
 /** A commit with `editing` (Assessment.editing) when the surface could tell; any other assessment as it is. */
 export function withEditing(a: Assessment, editing: boolean | undefined): Assessment {
