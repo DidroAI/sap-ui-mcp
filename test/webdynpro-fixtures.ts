@@ -360,3 +360,28 @@ export function wdaKeysPage(): string {
 ${FAKE_LS}
 </body></html>`;
 }
+
+/**
+ * A popover over a search (FPM's "Restrict Results", SAP-139): a quick view (ct QV, role dialog) holding a popover
+ * container with its title, a box, a field, OK and Cancel; not a popup window (PW).
+ */
+export const WDA_POPOVER = `<!doctype html><html lang="en"><head><title>Search</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
+<div id="WD01" ct="PHM" lsdata='{"1":"Search: Test Orders"}'>Search: Test Orders</div>
+<div ${sidAttr("ztest_order.main:v_search.btn_restrict")} id="WD02" ct="B" lsdata='{"0":"Restrict Results"}' role="button">Restrict Results</div>
+<div ${sidAttr("ztest_order.main:v_search.fiori_go")} id="WD03" ct="B" lsdata='{"0":"Go","2":"EMPHASIZED"}' role="button">Go</div>
+<div id="WDF8" ct="QV" role="dialog" class="lsQuickView" style="position:absolute;top:40px;left:40px;width:300px;height:150px;background:#fff">
+  <div id="WDFB" ct="POPOVERCONTAINER" class="lsPopoverContainer">
+    <div id="WDFB-header"><div id="WDFB-header-title">Restrict Results</div></div>
+    <div id="WDFB-content">
+      <span ${sidAttr("ztest_order.max_hits:v_edit.chk_max_nr_hits")} id="WD10" ct="C" lsdata='{"0":"Restrict result","1":true}' role="checkbox" aria-checked="true">Restrict result</span>
+      <label id="WD11" ct="L" lsdata='{"1":"WD12","3":"Limit to"}' for="WD12">Limit to</label>
+      <input ${sidAttr("ztest_order.max_hits:v_edit.inp_max_nr_hits")} id="WD12" ct="I" lsdata='{}' type="text" value="100" role="textbox">
+    </div>
+    <div id="WDFB-footer">
+      <div ${sidAttr("ztest_order.max_hits:v_edit.btn_ok")} id="WDFD" ct="B" lsdata='{"0":"OK","2":"EMPHASIZED"}' role="button">OK</div>
+      <div ${sidAttr("ztest_order.max_hits:v_edit.btn_cancel")} id="WDFE" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
+    </div>
+  </div>
+</div>
+</body></html>`;
