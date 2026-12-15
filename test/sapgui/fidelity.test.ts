@@ -61,7 +61,8 @@ describe("greyed out", () => {
     expect(line(full, "wnd[0]/usr/cmbZHDR-OPEN")).toBe('wnd[0]/usr/cmbZHDR-OPEN  dropdown  Colour = "R" Red  (edit)  2 options: R:Red, G:Green');
     expect(line(full, "wnd[0]/usr/cmbZHDR-SHUT")).toBe('wnd[0]/usr/cmbZHDR-SHUT  dropdown  Size = "S" Small  (read-only)  1 options: S:Small');
     const view = compact(fullView(forAgent(screen())));
-    expect(view).toContain(`btn[14]  button  Delete  ${GREYED_BUTTON}`);
+    // The compact view: the window's greyed-out buttons on one line, each by its id (the full view above keeps a line each).
+    expect(view).toContain("greyed out (SAP does not offer these now): Delete {btn[14]}");
     expect(view).toContain('cmbZHDR-SHUT  dropdown  Size = "S" Small  (read-only)  1 options: S:Small');
   });
 

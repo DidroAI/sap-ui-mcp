@@ -708,7 +708,7 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
     body.push(...(o.compact ? compactWindowLines(w, true, o, !top && i === 0) : windowLines(w, top, o)));
   });
   // A grid with more than GRID_COLUMNS columns shows that many, the others by id, as on the other surfaces.
-  if (o.compact) body.splice(0, body.length, ...foldWideGrids(trimBehindPopups(body), GRID_COLUMNS));
+  if (o.compact) body.splice(0, body.length, ...foldWideGrids(trimBehindPopups(body), GRID_COLUMNS, false));
   // How to read a field, once, when the view shows one: the notation is this reader's own.
   if (o.chrome && !o.compact && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
   out.push(...body);

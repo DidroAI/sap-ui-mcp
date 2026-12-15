@@ -63,9 +63,9 @@ describe("sapgui: a toolbar button behind More", () => {
   test("is in the view, and found by its label", async () => {
     const d = await world().open();
     const view = await d.look({ compact: true });
-    expect(view).toContain('btn[26]  button  Sales and Distribution  (behind "More")');
+    // The buttons behind "More" on one line, each with its id and key.
+    expect(view).toContain('behind "More": Sales and Distribution {btn[26]}, Post Document {btn[44]} (Ctrl+Shift+F8)');
     expect(view).toContain("btn[17]  button  Open BP (Shift+F5)\n");
-    expect(view).toContain(`btn[44]  button  Post Document (Ctrl+Shift+F8)  (behind "More")`);
     expect(view).not.toContain("btnvhmore");
     expect(findButton(parseScreen(await d.look({ compact: false })), "Sales and Distribution").control?.id).toBe("wnd[0]/tbar[1]/btn[26]");
   });

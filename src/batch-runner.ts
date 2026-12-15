@@ -6,6 +6,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
+import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
@@ -208,6 +209,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let inError: string | undefined;
     /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
     const extras: { line: number; add: (shown: string) => string }[] = [];
+    /** The look steps that ran after an action, with the screen right after each: the answer's screen leaves out what they printed when it is that screen still (sinceLooks). */
+    const looks: (LookStep & { view: string })[] = [];
     for (const [i, s] of steps.entries()) {
       const n = s.n;
       const what = `action ${n} (${actionText(s.action)})`;
@@ -229,6 +232,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
           lines.push(`--- ${n}. ${asked}\n${got}\n---`);
           ran = n;
+          const look: LookStep = { n, read: s.read, text: got };
           // A read may scroll a table or load rows: what follows is checked against the screen it left. A read
           // that changed more (a popup, another screen, a status) ends the batch before the next action.
           if (before) {
@@ -236,6 +240,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
             const now = parseScreen(view);
             const changed = readChanged(before, now);
             const next = steps.slice(i + 1).find((x) => !x.read);
+            looks.push({ ...look, view });
             if (!changed) before = now;
             else if (next) held ??= { why: changed.why, text: `after step ${n} (${asked}), ${changed.text}`, error: false, next: next.n };
           }
@@ -486,7 +491,10 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         const v = view ?? (await settled(driver));
         seen = v;
         actShown.set(id, fingerprint(v));
-        const shown = withStatus(views.acted(id, v, whole), v);
+        const acted = views.acted(id, v, whole);
+        // Printed by look steps on this very screen: not again (after-look.ts). Not with full: the agent asked for the screen whole.
+        const unchanged = whole ? [] : looks.filter((x) => x.view === v);
+        const shown = withStatus(sinceLooks(acted, unchanged), v);
         const top = statusTop(shown, v);
         screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
         for (const x of extras) {
