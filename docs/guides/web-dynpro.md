@@ -187,10 +187,12 @@ reads needs the display app. With `SAP_WRITE=on` Edit runs.
 A Web Dynpro app keeps its server session, and every lock it holds, as
 long as a page shows it. Leaving the app ends the session: the
 launchpad's home, `open` of another app in a Web Dynpro tab, or closing
-the tab. The app's page sends SAP's logoff itself as it unloads. When the agent stops, the server
-leaves the app on screen for the user, so its locks stay until the user
-leaves it or SAP's session times out. A script or test that opens apps
-ends them by leaving them at its end.
+the tab. As it unloads, the app's page itself tells SAP to end that
+session; the logon stays. When the agent stops, the server leaves the app
+on screen for the user, so its locks stay until the user leaves it or
+SAP's session times out. A script or test that opens apps must leave them
+at its end (`await sap.open("#Shell-home")` in a launchpad, or `open` of
+another app); `sap.close()` does not.
 
 ### The planning cockpit
 

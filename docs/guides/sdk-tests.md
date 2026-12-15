@@ -60,6 +60,9 @@ targeted work give the exact id from `sap_sessions`. `await using sap =
 await connect()` closes it at the end of the block. `write: "off"` makes
 every action that may write throw `Refused` instead of running. Every
 option: [`connect(options)`](../reference/sdk.md#connect-options).
+`sap.close()` does not leave the app on screen: a test that opens a Web
+Dynpro app leaves it at its end, or its locks stay
+([When an app's session ends](web-dynpro.md#when-an-app-s-session-ends)).
 
 ## Act
 
