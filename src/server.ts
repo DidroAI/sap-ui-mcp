@@ -26,6 +26,7 @@ import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
+import { hasRows, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -611,10 +612,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
         diff: z.boolean().optional().describe("only what changed since your last view"),
-        id: z.string().optional().describe("Control ID for a detailed view of a dropdown, grid, table, tree or list. Use mbar for menus."),
-        rows: z.string().optional().describe(`With id, a zero-based range such as 120-180 (up to ${MAX_READ_ROWS} rows).`),
+        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
+        rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
-        query: z.string().optional().describe("only the lines with this text or id part, and their containers"),
+        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("BUKRS=1000")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code loads MCP tools on demand; the two every task needs are there from the start.
@@ -693,6 +694,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       id = all[0]?.id as string;
       notes.push(`(no "id" sent: ${id} is the only control with rows on this screen)`);
     }
+    // A query in a grid, table control, tree or list: every row searched, not only those in view (core/rowsearch.ts).
+    if (a.query !== undefined) {
+      const searched = await searchControl(driver, id, a, notes);
+      if (searched !== undefined) return { text: await said(driver, session, searched.view, searched.text) };
+    }
     // Columns without rows: the rows from the first one on (a page of them; the answer says where it ends).
     const asked = a.rows !== undefined ? readRange(a.rows) : undefined;
     if (asked?.note) notes.push(asked.note);
@@ -712,6 +718,28 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // One control searched: its line, and the rows that hold the query.
     const shown = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
     return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${shown}` : shown) };
+  }
+
+  /**
+   * A query in a control with rows: its rows that hold it, among all of them (or among "rows"), read page by page
+   * as a read of rows does. Undefined when the control has no rows (a dropdown, the menu bar): searched as a view.
+   */
+  async function searchControl(driver: Driver, id: string, a: ReadArgs, notes: string[]): Promise<{ text: string; view: string } | undefined> {
+    const view = await driver.look({ compact: !a.full, id }).catch(() => undefined);
+    if (view === undefined || !hasRows(view)) return undefined;
+    let from = 0;
+    let to = Number.MAX_SAFE_INTEGER;
+    if (a.rows !== undefined) {
+      const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.|:)\s*(\d+))?\s*$/.exec(unquoted(a.rows.trim()));
+      if (!m) throw new ActionError('"rows" is a range counted from 0, such as "120-180".');
+      from = Number(m[1]);
+      // "120" is row 120, as in a read of rows.
+      to = m[2] === undefined ? from : Number(m[2]);
+      if (to < from) [from, to] = [to, from];
+    }
+    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const r = await searchRows((f, t) => driver.look({ compact: !a.full, id, rows: { from: f, to: t } }), id, a.query ?? "", from, to, cols);
+    return { text: notes.length ? `${notes.join("\n")}\n${r.text}` : r.text, view };
   }
 
   /** The screen as it is, whole, after `head`: the answer to "actions":[] and to {"do":"look"} in sap_act. */

@@ -142,6 +142,52 @@ describe("P3. classic lists: list rows only, skipped rows said, cols, empty cell
   });
 });
 
+describe("a list's empty columns keep their place (SAP-136: SE16 T001B, 19 titles over 17 or 18 values)", () => {
+  // SE16's list of T001B as the field test read it (Web GUI ECC, 2026-12-15): VKONT and BRGRU blank in every line, BKONT
+  // blank in some. Web GUI draws no cell for a blank value. Synthetic values.
+  const TITLES = ["MANDT", "RRCTY", "BUKRS", "MKOAR", "BKONT", "VKONT", "FRYE1", "FRPE1", "TOYE1", "TOPE1", "FRYE2", "FRPE2", "TOYE2", "TOPE2", "BRGRU", "FRYE3", "FRPE3", "TOYE3", "TOPE3"];
+  const AT = [3, 9, 15, 22, 28, 39, 50, 56, 62, 68, 74, 80, 86, 92, 98, 104, 110, 116, 122];
+  const line = (r: number, kind: string, to: string) => {
+    const v: [number, string][] = [[3, "100"], [9, "0"], [15, "7000"], [22, kind], [28, to], [50, "2001"], [56, "001"], [62, "2030"], [68, "012"], [74, "2001"], [80, "001"], [86, "2030"], [92, "012"], [104, "0000"], [110, "000"], [116, "0000"], [122, "000"]];
+    return [`wnd[0]/usr/chk[1,${r}]  checkbox  [ ] `, ...v.filter(([, t]) => t).map(([c, t]) => `wnd[0]/usr/lbl[${c},${r}]  label  ${t}`)];
+  };
+  const lines = [["+", ""], ["A", "ZZZZ"], ["D", "ZZZZ"], ["G", ""], ["K", "ZZZZ"], ["M", "ZZZZ"], ["S", "ZZZZ"], ["+", ""], ["G", ""]].flatMap(([k, t], i) => line(5 + i, k ?? "", t ?? ""));
+  const full = [
+    "TRANSACTION SE16  PROGRAM SAPMSSY0  SCREEN 120",
+    'WINDOW wnd[0]  "Data Browser: Table T001B Select Entries 9"',
+    "wnd[0]/usr  list  all rows shown",
+    "wnd[0]/usr/lbl[0,0]  label  Table:",
+    "wnd[0]/usr/lbl[16,0]  label  T001B",
+    ...TITLES.map((t, i) => `wnd[0]/usr/lbl[${AT[i]},3]  label  ${t}`),
+    ...lines,
+  ].join("\n");
+  test("a line of values above the others that lacks a cell is not taken for the heading: every title has its column", () => {
+    const out = compact(full).split("\n");
+    expect(out.find((l) => l.startsWith("usr  list"))).toContain("columns 1,3,9,15,22,28,39,50,56,62,68,74,80,86,92,98,104,110,116,122;");
+    // Value n of a line is under title n of the heading: FRYE1 (the 8th title) holds 2001, BRGRU (the 16th) nothing.
+    const heading = (out.find((l) => l.startsWith("  row 3: ")) ?? "").slice(9).split(" | ");
+    const plus = (out.find((l) => l.startsWith("  row 5: ")) ?? "").slice(9).split(" | ");
+    const any = (out.find((l) => l.startsWith("  row 6: ")) ?? "").slice(9).split(" | ");
+    expect(heading).toHaveLength(20);
+    for (const row of [plus, any]) {
+      expect(row).toHaveLength(20);
+      expect(row[heading.indexOf("VKONT")]).toBe("");
+      expect(row[heading.indexOf("BRGRU")]).toBe("");
+      expect(row[heading.indexOf("FRYE1")]).toBe("2001");
+      expect(row[heading.indexOf("TOPE3")]).toBe("000");
+    }
+    expect(plus[heading.indexOf("BKONT")]).toBe("");
+    expect(any[heading.indexOf("BKONT")]).toBe("ZZZZ");
+  });
+  test("a title that starts left of its values (an amount, aligned right) is not an empty column of its own", () => {
+    const item = (r: number) => [`wnd[0]/usr/lbl[1,${r}]  label  DOC${r}`, `wnd[0]/usr/lbl[14,${r}]  label  1.000,00`, `wnd[0]/usr/lbl[30,${r}]  label  EUR`];
+    const view = ["TRANSACTION ZL  PROGRAM Z  SCREEN 120", 'WINDOW wnd[0]  "L"', "wnd[0]/usr  list  all rows shown", "wnd[0]/usr/lbl[1,0]  label  Document", "wnd[0]/usr/lbl[10,0]  label  Amount in EUR", "wnd[0]/usr/lbl[30,0]  label  Crcy", ...item(1), ...item(2), ...item(3)].join("\n");
+    const out = compact(view).split("\n");
+    expect(out.find((l) => l.startsWith("usr  list"))).toContain("columns 1,14,30;");
+    expect(out).toContain("  row 1: DOC1 | 1.000,00 | EUR");
+  });
+});
+
 describe("P10. a cell printed twice is printed once", () => {
   test("a display cell and the label in it: one value", () => {
     const full = [...FRAME, `${T}  table  rows 2 (visible 2); columns: View`, `${T}/txtMSICHTAUSW-DYTXT[0,0]  field  View = "Basic Data 1"  (read-only)`, `${T}/lblMSICHTAUSW-DYTXT[0,0]  label  Basic Data 1`].join("\n");

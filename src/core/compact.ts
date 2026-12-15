@@ -487,6 +487,63 @@ function legend(t: Table, foldEmpty = false): string {
   return out.join("");
 }
 
+/**
+ * The entries a maintenance view (SM30, OVKK, OBA4) counts, as its position field says ("Entry 1 of 260",
+ * "Eintrag 1 von 13.489"): SAP's own number. Its table control counts more rows, blank lines for new entries
+ * included ("rows 268"), and two numbers for one table were a question in 16 runs of the field test (SAP-141).
+ */
+function entriesOf(screen: string): { count: number; text: string } | undefined {
+  const m = /VIM_POSITION_INFO {2}(?:label {2}(.+)|field {2}.*?= "([^"]*)")/.exec(screen);
+  const text = (m?.[1] ?? m?.[2] ?? "").trim();
+  const last = text.match(/\d{1,3}(?:[.,' \u00a0]\d{3})+|\d+/g)?.at(-1);
+  return last === undefined ? undefined : { count: Number(last.replace(/\D/g, "")), text };
+}
+
+/**
+ * After the last row a view shows of each table control that has more: which rows are not shown and the
+ * calls that read or search them. The table's line says "rows 268 (visible 9)"; the agent read the 9 rows
+ * as all of them and answered wrongly (OBA4, bench 2026-12-15, SAP-137). Rows past the last one that holds
+ * something are blank lines, not rows to read. With a maintenance view's count (entriesOf), SAP's number.
+ * By the index in `out` of the entry to put the line after.
+ */
+function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType<typeof entriesOf>): Map<number, string> {
+  const trails = new Map<number, string>();
+  // SAP's count is the count of the screen's one table control.
+  const count = tables.size === 1 ? entries : undefined;
+  for (const t of tables.values()) {
+    const m = /\brows (\d+) \(visible (\d+)/.exec(t.head);
+    if (!m) continue;
+    const rows = Number(m[1]);
+    let last = -1;
+    let lastAt = -1;
+    let lastFilled = -1;
+    let firstShown = Number.MAX_SAFE_INTEGER;
+    out.forEach((o, i) => {
+      if (typeof o === "string" || !("cells" in o) || o.table !== t || o.r === undefined) return;
+      const n = t.first + o.r;
+      firstShown = Math.min(firstShown, n);
+      if (n >= last) {
+        last = n;
+        lastAt = i;
+      }
+      if (filled(o.cells)) lastFilled = Math.max(lastFilled, n);
+    });
+    if (lastAt < 0) continue;
+    const end = (count ? Math.min(rows, count.count) : rows) - 1;
+    const parts: string[] = [];
+    if (firstShown > 0 && firstShown <= end) parts.push(`0 to ${firstShown - 1} above (${lookCall(t.handle, 0, firstShown - 1)})`);
+    // Below: only when the last row shown holds something (a table control fills its rows from the top).
+    if (lastFilled === last && last < end) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all`);
+    const blank = count && rows > count.count ? `SAP counts ${count.count} entries ("${count.text}"), the other ${rows - count.count} rows are blank` : "";
+    if (!parts.length && !blank) continue;
+    // No entries ("Entry 0 of 0"): every row is blank, not "rows 0 to -1".
+    const none = count?.count === 0 ? `SAP counts no entries ("${count.text}"): all ${rows} rows are blank` : "";
+    const shown = parts.length ? `rows ${firstShown} to ${Math.min(last, end)} of ${end + 1} shown; ${parts.join("; ")}${blank ? `; ${blank}` : ""}` : none || `${blank.replace(/, the other/, ": rows 0 to " + end + "; the other")}`;
+    trails.set(lastAt, `  (${shown})`);
+  }
+  return trails;
+}
+
 /** A classic list: its cells by line. */
 interface List {
   /** Id of the user area that holds it. */
@@ -514,18 +571,24 @@ function sharedColumns(list: List): string | undefined {
   // 2026-11-23): taken in, so those lines print an empty cell there and their values stay under their titles.
   const cols = sig.split(",").map(Number);
   const firstRow = Math.min(...[...list.lines].filter(([, c]) => c.map((x) => x.c).join(",") === sig).map(([r]) => r));
-  // The heading: the line above the first such line that has the most of their columns.
+  // The heading: the line above the first such line that has the most of their columns; of two with as many, the
+  // one with more columns of its own. A line of values above it that lacks a cell (SE16 T001B: "+" with no account)
+  // has as many and none of its own: taken for the heading, it left the heading's empty columns out, and every value
+  // after them sat one column to the left (bench 2026-12-15, SAP-136).
   let best: number[] = [];
   let most = 2;
   for (const [r, cells] of list.lines) {
     if (r >= firstRow) continue;
     const at = cells.map((x) => x.c);
     const shared = at.filter((c) => cols.includes(c)).length;
-    if (shared < most || shared * 2 < at.length) continue;
+    // A title that starts left of its values (an amount, aligned right) is the title of those values, not a column
+    // of its own: one whose text runs over the start of a column of the lines.
+    const own = cells.filter((x) => !cols.includes(x.c) && !cols.some((c) => c > x.c && c < x.c + Math.max(1, x.text.length))).map((x) => x.c);
+    if (shared < most || (shared === most && own.length <= best.length) || shared * 2 < at.length) continue;
     most = shared;
-    best = at.filter((c) => !cols.includes(c));
+    best = own;
   }
-  return best.length && best.length <= 3 ? [...cols, ...best].sort((a, b) => a - b).join(",") : sig;
+  return best.length ? [...cols, ...best].sort((a, b) => a - b).join(",") : sig;
 }
 
 /**
@@ -1113,7 +1176,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
 
   const shared = new Map<List, string | undefined>();
   for (const l of lists.values()) shared.set(l, opt.listColumns ? sharedColumns(l) : undefined);
+  // The line after a table control's rows that says which rows of it are not shown (not in a read of rows: its note says).
+  const trails = opt.screenRows ? new Map<number, string>() : tableTrails(out, tables, entriesOf(opt.screen ?? full));
   let text = out.flatMap((x, i): string[] => {
+    const trail = trails.get(i);
+    return trail === undefined ? line(x, i) : [...line(x, i), trail];
+  });
+  function line(x: Out, i: number): string[] {
     if (typeof x === "string") return [x];
     if ("table" in x && !("cells" in x)) {
       const t = x.table;
@@ -1187,7 +1256,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     if (fixed === undefined) return [`  row ${x.r}: ${body}`];
     if (x.r < fixed) return [`  title ${x.r}: ${body}`];
     return [`  row ${first + x.r - fixed}: ${body}`];
-  });
+  }
   if (opt.repeatedButtons) text = foldRepeatedButtons(text);
   if (opt.emptyColumns) text = foldEmptyColumns(text);
   // A grid shows GRID_COLUMNS columns and names the others; not in a read of rows (core/rows.ts: no empty columns folded there either), which picks its columns with "cols".

@@ -278,7 +278,13 @@ describe("sap_look and sap_act with query", () => {
       { id: "chrome:1", system: "XYZ", transaction: "ZT05" },
       {
         view: GUI,
-        lookId: () => ["cntlGRID1/shell  grid  93 rows; columns: VBELN | KUNNR", ...Array.from({ length: 50 }, (_, i) => `  row ${i}: ${9000 + i} | ${i % 7 ? 4700 : 4711}`)].join("\n"),
+        // The rows asked for (a read of rows), or the first 50 (the control's view).
+        lookId: (o) => {
+          const from = o.rows?.from ?? 0;
+          const to = Math.min(92, o.rows?.to ?? 49);
+          const rows = Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => from + k).map((i) => `  row ${i}: ${9000 + i} | ${i % 7 ? 4700 : 4711}`);
+          return ["TRANSACTION ZT05  PROGRAM ZT05  SCREEN 100", "cntlGRID1/shell  grid  93 rows; columns: VBELN | KUNNR", ...rows, ...(o.rows ? [`  (rows ${from} to ${to} of 93; the control is now scrolled there.)`] : [])].join("\n");
+        },
       },
     );
     const call = await setup(gui);
@@ -286,7 +292,9 @@ describe("sap_look and sap_act with query", () => {
     expect(r.text).toContain("cntlGRID1/shell  grid  93 rows");
     expect(r.text).toContain("  row 7: 9007 | 4711");
     expect(r.text).not.toContain("row 1:");
-    expect(r.text.match(/\| 4711$/gm)).toHaveLength(8);
+    // Every row of the grid, not only the 50 in its view: rows 0, 7, ..., 91.
+    expect(r.text.match(/\| 4711$/gm)).toHaveLength(14);
+    expect(r.text).toContain('(QUERY "| 4711": 14 rows match among rows 0 to 92 (all rows read)');
     // id and rows: the answer is that read searched, and does not name it again (SAP-142).
     const table = new FakeSurface("webgui");
     table.add(

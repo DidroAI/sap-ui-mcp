@@ -147,7 +147,7 @@ See [The screen view](../concepts/screen-view.md).
 | `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
 | `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
-| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
+| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view. With `id` of a grid, table control, tree or list: its rows that hold the text, among all its rows (read as `rows` reads them, 1,000 at most per call); `"BUKRS=1000"` (`<column>=<value>`) matches the rows whose cell in that column is the value. With `rows`, those rows only (`"120"`: row 120). At most 200 rows are shown; the answer names the call that shows the others, or that searches on |
 
 Returns: text.
 
@@ -159,9 +159,12 @@ Returns: text.
   saw last" does not change.
 - With `query`, the lines found, under a `QUERY "...": 3 of 120 lines match`
   line; none found says so, with what to try. A table the view shows only
-  part of is named, with the `id`, `rows` and `query` that search its rows
-  (200 per call). Like `id`, it does not change
-  what the server holds as the screen you saw last.
+  part of is named, with the `id`, `rows` and `query` that search its rows.
+  Like `id`, it does not change
+  what the server holds as the screen you saw last. With `id` of a control
+  with rows, the rows found, and a last line `(QUERY "...": 3 rows match among
+  rows 0 to 259 (all rows read); ...)`; a longer control is searched 1,000 rows
+  at a time, and the line names the call that searches on.
 - `rows` or `cols` without `id` read the only grid, table, tree or list of
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.
