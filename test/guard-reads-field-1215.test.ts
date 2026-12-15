@@ -17,8 +17,9 @@
  * that only keeps a variant (S/4 SE16N) is no document open for change.
  *
  * Still refused: the same labels where something says they write (Save on offer, a title that changes, a word that acts),
- * another program's buttons, a command after a slash ("/nVA02/h"), a transaction with parameters, a select options popup
- * with a question that writes, an action with an unnamed or minified handler, and the supplier invoice's "Blocked for
+ * another program's buttons, a command after a slash ("/nVA02/h"), a transaction with parameters, a namespace without
+ * its first slash ("SAPAPO/SDP94": the lists refuse it at startup), a select options popup with a question that writes,
+ * a dialog the FPM search opens outside its select options (Organize Saved Searches), an action with an unnamed or minified handler, and the supplier invoice's "Blocked for
  * Payment" link (its handler saves pending changes before it opens the reasons: checked live).
  */
 import { describe, expect, test } from "bun:test";
@@ -172,14 +173,22 @@ function se16nWeb(count: string, save = "Save: Save as Variant (Ctrl+S)"): strin
     'wnd[0]/usr/ctxtGD-TAB  field  Table = "T001"  (edit)',
   ];
 }
-function se16nCom(lang: string, count: string): Screen {
+function se16nCom(lang: string, count: string, save = "Save as Variant   (Ctrl+S)"): Screen {
   return {
     transaction: "SE16N",
     program: "SAPLSE16N",
     screen: "100",
     language: lang,
     activeWindow: "wnd[0]",
-    windows: [win("wnd[0]", "General Table Display", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn("wnd[0]/tbar[0]/btn[11]", "", "Save as Variant   (Ctrl+S)"), btn("wnd[0]/tbar[1]/btn[7]", "", `${count}   (F7)`), field("wnd[0]/usr/ctxtGD-TAB", "T001")])],
+    windows: [
+      win("wnd[0]", "General Table Display", [
+        btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"),
+        btn("wnd[0]/tbar[0]/btn[11]", "", save),
+        btn("wnd[0]/tbar[1]/btn[7]", "", `${count}   (F7)`),
+        btn("wnd[0]/tbar[1]/btn[25]", "", "Delete All Entries   (Ctrl+F1)"),
+        field("wnd[0]/usr/ctxtGD-TAB", "T001"),
+      ]),
+    ],
   };
 }
 
@@ -206,6 +215,18 @@ describe("SE16N: Number of Entries", () => {
     expect(variant.run ? "" : variant.refused).not.toContain("stays locked");
     const document = decide(off, a, webRated(se16nWeb("Number of Entries", "Save (Ctrl+S)"), { do: "press", id: "btn[25]" }), false, false, "tab");
     expect(document.run ? "" : document.refused).toContain("stays locked until they save or leave");
+  });
+  test("SAP GUI too: a refusal on SE16N names no lock; with a document's Save it does", () => {
+    const a = normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[25]" });
+    const refused = (s: Screen) => {
+      const v = decide(off, a, assess(s, a, resolve(s, a.id!)), false, false, "tab");
+      expect(v.run).toBe(false);
+      return v.run ? "" : v.refused;
+    };
+    const variant = refused(se16nCom("EN", "Number of Entries"));
+    expect(variant).toContain("Nothing on this screen is open for change, so nothing is locked.");
+    expect(variant).not.toContain("stays locked");
+    expect(refused(se16nCom("EN", "Number of Entries", "Save   (Ctrl+S)"))).toContain("stays locked until they save or leave");
   });
 });
 
@@ -314,6 +335,18 @@ describe("A transaction code with a slash (V/08, V/10) is a transaction", () => 
     expect(allowed.run ? "" : allowed.refused).toContain("transaction V/08 is not in SAP_ALLOW_TCODES");
     expect(decide(policyFromEnv({ SAP_WRITE: "on", SAP_ALLOW_TCODES: "V/08" }), a, r).run).toBe(true);
   });
+  test("a namespace without its first slash is no transaction: the lists refuse it at startup, the okcode is not read as one", () => {
+    for (const entry of ["SAPAPO/SDP94", "ZABC/X1"])
+      for (const name of ["SAP_BLOCK_TCODES", "SAP_ALLOW_TCODES"])
+        expect(() => policyFromEnv({ SAP_WRITE: "on", [name]: entry })).toThrow(/is not a transaction code \(VA03, V\/08, \/SAPAPO\/SDP94; a namespace starts with \/\)/);
+    for (const entry of ["V/08", "VL/1", "/SAPAPO/SDP94"]) expect(policyFromEnv({ SAP_WRITE: "on", SAP_BLOCK_TCODES: entry }).blockTcodes).toEqual([entry]);
+    expect(okcodeKind("/nSAPAPO/SDP94").kind).toBe("unknown");
+    expect(okcodeKind("/n/SAPAPO/SDP94")).toEqual({ kind: "transaction", tcode: "/SAPAPO/SDP94" });
+    const blocked = policyFromEnv({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "/SAPAPO/SDP94" });
+    const a = normalizeAction({ do: "okcode", value: "/n/SAPAPO/SDP94" });
+    const v = decide(blocked, a, webRated(MENU_WEB, { do: "okcode", value: "/n/SAPAPO/SDP94" }));
+    expect(v.run ? "" : v.refused).toContain("transaction /SAPAPO/SDP94 is blocked");
+  });
   test("an okcode the server cannot classify: nothing was sent, no lock and no hand-over, also on a view in change mode", () => {
     for (const value of ["/nV/08 X=1", "=ZZFOO"]) {
       const a = normalizeAction({ do: "okcode", value });
@@ -399,6 +432,23 @@ describe("Web Dynpro: OK of a search's select options takes the conditions into 
     expect(wdaRisk({ sid: "", label: "OK", states: ["emphasized"] }, conditions([], "Delete View"))).toBe("commit");
     expect(wdaRisk({ sid: "", label: "OK", states: ["emphasized"] }, { name: "popup1", title: "Confirm", controls: [] })).toBe("commit");
     expect(wdaRisk({ sid: "powl_ui_comp.ibo_wda_inbox.powl:master_content.btn_ok", label: "OK", states: ["emphasized"] })).toBe("commit");
+  });
+  test("still refused: a dialog the FPM search opens outside its select options (Organize Saved Searches, Personalize)", () => {
+    const ORG = "fpm_search_uibb_x.s_epm_fpm_po.fpm_search_uibb_epm_po_ovp_search_cfg_00_:v_organize";
+    const organize = (title: string): Partial<WdaWindow> => ({
+      name: "popup1",
+      title,
+      controls: [
+        { kind: "table", sid: `${ORG}.tbl_saved_searches`, label: "Saved Searches", states: [], dom: "a" },
+        { kind: "field", sid: `${ORG}.inp_name`, label: "Name", value: "My open orders", states: ["edit"], dom: "b" },
+        { kind: "checkbox", sid: `${ORG}.cb_default`, label: "Default", value: "true", states: ["edit"], dom: "c" },
+        { kind: "button", sid: `${ORG}.btn_delete`, label: "Delete", states: [], dom: "d" },
+        { kind: "button", sid: "", label: "Cancel", states: [], dom: "e" },
+      ],
+    });
+    for (const [lang, title, ok] of [["EN", "Organize Saved Searches", "OK"], ["EN", "Personalize Search", "OK"], ["DE", "Gespeicherte Suchen verwalten", "OK"], ["DE", "Gespeicherte Suchen verwalten", "Weiter"]] as const)
+      expect([title, ok, wdaRisk({ sid: "", label: ok, states: ["emphasized"] }, organize(title), lang)]).toEqual([title, ok, "commit"]);
+    expect(wdaRisk({ sid: `${ORG}.btn_ok`, label: "OK", states: ["emphasized"] }, organize("Organize Saved Searches"))).toBe("commit");
   });
 });
 

@@ -1594,7 +1594,8 @@ export function okcodeKind(value: string | undefined): Okcode {
   if (CLOSES.test(u)) return { kind: "closes" };
   const { starts, name, rest } = okcodeStart(u);
   // A transaction alone; with parameters, a "*" or a command after the start, what it runs is unknown ("/nVA03 X=1", "/n*VA03", "/n/h").
-  if (starts.length && !rest && !starts.includes("*") && /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]*$|^[A-Z0-9_.]+\/[A-Z0-9_.]+$/.test(name)) return { kind: "transaction", tcode: name };
+  // A slash inside only after one or two characters ("V/08"), as the lists take it: "/nSAPAPO/SDP94" is no transaction.
+  if (starts.length && !rest && !starts.includes("*") && /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]*$|^[A-Z0-9]{1,2}\/[A-Z0-9_.]+$/.test(name)) return { kind: "transaction", tcode: name };
   if (starts.length || u.startsWith("/")) return { kind: "unknown", code: u };
   if (safeCode(u)) return { kind: "safe" };
   if (commitCode(u)) return { kind: "commit" };

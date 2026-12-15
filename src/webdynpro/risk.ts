@@ -187,10 +187,12 @@ export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) =>
 const DIALOG_HINT = "if you only want it gone, press its Cancel or No, or key Escape";
 
 /**
- * The select options of a search (WD select options 2.0, an FPM search): their parts by stable id, not a POWL's
- * worklist, whose buttons act on objects.
+ * The select options of a search (WD select options 2.0, an FPM search's conditions): a control of the component
+ * itself, by the first part of its stable id, not a POWL's worklist, whose buttons act on objects. Not a sid that only
+ * runs under the FPM search's usage ("fpm_search_uibb_x.<app>..."): that may be any dialog the search opens (Organize
+ * Saved Searches, Personalize), whose OK may keep a setting.
  */
-const SELECT_OPTIONS_SID = /(?:^|[._:])(?:wd_select_options|wdr_select_options|wdr_selopt|fpm_search_uibb)/;
+const SELECT_OPTIONS_SID = /^(?:wd_select_options|wdr_select_options|wdr_selopt)\w*\./;
 /** Text of a window that may say what its OK does: its title, labels and values (a question, a warning). */
 const windowText = (w: WdaWindow) => [w.title, ...w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").flatMap((c) => [c.label, c.value ?? ""])].map(plain).join(" ");
 /**
