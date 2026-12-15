@@ -35,13 +35,19 @@
  *   names in braces. Toolbar buttons keep a line each, with their whole name
  *   and key: putting a toolbar on one line saved nothing once the ids were
  *   short (measured), and leaving the key out lost what an icon button shows.
+ *   Not the ones SAP shows greyed out: a window's are one line, `greyed out
+ *   (SAP does not offer these now): Text {id}, ...`, without keys; nor the
+ *   ones behind the toolbar's "More" or ">>": one line, `behind "More": Text
+ *   {id} (key), ...` (field test 2026-12-15: 31 of 64 runs called the lists
+ *   noise). The full view, which the guard reads, keeps a line each.
  * - **Dropdowns.** The current entry, and its entries when it has
  *   DROPDOWN_OPTIONS or fewer (a mandatory Type of 12 entries is picked
  *   without a second call); a longer list is counted, and its entries come
  *   from `{"do":"combo","id":...}` without a key, or sap_look with the
  *   dropdown's id.
  * - **Grids.** Columns that are empty in every row shown are named once,
- *   with their titles, instead of repeated as empty cells.
+ *   with their titles, instead of repeated as empty cells; more than
+ *   EMPTY_NAMED are counted, with how to read or name them.
  * - **Behind a popup,** the main window keeps only what it shows (fields
  *   with a value, checked boxes, the selected tab, the status bar): buttons,
  *   menus, empty fields and list rows there cannot be used until the popup
@@ -599,6 +605,9 @@ function foldEmptyColumns(lines: string[]): string[] {
 export const GRID_COLUMNS = 15;
 /** The ids of the columns left out that a grid's line names; more are counted only. */
 const NAMED_LEFT_OUT = 80;
+/** The columns empty in every row shown that a grid's line names; more are counted, with how to read them. */
+export const EMPTY_NAMED = 20;
+const emptyCounted = (n: number) => `; ${n} more columns are empty in these rows (sap_look "cols" reads any of them by id or title; full=true names them)`;
 
 /**
  * A grid with more than `max` columns (SE16N on EKPO: 385, each row some 600
@@ -631,16 +640,18 @@ export function foldWideGrids(lines: string[], max: number): string[] {
       if (!r) break;
       rows.push({ prefix: r[1] ?? "", cells: (r[2] ?? "").split(" | ") });
     }
+    const emptyNames = emptySuffix ? emptySuffix.slice("; empty in these rows: ".length).split(" | ") : [];
     if (cols.length <= max || rows.some((r) => r.cells.length !== cols.length)) {
-      out.push(head);
+      out.push(emptyNames.length > EMPTY_NAMED ? `${headPrefix}${cols.join(" | ")}${emptyCounted(emptyNames.length)}` : head);
       continue;
     }
     const idsOf = (xs: string[]) => xs.map((c) => c.split("=", 1)[0] ?? c);
     const named = (ids: string[]) => (ids.length > NAMED_LEFT_OUT ? `${ids.slice(0, NAMED_LEFT_OUT).join(", ")}, ... (sap_look full=true with the id names all)` : ids.join(", "));
     const ids = idsOf(cols.slice(max));
-    // The columns empty in every row shown, by id too: SE16N on EKPO has some 200.
-    const empty = emptySuffix ? idsOf(emptySuffix.slice("; empty in these rows: ".length).split(" | ")) : [];
-    const emptyPart = empty.length ? `; ${empty.length} columns empty in these rows: ${named(empty)}` : "";
+    // The columns empty in every row shown, by id; more than EMPTY_NAMED counted only (SE16N on LIKP: 199 named on
+    // every answer, field test 2026-12-15).
+    const empty = idsOf(emptyNames);
+    const emptyPart = empty.length > EMPTY_NAMED ? emptyCounted(empty.length) : empty.length ? `; ${empty.length} columns empty in these rows: ${empty.join(", ")}` : "";
     out.push(`${headPrefix}${cols.slice(0, max).join(" | ")}; ${ids.length} more columns, read with sap_look id and "cols" (ids or titles): ${named(ids)}${emptyPart}`);
     for (const r of rows) out.push(`${r.prefix}${r.cells.slice(0, max).join(" | ")}`);
     i = j - 1;
@@ -843,6 +854,20 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
         add(i, `${window}|${owner}`, `${handleOf(owner)}  toolbar  `, `${name.replace(/ {2}\(/, " (")} {${short(id)}}${last.startsWith("dbtn") ? " (menu)" : ""}${greyed ? " (greyed out)" : ""}`);
         return;
       }
+      // Greyed out (31 of 64 field-test runs called the lists noise, 2026-12-15): the window's in one line, each by
+      // its name and id, for when SAP offers it later (a row selected). Not its key: it takes none now.
+      if (greyed) {
+        const plain = named.replace(GREYED, "").replace(BEHIND, "").replace(/\s+/g, " ").trim().replace(KEY_END, "");
+        add(i, `${window}|greyed`, GREYED_LINE, `${plain} {${short(id)}}`);
+        return;
+      }
+      // Behind the toolbar's "More" (SAP GUI) or ">>" (Web GUI): the window's in one line, with names, ids and keys.
+      const behind = BEHIND_NOTE.exec(named)?.[1];
+      if (behind) {
+        const plain = keyText(named.replace(BEHIND, "").replace(/\s+/g, " ").trim());
+        add(i, `${window}|behind ${behind}`, `behind ${behind}: `, plain.replace(/ (\([^()]*\))$/, ` {${short(id)}} $1`).replace(/^([^{]*)$/, `$1 {${short(id)}}`));
+        return;
+      }
       // Any other button: its name as above, its key as SAP GUI and DIAG name it (a popup's Cancel is F12 too).
       const line = `${id}  button  ${named.replace(/\(Escape\)(?=  \(|$)/, "(F12)")}`;
       if (line !== l) renamed.set(i, line);
@@ -874,6 +899,11 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
 
 /** How a button the screen shows greyed out says so (src/sapgui/format.ts, the Web GUI reader). */
 const GREYED = "  (greyed out: SAP does not offer it now)";
+/** The line of a window's greyed-out buttons (views.ts chromeOf keys on its start). */
+export const GREYED_LINE = "greyed out (SAP does not offer these now): ";
+/** A button behind the toolbar's "More" (SAP GUI) or ">>" (Web GUI), as the readers note it. */
+const BEHIND_NOTE = /  \(behind ("More"|">>")\)/;
+const BEHIND = new RegExp(BEHIND_NOTE.source, "g");
 
 export function compact(full: string, options: CompactOptions = {}): string {
   const opt: CompactOptions = { handles: true, chrome: true, repeatedButtons: true, dropdowns: true, lists: true, listColumns: true, emptyColumns: true, shortRows: true, emptyRuns: true, maxChars: DEFAULT_MAX_CHARS, ...options };

@@ -68,7 +68,8 @@ export function labelOn(view: string | undefined, id: unknown): string {
   let window = "wnd[0]";
   for (const l of view.split("\n")) {
     if (l.startsWith("WINDOW ")) window = /^WINDOW (\S+)/.exec(l)?.[1] ?? window;
-    const line = /^(\S+) {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim());
+    // Also a window's greyed-out buttons and those behind "More" or ">>", one line each (core/compact.ts): no line id.
+    const line = /^(\S+) {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim()) ?? /^()(?:behind (?:"More"|">>")|greyed out \(SAP does not offer these now\)): (.*)$/.exec(l.trim());
     if (!line) continue;
     if (wantWindow && wantWindow !== window) continue;
     for (const m of (line[2] ?? "").matchAll(/(?:^|, )([^{]*?) \{([^{}]+)\}/g)) {

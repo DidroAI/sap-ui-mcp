@@ -7,6 +7,7 @@
  * closed leads back to the screen below it, which the agent saw before the
  * popup: the changes are then counted from that view, and the header says so.
  */
+import { GREYED_LINE } from "./compact.js";
 import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameApp, sameScreen } from "./diff.js";
 import { markSetBySap, SetBySap } from "./setbysap.js";
 
@@ -273,7 +274,8 @@ export interface HintMemory {
 /**
  * A window's menu bar, standard toolbar or function keys line: the compact
  * view's `mbar  menubar  `, `tbar[0]  toolbar  `, `keys  keys  ` (every
- * surface), or the DIAG full view's `menu: `, `keys: `, `toolbar: `,
+ * surface), its greyed-out buttons and those behind "More" or ">>" (compact
+ * view of SAP GUI scripting and Web GUI), or the DIAG full view's `menu: `, `keys: `, `toolbar: `,
  * `greyed out (SAP does not offer...): ` (src/diag/view.ts windowLines).
  * `kind` keys it; `head` is what the line keeps when its rest is "as listed
  * before".
@@ -285,6 +287,10 @@ function chromeOf(line: string): { kind: string; head: string } | undefined {
   if (line.startsWith("SHELL ")) return { kind: "SHELL", head: "SHELL " };
   const compact = /^(?:wnd\[\d+\]\/)?(mbar {2}menubar|tbar\[0\] {2}toolbar|keys {2}keys) {2}/.exec(line);
   if (compact) return { kind: compact[1] as string, head: compact[0] };
+  // A window's greyed-out buttons and those behind the toolbar's "More" or ">>", one line each (core/compact.ts).
+  if (line.startsWith(GREYED_LINE)) return { kind: "greyed", head: GREYED_LINE };
+  const behind = /^behind (?:"More"|">>"): /.exec(line);
+  if (behind) return { kind: behind[0], head: behind[0] };
   const kind = /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
   return kind ? { kind, head: `${kind}: ` } : undefined;
 }

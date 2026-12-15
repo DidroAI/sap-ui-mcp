@@ -71,7 +71,7 @@ See [Web Dynpro](../guides/web-dynpro.md#the-view).
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
+| greyed out, takes no click | the buttons of a window share a line, `greyed out (SAP does not offer these now): Text {id}, ...` (full view: a line each); in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
@@ -97,7 +97,11 @@ for a value help. A field without `(f4)` there can still have one.
 
 The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
 answers as `sap_look` does, on the screen after the step before it. It is
-never judged by the guard, and changes no other step's verdict.
+never judged by the guard, and changes no other step's verdict. When the
+screen has not changed since, the screen at the end of the answer leaves out
+the rows the step printed (`(rows 0 to 20: unchanged since step 2, which read
+them above)`); after a step with `full` and nothing else, the answer says the
+screen is unchanged since that step.
 
 `sap_look` with an `id` reads one control, and with a `query` part of the
 screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.
@@ -210,12 +214,13 @@ Nothing the screen shows is left out without a way to get it:
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
 | The standard toolbar, a tab strip, a control's toolbar: one line each, `Text {id}`; a greyed-out button of the standard toolbar is left out | `full: true` gives a line per button or tab |
+| The other greyed-out buttons of a window share one line, `greyed out (SAP does not offer these now): Text {id}, ...`; the buttons behind the toolbar's "More" or ">>" another, `behind "More": Text {id} (key), ...` | each keeps its id; `full: true` gives a line per button |
 | An empty read-only text field that only names what another field holds (no label of its own, or that of a field with a value or input) is left out | `full: true` |
 | A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column; a cell that takes input with its id instead (`"Texte" {txt[0,4]}`) | cells are `lbl[col,row]`, input cells `txt[col,row]`; `full: true` gives one line per cell |
-| A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
+| A grid names the columns that are empty in every row shown once, with their titles; more than 20 are counted, not named | `sap_look` with the grid's `id` and `cols` reads any of them; `full: true` gives every cell |
 | Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar; a popup behind the popup in front keeps its elements, not its keys | `full: true`; nothing behind the popup in front can be used until it closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
