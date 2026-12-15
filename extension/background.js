@@ -1778,7 +1778,7 @@ function agentText(reason, sys, sapMessage = "", extra = {}) {
     case "wrong_password":
       return `SAP refused the user name or password for ${who}.${said} The extension will not try this password again, so that the user is not locked. Ask the user to update the password of ${sys.name} in the extension's side panel (Edit), or to log on in the tab themselves. Do not ask for the password.`;
     case "user_locked":
-      return `SAP says ${sys.user || "the user"} is locked on ${sys.name}.${said} Ask the user to have it unlocked (their SAP administrator, transaction SU01), then to click Log on in the extension's side panel. Do not retry.`;
+      return `SAP says ${sys.user || "the user"} is locked on ${sys.name}.${said} Ask the user to have it unlocked (their SAP administrator, transaction SU01), then to click Try again in the extension's side panel. Do not retry.`;
     case "password_change":
       return `SAP asks ${who} for a new password. Ask the user to change it in the tab that is now in front, then to save the new password in the extension's side panel (Edit ${sys.name}). Do not retry before that.`;
     case "multiple_logon":

@@ -120,7 +120,13 @@ const WRITE_LINE = {
   on: () => "Saves run without asking.",
 };
 
+// What the status shows now. The poll draws it every second: drawn again only when it changed, else its
+// buttons would lose the keyboard focus and screen readers would hear the live region again.
+let statusDrawn = "";
 function setStatus({ dot = "", title, detail = "", tone = "", shimmer = false, help = false, actions = [] }) {
+  const drawn = JSON.stringify([dot, tone, title, detail, shimmer, help, actions.map((a) => a.textContent)]);
+  if (drawn === statusDrawn) return;
+  statusDrawn = drawn;
   $("status").className = `status ${tone}`;
   const d = $("status-dot");
   d.className = `dot ${dot}`;
@@ -161,8 +167,8 @@ function renderStatus(s) {
     return setStatus({
       dot: "accent",
       tone: "accent",
-      title: "Another agent app is connected",
-      detail: "Your agent talks to one Chrome at a time. Close the other app or Chrome profile, then reconnect.",
+      title: "Your agent is connected to another Chrome",
+      detail: "It works with one Chrome at a time. Close the other Chrome or profile, then click Reconnect.",
       actions: [el("button", { class: "btn", type: "button", onclick: () => send({ cmd: "reconnect" }).then(() => setTimeout(refresh, 300)) }, "Reconnect")],
     });
   }
@@ -350,7 +356,7 @@ $("pair-form").addEventListener("submit", async (e) => {
 // What SAP answered last, as the row says it, and the one action that helps.
 const ISSUE = {
   wrong_password: { type: "error", text: "SAP rejected the saved password.", action: "password" },
-  user_locked: { type: "error", text: "SAP says the user is locked. Once it's unlocked, log on again." },
+  user_locked: { type: "error", text: "The user is locked.", then: "Try again once it's unlocked.", label: "Try again" },
   password_change: { type: "warning", text: "SAP asks for a new password. Change it in the tab, then save it here.", action: "password" },
   multiple_logon: { type: "warning", text: "SAP asks whether to end your other logons. Answer in the tab." },
   identity_provider: { type: "warning", text: "Sign in on your organization's sign-in page in the tab." },
@@ -358,13 +364,15 @@ const ISSUE = {
   timeout: { type: "warning", text: "SAP didn't answer within a minute. Check your VPN or the address." },
   sap_error: { type: "error", text: "SAP answered with an error page." },
   refused: { type: "error", text: "SAP didn't log you on." },
+  // Before anything was opened; the row does not keep it, so a note says it.
+  password_unreadable: { type: "error", text: "The saved password could not be read. Edit the system and type its password again." },
 };
 
 function issueOf(x) {
   const i = x.logonIssue && ISSUE[x.logonIssue.reason];
   if (!i) return null;
   const sap = x.logonIssue.message && ["user_locked", "refused", "sap_error"].includes(x.logonIssue.reason) ? ` SAP says: "${x.logonIssue.message}"` : "";
-  return { ...i, text: i.text + sap };
+  return { ...i, text: i.text + sap + (i.then ? `${sap ? "." : ""} ${i.then}` : "") };
 }
 
 /** The row's one button: Go to tab when open, Log on with a saved password, else Open. After SAP rejected
@@ -374,7 +382,7 @@ function primaryOf(x) {
   const logsOn = x.passwordIn && !x.sso;
   if (x.open && !x.loggingOn && !opening.has(x.id)) return { label: "Go to tab", run: () => openSystem(x) };
   if (issue && issue.action === "password") return { label: "Update password", run: () => startEdit(x, null, "password") };
-  return { label: logsOn ? "Log on" : "Open", run: () => openSystem(x) };
+  return { label: (issue && issue.label) || (logsOn ? "Log on" : "Open"), run: () => openSystem(x) };
 }
 
 /** "Client 100; User TESTER": the second line of a row. */
@@ -535,8 +543,22 @@ async function openSystem(x) {
   if (r.ok) {
     const text = { logged_on: `Logged on${x.user ? ` as ${x.user}` : ""}.`, already: "Switched to its tab.", sso: "Opened.", needs_user: "Log on in the tab." }[r.state] || "Opened.";
     flash(x.id, { text, type: r.state === "needs_user" ? "" : "success" }, 4000);
-  } else if (!r.reason || !ISSUE[r.reason]) flash(x.id, { text: r.error, type: "error" }, 15000);
-  refresh();
+    refresh();
+    return;
+  }
+  // SAP's answer stays in the row (its logon issue); anything else gets a note, in the user's words when
+  // there are some: r.error is written for the agent ("Ask the user to open the side panel").
+  await refresh();
+  const now = state && state.systems.find((y) => y.id === x.id);
+  if (now && now.logonIssue && now.logonIssue.reason === r.reason) {
+    // The same answer as before (a user still locked): the row looks as it did, so it is said again.
+    const issue = issueOf(now);
+    if (issue) announce(issue.text);
+    return;
+  }
+  flash(x.id, { text: (ISSUE[r.reason] && ISSUE[r.reason].text) || r.error, type: "error" }, 15000);
+  // Only the rows: after a failed refresh, render(state) would draw the old status over its error.
+  if ($("menu").hidden) renderSystems(state);
 }
 
 async function removeSystem(x) {
@@ -913,20 +935,25 @@ $("automation-close").addEventListener("click", () => {
 let recordSaid = ""; // the last answer to Start or Stop
 let recordBusy = false;
 
+function put(node, key, value) {
+  if (node[key] !== value) node[key] = value;
+}
+
 function renderRecord(s) {
   const v = recordView(s, recordSaid);
   $("record").hidden = v.hidden;
   if (v.hidden) return;
   $("record").classList.toggle("on", v.on);
-  $("record-dot").className = v.on ? "dot danger" : "dot";
-  $("record-title").textContent = v.title;
-  $("record-detail").textContent = v.detail;
+  // Drawn every second, and a live region: only what changed is written, so screen readers hear it once.
+  put($("record-dot"), "className", v.on ? "dot danger" : "dot");
+  put($("record-title"), "textContent", v.title);
+  put($("record-detail"), "textContent", v.detail);
   $("record-actions").hidden = !v.button;
   if (v.button) {
     const b = $("record-btn");
-    b.textContent = v.button.label;
+    put(b, "textContent", v.button.label);
     b.dataset.action = v.button.action;
-    b.className = v.button.action === "stop" ? "btn danger" : "btn primary";
+    put(b, "className", v.button.action === "stop" ? "btn danger" : "btn primary");
     b.disabled = v.button.disabled || recordBusy;
   }
 }

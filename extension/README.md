@@ -125,7 +125,7 @@ The extension submits SAP's logon form once per request, and never guesses.
 | SAP says | The panel shows | What to do |
 | --- | --- | --- |
 | Wrong user name or password | "SAP refused the saved password." | Click **Update Password** and save the right one. Until you do, the extension does not try that password again, so your user is not locked. |
-| User is locked | "SAP says the user is locked." | Have it unlocked (your SAP administrator, SU01), then click **Log On**. |
+| User is locked | "The user is locked." and SAP's own message | Have it unlocked (your SAP administrator, SU01), then click **Try again**. |
 | Password expired, choose a new one | "SAP asks for a new password." | Change it in the tab, then save the new one here. |
 | You are already logged on elsewhere | "SAP asks whether to end your other logons." | Answer in the tab, or tell your agent to keep the other logons. The extension never ends them on its own. |
 | A company sign-in page (Azure AD, Okta…) | "Sign in on your organization's sign-in page in the tab." | Sign in there; the extension types nothing on another site. |
@@ -219,8 +219,8 @@ pairing code stays (in the server's settings folder), for the server. Then, in
   app. A Chrome that was asleep connects within 30 seconds; opening the
   panel wakes it at once.
 - **"Pair again":** this extension and your agent hold different codes; click **Pair**.
-- **"Another agent app is connected":** another agent app holds the extension. Close it, then click
-  **Reconnect** under **Settings**.
+- **"Your agent is connected to another Chrome":** it works with one Chrome at a time. Close the
+  other Chrome or profile, then click **Reconnect**.
 - **The helper stopped working after switching Node.js** (Homebrew, nvm,
   Volta): run the install command again.
 - **The browser is closed:** on a Mac or Windows the agent starts it when
