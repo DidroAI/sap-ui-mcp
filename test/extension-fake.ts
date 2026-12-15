@@ -56,6 +56,13 @@ export class Client {
     if (this.outbound) this.ws.send(this.outbound.seal(JSON.stringify(msg)), { binary: true });
     else this.ws.send(JSON.stringify(msg));
   }
+  /** Sends the messages in one TCP write, so the peer reads them in one chunk (as under load, when frames queue up). */
+  sendTogether(msgs: Msg[]): void {
+    const socket = (this.ws as unknown as { _socket: { cork(): void; uncork(): void } })._socket;
+    socket.cork();
+    for (const m of msgs) this.send(m);
+    socket.uncork();
+  }
   /** The first queued message that matches, removed from the queue. */
   async next(pred: (m: Msg) => boolean = () => true, ms = 3000): Promise<Msg> {
     const deadline = Date.now() + ms;
@@ -91,6 +98,8 @@ export class FakeExtension {
   /** The SAP systems registered in it, as its "systems" answer lists them. */
   systems: { name: string; logon?: string }[] = [];
   onCdp: CdpHandler = () => ({});
+  /** Answers a "cdp" request itself, with `reply` (the bridge to a real tab: in the handler that gets Chrome's answer). */
+  bridgeCdp?: (req: Msg, reply: (m: Msg) => void) => void;
   onAttach?: (req: Msg) => Msg | Promise<Msg>;
   /** The relay's hello. */
   hello: Msg = {};
@@ -117,6 +126,7 @@ export class FakeExtension {
   private async answer(req: Msg): Promise<void> {
     if (typeof req.id !== "number") return;
     this.requests.push(req);
+    if (req.type === "cdp" && this.bridgeCdp) return this.bridgeCdp(req, (m) => this.client.send({ id: req.id, ...m }));
     try {
       let result: Msg;
       if (req.type === "tabs") result = { tabs: this.tabs };
@@ -165,19 +175,28 @@ export async function realTab(dataDir: string, url: string, title: string, clean
   const tab: ExtensionTab = { tabId: 1, targetId: target.targetId, url, title };
   const serve = (ext: FakeExtension) => {
     const children = new Set<string>();
+    // As chrome.debugger does: an answer goes out in the handler that gets it, before the events Chrome sent after it.
+    const bridged = new Map<number, (m: Msg) => void>();
+    ext.bridgeCdp = (req, reply) => {
+      const id = ++rawId;
+      bridged.set(id, reply);
+      raw.send({ id, method: req.method, params: req.params ?? {}, sessionId: req.sessionId ?? tabSession });
+    };
     raw.ws.on("message", (data) => {
       const m = JSON.parse(data.toString());
+      const reply = typeof m.id === "number" ? bridged.get(m.id) : undefined;
+      if (reply) {
+        bridged.delete(m.id);
+        raw.drop((q) => q.id === m.id);
+        reply(m.error ? { error: { message: m.error.message, code: m.error.code } } : { result: { result: m.result } });
+        return;
+      }
       if (m.id !== undefined || !m.method) return;
       if (m.sessionId !== tabSession && !children.has(m.sessionId)) return;
       if (m.method === "Target.attachedToTarget") children.add(m.params.sessionId);
       if (m.method === "Target.detachedFromTarget") children.delete(m.params.sessionId);
       ext.send({ type: "event", tabId: 1, method: m.method, params: m.params, ...(m.sessionId !== tabSession ? { sessionId: m.sessionId } : {}) });
     });
-    ext.onCdp = async (req) => {
-      const r = await rawCall(req.method, req.params ?? {}, req.sessionId ?? tabSession);
-      if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
-      return r.result;
-    };
     // Keep the raw queue from growing: events are relayed by the listener above.
     const drain = setInterval(() => raw.drop((m) => m.id === undefined), 50);
     cleanup.push(() => clearInterval(drain));

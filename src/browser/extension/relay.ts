@@ -165,10 +165,8 @@ export class CdpError extends Error {
   }
 }
 
-interface Pending {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-}
+/** Called in the handler of the extension's frame that answers: nothing the extension sent after it is handled first. */
+type Settle = (error: CdpError | undefined, result?: unknown) => void;
 
 interface Extension {
   ws: WebSocket;
@@ -176,7 +174,7 @@ interface Extension {
   send(msg: Params): void;
   version: string;
   userAgent: string;
-  pending: Map<number, Pending>;
+  pending: Map<number, Settle>;
   nextId: number;
   lastSeen: number;
 }
@@ -482,7 +480,7 @@ export class ExtensionRelay {
       } catch {
         return;
       }
-      if (isObject(msg)) void this.onCdpCommand(msg as CdpMessage);
+      if (isObject(msg)) this.onCdpCommand(msg as CdpMessage);
     });
     ws.on("close", () => {
       if (this.cdp === ws) this.cdpGone();
@@ -493,7 +491,7 @@ export class ExtensionRelay {
   private extensionGone(): void {
     const ext = this.ext;
     this.ext = undefined;
-    if (ext) for (const p of ext.pending.values()) p.reject(new CdpError("The SAP UI MCP extension disconnected"));
+    if (ext) for (const settle of ext.pending.values()) settle(new CdpError("The SAP UI MCP extension disconnected"));
     this.tabs.clear();
     this.aliases.clear();
     this.cdp?.close(1011, "the SAP UI MCP extension disconnected");
@@ -618,21 +616,27 @@ export class ExtensionRelay {
 
   /** Sends a request to the extension; resolves with its `result`. */
   private request(type: string, fields: Params = {}, timeoutMs = this.requestTimeoutMs): Promise<unknown> {
+    return new Promise((resolve, reject) => this.call(type, fields, timeoutMs, (error, result) => (error ? reject(error) : resolve(result))));
+  }
+
+  /**
+   * Sends a request to the extension; `settle` gets its answer synchronously, in the handler of the frame that
+   * carries it. A CDP client relies on that: a session's events the extension sent after an answer must not
+   * reach the client before it (a promise hop would let the events of the same chunk go first).
+   */
+  private call(type: string, fields: Params, timeoutMs: number, settle: Settle): void {
     const ext = this.ext;
-    if (!ext) return Promise.reject(new CdpError("The SAP UI MCP extension is not connected"));
+    if (!ext) return settle(new CdpError("The SAP UI MCP extension is not connected"));
     const id = ++ext.nextId;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (ext.pending.delete(id)) reject(new CdpError(`The SAP UI MCP extension did not answer "${type}" within ${Math.round(timeoutMs / 1000)} s`));
-      }, timeoutMs);
-      timer.unref?.();
-      const done = <T>(f: (v: T) => void) => (v: T) => {
-        clearTimeout(timer);
-        f(v);
-      };
-      ext.pending.set(id, { resolve: done(resolve), reject: done(reject) });
-      ext.send({ ...fields, id, type });
+    const timer = setTimeout(() => {
+      if (ext.pending.delete(id)) settle(new CdpError(`The SAP UI MCP extension did not answer "${type}" within ${Math.round(timeoutMs / 1000)} s`));
+    }, timeoutMs);
+    timer.unref?.();
+    ext.pending.set(id, (error, result) => {
+      clearTimeout(timer);
+      settle(error, result);
     });
+    ext.send({ ...fields, id, type });
   }
 
   private onExtensionMessage(msg: Params): void {
@@ -640,11 +644,11 @@ export class ExtensionRelay {
     if (!ext) return;
     ext.lastSeen = Date.now();
     if (typeof msg.id === "number") {
-      const p = ext.pending.get(msg.id);
-      if (!p) return;
+      const settle = ext.pending.get(msg.id);
+      if (!settle) return;
       ext.pending.delete(msg.id);
-      if (isObject(msg.error)) p.reject(new CdpError(String(msg.error.message ?? "extension error"), typeof msg.error.code === "number" ? msg.error.code : -32000, typeof msg.error.reason === "string" ? msg.error.reason : undefined));
-      else p.resolve(msg.result);
+      if (isObject(msg.error)) settle(new CdpError(String(msg.error.message ?? "extension error"), typeof msg.error.code === "number" ? msg.error.code : -32000, typeof msg.error.reason === "string" ? msg.error.reason : undefined));
+      else settle(undefined, msg.result);
       return;
     }
     switch (msg.type) {
@@ -720,19 +724,23 @@ export class ExtensionRelay {
     const running = this.attaching.get(tabId);
     if (running) return running;
     const cdp = this.cdp;
-    const p = (async () => {
-      const result = await this.request("attach", { tabId });
-      const tab = isObject(result) && isObject(result.tab) ? (result.tab as unknown as ExtensionTab) : this.tabs.get(tabId)?.tab;
-      if (!tab) throw new CdpError(`The extension did not describe tab ${tabId}`);
-      if (this.cdp !== cdp || !this.cdp || !this.tabs.has(tabId)) {
-        // Playwright left or the tab was removed while the debugger attached: leave the tab as it was.
-        this.request("detach", { tabId }).catch(() => {});
-        return;
-      }
-      const state = this.remember(tab);
-      state.attached = true;
-      if (this.autoAttach) this.toCdp({ method: "Target.attachedToTarget", params: { sessionId: `tab-${tabId}`, targetInfo: this.targetInfo(state.tab), waitingForDebugger: false } });
-    })().finally(() => this.attaching.delete(tabId));
+    // Settled in the answer's own handler, so the tab's events the extension sent after it are forwarded, not dropped.
+    const p = new Promise<void>((resolve, reject) =>
+      this.call("attach", { tabId }, this.requestTimeoutMs, (error, result) => {
+        if (error) return reject(error);
+        const tab = isObject(result) && isObject(result.tab) ? (result.tab as unknown as ExtensionTab) : this.tabs.get(tabId)?.tab;
+        if (!tab) return reject(new CdpError(`The extension did not describe tab ${tabId}`));
+        if (this.cdp !== cdp || !this.cdp || !this.tabs.has(tabId)) {
+          // Playwright left or the tab was removed while the debugger attached: leave the tab as it was.
+          this.request("detach", { tabId }).catch(() => {});
+          return resolve();
+        }
+        const state = this.remember(tab);
+        state.attached = true;
+        if (this.autoAttach) this.toCdp({ method: "Target.attachedToTarget", params: { sessionId: `tab-${tabId}`, targetInfo: this.targetInfo(state.tab), waitingForDebugger: false } });
+        resolve();
+      }),
+    ).finally(() => this.attaching.delete(tabId));
     this.attaching.set(tabId, p);
     return p;
   }
@@ -762,25 +770,27 @@ export class ExtensionRelay {
     this.cdp.send(JSON.stringify(out));
   }
 
-  private async onCdpCommand(msg: CdpMessage): Promise<void> {
+  private onCdpCommand(msg: CdpMessage): void {
     const { id, sessionId } = msg;
+    const answer = (e: unknown, result?: unknown) =>
+      this.toCdp(e ? { id, sessionId, error: { code: e instanceof CdpError ? e.code : -32000, message: (e as Error).message } } : { id, sessionId, result });
     try {
       if (typeof msg.method !== "string") throw new CdpError("Message has no method", -32600);
-      const result = await this.dispatch(msg.method, isObject(msg.params) ? msg.params : {}, sessionId || undefined);
-      this.toCdp({ id, sessionId, result });
+      const params = isObject(msg.params) ? msg.params : {};
+      if (!sessionId || this.browserSessions.has(sessionId)) {
+        this.browserCommand(msg.method, params, sessionId || undefined).then((r) => answer(undefined, r), answer);
+        return;
+      }
+      const route = this.route(sessionId);
+      if (!route) throw new CdpError(`No session with given id: ${sessionId}`);
+      const fields: Params = { tabId: route.tabId, method: msg.method };
+      if (route.child) fields.sessionId = route.child;
+      if (Object.keys(params).length) fields.params = params;
+      // Answered in the extension frame's own handler: before the session's events that came after it (SAP-88).
+      this.call("cdp", fields, this.requestTimeoutMs, (e, r) => answer(e, isObject(r) && isObject(r.result) ? r.result : {}));
     } catch (e) {
-      this.toCdp({ id, sessionId, error: { code: e instanceof CdpError ? e.code : -32000, message: (e as Error).message } });
+      answer(e);
     }
-  }
-
-  private dispatch(method: string, params: Params, sessionId: string | undefined): Promise<unknown> {
-    if (!sessionId || this.browserSessions.has(sessionId)) return this.browserCommand(method, params, sessionId);
-    const route = this.route(sessionId);
-    if (!route) throw new CdpError(`No session with given id: ${sessionId}`);
-    const fields: Params = { tabId: route.tabId, method };
-    if (route.child) fields.sessionId = route.child;
-    if (Object.keys(params).length) fields.params = params;
-    return this.request("cdp", fields).then((r) => (isObject(r) && isObject(r.result) ? r.result : {}));
   }
 
   /** The tab, and the child session on it, a client session id stands for. */

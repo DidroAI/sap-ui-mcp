@@ -437,6 +437,10 @@ itself and maps sessions:
   a real child session id (learned from `Target.attachedToTarget` events
   coming from a tab) → `cdp` with that `sessionId` to its tab.
 - Events from a tab → re-emitted with `sessionId:"tab-<tabId>"`, or the child session id.
+- Order: answers and events reach the CDP client in the order the extension sent them, as Chrome keeps a
+  session's answers and events (Playwright relies on it: an execution context announced before
+  `Page.getFrameTree`'s answer is dropped). The relay answers a `cdp` or `attach` request in the handler of
+  the frame that carries the answer, never after a promise hop.
 - Answers keep the client's `id` and `sessionId`.
 - Extension gone → the CDP client is closed (Playwright sees a disconnect).
 - CDP client gone → the relay detaches every tab (the yellow bar goes away).

@@ -544,6 +544,48 @@ describe("CDP emulation", () => {
     const r = await cdp.call("Runtime.evaluate", { expression: "1" }, "tab-5");
     expect(r.error.message).toContain("did not answer");
   });
+  // SAP-88: Playwright drops a context created before Page.getFrameTree's answer, so the page never gets a main world.
+  test("a session's answer and the events the extension sent after it reach the client in the extension's order", async () => {
+    const { cdp, ext } = await attachedSetup();
+    ext.onCdp = () => new Promise(() => {}); // answered below, in one chunk with the events
+    ext.client.listeners.push((m) => {
+      if (m.type !== "cdp" || typeof m.id !== "number") return;
+      const sid = m.sessionId ? { sessionId: m.sessionId } : {};
+      const answer = m.method === "Page.fail" ? { id: m.id, error: { message: "no", code: -32000 } } : { id: m.id, result: { result: { frameTree: { frame: { id: "F5" } } } } };
+      ext.client.sendTogether([
+        answer,
+        { type: "event", tabId: 5, ...sid, method: "Runtime.executionContextCreated", params: { context: { id: m.id } } },
+        { type: "event", tabId: 5, ...sid, method: "Page.loadEventFired", params: { timestamp: m.id } },
+      ]);
+    });
+    ext.send({ type: "event", tabId: 5, method: "Target.attachedToTarget", params: { sessionId: "CHILD1", targetInfo: { targetId: "F1", type: "iframe" }, waitingForDebugger: false } });
+    await cdp.event("Target.attachedToTarget");
+    const seen: Msg[] = [];
+    cdp.client.listeners.push((m) => seen.push(m));
+    const rounds: [string, string][] = [];
+    for (let i = 0; i < 10; i++) rounds.push(["Page.getFrameTree", "tab-5"], ["Page.getFrameTree", "CHILD1"], ["Page.fail", "tab-5"]);
+    for (const [method, session] of rounds) {
+      seen.length = 0;
+      const r = await cdp.call(method, {}, session);
+      await cdp.event("Page.loadEventFired");
+      cdp.client.drop(() => true);
+      expect(r.sessionId).toBe(session);
+      expect(seen.map((m) => m.method ?? (m.error ? "error" : "result"))).toEqual([method === "Page.fail" ? "error" : "result", "Runtime.executionContextCreated", "Page.loadEventFired"]);
+    }
+  });
+  test("a tab's events the extension sent right after its attach answer come out after the tab's announcement, not dropped", async () => {
+    const { cdp, ext } = await attachedSetup();
+    const TAB9: ExtensionTab = { tabId: 9, targetId: "T9", url: "https://sap.example/ui9", title: "VA03" };
+    ext.onAttach = () => new Promise(() => {}); // answered below, in one chunk with the event
+    ext.client.listeners.push((m) => {
+      if (m.type === "attach" && m.tabId === 9) ext.client.sendTogether([{ id: m.id, result: { tab: TAB9 } }, { type: "event", tabId: 9, method: "Page.loadEventFired", params: { timestamp: 9 } }]);
+    });
+    const seen: Msg[] = [];
+    cdp.client.listeners.push((m) => seen.push(m));
+    ext.send({ type: "tabAdded", tab: TAB9 });
+    expect((await cdp.event("Page.loadEventFired")).sessionId).toBe("tab-9");
+    expect(seen.map((m) => m.method)).toEqual(["Target.attachedToTarget", "Page.loadEventFired"]);
+  });
   test("a tab's events come out under its session; child sessions are learned and routed", async () => {
     const { cdp, ext } = await attachedSetup();
     ext.send({ type: "event", tabId: 5, method: "Page.loadEventFired", params: { timestamp: 1 } });
