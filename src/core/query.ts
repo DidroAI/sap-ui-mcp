@@ -153,6 +153,13 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     const rows = `0-${Math.min(n, MAX_READ_ROWS) - 1}`;
     return [`${m[1]} shows ${m[3]} of its ${n} rows: {"id":"${m[1]}","rows":"${rows}","query":${q}} searches ${n > MAX_READ_ROWS ? `rows ${rows}` : "them all"}`];
   });
+  // A grid or list whose view ends in "... N more rows (...): sap_look {...} reads them": that read, searched.
+  if (!found)
+    for (const l of lines) {
+      const call = isMore(l) ? /sap_look (\{"id":"[^"]+","rows":"[^"]+"\}) reads them/.exec(l)?.[1] : undefined;
+      const more = call && /^ +\.\.\. (\d+) more /.exec(l)?.[1];
+      if (call && more) partRead.push(`${JSON.parse(call).id} has ${more} more rows: ${call.slice(0, -1)},"query":${q}} searches them`);
+    }
   const unread = partRead.length ? ` Only the rows on screen were searched: ${partRead.slice(0, 2).join("; ")}.` : "";
   if (!found) {
     // Where else to look on a Fiori object page: its sections.

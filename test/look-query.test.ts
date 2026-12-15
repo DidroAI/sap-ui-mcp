@@ -81,6 +81,8 @@ describe("queryView", () => {
     // A match in it says so too; a table shown whole says nothing.
     expect(searchView(se16n, "Delivery").text.split("\n")[0]).toContain("Only the rows on screen were searched");
     expect(searchView(se16n.replace("rows 328 (visible 16)", "rows 2 (visible 16)"), "Sold-To").text).not.toContain("Only the rows");
+    // A grid whose view ends in "... N more rows": that read, with the query (SU3's parameters, live 2026-12-15).
+    expect(searchView(GUI, "nosuch").text.split("\n")[0]).toContain('Only the rows on screen were searched: cntlGRID1/shell has 90 more rows: {"id":"cntlGRID1/shell","rows":"3-92","query":"nosuch"} searches them.');
   });
   test("Fiori: a field, with the page and every container above it, and nothing else", () => {
     const r = queryView(FIORI, "payment terms");
@@ -131,7 +133,8 @@ describe("queryView", () => {
     expect(r).toStartWith('QUERY "Shipping Point": no line of 9 matches. Try a shorter word or a part of an id, or {"full":true,"query":"Shipping Point"} (every id)');
     expect(r).toContain('WINDOW wnd[0]  "Synthetic List"');
     expect(r).toContain("sbar  status");
-    expect(r).not.toContain("cntlGRID1");
+    // No line of the grid is kept (its first line names the read that searches its other rows).
+    expect(r.split("\n").slice(1).join("\n")).not.toContain("cntlGRID1");
     // Already the full view: no hint to search it.
     expect(queryView(GUI, "Shipping Point", { full: true })).not.toContain('"full":true');
   });

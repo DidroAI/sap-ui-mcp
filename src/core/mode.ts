@@ -42,7 +42,9 @@ export function modeLine(view: string, writesOff: boolean): string | undefined {
   if (main.some((l) => /^(?:wnd\[0\]\/)?usr {2}list {2}/.test(l)) || /\bPROGRAM SAPMSSY0\b/.test(lines[0] ?? "")) return undefined;
   const runs = main.some((l) => {
     const m = /^(?:wnd\[0\]\/)?(?:tbar\[1\]\/)?btn\[8\] {2}button {2}(.*)$/.exec(l);
-    return !!m && namesExecute((m[1] ?? "").split("  ")[0]);
+    const name = (m?.[1] ?? "").split("  ")[0];
+    // SE16N names its F8 "Online": it runs the selection.
+    return !!m && (namesExecute(name) || /^online(?:\s*\(F8\))?$/i.test(name?.trim() ?? ""));
   });
   const selection = main.some((l) => SELECTION_SCREEN_ID.test(l.split("  ")[0] ?? ""));
   if (!editingScreen({ toolbar: !!bar || buttons.length > 0, save, selection: selection || runs })) return undefined;

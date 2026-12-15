@@ -46,6 +46,8 @@ describe("the mode line", () => {
     // SE16N: F8 is "Online", and Save keeps a variant.
     const se16n = [HEAD, 'WINDOW wnd[0]  "General Table Display"', "tbar[0]  toolbar  Back {btn[3]} (F3), Save: Save as Variant {btn[11]} (Ctrl+S)", "btn[8]  button  Online (F8)"].join("\n");
     expect(modeLine(se16n, true)).toBeUndefined();
+    // ECC's SE16N: Save without "variant", F8 "Online".
+    expect(modeLine(se16n.replace("Save: Save as Variant", "Save"), true)).toBeUndefined();
   });
   test("a classic list (a report's output): no line", () => {
     const list = ["TRANSACTION V.14  PROGRAM SAPMSSY0  SCREEN 120  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Sales Orders Blocked for Delivery"', "tbar[0]  toolbar  Save {btn[11]} (Ctrl+S), Back {btn[3]} (F3)", "usr  list  3 rows"].join("\n");
