@@ -615,7 +615,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
-        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, its rows that hold it, all read ("BUKRS=1000": that column)'),
+        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("BUKRS=1000")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code loads MCP tools on demand; the two every task needs are there from the start.
