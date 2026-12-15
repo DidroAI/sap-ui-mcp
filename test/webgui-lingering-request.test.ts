@@ -129,6 +129,13 @@ describe.skipIf(!exe)("a request of a Web GUI frame that lingers", () => {
     expect(note).toStartWith("key Enter");
     expect(Date.now() - t0).toBeLessThan(2500);
     expect(await frame.evaluate(() => (window as unknown as { posted: string[] }).posted)).toEqual(["vkey/0"]);
+    // A key that moves in the page stays there; Enter after it reaches SAP and does not (a batch reads its status bar
+    // as SAP's answer then, SAP-144).
+    await act(webguiSessionOf(frame), { do: "key", key: "Tab", timeout: 3 });
+    expect(webguiSessionOf(frame).stayedInPage).toBe(true);
+    await failure(act(webguiSessionOf(frame), { do: "key", key: "Enter", timeout: 3 }));
+    expect(webguiSessionOf(frame).stayedInPage).toBe(false);
+    expect(await frame.evaluate(() => (window as unknown as { posted: string[] }).posted)).toEqual(["vkey/0", "vkey/0"]);
     // Typing waits for nothing either.
     expect(await failure(act(webguiSessionOf(frame), { do: "set", id: "ctxtZ-DATE", value: "12/08/2026", timeout: 3 }))).not.toContain(GAVE_UP);
   }, 20_000);

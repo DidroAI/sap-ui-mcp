@@ -52,6 +52,13 @@ const WEBGUI = `<!doctype html><html lang="en"><head><title>Synthetic</title></h
   var bar = new UCF_Scrollbar();
   document.getElementById('tbl1-vscroll').addEventListener('mouseup', function (e) { bar.onmouseup(e); });
   draw(0);
+  // Enter is a step: one POST to SAP.
+  window.posted = [];
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    window.posted.push('vkey/0');
+    fetch(location.pathname + '/post', { method: 'POST', body: JSON.stringify([{ post: 'vkey/0/ses[0]' }]) });
+  });
 </script>
 </body></html>`;
 
@@ -108,5 +115,14 @@ describe.skipIf(!exe)("Fiori: a Web GUI app inside the launchpad, read by id", (
     const a = await d.assess(action);
     expect(decide(off, action, a).run).toBe(true);
     expect(await d.act(action)).toContain("rows 5 to 9 of 30");
+  }, 30_000);
+
+  test("the frame's last act stayed in the page, or reached SAP: said by the driver as the frame's session knows it (SAP-144)", async () => {
+    await d.act(normalizeAction({ do: "key", key: "Tab" }));
+    expect(d.stayedInPage()).toBe(true);
+    const inner = page.frames().find((f) => f.url().includes("/its/webgui"));
+    await d.act(normalizeAction({ do: "key", key: "Enter" }));
+    expect(await inner?.evaluate(() => (window as unknown as { posted: string[] }).posted)).toEqual(["vkey/0"]);
+    expect(d.stayedInPage()).toBe(false);
   }, 30_000);
 });

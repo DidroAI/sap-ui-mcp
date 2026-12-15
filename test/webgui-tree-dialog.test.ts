@@ -159,6 +159,9 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
     expect(await act({ do: "tree", id: D, node: "03", how: "select" })).toContain("(Set in the page: the node is selected; SAP gets it with the next button or key.)");
     // Said as a fact beside the words: a batch reads that, not the note (SAP-144).
     expect(webguiSessionOf(f()).stayedInPage).toBe(true);
+    // The next action starts from false: one that fails leaves no fact of the select behind.
+    expect(await act({ do: "tree", id: D, node: "99", how: "select" }).then(() => "ran", () => "threw")).toBe("threw");
+    expect(webguiSessionOf(f()).stayedInPage).toBe(false);
     await page.evaluate(() => {
       for (const a of Array.from(document.querySelectorAll("a"))) a.remove();
     });
