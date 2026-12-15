@@ -465,6 +465,8 @@ export class WebGuiSession {
   timing: Timing = noTiming();
   /** The last action's timing as one line (`timingText`). */
   timingText: string | undefined;
+  /** The last action sent SAP nothing, and its answer said so (reader.ts `act`, Driver `stayedInPage`). */
+  stayedInPage = false;
 
   constructor(readonly frame: Frame) {
     this.page = frame.page();

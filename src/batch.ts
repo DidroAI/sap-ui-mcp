@@ -238,14 +238,6 @@ export const where = (s: ParsedScreen) => [s.transaction, s.program && `program 
  */
 const LOCAL = new Set(["set", "check", "focus", "scroll"]);
 
-/**
- * An action's note that says it sent SAP nothing (Web GUI: webgui/keys.ts nothingSent, inPageOutcome): the status bar
- * after it is the one from before, whatever the action. Field test 2026-12-15 (VA03 document flow): a tree select done
- * in the page stopped the batch on "E: Select a sales document", shown since the call before.
- */
-export const sentNothing = (note: string | undefined): boolean =>
-  !!note && /^(?:Nothing was sent to SAP\b|\(A key that moves in the page: nothing was sent|\(Set in the page: SAP gets it|\(Done in the page)/m.test(note);
-
 function statusMet(s: ParsedScreen, want: string): boolean {
   if (!s.status) return false;
   if (/^[SIWEA]$/i.test(want)) return (s.status.type ?? "").toUpperCase() === want.toUpperCase();
@@ -351,9 +343,11 @@ export function leavesAfterClose(before: ParsedScreen, after: ParsedScreen, next
 
 /**
  * Why the batch ends after this step, given the screen before and after it;
- * undefined when the next action may run. `note`: what the action's own answer said (`sentNothing`).
+ * undefined when the next action may run. `inPage`: the action sent SAP nothing (Driver `stayedInPage`), whatever its
+ * answer's words. Field test 2026-12-15 (VA03 document flow): a Web GUI tree select done in the page stopped the batch on
+ * "E: Select a sales document", shown since the call before (SAP-140); a reworded note did so again (SAP-144).
  */
-export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect, note?: string): Stop | undefined {
+export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect, inPage = false): Stop | undefined {
   if (stillWorking(after.text)) return { why: "busy", text: "SAP is still working on it: the screen is from before the step" };
   if (lostAnswer(after.text)) return { why: "lost", text: "SAP's answer to it was lost on the connection: the screen is the last one read" };
   const pb = popups(before);
@@ -364,7 +358,8 @@ export function stopAfter(action: NormalizedAction, before: ParsedScreen, after:
   const st = after.status;
   if (st?.type && /^[EWA]$/.test(st.type)) {
     // A message that was there before a step that sent SAP nothing is no answer to it: the step did not stop on it.
-    const left = (LOCAL.has(action.do) || sentNothing(note)) && before.status?.type === st.type && before.status.text === st.text;
+    // The status line is compared, type and text; the step's own words are not read.
+    const left = (LOCAL.has(action.do) || inPage) && before.status?.type === st.type && before.status.text === st.text;
     if (!left && !(expect?.status && statusMet(after, expect.status))) return { why: "status", text: `the status bar shows ${st.type}: ${st.text}` };
   }
   const named = expect?.screen !== undefined || expect?.transaction !== undefined || expect?.title !== undefined;

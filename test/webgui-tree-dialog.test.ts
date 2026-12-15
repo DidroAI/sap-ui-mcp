@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -157,6 +157,8 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
   test("a select stays in the page and says SAP gets it with the next step; a double-click SAP did not hear says what to try", async () => {
     await load(DIALOG);
     expect(await act({ do: "tree", id: D, node: "03", how: "select" })).toContain("(Set in the page: the node is selected; SAP gets it with the next button or key.)");
+    // Said as a fact beside the words: a batch reads that, not the note (SAP-144).
+    expect(webguiSessionOf(f()).stayedInPage).toBe(true);
     await page.evaluate(() => {
       for (const a of Array.from(document.querySelectorAll("a"))) a.remove();
     });

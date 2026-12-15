@@ -781,6 +781,8 @@ export class FioriDriver implements Driver {
   private idleAt = 0;
   /** Frames that did not answer within 5 s the last time the frames were listed (a busy app frame). */
   private silentFrames = 0;
+  /** The last act went to a Web GUI frame and sent SAP nothing (`stayedInPage`). */
+  private inPage = false;
 
   constructor(
     private tab: ChromeTab,
@@ -1446,7 +1448,13 @@ export class FioriDriver implements Driver {
 
   // ---- act
 
+  /** A Web GUI app in the launchpad (Shell-startGUI): its frame's last act sent SAP nothing. */
+  stayedInPage(): boolean {
+    return this.inPage;
+  }
+
   async act(action: Action): Promise<string> {
+    this.inPage = false;
     await this.refuseLogon();
     // A tab the action opened is said, with its session: the screen below stays this tab's.
     const tabs = tabsOpenedBy(this.page);
@@ -1490,6 +1498,7 @@ export class FioriDriver implements Driver {
     if (frame) {
       await this.checkedFrame();
       const note = await webguiActInFrame(frame, action);
+      this.inPage = webguiSessionOf(frame).stayedInPage;
       await this.idle();
       return note;
     }

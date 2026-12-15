@@ -381,6 +381,7 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   const t0 = Date.now();
   session.timing = noTiming();
   session.timingText = undefined;
+  session.stayedInPage = false;
   try {
     // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
     return await actTimed(session, a).catch((e: unknown) => {
@@ -481,6 +482,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
         ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
         : undefined;
     let note = [asked ?? done, ...(nothing ? [nothing] : []), ...files].join("\n");
+    // Said with the note, as a fact and not as its words: a batch reads it (batch.ts stopAfter, SAP-144).
+    session.stayedInPage = !!nothing && session.posts === mark && session.allPosts === markAll && session.windowsOpened === windows;
     // SAP answered in another browser window (the Fiori launchpad, a document): the agent is told, this tab is the session still.
     if (session.windowsOpened > windows) {
       const address = session.openedAddress(session.windowsOpened - 1);
