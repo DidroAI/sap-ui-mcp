@@ -182,6 +182,22 @@ describe("sap_act with actions: several actions, one answer", () => {
     expect(r2.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1, the status bar shows E: Order 9 does not exist. Action 2 did not run.");
   });
 
+  test("SAP-144: whether a step stayed in the page is the driver's fact, not its note's words", async () => {
+    // Field test 2026-12-16: #205 reworded Web GUI's tree note, and the check of #202, which read the note, stopped again.
+    const go = async (sap: Partial<Pick<FakeSap, "treeNote" | "treeStays">>) => {
+      const t = await setup();
+      Object.assign(t.sap, sap);
+      await t.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+      await t.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "9" }, ENTER]);
+      expect(t.sap.status).toBe("E: Order 9 does not exist");
+      return (await t.batch([{ do: "tree", id: "shell", node: "1", how: "select" }, { do: "key", key: 3 }])).text.split("\n")[0];
+    };
+    expect(await go({})).toBe("Ran 2 actions.");
+    expect(await go({ treeNote: "(Kept in the browser until the next step.)" })).toBe("Ran 2 actions.");
+    // A note that says nothing was sent, from a driver that does not say so: the error stops the batch, as before #202.
+    expect(await go({ treeNote: "Nothing was sent to SAP for this action.", treeStays: false })).toBe("Ran 1 of 2 actions. Stopped: after action 1, the status bar shows E: Order 9 does not exist. Action 2 did not run.");
+  });
+
   test("SAP-140: an error SAP answers a popup's Cancel with does not stop an okcode that leaves the transaction; anything else after it stops", async () => {
     // SE16 "Select Fields for Selection", Cancel: "E: Abend during choice of selection criteria" (field test 2026-12-15, 3 runs).
     const go = async (next: Record<string, unknown>) => {
@@ -1165,11 +1181,18 @@ describe("the rules that end a batch", () => {
     const scroll = normalizeAction({ do: "scroll", id: "screen", to: "next" });
     expect(stopAfter(scroll, screen([error]), screen([error]))).toBeUndefined();
     expect(stopAfter(scroll, screen([]), screen([error]))?.why).toBe("status");
-    // Any action whose answer says it sent SAP nothing (Web GUI), and only then.
+    // Any action whose driver says it sent SAP nothing (Web GUI: stayedInPage), and only then.
     const tree = normalizeAction({ do: "tree", id: "shell", node: "1", how: "select" });
-    expect(stopAfter(tree, screen([error]), screen([error]), undefined, "tree select 1\nNothing was sent to SAP for this action: what changed (if anything) changed only in the page.")).toBeUndefined();
-    expect(stopAfter(tree, screen([error]), screen([error]), undefined, "tree select 1")?.why).toBe("status");
-    expect(stopAfter(tree, screen([]), screen([error]), undefined, "Nothing was sent to SAP for this action")?.why).toBe("status");
+    expect(stopAfter(tree, screen([error]), screen([error]), undefined, true)).toBeUndefined();
+    expect(stopAfter(tree, screen([error]), screen([error]))?.why).toBe("status");
+    expect(stopAfter(tree, screen([]), screen([error]), undefined, true)?.why).toBe("status");
+  });
+
+  test("SAP-144: the status line itself is compared, its type and its text; an error that changed ends the batch even after a step that stayed in the page", () => {
+    const tree = normalizeAction({ do: "tree", id: "shell", node: "1", how: "select" });
+    expect(stopAfter(tree, screen([error]), screen(["sbar  status  E: Select a sales document"]), undefined, true)?.text).toBe("the status bar shows E: Select a sales document");
+    expect(stopAfter(tree, screen(["sbar  status  W: Enter a sales organization"]), screen([error]), undefined, true)?.why).toBe("status");
+    expect(stopAfter(set, screen(["sbar  status  W: Enter a sales organization"]), screen([error]))?.why).toBe("status");
   });
   test("SAP-142: a Web GUI app in the launchpad: its popup and status bar count as in a Web GUI tab", () => {
     // ME23N by Shell-startGUI (field test 2026-12-15): "expected a popup (none opened)" with wnd[1] in the answer.

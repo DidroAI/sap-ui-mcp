@@ -10,6 +10,7 @@
 import type { Action, Assessment, Driver, SessionInfo, Surface, SurfaceName } from "../src/core/types.js";
 import { ActionError } from "../src/core/types.js";
 import { vkeyNumber } from "../src/sapgui/keys.js";
+import { nothingSent } from "../src/webgui/keys.js";
 
 /** What the fake's screenshot holds: the PNG signature, then "png". The trace page inlines only files that start as an image. */
 export const FAKE_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png")]);
@@ -44,6 +45,11 @@ export class FakeSap implements Surface {
   /** Set to wrap the order screen's fields in another subscreen, as a changed screen would. */
   moved = false;
   acts: Action[] = [];
+  /** The last act was a tree select, which Web GUI keeps in the page (Driver `stayedInPage`). */
+  inPage = false;
+  /** A tree select's note in other words than Web GUI's, and whether the driver says it stayed in the page. */
+  treeNote: string | undefined;
+  treeStays = true;
   /** Popups SAP shows after Enter on an order in ZA03, by order: an Information popup is text and Continue, a question has Yes and No. */
   popupsFor = new Map<string, Popup[]>();
   /** The popups open now, the one in front first. */
@@ -156,8 +162,8 @@ export class FakeSap implements Surface {
       }
       throw new ActionError(`cannot ${a.do} ${a.id ?? ""} while the popup "${p.title}" is open`);
     }
-    // A tree node selected in the page (Web GUI): no request, so the status bar stays as it was.
-    if (a.do === "tree") return `tree select ${String(a.node ?? "")}\nNothing was sent to SAP for this action: what changed (if anything) changed only in the page.`;
+    // A tree node selected in the page (Web GUI): no request, so the status bar stays as it was. The note is Web GUI's own.
+    if (a.do === "tree") return `tree select ${String(a.node ?? "")}\n${this.treeNote ?? nothingSent(a) ?? ""}`;
     this.status = "";
     // The Enter that acknowledges a warning raised by Save carries the save through.
     if (a.do === "key" && a.key === 0 && this.warned) return this.save();
@@ -260,9 +266,13 @@ export class FakeSap implements Surface {
           : a.do === "key" && vkeyed(a).key === 0 && this.enterOnWarningWrites && this.status.startsWith("W:")
             ? { risk: "commit", reason: "key 0 on a warning" }
             : { risk: "navigate", reason: a.do },
+      // As Web GUI's driver says it: the last act stayed in the page (a tree select), whatever its note's words.
+      stayedInPage: () => this.inPage,
       act: async (a) => {
         const view = this.view();
+        this.inPage = false;
         const note = this.run(a);
+        this.inPage = a.do === "tree" && this.treeStays;
         if (this.lag) this.stale = { view, left: this.lag };
         return note;
       },

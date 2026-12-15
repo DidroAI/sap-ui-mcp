@@ -284,6 +284,10 @@ class WebGuiDriver implements Driver {
     return this.page.isClosed() ? undefined : sessionOf(this.frame).timingText;
   }
 
+  stayedInPage(): boolean {
+    return !this.page.isClosed() && sessionOf(this.frame).stayedInPage;
+  }
+
   screenshot(): Promise<Buffer> {
     return screenshotTab(this.page);
   }

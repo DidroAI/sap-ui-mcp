@@ -448,7 +448,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const tabMiss = tabReadBack(acting, view);
       const said = tabMiss || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
       if (said) lines[lines.length - 1] += ` (${said})`;
-      const stop = stopAfter(acting, before, after, s.expect, recorded.note) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
+      const stop = stopAfter(acting, before, after, s.expect, driver.stayedInPage?.() === true) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
       const readsNext = !!steps[i + 1]?.read;
       const seenView = view;
       if (acting.do === "scroll") extras.push({ line: lines.length - 1, add: (shown) => scrollAddition(shortNote(recorded.note), seenView, shown) });

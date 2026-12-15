@@ -215,6 +215,11 @@ export interface Driver {
   /** Where the time of the last `act` went, as one line ("1306 ms: sap 812, start 40, ..."); surfaces that do not measure have none. */
   timing?(): string | undefined;
   /**
+   * The last `act` sent SAP nothing: what it did stayed in the page (Web GUI: no request left, its answer says so).
+   * The status bar after it is the one from before. False or absent when that is not known.
+   */
+  stayedInPage?(): boolean;
+  /**
    * The user's number and date notation from the user's settings, where the
    * surface can read them (Fiori: the launchpad passes them to UI5); undefined
    * when it cannot. The server asks once per session (core/notation.ts).
