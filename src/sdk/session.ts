@@ -24,6 +24,7 @@ import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide,
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
+import { hasRows, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
@@ -312,11 +313,18 @@ export class Sap {
 
   /**
    * The screen as text: compact by default (what an agent reads), `full` for every id and column; `query`, only
-   * the lines that hold it ("a|b": either), with their containers.
+   * the lines that hold it ("a|b": either), with their containers; with `id` of a control with rows, its rows that
+   * hold it among all of them ("BUKRS=1000": that value in that column).
    */
   async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
     const d = await this.driver();
+    // A query in a grid, table control, tree or list: its rows that hold it, among all of them (core/rowsearch.ts).
+    if (options.query !== undefined && options.id && !options.rows) {
+      const id = options.id;
+      const one = await d.look({ compact: !options.full, id }).catch(() => undefined);
+      if (one !== undefined && hasRows(one)) return (await searchRows((from, to) => d.look({ compact: !options.full, id, rows: { from, to } }), id, options.query, 0, Number.MAX_SAFE_INTEGER, options.cols)).text;
+    }
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;
   }

@@ -93,7 +93,8 @@ for a value help. A field without `(f4)` there can still have one.
 | `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
 | `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
-| `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
+| `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view |
+| `id` and `query: "BUKRS=1000"` | the rows of a grid, table control, tree or list that hold the text, among all its rows: the server reads them as `rows` does (1,000 at most per call; the answer names the call that searches on), and answers only those, with their numbers. `<column>=<value>` matches the rows whose cell in that column is the value (any case, `*` for any text, a checkbox is `x` or empty); the column by id, field name or title, as `cols` names it. With `rows`, only those rows are searched |
 
 The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
 answers as `sap_look` does, on the screen after the step before it. It is
@@ -225,7 +226,7 @@ Nothing the screen shows is left out without a way to get it:
 | A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
-| A classic list shows one line per row, each cell with its column; a cell that takes input with its id instead (`"Texte" {txt[0,4]}`) | cells are `lbl[col,row]`, input cells `txt[col,row]`; `full: true` gives one line per cell |
+| A classic list shows one line per row, each cell with its column; a cell that takes input with its id instead (`"Texte" {txt[0,4]}`). Rows that share their columns (a table drawn as a list, SE16) are written without them: an empty cell holds its place (` \| \| `), also in a column of the heading that is empty in every row | cells are `lbl[col,row]`, input cells `txt[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles; more than 20 are counted, not named | `sap_look` with the grid's `id` and `cols` reads any of them; `full: true` gives every cell |
 | Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar; a popup behind the popup in front keeps its elements, not its keys | `full: true`; nothing behind the popup in front can be used until it closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
@@ -254,6 +255,18 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
 - A table control and a classic list count their rows on the screen: after
   a scroll the view says where they are scrolled to (`first 60`), and cell
   ids still count from the first row on screen.
+- A table control with rows above or below the ones on screen says so on
+  the line after its rows, with the call that reads them. A maintenance
+  view (SM30, OBA4) counts its entries itself (`Entry 1 of 260`), while
+  its table counts blank lines for new entries too (`rows 268`): the line
+  gives SAP's count, and says the other rows are blank.
+
+  ```
+  (rows 0 to 8 of 260 shown; 9 to 259 below: sap_look {"id":"tblSAPL0F00TCTRL_V_T043T","rows":"9-208"} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all; SAP counts 260 entries ("Entry 1 of 260"), the other 8 rows are blank)
+  ```
+- `sap_look` with the control's `id` and `query` finds rows among all of
+  them: `{"id":"tblSAPL0F00TCTRL_V_T043T","query":"BUKRS=1000"}` answers the
+  rows of company code 1000, wherever they are, with their numbers.
 
 An agent should not conclude from the rows on screen that an entry is
 missing.
