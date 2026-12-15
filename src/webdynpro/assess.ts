@@ -24,7 +24,7 @@
  * on an initial screen not for display, Space and the moving keys may pick a
  * row: commit.
  */
-import { WDA_NAME, wdaOfAddress } from "../core/action.js";
+import { OPEN_HELP_WDA, WDA_NAME, wdaOfAddress } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { ending } from "../core/assess-helpers.js";
 import { commitWord, logoffAnswerWrites } from "../core/words.js";
@@ -52,7 +52,7 @@ export interface WdaJudgeContext extends WdaContext {
 /** Actions of other surfaces: they do not run here (the act says what does), so nothing is sent. */
 const ELSEWHERE = new Set(["okcode", "grid", "toolbar", "focus"]);
 
-export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e.g. {"do":"open","app":"/ZNS/ZAPP"}, and its configuration as "config", or its address without other parameters.';
+export { OPEN_HELP_WDA } from "../core/action.js";
 
 /**
  * Opening an application in the tab, at its first screen (driver.ts `wdaOpen`): what the app had that is not saved is

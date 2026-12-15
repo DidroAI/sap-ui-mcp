@@ -121,6 +121,13 @@ export interface Assessment {
    */
   app?: string;
   /**
+   * An open of a name that may be a transaction or a Web Dynpro application ("/SCMTMS/FRE_ORDER", no tile starts it):
+   * `app` starts the transaction, and this intent (Shell-startWDA) the application, opened only when SAP answers that
+   * the name is no transaction. Judged with the open: the lists check both, and the risk is that of both.
+   * The act takes it from `asJudged` only (`orAppOf`), never from the action the agent sent.
+   */
+  orApp?: string;
+  /**
    * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
    * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
    */

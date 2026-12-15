@@ -258,3 +258,50 @@ describe('a top-level "show" beside "actions"', () => {
     expect(surface.acts()).toEqual([]);
   });
 });
+
+describe("a Web Dynpro application by its name in Web GUI (SAP-139)", () => {
+  const OPEN = (app: string) => ({ do: "open", app });
+  test("a name that may be a transaction: the okcode; when no transaction started, the application, judged as its own open", async () => {
+    for (const args of [{ app: "/ZTEST/ORDER" }, { do: "open", app: "/ZTEST/ORDER" }]) {
+      const { surface, call, assessed } = await setup();
+      const r = await call(args);
+      expect([args, r.error]).toEqual([args, false]);
+      expect(r.text).toStartWith("okcode /n/ZTEST/ORDER started no transaction; /ZTEST/ORDER is opened as a Web Dynpro application.");
+      expect(surface.acts()).toEqual([OK("/ZTEST/ORDER"), OPEN("/ZTEST/ORDER")] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+  });
+  test("a transaction of that shape: opened, nothing else runs; SAP GUI never goes on", async () => {
+    const tx = new FakeSurface("webgui");
+    tx.add({ id: "s1", system: "ABA", client: "800", transaction: "SMEN" }, { onAct: (a, s) => void (a.do === "okcode" && (s.info.transaction = String(a.value).slice(2))) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [tx], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    closers.push(() => client.close());
+    await client.callTool({ name: "sap_act", arguments: { app: "/ZTEST/TCODE" } });
+    expect(tx.acts()).toEqual([OK("/ZTEST/TCODE")] as Action[]);
+    const gui = await setup({ surface: "sapgui" });
+    await gui.call({ app: "/ZTEST/ORDER" });
+    expect(gui.surface.acts()).toEqual([OK("/ZTEST/ORDER")] as Action[]);
+  });
+  test("a name no transaction can have, or the app's address: the application at once; beside actions it opens nothing", async () => {
+    for (const app of ["/ZTEST/ORDER_OVERVIEW_WITH_ITEMS", "/sap/bc/webdynpro/ztest/order"]) {
+      const { surface, call, assessed } = await setup();
+      expect((await call({ app })).error).toBe(false);
+      expect(surface.acts()).toEqual([OPEN(app)] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+    const beside = await setup();
+    await beside.call({ app: "/ZTEST/ORDER_OVERVIEW_WITH_ITEMS", actions: [{ do: "key", key: "Enter" }] });
+    expect(beside.surface.acts()).toEqual([{ do: "key", key: "Enter" }] as Action[]);
+  });
+  test("the lists judge it: a blocked name is refused, as the okcode and as the application", async () => {
+    for (const app of ["/ZTEST/ORDER", "/ZTEST/ORDER_OVERVIEW_WITH_ITEMS"]) {
+      const { surface, call } = await setup({ env: { SAP_BLOCK_TCODES: app } });
+      const r = await call({ app });
+      expect([app, r.error, r.text]).toEqual([app, true, expect.stringContaining("is blocked")]);
+      expect(surface.acts()).toEqual([]);
+    }
+  });
+});

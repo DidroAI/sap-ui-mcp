@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, writtenTransactionOf } from "./core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -1043,7 +1043,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             ? `this tab is in an app the agent may not work in: ${here}. Open an allowed app by its intent ({"do":"open","app":"#Object-action"}).`
             : `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
       // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
-      if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro")
+      // Web GUI opens a Web Dynpro application in a new tab (SAP-139).
+      if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro" && !(facts.surface === "webgui" && opensWdaInWebgui(action)))
         throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
     };
@@ -1241,8 +1242,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // A transaction code (field test 2026-12-13: {"app":"MMBE"}): open finds the tile or Shell-startGUI that starts
         // it; the transaction the launchpad's Web GUI runs already is the app on screen.
         if (!intent) {
-          const code = writtenTransactionOf(name);
-          return code ? (sameTransaction(code, info.gui) ? "here" : "open alone") : undefined;
+          // A Web Dynpro application's name too ("/SCMTMS/FRE_ORDER"): the one the launchpad runs already is on screen.
+          const code = writtenTransactionOf(name) ?? writtenWdaNameOf(name);
+          return code ? (sameTransaction(code, info.gui) || code.toUpperCase() === info.wda?.toUpperCase() ? "here" : "open alone") : undefined;
         }
         // The session names the app by its bare intent, whatever page of it shows ("#Customer-manage&/C_Customer(1)").
         return intent.slice(1) === info.transaction ? "here" : "open";
@@ -1252,6 +1254,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const code = transactionOf(name);
         // As the guard reads the screen: "VA02 (start)" is VA02, and SMEN is the Easy Access that reports SESSION_MANAGER.
         if (code) return sameTransaction(code, info.transaction) ? "okcode here" : "okcode";
+        // Web GUI: a Web Dynpro application's name or address, opened in a new tab (SAP-139).
+        if (info.surface === "webgui" && opensWdaInWebgui({ do: "open", app: name })) return "open alone";
         return "no transaction";
       }
     } catch {
@@ -1300,6 +1304,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // leaves the transaction the agent is in (a parallel {"app":"SMEN","actions":[]} while in MIGO), or nothing at all.
     const gui = where === "okcode" || where === "okcode here" || where === "no transaction";
     let opensApp = false;
+    // A name that may be a Web Dynpro application's too, opened as a transaction first (wdaAfterOkcode).
+    let orWda: string | undefined;
     if (where === "open alone") {
       // A transaction code in a Fiori tab: opened alone or with "do":"open". Beside "actions" or a look it is an echo,
       // dropped as in SAP GUI: it must not leave the Web GUI transaction the agent moved on to and filled in.
@@ -1326,6 +1332,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (!extra.length) {
           flat = code && (d === "open" || where === "okcode") ? { do: "okcode", value: `/n${code}` } : {};
           opensApp = true;
+          if ("value" in flat) orWda = writtenWdaNameOf(String(app));
         }
         else if (extra.every((k) => k === "expect" || k === "unseen"))
           return fail(`${extra.map((k) => `"${k}"`).join(" and ")} with "app" goes inside the okcode that opens ${code}: {"do":"okcode","value":"/n${code}",${extra.map((k) => `"${k}":...`).join(",")}}. Nothing ran.`);
@@ -1399,7 +1406,28 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].
     if (!one && action === undefined) return said(withAnyData(await current(ref, "No action sent: this is the screen.")));
-    return said(withAnyData(await run(ref, one ? flat : action, full === true)));
+    const r = await run(ref, one ? flat : action, full === true);
+    return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, r) : r));
+  }
+
+  /**
+   * After okcode /n<name> for an "app" that may be a Web Dynpro application's name too ("/SCMTMS/FRE_ORDER", SAP-139):
+   * when the Web GUI session did not start that transaction, the application of that name, opened as an open of its
+   * own (judged, in a new tab). Anything else: the okcode's answer.
+   */
+  async function wdaAfterOkcode(ref: string | undefined, name: string, r: CallToolResult): Promise<CallToolResult> {
+    const first = r.content[0];
+    if (first?.type === "text" && first.text.startsWith("Refused:")) return r;
+    let info: SessionInfo;
+    try {
+      const lane = await laneOf(ref);
+      info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+    } catch {
+      return r;
+    }
+    if (info.surface !== "webgui" || sameTransaction(name, info.transaction)) return r;
+    const status = first?.type === "text" ? /(?:^STATUS |sbar {2}status {2})(E: .*?)(?: {2}\(|$)/m.exec(first.text)?.[1] : undefined;
+    return noteFirst(await run(ref, { do: "open", app: name }), `okcode /n${name} started no transaction${status ? ` (${status.slice(0, 120)})` : ""}; ${name} is opened as a Web Dynpro application.`);
   }
 
   server.registerTool(
