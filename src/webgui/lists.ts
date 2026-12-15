@@ -455,7 +455,14 @@ export const drawnColumns = (view: string, sid: string): number[] => {
  * "cols" of a column scrolled out read nothing (FB50's Cost center, bench 2026-12-05). The view after it
  * (full), or undefined when nothing moved. Names that are no column are left to the read to say.
  */
-export async function columnsIntoView(session: WebGuiSession, view: string, sid: string, cols: string[]): Promise<string | undefined> {
+export async function columnsIntoView(
+  session: WebGuiSession,
+  view: string,
+  sid: string,
+  cols: string[],
+  // The scroll and the read after it: the page's by default; tests give their own.
+  io: { scroll: (to: "right" | "left") => Promise<Scrolled | string>; look: () => Promise<string> } = { scroll: (to) => scrollTo(session, sid, to), look: () => look(session) },
+): Promise<string | undefined> {
   const wanted = cols.flatMap((c) => {
     try {
       return [tableColumn(view, sid, c)];
@@ -478,10 +485,10 @@ export async function columnsIntoView(session: WebGuiSession, view: string, sid:
     if (way && next !== way) break;
     way = next;
     // Nothing to scroll sideways, or no way to: the read goes on with the columns it has.
-    const r = await scrollTo(session, sid, next).catch(() => "");
+    const r = await io.scroll(next).catch(() => "");
     if (typeof r === "string" || r.first === r.from) break;
     moved = true;
-    now = await look(session);
+    now = await io.look();
   }
   return moved ? now : undefined;
 }

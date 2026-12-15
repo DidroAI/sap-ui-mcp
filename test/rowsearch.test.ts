@@ -358,8 +358,9 @@ describe("the SDK's look with id, query and rows searches those rows, as sap_loo
  * unless `fixed` (a Web GUI that does not let the server scroll).
  */
 const MIGO = "wnd[0]/usr/subITEMS/tblSAPLMIGOTV_GOITEM";
-const MIGO_TITLES = Array.from({ length: 75 }, (_, c) => (c === 0 ? "Line" : c === 1 ? "Mat. Short Text" : c === 3 ? "Qty in UnE" : c === 47 ? "Material" : c === 50 ? "Plant" : `Field ${c}`));
-function migo(items: Record<number, string>[], rows: number, visible: number, fixed = false, reach = 74) {
+const MIGO_TITLES = Array.from({ length: 75 }, (_, c) => (c === 0 ? "Line" : c === 1 ? "Mat. Short Text" : c === 3 ? "Qty in UnE" : c === 47 ? "Material" : c === 50 ? "Plant" : c === 70 ? "Vendor" : `Field ${c}`));
+/** `still`: the table does not move down when scrolled (an error holds the screen), and sideways it does. */
+function migo(items: Record<number, string>[], rows: number, visible: number, fixed = false, reach = 74, still = false) {
   let start = 2;
   let first = 0;
   const drawn = () => [0, 1, ...Array.from({ length: 11 }, (_, k) => start + k)];
@@ -375,6 +376,7 @@ function migo(items: Record<number, string>[], rows: number, visible: number, fi
   const src: RowSource = {
     scrollTo: async (row) => {
       if (fixed) return false;
+      if (still) return;
       first = Math.max(0, Math.min(row, rows - visible));
     },
     block: async () => ({ block: screen(), screen: screen() }),
@@ -501,10 +503,22 @@ describe("a search reads the columns out of view too (SAP-150)", () => {
       const r = await searchRows(read, TBL, q, 0, 2);
       expect(r.text).not.toContain("no row matches");
       expect(r.text).not.toContain("(all rows read)");
-      expect(r.text).toContain("not all searched: 63 columns are out of view and not searched");
     }
+    // A text: the columns out of view not searched, and a read that reaches one without their numbers.
+    const text = await searchRows(read, TBL, "100-100", 0, 2);
+    expect(text.text).toContain(`not all searched: 63 columns are out of view and not searched, sap_look {"id":"${TBL}","cols":"<title>"} reads one by its title.`);
+    // A column the legend names out of view: not read, said so; not "No column", nor the hint to do what was just done.
+    const named = await searchRows(read, TBL, "Material=100-100", 0, 2);
+    expect(named.text).toContain("not all searched: column Material is out of view and could not be read: not searched.");
+    expect(named.text).not.toContain("No column");
+    expect(named.text).not.toContain("searches one by its title");
     const casings = await searchRows(read, TBL, "Casings", 0, 2);
     expect(casings.found).toBe(1);
+    // A column in view answers the term whole: nothing out of view to say.
+    const line = await searchRows(read, TBL, "Line=1", 0, 2);
+    expect(line.found).toBe(1);
+    expect(line.text).not.toContain("out of view");
+    expect(line.text).not.toContain("not all searched");
   });
   test('a column the table does not have ("Vendor X=1"): said, searched as text in every column', async () => {
     const t = migo([ITEM], 3, 3);
@@ -526,6 +540,57 @@ describe("a search reads the columns out of view too (SAP-150)", () => {
     expect(r.content[0]?.text).toContain('(QUERY "100-100": 1 row matches among rows 0 to 0 (all rows read)');
     expect(gui.log.some((l) => l.op === "look" && (l.options?.cols?.length ?? 0) > 0)).toBe(true);
     expect(gui.acts()).toEqual([]);
+  });
+});
+
+describe("a search that stops short still says, and searches, the columns out of view (review of SAP-150)", () => {
+  const five = [ITEM, ITEM, ITEM, ITEM, ITEM];
+  test("a table that scrolls neither way, 10 rows, 3 on show: the columns out of view said not searched, the rows not on show once", async () => {
+    const r = await searchRows(migo(five, 10, 3, true).read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("no match in rows 0 to 2 of 10, not all searched: columns 13-74 are out of view and not searched");
+    expect(r.text.split("Rows 3 to 9 are not on show").length).toBe(2);
+    expect(r.text.split("Rows are numbered in the whole table").length).toBe(2);
+    expect(r.text).not.toContain("rows 0 to 2 of 10;");
+  });
+  test("rows that do not scroll down, columns that scroll sideways: the rows on show searched in every column", async () => {
+    // Before: "no match in rows 0 to 2 of 10 ... Rows 3 to 9 are not on show", and row 1 held the value in column 47.
+    const items = five.map((x, i) => ({ ...x, 0: String(i + 1), 47: i === 1 ? "777" : "100-100" }));
+    const t = migo(items, 10, 3, false, 74, true);
+    const r = await searchRows(t.read, MIGO, "777", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(rowsOf(r.text)[0]).toStartWith("  row 1: Line=2;");
+    expect(rowsOf(r.text)[0]).toContain("Material=777");
+    expect(r.text).toContain("1 row matches in rows 0 to 2 of 10, not all searched: Rows 3 to 9 are not read: SAP did not scroll the table there.");
+    expect(r.text).not.toContain("out of view and not searched");
+  });
+  test("a table that scrolls neither way, a column named by title: not \"No column\", said not searched", async () => {
+    const r = await searchRows(migo([ITEM], 3, 3, true).read, MIGO, "Material=100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).not.toContain("No column");
+    expect(r.text).toContain("no column Material among the columns read: not searched");
+    expect(r.text).not.toContain("Column Material is not on show");
+  });
+  test("a column past where the table scrolls (Vendor, column 70; it stops at 63): out of view, not \"No column\"", async () => {
+    const r = await searchRows(migo([ITEM], 3, 3, false, 63).read, MIGO, "Vendor=foo", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain("column Vendor is out of view and could not be read: not searched");
+    expect(r.text).not.toContain("No column");
+    expect(r.text).not.toContain("searches one by its title");
+  });
+  test('"cols" with a column out of view that matched: that cell shown, and no word of a column missing', async () => {
+    const both = await searchRows(migo([ITEM], 3, 3).read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER, ["Line", "Material"]);
+    expect(rowsOf(both.text)).toEqual(["  row 0: Line=1; Material=100-100"]);
+    expect(both.text.toLowerCase()).not.toContain("no column");
+    const one = await searchRows(migo([ITEM], 3, 3).read, MIGO, "Material=100-100", 0, Number.MAX_SAFE_INTEGER, ["Material"]);
+    expect(rowsOf(one.text)).toEqual(["  row 0: Material=100-100"]);
+    expect(one.text.toLowerCase()).not.toContain("no column");
+  });
+  test("the table not scrolled back: said, with the scroll that brings its first columns back", async () => {
+    const t = migo([ITEM], 3, 3);
+    // The read that scrolls back (by the first column it showed) leaves the table where it is.
+    const read = (f: number, to: number, cols?: string[]) => (cols?.length === 1 && cols[0] === "2" ? t.read(f, to) : t.read(f, to, cols));
+    const r = await searchRows(read, MIGO, "999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(t.start()).toBeGreaterThan(2);
+    expect(r.text).toContain(`The table is left scrolled sideways: sap_act {"do":"scroll","id":"${MIGO}","to":"leftmost"} brings its first columns back.`);
   });
 });
 

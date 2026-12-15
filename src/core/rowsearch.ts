@@ -203,6 +203,32 @@ const uncounted = (page: Page): number => {
   return [...legend.matchAll(/; (\d+) more to the (?:left|right) \((?!columns [\d,-]+;)/g)].reduce((n, m) => n + Number(m[1]), 0);
 };
 
+/** The titles a legend names among the columns out of view ("; 62 more to the right (...): Material, Plant, ..."), lower case. */
+const offViewNames = (page: Page): string[] => {
+  if (page.kind !== "table") return [];
+  const legend = page.titles.find((t) => t.startsWith("  columns: ")) ?? "";
+  return [...legend.matchAll(/; \d+ more to the (?:left|right) \([^)]*\): ([^;]*)/g)].flatMap((m) =>
+    (m[1] ?? "")
+      .split(", ")
+      .map((n) => n.trim().toLowerCase())
+      .filter((n) => n && n !== "..."),
+  );
+};
+
+/** The titles of the columns a read has in view, lower case. */
+const inViewNames = (page: Page): string[] => legendColumns(page.titles.find((t) => t.startsWith("  columns: ")) ?? "").map((c) => c.title.toLowerCase());
+
+/**
+ * The parts of a read's note that say a part was not read, without the rest of the note (its range, how rows are
+ * numbered): the answer says those once. Before, the whole note went in, and the answer said it twice.
+ */
+const shortOf = (note: string): string[] =>
+  note
+    .replace(/^\(|\)$/g, "")
+    .split(/(?<=\.)\s+|; /)
+    .filter((s) => SHORT.test(s))
+    .map((s) => s.replace(/\.$/, ""));
+
 /** Rows `from` to `to` read page by page with `cols`: the pages, up to the control's end or a part not read. */
 async function readSpan(read: RowReader, from: number, to: number, cols: string[]): Promise<{ pages: Answer[]; short: boolean }> {
   const pages: Answer[] = [];
@@ -260,7 +286,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     // A part SAP did not show or scroll to: said, and the search stops there.
     const short = page.notes.filter((n) => SHORT.test(n));
     if (short.length) {
-      caveats.push(...short.map((n) => n.replace(/^\(|\)$/g, "")));
+      caveats.push(...short.flatMap(shortOf));
       break;
     }
     // The end of the control: by its count when it says one, else a part with no rows. Not a part that ends short:
@@ -282,8 +308,10 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // The columns terms name that the rows read do not have.
   const unknown = new Set<string>();
   for (const t of terms) if ("col" in t && rows.length && rows.every(({ page: p, row }) => row === heading || cellsIn(p, row, t.col, heading) === undefined)) unknown.add(t.col);
-  // Columns out of view (Web GUI table control): read as the search goes on, their matches by row.
-  const hidden = caveats.length || readTo < from ? [] : hiddenColumns(page);
+  // Columns out of view (Web GUI table control): read as the search goes on, their matches by row. Also when a part
+  // of the rows was not read: the rows that were are searched in every column. Before, a read that stopped short
+  // skipped them, and the answer named only the rows not read, as if the others were searched whole.
+  const hidden = readTo < from ? [] : hiddenColumns(page);
   // The rows the reads of columns out of view read: those the search read. Not the blank lines after them, which a
   // table that shows all its rows does not scroll to ("not read").
   const passTo = readTo;
@@ -293,6 +321,8 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const passCaveats: string[] = [];
   // The last read that moved the table sideways; columns no read could bring into view; the table left sideways.
   let moved: Answer | undefined;
+  // The reads of columns out of view: what their legends name tells a column out of view from one the table lacks.
+  const passPages: Answer[] = [];
   const unreached = new Set<number>();
   let sideways = false;
   if (hidden.length) {
@@ -301,6 +331,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     if (named.length) {
       const got = await readSpan(read, from, passTo, named);
       moved = got.pages[0];
+      passPages.push(...got.pages);
       for (const p of got.pages)
         for (const row of p.rows) {
           if (row.n < from || row.n > passTo) continue;
@@ -316,7 +347,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
         }
       // Read, the column holds no match in those rows: known all the same.
       for (const t of terms) if ("col" in t && named.includes(t.col) && !unknown.has(t.col) && !byColumn.has(t.col)) byColumn.set(t.col, new Map());
-      if (got.short) passCaveats.push(...got.pages.flatMap((p) => p.notes.filter((n) => SHORT.test(n)).map((n) => n.replace(/^\(|\)$/g, ""))));
+      if (got.short) passCaveats.push(...got.pages.flatMap((p) => p.notes.flatMap(shortOf)));
     }
     // A text (or a column no read has): the columns out of view are read, a screen of them at a time, as far as
     // MAX_PASSES and PASS_ROWS allow; those not reached are said. Each read asks for all those left: the table
@@ -333,6 +364,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       const ask = remaining;
       const got = await readSpan(read, from, passTo, ask.map(String));
       const now = got.pages[0];
+      passPages.push(...got.pages);
       if (!now || got.short) break;
       moved = now;
       // Only the columns asked for are in the rows read ("cols"): others drawn with them are read by a later pass.
@@ -367,7 +399,16 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     }
   }
 
-  const matches: Row[] = [];
+  // A column a term names that no read found: out of view and not read (the legend names it among those out of view,
+  // or not every column was read), else one the table does not have. Only the last is "No column": before, a column
+  // the table did not scroll to was said not to exist, and the hint said to search it by its title, as just done.
+  const offNames = new Set([page, ...passPages].flatMap(offViewNames));
+  const allColumns = !unsearched.length && !uncounted(page);
+  const unread = [...unknown].filter((c) => offNames.has(c.toLowerCase()) || !allColumns);
+  for (const c of unread) unknown.delete(c);
+
+  // Each row that matched: its row as read, and the cells out of view that matched, shown after it.
+  const matches: { row: Row; add: string[] }[] = [];
   for (const { page: p, row } of rows) {
     if (row === heading) continue;
     const extra: string[] = [];
@@ -396,22 +437,44 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       hit = true;
       extra.push(...more);
     }
-    if (!hit) continue;
-    // The cells out of view that matched, after those in view: the row says why it matched.
-    const add = [...new Set(extra)].filter((c) => c && !row.text.includes(c));
-    const sep = p.kind === "table" ? "; " : " | ";
-    matches.push(add.length ? { ...row, text: /: \(empty\)$/.test(row.text) ? row.text.replace(/\(empty\)$/, add.join(sep)) : `${row.text}${sep}${add.join(sep)}` } : row);
+    if (hit) matches.push({ row, add: [...new Set(extra)].filter((c) => c && !row.text.includes(c)) });
   }
   // A row blank in the columns in view (Web GUI writes no line for it) that matched in a column out of view.
   const listed = new Set(rows.map((r) => r.row.n));
   const off = new Map<number, string[]>();
   for (const [n, cells] of byText) if (!listed.has(n)) off.set(n, [...(off.get(n) ?? []), ...cells]);
   for (const hits of byColumn.values()) for (const [n, cell] of hits) if (!listed.has(n)) off.set(n, [...(off.get(n) ?? []), cell]);
-  if (off.size) {
-    for (const [n, cells] of off) matches.push({ n, text: `  row ${n}: ${[...new Set(cells)].join("; ")}` });
-    matches.sort((x, y) => x.n - y.n);
-  }
-  const all0 = cols?.length ? onlyColumns({ ...page, rows: matches }, cols) : { ...page, rows: matches };
+  for (const [n, cells] of off) matches.push({ row: { n, text: `  row ${n}: (empty)` }, add: [...new Set(cells)] });
+  matches.sort((x, y) => x.row.n - y.row.n);
+
+  // "cols": the columns in view kept as a read keeps them (core/rows.ts onlyColumns), the cells out of view by title.
+  // Before, a column out of view in "cols" was looked for in the first read's legend, which has only those in view:
+  // "no column Material", with its cell in the row.
+  const want = (cols ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
+  const titleOf = (cell: string) => cell.slice(0, Math.max(0, cell.indexOf("="))).trim().toLowerCase();
+  const added = new Set(matches.flatMap((m) => m.add.map(titleOf)));
+  const inView = new Set(inViewNames(page));
+  const colsOff = (cols ?? []).filter((c) => {
+    const l = c.trim().toLowerCase();
+    return !inView.has(l) && (added.has(l) || offNames.has(l));
+  });
+  const colsIn = (cols ?? []).filter((c) => !colsOff.includes(c));
+  const blanked = (r: Row): Row => ({ ...r, text: r.text.replace(/^( {2}row \d+(?: \((?:selected|total)\))*: ).*$/, "$1(empty)") });
+  const base = colsIn.length ? onlyColumns({ ...page, rows: matches.map((m) => m.row) }, colsIn) : { ...page, rows: matches.map((m) => (want.length ? blanked(m.row) : m.row)) };
+  const baseOf = new Map(base.rows.map((r) => [r.n, r]));
+  const sep = page.kind === "table" ? "; " : " | ";
+  const shownOff = new Set<string>();
+  const all0 = {
+    ...base,
+    rows: matches.flatMap(({ row, add }): Row[] => {
+      const b = baseOf.get(row.n);
+      if (!b) return [];
+      const extra = want.length ? add.filter((c) => want.includes(titleOf(c))) : add;
+      for (const c of extra) shownOff.add(titleOf(c));
+      if (!extra.length) return [b];
+      return [{ ...b, text: /: \(empty\)$/.test(b.text) ? b.text.replace(/\(empty\)$/, extra.join(sep)) : `${b.text}${sep}${extra.join(sep)}` }];
+    }),
+  };
   // At most SHOWN_ROWS rows and VIEW_BUDGET characters: a broad query (a common value, "X=*") matched 1,000 rows,
   // 130,000 characters.
   const head = [...page.frame, all0.head, ...all0.titles, ...(heading ? [heading.text] : [])];
@@ -430,22 +493,27 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // Rows past the part searched, up to the end asked for: not searched yet, and the call that searches on.
   const rowsLeft = !done && !caveats.length && end < to && reached >= from;
   const lastRow = total !== undefined ? Math.min(to, total - 1) : to < Number.MAX_SAFE_INTEGER ? to : undefined;
+  // A term searched as text needs the columns out of view: only then are those not read said.
+  const needHidden = terms.some((t) => !("col" in t)) || unknown.size > 0 || unread.some((c) => !offNames.has(c.toLowerCase()));
+  const byTitle = unread.length ? "" : `, "<column>=<value>" searches one by its title`;
   const gaps = [
     rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on` : "",
-    !hidden.length && uncounted(page) ? `${uncounted(page)} columns are out of view and not searched, "<column>=<value>" searches one by its title` : "",
-    unsearched.length ? `columns ${spans(unsearched)} are out of view and not searched${unsearched.some((c) => unreached.has(c)) ? " (the table did not scroll to all of them)" : ""}, "<column>=<value>" searches one by its title` : "",
-    ...[...caveats, ...passCaveats].map((c) => c.replace(/\.$/, "")),
+    !hidden.length && uncounted(page) && needHidden ? `${uncounted(page)} columns are out of view and not searched, sap_look ${JSON.stringify({ id, cols: "<title>" })} reads one by its title` : "",
+    unsearched.length ? `columns ${spans(unsearched)} are out of view and not searched${unsearched.some((c) => unreached.has(c)) ? " (the table did not scroll to all of them)" : ""}${byTitle}` : "",
+    ...unread.map((c) => (offNames.has(c.toLowerCase()) ? `column ${c} is out of view and could not be read: not searched` : `no column ${c} among the columns read: not searched`)),
+    // Not "Column X is not on show" of a read by title: the column's own gap says it.
+    ...new Set([...caveats, ...passCaveats.filter((c) => !unread.some((u) => c.toLowerCase() === `column ${u.toLowerCase()} is not on show: not read`))]),
   ].filter(Boolean);
   const found = matches.length;
   const span = readTo < from ? `no rows from ${from}` : `rows ${from} to ${readTo}${all && !gaps.length ? " (all rows read)" : total !== undefined ? ` of ${total}` : ""}`;
   // Not all shown: the call that shows the others (and searches on).
   const on = cut ? ` ${call(lastShown + 1)} shows the others${cols?.length ? "" : '; "cols" keeps fewer columns'}.` : "";
   const cols0 = unknown.size ? ` No column ${[...unknown].join(", ")} in ${id}: searched as text in the whole row. Name a column by id, field name or title, as the head or heading names it.` : "";
-  const searchedToo = sideways ? " The table is left scrolled sideways." : "";
+  const searchedToo = sideways ? ` The table is left scrolled sideways: sap_act {"do":"scroll","id":${JSON.stringify(id)},"to":"leftmost"} brings its first columns back.` : "";
   const counted = found === 1 ? "1 row matches" : found ? `${found} rows match` : gaps.length ? "no match" : "no row matches";
   const summary = counted + (cut ? ` (the first ${shownRows.length} shown, to row ${lastShown})` : "");
-  // What the last read says about where the control is and how its rows are numbered, without its range.
-  // Not the rows a read skips past (core/rows.ts skippedNote): a search reads them all.
+  // What the last read says about where the control is and how its rows are numbered, without its range and without
+  // the parts not read, which the gaps say. Not the rows a read skips past (core/rows.ts skippedNote): a search reads them all.
   const tail = (last.notes.at(-1) ?? "")
     .replace(/^\(/, "")
     .replace(/\)$/, "")
@@ -453,10 +521,16 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     .split("; ")
     .slice(1)
     .join("; ")
+    .split(/(?<=\.)\s+/)
+    .filter((t) => !SHORT.test(t))
+    .join(" ")
     .trim();
   // Not everything searched: said with the count, with what was not and how to go on.
   const where = gaps.length ? ` in ${span}, not all searched: ${gaps.join("; ")}.${tail ? ` ${tail.charAt(0).toUpperCase()}${tail.slice(1)}` : ""}` : ` among ${span}${tail ? `; ${tail}` : "."}`;
-  const extra = [all0.said ? `${all0.said}.` : ""].filter(Boolean).join(" ");
+  // A column in "cols" out of view that no match showed: the read that gives it.
+  const notShown = colsOff.filter((c) => !shownOff.has(c.trim().toLowerCase()));
+  const offCols = notShown.length && found ? `${notShown.join(", ")} out of view: sap_look ${JSON.stringify({ id, rows: `${from}-${Math.max(from, readTo)}`, cols: notShown.join(",") })} reads ${notShown.length === 1 ? "it" : "them"}` : "";
+  const extra = [colsIn.length && base.said ? `${base.said}.` : "", offCols ? `${offCols}.` : ""].filter(Boolean).join(" ");
   const note = `  (QUERY ${q}: ${summary}${where}${on}${cols0}${searchedToo}${extra ? ` ${extra}` : ""})`;
   return { found, text: [...head, ...shownRows.map((r) => r.text), note].join("\n") };
 }
