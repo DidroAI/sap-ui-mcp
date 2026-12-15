@@ -242,6 +242,19 @@ describe("Web Dynpro guard: popups", () => {
     expect(judge(question(btn("", "Ja"), btn("", "Nein")), { do: "press", id: "popup1/btn[0]" }, { language: "DE" }).risk).toBe("commit");
     expect(judge(question(btn("", "Ja"), btn("", "Nein")), { do: "press", id: "popup1/btn[1]" }, { language: "DE" }).risk).toBe("navigate");
   });
+  test("a popover (SAP-139): its only OK is not the OK of a popup that informs (commit, as in the main window); Cancel declines it", () => {
+    const popover = (...controls: WdaControl[]) => pageOf(win("main", "", descr), { ...win("popup1", "Restrict Results", ...controls), kind: "popover" });
+    for (const label of ["OK", "Continue", "Yes"]) {
+      expect([label, judge(popover(btn("", label)), { do: "press", id: "popup1/btn[0]" }).risk]).toEqual([label, "commit"]);
+      expect([label, runsOff(popover(btn("", label)), { do: "press", id: "popup1/btn[0]" })]).toEqual([label, false]);
+    }
+    // Cancel, also emphasized: it closes the popover and sends nothing of it, as on a popup (main window: commit).
+    for (const cancel of [btn("", "Cancel"), btn("", "Cancel", "emphasized")]) {
+      expect(judge(popover(btn("", "OK"), cancel), { do: "press", id: "popup1/btn[1]" })).toMatchObject({ risk: "navigate", reason: expect.stringContaining("declines the popup") });
+      expect(runsOff(popover(btn("", "OK"), cancel), { do: "press", id: "popup1/btn[1]" })).toBe(true);
+    }
+    expect(judge(pageOf(win("main", "", descr, btn("", "Cancel", "emphasized"))), { do: "press", id: "main/btn[0]" }).risk).toBe("commit");
+  });
   test("any other button of a popup is not known to be safe, with the way out", () => {
     const a = judge(question(btn("", "Proceed"), btn("", "Cancel")), { do: "press", id: "popup1/btn[0]" });
     expect(a).toMatchObject({ risk: "commit", reason: expect.stringContaining("press its Cancel or No, or key Escape") });

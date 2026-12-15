@@ -32,8 +32,11 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens a Web Dynpro applicatio
       const surface = webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${port}` });
       const [info] = await surface.discover();
       const driver = await surface.open(info!);
-      const open = normalizeAction({ do: "open", app: "/ZTEST/ORDER" });
+      const open = normalizeAction({ do: "open", app: "/sap/bc/webdynpro/ztest/order" });
       expect(await driver.assess(open)).toEqual({ risk: "navigate", reason: "open the Web Dynpro application /ZTEST/ORDER at its first screen, in a new tab" });
+      // A name a transaction may have: which one is meant is not known, so both ways are named; with a configuration it is the application.
+      await expect(driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER" }))).rejects.toThrow('/ZTEST/ORDER may be a transaction: open it with {"do":"okcode","value":"/n/ZTEST/ORDER"}, or the Web Dynpro application of that name with its address, {"do":"open","app":"/sap/bc/webdynpro/ztest/order"}. Nothing was opened.');
+      expect((await driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER", config: "ZCFG" }))).risk).toBe("navigate");
       // Not an application: refused with what opens a transaction, before anything opens.
       for (const app of ["#SalesOrder-manage", "VA03"]) await expect(driver.assess(normalizeAction({ do: "open", app }))).rejects.toThrow('a transaction opens with {"do":"okcode","value":"/n<transaction>"}');
       await expect(driver.assess(normalizeAction({ do: "open", app: "http://elsewhere.test/sap/bc/webdynpro/ztest/order" }))).rejects.toThrow("that address is on http://elsewhere.test");

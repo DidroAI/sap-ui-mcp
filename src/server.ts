@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -277,6 +277,9 @@ const MAX_HISTORY = 200;
 
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
+
+/** SAP's status for a transaction code that is none ("Transaction X does not exist", "Transaktion X existiert nicht"). */
+const NO_SUCH_TRANSACTION = /does not exist|not valid|invalid|unknown|existiert nicht|ungültig|n'existe pas|non valide/i;
 
 /** SAP_CODE: "on" or "off" forces the code line; anything else leaves it to the recording (undefined). */
 export function codeFromEnv(value: string | undefined): boolean | undefined {
@@ -1228,12 +1231,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * transaction code in capitals is "open alone": opened only when sent alone or with "do":"open", as in SAP GUI.
    * Read in the session's turn, from fresh facts.
    */
-  async function appIn(ref: string | undefined, app: string): Promise<"open" | "open alone" | "here" | "okcode" | "okcode here" | "no transaction" | undefined> {
+  async function appIn(ref: string | undefined, app: string, seen: { surface?: string; transaction?: string } = {}): Promise<"open" | "open alone" | "here" | "okcode" | "okcode here" | "no transaction" | undefined> {
     const name = app.trim();
     if (!name) return undefined;
     try {
       const lane = await laneOf(ref);
       const info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+      seen.surface = info.surface;
+      if (info.transaction !== undefined) seen.transaction = info.transaction;
       // A Web Dynpro app's address: opened in a launchpad tab (Shell-startWDA) or a Web Dynpro tab; one that cannot be is refused by open.
       const wda = (info.surface === "fiori" || info.surface === "webdynpro") && wdaOfAddress(name);
       if (wda) return "app" in wda && wda.app === (info.surface === "fiori" ? info.wda : info.transaction)?.toUpperCase() ? "here" : "open";
@@ -1296,7 +1301,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // the Home page, and {app} alone a list of verbs). Only where open opens it: a launchpad intent in a Fiori tab, a
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
-    let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    // The session as appIn read it: its surface, and the transaction before an okcode that opens "app" (wdaAfterOkcode).
+    const seen: { surface?: string; transaction?: string } = {};
+    let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app, seen) : undefined;
     // An "app" that nothing below opens is said in the answer (field test 2026-12-12, F15: {app, look} ran the look alone).
     const sentApp = typeof flat.app === "string" && flat.app.trim() ? flat.app.trim() : undefined;
     const onScreen = where === "here" || where === "okcode here";
@@ -1334,7 +1341,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           opensApp = true;
           if ("value" in flat) orWda = writtenWdaNameOf(String(app));
         }
-        else if (extra.every((k) => k === "expect" || k === "unseen"))
+        // Web GUI: a Web Dynpro application's name with its configuration is that application's, opened as sent.
+        else if (seen.surface === "webgui" && extra.length === 1 && extra[0] === "config" && writtenWdaNameOf(String(app))) {
+          flat = { do: "open", app, config: rest.config };
+          opensApp = true;
+        } else if (extra.every((k) => k === "expect" || k === "unseen"))
           return fail(`${extra.map((k) => `"${k}"`).join(" and ")} with "app" goes inside the okcode that opens ${code}: {"do":"okcode","value":"/n${code}",${extra.map((k) => `"${k}":...`).join(",")}}. Nothing ran.`);
         else return fail(`"app" opens nothing on an SAP GUI screen: open ${code} with {"do":"okcode","value":"/n${code}"} first, then send the other fields as their own action. Nothing ran.`);
       } else if (actions === undefined && isLook({ do: d })) flat = { do: d, ...all };
@@ -1407,27 +1418,40 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].
     if (!one && action === undefined) return said(withAnyData(await current(ref, "No action sent: this is the screen.")));
     const r = await run(ref, one ? flat : action, full === true);
-    return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, r) : r));
+    return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));
   }
 
   /**
    * After okcode /n<name> for an "app" that may be a Web Dynpro application's name too ("/SCMTMS/FRE_ORDER", SAP-139):
-   * when the Web GUI session did not start that transaction, the application of that name, opened as an open of its
-   * own (judged, in a new tab). Anything else: the okcode's answer.
+   * when SAP answered that no such transaction exists (an E status naming it, the Web GUI session still in the
+   * transaction `before`, no popup), the application of that name, opened by its address as an open of its own
+   * (judged, in a new tab). An okcode that failed, was refused or not run, or that started anything: its answer as
+   * it is, with how to open the application when nothing started.
    */
-  async function wdaAfterOkcode(ref: string | undefined, name: string, r: CallToolResult): Promise<CallToolResult> {
-    const first = r.content[0];
-    if (first?.type === "text" && first.text.startsWith("Refused:")) return r;
-    let info: SessionInfo;
+  async function wdaAfterOkcode(ref: string | undefined, name: string, before: string | undefined, r: CallToolResult): Promise<CallToolResult> {
+    if (r.isError) return r;
+    let said: { stayed: boolean; status?: string } | undefined;
     try {
       const lane = await laneOf(ref);
-      info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+      said = await queue.run(lane, "read the session", async () => {
+        const { driver, info } = await attach(lane);
+        if (info.surface !== "webgui" || sameTransaction(name, info.transaction)) return undefined;
+        const stayed = before === undefined ? false : before.toUpperCase() === (info.transaction ?? "").toUpperCase() || sameTransaction(before, info.transaction);
+        if (!stayed) return { stayed };
+        const view = await driver.look({ compact: true });
+        const e = /^(?:wnd\[0\]\/)?sbar {2}status {2}E: (.*)$/m.exec(view)?.[1];
+        const none = !popupPart(view) && e !== undefined && e.toUpperCase().includes(name.toUpperCase()) && NO_SUCH_TRANSACTION.test(e);
+        return { stayed, ...(none ? { status: e } : {}) };
+      });
     } catch {
       return r;
     }
-    if (info.surface !== "webgui" || sameTransaction(name, info.transaction)) return r;
-    const status = first?.type === "text" ? /(?:^STATUS |sbar {2}status {2})(E: .*?)(?: {2}\(|$)/m.exec(first.text)?.[1] : undefined;
-    return noteFirst(await run(ref, { do: "open", app: name }), `okcode /n${name} started no transaction${status ? ` (${status.slice(0, 120)})` : ""}; ${name} is opened as a Web Dynpro application.`);
+    const address = wdaPath(name);
+    if (!said?.stayed) return r;
+    if (said.status === undefined) return noteFirst(r, `NOTE if ${name} is a Web Dynpro application: {"do":"open","app":"${address}"} opens it in a new tab.`);
+    const opened = await run(ref, { do: "open", app: address });
+    const sap = `okcode /n${name}: SAP answered "${said.status.slice(0, 120)}"`;
+    return noteFirst(opened, opened.isError ? `${sap}; opening ${name} as a Web Dynpro application did not work:` : `${sap}; ${name} is opened as a Web Dynpro application.`);
   }
 
   server.registerTool(

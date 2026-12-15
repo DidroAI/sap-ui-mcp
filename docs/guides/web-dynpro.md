@@ -45,9 +45,12 @@ as a whole URL of the tab's host and client) opens it as
 application when SAP answers that it is none (both are judged and checked
 against the transaction lists before anything opens). A name no
 transaction can have (longer than 20 characters), or one sent with
-`"config"`, opens the application at once. In a Web GUI tab the name or
-address opens the application in a new tab on the same host and client;
-the answer names its session. Its screen is read below a
+`"config"`, opens the application at once. In a Web GUI tab the
+application opens in a new tab on the same host and client, and the answer
+names its session: by its address, by a name no transaction can have, or
+with `"config"`. A name that may be a transaction code runs the okcode
+first, and opens the application only when SAP answers that no such
+transaction exists. Its screen is read below a
 `WEBDYNPRO FRAME` line of the launchpad's view, and its ids and keys are
 judged by the Web Dynpro rules below. A key there whose control those rules
 cannot see (the focus on none they read) may write, but Tab and Shift+Tab.

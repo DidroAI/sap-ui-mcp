@@ -21,7 +21,7 @@ import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
 import { endedText, fromWebGui, WebGuiSession } from "./session.js";
-import { wdaAppUrl, wdaOfAddress, writtenWdaNameOf } from "../core/action.js";
+import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -252,6 +252,9 @@ class WebGuiDriver implements Driver {
     const app = address && "app" in address ? address.app : writtenWdaNameOf(sent);
     if (!app || action.key !== undefined || (address?.config && action.config !== undefined))
       throw new ActionError('In Web GUI, open takes a Web Dynpro application ({"do":"open","app":"/NS/APP"}, opened in a new tab); a transaction opens with {"do":"okcode","value":"/n<transaction>"}.');
+    // A name a transaction may have ("/SCWM/MON", "S_ALR_87012326"): an open alone does not say which one is meant.
+    const code = !address && action.config === undefined ? transactionOf(app) : undefined;
+    if (code) throw new ActionError(`${app} may be a transaction: open it with {"do":"okcode","value":"/n${code}"}, or the Web Dynpro application of that name with its address, {"do":"open","app":"${wdaPath(app)}"}. Nothing was opened.`);
     if (!this.openWebGuiTab) throw new ActionError(`This Web GUI tab cannot open another tab here; nothing was opened. Open ${app} from a Fiori launchpad tab ({"do":"open","app":"${app}"}).`);
     const config = typeof action.config === "string" ? action.config : address && "app" in address ? address.config : undefined;
     return { app, ...(config ? { config } : {}) };

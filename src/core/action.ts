@@ -109,13 +109,18 @@ export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e
 export function wdaAppUrl(at: string, app: string, f: { client?: string | undefined; language?: string | undefined; config?: string | undefined }): string {
   const name = app.trim();
   if (!WDA_NAME.test(name) || (f.config !== undefined && !WDA_NAME.test(f.config))) throw new ActionError(OPEN_HELP_WDA);
-  const m = /^\/([^/]+)\/(.+)$/.exec(name);
-  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name];
-  const u = new URL(`/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`, new URL(at).origin);
+  const u = new URL(wdaPath(name), new URL(at).origin);
   if (f.client && /^\d{3}$/.test(f.client)) u.searchParams.set("sap-client", f.client);
   if (f.language && /^[A-Za-z0-9]{1,2}$/.test(f.language)) u.searchParams.set("sap-language", f.language.toUpperCase());
   if (f.config) u.searchParams.set("sap-wd-configid", f.config.toUpperCase());
   return u.href;
+}
+
+/** The path of a Web Dynpro application (WDA_NAME): /sap/bc/webdynpro/<namespace>/<name>, "sap" for one without a namespace. */
+export function wdaPath(name: string): string {
+  const m = /^\/([^/]+)\/(.+)$/.exec(name.trim());
+  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name.trim()];
+  return `/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`;
 }
 
 /**
