@@ -19,6 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
+import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
@@ -442,6 +443,8 @@ export class Sap {
     this.driverInfo = info;
     // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
     action = homeOkcode(action, info, judged);
+    // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
+    action = await namedTree(action, driver, judged);
     const stay = (assessed?: Assessment) => {
       const here = stayRefusal(this.policy, info, action, assessed);
       if (!here) return;

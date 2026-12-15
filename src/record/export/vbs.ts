@@ -85,6 +85,16 @@ function actionLines(s: Step, known: ReadonlySet<string>): string[] {
     case "dblclick":
       return [`${o}.setFocus`, "session.ActiveWindow.sendVKey 2"];
     case "tree": {
+      // A node named by the texts from the top down to it: NodeAtPath walks down, expanding each node on the way.
+      if (typeof a.path === "string" && a.path) {
+        const path = vbsString(a.path, known);
+        // Expanded on the way, the last node too when it is a folder (a leaf has nothing to expand), as the server does.
+        if (a.how === "expand") return [`NodeAtPath ${o}, ${path}, True`];
+        const at = `NodeAtPath(${o}, ${path}, False)`;
+        if (a.how === "collapse") return [`${o}.collapseNode ${at}`];
+        if (a.col) return [`${o}.${a.how === "select" ? "selectItem" : "doubleClickItem"} ${at}, ${vbsString(String(a.col), known)}`];
+        return [`${o}.${a.how === "select" ? "selectNode" : "doubleClickNode"} ${at}`];
+      }
       const node = vbsString(String(a.node ?? ""), known);
       const call = a.how === "expand" ? "expandNode" : a.how === "collapse" ? "collapseNode" : a.how === "select" ? "selectNode" : "doubleClickNode";
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
@@ -179,6 +189,52 @@ Function Capture(n, actual, pattern)
       If found(0).SubMatches.Count > 0 Then Capture = found(0).SubMatches(0) Else Capture = found(0).Value
    End If
    If Capture = "" Then Fail n, "nothing to capture"
+End Function
+
+Function NodeAtPath(tree, path, expandLast)
+   ' Each text names a node under the one before (the first may name one lower down): its whole text, else the one
+   ' node whose text starts with it, else the one whose text holds it, as the server matches. A node's text is its
+   ' own, else its first item with a text (SPRO keeps it there).
+   parent = ""
+   steps = Split(path, " > ")
+   For i = 0 To UBound(steps)
+      found = PathStep(tree, parent, LCase(Trim(steps(i))), True)
+      If found = "" And i = 0 Then found = PathStep(tree, parent, LCase(Trim(steps(i))), False)
+      If found = "" Then Err.Raise vbObjectError + 1, , "no single tree node """ & steps(i) & """ on the path " & path
+      If (i < UBound(steps) Or expandLast) And tree.IsFolder(found) Then
+         If Not tree.IsFolderExpanded(found) Then tree.expandNode found
+      End If
+      parent = found
+   Next
+   NodeAtPath = parent
+End Function
+
+Function PathStep(tree, parent, want, under)
+   PathStep = ""
+   For m = 0 To 2
+      hits = 0
+      For Each k In tree.GetAllNodeKeys
+         If Not under Or Trim(tree.GetParent(k)) = Trim(parent) Then
+            t = LCase(NodeText(tree, k))
+            If (m = 0 And t = want) Or (m = 1 And Left(t, Len(want)) = want) Or (m = 2 And InStr(t, want) > 0) Then
+               hits = hits + 1
+               hit = k
+            End If
+         End If
+      Next
+      If hits = 1 Then PathStep = hit
+      If hits > 0 Then Exit Function
+   Next
+End Function
+
+Function NodeText(tree, k)
+   NodeText = Trim(tree.GetNodeTextByKey(k))
+   If NodeText <> "" Then Exit Function
+   On Error Resume Next
+   For Each c In tree.GetColumnNames
+      If NodeText = "" Then NodeText = Trim(tree.GetItemText(k, c))
+   Next
+   On Error GoTo 0
 End Function
 
 Function NodeKey(tree, wanted)

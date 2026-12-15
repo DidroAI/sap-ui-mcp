@@ -128,7 +128,8 @@ function control(node, ses, index) {
     o.IsFolder = function (key) { return !!by[key].folder; };
     o.IsFolderExpanded = function (key) { return !!by[key].expanded; };
     o.GetHierarchyLevel = function (key) { return level(key); };
-    o.GetNodeTextByKey = function (key) { return by[key].text; };
+    // A tree with "noNodeText" keeps its nodes' texts in an item only (SPRO, live ECC 2026-12-15): the node's own text is empty.
+    o.GetNodeTextByKey = function (key) { return t.noNodeText ? "" : by[key].text; };
     o.GetColumnNames = null;
     if (t.columns) {
       var names = [];
@@ -170,8 +171,18 @@ function control(node, ses, index) {
     o.ExpandNode = function (key) { by[key].expanded = true; };
     o.CollapseNode = function (key) { by[key].expanded = false; };
     o.SelectNode = function (key) { say("SelectNode [" + key + "] top [" + o.TopNode + "] in"); };
-    o.DoubleClickNode = function (key) { say("DoubleClickNode [" + key + "] in"); };
-    o.DoubleClickItem = function (key, c) { say("DoubleClickItem [" + key + "] " + c + " in"); };
+    // A server communication is said in the session's Info when it says them (RoundTrips), as SAP GUI does: for the
+    // last one, not a running count, so a round trip often leaves RoundTrips as it was (1); ResponseTime changes.
+    // A tree with "itemOnly" hears a double-click on an item only (a view cluster's dialog structure): one on a node
+    // sends nothing and says nothing. A tree with "localToggle" opens or closes a folder by itself on a node's
+    // double-click, with no round trip (a column tree whose children are loaded).
+    var trip = function () { if (ses.Info && ses.Info.RoundTrips !== undefined) { ses.Info.RoundTrips = 1; ses.Info.Flushes = 1; ses.Info.ResponseTime = (ses.Info.ResponseTime || 0) + 37; } };
+    o.DoubleClickNode = function (key) {
+      if (t.itemOnly) return;
+      if (t.localToggle && by[key].folder) { by[key].expanded = !by[key].expanded; say("DoubleClickNode [" + key + "] toggled in"); return; }
+      trip(); say("DoubleClickNode [" + key + "] in");
+    };
+    o.DoubleClickItem = function (key, c) { trip(); say("DoubleClickItem [" + key + "] " + c + " in"); };
   }
   if (tb) {
     o.ButtonCount = tb.length;

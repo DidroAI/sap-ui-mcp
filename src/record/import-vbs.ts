@@ -216,7 +216,7 @@ function text(v: Value | undefined): string {
 // ---- the recording -------------------------------------------------------------
 
 /** The procedures export/vbs.ts writes into every script: dropped with their bodies. */
-const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey"]);
+const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
 /** What the recorder writes that does not change what SAP does: the cursor, the window. */
@@ -454,6 +454,14 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       return;
     }
 
+    // NodeAtPath session.findById("<tree>"), "<path>", True: export/vbs.ts's expand along a path.
+    if (head === "nodeatpath" && st.path.length === 1 && st.args?.length === 3) {
+      const tree = st.args[0];
+      const at = tree?.t === "path" && tree.path.length === 2 && tree.path[0]?.name.toLowerCase() === "session" && tree.path[1]?.name.toLowerCase() === "findbyid" ? text(tree.path[1].args?.[0]).replace(DROP_ID_PREFIX, "") : "";
+      if (!/^wnd\[\d+\]/.test(at)) fail(line, code, "NodeAtPath is not given a session.findById(...) tree");
+      flush();
+      return push({ do: "tree", id: at, path: text(st.args[1]), how: "expand" });
+    }
     // session.ActiveWindow.sendVKey n
     if (head === "session" && names[1] === "activewindow" && names[2] === "sendvkey" && names.length === 3) {
       vkey(num(st.args?.[0], line, code), line, code);
@@ -581,18 +589,18 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "doubleclicknode": {
         flush();
         const how = member === "expandnode" ? "expand" : member === "collapsenode" ? "collapse" : member === "selectnode" ? "select" : undefined;
-        return push({ do: "tree", id, node: nodeKey(one(), line, code), ...(how ? { how } : {}) });
+        return push({ do: "tree", id, ...nodeRef(one(), line, code), ...(how ? { how } : {}) });
       }
       case "selectednode":
         if (st.assign === undefined) break;
         flush();
-        return push({ do: "tree", id, node: nodeKey(st.assign, line, code), how: "select" });
+        return push({ do: "tree", id, ...nodeRef(st.assign, line, code), how: "select" });
       case "doubleclickitem":
         flush();
-        return push({ do: "tree", id, node: nodeKey(args[0], line, code), col: text(args[1]) });
+        return push({ do: "tree", id, ...nodeRef(args[0], line, code), col: text(args[1]) });
       case "selectitem":
         flush();
-        return push({ do: "tree", id, node: nodeKey(args[0], line, code), how: "select" });
+        return push({ do: "tree", id, ...nodeRef(args[0], line, code), how: "select" });
     }
     // A table control's row: getAbsoluteRow(n).selected = True.
     if (/^getabsoluterow\.selected$/.test(member) && rest[0]?.args?.length === 1 && st.assign !== undefined) {
@@ -656,6 +664,12 @@ function truth(v: Value, line: number, code: string): boolean {
   if (v.t === "num") return v.v !== 0;
   if (v.t === "text" && /^(true|false)$/i.test(v.v)) return /^true$/i.test(v.v);
   throw new VbsImportError(`line ${line}: ${shortLine(code)}: expected True or False. ${HINT}`);
+}
+
+/** A tree node: its key (nodeKey), or the path of texts export/vbs.ts's NodeAtPath(tree, path, expandLast) walks. */
+function nodeRef(v: Value | undefined, line: number, code: string): { node: string } | { path: string } {
+  if (v?.t === "path" && v.path.length === 1 && v.path[0]?.name.toLowerCase() === "nodeatpath" && v.path[0].args?.length === 3) return { path: text(v.path[0].args[1]) };
+  return { node: nodeKey(v, line, code) };
 }
 
 /** A tree node key: as written, or inside export/vbs.ts's NodeKey(tree, key). */

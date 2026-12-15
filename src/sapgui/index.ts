@@ -272,6 +272,8 @@ function explain(e: unknown): Error {
       return new ActionError(`${e.message}. ${NO_ROW_SELECTOR}`);
     case "READONLY":
       return new ActionError(e.message);
+    case "NO_NODE":
+      return new ActionError(/\.$/.test(e.message) ? e.message : `${e.message}.`);
     case "NO_SCROLL":
       return new ActionError(`${e.message}: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     default:
@@ -969,9 +971,14 @@ class SapguiDriver implements Driver {
         if (action.row !== undefined) return this.act({ ...action, do: "grid", how: "double" });
         return this.run({ do: "dblclick", id }, `double-click ${id}`, timeoutMs);
       case "tree": {
-        if (action.node === undefined) throw new ActionError('tree needs "node": the key shown as {node <key>}');
         const how = action.how ?? "double";
         if (!["double", "select", "expand", "collapse"].includes(how)) throw new ActionError('tree "how" is double, select, expand or collapse');
+        // A node named by the texts from the top down to it: the host walks down, expanding each (SAP-138).
+        if (typeof action.path === "string" && action.path) {
+          const what = action.col && how !== "expand" ? `tree item ${String(action.col).trim()} of the node at ${action.path}` : `tree ${how} along ${action.path}`;
+          return this.run({ do: "tree", id, path: action.path, how, ...(action.col ? { col: action.col } : {}) }, `${what} in ${id}`, timeoutMs);
+        }
+        if (action.node === undefined) throw new ActionError('tree needs "node": the key shown as {node <key>}, or "path": the texts of the nodes from the top down to it');
         // An item (SPRO's documentation or activity icon) is named as such: the host clicks a link once (ClickLink).
         const what = action.col && how !== "expand" && how !== "collapse" ? `tree item ${String(action.col).trim()} of node ${String(action.node).trim()}` : `tree ${how} node ${String(action.node).trim()}`;
         return this.run({ do: "tree", id, node: String(action.node), how, ...(action.col ? { col: action.col } : {}) }, `${what} in ${id}`, timeoutMs);

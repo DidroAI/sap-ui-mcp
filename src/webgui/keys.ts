@@ -78,6 +78,12 @@ export function nothingSent(a: Action): string | undefined {
   // So is an entry chosen in a dropdown that has no function code of its own (VA02's delivery block, live 2026-11-21).
   if (a.do === "check" || a.do === "combo" || (a.do === "select" && (a.row !== undefined || /^rad/.test(lastSegment(String(a.id ?? ""))))))
     return "(Set in the page: SAP gets it with the next Enter or key.)";
+  // A tree node selected: Web GUI sends the selection with the next step, as it does a row's (live 2026-12-15: VA03's
+  // document flow, select, then Status overview showed the order's status; the answer had said "Nothing was sent").
+  if (a.do === "tree" && a.how === "select" && (a.col === undefined || a.col === "")) return "(Set in the page: the node is selected; SAP gets it with the next button or key.)";
+  // A double-click on a node that SAP did not hear: the node may act on one of its items, or on a button for the selection.
+  if (a.do === "tree" && (a.how ?? "double") === "double" && (a.col === undefined || a.col === ""))
+    return 'Nothing was sent to SAP: the tree took the double-click in the page only. Try one of the node\'s items ("col", as its line lists them), or "select" it and press the screen\'s button for it.';
   return "Nothing was sent to SAP for this action: what changed (if anything) changed only in the page.";
 }
 

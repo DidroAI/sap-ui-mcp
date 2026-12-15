@@ -41,6 +41,9 @@ const synthetic: SapTest = {
     { action: { do: "tree", id: TREE, node: "  1", how: "expand" } },
     { action: { do: "tree", id: TREE, node: "2", how: "select" } },
     { action: { do: "tree", id: TREE, node: "3" } },
+    // A node by the path of texts down to it (SAP-138): NodeAtPath in the script, the same path back.
+    { action: { do: "tree", id: TREE, path: "Sales > Orders", how: "expand" } },
+    { action: { do: "tree", id: TREE, path: "Sales > Orders > Create" } },
     { action: { do: "key", key: 11 }, capture: [{ var: "order", from: "status", pattern: "Order (\\d+)" }], expect: [{ check: "status", op: "contains", value: "saved" }] },
     { action: { do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "${order}" } },
     { expect: [{ check: "field", id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer", op: "equals", value: "${customer}" }, { check: "title", op: "contains", value: "Display" }] },
@@ -60,6 +63,18 @@ describe("import a SAP GUI recording (.vbs)", () => {
     expect(t.steps[21]?.expect).toEqual(synthetic.steps[21]?.expect);
     expect(t.steps[23]?.expect).toEqual(synthetic.steps[23]?.expect);
     expect(t.recorded).toEqual({ at: "2026-01-02T03:04:05.000Z", surface: "sapgui", actor: "person" });
+  });
+
+  test("a path in the script: walked as the server walks it, the last node expanded only when it is a folder", () => {
+    const vbs = exportVbs({ ...synthetic, steps: synthetic.steps.filter((s) => s.action?.path) });
+    // An expand is NodeAtPath's own (it expands a folder, never a leaf); a double-click goes to the node it finds.
+    expect(vbs).toContain(`NodeAtPath session.findById("${TREE}"), "Sales > Orders", True`);
+    expect(vbs).not.toMatch(/expandNode NodeAtPath/);
+    expect(vbs).toContain(`session.findById("${TREE}").doubleClickNode NodeAtPath(session.findById("${TREE}"), "Sales > Orders > Create", False)`);
+    // A node's text is its item's when its own is empty (SPRO); a step is a whole text, else the one start or part
+    // of a text (host-lib.ps1 Tree-Pick). test/sapgui/e2e.mjs runs these functions in cscript.
+    expect(vbs).toContain("NodeText = Trim(tree.GetItemText(k, c))");
+    expect(vbs).toContain("(m = 1 And Left(t, Len(want)) = want) Or (m = 2 And InStr(t, want) > 0)");
   });
 
   test("a clean start of the export becomes the start screen, not a step", () => {

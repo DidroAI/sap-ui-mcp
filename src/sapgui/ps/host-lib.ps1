@@ -586,6 +586,154 @@ function Tree-Into-View($o, [string]$node, [string]$col) {
   if ($col) { try { M $o 'EnsureVisibleHorizontalItem' @($node, $col) } catch { } }
 }
 
+# What a double-click on a tree node may change, as one text: the session's last server communication (round trips,
+# flushes, response and interpretation times: SAP GUI says them for the last one, not a running count, so each may
+# repeat: live ECC 2026-12-15, Enter twice gave 1, 0, 47 twice), the screen, the window's title, the status bar and
+# whether the node is expanded. $null when SAP GUI does not say its round trips: then nothing is sent after it.
+function Tree-Mark($ses, $o, [string]$node) {
+  $info = T $ses 'Info'
+  if ($null -eq $info) { return $null }
+  $n = T $info 'RoundTrips'
+  if ($null -eq $n) { return $null }
+  $open = ''
+  try { if ([bool](G $o 'IsFolder' @($node))) { $open = [string][bool](G $o 'IsFolderExpanded' @($node)) } } catch { $open = '' }
+  $title = ''
+  try { $title = [string](T (T $ses 'ActiveWindow') 'Text') } catch { $title = '' }
+  $bar = ''
+  try { $bar = [string](T (T $ses 'FindById' @('wnd[0]/sbar', $false)) 'Text') } catch { $bar = '' }
+  @([string]$n, [string](T $info 'Flushes'), [string](T $info 'ResponseTime'), [string](T $info 'InterpretationTime'), [string](T $info 'Program'), [string](T $info 'ScreenNumber'), $title, $bar, $open) -join '|'
+}
+
+function Norm-Text([string]$t) { ($t -replace '\s+', ' ').Trim().ToLowerInvariant() }
+
+# A node of a tree by its key as the view shows it (trimmed; SAP GUI pads keys with spaces), else by its text.
+function Tree-Node($o, [string]$node) {
+  $keys = Strings (G $o 'GetAllNodeKeys')
+  foreach ($k in $keys) { if ($k.Trim() -eq $node.Trim()) { return $k } }
+  $want = Norm-Text $node
+  $hits = New-List
+  foreach ($k in $keys) { if ((Norm-Text (Node-Text $o $k)) -eq $want) { [void]$hits.Add($k) } }
+  if ($hits.Count -eq 1) { return [string]$hits[0] }
+  if ($hits.Count -gt 1) {
+    $ks = New-List
+    foreach ($k in $hits) { [void]$ks.Add($k.Trim()) }
+    throw "NO_NODE: `"$node`" is the text of $($hits.Count) nodes ($($ks -join ', ')): name one by its key, {node <key>} in the view"
+  }
+  throw "NO_NODE: no node `"$node`" in the tree: name a node by its key as the view shows it, {node <key>}, or by its text"
+}
+
+# A node's text: SAP GUI's node text, else (a column tree that keeps it in an item: SPRO) the text of the column that
+# holds it, found once per tree and action ($script:textCol, by the tree's id and columns; Op-Act empties it: the same
+# id is another tree on another screen). A tree where no column held a text yet is looked at again for the next node.
+$script:textCol = @{}
+function Node-Text($o, [string]$k) {
+  $t = [string](T $o 'GetNodeTextByKey' @($k))
+  if ($t.Trim()) { return $t.Trim() }
+  $names = $null
+  try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $names = Strings $cn } } catch { $names = $null }
+  if ($null -eq $names) { return '' }
+  $id = [string](T $o 'Id') + '|' + ($names -join '|')
+  if (-not $script:textCol.ContainsKey($id)) {
+    foreach ($c in $names) { if (([string](T $o 'GetItemText' @($k, $c))).Trim()) { $script:textCol[$id] = $c; break } }
+    if (-not $script:textCol.ContainsKey($id)) { return '' }
+  }
+  ([string](T $o 'GetItemText' @($k, $script:textCol[$id]))).Trim()
+}
+
+# A column of a tree by its name as the view shows it (trimmed), else by its title ("Dialog Structure" for Column1).
+function Tree-Column($o, [string]$col) {
+  if (-not $col) { return '' }
+  $names = $null
+  try { $names = Strings (G $o 'GetColumnNames') } catch { return $col }
+  foreach ($c in $names) { if ($c.Trim() -eq $col.Trim()) { return $c } }
+  foreach ($c in $names) { if ((Norm-Text ([string](T $o 'GetColumnTitleFromName' @($c)))) -eq (Norm-Text $col)) { return $c } }
+  $col
+}
+
+# The column of a column tree whose item shows a node's text; '' for a tree without columns or without such an item.
+function Text-Column($o, [string]$node) {
+  $names = $null
+  try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $names = Strings $cn } } catch { $names = $null }
+  if ($null -eq $names -or $names.Count -eq 0) { return '' }
+  $text = Norm-Text (Node-Text $o $node)
+  if (-not $text) { return '' }
+  # Only the item that shows the node's text: another one (a checkbox, a button, a value) has its own event.
+  foreach ($c in $names) { if ((Norm-Text ([string](T $o 'GetItemText' @($node, $c)))) -eq $text) { return $c } }
+  ''
+}
+
+# Walks a tree down a path of node texts (" > " between them): each text names a node among the children of the one
+# before (the first may name one below the top), and each but the last is expanded, the last too with $expandLast.
+# Returns the last node's key. NO_NODE with the nodes there when a text names none or several.
+function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
+  $steps = @($path -split ' > ')
+  $o = G $ses 'FindById' @($id)
+  $parent = ''
+  $parentText = ''
+  for ($i = 0; $i -lt $steps.Count; $i++) {
+    $want = Norm-Text $steps[$i]
+    $keys = Strings (G $o 'GetAllNodeKeys')
+    $kids = New-List
+    foreach ($k in $keys) {
+      $p = ''
+      try { $p = [string](G $o 'GetParent' @($k)) } catch { $p = '' }
+      if ($p.Trim() -eq $parent.Trim()) { [void]$kids.Add($k) }
+    }
+    $hit = Tree-Pick $o $kids $want
+    if ($null -eq $hit -and $i -eq 0) { $hit = Tree-Pick $o $keys $want }
+    $where = 'at the top of the tree'
+    if ($parent) { $where = "under `"$parentText`"" }
+    if ($null -eq $hit) {
+      $names = New-List
+      foreach ($k in $kids) { if ($names.Count -lt 25) { [void]$names.Add('"' + (Node-Text $o $k) + '"') } }
+      $so = ''
+      if ($i -gt 0) { $so = " Expanded so far: $(($steps[0..($i - 1)]) -join ' > ')." }
+      throw "NO_NODE: tree path: no node `"$($steps[$i])`" $where; its nodes are $($names -join ', ').$so"
+    }
+    if ($hit -is [System.Collections.IList]) {
+      $names = New-List
+      foreach ($k in $hit) { [void]$names.Add('"' + (Node-Text $o $k) + '"') }
+      throw "NO_NODE: tree path: `"$($steps[$i])`" fits $($hit.Count) nodes ${where}: $($names -join ', '). Write the whole text of the one meant"
+    }
+    $last = $i -eq ($steps.Count - 1)
+    $folder = $false
+    try { $folder = [bool](G $o 'IsFolder' @($hit)) } catch { $folder = $false }
+    if (-not $last -and -not $folder) { throw "NO_NODE: tree path: `"$(Node-Text $o $hit)`" has no nodes below it, so `"$($steps[$i + 1])`" is not under it" }
+    if ($folder -and (-not $last -or $expandLast)) {
+      $open = $false
+      try { $open = [bool](G $o 'IsFolderExpanded' @($hit)) } catch { $open = $false }
+      if (-not $open) {
+        Tree-Into-View $o $hit ''
+        M $o 'ExpandNode' @($hit)
+        # An expand may fetch the node's children from SAP (SPRO): the tree is found again after it.
+        Wait-Ready $ses
+        $o = G $ses 'FindById' @($id)
+      }
+    }
+    $parent = [string]$hit
+    $parentText = (Node-Text $o $hit)
+  }
+  $parent
+}
+
+# The node of $keys a text names: the same text, else the only one that starts with it, else the only one that holds
+# it (a key as the view shows it counts as its text). $null for none; the list of them when several fit.
+function Tree-Pick($o, $keys, [string]$want) {
+  $texts = @{}
+  foreach ($k in $keys) { $texts[$k] = Norm-Text (Node-Text $o $k) }
+  foreach ($mode in 'same', 'starts', 'holds') {
+    $hits = New-List
+    foreach ($k in $keys) {
+      $t = $texts[$k]
+      $fits = switch ($mode) { 'same' { $t -eq $want -or (Norm-Text $k) -eq $want } 'starts' { $t.StartsWith($want) } 'holds' { $t.Contains($want) } }
+      if ($fits) { [void]$hits.Add($k) }
+    }
+    if ($hits.Count -eq 1) { return [string]$hits[0] }
+    if ($hits.Count -gt 1) { return , $hits }
+  }
+  $null
+}
+
 # A GridView's toolbar buttons. An empty id is a separator. A failure here must not drop the rows already read.
 function Grid-Toolbar($o, $n) {
   $bc = T $o 'ToolbarButtonCount'
@@ -1168,6 +1316,7 @@ function Op-Act($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
   $script:actSes = $ses
+  $script:textCol = @{}
   $a = $req['action']
   $do = [string]$a['do']
   # Never on the logon screen (program SAPMSYST; its screen 40 is the old start menu, after logon).
@@ -1208,16 +1357,17 @@ function Op-Act($req) {
   elseif ($do -eq 'select') { M $o 'Select' $null }
   elseif ($do -eq 'combo') { S $o 'Key' ([string]$a['key']) }
   elseif ($do -eq 'tree') {
-    # Node keys are padded with spaces; the view shows them trimmed.
-    $node = [string]$a['node']
-    foreach ($k in (Strings (G $o 'GetAllNodeKeys'))) { if ($k.Trim() -eq $node.Trim()) { $node = $k; break } }
     $how = [string]$a['how']
     $col = ''
     if ($a.ContainsKey('col')) { $col = [string]$a['col'] }
-    # The view shows column names trimmed, as it shows node keys.
-    if ($col) {
-      try { foreach ($c in (Strings (G $o 'GetColumnNames'))) { if ($c.Trim() -eq $col.Trim()) { $col = $c; break } } } catch { }
+    if ($a.ContainsKey('path') -and [string]$a['path']) {
+      # A node named by the texts from the top down to it: each one on the way is expanded (SAP-138).
+      $node = Tree-Path $ses $id ([string]$a['path']) ($how -eq 'expand')
+      $o = G $ses 'FindById' @($id)
+      if ($how -eq 'expand') { return @{ done = $true } }
     }
+    else { $node = Tree-Node $o ([string]$a['node']) }
+    $col = Tree-Column $o $col
     Tree-Into-View $o $node $col
     if ($how -eq 'expand') { M $o 'ExpandNode' @($node) }
     elseif ($how -eq 'collapse') { M $o 'CollapseNode' @($node) }
@@ -1229,7 +1379,22 @@ function Op-Act($req) {
       else { M $o 'DoubleClickItem' @($node, $col) }
     }
     elseif ($how -eq 'select') { M $o 'SelectNode' @($node) }
-    else { M $o 'DoubleClickNode' @($node) }
+    else {
+      $before = Tree-Mark $ses $o $node
+      M $o 'DoubleClickNode' @($node)
+      # A column tree may hear a double-click only on an item: a view cluster's dialog structure (OVA2, VTLA) gave
+      # no round trip for the node's double-click and went on with one on its text (SAP-135). A person's double-click
+      # lands on that text: the same is done when the double-click changed nothing, no server communication, the
+      # same screen and title, the node as open as it was (a folder SAP GUI opens by itself is not clicked again).
+      if ($null -ne $before) {
+        Wait-Ready $ses
+        $o = T $ses 'FindById' @($id, $false)
+        if ($null -ne $o -and (Tree-Mark $ses $o $node) -eq $before) {
+          $text = Text-Column $o $node
+          if ($text) { M $o 'DoubleClickItem' @($node, $text) }
+        }
+      }
+    }
   }
   elseif ($do -eq 'scroll') {
     # A grid moves by its first visible row; a table control and a list by their scrollbar.

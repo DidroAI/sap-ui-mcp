@@ -338,6 +338,12 @@ export function normalizeAction(input: unknown): NormalizedAction {
       out[k] = v;
       continue;
     }
+    // A tree's path: the texts of its nodes from the top, as a list or one text with ">" between them.
+    if (k === "path") {
+      if (verb !== "tree") throw new ActionError(`"path" names a tree node: use it with {"do":"tree"}, not "${verb}".`);
+      out[k] = treePath(v);
+      continue;
+    }
     if (typeof v === "string") out[k] = verb === "set" && k === "value" ? keepLines(v) : stripBreaks(v);
     else if (scalar(v)) out[k] = v;
     else throw new ActionError(`"${k}" must be a string, a number or a boolean.`);
@@ -372,7 +378,13 @@ export function normalizeAction(input: unknown): NormalizedAction {
     }
   }
   const doing: Verb = verb === "select" && typeof out.id === "string" && /(^|\/)cmb[A-Z0-9_]/.test(out.id) && (typeof out.value === "string" || typeof out.value === "number") ? "combo" : (verb as Verb);
-  if (NEEDS_ID.has(verb as Verb) && (typeof out.id !== "string" || !out.id.trim()))
+  if (verb === "tree" && out.path !== undefined) {
+    if (out.node !== undefined) throw new ActionError('tree takes "node" or "path", not both: "path" names the node by the texts from the top down to it.');
+    // A path is walked down: every node on it is expanded, the last one too unless "how" or an item ("col") says otherwise.
+    if (out.col === undefined || out.col === "") out.how ??= "expand";
+  }
+  // A tree without an id is the screen's only tree: the server names it before the guard judges the action (server.ts judge).
+  if (NEEDS_ID.has(verb as Verb) && !(verb === "tree" && (out.node !== undefined || out.path !== undefined)) && (typeof out.id !== "string" || !out.id.trim()))
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
     throw new ActionError('"row" must be a whole number, 0 or more.');
@@ -420,6 +432,26 @@ export function normalizeAction(input: unknown): NormalizedAction {
     out.value = out.value.trim();
   }
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
+}
+
+const PATH_HELP = 'tree "path" lists the texts of the nodes from the top down to the one meant, e.g. ["Sales and Distribution","Sales","Sales Documents"] (or one text: "Sales and Distribution > Sales").';
+
+/**
+ * A tree's path as one text, its node texts joined by " > ", each without line
+ * breaks and trimmed: an action stays a record of plain values (actionText,
+ * the ledger, recordings). `pathSteps` splits it again.
+ */
+function treePath(v: unknown): string {
+  const steps = Array.isArray(v) ? v : typeof v === "string" ? v.split(">") : undefined;
+  if (!steps || !steps.length || steps.length > 20 || steps.some((x) => typeof x !== "string" && typeof x !== "number")) throw new ActionError(PATH_HELP);
+  const clean = steps.map((x) => stripBreaks(String(x)).replace(/\s+/g, " ").trim());
+  if (clean.some((x) => !x || x.includes(">") || x.length > 200)) throw new ActionError(PATH_HELP);
+  return clean.join(" > ");
+}
+
+/** The node texts of a tree action's "path" (normalizeAction keeps it as one text). */
+export function pathSteps(path: unknown): string[] {
+  return typeof path === "string" && path ? path.split(" > ") : [];
 }
 
 const OPEN_KEY_HELP = 'open\'s "key" is the object\'s id ("USCU_S04"), or its key properties: "SupplierInvoice=5100000383,FiscalYear=2019" or {"SupplierInvoice":"5100000383","FiscalYear":"2019"}.';

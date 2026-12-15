@@ -188,6 +188,36 @@ IMG = chrome(
       N("shellcont", "GuiContainerShell", N("shell", "GuiShell", SubType="Tree", tree=IMG_TREE))),
 )
 
+# A view cluster's dialog structure (OVA2, VTLA): a column tree whose one column, Column1 ("Dialog Structure"), holds
+# each node's text. It hears a double-click on that item only: one on the node makes no round trip (fake-sapgui.wsc:
+# "itemOnly"; live ECC 2026-12-15, VTLA: DoubleClickNode did nothing, DoubleClickItem on Column1 opened the level).
+# Its nodes keep their texts in that item only, as SPRO's do ("noNodeText"): a node is found by its item's text.
+DIALOG_TREE = {"columns": [["Column1", "Dialog Structure"]], "itemOnly": True, "noNodeText": True, "nodes": [
+    {"key": "          1", "parent": "", "text": "Groups", "items": {"Column1": "Groups"}, "folder": True, "expanded": True},
+    {"key": "          2", "parent": "          1", "text": "Procedures", "items": {"Column1": "Procedures"}, "folder": True, "expanded": True},
+    {"key": "          3", "parent": "          2", "text": "Fields", "items": {"Column1": "Fields"}, "folder": False},
+    {"key": "          4", "parent": "", "text": "Partner", "items": {"Column1": "Partner"}, "folder": True, "expanded": False},
+    {"key": "          5", "parent": "          4", "text": "Functions", "items": {"Column1": "Functions"}, "folder": True, "expanded": False},
+    {"key": "          6", "parent": "          5", "text": "Fields", "items": {"Column1": "Fields"}, "folder": False},
+]}
+
+DIALOG = chrome(
+    "Display View \"Procedures\": Overview",
+    extra=(N("shellcont", "GuiContainerShell", N("shell", "GuiShell", SubType="Tree", tree=DIALOG_TREE)),),
+)
+
+# A column tree that hears a node's double-click (a round trip, which SAP GUI says as RoundTrips 1, as the one before
+# it) and opens a folder by itself on one ("localToggle"): the host sends nothing more after either.
+HEARD_TREE = {"columns": [["Column1", "Structure"], ["Column2", "Status"]], "localToggle": True, "nodes": [
+    {"key": "          1", "parent": "", "text": "Objects", "items": {"Column1": "Objects", "Column2": "X"}, "folder": True, "expanded": False},
+    {"key": "          2", "parent": "          1", "text": "Program", "items": {"Column1": "Program", "Column2": "X"}, "folder": False},
+]}
+
+HEARD = chrome(
+    "Object Navigator",
+    extra=(N("shellcont", "GuiContainerShell", N("shell", "GuiShell", SubType="Tree", tree=HEARD_TREE)),),
+)
+
 # An editable grid whose scroll opens a popup (its check of a changed cell): fake-sapgui.wsc, "opens", shows the
 # session's "later" window then.
 OPENS = chrome(
@@ -288,6 +318,10 @@ WORLD = {
             {"name": "opens", "Info": info("ZPRICES", "ZPRICES", 100, 10), "active": "wnd[0]", "windows": [OPENS], "later": [OPENS_POPUP]},
             # SPRO's IMG tree, longer than SAP GUI shows (e2e.mjs only).
             {"name": "img", "Info": info("SPRO", "SAPLS_CUS_IMG_ACTIVITY", 200, 11), "active": "wnd[0]", "windows": [IMG]},
+            # A view cluster's dialog structure (e2e.mjs only); its Info counts round trips, as SAP GUI's does.
+            {"name": "dialog", "Info": {**info("OVA2", "SAPL080I", 150, 12), "RoundTrips": 1, "Flushes": 1, "ResponseTime": 120}, "active": "wnd[0]", "windows": [DIALOG]},
+            # A tree that hears a node's double-click (e2e.mjs only); the last communication made 1 round trip.
+            {"name": "heard", "Info": {**info("SE80", "SAPLSEO_CLEDITOR", 100, 13), "RoundTrips": 1, "Flushes": 1, "ResponseTime": 80}, "active": "wnd[0]", "windows": [HEARD]},
         ]},
         {"Description": "Server without scripting", "DisabledByServer": True, "sessions": []},
     ],

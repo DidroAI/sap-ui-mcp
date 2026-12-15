@@ -26,10 +26,11 @@ level of the call, beside `session` and `full`:
 | Field | Type | Used by |
 | --- | --- | --- |
 | `do` | one of the 16 verbs below, required | every action |
-| `id` | string | the control, as the view shows it (a handle, a full id, or a field's SAP name). Required for `set`, `press`, `click`, `select`, `check`, `combo`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar` |
+| `id` | string | the control, as the view shows it (a handle, a full id, or a field's SAP name). Required for `set`, `press`, `click`, `select`, `check`, `combo`, `f4`, `focus`, `dblclick`, `grid`, `toolbar`; `tree` without one acts on the screen's only tree |
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row`, `select` on a tab strip (the tab) |
 | `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
 | `node` | string | `tree` (a number is turned into text) |
+| `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts from the top down to the node |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid, `dblclick` |
 | `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
@@ -307,11 +308,16 @@ that Copy or the list's own buttons act on that line.
 
 ### tree
 
-Acts on a tree node, by the key the view shows as `{node <key>}`.
+Acts on a tree node, by the key the view shows as `{node <key>}` (on SAP GUI
+for Windows also by its text), or by `path`: the texts of the nodes from the
+top down to it. A path expands each node on it, the last one too unless `how`
+says otherwise, in one action. Without `id`, the action goes to the screen's
+only tree.
 
 ```json
 {"do": "tree", "id": "shell", "node": "  4", "how": "double"}
 {"do": "tree", "id": "shell", "node": "05 3 1", "col": "1"}
+{"do": "tree", "path": ["Sales and Distribution", "Sales", "Sales Documents"]}
 ```
 
 | `how` | Does |
@@ -321,7 +327,15 @@ Acts on a tree node, by the key the view shows as `{node <key>}`.
 | `expand`, `collapse` | opens or closes the node; a read for the guard |
 
 Node keys are matched with or without their padding spaces. On Web GUI an
-item of a node (`col`) is clicked once by default.
+item of a node (`col`) is clicked once by default. A column can be named by
+its title too (`"Dialog Structure"`). A double-click on a node of a view
+cluster's dialog structure (OVA2, VTLA) goes to the node's text, where a
+person double-clicks: on SAP GUI for Windows, when the node's double-click
+changed nothing (no server communication, the same screen, the node as open
+as it was). On Web GUI a `select` stays in the page until the next
+button or key, as a row's selection does. After an `expand` whose new nodes
+run past the bottom of the tree, Web GUI scrolls the tree so that the answer
+lists them.
 
 ### grid
 
