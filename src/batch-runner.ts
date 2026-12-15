@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -448,7 +448,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const tabMiss = tabReadBack(acting, view);
       const said = tabMiss || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
       if (said) lines[lines.length - 1] += ` (${said})`;
-      const stop = stopAfter(acting, before, after, s.expect) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
+      const stop = stopAfter(acting, before, after, s.expect, recorded.note) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
       const readsNext = !!steps[i + 1]?.read;
       const seenView = view;
       if (acting.do === "scroll") extras.push({ line: lines.length - 1, add: (shown) => scrollAddition(shortNote(recorded.note), seenView, shown) });
@@ -465,6 +465,11 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           erred.push(after.status.text);
           inError = after.status.text;
           lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the actions after it type into this screen, so the batch went on)`;
+        } else if (stop.why === "status" && after.status && leavesAfterClose(before, after, next.action)) {
+          // SAP's answer to a popup closed, and the next action leaves the transaction: nothing there to correct. A write
+          // later in the batch still waits (erred).
+          erred.push(after.status.text);
+          lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the next action leaves this transaction, so the batch went on)`;
         } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
           // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
           held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };
