@@ -828,6 +828,7 @@ function forward(tabId, sid, method, params) {
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId;
+  if (logonTabs.has(tabId) && !source.sessionId) noteNavError(tabId, method, params || {});
   if (!attached.has(tabId) || privateTabs.has(tabId)) return;
   params = params || {};
   const sid = source.sessionId;
@@ -1748,7 +1749,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 //   wrong_password, user_locked, refused: SAP's logon page answered with this message;
 //   password_change: SAP asks for a new password; multiple_logon: SAP asks about the user's other logons;
 //   identity_provider: an identity provider waits for the user; sap_error: SAP answered with its error page; page_changed: SAP's logon page has no field
-//   the extension knows; timeout: SAP did not answer in time.
+//   the extension knows; unreachable: Chrome could not load the system's page (no such host, nothing listening); timeout: SAP did not answer in time.
 // An error with `held` repeats an earlier answer of SAP that stands (heldIssue): nothing was opened or typed.
 function logonError(reason, message, extra = {}) {
   const e = rpcError(message);
@@ -1791,6 +1792,8 @@ function agentText(reason, sys, sapMessage = "", extra = {}) {
       return /dialog user/i.test(sapMessage)
         ? `SAP answered with an error page for ${who}: "${sapMessage}". The saved user is not a dialog user (it may be meant for RFC or background work), so it cannot log on in a browser. Ask the user to save a dialog user for ${sys.name} in the extension's side panel (Edit).`
         : `SAP answered with an error page for ${who}.${said} Tell the user what SAP said; the tab stays open.`;
+    case "unreachable":
+      return `${sys.name} is not reachable at ${extra.host || hostOfUrl(sys.url)}${sapMessage ? ` (${sapMessage})` : ""}: Chrome could not load its page. Ask the user to check the address (or VPN), or to edit or remove ${sys.name} in the extension's side panel. Do not retry before that.`;
     case "timeout":
       return `${sys.name} did not show SAP within ${Math.round(LOGON_TIMEOUT_MS / 1000)} s (the tab stays open). Check with the user that the system is reachable from this computer (VPN, address), then call sap_logon again.`;
     case "refused":
@@ -1827,6 +1830,8 @@ const PROBE = `(() => {
   const text = (e) => (e.innerText || e.textContent || "").replace(/\\s+/g, " ").trim();
   const loaded = document.readyState === "complete";
   const host = location.hostname;
+  // Chrome's own "This site can't be reached" page: the system's page did not load at all.
+  if (location.protocol === "chrome-error:") return { kind: "unreachable", host: "" };
   const mark = document.documentElement.hasAttribute("data-sap-ui-automation-submitted");
   const user = q('input[name="sap-user"], input#sap-user, input[name="j_username"], #USERNAME_FIELD-inner')[0];
   const pw = q('input[name="sap-password"], input#sap-password, input[type="password"]');
@@ -1972,7 +1977,11 @@ async function watch(tabId, ms, pick) {
   const end = Date.now() + ms;
   let last = { kind: "loading" };
   while (Date.now() < end) {
+    // Chrome could not load the page (no such host, nothing listening, no route): no answer will come.
+    const failed = navErrors.get(tabId);
+    if (failed && failed.failed) return { kind: "unreachable", error: failed.error || "" };
     last = await probe(tabId);
+    if (last.kind === "unreachable") return { ...last, error: (navErrors.get(tabId) || {}).error || "" };
     const r = pick(last);
     if (r) return r;
     await sleep(500);
@@ -2028,7 +2037,7 @@ async function doLogon(sys, by, otherLogons, newSession = false) {
     r = await doLogonSteps(sys, by, otherLogons, newSession);
   } catch (e) {
     // What SAP answered stays on the system's row until the user acts on it.
-    if (e && !e.held && ["wrong_password", "user_locked", "password_change", "multiple_logon", "identity_provider", "page_changed", "sap_error", "timeout", "refused"].includes(e.reason)) await setIssue(sys.id, { reason: e.reason, message: e.sapMessage || "" });
+    if (e && !e.held && ["wrong_password", "user_locked", "password_change", "multiple_logon", "identity_provider", "page_changed", "sap_error", "unreachable", "timeout", "refused"].includes(e.reason)) await setIssue(sys.id, { reason: e.reason, message: e.sapMessage || "" });
     if (Number.isInteger(e && e.tabId)) await focusTab(e.tabId);
     throw e;
   }
@@ -2048,6 +2057,32 @@ async function doLogon(sys, by, otherLogons, newSession = false) {
 
 // Tabs a logon runs in right now (the guard leaves them to it).
 const logonTabs = new Set();
+
+// A logon tab's page that Chrome could not load ("This site can't be reached"), from the tab's own
+// debugger events: tab id -> { failed, error ("net::ERR_NAME_NOT_RESOLVED"), byRequest (document request id -> error) }.
+const navErrors = new Map();
+
+function noteNavError(tabId, method, params) {
+  const n = navErrors.get(tabId) || { failed: false, error: "", byRequest: new Map() };
+  if (method === "Network.loadingFailed" && params.type === "Document" && !params.canceled && params.errorText) {
+    n.byRequest.set(params.requestId, params.errorText);
+    if (n.byRequest.size > 20) n.byRequest.delete(n.byRequest.keys().next().value);
+  } else if (method === "Page.frameNavigated" && params.frame && !params.frame.parentId) {
+    // The main frame committed Chrome's error page in place of the system's (its loader is the failed document request).
+    if (!params.frame.unreachableUrl) return;
+    n.failed = true;
+    n.error = n.byRequest.get(params.frame.loaderId) || [...n.byRequest.values()].pop() || n.error;
+  } else return;
+  navErrors.set(tabId, n);
+}
+
+function hostOfUrl(u) {
+  try {
+    return new URL(u).host;
+  } catch {
+    return String(u || "");
+  }
+}
 
 async function doLogonSteps(sys, by, otherLogons, newSession = false) {
   const base = { system: sys.name, client: sys.client || "", user: sys.user || "" };
@@ -2109,7 +2144,15 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
     privateTabs.add(tabId);
   }
   logonTabs.add(tabId);
+  navErrors.delete(tabId);
   persistPrivate();
+  // Chrome could not load the system's page: the tab only shows Chrome's error page, so the extension closes
+  // the tab it opened (the side panel and the agent say why), and keeps one SAP showed a question in.
+  let closeTab = false;
+  const unreachable = (st) => {
+    closeTab = tabId !== multiTab;
+    return fail("unreachable", { host: hostOfUrl(sys.url), sapMessage: st.error || "", ...(closeTab ? {} : { tabId }) });
+  };
   let ownAttach = false;
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
@@ -2124,10 +2167,16 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
       // A service worker of the origin (one a shared page could have registered) never serves the logon page.
       await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
       await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
-      await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url: startUrl(sys) });
+      // Not awaited: a host that never answers keeps Page.navigate open for as long as Chrome tries to connect.
+      // An address Chrome cannot load at all (no such host, connection refused) answers with errorText at once.
+      chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url: startUrl(sys) }).then(
+        (r) => r && r.errorText && navErrors.set(tabId, { ...(navErrors.get(tabId) || { byRequest: new Map() }), failed: true, error: r.errorText }),
+        (e) => navErrors.set(tabId, { byRequest: new Map(), failed: true, error: String((e && e.message) || e) }),
+      );
       await sleep(300);
       state = await arrive(tabId, host, isApp);
     }
+    if (state.kind === "unreachable") throw unreachable(state);
     if (state.kind === "timeout") throw fail("timeout", { tabId });
     if (state.kind === "sap_error") throw fail("sap_error", { tabId, sapMessage: state.message });
     if (state.kind === "identity_provider") {
@@ -2170,6 +2219,7 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
       await sleep(1000);
       state = await watch(tabId, LOGON_TIMEOUT_MS, (s) => (isApp(s) || s.kind === "password_change" || s.kind === "sap_error" || (s.kind === "logon" && s.loaded) ? s : null));
     }
+    if (state.kind === "unreachable") throw unreachable(state);
     if (state.kind === "sap_error") throw fail("sap_error", { tabId, sapMessage: state.message });
     if (state.kind === "password_change") throw fail("password_change", { tabId, sapMessage: state.message });
     if (state.kind === "identity_provider") throw fail("identity_provider", { tabId, host: state.host });
@@ -2178,11 +2228,16 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
     throw fail("timeout", { tabId });
   } finally {
     logonTabs.delete(tabId);
+    navErrors.delete(tabId);
     // Before the tab is shared again: no password left in any field. A tab that still shows a password
     // field (SAP's logon page after a refusal, a new-password form, a sign-in page) is not shared at all:
     // the user may type there. It stays private until the field is gone.
     let keep = false;
-    if (ownAttach) {
+    if (closeTab) {
+      // It shows Chrome's error page: closed, with whatever it held, never shared.
+      if (ownAttach) await chrome.debugger.detach({ tabId }).catch(() => {});
+      await chrome.tabs.remove(tabId).catch(() => {});
+    } else if (ownAttach) {
       await evalIn(tabId, CLEAR_PASSWORDS).catch(() => {});
       const st = await probe(tabId);
       keep = st.unreadable || PASSWORD_KINDS.includes(st.kind);

@@ -138,4 +138,21 @@ describe("the side panel's look", () => {
     const settings = js.slice(js.indexOf("function renderSettings("), js.indexOf("\n}\n", js.indexOf("function renderSettings(")));
     for (const k of ["p.write", "p.systems", "p.transactions", "p.blocked", "p.logoff"]) expect({ k, shown: settings.includes(k) }).toEqual({ k, shown: true });
   });
+
+  test("a system's row: its menu button sits on the line of its main button (no rule for .more alone reaches it)", () => {
+    // .more is each row's menu button (panel.js): a bare .more rule (once the activity's "Show all" link) moved it down.
+    expect(css).not.toMatch(/(^|[\s,}])\.more\b/m);
+    expect(html).toContain('class="link show-more"');
+    expect(rule(".card-actions {")).toContain("align-items: center");
+    // A narrow panel: the kind tag gives way to the system's name.
+    expect(rule(".card-body {")).toContain("container-type: inline-size");
+    expect(css).toMatch(/@container \(max-width: 160px\) \{ \.card-title \.tag \{ display: none; \} \}/);
+  });
+
+  test("a system that is not reachable: the row says where, and Edit opens the form at the address", () => {
+    expect(js).toContain("is not reachable at ${hostOf(x.url)}. Check the address, or edit or remove the system.");
+    expect(js).toMatch(/^  unreachable: \{ type: "error", .*, action: "edit" \},$/m);
+    expect(js).toContain('onclick: () => startEdit(x, null, "url")');
+    expect(js).toContain('focus === "url" ? $("f-url")');
+  });
 });
