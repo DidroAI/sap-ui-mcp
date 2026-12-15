@@ -102,8 +102,13 @@ describe.skipIf(!exe)("the side panel's system rows in Chromium", () => {
           items.map((li) => {
             const box = (s: string) => li.querySelector(s)!.getBoundingClientRect();
             const mid = (r: DOMRect) => r.top + r.height / 2;
-            const [row, go, more, name] = [li.getBoundingClientRect(), box(".go"), box(".more"), box(".card-name")];
-            return { name: li.querySelector(".card-name")!.textContent, go: mid(go), more: mid(more), moreRight: more.right, goRight: go.right, moreLeft: more.left, rowRight: row.right, nameWidth: name.width };
+            const [row, go, more, name, tag] = [li.getBoundingClientRect(), box(".go"), box(".more"), box(".card-name"), li.querySelector(".card-title .tag") as HTMLElement];
+            // Whole and on the name's line, or not shown at all (wrapped to the title's hidden second line).
+            const t = tag.getBoundingClientRect();
+            const shown = t.width > 0 && t.bottom <= li.querySelector(".card-title")!.getBoundingClientRect().bottom;
+            const whole = shown && tag.scrollWidth <= tag.clientWidth;
+            const nameFull = (li.querySelector(".card-name") as HTMLElement).scrollWidth <= (li.querySelector(".card-name") as HTMLElement).clientWidth;
+            return { name: li.querySelector(".card-name")!.textContent, go: mid(go), more: mid(more), moreRight: more.right, goRight: go.right, moreLeft: more.left, rowRight: row.right, nameWidth: name.width, tagWhole: whole, tagShown: shown, nameFull };
           }),
         );
         expect(rows.length).toBe(4);
@@ -116,11 +121,19 @@ describe.skipIf(!exe)("the side panel's system rows in Chromium", () => {
           // The name keeps room to be read: a short one whole, a long one at least most of a word.
           expect(r.nameWidth).toBeGreaterThan(r.name === "QAS" ? 20 : 50);
         }
+        // The kind tag gives way only to a name that needs the room: shown whole or not at all, and never
+        // beside a name it cut short; a short name keeps its tag.
+        for (const r of rows) {
+          expect({ name: r.name, partial: r.tagShown && !r.tagWhole }).toEqual({ name: r.name, partial: false });
+          if (r.tagShown) expect({ name: r.name, nameFull: r.nameFull }).toEqual({ name: r.name, nameFull: true });
+        }
+        expect(rows.find((r) => r.name === "QAS")!.tagWhole).toBe(true);
+        if (width >= 380) for (const r of rows.filter((r) => r.name!.length < 20)) expect({ name: r.name, tagWhole: r.tagWhole }).toEqual({ name: r.name, tagWhole: true });
         // Nothing runs out of the panel sideways.
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         // The row of a system that is not reachable says where, and offers Edit.
         const note = page.locator(".item", { hasText: "Old ECC" }).locator(".item-note");
-        expect(await note.textContent()).toBe("Old ECC is not reachable at old-ecc.sap.example.com. Check the address, or edit or remove the system. Edit");
+        expect(await note.textContent()).toBe("Old ECC is not reachable at old-ecc.sap.example.com (ERR_NAME_NOT_RESOLVED). Check the address, or edit or remove the system. Edit");
         expect(await note.locator("button").getAttribute("aria-label")).toBe("Edit Old ECC");
       } finally {
         await page.close();

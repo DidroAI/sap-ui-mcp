@@ -1830,8 +1830,9 @@ const PROBE = `(() => {
   const text = (e) => (e.innerText || e.textContent || "").replace(/\\s+/g, " ").trim();
   const loaded = document.readyState === "complete";
   const host = location.hostname;
-  // Chrome's own "This site can't be reached" page: the system's page did not load at all.
-  if (location.protocol === "chrome-error:") return { kind: "unreachable", host: "" };
+  // Chrome's own error page (no such host, a certificate warning, a blocked address): what to do depends on
+  // the navigation's error code (watch), so it is a plain page here, as for every other use of the probe.
+  if (location.protocol === "chrome-error:") return { kind: "page", host, mark: false, title: document.title, chromeError: true };
   const mark = document.documentElement.hasAttribute("data-sap-ui-automation-submitted");
   const user = q('input[name="sap-user"], input#sap-user, input[name="j_username"], #USERNAME_FIELD-inner')[0];
   const pw = q('input[name="sap-password"], input#sap-password, input[type="password"]');
@@ -1977,11 +1978,12 @@ async function watch(tabId, ms, pick) {
   const end = Date.now() + ms;
   let last = { kind: "loading" };
   while (Date.now() < end) {
-    // Chrome could not load the page (no such host, nothing listening, no route): no answer will come.
-    const failed = navErrors.get(tabId);
-    if (failed && failed.failed) return { kind: "unreachable", error: failed.error || "" };
+    // Chrome could not connect to the address (no such host, nothing listening, no route): no answer will come.
+    // Any other error page (a certificate warning, an address blocked by policy) waits for the user in the tab.
+    const nav = navErrors.get(tabId);
+    if (nav && nav.failed) return { kind: "unreachable", error: nav.error };
     last = await probe(tabId);
-    if (last.kind === "unreachable") return { ...last, error: (navErrors.get(tabId) || {}).error || "" };
+    if (last.chromeError && nav && cannotConnect(nav.error)) return { kind: "unreachable", error: nav.error };
     const r = pick(last);
     if (r) return r;
     await sleep(500);
@@ -2058,9 +2060,14 @@ async function doLogon(sys, by, otherLogons, newSession = false) {
 // Tabs a logon runs in right now (the guard leaves them to it).
 const logonTabs = new Set();
 
-// A logon tab's page that Chrome could not load ("This site can't be reached"), from the tab's own
-// debugger events: tab id -> { failed, error ("net::ERR_NAME_NOT_RESOLVED"), byRequest (document request id -> error) }.
+// A logon tab's page that Chrome could not load, from the tab's own debugger events: tab id -> { failed
+// (Chrome could not connect: cannotConnect), error ("net::ERR_NAME_NOT_RESOLVED"), byRequest (document request id -> error) }.
 const navErrors = new Map();
+
+// Errors where nothing can load: the address or the network is wrong. Others (a certificate warning, an address
+// blocked by policy, a load the user stopped, an HTTP error status without a page) leave the tab to the user.
+const CANNOT_CONNECT = /^net::ERR_(NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|CONNECTION_(REFUSED|RESET|CLOSED|TIMED_OUT|FAILED)|ADDRESS_UNREACHABLE|INTERNET_DISCONNECTED|TIMED_OUT|NETWORK_ACCESS_DENIED|NETWORK_CHANGED|PROXY_CONNECTION_FAILED)$/;
+const cannotConnect = (error) => CANNOT_CONNECT.test(error || "");
 
 function noteNavError(tabId, method, params) {
   const n = navErrors.get(tabId) || { failed: false, error: "", byRequest: new Map() };
@@ -2070,8 +2077,8 @@ function noteNavError(tabId, method, params) {
   } else if (method === "Page.frameNavigated" && params.frame && !params.frame.parentId) {
     // The main frame committed Chrome's error page in place of the system's (its loader is the failed document request).
     if (!params.frame.unreachableUrl) return;
-    n.failed = true;
     n.error = n.byRequest.get(params.frame.loaderId) || [...n.byRequest.values()].pop() || n.error;
+    n.failed = cannotConnect(n.error);
   } else return;
   navErrors.set(tabId, n);
 }
@@ -2168,10 +2175,11 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
       await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
       await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
       // Not awaited: a host that never answers keeps Page.navigate open for as long as Chrome tries to connect.
-      // An address Chrome cannot load at all (no such host, connection refused) answers with errorText at once.
+      // An address Chrome cannot connect to (no such host, connection refused) answers with errorText at once.
+      // A rejection only says the extension lost the tab (closed, debugger detached): the timeout handles it.
       chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url: startUrl(sys) }).then(
-        (r) => r && r.errorText && navErrors.set(tabId, { ...(navErrors.get(tabId) || { byRequest: new Map() }), failed: true, error: r.errorText }),
-        (e) => navErrors.set(tabId, { byRequest: new Map(), failed: true, error: String((e && e.message) || e) }),
+        (r) => r && cannotConnect(r.errorText) && navErrors.set(tabId, { ...(navErrors.get(tabId) || { byRequest: new Map() }), failed: true, error: r.errorText }),
+        () => {},
       );
       await sleep(300);
       state = await arrive(tabId, host, isApp);
@@ -2428,7 +2436,7 @@ async function handlePanel(msg) {
         if (r.tabId) await focusTab(r.tabId);
         return { ok: true, state: r.state, message: r.message || "" };
       } catch (e) {
-        return { ok: false, error: e.message || String(e), reason: e.reason || "" };
+        return { ok: false, error: e.message || String(e), reason: e.reason || "", message: e.sapMessage || "" };
       }
     }
     case "setPort": {

@@ -361,13 +361,19 @@ const ISSUE = {
   multiple_logon: { type: "warning", text: "SAP asks whether to end your other logons. Answer in the tab." },
   identity_provider: { type: "warning", text: "Sign in on your organization's sign-in page in the tab." },
   page_changed: { type: "warning", text: "The logon page looks different from SAP's. Log on in the tab." },
-  unreachable: { type: "error", text: (x) => `${x.name} is not reachable at ${hostOf(x.url)}. Check the address, or edit or remove the system.`, action: "edit" },
+  unreachable: { type: "error", text: (x) => `${x.name} is not reachable at ${hostOf(x.url)}${chromeCode(x.logonIssue.message)}. Check the address, or edit or remove the system.`, action: "edit" },
   timeout: { type: "warning", text: "SAP didn't answer within a minute. Check your VPN or the address.", action: "edit" },
   sap_error: { type: "error", text: "SAP answered with an error page." },
   refused: { type: "error", text: "SAP didn't log you on." },
   // Before anything was opened; the row does not keep it, so a note says it.
   password_unreadable: { type: "error", text: "The saved password could not be read. Edit the system and type its password again." },
 };
+
+// Chrome's error code, " (ERR_NAME_NOT_RESOLVED)": why the address did not load.
+function chromeCode(message) {
+  const m = /\bERR_[A-Z_]+/.exec(message || "");
+  return m ? ` (${m[0]})` : "";
+}
 
 function issueOf(x) {
   const i = x.logonIssue && ISSUE[x.logonIssue.reason];
@@ -564,7 +570,8 @@ async function openSystem(x) {
     if (issue) announce(issue.text);
     return;
   }
-  flash(x.id, { text: (ISSUE[r.reason] && ISSUE[r.reason].text) || r.error, type: "error" }, 15000);
+  const known = ISSUE[r.reason] && issueOf({ ...x, logonIssue: { reason: r.reason, message: r.message || "" } });
+  flash(x.id, { text: (known && known.text) || r.error, type: "error" }, 15000);
   // Only the rows: after a failed refresh, render(state) would draw the old status over its error.
   if ($("menu").hidden) renderSystems(state);
 }

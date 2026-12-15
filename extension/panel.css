@@ -270,15 +270,15 @@ svg { display: block; width: 16px; height: 16px; }
 .card-head { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 6px 10px 12px; }
 .av { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--tile); color: var(--ink); font-size: 11.5px; font-weight: 600; letter-spacing: 0; }
 .here .av { background: var(--accent); color: var(--primary-ink); }
-.card-body { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
-/* A narrow panel: the system's name keeps the room, its kind tag gives way. */
-@container (max-width: 160px) { .card-title .tag { display: none; } }
-.card-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.card-name { font-size: 13.5px; font-weight: 500; letter-spacing: -0.012em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-body { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }
+/* A narrow panel: the kind tag gives way only to a name that needs the room. The title is one line high and
+   wraps: a tag that does not fit whole beside the name goes to a second line, which is never shown. */
+.card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; height: 20px; overflow: hidden; }
+.card-name { max-width: 100%; font-size: 13.5px; font-weight: 500; letter-spacing: -0.012em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-line { display: flex; align-items: center; font-size: 12px; line-height: 18px; color: var(--muted); min-width: 0; }
 .item-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.card-note { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--text); }
+.card-note { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--text); overflow-wrap: anywhere; }
 .card-note.error { color: var(--danger); }
 .card-note.success { color: var(--accent-text); }
 .card-note svg { width: 12px; height: 12px; margin-top: 3px; }

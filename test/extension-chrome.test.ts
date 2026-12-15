@@ -554,7 +554,10 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       await row.locator(".go").click();
       await row.locator(".item-note.error", { hasText: "not reachable" }).waitFor({ timeout: 10_000 });
       expect(Date.now() - clicked).toBeLessThan(10_000);
-      expect(await row.locator(".item-note").textContent()).toContain(`${name} is not reachable at ${host}. Check the address, or edit or remove the system.`);
+      const said = `${name} is not reachable at ${host} (${name === "Gone" ? "ERR_NAME_NOT_RESOLVED" : "ERR_CONNECTION_REFUSED"}). Check the address, or edit or remove the system.`;
+      expect(await row.locator(".item-note").textContent()).toContain(said);
+      // A screen reader hears it: the tab that opened is gone at once.
+      await panel.waitForFunction((t) => document.getElementById("announcer")?.textContent === t, said, { timeout: 5_000 });
       await row.locator(".item-note button", { hasText: "Edit" }).click();
       expect(await panel.evaluate(() => document.activeElement?.id)).toBe("f-url");
       await panel.click("#cancel");
@@ -563,6 +566,31 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     // Nothing was typed anywhere: no page took a password.
     expect(posts.length).toBe(before);
     expect(wire.join("\n")).not.toContain(PASSWORD);
+  }, 90_000);
+
+  test("an address that answers with an error status and no page (a proxy's 502): not 'unreachable', the tab stays for the user", async () => {
+    // Chrome shows its own error page (net::ERR_HTTP_RESPONSE_CODE_FAILURE), as for a certificate warning: the host answered.
+    const proxy = createServer((_req, res) => res.writeHead(502).end()).listen(0, "127.0.0.1");
+    await new Promise((r) => proxy.once("listening", r));
+    const host = `127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    try {
+      const before = posts.length;
+      await panel.click("#add");
+      await panel.fill("#f-name", "Proxy");
+      await panel.fill("#f-url", `http://${host}${WEBGUI}`);
+      await panel.fill("#f-user", "jdoe");
+      await panel.fill("#f-password", PASSWORD);
+      await panel.click("#save");
+      await panel.waitForSelector("#edit-view", { state: "hidden" });
+      const r = await refusal(relay.logon("Proxy"));
+      expect(r.reason).not.toBe("unreachable");
+      expect(["identity_provider", "timeout"]).toContain(r.reason ?? "");
+      // The tab was left open, in front, for the user to see what the address answered.
+      expect((await chromeTabs()).filter((t) => t.url?.includes(host)).length).toBe(1);
+      expect(posts.length).toBe(before);
+    } finally {
+      await new Promise((r) => proxy.close(r));
+    }
   }, 90_000);
 });
 
