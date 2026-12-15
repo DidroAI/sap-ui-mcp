@@ -248,6 +248,20 @@ describe("FIORI-08, FIORI-09, FIORI-10", () => {
     expect(r).toMatchObject({ status: "DONE", note: expect.stringContaining("nothing chosen. Entries (key:text): A:Alpha, B:Beta") });
     expect(select.fired).toEqual([]);
   });
+  test('SAP-142: combo with key "" chooses the entry whose key is empty; a list not loaded yet is opened', () => {
+    // A yes/no filter of a list report (field test 2026-12-15): ":(Not Selected), false:No, true:Yes".
+    const items = [item("", "(Not Selected)"), item("false", "No"), item("true", "Yes")];
+    let chosen: string | undefined;
+    const select = new FakeControl({ type: "sap.m.Select", id: "app::List--IsCompleted", isA: ["sap.m.Select"], props: { enabled: true, editable: true }, methods: { getItems: () => items, setSelectedItem: ((x: (typeof items)[0]) => (chosen = x.getKey())) as never } });
+    installPage([select]);
+    expect(ui5Control({ handle: "IsCompleted", op: "combo", value: "" })).toMatchObject({ status: "DONE", note: expect.stringContaining('chose "(Not Selected)"') });
+    expect(chosen).toBe("");
+    // A list the app fills when it opens: opened, as another dropdown (the driver lists its entries or picks one by
+    // its text); no empty "Entries" line, nor a NOITEM for a value sent.
+    const empty = new FakeControl({ type: "sap.m.MultiComboBox", id: "app::List--IsBlocked", isA: ["sap.m.MultiComboBox"], props: { enabled: true, editable: true }, methods: { getItems: () => [] } });
+    installPage([empty]);
+    for (const value of [undefined, "Yes", ""]) expect(ui5Control({ handle: "IsBlocked", op: "combo", ...(value !== undefined ? { value } : {}) }).status).toBe("TWOSTEP");
+  });
   test("combo: a text two entries share chooses neither and asks for the key; a key chooses its own entry", () => {
     // VF01 on S/4HANA: G2 and JGL are both "Credit Memo".
     const items = [item("F2", "Invoice"), item("G2", "Credit Memo"), item("JGL", "Credit Memo")];

@@ -65,6 +65,8 @@ export class FakeSap implements Surface {
   enterWarningScreen: string | undefined;
   /** ZA01: the transaction the Enter after the last of `enterWarnings` goes on to (a call transaction). */
   afterWarnings: string | undefined;
+  /** The message SAP shows when a popup is cancelled (SE16's "Abend during choice of selection criteria"). */
+  cancelStatus: string | undefined;
 
   constructor(name: SurfaceName = "webgui", system = "ABA") {
     this.name = name;
@@ -145,6 +147,7 @@ export class FakeSap implements Surface {
       if (a.do === "okcode") throw new ActionError("A popup window is open and blocks the command field: answer or close the popup first.");
       if (a.do === "key" && a.key === 12) {
         this.popups = [];
+        if (this.cancelStatus) this.status = this.cancelStatus;
         return "key Escape";
       }
       if ((a.do === "key" && a.key === 0 && !p.question) || (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[0]" && !p.question) || (a.do === "press" && /SPOP-OPTION/.test(String(a.id)) && p.question)) {
@@ -153,6 +156,8 @@ export class FakeSap implements Surface {
       }
       throw new ActionError(`cannot ${a.do} ${a.id ?? ""} while the popup "${p.title}" is open`);
     }
+    // A tree node selected in the page (Web GUI): no request, so the status bar stays as it was.
+    if (a.do === "tree") return `tree select ${String(a.node ?? "")}\nNothing was sent to SAP for this action: what changed (if anything) changed only in the page.`;
     this.status = "";
     // The Enter that acknowledges a warning raised by Save carries the save through.
     if (a.do === "key" && a.key === 0 && this.warned) return this.save();

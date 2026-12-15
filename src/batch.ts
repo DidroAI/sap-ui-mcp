@@ -238,6 +238,14 @@ export const where = (s: ParsedScreen) => [s.transaction, s.program && `program 
  */
 const LOCAL = new Set(["set", "check", "focus", "scroll"]);
 
+/**
+ * An action's note that says it sent SAP nothing (Web GUI: webgui/keys.ts nothingSent, inPageOutcome): the status bar
+ * after it is the one from before, whatever the action. Field test 2026-12-15 (VA03 document flow): a tree select done
+ * in the page stopped the batch on "E: Select a sales document", shown since the call before.
+ */
+export const sentNothing = (note: string | undefined): boolean =>
+  !!note && /^(?:Nothing was sent to SAP\b|\(A key that moves in the page: nothing was sent|\(Set in the page: SAP gets it|\(Done in the page)/m.test(note);
+
 function statusMet(s: ParsedScreen, want: string): boolean {
   if (!s.status) return false;
   if (/^[SIWEA]$/i.test(want)) return (s.status.type ?? "").toUpperCase() === want.toUpperCase();
@@ -331,10 +339,21 @@ export function shownAfter(before: ParsedScreen, after: ParsedScreen): string | 
 }
 
 /**
- * Why the batch ends after this step, given the screen before and after it;
- * undefined when the next action may run.
+ * An error SAP showed as its answer to a step that closed a popup (SE16's "Abend during choice of selection criteria"
+ * after Cancel, field test 2026-12-15: 3 runs), and the next action is an okcode that leaves the transaction: there is
+ * nothing left to correct on that screen, so the batch goes on into it (the guard judges it as ever).
  */
-export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect): Stop | undefined {
+export function leavesAfterClose(before: ParsedScreen, after: ParsedScreen, next: NormalizedAction): boolean {
+  if (after.status?.type !== "E" || popups(after).length >= popups(before).length) return false;
+  if (next.do !== "okcode" || typeof next.value !== "string" || !/^\/n/i.test(next.value.trim())) return false;
+  return okcodeKind(next.value).kind !== "close";
+}
+
+/**
+ * Why the batch ends after this step, given the screen before and after it;
+ * undefined when the next action may run. `note`: what the action's own answer said (`sentNothing`).
+ */
+export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect, note?: string): Stop | undefined {
   if (stillWorking(after.text)) return { why: "busy", text: "SAP is still working on it: the screen is from before the step" };
   if (lostAnswer(after.text)) return { why: "lost", text: "SAP's answer to it was lost on the connection: the screen is the last one read" };
   const pb = popups(before);
@@ -344,7 +363,8 @@ export function stopAfter(action: NormalizedAction, before: ParsedScreen, after:
   if (opened && expect?.popup !== true) return { why: "popup", text: `a popup opened ("${top.title}")` };
   const st = after.status;
   if (st?.type && /^[EWA]$/.test(st.type)) {
-    const left = LOCAL.has(action.do) && before.status?.type === st.type && before.status.text === st.text;
+    // A message that was there before a step that sent SAP nothing is no answer to it: the step did not stop on it.
+    const left = (LOCAL.has(action.do) || sentNothing(note)) && before.status?.type === st.type && before.status.text === st.text;
     if (!left && !(expect?.status && statusMet(after, expect.status))) return { why: "status", text: `the status bar shows ${st.type}: ${st.text}` };
   }
   const named = expect?.screen !== undefined || expect?.transaction !== undefined || expect?.title !== undefined;

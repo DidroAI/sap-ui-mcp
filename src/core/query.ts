@@ -19,6 +19,7 @@
  * field drawn below the viewport, and the agent scrolled and searched again). Such a line ends with OFF_SCREEN's
  * mark, and the answer says how to bring it into view in one action.
  */
+import { MAX_READ_ROWS } from "./reads.js";
 import { ActionError } from "./types.js";
 
 /** A text without the quotes around it; a scan, not a regular expression (one with "+$" is slow on many quotes). */
@@ -31,15 +32,30 @@ function unquoted(t: string): string {
   return t.slice(a, b);
 }
 
-/** The terms of a query: "a|b" is either, each matched in any case. */
-function termsOf(query: string): string[] {
+/**
+ * The terms of a query: "a|b" is either; "a b" is a line that holds both, in any order (field test 2026-12-15: "DISMM
+ * DISLS BESKZ" was taken as one text and matched nothing); a quoted term is one text. Each is matched in any case.
+ */
+function termsOf(query: string): string[][] {
   const terms = query
     .split("|")
-    .map((t) => unquoted(t.trim()).trim().toLowerCase())
-    .filter(Boolean);
+    .map((t) => {
+      const q = t.trim();
+      const quoted = /^["'`].*["'`]$/.test(q) && q.length > 1;
+      const text = unquoted(q).trim().toLowerCase();
+      return quoted ? [text] : text.split(/\s+/);
+    })
+    .map((words) => words.filter(Boolean))
+    .filter((words) => words.length);
   if (!terms.length) throw new ActionError('"query" is a text to find in the view, e.g. "Payment Terms", or a part of an id; "a|b" finds either.');
   return terms;
 }
+
+/** Does `low` (lowercased) hold one of the terms: every word of it? */
+const holds = (terms: string[][], low: string): boolean => terms.some((words) => words.every((w) => low.includes(w)));
+
+/** A table or grid line whose control has rows the view did not read: `tbl  table  rows 328 (visible 16)`. */
+const PART_READ = /^(\S+) {2}(?:table|grid) {2}rows (\d+) \(visible (\d+)/;
 
 const indent = (l: string): number => /^ */.exec(l)?.[0].length ?? 0;
 
@@ -72,9 +88,11 @@ export interface QueryResult {
 /**
  * The lines of `view` that hold one of the query's terms, with their frame and containers, in the view's
  * order; the first line says how many matched. With none, the frame and what to do instead (`full`: the view
- * searched was the full one already; `both`: the compact and the full one were, `view` is the compact one).
+ * searched was the full one already; `both`: the compact and the full one were, `view` is the compact one; `read`: `view`
+ * is a control's rows as read by id and rows, so its table line's "rows N (visible M)" says nothing of what was searched). Words no
+ * line holds together: the lines with any of them, unless `anyWords` is false (another view is searched first).
  */
-export function searchView(view: string, query: string, opts: { full?: boolean; both?: boolean } = {}): QueryResult {
+export function searchView(view: string, query: string, opts: { full?: boolean; both?: boolean; anyWords?: boolean; read?: boolean } = {}): QueryResult {
   const terms = termsOf(query);
   const lines = view.split("\n");
   const keep = new Map<number, string>();
@@ -87,12 +105,12 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     if (!l.trim()) return;
     if (isFrame(l, i)) {
       keep.set(i, l);
-      if (terms.some((t) => l.toLowerCase().includes(t))) framed.push(frameName(l, i));
+      if (holds(terms, l.toLowerCase())) framed.push(frameName(l, i));
       return;
     }
     counted++;
     const low = unbound(l).toLowerCase();
-    if (!terms.some((t) => low.includes(t))) return;
+    if (!holds(terms, low)) return;
     found++;
     matched.push(i);
     keep.set(i, l);
@@ -120,6 +138,36 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     }
   });
   const q = JSON.stringify(query.trim());
+  // Words that no one line holds together: the lines that hold any of them, as "a|b" asks (an agent listing the fields
+  // it wants, "DISMM DISLS BESKZ", meant that).
+  const words = [...new Set(terms.flat())];
+  if (!found && opts.anyWords !== false && terms.some((t) => t.length > 1) && words.length > 1) {
+    const any = searchView(view, words.join("|"), opts);
+    if (any.found) return { found: any.found, text: any.text.replace(/^QUERY "[^\n]*?": /, `QUERY ${q}: no line holds all of its words; the lines with any of them (${JSON.stringify(words.join("|"))}): `) };
+  }
+  // Tables the view holds only some rows of: a search of the view did not see the others (field test 2026-12-15:
+  // "Sold-To" was row 30 of SE16N's 328 fields, 16 on screen). Said when nothing matched, or a match is in one.
+  // Not after a read of the rows (sap_look id+rows): that read is the call the hint would name.
+  const partRead = lines.flatMap((l, i) => {
+    const m = opts.read ? null : PART_READ.exec(l);
+    if (!m || Number(m[3]) >= Number(m[2]) || (found && !keep.has(i))) return [];
+    const n = Number(m[2]);
+    const rows = `0-${Math.min(n, MAX_READ_ROWS) - 1}`;
+    return [`${m[1]} shows ${m[3]} of its ${n} rows: {"id":"${m[1]}","rows":"${rows}","query":${q}} searches ${n > MAX_READ_ROWS ? `rows ${rows}` : "them all"}`];
+  });
+  // A grid or list whose view ends in "... N more rows (...): sap_look {...} reads them": that read, searched.
+  if (!found)
+    for (const l of lines) {
+      const call = isMore(l) ? /sap_look (\{"id":"[^"]+","rows":"[^"]+"\}) reads them/.exec(l)?.[1] : undefined;
+      const more = call && /^ +\.\.\. (\d+) more /.exec(l)?.[1];
+      if (!call || !more) continue;
+      // The call reads a range (200 rows at most, one of two when the stub offers two): the rows it searches, named.
+      const { id, rows } = JSON.parse(call) as { id: string; rows: string };
+      const [from = 0, to = from] = rows.split("-").map(Number);
+      const all = to - from + 1 >= Number(more);
+      partRead.push(`${id} has ${more} more rows: ${call.slice(0, -1)},"query":${q}} searches ${all ? "them" : `rows ${rows}`}`);
+    }
+  const unread = partRead.length ? ` Only the rows on screen were searched: ${partRead.slice(0, 2).join("; ")}.` : "";
   if (!found) {
     // Where else to look on a Fiori object page: its sections.
     lines.forEach((l, i) => {
@@ -135,10 +183,10 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     // the status bar it named): said so, not "no line".
     const only = [...new Set(framed)];
     const none = only.length ? `only ${only.join(" and ")} matches (below); no other line of ${of} does` : `no line of ${of} matches. Try a shorter word or a part of an id${wider}`;
-    return { found, text: `QUERY ${q}: ${none}; without "query", the whole view.${unloaded}\n${shown.join("\n")}` };
+    return { found, text: `QUERY ${q}: ${none}; without "query", the whole view.${unread}${unloaded}\n${shown.join("\n")}` };
   }
   const where = offScreenHint(matched.map((i) => lines[i] as string));
-  return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}\n${shown.join("\n")}` };
+  return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}${unread}\n${shown.join("\n")}` };
 }
 
 /** A table whose object-page section has not loaded its rows (fiori/ui5.ts tableLoad). */
@@ -188,4 +236,4 @@ function offScreenHint(matched: string[]): string {
 }
 
 /** `searchView`'s answer. */
-export const queryView = (view: string, query: string, opts: { full?: boolean; both?: boolean } = {}): string => searchView(view, query, opts).text;
+export const queryView = (view: string, query: string, opts: { full?: boolean; both?: boolean; read?: boolean } = {}): string => searchView(view, query, opts).text;

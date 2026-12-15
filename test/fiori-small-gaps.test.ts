@@ -126,6 +126,11 @@ describe("open by an app's title, or an intent the launchpad does not have", () 
     const intent = await refused("#CustomerLineItem-manage");
     expect(intent).toStartWith("This launchpad has no app #CustomerLineItem-manage (not in the user's catalogs); nothing was opened. Apps with those words: ");
     expect(intent).toContain('{"do":"open","app":"#Customer-manageLineItems"}');
+    // SAP-142: an intent with parameters (field test 2026-12-15): the app named without them; the key goes in "key".
+    const withKey = await refused("#CustomerLineItem-manage?Customer=17100001");
+    expect(withKey).toStartWith("This launchpad has no app #CustomerLineItem-manage that takes Customer=17100001 (not in the user's catalogs); nothing was opened. Apps with those words: ");
+    expect(withKey).toEndWith(' An object\'s key goes in "key", not in the address: {"do":"open","app":"<intent>","key":"Customer=17100001"}.');
+    expect(intent).not.toContain('goes in "key"');
     const title = await refused("Manage Customer Line Items");
     expect(title).toStartWith('"Manage Customer Line Items" is no launchpad intent. Apps of that title: Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
     expect(ran).toContain("ui5Apps");

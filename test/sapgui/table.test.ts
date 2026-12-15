@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
+import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { cellParts, localKey, nextField, tableCell, tableColumn } from "../../src/sapgui/table.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
@@ -66,7 +67,7 @@ const ME51N: Screen = {
 };
 
 /** A host that shows `screens()` and records what it is asked; a scroll moves the table control to its target row. */
-function hostFor(start: Screen) {
+function hostFor(start: Screen, unselectable = false) {
   const asked: { op: string; params: Record<string, unknown> }[] = [];
   let screen = start;
   const host: Transport = {
@@ -81,6 +82,8 @@ function hostFor(start: Screen) {
         screen = views(first, undefined, screen.windows[1]?.controls.some((c) => c.changeable && c.id.includes("DYTXT")));
         return { from, first, visible: 4, total: 6 } as T;
       }
+      // A table without row selectors and without a checkbox (the IMG's "Select Activity"): the host says so.
+      if (op === "act" && a.do === "selectrow" && unselectable) throw new HostError(`NOT_SELECTABLE: row ${String(a.row)} of ${String(a.id)} has no row selector and no checkbox that takes input`);
       return { done: true } as T;
     },
     close() {},
@@ -115,6 +118,17 @@ describe("table control rows", () => {
     await expect(d.act({ do: "select", id: TBL, row: -1 })).rejects.toThrow('"row" is a row number from 0');
     await expect(d.act({ do: "select", id: TBL })).rejects.toThrow('"select" needs "row"');
     expect(acts()).toEqual([]);
+  });
+
+  test("SAP-142: a table without row selectors and checkboxes: the answer says to double-click a cell, not to tick a checkbox", async () => {
+    const { open } = hostFor(views(), true);
+    const d = await open();
+    const e = await d.act({ do: "select", id: TBL, row: 3 }).then(
+      () => "",
+      (x: Error) => x.message,
+    );
+    expect(e).toStartWith(`row 3 of ${TBL} has no row selector and no checkbox that takes input. To choose a row of such a table, double-click one of its cells ({"do":"dblclick","id":"<cell id of that row>"})`);
+    expect(e).not.toContain("Tick the row's checkbox");
   });
 
   test("assess judges a row selection as navigation, not a write", async () => {

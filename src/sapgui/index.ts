@@ -22,7 +22,7 @@ import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
-import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
@@ -269,7 +269,7 @@ function explain(e: unknown): Error {
       // A row the grid does not have, a line the editor does not have, or a control that went away between the read and the action.
       return new ActionError(/^(row|line) \d+:/.test(e.message) ? `${e.message}.` : `${e.message}. Use an id from the screen you are on (it may have changed since your last look).`);
     case "NOT_SELECTABLE":
-      return new ActionError(`${e.message}. Tick the row's checkbox with "check" on its cell id, or select by a row button if the screen has one.`);
+      return new ActionError(`${e.message}. ${NO_ROW_SELECTOR}`);
     case "READONLY":
       return new ActionError(e.message);
     case "NO_SCROLL":

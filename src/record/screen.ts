@@ -172,6 +172,19 @@ export function parseScreen(text: string): ParsedScreen {
     put("system", parts.find((p) => p.startsWith("system "))?.slice(7));
     const toasts = lines.filter((l) => l.startsWith('TOAST "')).map((l) => l.slice(7, -1));
     if (toasts.length) out.status = { text: toasts.join(" | ") };
+    // A Web GUI app in the launchpad (Shell-startGUI): its windows, controls, screen and status bar are the frame's
+    // view, as in a Web GUI tab. Field test 2026-12-15 (ME23N in the launchpad): a batch said "expected a popup (none
+    // opened)" with WINDOW wnd[1] "Select Document" in the same answer.
+    const at = lines.findIndex((l) => l.startsWith("WEBGUI FRAME"));
+    if (at >= 0) {
+      const end = lines.findIndex((l, i) => i > at && /^WEB(?:GUI|DYNPRO) FRAME\b/.test(l));
+      const frame = parseScreen(lines.slice(at + 1, end < 0 ? undefined : end).join("\n"));
+      if (frame.program) out.program = frame.program;
+      if (frame.screen) out.screen = frame.screen;
+      out.windows = frame.windows;
+      out.controls = frame.controls;
+      if (frame.status) out.status = frame.status;
+    }
     return out;
   }
   const h = headParts(head);

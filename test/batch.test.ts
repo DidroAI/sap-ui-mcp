@@ -165,6 +165,58 @@ describe("sap_act with actions: several actions, one answer", () => {
     expect(sap.tab).toBe("T\\02");
   });
 
+  test("SAP-140: an error that was there before a step that sent SAP nothing does not end the batch; the same error after a round trip does", async () => {
+    // VA03 document flow (field test 2026-12-15): a tree select done in the page, then the press that would clear the error.
+    const stale = await setup();
+    await stale.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+    await stale.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "9" }, ENTER]);
+    expect(stale.sap.status).toBe("E: Order 9 does not exist");
+    const r = await stale.batch([{ do: "tree", id: "shell", node: "1", how: "select" }, { do: "key", key: 3 }]);
+    expect(r.text.split("\n")[0]).toBe("Ran 2 actions.");
+    expect(dos(stale.sap).slice(-2)).toEqual(["tree", "key 3"]);
+    // An Enter goes to SAP and SAP says the same again: that is its answer, and the batch stops on it.
+    const again = await setup();
+    await again.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+    await again.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "9" }, ENTER]);
+    const r2 = await again.batch([ENTER, { do: "key", key: 3 }]);
+    expect(r2.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1, the status bar shows E: Order 9 does not exist. Action 2 did not run.");
+  });
+
+  test("SAP-140: an error SAP answers a popup's Cancel with does not stop an okcode that leaves the transaction; anything else after it stops", async () => {
+    // SE16 "Select Fields for Selection", Cancel: "E: Abend during choice of selection criteria" (field test 2026-12-15, 3 runs).
+    const go = async (next: Record<string, unknown>) => {
+      const t = await setup();
+      t.sap.popupsFor.set("5000", [{ title: "Information", text: "Order is blocked for delivery" }]);
+      t.sap.cancelStatus = "E: Abend during choice of selection criteria";
+      await t.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+      await t.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "5000" }, { ...ENTER, expect: { popup: true } }]);
+      return { ...t, r: await t.batch([{ do: "key", key: 12, expect: { screen: "*" } }, next]) };
+    };
+    const left = await go({ do: "okcode", value: "/nZA01" });
+    expect(left.r.text.split("\n")[0]).toBe("Ran 2 actions.");
+    expect(left.r.text).toContain('1. key Escape (SAP said "E: Abend during choice of selection criteria"; the next action leaves this transaction, so the batch went on)');
+    expect(left.sap.transaction).toBe("ZA01");
+    const stays = await go({ do: "key", key: 3 });
+    expect(stays.r.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1, the status bar shows E: Abend during choice of selection criteria. Action 2 did not run.");
+    // An error that is not the answer to a closed popup still stops an okcode (the Enter of an initial screen).
+    const enter = await setup();
+    await enter.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+    const r = await enter.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "9" }, ENTER, { do: "okcode", value: "/nZA01" }]);
+    expect(r.text.split("\n")[0]).toBe("Ran 2 of 3 actions. Stopped: after action 2, the status bar shows E: Order 9 does not exist. Action 3 did not run.");
+  });
+
+  test("SAP-140: after an error answered a Cancel, a write later in the batch still waits", async () => {
+    const t = await setup({ SAP_WRITE: "on" });
+    t.sap.popupsFor.set("5000", [{ title: "Information", text: "Order is blocked for delivery" }]);
+    t.sap.cancelStatus = "E: Abend during choice of selection criteria";
+    await t.call("sap_act", { action: { do: "okcode", value: "/nZA03" } });
+    await t.batch([{ do: "set", id: "ctxtZORD-VBELN", value: "5000" }, { ...ENTER, expect: { popup: true } }]);
+    const r = await t.batch([{ do: "key", key: 12 }, OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }]);
+    expect(r.text.split("\n")[0]).toStartWith("Ran 4 of 5 actions. Stopped: action 5 ");
+    expect(r.text.split("\n")[0]).toContain('SAP showed an error in this batch ("E: Abend during choice of selection criteria")');
+    expect(t.sap.orders.size).toBe(1);
+  });
+
   test('"expect":{"popup":true} goes on through a popup the agent knows comes', async () => {
     const { sap, call, batch } = await setup();
     sap.popupsFor.set("5000", [{ title: "Information", text: "Order is blocked for delivery" }]);
@@ -1113,6 +1165,34 @@ describe("the rules that end a batch", () => {
     const scroll = normalizeAction({ do: "scroll", id: "screen", to: "next" });
     expect(stopAfter(scroll, screen([error]), screen([error]))).toBeUndefined();
     expect(stopAfter(scroll, screen([]), screen([error]))?.why).toBe("status");
+    // Any action whose answer says it sent SAP nothing (Web GUI), and only then.
+    const tree = normalizeAction({ do: "tree", id: "shell", node: "1", how: "select" });
+    expect(stopAfter(tree, screen([error]), screen([error]), undefined, "tree select 1\nNothing was sent to SAP for this action: what changed (if anything) changed only in the page.")).toBeUndefined();
+    expect(stopAfter(tree, screen([error]), screen([error]), undefined, "tree select 1")?.why).toBe("status");
+    expect(stopAfter(tree, screen([]), screen([error]), undefined, "Nothing was sent to SAP for this action")?.why).toBe("status");
+  });
+  test("SAP-142: a Web GUI app in the launchpad: its popup and status bar count as in a Web GUI tab", () => {
+    // ME23N by Shell-startGUI (field test 2026-12-15): "expected a popup (none opened)" with wnd[1] in the answer.
+    const fiori = (frame: string[]) =>
+      parseScreen(
+        [
+          "FIORI  Shell-startGUI  system S4H/300  user U",
+          "PAGE Display Purchase Order (#Shell-startGUI)",
+          "WEBGUI FRAME (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)",
+          "TRANSACTION ME23N  PROGRAM SAPLMEGUI  SCREEN 14  SYSTEM S4H (300)",
+          'WINDOW wnd[0]  "Display Purchase Order"',
+          "btn[17]  button  Other Purchase Order (Shift+F5)",
+          ...frame,
+        ].join("\n"),
+      );
+    const press = normalizeAction({ do: "press", id: "btn[17]" });
+    const before = fiori([]);
+    const after = fiori(['WINDOW wnd[1]  "Select Document"', "ctxtMEPO_SELECT-EBELN  field  Purchase Order = \"\"  (edit)"]);
+    expect(stopAfter(press, before, after, { popup: true })).toBeUndefined();
+    expect(stopAfter(press, before, after)).toEqual({ why: "popup", text: 'a popup opened ("Select Document")' });
+    expect(stopAfter(press, before, fiori([]), { popup: true })).toEqual({ why: "expect", text: "expected a popup (none opened)" });
+    expect(stopAfter(press, before, fiori(["sbar  status  E: Purchase order 9 does not exist"]))?.why).toBe("status");
+    expect(after.screen).toBe("14");
   });
   test("a success or an information message does not end it", () => {
     expect(stopAfter(enter, screen([]), screen(["sbar  status  S: Saved"]))).toBeUndefined();

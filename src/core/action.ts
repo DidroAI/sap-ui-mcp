@@ -454,3 +454,11 @@ export function actionText(a: Action): string {
     .sort();
   return JSON.stringify({ do: a.do, ...Object.fromEntries(keys.map((k) => [k, a[k]])) });
 }
+
+/**
+ * What to do instead when a table's rows have no selector (SAP GUI and Web GUI): SAP takes a row of such a table by a
+ * double-click on one of its cells, or by the cursor on it and the window's Choose. Field test 2026-12-15 (the IMG's
+ * "Select Activity" popup, 3 runs): the hint pointed to a checkbox the table does not have.
+ */
+export const NO_ROW_SELECTOR =
+  'To choose a row of such a table, double-click one of its cells ({"do":"dblclick","id":"<cell id of that row>"}), or put the cursor on it ({"do":"focus"}) and press the window\'s Choose button.';

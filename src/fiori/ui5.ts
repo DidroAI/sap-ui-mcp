@@ -2319,7 +2319,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
-    if (a.op === "combo" && !pick) {
+    // A list the app fills when it is opened (a smart filter bar's yes/no field, field test 2026-12-15): no entries
+    // yet, so none can be named or listed here. Opened, as another dropdown: the driver lists its entries, or picks one by its text.
+    if (a.op === "combo" && !items.length) return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what, "TWOSTEP");
+    // No key nor text: the entries, nothing chosen. A key "" is the entry whose key is empty ("(Not Selected)" of a
+    // yes/no filter, field test 2026-12-15), not a question for the list.
+    if (a.op === "combo" && a.value == null) {
       const list = items
         .slice(0, 60)
         .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)

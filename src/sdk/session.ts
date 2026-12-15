@@ -317,7 +317,7 @@ export class Sap {
     await this.checkpoint();
     const d = await this.driver();
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
-    return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true } : {}) : v;
+    return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;
   }
 
   /** The screen parsed: transaction, program, screen, title, status bar and every control (full view). */

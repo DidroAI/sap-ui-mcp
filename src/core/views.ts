@@ -81,6 +81,8 @@ export class Views {
   constructor(
     readonly mode: ViewMode = "diff",
     private readonly shorten = true,
+    /** What every view the agent gets has added as the server sees it (core/mode.ts: the change mode line). */
+    readonly decorate: (view: string, session: string) => string = (v) => v,
   ) {}
 
   /** An action ran on the session (setbysap.ts: what it did tells SAP's changes from the agent's in the next views). */
@@ -101,7 +103,8 @@ export class Views {
    */
   shownFull(session: string, compact: string): void {
     this.hints.delete(session);
-    this.remember(session, compact, compact, true);
+    const c = this.decorate(compact, session);
+    this.remember(session, c, c, true);
   }
 
   /** The view the agent got last, if any. */
@@ -119,7 +122,7 @@ export class Views {
 
   /** Is `view` (as the driver reads it) the one the agent was given last? */
   unchanged(session: string, view: string): boolean {
-    return this.bySession.get(session)?.at(-1)?.complete === view;
+    return this.bySession.get(session)?.at(-1)?.complete === this.decorate(view, session);
   }
 
   forget(session: string): void {
@@ -152,6 +155,7 @@ export class Views {
     // used up by a read the agent never saw came out short the first time (live 2026-11-23).
     let memory = this.hints.get(session);
     if (!memory) this.hints.set(session, (memory = { screen: "", seen: new Set(), chrome: new Map() }));
+    view = this.decorate(view, session);
     const complete = view;
     // A whole view asked for (sap_look, full, SAP_VIEW=full) keeps DIAG's menu, keys, toolbar and columns whole:
     // they are counted as given, and only an action's answer says them as listed before.
