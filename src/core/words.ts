@@ -1180,15 +1180,16 @@ export function listTitle(title: string | undefined): boolean {
  * selection screen: a "Test Run" box (ticked: nothing is written), or an
  * "Update Run" choice. They are known by their label, in the languages of
  * COMMIT_WORDS, and by the name of the parameter in their id (TESTRUN,
- * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE), which is the same in every
- * logon language.
+ * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE, P_PROD), which is the same in every
+ * logon language. PROD is a whole part of the name: COOIS's SELECT_PRODORDS
+ * selects production orders.
  */
 const TEST_RUN_RE =
   /(?<!\p{L})(test\s?run|test\s?mode|test\s?only|trial run|dry run|simul|testlauf|testmodus|exécution (de |du )?test|mode (de )?test|ejecución de (test|prueba)|modo (de )?(test|prueba)|execução de teste|modo de teste|esecuzione (di )?test|proefrun)/iu;
 const UPDATE_RUN_RE =
   /(?<!\p{L})(update run|production run|productive run|live run|real run|update (the )?database|echtlauf|produktivlauf|verbuchungslauf|exécution réelle|mode réel|ejecución real|modo real|execução (real|produtiva)|esecuzione (reale|produttiva)|productierun)/iu;
 const TEST_RUN_ID_RE = /(?:^|_)X?(TEST|SIMU)/i;
-const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD)/i;
+const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD(?:UKTIV|UCTIVE|RUN|LAUF)?(?:$|_))/i;
 
 /** What a checkbox or radio button of a selection screen switches: a run without writing, a run that writes, or neither. */
 export function runSwitch(name: string, label: string): "test" | "update" | undefined {
@@ -1215,6 +1216,9 @@ export function listChoice(name: string, label: string): boolean {
   return LIST_CHOICE_ID_RE.test(name) || LIST_CHOICE_RE.test(label);
 }
 
+/** Names of SAP's monitors that hold a word that acts as a noun: SP01's "Output controller" lists spool requests. */
+const MONITOR_NAMES = /(?<!\p{L})(output controller|ausgabesteuerung)(?!\p{L})/giu;
+
 /** A selection screen as both GUIs read it for updateRun: its switches (checkbox or radio: SAP name, label, on), the names and labels of its inputs, its title. */
 export interface RunScreen {
   switches: { name: string; label: string; on: boolean }[];
@@ -1237,7 +1241,8 @@ export interface RunScreen {
  */
 export function updateRunReason(s: RunScreen): string | undefined {
   const quote = (t: string) => `"${t.replace(/\s+/g, " ").slice(0, 80)}"`;
-  const switches = s.switches.map((x) => ({ ...x, is: runSwitch(x.name, x.label) }));
+  // A switch with no label of its own (SAP GUI gives it beside, as a label) is named by its parameter.
+  const switches = s.switches.map((x) => ({ ...x, label: x.label || x.name, is: runSwitch(x.name, x.label) }));
   const update = switches.find((x) => x.is === "update" && x.on);
   if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
   const tests = switches.filter((x) => x.is === "test");
@@ -1245,7 +1250,8 @@ export function updateRunReason(s: RunScreen): string | undefined {
   if (tests.some((x) => x.on) || !s.titleNamesReport) return undefined;
   if (s.inputs.some((x) => listChoice(x.name, x.label))) return undefined;
   if (languageCovered(s.language) && !listTitle(s.title)) {
-    const does = commitWord(s.title) ?? actWord(s.title);
+    const title = s.title.replace(MONITOR_NAMES, " ");
+    const does = commitWord(title) ?? actWord(title);
     if (does) return `the title of this selection screen, ${quote(s.title)}, names something the report does (${does}), not a list it shows`;
   }
   return undefined;

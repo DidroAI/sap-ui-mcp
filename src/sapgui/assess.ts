@@ -264,7 +264,7 @@ function updateRun(screen: Screen, windowId: string): string | undefined {
   if (!selectionScreen(screen, windowId) && !(main && screen.screen === "1000" && !!button(screen, windowId, 8))) return undefined;
   const body = w.controls.filter((c) => c.id.startsWith(`${windowId}/usr/`));
   const name = (c: Control) => (c.name || lastSegment(c.id)).replace(/^(chk|rad|ctxt|txt|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
-  const switches = body.filter((c) => c.type === "GuiCheckBox" || c.type === "GuiRadioButton").map((c) => ({ name: name(c), label: clean(c.text) || clean(c.tip), on: c.selected === true }));
+  const switches = body.filter((c) => c.type === "GuiCheckBox" || c.type === "GuiRadioButton").map((c) => ({ name: name(c), label: clean(c.text) || clean(c.label) || clean(c.tip), on: c.selected === true }));
   const inputs = body
     .filter((c) => ["GuiTextField", "GuiCTextField", "GuiComboBox", "GuiCheckBox", "GuiRadioButton"].includes(c.type))
     .map((c) => ({ name: name(c), label: c.type === "GuiCheckBox" || c.type === "GuiRadioButton" ? clean(c.text) : clean(c.label) }));

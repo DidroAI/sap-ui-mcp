@@ -451,3 +451,26 @@ describe("SAP GUI: Execute on a selection screen whose switches or title say the
     expect(com(reportCom({ popup: true, switches: [test0(true, "wnd[1]")] }), enter)).toEqual(RUNS);
   });
 });
+
+describe("Execute on a report's selection screen that only reads, on both GUIs (inventory of 2026-12-04)", () => {
+  test("COOIS: a switch whose name holds PROD as part of a word (SELECT_PRODORDS) is no update run", () => {
+    const s = reportCom({ title: "Production Order Information System", program: "PPIO_ENTRY", switches: [box("wnd[0]/usr/chkPPIO_ENTRY_SC1100-SELECT_PRODORDS", "", true)] });
+    expect(com(s, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+    // P_PROD is still the update run's switch.
+    const prod = reportCom({ title: "Production Order Information System", program: "PPIO_ENTRY", switches: [box("wnd[0]/usr/chkP_PROD", "", true)] });
+    expect(com(prod, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+  });
+  test("SP01: 'Output controller' is the monitor's name, not output to issue; a title that deletes is still refused", () => {
+    expect(com(reportCom({ title: "Output controller: Spool request selection screen", program: "RSPOSP01NR" }), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+    expect(com(reportCom({ title: "Output controller: Delete Spool Requests", program: "RSPOSP01NR" }), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+    const view = (title: string) => [
+      "TRANSACTION SP01  PROGRAM RSPOSP01NR  SCREEN 2000  SYSTEM ABA (800) host",
+      `WINDOW wnd[0]  "${title}"`,
+      "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
+      "wnd[0]/usr/txt%_S_RQIDEN_%_APP_%-TEXT  label  Spool request number",
+      'wnd[0]/usr/txtS_RQIDEN-LOW  field  Spool request number = ""  (edit)',
+    ];
+    expect(web(view("Output controller: Spool request selection screen"), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+    expect(web(view("Output controller: Delete Spool Requests"), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+  });
+});
