@@ -325,7 +325,7 @@ export class Sap {
       const id = options.id;
       const one = await d.look({ compact: !options.full, id }).catch(() => undefined);
       const { from = 0, to = Number.MAX_SAFE_INTEGER } = options.rows ?? {};
-      if (one !== undefined && hasRows(one)) return (await searchRows((f, t) => d.look({ compact: !options.full, id, rows: { from: f, to: t } }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols)).text;
+      if (one !== undefined && hasRows(one)) return (await searchRows((f, t, c) => d.look({ compact: !options.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols)).text;
     }
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;

@@ -10,7 +10,7 @@ import { compact } from "../src/core/compact.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { readRows, type RowSource } from "../src/core/rows.js";
 import { VIEW_BUDGET } from "../src/core/reads.js";
-import { SHOWN_ROWS, searchRows, termsOf } from "../src/core/rowsearch.js";
+import { hasRows, SHOWN_ROWS, searchRows, termsOf } from "../src/core/rowsearch.js";
 import type { LookOptions } from "../src/core/types.js";
 import { connect } from "../src/sdk/session.js";
 import { createServer } from "../src/server.js";
@@ -147,7 +147,8 @@ describe("searchRows: the rows of a control that match, among all of them", () =
     const some = await searchRows((f, t) => readRows(src, "cntlG/shellcont/shell", f, t), "cntlG/shellcont/shell", "VKORG=1710", 0, 99, ["KSCHL"]);
     expect(rowsOf(some.text)).toEqual(["  row 7: PR00"]);
     expect(some.text).toContain("columns: KSCHL=Condition  (1 of 2 columns)");
-    expect(r.text).toContain('among rows 0 to 999 of 5000; the control is now scrolled there. sap_look {"id":"cntlG/shellcont/shell","query":"VKORG=1710","rows":"1000-1999"} searches on.');
+    // Not "10 rows match" alone: the rows not searched yet, and the call that searches on (SAP-145).
+    expect(r.text).toContain('10 rows match in rows 0 to 999 of 5000, not all searched: rows 1000 to 4999 are not searched yet, sap_look {"id":"cntlG/shellcont/shell","query":"VKORG=1710","rows":"1000-1999"} searches on. The control is now scrolled there.');
   });
   test("a list with its heading among its rows (SE16 on Web GUI, all rows shown): a column named by the heading", async () => {
     const lines = [
@@ -299,7 +300,7 @@ describe("a broad match stays in the budget of a view (review of SAP-137)", () =
     const shown = rowsOf(r.text);
     expect(shown.length).toBeLessThanOrEqual(SHOWN_ROWS);
     const lastShown = Number(/row (\d+)/.exec(shown.at(-1) ?? "")?.[1]);
-    expect(r.text).toContain(`1000 rows match (the first ${shown.length} shown, to row ${lastShown}) among rows 0 to 999 of 5000`);
+    expect(r.text).toContain(`1000 rows match (the first ${shown.length} shown, to row ${lastShown}) in rows 0 to 999 of 5000, not all searched: rows 1000 to 4999`);
     expect(r.text).toContain(`sap_look {"id":"${G}","query":"PR00","rows":"${lastShown + 1}-${lastShown + 1000}"} shows the others; "cols" keeps fewer columns.`);
   });
   test("the call that searches on keeps cols and the end asked for", async () => {
@@ -347,5 +348,359 @@ describe("the SDK's look with id, query and rows searches those rows, as sap_loo
     expect(out).toContain('(QUERY "BUKRS=1000": 1 row matches among rows 200 to 239');
     expect(gui.acts()).toEqual([]);
     await sap.close();
+  });
+});
+
+/**
+ * A Web GUI table control of 75 columns that draws 13 at a time (0 and 1 fixed, then 11 from `start`), as MIGO's
+ * item table does: Web GUI draws only the columns in view, and no cell in a blank line. `items` are the rows that hold
+ * something; the others are blank. A read with "cols" scrolls sideways to them first (webgui/lists.ts columnsIntoView),
+ * unless `fixed` (a Web GUI that does not let the server scroll).
+ */
+const MIGO = "wnd[0]/usr/subITEMS/tblSAPLMIGOTV_GOITEM";
+const MIGO_TITLES = Array.from({ length: 75 }, (_, c) => (c === 0 ? "Line" : c === 1 ? "Mat. Short Text" : c === 3 ? "Qty in UnE" : c === 47 ? "Material" : c === 50 ? "Plant" : c === 70 ? "Vendor" : `Field ${c}`));
+/** `still`: the table does not move down when scrolled (an error holds the screen), and sideways it does. */
+function migo(items: Record<number, string>[], rows: number, visible: number, fixed = false, reach = 74, still = false) {
+  let start = 2;
+  let first = 0;
+  const drawn = () => [0, 1, ...Array.from({ length: 11 }, (_, k) => start + k)];
+  const screen = () =>
+    [
+      "TRANSACTION MIGO  PROGRAM SAPLMIGO  SCREEN 1  SYSTEM XYZ (800)",
+      'WINDOW wnd[0]  "Goods Receipt Purchase Order 4500000001"',
+      `${MIGO}  table  rows ${rows} (visible ${visible}${first ? `, first ${first}` : ""}); columns on screen: 0-1,${start}-${start + 10}; columns: ${MIGO_TITLES.join(" | ")}`,
+      ...Array.from({ length: visible }, (_, r) => r)
+        .filter((r) => items[first + r])
+        .flatMap((r) => drawn().map((c) => `${MIGO}/txtGOITEM-F${c}[${c},${r}]  field  ${MIGO_TITLES[c]} = "${items[first + r]?.[c] ?? ""}"  (read-only)`)),
+    ].join("\n");
+  const src: RowSource = {
+    scrollTo: async (row) => {
+      if (fixed) return false;
+      if (still) return;
+      first = Math.max(0, Math.min(row, rows - visible));
+    },
+    block: async () => ({ block: screen(), screen: screen() }),
+  };
+  /** The columns `cols` names brought into view: the rightmost one out of view is the last drawn, or the first when to the left. */
+  const sideways = (cols: string[]) => {
+    if (fixed) return;
+    const want = cols.map((c) => (/^\d+$/.test(c) ? Number(c) : MIGO_TITLES.findIndex((t) => t.toLowerCase() === c.toLowerCase()))).filter((c) => c >= 0);
+    const out = want.filter((c) => !drawn().includes(c));
+    if (!out.length) return;
+    // A page sideways at a time, as Web GUI scrolls, until the rightmost one asked for is drawn.
+    const target = Math.max(...out);
+    for (let i = 0; i < 12 && !drawn().includes(target); i++) start = target > start + 10 ? Math.min(start + 11, reach - 10) : Math.max(2, start - 11);
+  };
+  const reads: (string[] | undefined)[] = [];
+  const read = async (from: number, to: number, cols?: string[]) => {
+    reads.push(cols);
+    const before = { block: screen(), screen: screen() };
+    if (cols?.length) sideways(cols);
+    return readRows(fixed ? { ...src, stuck: () => true } : src, MIGO, from, to, cols, before);
+  };
+  return { read, reads, screen, start: () => start };
+}
+const ITEM: Record<number, string> = { 0: "1", 1: "Casings", 3: "20", 47: "100-100", 50: "1000" };
+
+describe("a search reads the columns out of view too (SAP-150)", () => {
+  test('MIGO, Material 100-100 in column 47 out of view: "100-100", "Material=100-100" and "Casings" each find item 1', async () => {
+    for (const query of ["100-100", "Material=100-100", "material = 100-100", "Casings"]) {
+      const t = migo([ITEM], 3, 3);
+      const r = await searchRows(t.read, MIGO, query, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found).toBe(1);
+      expect(rowsOf(r.text)[0]).toStartWith("  row 0: Line=1; Mat. Short Text=Casings");
+      expect(r.text).not.toContain("no row matches");
+      expect(r.text).not.toContain("not all searched");
+      if (query !== "Casings") expect(rowsOf(r.text)[0]).toContain("Material=100-100");
+    }
+  });
+  test("a reader that cannot reach the columns out of view: not all searched, not \"(all rows read)\"", async () => {
+    // The read without the columns out of view (as before): item 1 was not found, and the answer said all was read.
+    const t = migo([ITEM], 3, 3);
+    const inView = (f: number, to: number) => t.read(f, to);
+    const r = await searchRows(inView, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER);
+    // The reader that cannot reach columns: the answer is no longer "no row matches … (all rows read)".
+    expect(r.text).not.toContain("(all rows read)");
+    expect(r.text).toContain("no match in rows 0 to 0 of 3, not all searched: columns 13-74 are out of view and not searched");
+  });
+  test("a value in no column: no row matches, every column read, and the table scrolled back to the columns it showed", async () => {
+    const t = migo([ITEM, { ...ITEM, 0: "2", 47: "200-200" }], 3, 3);
+    const r = await searchRows(t.read, MIGO, "999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('(QUERY "999-999": no row matches among rows 0 to 1 (all rows read)');
+    expect(r.text).not.toContain("not all searched");
+    expect(r.text).not.toContain("sideways");
+    expect(t.start()).toBe(2);
+    // Reads of columns by number, all of those out of view, until none is left.
+    expect(t.reads.filter((c) => c?.length).length).toBeGreaterThan(1);
+    expect(t.reads.filter((c) => c?.length).length).toBeLessThanOrEqual(12);
+  });
+  test("two items, the second matches in column 50 only: that one, and no other", async () => {
+    const t = migo([ITEM, { ...ITEM, 0: "2", 1: "Bolts", 47: "200-200", 50: "1710" }], 3, 3);
+    const r = await searchRows(t.read, MIGO, "Plant=1710", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(r.text)).toEqual(["  row 1: Line=2; Mat. Short Text=Bolts; Qty in UnE=20; Plant=1710"]);
+    const text = await searchRows(migo([ITEM, { ...ITEM, 0: "2", 1: "Bolts", 47: "200-200", 50: "1710" }], 3, 3).read, MIGO, "1710", 0, Number.MAX_SAFE_INTEGER);
+    expect(text.found).toBe(1);
+    expect(rowsOf(text.text)[0]).toContain("Plant=1710");
+  });
+  test("a Web GUI that does not let the server scroll: the columns out of view are said not searched, not called empty", async () => {
+    const t = migo([ITEM], 3, 3, true);
+    const r = await searchRows(t.read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).not.toContain("(all rows read)");
+    expect(r.text).toContain("not all searched");
+  });
+  test("a long table: the columns out of view are read as far as a budget allows, the others said not searched", async () => {
+    const items = Array.from({ length: 300 }, (_, i) => ({ ...ITEM, 0: String(i + 1) }));
+    const t = migo(items, 300, 10);
+    const r = await searchRows(t.read, MIGO, "999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).toMatch(/no match in rows 0 to 299 of 300, not all searched: columns 13-[\d,-]+ are out of view and not searched, "<column>=<value>" searches one by its title\./);
+    // A column named by title is read whatever the budget: the match is found.
+    const named = await searchRows(migo(items.map((x, i) => (i === 250 ? { ...x, 47: "999-999" } : x)), 300, 10).read, MIGO, "Material=999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(named.found).toBe(1);
+    expect(rowsOf(named.text)[0]).toStartWith("  row 250: Line=251;");
+    expect(named.text).not.toContain("not all searched");
+  });
+  test("columns the table does not scroll to (MIGO past column 63): said not searched; the others searched", async () => {
+    const r = await searchRows(migo([ITEM], 3, 3, false, 63).read, MIGO, "999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('no match in rows 0 to 0 of 3, not all searched: columns 64-74 are out of view and not searched (the table did not scroll to all of them), "<column>=<value>" searches one by its title.');
+    const found = await searchRows(migo([ITEM], 3, 3, false, 63).read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(found.found).toBe(1);
+    expect(found.text).toContain("1 row matches in rows 0 to 0 of 3, not all searched: columns 64-74");
+  });
+  test("a table scrolled sideways before the search: the columns to its left are searched too", async () => {
+    const t = migo([ITEM], 3, 3);
+    await t.read(0, 2, ["60"]);
+    expect(t.start()).toBeGreaterThan(2);
+    const r = await searchRows(t.read, MIGO, "Casings", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(rowsOf(r.text)[0]).toContain("Mat. Short Text=Casings");
+  });
+  test("a row blank in the columns in view, with the value in a column out of view: found, with that cell", async () => {
+    const t = migo([ITEM, { 50: "1710" }], 3, 3);
+    const r = await searchRows(t.read, MIGO, "1710", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(rowsOf(r.text)).toEqual(["  row 1: Plant=1710"]);
+    const named = await searchRows(migo([ITEM, { 50: "1710" }], 3, 3).read, MIGO, "Plant=1710", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(named.text)).toEqual(["  row 1: Plant=1710"]);
+  });
+  test("the release check's repro: a read that gives only the columns in view, its legend without their numbers", async () => {
+    // As 0.7.5's check wrote it (bench 2026-12-16): before, "no row matches … (all rows read)" for all three.
+    const TBL = "tblSAPLMIGOTV_GOITEM";
+    const read = async (from: number) =>
+      [
+        "TRANSACTION MIGO  PROGRAM SAPLMIGO  SCREEN 1  SYSTEM ABA (800)",
+        'WINDOW wnd[0]  "Goods Receipt Purchase Order 4500019903"',
+        `${TBL}  table  rows 3 (visible 3)  (cell id: <id>[col,row], e.g. btnGOITEM-ZEILE[0,0])`,
+        '  columns: 0 Line=btnGOITEM-ZEILE (read-only), 1 Mat. Short Text=ctxtGOITEM-MAKTX (read-only), 4 Qty in UnE=txtGOITEM-ERFMG (read-only); 63 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Material, Plant, ...',
+        "  row 0: Line=1; Mat. Short Text=Casings; Qty in UnE=20",
+        `  (rows ${from} to 0 of 3; the table is now scrolled there. Rows 1 to 2 hold nothing: SAP counts 3 rows in this table, blank lines included.)`,
+      ].join("\n");
+    for (const q of ["100-100", "Material=100-100"]) {
+      const r = await searchRows(read, TBL, q, 0, 2);
+      expect(r.text).not.toContain("no row matches");
+      expect(r.text).not.toContain("(all rows read)");
+    }
+    // A text: the columns out of view not searched, and a read that reaches one without their numbers.
+    const text = await searchRows(read, TBL, "100-100", 0, 2);
+    expect(text.text).toContain(`not all searched: 63 columns are out of view and not searched, sap_look {"id":"${TBL}","cols":"<title>"} reads one by its title.`);
+    // A column the legend names out of view: not read, said so; not "No column", nor the hint to do what was just done.
+    const named = await searchRows(read, TBL, "Material=100-100", 0, 2);
+    expect(named.text).toContain("not all searched: column Material is out of view and could not be read: not searched.");
+    expect(named.text).not.toContain("No column");
+    expect(named.text).not.toContain("searches one by its title");
+    const casings = await searchRows(read, TBL, "Casings", 0, 2);
+    expect(casings.found).toBe(1);
+    // A column in view answers the term whole: nothing out of view to say.
+    const line = await searchRows(read, TBL, "Line=1", 0, 2);
+    expect(line.found).toBe(1);
+    expect(line.text).not.toContain("out of view");
+    expect(line.text).not.toContain("not all searched");
+  });
+  test('a column the table does not have ("Vendor X=1"): said, searched as text in every column', async () => {
+    const t = migo([ITEM], 3, 3);
+    const r = await searchRows(t.read, MIGO, "Nonsense=1", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain(`No column Nonsense in ${MIGO}: searched as text in the whole row.`);
+    expect(r.text).toContain("no row matches among rows 0 to 0 (all rows read)");
+  });
+  test("sap_look with id and query on Web GUI: the reads ask for the columns out of view, nothing is acted", async () => {
+    const t = migo([ITEM], 3, 3);
+    const gui = new FakeSurface("webgui");
+    const lookId = (o: LookOptions) => (o.rows ? t.read(o.rows.from, o.rows.to, o.cols) : compact(t.screen()));
+    gui.add({ id: "chrome:1", system: "XYZ", transaction: "MIGO" }, { view: compact(t.screen()), lookId: lookId as unknown as (o: LookOptions) => string });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [gui], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = (await client.callTool({ name: "sap_look", arguments: { id: "tblSAPLMIGOTV_GOITEM", query: "100-100" } })) as { content: { text: string }[] };
+    expect(r.content[0]?.text).toContain("Material=100-100");
+    expect(r.content[0]?.text).toContain('(QUERY "100-100": 1 row matches among rows 0 to 0 (all rows read)');
+    expect(gui.log.some((l) => l.op === "look" && (l.options?.cols?.length ?? 0) > 0)).toBe(true);
+    expect(gui.acts()).toEqual([]);
+  });
+});
+
+describe("a search that stops short still says, and searches, the columns out of view (review of SAP-150)", () => {
+  const five = [ITEM, ITEM, ITEM, ITEM, ITEM];
+  test("a table that scrolls neither way, 10 rows, 3 on show: the columns out of view said not searched, the rows not on show once", async () => {
+    const r = await searchRows(migo(five, 10, 3, true).read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("no match in rows 0 to 2 of 10, not all searched: columns 13-74 are out of view and not searched");
+    expect(r.text.split("Rows 3 to 9 are not on show").length).toBe(2);
+    expect(r.text.split("Rows are numbered in the whole table").length).toBe(2);
+    expect(r.text).not.toContain("rows 0 to 2 of 10;");
+  });
+  test("rows that do not scroll down, columns that scroll sideways: the rows on show searched in every column", async () => {
+    // Before: "no match in rows 0 to 2 of 10 ... Rows 3 to 9 are not on show", and row 1 held the value in column 47.
+    const items = five.map((x, i) => ({ ...x, 0: String(i + 1), 47: i === 1 ? "777" : "100-100" }));
+    const t = migo(items, 10, 3, false, 74, true);
+    const r = await searchRows(t.read, MIGO, "777", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(rowsOf(r.text)[0]).toStartWith("  row 1: Line=2;");
+    expect(rowsOf(r.text)[0]).toContain("Material=777");
+    expect(r.text).toContain("1 row matches in rows 0 to 2 of 10, not all searched: Rows 3 to 9 are not read: SAP did not scroll the table there.");
+    expect(r.text).not.toContain("out of view and not searched");
+  });
+  test("a table that scrolls neither way, a column named by title: not \"No column\", said not searched", async () => {
+    const r = await searchRows(migo([ITEM], 3, 3, true).read, MIGO, "Material=100-100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).not.toContain("No column");
+    expect(r.text).toContain("no column Material among the columns read: not searched");
+    expect(r.text).not.toContain("Column Material is not on show");
+  });
+  test("a column past where the table scrolls (Vendor, column 70; it stops at 63): out of view, not \"No column\"", async () => {
+    const r = await searchRows(migo([ITEM], 3, 3, false, 63).read, MIGO, "Vendor=foo", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain("column Vendor is out of view and could not be read: not searched");
+    expect(r.text).not.toContain("No column");
+    expect(r.text).not.toContain("searches one by its title");
+  });
+  test('"cols" with a column out of view that matched: that cell shown, and no word of a column missing', async () => {
+    const both = await searchRows(migo([ITEM], 3, 3).read, MIGO, "100-100", 0, Number.MAX_SAFE_INTEGER, ["Line", "Material"]);
+    expect(rowsOf(both.text)).toEqual(["  row 0: Line=1; Material=100-100"]);
+    expect(both.text.toLowerCase()).not.toContain("no column");
+    const one = await searchRows(migo([ITEM], 3, 3).read, MIGO, "Material=100-100", 0, Number.MAX_SAFE_INTEGER, ["Material"]);
+    expect(rowsOf(one.text)).toEqual(["  row 0: Material=100-100"]);
+    expect(one.text.toLowerCase()).not.toContain("no column");
+  });
+  test("the table not scrolled back: said, with the scroll that brings its first columns back", async () => {
+    const t = migo([ITEM], 3, 3);
+    // The read that scrolls back (by the first column it showed) leaves the table where it is.
+    const read = (f: number, to: number, cols?: string[]) => (cols?.length === 1 && cols[0] === "2" ? t.read(f, to) : t.read(f, to, cols));
+    const r = await searchRows(read, MIGO, "999-999", 0, Number.MAX_SAFE_INTEGER);
+    expect(t.start()).toBeGreaterThan(2);
+    expect(r.text).toContain(`The table is left scrolled sideways: sap_act {"do":"scroll","id":"${MIGO}","to":"leftmost"} brings its first columns back.`);
+  });
+});
+
+describe("the view of MIGO's item table: blank lines on the screen are not rows below (SAP-150)", () => {
+  test("3 rows, 3 in view, 1 item: no rows said to be below", () => {
+    const out = compact(migo([ITEM], 3, 3).screen());
+    expect(out).toContain("  row 0: Line=1; Mat. Short Text=Casings");
+    expect(out).not.toContain("below");
+    // The columns out of view, by number: "cols" and a search reach them.
+    expect(out).toContain("62 more to the right (columns 13-74; ");
+  });
+  test("10 rows, 3 in view, 3 items: the rows below are still said", () => {
+    const out = compact(migo([ITEM, ITEM, ITEM], 10, 3).screen());
+    expect(out).toContain("3 to 9 below");
+  });
+});
+
+describe("a search that could not read everything says what it did not, never \"no row matches\" alone (SAP-145)", () => {
+  /** VOV4: 13,498 rows; the rows with "C" from row 4046. */
+  function vov4(): RowSource {
+    let first = 0;
+    const total = 13498;
+    return {
+      scrollTo: async (row) => {
+        first = Math.min(row, total - 20);
+      },
+      block: async () => {
+        const block = ["TRANSACTION VOV4  PROGRAM SAPL0VTC  SCREEN 1", 'WINDOW wnd[0]  "Item Category Determination"', `wnd[0]/usr/cntlG/shellcont/shell  grid  ${total} rows; columns: AUART=SaTy | PSTYV=ItCa`, ...Array.from({ length: 20 }, (_, i) => `  row ${first + i}: ${first + i >= 4046 ? "OR" : "AA"} | TAN`)].join("\n");
+        return { block, screen: block };
+      },
+    };
+  }
+  const G = "cntlG/shellcont/shell";
+  test("no match in the first 1,000 of 13,498 rows: the rows not searched, and the call that searches on", async () => {
+    const src = vov4();
+    const r = await searchRows((f, t) => readRows(src, G, f, t), G, "AUART=OR", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).toContain(`(QUERY "AUART=OR": no match in rows 0 to 999 of 13498, not all searched: rows 1000 to 13497 are not searched yet, sap_look {"id":"${G}","query":"AUART=OR","rows":"1000-1999"} searches on.`);
+  });
+  test("searched on from the call it names, to the part with the rows: they are found", async () => {
+    const src = vov4();
+    const r = await searchRows((f, t) => readRows(src, G, f, t), G, "AUART=OR", 4000, 4999);
+    expect(r.found).toBe(954);
+    expect(r.text).toContain("954 rows match");
+  });
+  test("a range asked for and searched whole: no word of rows not searched", async () => {
+    const src = vov4();
+    const r = await searchRows((f, t) => readRows(src, G, f, t), G, "AUART=OR", 0, 499);
+    expect(r.text).toContain("no row matches among rows 0 to 499 of 13498");
+    expect(r.text).not.toContain("not all searched");
+  });
+  test("rows SAP did not scroll to: not read, said, and no \"no row matches\"", async () => {
+    let first = 0;
+    const src: RowSource = {
+      scrollTo: async () => false,
+      stuck: () => true,
+      block: async () => {
+        const block = [...FRAME, `${T}  table  rows 300 (visible 9${first ? `, first ${first}` : ""}); columns: A`, ...Array.from({ length: 9 }, (_, r) => `${T}/txtZ-A[0,${r}]  field   = "V${first + r}"  (read-only)`)].join("\n");
+        return { block, screen: block };
+      },
+    };
+    first = 0;
+    const r = await searchRows((f, t) => readRows(src, T, f, t), T, "A=HIT", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).toContain("not all searched");
+    expect(r.text).toContain("not on show: not read");
+  });
+});
+
+describe("a grid whose view says the user's notation (NUMBERS line) is searched by its rows (SAP-146)", () => {
+  /** SE16N on SAP GUI with a decimal comma: 499 rows, 25 in view; OBJEK S1SH in row 300. */
+  function se16n(): RowSource & { screen: () => string } {
+    let first = 0;
+    const screen = () =>
+      [
+        "TRANSACTION SE16N  PROGRAM SAPLSE16N  SCREEN 200",
+        'WINDOW wnd[0]  "AUSP: Display of Entries Found"',
+        "wnd[0]/usr/cntlRESULT_LIST/shellcont/shell  grid  499 rows; columns: OBJEK=Object | ATWRT=Value | ATFLV=Value from",
+        ...Array.from({ length: 25 }, (_, i) => `  row ${first + i}: ${first + i === 300 ? "S1SH" : `OBJ${first + i}`} | X | 1.250,50`),
+      ].join("\n");
+    return {
+      screen,
+      scrollTo: async (row) => {
+        first = Math.min(row, 499 - 25);
+      },
+      block: async () => ({ block: screen(), screen: screen() }),
+    };
+  }
+  test("the view of the grid alone has the NUMBERS line, and is a view with rows", () => {
+    const v = compact(se16n().screen(), { dropdowns: false, maxChars: 0, screen: se16n().screen() });
+    expect(v.split("\n")[1]).toStartWith("NUMBERS ");
+    expect(hasRows(v)).toBe(true);
+  });
+  test('sap_look {"id":"shell","query":"OBJEK=S1SH"}: row 300 found, not "no line of 124 matches"', async () => {
+    const src = se16n();
+    const G = "wnd[0]/usr/cntlRESULT_LIST/shellcont/shell";
+    const gui = new FakeSurface("sapgui");
+    const lookId = (o: LookOptions) => (o.rows ? readRows(src, G, o.rows.from, o.rows.to, o.cols).then((t) => compact(t, { dropdowns: false, maxChars: 0 })) : compact(src.screen(), { dropdowns: false, maxChars: 0, screen: src.screen() }));
+    gui.add({ id: "sapgui:/app/con[0]/ses[0]", system: "XYZ", transaction: "SE16N" }, { view: compact(src.screen()), lookId: lookId as unknown as (o: LookOptions) => string });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [gui], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = (await client.callTool({ name: "sap_look", arguments: { id: "shell", query: "OBJEK=S1SH" } })) as { content: { text: string }[] };
+    const text = r.content[0]?.text ?? "";
+    expect(text).toContain("  row 300: S1SH | X | 1.250,50");
+    expect(text).toContain('(QUERY "OBJEK=S1SH": 1 row matches among rows 0 to 498 (all rows read)');
+    expect(text).not.toContain("no line of");
+    expect(gui.acts()).toEqual([]);
   });
 });

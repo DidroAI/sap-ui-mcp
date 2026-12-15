@@ -434,6 +434,18 @@ interface Table {
   onScreen?: Set<number>;
 }
 
+/** Numbers in order as runs: "0-2,5,7-9". */
+export const spans = (xs: number[]): string => {
+  const out: string[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    let j = i;
+    while (j + 1 < xs.length && xs[j + 1] === (xs[j] ?? 0) + 1) j++;
+    out.push(j > i ? `${xs[i]}-${xs[j]}` : `${xs[i]}`);
+    i = j;
+  }
+  return out.join(",");
+};
+
 /** Up to `n` numbers, then "...". */
 const some = (xs: number[], n = 5) => `${xs.slice(0, n).join(",")}${xs.length > n ? ",..." : ""}`;
 
@@ -473,11 +485,12 @@ function legend(t: Table, foldEmpty = false): string {
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   // The empty columns by title (an agent asked for one sees it is there and blank), without ids: the view of the table names them.
   const out = [`  columns: ${parts.join(", ")}${empty.length ? `; empty and read-only in these rows: ${names(empty)}` : ""}`];
-  if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
+  // Their numbers, as "cols" takes them: a search reads them by number (core/rowsearch.ts), and "cols" names one so.
+  if (left.length) out.push(`; ${left.length} more to the left (columns ${spans(left.map((c) => c.i))}; scroll "to":"left"): ${names(left)}`);
   // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
   // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
   const reach = t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"` : `scroll "to":"right"`;
-  if (right.length) out.push(`; ${right.length} more to the right (${reach}): ${names(right)}`);
+  if (right.length) out.push(`; ${right.length} more to the right (columns ${spans(right.map((c) => c.i))}; ${reach}): ${names(right)}`);
   if (t.off.size) {
     // Off screen, with their cells read (SAP GUI): one call reads them, no scroll (VA03's items: 88 of 103 columns).
     const off = [...t.off].sort((a, b) => a - b);
@@ -532,8 +545,11 @@ function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType
     const end = (count ? Math.min(rows, count.count) : rows) - 1;
     const parts: string[] = [];
     if (firstShown > 0 && firstShown <= end) parts.push(`0 to ${firstShown - 1} above (${lookCall(t.handle, 0, firstShown - 1)})`);
-    // Below: only when the last row shown holds something (a table control fills its rows from the top).
-    if (lastFilled === last && last < end) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all`);
+    // Below: only when the last row shown holds something (a table control fills its rows from the top), and not
+    // when every row is on the screen: Web GUI draws no cell in a blank line, and MIGO's item table of 3 rows, 1 item
+    // and 2 blank lines said "1 to 2 below" (bench 2026-12-16, SAP-150).
+    const allOnScreen = t.first + Number(m[2]) > end;
+    if (lastFilled === last && last < end && !allOnScreen) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all`);
     const blank = count && rows > count.count ? `SAP counts ${count.count} entries ("${count.text}"), the other ${rows - count.count} rows are blank` : "";
     if (!parts.length && !blank) continue;
     // No entries ("Entry 0 of 0"): every row is blank, not "rows 0 to -1".
