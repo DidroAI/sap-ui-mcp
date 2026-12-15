@@ -11,7 +11,7 @@
  * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns). Any other term,
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either.
  */
-import { MAX_READ_ROWS, rowControls } from "./reads.js";
+import { MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
 import { onlyColumns, type Page, type Row } from "./rows.js";
 
 /** The most rows one search reads. A longer control is searched in parts: the answer names the call that goes on. */
@@ -24,6 +24,8 @@ type Term = { text: string } | { col: string; value: string; text: string };
 interface Answer extends Page {
   /** Its notes: the lines in parentheses after the head and after the rows. */
   notes: string[];
+  /** Runs of blank rows a read folds to one line, "  rows A to B: (empty)": rows read, not the end of the control. */
+  blank: { from: number; to: number }[];
 }
 
 const ROW = /^ {2}row (\d+)((?: \((?:selected|total)\))*): /;
@@ -40,8 +42,11 @@ export function termsOf(query: string): Term[] {
     });
 }
 
-/** A read's answer as a page: the lines before the control's own line, that line, its titles, rows and notes. */
-export function answerPage(text: string): Answer {
+/**
+ * A read's answer as a page: the lines before the control's own line, that line, its titles, rows and notes. A tree's
+ * lines have no numbers: they are the rows from the first one its note names ("rows 200 to 399 of 900"), else `start`.
+ */
+export function answerPage(text: string, start = 0): Answer {
   const lines = text.split("\n");
   const at = lines.findIndex((l, i) => i > 0 && !l.startsWith("WINDOW ") && !l.startsWith(" ") && !l.startsWith("("));
   const head = lines[at] ?? "";
@@ -49,15 +54,21 @@ export function answerPage(text: string): Answer {
   const titles: string[] = [];
   const rows: Row[] = [];
   const notes: string[] = [];
-  let tree = 0;
+  const blank: { from: number; to: number }[] = [];
+  const nodes: string[] = [];
   for (const l of lines.slice(at + 1)) {
+    const run = /^ {2}rows (\d+) to (\d+): \(empty\)$/.exec(l);
     if (l.startsWith("  (")) notes.push(l.trim());
+    else if (run) blank.push({ from: Number(run[1]), to: Number(run[2]) });
     else if (l.startsWith("  columns: ") || /^ {2}title \d+: /.test(l)) titles.push(l);
     else if (ROW.test(l)) rows.push({ n: Number(ROW.exec(l)?.[1]), text: l });
-    else if (kind === "tree" && l.startsWith("  ")) rows.push({ n: tree++, text: l });
+    else if (kind === "tree" && l.startsWith("  ")) nodes.push(l);
   }
+  // Numbered by the read, not from 0 on each page: else a search from row 200 matched none of them.
+  const first = Number(/^\(rows (\d+) to \d+/.exec(notes.at(-1) ?? "")?.[1] ?? start);
+  nodes.forEach((text, i) => rows.push({ n: first + i, text }));
   const total = Number(/\bof (\d+)\b/.exec(notes.at(-1) ?? "")?.[1] ?? Number.NaN);
-  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes };
+  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes, blank };
 }
 
 /** The text of a row after its number, without a list cell's column in braces. */
@@ -83,6 +94,23 @@ function equals(cell: string, value: string): boolean {
  * named by its heading: its title rows, else `heading`, a row of the list that names the column.
  */
 function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined): string[] | undefined {
+  // Columns named in the head ("; columns: A | B"), cells " | " apart: a Web Dynpro table, a tree with columns.
+  // Before, a Web Dynpro table's column was not found and the row's whole text was compared to the value.
+  if (page.kind === "tree" || (page.kind === "table" && !page.titles.some((t) => t.startsWith("  columns: ")))) {
+    const tail = /; columns: (.*)$/.exec(page.head)?.[1];
+    if (!tail) return undefined;
+    const names = tail.replace(/; empty: .*$/, "").split(" | ");
+    const { picked } = pickColumns(
+      names.map((title, index) => ({ id: "", title, index })),
+      [col.toLowerCase()],
+    );
+    if (!picked.length) return undefined;
+    const cells = bodyOf(row.text)
+      .replace(/ {2}\(selected\)$/, "")
+      .replace(/ {2}\{node [^}]*\}$/, "")
+      .split(" | ");
+    return picked.map((c) => (cells[c.index] ?? "").replace(/^\s*(?:\[[-+]\] )?/, ""));
+  }
   const titles = page.kind === "list" && !page.titles.length && heading ? [heading.text.replace(/^ {2}row (\d+): /, "  title $1: ")] : page.titles;
   const one = onlyColumns({ ...page, titles, rows: [row] }, [col]);
   if (one.said?.startsWith("no column ")) return undefined;
@@ -119,6 +147,9 @@ export interface SearchResult {
   found: number;
 }
 
+/** The most matching rows one answer shows: as many as a read of rows, and no more characters than a view. */
+export const SHOWN_ROWS = MAX_READ_ROWS;
+
 /**
  * Searches rows `from` to `to` of control `id` (at most SEARCH_ROWS of them) for `query`. `read` reads a range of
  * rows, as sap_look with "rows" does; `cols`, when given, keeps only those columns of the rows answered.
@@ -133,21 +164,28 @@ export async function searchRows(read: (from: number, to: number) => Promise<str
   const rows: { page: Answer; row: Row }[] = [];
   const caveats: string[] = [];
   let next = from;
+  // The last row read, blank ones included.
+  let reached = from - 1;
   let done = false;
   while (next <= end) {
     const upTo = Math.min(end, next + MAX_READ_ROWS - 1);
-    const page = answerPage(await read(next, upTo));
+    const page = answerPage(await read(next, upTo), next);
     first ??= page;
     last = page;
-    for (const row of page.rows) if (row.n >= next && row.n <= upTo) rows.push({ page, row });
+    const got = page.rows.filter((r) => r.n >= next && r.n <= upTo);
+    for (const row of got) rows.push({ page, row });
+    const runs = page.blank.filter((b) => b.to >= next && b.from <= upTo);
+    reached = Math.max(reached, ...got.map((r) => r.n), ...runs.map((b) => Math.min(b.to, upTo)));
     // A part SAP did not show or scroll to: said, and the search stops there.
     const short = page.notes.filter((n) => / not read\b| not on show\b|not scrolled/.test(n));
     if (short.length) {
       caveats.push(...short.map((n) => n.replace(/^\(|\)$/g, "")));
       break;
     }
-    const lastRow = Math.max(-1, ...page.rows.map((r) => r.n));
-    if (page.kind === "tree" || page.kind === "other" || !page.rows.length || lastRow < upTo || (page.total !== undefined && upTo >= page.total - 1)) {
+    // The end of the control: by its count when it says one, else a part with no rows. Not a part that ends short:
+    // blank lines end one too (a run of blank rows folded to one line, a list's empty line), and the search stopped
+    // there and said all rows were read.
+    if (page.kind === "other" || (page.total !== undefined ? upTo >= page.total - 1 : !got.length && !runs.length)) {
       done = true;
       break;
     }
@@ -155,7 +193,9 @@ export async function searchRows(read: (from: number, to: number) => Promise<str
   }
   if (!first || !last) return { found: 0, text: `QUERY ${q}: ${id} could not be read.` };
   const page = first;
-  const heading = page.kind === "list" ? headingOf(rows.map((r) => r.row), terms) : undefined;
+  let heading = page.kind === "list" ? headingOf(rows.map((r) => r.row), terms) : undefined;
+  // A list whose heading is one of its lines (SE16 on Web GUI), searched from past it: its heading is read apart.
+  if (page.kind === "list" && !heading && from > 0 && !page.titles.length && terms.some((t) => "col" in t)) heading = headingOf(answerPage(await read(0, MAX_READ_ROWS - 1), 0).rows, terms);
   const unknown = new Set<string>();
   const matches = rows.filter(({ page: p, row }) => {
     if (row === heading) return false;
@@ -168,16 +208,33 @@ export async function searchRows(read: (from: number, to: number) => Promise<str
       return bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase());
     });
   });
-  const shown = cols?.length ? onlyColumns({ ...page, rows: matches.map((m) => m.row) }, cols) : { ...page, rows: matches.map((m) => m.row) };
+  const all0 = cols?.length ? onlyColumns({ ...page, rows: matches.map((m) => m.row) }, cols) : { ...page, rows: matches.map((m) => m.row) };
+  // At most SHOWN_ROWS rows and VIEW_BUDGET characters: a broad query (a common value, "X=*") matched 1,000 rows,
+  // 130,000 characters.
+  const head = [...page.frame, all0.head, ...all0.titles, ...(heading ? [heading.text] : [])];
+  let size = head.join("\n").length + 2_000;
+  const shownRows: Row[] = [];
+  for (const r of all0.rows) {
+    if (shownRows.length >= SHOWN_ROWS || size + r.text.length + 1 > VIEW_BUDGET) break;
+    shownRows.push(r);
+    size += r.text.length + 1;
+  }
+  const cut = shownRows.length < all0.rows.length;
   const readTo = Math.max(from - 1, ...rows.map((r) => r.row.n));
   const total = last.total;
   const all = done && from === 0;
   const span = readTo < from ? `no rows from ${from}` : `rows ${from} to ${readTo}${all ? " (all rows read)" : total !== undefined ? ` of ${total}` : ""}`;
-  // Not read to its end: the call that searches on.
-  const on = !done && !caveats.length && end < to && readTo >= from ? ` sap_look ${JSON.stringify({ id, query: query.trim(), rows: `${readTo + 1}-${readTo + SEARCH_ROWS}` })} searches on.` : "";
+  const call = (a: number) => `sap_look ${JSON.stringify({ id, query: query.trim(), ...(cols?.length ? { cols: cols.join(",") } : {}), rows: `${a}-${Math.min(to, a + SEARCH_ROWS - 1)}` })}`;
+  const lastShown = shownRows.at(-1)?.n ?? from - 1;
+  // Not all shown: the call that shows the others (and searches on). Not read to its end: the call that searches on.
+  const on = cut
+    ? ` ${call(lastShown + 1)} shows the others${cols?.length ? "" : '; "cols" keeps fewer columns'}.`
+    : !done && !caveats.length && end < to && reached >= from
+      ? ` ${call(reached + 1)} searches on.`
+      : "";
   const cols0 = unknown.size ? ` No column ${[...unknown].join(", ")} in ${id}: searched as text in the whole row. Name a column by id, field name or title, as the head or heading names it.` : "";
   const found = matches.length;
-  const summary = found === 1 ? "1 row matches" : found ? `${found} rows match` : "no row matches";
+  const summary = (found === 1 ? "1 row matches" : found ? `${found} rows match` : "no row matches") + (cut ? ` (the first ${shownRows.length} shown, to row ${lastShown})` : "");
   // What the last read says about where the control is and how its rows are numbered, without its range.
   // Not the rows a read skips past (core/rows.ts skippedNote): a search reads them all.
   const tail = (last.notes.at(-1) ?? "")
@@ -188,8 +245,7 @@ export async function searchRows(read: (from: number, to: number) => Promise<str
     .slice(1)
     .join("; ")
     .trim();
-  const extra = [...caveats, shown.said ? `${shown.said}.` : ""].filter(Boolean).join(" ");
+  const extra = [...caveats, all0.said ? `${all0.said}.` : ""].filter(Boolean).join(" ");
   const note = `  (QUERY ${q}: ${summary} among ${span}${tail ? `; ${tail}` : "."}${on}${cols0}${extra ? ` ${extra}` : ""})`;
-  const head = [...page.frame, shown.head, ...shown.titles, ...(heading ? [heading.text] : [])];
-  return { found, text: [...head, ...shown.rows.map((r) => r.text), note].join("\n") };
+  return { found, text: [...head, ...shownRows.map((r) => r.text), note].join("\n") };
 }

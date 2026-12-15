@@ -320,10 +320,12 @@ export class Sap {
     await this.checkpoint();
     const d = await this.driver();
     // A query in a grid, table control, tree or list: its rows that hold it, among all of them (core/rowsearch.ts).
-    if (options.query !== undefined && options.id && !options.rows) {
+    // With `rows`, among those rows (the range an answer names to search on), as sap_look does.
+    if (options.query !== undefined && options.id) {
       const id = options.id;
       const one = await d.look({ compact: !options.full, id }).catch(() => undefined);
-      if (one !== undefined && hasRows(one)) return (await searchRows((from, to) => d.look({ compact: !options.full, id, rows: { from, to } }), id, options.query, 0, Number.MAX_SAFE_INTEGER, options.cols)).text;
+      const { from = 0, to = Number.MAX_SAFE_INTEGER } = options.rows ?? {};
+      if (one !== undefined && hasRows(one)) return (await searchRows((f, t) => d.look({ compact: !options.full, id, rows: { from: f, to: t } }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols)).text;
     }
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;

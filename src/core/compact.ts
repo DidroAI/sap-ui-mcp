@@ -536,7 +536,9 @@ function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType
     if (lastFilled === last && last < end) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all`);
     const blank = count && rows > count.count ? `SAP counts ${count.count} entries ("${count.text}"), the other ${rows - count.count} rows are blank` : "";
     if (!parts.length && !blank) continue;
-    const shown = parts.length ? `rows ${firstShown} to ${Math.min(last, end)} of ${end + 1} shown; ${parts.join("; ")}${blank ? `; ${blank}` : ""}` : `${blank.replace(/, the other/, ": rows 0 to " + end + "; the other")}`;
+    // No entries ("Entry 0 of 0"): every row is blank, not "rows 0 to -1".
+    const none = count?.count === 0 ? `SAP counts no entries ("${count.text}"): all ${rows} rows are blank` : "";
+    const shown = parts.length ? `rows ${firstShown} to ${Math.min(last, end)} of ${end + 1} shown; ${parts.join("; ")}${blank ? `; ${blank}` : ""}` : none || `${blank.replace(/, the other/, ": rows 0 to " + end + "; the other")}`;
     trails.set(lastAt, `  (${shown})`);
   }
   return trails;

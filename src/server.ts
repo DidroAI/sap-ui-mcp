@@ -733,7 +733,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.|:)\s*(\d+))?\s*$/.exec(a.rows.trim().replace(/^["'`]+|["'`]+$/g, ""));
       if (!m) throw new ActionError('"rows" is a range counted from 0, such as "120-180".');
       from = Number(m[1]);
-      to = m[2] === undefined ? Number.MAX_SAFE_INTEGER : Number(m[2]);
+      // "120" is row 120, as in a read of rows.
+      to = m[2] === undefined ? from : Number(m[2]);
       if (to < from) [from, to] = [to, from];
     }
     const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
