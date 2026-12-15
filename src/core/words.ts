@@ -444,6 +444,18 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
     },
   },
   {
+    // Whole labels only (WHOLE_LABEL): a count of the rows a selection finds ("Number of Entries (F7)" in SE16N, SE16 and
+    // SE11's Utilities): SAP shows the number in a message and reads nothing else (field test 2026-12-15). With any other
+    // word ("Number of Entries to Delete") the label is judged by that word.
+    means: "count entries",
+    words: {
+      en: ["number of entries", "no. of entries", "count entries"],
+      de: ["anzahl einträge", "anzahl der einträge", "anzahl einträge ermitteln"],
+      fr: ["nombre d'entrées", "nombre entrées", "nombre d'enregistrements"],
+      es: ["número de entradas", "cantidad de entradas", "número de registros"],
+    },
+  },
+  {
     means: "SAP Easy Access navigation",
     words: {
       en: ["sap menu", "user menu"],
@@ -470,7 +482,7 @@ const CANCEL_RE = wholeWords(CANCEL_WORDS);
  * tooltip of a popup's Cancel in SUIM, field test 2026-12-12 F9). A dialog, a window or a popup is no object in SAP
  * that can be cancelled; anything else after the word ("Cancel document", "Cancel order") still cancels a document.
  */
-const CANCEL_DIALOG = "(?:\\s+(?:the\\s+|this\\s+|la\\s+|le\\s+|el\\s+)?(?:dialog|dialogue|dialog\\s+box|window|popup|pop-up|fenêtre|diálogo|ventana))?";
+const CANCEL_DIALOG = "(?:\\s+(?:the\\s+|this\\s+|la\\s+|le\\s+|el\\s+)?(?:dialog|dialogue|dialog\\s+box|window|popup|pop-up|fenêtre|diálogo|ventana|search|recherche|búsqueda|busqueda))?";
 const CANCEL_ALONE = new RegExp(`^(${CANCEL_WORDS.join("|")})${CANCEL_DIALOG}$`, "iu");
 /** The keys of SAP's dialog Cancel, and the cancel words Web GUI repeats in its tooltip: "(F12)", "(Esc)", "(Cancel (F12))". */
 const CANCEL_KEY = new RegExp(`^(${[...CANCEL_WORDS, "f12", "esc", "escape", "échap"].join("|")})$`, "iu");
@@ -535,7 +547,7 @@ function cancelsDocument(t: string): boolean {
  * match on "übersicht" misses it. These nouns only show something, whatever
  * stands before them in a compound ("Positionsübersicht", "Ausgabevorschau").
  */
-const SAFE_COMPOUND_ENDS_DE = ["übersicht", "anzeige", "vorschau", "information", "informationen", "historie", "dokumentation", "hilfe"];
+const SAFE_COMPOUND_ENDS_DE = ["übersicht", "anzeige", "vorschau", "information", "informationen", "historie", "dokumentation", "hilfe", "details"];
 /**
  * "No" answers a popup only as the whole label, but for its key ("No (F8)", "No (Ctrl+F8)"), punctuation, and
  * a tail that only declines: "No to All", "No, do not save", "No guardar". In any other text it is a prefix or
@@ -550,7 +562,7 @@ const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join
  * Rows of SAFE_WORDS that make a label safe only as the whole label, but for a closing "..." and punctuation:
  * "Position..." moves the cursor; in "Position Transfer" the other word decides (field test 2026-12-12 F9).
  */
-const WHOLE_LABEL = new Set(["position", "view switch", "list of records"]);
+const WHOLE_LABEL = new Set(["position", "view switch", "list of records", "count entries"]);
 const wholeLabel = (words: string[]) => new RegExp(`^(?:${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})[\\s.!?:,…]*$`, "iu");
 const SAFE_RE = [
   ...SAFE_WORDS.map((row) => {
@@ -964,6 +976,19 @@ const SELECT_EXCUSED = /(?<![\p{L}\p{N}])(?:execute|exec\.?|start|ausführen|aus
 export function selectButton(program: string | undefined, name: string, ...texts: (string | undefined)[]): boolean {
   const names = SELECT_BUTTONS.get((program ?? "").trim().toUpperCase());
   return !!names?.has(name) && !commitWord(...texts) && !actWord(...texts.map((t) => clean(t).replace(SELECT_EXCUSED, " ")));
+}
+
+/**
+ * Buttons of a monitor's initial screen that each open the monitor's selection screen for one kind of list, by program
+ * and SAP name: VL06O's (WS_DELIVERY_MONITOR) "For Checking", "For Picking", "For Goods Issue", "List Outbound
+ * Deliveries"... (field test 2026-12-15). They write nothing: the selection screen's Execute lists the deliveries, and
+ * the list's own functions (Post Goods Issue, Create Transfer Order) are judged there by their words. Their texts are
+ * read for a commit word only: "Goods Issue", "sortie", "salida" name the deliveries, not output to issue.
+ */
+export const MONITOR_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["WS_DELIVERY_MONITOR", new Set(["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5", "BUTTON6", "BUTTON12", "BUTTON13"])]]);
+/** Is this button (its program and SAP name) one of MONITOR_BUTTONS, with no text that writes? */
+export function monitorButton(program: string | undefined, name: string, ...texts: (string | undefined)[]): boolean {
+  return !!MONITOR_BUTTONS.get((program ?? "").trim().toUpperCase())?.has(name) && !commitWord(...texts);
 }
 
 /**
@@ -1501,8 +1526,13 @@ const namespaced = (s: string, afterStart: boolean) => {
 };
 /** A launchpad app ("SalesOrder-manage", "#Shell-startGUI~1?..."): its semantic object and action. */
 const INTENT = /^#?([A-Z0-9_]+-[A-Z0-9_]+)/;
-/** A transaction code, up to the first character no code has. */
-const TCODE = /^[A-Z0-9_.]+/;
+/**
+ * A transaction code, up to the first character no code has. A slash inside one is part of it, as SAP reads it
+ * ("V/08", "V/LD": pricing customizing; field test 2026-12-15): one slash between two parts, never at its start,
+ * which is a namespace ("/SAPAPO/SDP94") or a command ("/h"). A part after it that reads as a command ("VA02/h",
+ * "VA02/i") is not taken: what SAP runs then is not known.
+ */
+const TCODE = /^[A-Z0-9_.]+(?:\/(?!(?:HS?|I\d*)(?![A-Z0-9_.]))[A-Z0-9_.]+)?(?![A-Z0-9_./])|^[A-Z0-9_.]+/;
 
 /**
  * An entry of the command field as SAP reads its start (in capitals): the commands that start a transaction,
@@ -1521,6 +1551,12 @@ export function okcodeStart(value: string): { starts: string[]; name: string; re
   if (ns) return { starts, name: ns, rest: s.slice(ns.length) };
   const m = INTENT.exec(s) ?? (starts.length || !s.startsWith("/") ? TCODE.exec(s) : null);
   return { starts, name: m ? (m[1] ?? m[0]) : "", rest: m ? s.slice(m[0].length) : s };
+}
+
+/** Is the whole text one transaction code, as SAP Easy Access takes a word typed alone ("VA03", "V/08")? */
+export function bareTcode(code: string): boolean {
+  const u = visible(code).trim().toUpperCase();
+  return !!u && !u.startsWith("/") && TCODE.exec(u)?.[0] === u;
 }
 
 /**
@@ -1558,7 +1594,7 @@ export function okcodeKind(value: string | undefined): Okcode {
   if (CLOSES.test(u)) return { kind: "closes" };
   const { starts, name, rest } = okcodeStart(u);
   // A transaction alone; with parameters, a "*" or a command after the start, what it runs is unknown ("/nVA03 X=1", "/n*VA03", "/n/h").
-  if (starts.length && !rest && !starts.includes("*") && /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]*$/.test(name)) return { kind: "transaction", tcode: name };
+  if (starts.length && !rest && !starts.includes("*") && /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]*$|^[A-Z0-9_.]+\/[A-Z0-9_.]+$/.test(name)) return { kind: "transaction", tcode: name };
   if (starts.length || u.startsWith("/")) return { kind: "unknown", code: u };
   if (safeCode(u)) return { kind: "safe" };
   if (commitCode(u)) return { kind: "commit" };

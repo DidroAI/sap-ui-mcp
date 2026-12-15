@@ -435,6 +435,25 @@ const scanOnly = (f: ControlFacts) => {
 /** What a refusal of a dialog's button tells the agent to do instead. */
 const DIALOG_HINT = "if you only want it gone, press its Cancel or Close, or key Escape";
 
+/** A custom action of a Fiori elements (V2) page by its id: `--action::` and a plain name, not an OData action's qualified one. */
+const CUSTOM_ACTION = /--action::([A-Za-z_][A-Za-z0-9_]*)$/;
+/** A name (an action's, a handler's) that says it moves or shows: a move verb, and no word that writes or acts. */
+const namedToShow = (n: string) => {
+  const w = handlerWords(n);
+  return n !== ANONYMOUS && w.some((x) => MOVE_VERBS.has(x)) && !handlerWrites(n) && !actWord(w.join(" "));
+};
+/**
+ * A custom action named for opening or showing by its id and by every press handler, with a text that says it only
+ * shows: Manage Purchase Orders' "Status Details" (`--action::NavToHeaderStatusDetails`, onCustomActionNavToHeaderStatus,
+ * which opens the header's status popover; field test 2026-12-15). An OData action runs through the template's own
+ * handler, named for calling an action; a handler with no name or a minified one ("e") says nothing, and stays a write.
+ */
+const customActionShows = (f: ControlFacts, ctx: RuleContext) => {
+  const name = CUSTOM_ACTION.exec(f.id)?.[1];
+  const hs = f.handlers ?? [];
+  return !!name && hs.length > 0 && isButton(f) && safeText(f, ctx) && namedToShow(name) && hs.every(namedToShow);
+};
+
 export interface Rule {
   /** Short name, shown in tests and used in the reason. */
   name: string;
@@ -452,6 +471,7 @@ export interface Rule {
  */
 export const RULES: Rule[] = [
   { name: "standard action that writes (id)", risk: "commit", when: (f) => ID_COMMIT.test(f.id) },
+  { name: "custom action named for showing (id, handlers and text)", risk: "navigate", when: customActionShows },
   { name: "back-end action (id)", risk: "commit", when: (f) => ID_ACTION.test(f.id) },
   { name: "creates a draft on the server, which locks the document (id)", risk: "commit", when: (f) => ID_DRAFT.test(f.id) },
   { name: "value help, filter or search (id)", risk: "read", when: (f) => ID_READ.test(f.id) },

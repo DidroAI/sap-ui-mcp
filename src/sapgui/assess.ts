@@ -28,10 +28,10 @@
  *
  * The tables are in core/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -361,6 +361,8 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (bodyButton(screen, b) && itemViewButton(screen.program, sapName(b.id), `${clean(b.text)} ${clean(b.tip)}`)) return { risk: "navigate", reason: `${named} moves to another view of the document` };
   // A button of SAP's own that only loads or selects what is shown (SELECT_BUTTONS: MIGO's Execute, ST22's Start).
   if (bodyButton(screen, b) && selectButton(screen.program, sapName(b.id), b.text, b.tip)) return { risk: "navigate", reason: `${named} loads or selects what the screen shows` };
+  // A monitor's button that opens its selection screen for one kind of list (MONITOR_BUTTONS: VL06O's).
+  if (bodyButton(screen, b) && monitorButton(screen.program, sapName(b.id), b.text, b.tip)) return { risk: "navigate", reason: `${named} opens the monitor's selection screen for a list` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (searchButton(b.id) && !actWord(...[b.text, b.tip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
   if (b.id.startsWith(`${screen.activeWindow}/`) && discardQuestion(screen)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
@@ -586,9 +588,9 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
       return { risk: "navigate", reason: how };
     default:
       // On SAP Easy Access a plain word is a transaction code.
-      if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(screen.program.toUpperCase())) return { risk: "navigate", reason: how };
+      if (bareTcode(k.code) && MENU_PROGRAMS.has(screen.program.toUpperCase())) return { risk: "navigate", reason: how };
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-      return commit(`${how} (a command or function code that the server cannot classify)`);
+      return commit(UNCLASSIFIED(how));
   }
 }
 
@@ -667,7 +669,7 @@ function editing(screen: Screen): boolean | undefined {
   const buttons = main?.controls.filter((c) => c.type === "GuiButton") ?? [];
   const save = buttons.some((c) => {
     const key = buttonKey(c.id) ?? tooltipKey(c);
-    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && key !== undefined && SAVE_VKEYS.has(key) && c.changeable !== false;
+    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && key !== undefined && SAVE_VKEYS.has(key) && c.changeable !== false && !savesVariant(c.text, c.tip);
   });
   const runs = buttons.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]" && namesExecute(c.text, c.tip));
   return editingScreen({ toolbar: buttons.some((c) => /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id)), save, selection: selectionScreen(screen, "wnd[0]") || runs });

@@ -50,8 +50,8 @@ const list = (v: string | undefined) =>
     .filter(Boolean)
     .map((s) => (ORIGIN_PREFIX.test(s) ? s : s.toUpperCase()));
 
-/** A transaction ("VA03", "/SAPAPO/SDP94") or a Fiori app ("SALESORDER-MANAGE"), as the lists spell them. */
-const TCODE_ENTRY = /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]+$|^[A-Z0-9_]+-[A-Z0-9_]+$/;
+/** A transaction ("VA03", "/SAPAPO/SDP94", "V/08") or a Fiori app ("SALESORDER-MANAGE"), as the lists spell them. */
+const TCODE_ENTRY = /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]+$|^[A-Z0-9_.]+\/[A-Z0-9_.]+$|^[A-Z0-9_]+-[A-Z0-9_]+$/;
 /** A system ("ABA") or a system and client ("ABA/800"). */
 const SYSTEM_ENTRY = /^[A-Z0-9_]+(\/\d{1,3})?$/;
 /** An origin entry of SAP_ALLOW_SYSTEMS, by its prefix, in any case. */

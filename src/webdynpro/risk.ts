@@ -186,6 +186,28 @@ export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) =>
 
 const DIALOG_HINT = "if you only want it gone, press its Cancel or No, or key Escape";
 
+/**
+ * The select options of a search (WD select options 2.0, an FPM search): their parts by stable id, not a POWL's
+ * worklist, whose buttons act on objects.
+ */
+const SELECT_OPTIONS_SID = /(?:^|[._:])(?:wd_select_options|wdr_select_options|wdr_selopt|fpm_search_uibb)/;
+/** Text of a window that may say what its OK does: its title, labels and values (a question, a warning). */
+const windowText = (w: WdaWindow) => [w.title, ...w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").flatMap((c) => [c.label, c.value ?? ""])].map(plain).join(" ");
+/**
+ * OK or Continue of a search's select options (field test 2026-12-15, S_EPM_FPM_PO): "Maximum Number of Results"
+ * (its OK by its own id) and "Define Conditions" (a popup whose every control with a stable id is the select options';
+ * its OK has none). It takes the conditions or the limit into the search, which runs only with Go; saving a search or
+ * a view has buttons of its own ("Save", "Delete"), judged by their words. Nothing in the window may write or act.
+ */
+const setsSearch = (p: WdaPress) => {
+  if (p.entry || p.c.kind !== "button" || !(/^ok$/i.test(plain(p.text)) || meaning(p) === "enter")) return false;
+  const ids = p.win.controls.map((c) => c.sid).filter(Boolean);
+  const own = SELECT_OPTIONS_SID.test(p.c.sid) || (popup(p) && !p.c.sid && ids.length > 0 && ids.every((sid) => SELECT_OPTIONS_SID.test(sid)));
+  if (!own) return false;
+  const text = popup(p) ? windowText(p.win) : "";
+  return !commitWord(text) && !actsIn(text);
+};
+
 /** The rules that say a text writes or acts: a menu's own text counts for its entries too. */
 const WORD_RULES = new Set(["text says it writes", "opens the object for editing", "function of transport planning or charges", "names a function that acts"]);
 
@@ -213,6 +235,7 @@ export const RULES: WdaRule[] = [
     risk: "navigate",
     when: (p) => !p.entry && LEAVE_INITIAL.test(tail(p)) && displayTitle(p.ctx.language, p.ctx.title),
   },
+  { name: "takes conditions or a limit into the search", risk: "navigate", when: (p) => setsSearch(p) },
   { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && p.win.kind !== "popover" && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) && !holdsInput(p.win) },
   { name: "agrees to what the popup asks", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) && (agrees(p) || !!design(p)) },
   { name: "emphasized, accept or reject button", risk: "commit", when: (p) => !!design(p) },

@@ -27,10 +27,10 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
-import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -540,9 +540,37 @@ function isDisplayScreen(scene: Scene, ctx: AssessContext): boolean {
   });
 }
 
-/** A button of the transaction on a display screen: its own toolbar or its body, not a grid's or a tree's, and not named as a function that acts. */
+/**
+ * A button of the transaction on a display screen: its own toolbar or its body, not a grid's or a tree's, and not named
+ * as a function that acts. Also the system toolbar's Enter (btn[0]), which SAP GUI runs wherever its words do not act:
+ * SE16's "Table Contents (Enter)" opens the table's selection screen (field test 2026-12-15).
+ */
 function displayButton(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
-  return control.window === 0 && control.kind === "button" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
+  const own = /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) || control.id === "wnd[0]/tbar[0]/btn[0]";
+  return control.window === 0 && control.kind === "button" && own && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
+}
+
+/**
+ * The Enter button of the top popup over a screen that only displays (isDisplayScreen): SE16's "Select Fields for
+ * Selection" (a table of more than 40 fields), whose "Execute (Enter)" takes the ticked fields to the table's selection
+ * screen (field test 2026-12-15). Named Enter, Continue, OK or Execute and nothing else, in a covered language; the
+ * popup's title names nothing that writes, acts or changes, its question (commitQuestion) was judged before, and neither
+ * window offers Save. SAP GUI runs a popup's Enter button wherever its words do not act.
+ */
+function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
+  const top = topOf(scene.windows);
+  if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button") return false;
+  if (!new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[0\\]$`).test(control.id)) return false;
+  if (!languageCovered(ctx.language) || commitWord(top.title) || actWord(top.title) || changeTitle(ctx.language, top.title)) return false;
+  const words = bareText(text);
+  if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && safeMeaning(ctx.language, words) !== "enter") return false;
+  if (!isDisplayScreen(scene, ctx)) return false;
+  return !top.controls.some((c) => {
+    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
+    const key = buttonKey(c.id);
+    const sc = shortcutOf(c.text);
+    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
+  });
 }
 
 /**
@@ -752,6 +780,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     const writes = updateRun(scene, ctx, win);
     return writes ? commit(`${named}: ${writes}`) : navigate(`${named} runs the popup's selection`);
   }
+  // Enter, Continue or Execute of a popup over a screen that only displays (displayPopupEnter: SE16's field choice).
+  if (control && displayPopupEnter(control, text, scene, ctx)) return navigate(`${named} goes on from a popup over a screen that only displays`);
   // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
   // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
   if (control && control.window === 0 && topOf(scene.windows)?.number === 0 && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && switchesMode(text))
@@ -769,6 +799,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
   // A button of SAP's own that only loads or selects what is shown (SELECT_BUTTONS: MIGO's Execute, ST22's Start).
   if (control && bodyButton(control) && selectButton(scene.program, sapName(control.id), text)) return navigate(`${named} loads or selects what the screen shows`);
+  // A monitor's button that opens its selection screen for one kind of list (MONITOR_BUTTONS: VL06O's).
+  if (control && bodyButton(control) && monitorButton(scene.program, sapName(control.id), text)) return navigate(`${named} opens the monitor's selection screen for a list`);
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (control && control.kind === "button" && searchButton(control.id) && !actWord(withoutShortcuts(text).trim().replace(/^start$/i, ""))) return navigate(`${named} starts a search`);
   // An answer to "Data will be lost..." (discardQuestion) discards the input or keeps it.
@@ -1064,9 +1096,9 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
       return NAVIGATE;
     default:
       // On SAP Easy Access a plain word is a transaction code.
-      if (!k.code.startsWith("/") && /^[A-Z0-9_.]+$/.test(k.code) && MENU_PROGRAMS.has(programOf(view).toUpperCase())) return NAVIGATE;
+      if (bareTcode(k.code) && MENU_PROGRAMS.has(programOf(view).toUpperCase())) return NAVIGATE;
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-      return commit(`${how} (a command or function code that the server cannot classify)`);
+      return commit(UNCLASSIFIED(how));
   }
 }
 
@@ -1145,7 +1177,7 @@ function editing(scene: Scene): boolean | undefined {
   const save = buttons.some((c) => {
     const key = buttonKey(c.id);
     const sc = shortcutOf(c.text);
-    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && ((key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc))) && !/\(greyed out\b/.test(c.text);
+    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && ((key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc))) && !/\(greyed out\b/.test(c.text) && !savesVariant(c.text);
   });
   const runs = buttons.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]" && namesExecute(c.text));
   // A selection screen by its ids only: screen 1000 with a btn[8] (selectionMarked) is also PPOME's.
