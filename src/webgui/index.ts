@@ -21,6 +21,7 @@ import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
 import { endedText, fromWebGui, WebGuiSession } from "./session.js";
+import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -226,11 +227,57 @@ class WebGuiDriver implements Driver {
   async assess(action: Action): Promise<Assessment> {
     const gone = await sessionOf(this.frame).ended();
     if (gone) throw new ActionError(endedText(gone));
+    if (action.do === "open") {
+      const { app } = this.wdaApp(action);
+      return { risk: "navigate", reason: `open the Web Dynpro application ${app} at its first screen, in a new tab` };
+    }
     return webguiAssessInFrame(this.frame, action);
   }
 
   act(action: Action): Promise<string> {
+    if (action.do === "open") return this.openWdaTab(this.wdaApp(action));
     return act(sessionOf(this.frame), action);
+  }
+
+  /**
+   * The Web Dynpro application an open names ("/SCMTMS/FRE_ORDER", or its address on this host): Web GUI has none,
+   * so it opens in a tab of its own (SAP-139). Anything else is refused with what opens it.
+   */
+  private wdaApp(action: Action): { app: string; config?: string } {
+    const sent = typeof action.app === "string" ? action.app.trim() : "";
+    const address = wdaOfAddress(sent);
+    if (address && "why" in address) throw new ActionError(`open ${sent.slice(0, 120)}: ${address.why}. Nothing was opened.`);
+    if (address?.origin && address.origin.toLowerCase() !== new URL(this.page.url()).origin.toLowerCase()) throw new ActionError(`open ${sent.slice(0, 120)}: that address is on ${address.origin}, and this tab on ${new URL(this.page.url()).origin}; nothing was opened.`);
+    if (address?.client && this.info.client && address.client !== this.info.client) throw new ActionError(`open ${sent.slice(0, 120)}: that address is for client ${address.client}, and this tab is logged on to client ${this.info.client}; nothing was opened.`);
+    const app = address && "app" in address ? address.app : writtenWdaNameOf(sent);
+    if (!app || action.key !== undefined || (address?.config && action.config !== undefined))
+      throw new ActionError('In Web GUI, open takes a Web Dynpro application ({"do":"open","app":"/NS/APP"}, opened in a new tab); a transaction opens with {"do":"okcode","value":"/n<transaction>"}.');
+    // A name a transaction may have ("/SCWM/MON", "S_ALR_87012326"): an open alone does not say which one is meant.
+    const code = !address && action.config === undefined ? transactionOf(app) : undefined;
+    if (code) throw new ActionError(`${app} may be a transaction: open it with {"do":"okcode","value":"/n${code}"}, or the Web Dynpro application of that name with its address, {"do":"open","app":"${wdaPath(app)}"}. Nothing was opened.`);
+    if (!this.openWebGuiTab) throw new ActionError(`This Web GUI tab cannot open another tab here; nothing was opened. Open ${app} from a Fiori launchpad tab ({"do":"open","app":"${app}"}).`);
+    const config = typeof action.config === "string" ? action.config : address && "app" in address ? address.config : undefined;
+    return { app, ...(config ? { config } : {}) };
+  }
+
+  /** Opens a Web Dynpro application in a new tab, on this tab's host, client and language, and says its session. */
+  private async openWdaTab({ app, config }: { app: string; config?: string }): Promise<string> {
+    const live = await facts(this.frame);
+    const source = this.info;
+    if (!live?.webgui || live.logon || !live.system || !live.client || live.system.toUpperCase() !== source.system?.toUpperCase() || live.client !== source.client)
+      throw new ActionError("Verify the system and client on this SAP screen (sap_look) before opening another tab; nothing was opened.");
+    const language = new URL(this.page.url()).searchParams.get("sap-language") ?? undefined;
+    const url = wdaAppUrl(this.page.url(), app, { client: live.client, language, config });
+    const tab = await this.page.context().newPage();
+    const target = await targetOf(tab);
+    const id = target ? `chrome:${target.id}` : "";
+    // The app draws its first screen in round trips of its own: its tab's session reads it (sap_use, sap_look).
+    const loaded = await tab.goto(url, { waitUntil: "load", timeout: 60_000 }).then(
+      () => true,
+      () => false,
+    );
+    const where = id ? `session "${id}"` : "a session sap_sessions lists";
+    return `opened ${app} in a new tab, ${where}${loaded ? "" : " (still loading)"}. The screen below is still this tab's; ${id ? `sap_use "${id}"` : "sap_use"} works there.`;
   }
 
   timing(): string | undefined {

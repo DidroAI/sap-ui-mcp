@@ -39,7 +39,18 @@ stays part of the Fiori session. In a launchpad tab, `open` with the app's
 address (`{"do":"open","app":"/sap/bc/webdynpro/scmtms/fre_order"}`, also
 as a whole URL of the tab's host and client) opens it as
 `#Shell-startWDA?sap-ui2-wd-app-id=/SCMTMS/FRE_ORDER`; the address may carry
-`sap-wd-configid`, no other parameter. Its screen is read below a
+`sap-wd-configid`, no other parameter. The app's name opens it too
+(`{"do":"open","app":"/SCMTMS/FRE_ORDER"}`): a tile that starts it, else
+`#Shell-startGUI` when the name may be a transaction code, and the
+application when SAP answers that it is none (both are judged and checked
+against the transaction lists before anything opens). A name no
+transaction can have (longer than 20 characters), or one sent with
+`"config"`, opens the application at once. In a Web GUI tab the
+application opens in a new tab on the same host and client, and the answer
+names its session: by its address, by a name no transaction can have, or
+with `"config"`. A name that may be a transaction code runs the okcode
+first, and opens the application only when SAP answers that no such
+transaction exists. Its screen is read below a
 `WEBDYNPRO FRAME` line of the launchpad's view, and its ids and keys are
 judged by the Web Dynpro rules below. A key there whose control those rules
 cannot see (the focus on none they read) may write, but Tab and Shift+Tab.

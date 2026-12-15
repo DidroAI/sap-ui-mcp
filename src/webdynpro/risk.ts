@@ -18,9 +18,10 @@
  *   wherever they are;
  * - the page footer's main toolbar (Save) and an app's activation functions:
  *   commit, but for a button that declines (Cancel, Close);
- * - in a popup: No, Cancel, Close decline it (navigate); in a value help
- *   everything else reads; the only button of a popup that informs (no input
- *   in it) agrees to nothing; Yes, OK, Continue and an emphasized button agree to what the
+ * - in a popup: No, Cancel, Close decline it (navigate; a popover's too, as
+ *   they close it and send nothing of it); in a value help everything else
+ *   reads; the only button of a popup that informs (no input in it; not a
+ *   popover, whose one button may be its app's function) agrees to nothing; Yes, OK, Continue and an emphasized button agree to what the
  *   popup asks: commit;
  * - FPM's own functions by their stable id: Go and search, expand and
  *   collapse all, help, settings, export (their menus' entries by their text:
@@ -212,7 +213,7 @@ export const RULES: WdaRule[] = [
     risk: "navigate",
     when: (p) => !p.entry && LEAVE_INITIAL.test(tail(p)) && displayTitle(p.ctx.language, p.ctx.title),
   },
-  { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) && !holdsInput(p.win) },
+  { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && p.win.kind !== "popover" && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) && !holdsInput(p.win) },
   { name: "agrees to what the popup asks", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) && (agrees(p) || !!design(p)) },
   { name: "emphasized, accept or reject button", risk: "commit", when: (p) => !!design(p) },
   { name: "link that shows a value opens it", risk: "navigate", when: (p) => p.c.kind === "link" && !p.entry && VALUE_TEXT.test(plain(p.text)) },

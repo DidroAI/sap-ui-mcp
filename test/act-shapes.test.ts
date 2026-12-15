@@ -8,9 +8,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { transactionOf } from "../src/core/action.js";
 import { policyFromEnv, sameTransaction } from "../src/core/guard.js";
-import type { Action, Assessment, SurfaceName } from "../src/core/types.js";
+import { ActionError, type Action, type Assessment, type SurfaceName } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
-import { FakeSurface } from "./fakes.js";
+import { type FakeSession, FakeSurface } from "./fakes.js";
 
 /** An okcode to ZPOST commits (a transaction that posts on its first screen); everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "okcode" && a.value === "/nZPOST" ? { risk: "commit", reason: "ZPOST posts" } : { risk: "navigate", reason: a.do });
@@ -20,9 +20,9 @@ afterEach(async () => {
   for (const c of closers.splice(0)) await c();
 });
 
-async function setup(on: { surface?: SurfaceName; transaction?: string; env?: Record<string, string> } = {}) {
+async function setup(on: { surface?: SurfaceName; transaction?: string; env?: Record<string, string>; session?: Partial<FakeSession> } = {}) {
   const surface = new FakeSurface(on.surface ?? "webgui");
-  surface.add({ id: "s1", system: "ABA", client: "800", transaction: on.transaction ?? "SMEN" }, { assess });
+  surface.add({ id: "s1", system: "ABA", client: "800", transaction: on.transaction ?? "SMEN" }, { assess, ...on.session });
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...on.env }), surfaces: [surface], pollMs: 5 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -256,5 +256,120 @@ describe('a top-level "show" beside "actions"', () => {
     expect(r.error).toBe(true);
     expect(r.text).toContain('"unseen" next to "actions"');
     expect(surface.acts()).toEqual([]);
+  });
+});
+
+describe("a Web Dynpro application by its name in Web GUI (SAP-139)", () => {
+  const OPEN = (app: string) => ({ do: "open", app });
+  const ADDRESS = "/sap/bc/webdynpro/ztest/order";
+  /** The okcode as SAP answers a code that is no transaction: the session stays, the status bar says so. */
+  const noSuch = (status = "E: Transaction /ZTEST/ORDER does not exist"): Partial<FakeSession> => ({
+    onAct: (a, s) => void (a.do === "okcode" && (s.view = `SCREEN ${s.info.transaction}\nsbar  status  ${status}`)),
+  });
+  test("a name that may be a transaction: the okcode; when SAP says it is none, the application by its address, judged as its own open", async () => {
+    for (const args of [{ app: "/ZTEST/ORDER" }, { do: "open", app: "/ZTEST/ORDER" }]) {
+      const { surface, call, assessed } = await setup({ session: noSuch() });
+      const r = await call(args);
+      expect([args, r.error]).toEqual([args, false]);
+      expect(r.text).toStartWith('okcode /n/ZTEST/ORDER: SAP answered "Transaction /ZTEST/ORDER does not exist"; /ZTEST/ORDER is opened as a Web Dynpro application.');
+      expect(surface.acts()).toEqual([OK("/ZTEST/ORDER"), OPEN(ADDRESS)] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+  });
+  test("the open that follows fails: said as failed, not as opened", async () => {
+    const { surface, call } = await setup({ session: { ...noSuch(), assess: (a) => { if (a.do === "open") throw new ActionError("This Web GUI tab cannot open another tab here; nothing was opened."); return assess(a); } } });
+    const r = await call({ app: "/ZTEST/ORDER" });
+    expect(r.error).toBe(true);
+    expect(r.text).toStartWith('okcode /n/ZTEST/ORDER: SAP answered "Transaction /ZTEST/ORDER does not exist"; opening /ZTEST/ORDER as a Web Dynpro application did not work:');
+    expect(r.text).not.toContain("is opened as");
+    expect(surface.acts()).toEqual([OK("/ZTEST/ORDER")] as Action[]);
+  });
+  test("no sign from SAP that the code is none: only the okcode, with how to open the application", async () => {
+    for (const session of [{}, noSuch("E: You are not authorized to use transaction /ZTEST/ORDER"), noSuch("E: Transaction /ZTEST/OTHER does not exist")]) {
+      const { surface, call } = await setup({ session });
+      const r = await call({ app: "/ZTEST/ORDER" });
+      expect(r.error).toBe(false);
+      expect(r.text).toStartWith(`NOTE if /ZTEST/ORDER is a Web Dynpro application: {"do":"open","app":"${ADDRESS}"} opens it in a new tab.`);
+      expect(surface.acts()).toEqual([OK("/ZTEST/ORDER")] as Action[]);
+    }
+  });
+  test("an okcode that started another transaction (a report transaction, a wrapper): its answer, nothing opens", async () => {
+    const { surface, call } = await setup({ session: { onAct: (a, s) => void (a.do === "okcode" && (s.info.transaction = "RFSKPL00")) } });
+    const r = await call({ app: "S_ALR_87012326" });
+    expect(r.error).toBe(false);
+    expect(r.text).not.toContain("Web Dynpro");
+    expect(surface.acts()).toEqual([OK("S_ALR_87012326")] as Action[]);
+  });
+  test("an okcode that failed or was not run (connection lost, a popup in front): its error, nothing opens", async () => {
+    for (const why of ["connection lost to SAP", "The command field is behind a popup, so okcode /n/ZTEST/ORDER was not run. Close the popup first."]) {
+      const { surface, call } = await setup({ session: { ...noSuch(), failAct: new ActionError(why) } });
+      const r = await call({ app: "/ZTEST/ORDER" });
+      expect([why, r.error]).toEqual([why, true]);
+      expect(r.text).toContain(why);
+      expect(r.text).not.toContain("Web Dynpro");
+      expect(surface.acts()).toEqual([OK("/ZTEST/ORDER")] as Action[]);
+    }
+  });
+  test("a refused okcode after a wait in the session's queue: the refusal, nothing opens", async () => {
+    // Refused in the session's turn (a transaction that posts on its first screen), so the answer begins with the wait.
+    const posts = (a: Action): Assessment => (a.do === "okcode" ? { risk: "commit", reason: "/ZTEST/ORDER posts" } : { risk: "navigate", reason: a.do });
+    const { surface, call } = await setup({ session: { ...noSuch(), actMs: 400, assess: posts } });
+    // The app's call reads the session after the first Enter; the second Enter, sent meanwhile, runs before its okcode.
+    const later = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+    const [, r] = await Promise.all([call({ do: "key", key: "Enter" }), later(20).then(() => call({ app: "/ZTEST/ORDER" })), later(60).then(() => call({ do: "key", key: "Enter" }))]);
+    expect(r.error).toBe(true);
+    expect(r.text).toMatch(/^\(This call waited[^\n]*\n+Refused: /);
+    expect(r.text).not.toContain("Web Dynpro");
+    expect(surface.acts()).toEqual([{ do: "key", key: "Enter" }, { do: "key", key: "Enter" }] as Action[]);
+  });
+  test("a transaction of that shape: opened, nothing else runs; SAP GUI never goes on", async () => {
+    const tx = new FakeSurface("webgui");
+    tx.add({ id: "s1", system: "ABA", client: "800", transaction: "SMEN" }, { onAct: (a, s) => void (a.do === "okcode" && (s.info.transaction = String(a.value).slice(2))) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [tx], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    closers.push(() => client.close());
+    await client.callTool({ name: "sap_act", arguments: { app: "/ZTEST/TCODE" } });
+    expect(tx.acts()).toEqual([OK("/ZTEST/TCODE")] as Action[]);
+    const gui = await setup({ surface: "sapgui", session: noSuch() });
+    await gui.call({ app: "/ZTEST/ORDER" });
+    expect(gui.surface.acts()).toEqual([OK("/ZTEST/ORDER")] as Action[]);
+  });
+  test("a name no transaction can have, the app's address, or a name with its configuration: the application at once; beside actions it opens nothing", async () => {
+    for (const app of ["/ZTEST/ORDER_OVERVIEW_WITH_ITEMS", ADDRESS]) {
+      const { surface, call, assessed } = await setup();
+      expect((await call({ app })).error).toBe(false);
+      expect(surface.acts()).toEqual([OPEN(app)] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+    for (const args of [{ do: "open", app: "S_ALR_87012326", config: "ZCFG" }, { app: "/ZTEST/ORDER", config: "ZCFG" }]) {
+      const { surface, call, assessed } = await setup();
+      const r = await call(args);
+      expect([args, r.error]).toEqual([args, false]);
+      expect(surface.acts()).toEqual([{ do: "open", app: args.app, config: "ZCFG" }] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+    // In SAP GUI a configuration opens nothing: said so, nothing runs.
+    const gui = await setup({ surface: "sapgui" });
+    expect((await gui.call({ do: "open", app: "S_ALR_87012326", config: "ZCFG" })).error).toBe(true);
+    expect(gui.surface.acts()).toEqual([]);
+    const beside = await setup();
+    await beside.call({ app: "/ZTEST/ORDER_OVERVIEW_WITH_ITEMS", actions: [{ do: "key", key: "Enter" }] });
+    expect(beside.surface.acts()).toEqual([{ do: "key", key: "Enter" }] as Action[]);
+  });
+  test("the lists judge it: a blocked name is refused, as the okcode and as the application", async () => {
+    for (const app of ["/ZTEST/ORDER", "/ZTEST/ORDER_OVERVIEW_WITH_ITEMS"]) {
+      const { surface, call } = await setup({ env: { SAP_BLOCK_TCODES: app } });
+      const r = await call({ app });
+      expect([app, r.error, r.text]).toEqual([app, true, expect.stringContaining("is blocked")]);
+      expect(surface.acts()).toEqual([]);
+    }
+    for (const args of [{ do: "open", app: "S_ALR_87012326", config: "ZCFG" }, { do: "open", app: "/sap/bc/webdynpro/sap/s_alr_87012326" }]) {
+      const { surface, call } = await setup({ env: { SAP_BLOCK_TCODES: "S_ALR_87012326" } });
+      const r = await call(args);
+      expect([args, r.error, r.text]).toEqual([args, true, expect.stringContaining("is blocked")]);
+      expect(surface.acts()).toEqual([]);
+    }
   });
 });

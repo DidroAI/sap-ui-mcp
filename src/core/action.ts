@@ -99,6 +99,46 @@ export function writtenTransactionOf(app: string): string | undefined {
   return /[a-z]/.test(app.trim().replace(/^\/n/i, "")) ? undefined : transactionOf(app);
 }
 
+export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e.g. {"do":"open","app":"/ZNS/ZAPP"}, and its configuration as "config", or its address without other parameters.';
+
+/**
+ * The address of a Web Dynpro application on the host of `at`: /sap/bc/webdynpro/<namespace>/<name> ("sap" for an
+ * application without a namespace), with the client and language of the tab and the configuration. Built from names
+ * only (WDA_NAME): the agent gives no path and no parameter of its own.
+ */
+export function wdaAppUrl(at: string, app: string, f: { client?: string | undefined; language?: string | undefined; config?: string | undefined }): string {
+  const name = app.trim();
+  if (!WDA_NAME.test(name) || (f.config !== undefined && !WDA_NAME.test(f.config))) throw new ActionError(OPEN_HELP_WDA);
+  const u = new URL(wdaPath(name), new URL(at).origin);
+  if (f.client && /^\d{3}$/.test(f.client)) u.searchParams.set("sap-client", f.client);
+  if (f.language && /^[A-Za-z0-9]{1,2}$/.test(f.language)) u.searchParams.set("sap-language", f.language.toUpperCase());
+  if (f.config) u.searchParams.set("sap-wd-configid", f.config.toUpperCase());
+  return u.href;
+}
+
+/** The path of a Web Dynpro application (WDA_NAME): /sap/bc/webdynpro/<namespace>/<name>, "sap" for one without a namespace. */
+export function wdaPath(name: string): string {
+  const m = /^\/([^/]+)\/(.+)$/.exec(name.trim());
+  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name.trim()];
+  return `/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`;
+}
+
+/**
+ * A Web Dynpro application's name as written for open ("/SCMTMS/FRE_ORDER", "S_EPM_FPM_PO"), in capitals; else
+ * undefined. A name in a /namespace/ or with "_": the shape of an application's name, not of a word or a title
+ * ("MMBE", "Stock"). It may be a transaction code too (writtenTransactionOf); a longer one cannot (field test
+ * 2026-12-15, SAP-139).
+ */
+export function writtenWdaNameOf(app: string): string | undefined {
+  const name = app.trim();
+  return !/[a-z]/.test(name) && WDA_NAME.test(name) && /[_/]/.test(name) ? name : undefined;
+}
+
+/** An open a Web GUI tab runs: a Web Dynpro application's name or address, opened in a new tab (SAP-139). */
+export function opensWdaInWebgui(action: { do: string; app?: unknown }): boolean {
+  return action.do === "open" && typeof action.app === "string" && (writtenWdaNameOf(action.app) !== undefined || wdaOfAddress(action.app) !== undefined);
+}
+
 export const VERBS = ["set", "press", "click", "key", "select", "check", "combo", "okcode", "f4", "focus", "dblclick", "tree", "grid", "toolbar", "scroll", "open"] as const;
 export type Verb = (typeof VERBS)[number];
 

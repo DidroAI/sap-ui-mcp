@@ -11,7 +11,9 @@ import { extractWdaFacts } from "../src/webdynpro/facts.js";
 import { extractWda } from "../src/webdynpro/page.js";
 import { wdaControlView, wdaView } from "../src/webdynpro/view.js";
 import { openTestPage } from "./shared-chrome.js";
-import { WDA_CONFIRM, WDA_GAF, WDA_MIN, WDA_OVP_VIEW, WDA_TREE, WDA_VH, wdaOvp } from "./webdynpro-fixtures.js";
+import { WDA_CONFIRM, WDA_GAF, WDA_MIN, WDA_OVP_VIEW, WDA_POPOVER, WDA_TREE, WDA_VH, wdaOvp } from "./webdynpro-fixtures.js";
+import { assessWda } from "../src/webdynpro/assess.js";
+import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
@@ -85,6 +87,25 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
     const full = (await read(WDA_CONFIRM, { compact: false })).view;
     expect(full).toContain("ztest_order.main:v_main.btn_save  button  Save  (emphasized)");
     expect(full).toContain('ztest_order.main:v_main.inp_ref  field  Reference = ""  (edit)');
+  });
+
+  test("a popover (FPM's Restrict Results, a quick view) is a popup window: its title, its controls, judged as a popup's (SAP-139)", async () => {
+    const { view, page: p } = await read(WDA_POPOVER);
+    expect(view).toContain('WINDOW popup1  "Restrict Results"');
+    expect(view.slice(view.indexOf("WINDOW popup1"))).toContain("btn_cancel  button  Cancel");
+    expect(view.slice(0, view.indexOf("WINDOW popup1"))).not.toContain("btn_ok");
+    // Cancel declines it; OK with input in the popup agrees to it (refused with writes off); Escape closes it.
+    expect(assessWda({ do: "press", id: "btn_cancel" }, p, { language: "EN" })).toMatchObject({ risk: "navigate", reason: expect.stringContaining("declines the popup") });
+    expect(assessWda({ do: "press", id: "btn_ok" }, p, { language: "EN" }).risk).toBe("commit");
+    expect(assessWda({ do: "key", key: "Escape" }, p, { language: "EN" })).toMatchObject({ risk: "navigate", reason: expect.stringContaining("closes the popup") });
+    expect(p.windows[1]?.kind).toBe("popover");
+    // The act agrees with the view: a main-window control behind the popover is not clicked.
+    for (const [dom, sid, label] of [["WD02", "ztest_order.main:v_search.btn_restrict", "Restrict Results"], ["WD03", "ztest_order.main:v_search.fiori_go", "Go"]] as const) {
+      const req: MarkRequest = { dom, sid, kind: "button", label, part: "self", attr: ACT_ATTR };
+      expect(await page.evaluate(markWda, req)).toBe('it is behind the popup "Restrict Results": close the popup first (or use a control in it)');
+    }
+    const inPopover: MarkRequest = { dom: "WDFE", sid: "ztest_order.max_hits:v_edit.btn_cancel", kind: "button", label: "Cancel", part: "self", attr: ACT_ATTR };
+    expect(typeof (await page.evaluate(markWda, inPopover))).toBe("object");
   });
 
   test("a token field without an input of its own: its tokens, never its lsdata 0 (its DOM id)", async () => {

@@ -541,7 +541,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
   // An app opened by its title: the lists judge the intent it stands for (asJudged), as the act opens that one.
-  const refusal = listRefusal(policy, asJudged(action, assessment));
+  // An open that may go on to a Web Dynpro application of that name (`orApp`): the lists judge that one too.
+  const refusal = listRefusal(policy, asJudged(action, assessment)) ?? (assessment.orApp && action.do === "open" ? listRefusal(policy, { ...action, app: assessment.orApp }) : undefined);
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
@@ -650,5 +651,17 @@ export function mayDestroy(policy: Policy): boolean {
 export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
   let a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
   if (assessment.button && action.do === "toolbar" && assessment.button !== action.button) a = { ...a, button: assessment.button };
-  return assessment.resolved && assessment.resolved !== a.id ? { ...a, id: assessment.resolved } : a;
+  if (assessment.resolved && assessment.resolved !== a.id) a = { ...a, id: assessment.resolved };
+  if (assessment.orApp && action.do === "open") {
+    // A new object of its own: the intent goes with this judged action only, never with one the agent wrote.
+    a = Object.freeze({ ...a });
+    OR_APP.set(a, assessment.orApp);
+  }
+  return a;
 }
+
+/** The Shell-startWDA intent a judged open goes to when SAP says its name is no transaction (`Assessment.orApp`). */
+const OR_APP = new WeakMap<Action, string>();
+
+/** The intent the judged open `action` (from `asJudged`) goes to when SAP says its name is no transaction; else undefined. */
+export const orAppOf = (action: Action): string | undefined => OR_APP.get(action);

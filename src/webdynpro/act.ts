@@ -73,7 +73,7 @@ async function click(frame: Frame): Promise<string> {
 export function refocus(req: { attr: string; dom: string }): boolean {
   const e = document.querySelector(`[${req.attr}]`) as HTMLElement | null;
   if (!e || !e.isConnected || !document.getElementById(req.dom)?.contains(e)) return false;
-  const popups = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])")).filter((d) => (d as HTMLElement).offsetParent !== null || getComputedStyle(d).position === "fixed");
+  const popups = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog]), [ct=QV][role=dialog]")).filter((d) => (d as HTMLElement).offsetParent !== null || getComputedStyle(d).position === "fixed");
   const top = popups[popups.length - 1];
   if (top && !top.contains(e)) return false;
   e.focus();

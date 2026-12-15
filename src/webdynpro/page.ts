@@ -74,6 +74,8 @@ export interface WdaWindow {
   name: string;
   title: string;
   controls: WdaControl[];
+  /** A popover (a quick view, ct QV): a popup the reader shows as one, judged as the main window where a popup's rule lets more run. */
+  kind?: "popover";
 }
 
 export interface WdaPage {
@@ -243,13 +245,17 @@ export function extractWda(limits: WdaLimits): WdaPage {
   }
 
   // ---- windows: the main window, and each popup on show, the top one last
-  const dialogs = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])")).filter(shown);
+  // A popover (a quick view, FPM's "Restrict Results": ct QV) is a popup too: it holds its own OK and Cancel (SAP-139).
+  // The same selector in controls.ts (markWda) and act.ts (refocus): what the view puts behind a popup, the act does.
+  const DIALOG = "[ct^=PW]:is([role=dialog],[role=alertdialog]), [ct=QV][role=dialog]";
+  const dialogs = Array.from(document.querySelectorAll(DIALOG)).filter(shown);
   const windows: WdaWindow[] = [{ name: "main", title: "", controls: [] }];
   dialogs.forEach((d, i) => {
-    windows.push({ name: `popup${i + 1}`, title: norm(d.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(d.getAttribute("aria-label")), controls: [] });
+    const title = norm(d.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(d.getAttribute("aria-label"));
+    windows.push({ name: `popup${i + 1}`, title, controls: [], ...(d.getAttribute("ct") === "QV" ? { kind: "popover" as const } : {}) });
   });
   const windowOf = (e: Element): WdaWindow => {
-    const d = e.closest("[ct^=PW]:is([role=dialog],[role=alertdialog])");
+    const d = e.closest(DIALOG);
     const i = d ? dialogs.indexOf(d) : -1;
     return (i >= 0 ? windows[i + 1] : windows[0]) as WdaWindow;
   };

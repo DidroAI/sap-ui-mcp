@@ -21,8 +21,8 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { sessionCookies } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
-import { WDA_NAME, wdaOfAddress } from "../core/action.js";
-import { assessWda, OPEN_HELP_WDA } from "./assess.js";
+import { wdaAppUrl, wdaOfAddress } from "../core/action.js";
+import { assessWda } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
 import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
 import { wdaControlView, wdaFind, wdaView } from "./view.js";
@@ -241,22 +241,7 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action, optio
 /** How long an app opened in the tab may take to show its first screen. */
 const OPEN_MS = 60_000;
 
-/**
- * The address of a Web Dynpro application on the host of `at`: /sap/bc/webdynpro/<namespace>/<name> ("sap" for an
- * application without a namespace), with the client and language of the tab and the configuration. Built from names
- * only (WDA_NAME): the agent gives no path and no parameter of its own.
- */
-export function wdaAppUrl(at: string, app: string, f: { client?: string | undefined; language?: string | undefined; config?: string | undefined }): string {
-  const name = app.trim();
-  if (!WDA_NAME.test(name) || (f.config !== undefined && !WDA_NAME.test(f.config))) throw new ActionError(OPEN_HELP_WDA);
-  const m = /^\/([^/]+)\/(.+)$/.exec(name);
-  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name];
-  const u = new URL(`/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`, new URL(at).origin);
-  if (f.client && /^\d{3}$/.test(f.client)) u.searchParams.set("sap-client", f.client);
-  if (f.language && /^[A-Za-z0-9]{1,2}$/.test(f.language)) u.searchParams.set("sap-language", f.language.toUpperCase());
-  if (f.config) u.searchParams.set("sap-wd-configid", f.config.toUpperCase());
-  return u.href;
-}
+export { wdaAppUrl } from "../core/action.js";
 
 /** Opens an application in the tab, on the host it is on, and waits until its first screen reads. */
 async function wdaOpen(page: Page, action: Action, client: string | undefined): Promise<string> {

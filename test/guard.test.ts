@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../src/core/action.js";
-import { CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
+import { normalizeAction, writtenWdaNameOf } from "../src/core/action.js";
+import { asJudged, CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, orAppOf, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
 import { userSees, writeRule } from "../src/server.js";
 import { sapWindowHeadless } from "../src/browser/chrome.js";
 
@@ -314,5 +314,35 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     const rule = writeRule(off);
     expect(rule).toContain("on a screen the user sees, stay there and ask them to press the control it names");
     expect(rule).toContain("otherwise tell them the values you prepared, to enter and save in their own SAP, and leave without saving (okcode /n)");
+  });
+});
+
+describe("an open that may go on to a Web Dynpro application (SAP-139, orApp)", () => {
+  const sent = normalizeAction({ do: "open", app: "/SCMTMS/FRE_ORDER" });
+  const gui = "#Shell-startGUI?sap-ui2-tcode=%2FSCMTMS%2FFRE_ORDER";
+  const wda = "#Shell-startWDA?sap-ui2-wd-app-id=/SCMTMS/FRE_ORDER";
+  test("the lists judge the application as well as the transaction", () => {
+    const a = { risk: "navigate" as const, reason: "open", app: gui, orApp: wda };
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), sent, a).run).toBe(true);
+    expect(decide(policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "/SCMTMS/FRE_ORDER" }), sent, a).run).toBe(false);
+    // An application the lists refuse, after a transaction they allow (a launchpad's own mapping could differ): refused.
+    const other = { ...a, orApp: "#Shell-startWDA?sap-ui2-wd-app-id=/ZBLOCKED/APP" };
+    expect(decide(policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "/ZBLOCKED/APP" }), sent, other)).toMatchObject({ run: false, refused: expect.stringContaining("/ZBLOCKED/APP is blocked") });
+    expect(decide(policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_TCODES: "/SCMTMS/FRE_ORDER" }), sent, other).run).toBe(false);
+  });
+  test("the act gets the application from the judgement only, never from the action sent", () => {
+    const judged = asJudged(sent, { risk: "navigate", reason: "open", app: gui, orApp: wda });
+    expect(judged.app).toBe(gui);
+    expect(orAppOf(judged)).toBe(wda);
+    const written = normalizeAction({ do: "open", app: gui, orApp: wda });
+    expect(orAppOf(written)).toBeUndefined();
+    expect(orAppOf(asJudged(written, { risk: "navigate", reason: "open" }))).toBeUndefined();
+    // Not for another verb.
+    expect(orAppOf(asJudged(normalizeAction({ do: "press", id: "x" }), { risk: "navigate", reason: "x", orApp: wda }))).toBeUndefined();
+  });
+  test("a Web Dynpro application's name as written", () => {
+    expect(writtenWdaNameOf("/SCMTMS/FRE_ORDER")).toBe("/SCMTMS/FRE_ORDER");
+    expect(writtenWdaNameOf(" S_EPM_FPM_PO ")).toBe("S_EPM_FPM_PO");
+    for (const no of ["MMBE", "Stock", "s_epm_fpm_po", "#Shell-home", "/SCMTMS/FRE ORDER", "/sap/bc/webdynpro/sap/x"]) expect(writtenWdaNameOf(no)).toBeUndefined();
   });
 });

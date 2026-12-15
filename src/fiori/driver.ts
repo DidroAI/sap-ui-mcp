@@ -17,10 +17,10 @@ import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
-import { ONE_LINE_NOTE, oneLine, WDA_NAME, wdaOfAddress, writtenTransactionOf } from "../core/action.js";
+import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { originOf, startGuiTcodes } from "../core/guard.js";
+import { orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
@@ -406,7 +406,7 @@ export interface LaunchpadApp {
  * launchpad can open that and no app matches the word (else offered among the apps). `gui` false: the launchpad
  * cannot start the code with Shell-startGUI. Runs in the browser: it uses nothing from outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false }> {
+export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -455,7 +455,7 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     list = await svc.getApps({ includeAppsWithoutVisualizations: true });
   } catch {
     // The catalogs did not answer: a transaction code still opens with Shell-startGUI when the launchpad allows that.
-    const address = a.tcode ? `#Shell-startGUI?sap-ui2-tcode=${encodeURIComponent(a.tcode)}` : undefined;
+    const address = a.tcode && !a.wdaOnly ? `#Shell-startGUI?sap-ui2-tcode=${encodeURIComponent(a.tcode)}` : undefined;
     if (address && (await supported([address]))[0] === true) return { apps: [], pick: address, resolved: await resolve(address) };
     return ok === undefined ? { apps: [] } : { ok, apps: [] };
   }
@@ -562,7 +562,8 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   // check the transaction exists). Picked only when nothing of the catalogs matches the word ("MRP" can be words of
   // titles); else offered beside the apps. `gui` false: the launchpad cannot start it so.
   let gui: boolean | undefined;
-  if (!pick && a.tcode && !exact.size && !objects.length) {
+  // `wdaOnly`: the code is a Web Dynpro application's name that cannot be a transaction's; its tiles only.
+  if (!pick && a.tcode && !a.wdaOnly && !exact.size && !objects.length) {
     const address = `#Shell-startGUI?sap-ui2-tcode=${encodeURIComponent(a.tcode)}`;
     gui = (await supported([address]))[0] === true;
     if (gui && !scored.length) pick = address;
@@ -570,6 +571,9 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   }
   return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}) };
 }
+
+/** What SAP's browser dialog says for a Shell-startGUI code that is no transaction ("Invalid transaction code X ... (rc=1)"). */
+const NO_TRANSACTION = /invalid transaction|transaction .*(?:does not exist|failed)|\(rc=1\)/i;
 
 /** How long after an open's address changed a dialog SAP raises for it is still the open's (0.6 s in the lab). */
 const DIALOG_GRACE_MS = 2500;
@@ -583,7 +587,7 @@ export function openDialogText(app: string, dialogs: string[]): string {
   const tcode = startGuiTcodes(app)?.[0];
   // A name that is no transaction may be a Web Dynpro application's (0.7.2 release check: S_EPM_FPM_PO).
   const wda = tcode && WDA_NAME.test(tcode) ? ` If it is a Web Dynpro application, open it with {"do":"open","app":"#Shell-startWDA?sap-ui2-wd-app-id=${tcode}"}; else` : "";
-  const instead = tcode && /invalid transaction|transaction .*(?:does not exist|failed)/i.test(said)
+  const instead = tcode && NO_TRANSACTION.test(said)
     ? ` ${tcode} is no transaction of this system.${wda || " Instead,"} search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps).`
     : " Look at the screen, then choose another app.";
   return `open ${app}: SAP answered in a browser dialog ${said} (closed by the server), and nothing was opened.${instead}`;
@@ -1241,19 +1245,20 @@ export class FioriDriver implements Driver {
     if (action.do === "open") {
       // A Web Dynpro app's address (field test 2026-12-12, F15: refused as a URL, so no WDA task could start): the
       // launchpad's own start of it, Shell-startWDA, judged and opened as that intent.
-      const wda = await this.startWda(action);
-      if (wda) {
-        const { config: _c, ...plain } = action;
-        const { resolved: _r, named: _n, ...judged } = await this.assessHere({ ...plain, app: wda }, options);
-        return { ...judged, app: wda };
-      }
-      if (action.config !== undefined) throw new ActionError(CONFIG_HELP);
+      const address = typeof action.app === "string" ? wdaOfAddress(action.app) : undefined;
+      if (address) return this.assessWda(action, address, options);
       const app = intentOf(action.app);
       // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
       // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
       // A transaction code ("MMBE", field test 2026-12-13): the tile that starts it, else Shell-startGUI with it.
       const tcode = typeof action.app === "string" ? writtenTransactionOf(action.app) : undefined;
-      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...(tcode ? { tcode } : {}) } : undefined;
+      // A Web Dynpro application's name ("/SCMTMS/FRE_ORDER", field test 2026-12-15, SAP-139: tried as a transaction
+      // alone, in 4 of 4 runs): with its configuration it is no transaction; else the tile that starts it, below.
+      const wdaName = !app && typeof action.app === "string" ? writtenWdaNameOf(action.app) : undefined;
+      if (wdaName && action.config !== undefined) return this.assessWda(action, { app: wdaName }, options);
+      if (action.config !== undefined) throw new ActionError(CONFIG_HELP);
+      const code = tcode ? { tcode } : wdaName ? { tcode: wdaName, wdaOnly: true } : {};
+      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...code } : undefined;
       // A launchpad that does not answer in time is not known to start the app in display mode (`resolved` null).
       const found: Awaited<ReturnType<typeof ui5Apps>> | undefined = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[], resolved: null }) : undefined;
       // The address written is judged, and the one the launchpad resolves it to: a target mapping's default parameters
@@ -1266,7 +1271,16 @@ export class FioriDriver implements Driver {
       };
       // A title or a business object the user's launchpad names one app for: judged and opened as that intent.
       const picked = !app && found?.pick ? intentOf(found.pick) : undefined;
-      if (picked) return { ...judged(assessAction({ ...action, app: picked }, undefined), picked), app: picked };
+      if (picked) {
+        const base: Assessment = { ...judged(assessAction({ ...action, app: picked }, undefined), picked), app: picked };
+        // No tile starts the name, and it may be a transaction or a Web Dynpro application: Shell-startGUI first, and
+        // when SAP answers that it is no transaction, the application of that name (open), judged here with it.
+        if (!wdaName || !/^#Shell-startGUI\?/i.test(picked) || action.key !== undefined || base.risk === "commit") return base;
+        const alt = await this.assessWda(action, { app: wdaName }, options).catch(() => undefined);
+        return alt?.app && alt.risk !== "commit" ? { ...base, risk: alt.risk === "navigate" ? "navigate" : base.risk, orApp: alt.app } : base;
+      }
+      // A Web Dynpro application's name no transaction can have, and no tile starts: opened as that application.
+      if (wdaName && !tcode && action.key === undefined) return this.assessWda(action, { app: wdaName }, options);
       if (!app && tcode && found?.gui === false && !found.apps.length)
         throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
       if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.` : OPEN_HELP);
@@ -1327,12 +1341,21 @@ export class FioriDriver implements Driver {
     return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
   }
 
+  /** An open of a Web Dynpro application (its address, or its name), judged as the Shell-startWDA intent that opens it. */
+  private async assessWda(action: Action, named: WdaAddress | { why: string }, options: AssessOptions): Promise<Assessment> {
+    const wda = await this.startWda(action, named);
+    if (!wda) throw new ActionError(OPEN_HELP);
+    const { config: _c, ...plain } = action;
+    const { resolved: _r, named: _n, ...judged } = await this.assessHere({ ...plain, app: wda }, options);
+    return { ...judged, app: wda };
+  }
+
   /**
-   * The Shell-startWDA intent that opens the Web Dynpro app an open's address names ("/sap/bc/webdynpro/sap/x"), on
-   * this tab's host and client; undefined when "app" is no such address. An address that cannot open here is refused.
+   * The Shell-startWDA intent that opens the Web Dynpro app an open's address names ("/sap/bc/webdynpro/sap/x"), or
+   * `named`, on this tab's host and client; undefined when "app" is no such address. An address that cannot open here is refused.
    */
-  private async startWda(action: Action): Promise<string | undefined> {
-    const w = typeof action.app === "string" ? wdaOfAddress(action.app) : undefined;
+  private async startWda(action: Action, named?: WdaAddress | { why: string }): Promise<string | undefined> {
+    const w = named ?? (typeof action.app === "string" ? wdaOfAddress(action.app) : undefined);
     if (!w) return undefined;
     const sent = String(action.app).trim().slice(0, 120);
     if ("why" in w) throw new ActionError(`open ${sent}: ${w.why}. Nothing was opened.`);
@@ -1765,6 +1788,14 @@ export class FioriDriver implements Driver {
       if (dialogs.length) {
         // SAP finishes what it does once the dialog is closed (the launchpad goes home) before the screen is read.
         await new Promise((res) => setTimeout(res, 1000));
+        // A name that is no transaction, judged with the Web Dynpro application of that name (orApp, SAP-139): that one.
+        const or = orAppOf(action);
+        const tcode = startGuiTcodes(app)?.[0];
+        if (or && tcode && NO_TRANSACTION.test(dialogs.join(" "))) {
+          if (listens) this.page.off("dialog", onDialog);
+          const said = await this.open({ do: "open", app: or, ...(typeof action.config === "string" ? { config: action.config } : {}) });
+          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application: ${said}`;
+        }
         throw new ActionError(openDialogText(app, dialogs));
       }
       if (action.key !== undefined) return await this.openObject(app, action.key as string | Record<string, string>);
