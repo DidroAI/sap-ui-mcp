@@ -99,9 +99,10 @@ The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0
 answers as `sap_look` does, on the screen after the step before it. It is
 never judged by the guard, and changes no other step's verdict. When the
 screen has not changed since, the screen at the end of the answer leaves out
-the rows the step printed (`(rows 0 to 20: unchanged since step 2, which read
-them above)`); after a step with `full` and nothing else, the answer says the
-screen is unchanged since that step.
+the rows the step printed as the screen shows them (`(rows 0 to 20: unchanged
+since step 2, which read them above)`); not after a step with `cols` or
+`query`, nor for a classic list. After a step with `full` and nothing else,
+the answer says the screen is unchanged since that step.
 
 `sap_look` with an `id` reads one control, and with a `query` part of the
 screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.

@@ -96,6 +96,17 @@ describe("empty grid columns", () => {
   });
 });
 
+test("the DIAG view (on hold) names its empty columns as before", async () => {
+  const { foldWideGrids } = await import("../src/core/compact.js");
+  const cols = Array.from({ length: 40 }, (_, i) => `C${i}=T${i}`);
+  const empty = Array.from({ length: 25 }, (_, i) => `E${i}=X${i}`);
+  const lines = [`shell  grid  1 rows; columns: ${cols.join(" | ")}; empty in these rows: ${empty.join(" | ")}`, `  row 0: ${cols.map((_, i) => `v${i}`).join(" | ")}`];
+  expect(foldWideGrids(lines, 15, false)[0]).toContain("; 25 columns empty in these rows: E0, E1,");
+  expect(foldWideGrids(lines, 15)[0]).toContain("; 25 more columns are empty in these rows (");
+  const narrow = [`shell  grid  1 rows; columns: C0=T0; empty in these rows: ${empty.join(" | ")}`, "  row 0: v0"];
+  expect(foldWideGrids(narrow, 15, false)).toEqual(narrow);
+});
+
 describe("the screen after a look step", () => {
   const screen = [
     WHOLE_SCREEN,
@@ -110,14 +121,38 @@ describe("the screen after a look step", () => {
     "shell  toolbar  Details {btn&DETAIL}",
   ].join("\n");
 
-  test("rows a look of the control printed are left out, with where they are; its other lines stay", () => {
-    const look = "TRANSACTION SE16N  PROGRAM SAPLSE16N  SCREEN 200\nshell  grid  40 rows; columns: A=Doc  (1 of 2 columns)\n  row 0: 0\n  row 10: 1\n  row 11: 2";
-    const out = sinceLooks(screen, [{ n: 3, read: { id: "shell", rows: "0-11", cols: "A" }, text: look }]);
+  test("rows a look of the control printed as the view has them are left out, with where they are; its other lines stay", () => {
+    const look = "TRANSACTION SE16N  PROGRAM SAPLSE16N  SCREEN 200\nshell  grid  40 rows; columns: A=Doc | B=Date\n  row 0: 0 | w\n  row 10: 1 | x\n  row 11: 2 | y";
+    const out = sinceLooks(screen, [{ n: 3, read: { id: "shell", rows: "0-11" }, text: look }]);
     expect(out).toContain("shell  grid  40 rows; columns: A=Doc | B=Date\n  (rows 10 to 11: unchanged since step 3, which read them above)\n  row 12: 3 | z");
     expect(out).not.toContain("row 10: 1 | x");
     expect(out).toContain("  ... 37 more rows");
     expect(out).toContain('txtGD-NUMBER  field  Number of Hits = "40"');
     expect(out).toContain("shell  toolbar  Details");
+  });
+
+  test("a look with cols printed some cells only: the screen as it was", () => {
+    // Review of SAP-33: column B of rows 10 and 11 was in neither the look nor the screen.
+    const look = "shell  grid  40 rows; columns: A=Doc  (1 of 2 columns)\n  row 10: 1\n  row 11: 2";
+    expect(sinceLooks(screen, [{ n: 3, read: { id: "shell", rows: "10-11", cols: "A" }, text: look }])).toBe(screen);
+  });
+
+  test("a row the look printed otherwise than the view (fewer cells, other content) stays", () => {
+    const look = "shell  grid  40 rows; columns: A=Doc | B=Date\n  row 10: 1 | x\n  row 11: 2\n  row 12: 9 | q";
+    const out = sinceLooks(screen, [{ n: 3, read: { id: "shell", rows: "10-12" }, text: look }]);
+    expect(out).toContain("  (row 10: unchanged since step 3, which read it above)\n  row 11: 2 | y\n  row 12: 3 | z");
+  });
+
+  test("a classic list: a look numbers its lines, the view screen rows: the screen as it was", () => {
+    const list = [
+      WHOLE_SCREEN,
+      "TRANSACTION ZR01  PROGRAM ZREP  SCREEN 120",
+      "usr  list  first 100, visible 20  (rows here are screen rows, as cell ids count them: usr/lbl[col,row], col in braces)",
+      "  row 0: 4711 | 10",
+      "  row 1: 4712 | 20",
+    ].join("\n");
+    // Even with the same text on the same numbers: the numbers do not name the same lines.
+    expect(sinceLooks(list, [{ n: 2, read: { id: "usr", rows: "0-1" }, text: "usr  list\n  row 0: 4711 | 10\n  row 1: 4712 | 20" }])).toBe(list);
   });
 
   test("a look of the screen whole: the answer says it is unchanged since then", () => {
@@ -137,6 +172,9 @@ describe("the screen after a look step", () => {
     const out = sinceLooks(fiori, [{ n: 3, read: { id: "#items", rows: "1-2" }, text: "Table #items columns: Doc | Year\n  row 1 #__clone2: 2 | 2021\n  row 2 #__clone3: 3 | 2022" }]);
     expect(out).toContain('    Button #btnX tooltip="Settings"\n    ColumnListItem #__clone1 row: 1 | 2020\n    (2 rows: unchanged since step 3, which read them above)');
     expect(out).not.toContain("__clone3");
+    // A row the look printed with other cells stays.
+    const other = sinceLooks(fiori, [{ n: 3, read: { id: "#items", rows: "1-2" }, text: "Table #items columns: Doc\n  row 1 #__clone2: 2\n  row 2 #__clone3: 3 | 2022" }]);
+    expect(other).toContain("ColumnListItem #__clone2 row: 2 | 2021\n    (1 row: unchanged since step 3, which read it above)");
   });
 
   const server = async () => {
@@ -159,12 +197,26 @@ describe("the screen after a look step", () => {
     s.onAct = () => {
       s.view = grid("sbar  status  S: 40 hits");
     };
-    s.lookId = () => "shell  grid  40 rows; columns: A=Doc\n  row 0: 1\n  row 1: 2";
-    const text = await call({ actions: [{ do: "key", key: "F8" }, { do: "look", id: "shell", rows: "0-1", cols: "A" }] });
+    s.lookId = () => "shell  grid  40 rows; columns: A=Doc | B=Date\n  row 0: 1 | x\n  row 1: 2 | y";
+    const text = await call({ actions: [{ do: "key", key: "F8" }, { do: "look", id: "shell", rows: "0-1" }] });
     expect(text).toContain("--- 2. sap_look");
     expect(text).toContain("  (rows 0 to 1: unchanged since step 2, which read them above)");
-    expect(text).not.toContain("row 0: 1 | x");
+    // Once, in the look.
+    expect(text.split("row 0: 1 | x")).toHaveLength(2);
     expect(text).toContain("S: 40 hits");
+  });
+
+  test("in a batch: a look with cols leaves the screen at the end whole", async () => {
+    const { surface, call } = await server();
+    const s = surface.add({ id: "chrome:1", system: "XYZ", client: "100", transaction: "ZT01" }, { view: "TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100\nWINDOW wnd[0]  \"Start\"\nctxtA  field  Table = \"\"  (edit)" });
+    s.onAct = () => {
+      s.view = grid("sbar  status  S: 40 hits");
+    };
+    s.lookId = () => "shell  grid  40 rows; columns: A=Doc\n  row 0: 1\n  row 1: 2";
+    const text = await call({ actions: [{ do: "key", key: "F8" }, { do: "look", id: "shell", rows: "0-1", cols: "A" }] });
+    expect(text).not.toContain("unchanged since step");
+    expect(text).toContain("row 0: 1 | x");
+    expect(text).toContain("row 1: 2 | y");
   });
 
   test("in a batch: an action after the look that changed the screen gives it whole", async () => {

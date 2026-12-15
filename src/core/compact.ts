@@ -612,9 +612,11 @@ const emptyCounted = (n: number) => `; ${n} more columns are empty in these rows
 /**
  * A grid with more than `max` columns (SE16N on EKPO: 385, each row some 600
  * characters) shows its first `max` columns; its line names the others by
- * id, to be read with sap_look's "cols" (by id or title).
+ * id, to be read with sap_look's "cols" (by id or title). `countEmpty`
+ * (default true): more than EMPTY_NAMED empty columns counted, not named; the
+ * DIAG view (on hold) names them all, as before.
  */
-export function foldWideGrids(lines: string[], max: number): string[] {
+export function foldWideGrids(lines: string[], max: number, countEmpty = true): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const head = lines[i] ?? "";
@@ -641,8 +643,9 @@ export function foldWideGrids(lines: string[], max: number): string[] {
       rows.push({ prefix: r[1] ?? "", cells: (r[2] ?? "").split(" | ") });
     }
     const emptyNames = emptySuffix ? emptySuffix.slice("; empty in these rows: ".length).split(" | ") : [];
+    const counted = countEmpty && emptyNames.length > EMPTY_NAMED;
     if (cols.length <= max || rows.some((r) => r.cells.length !== cols.length)) {
-      out.push(emptyNames.length > EMPTY_NAMED ? `${headPrefix}${cols.join(" | ")}${emptyCounted(emptyNames.length)}` : head);
+      out.push(counted ? `${headPrefix}${cols.join(" | ")}${emptyCounted(emptyNames.length)}` : head);
       continue;
     }
     const idsOf = (xs: string[]) => xs.map((c) => c.split("=", 1)[0] ?? c);
@@ -651,7 +654,7 @@ export function foldWideGrids(lines: string[], max: number): string[] {
     // The columns empty in every row shown, by id; more than EMPTY_NAMED counted only (SE16N on LIKP: 199 named on
     // every answer, field test 2026-12-15).
     const empty = idsOf(emptyNames);
-    const emptyPart = empty.length > EMPTY_NAMED ? emptyCounted(empty.length) : empty.length ? `; ${empty.length} columns empty in these rows: ${empty.join(", ")}` : "";
+    const emptyPart = counted ? emptyCounted(empty.length) : empty.length ? `; ${empty.length} columns empty in these rows: ${named(empty)}` : "";
     out.push(`${headPrefix}${cols.slice(0, max).join(" | ")}; ${ids.length} more columns, read with sap_look id and "cols" (ids or titles): ${named(ids)}${emptyPart}`);
     for (const r of rows) out.push(`${r.prefix}${r.cells.slice(0, max).join(" | ")}`);
     i = j - 1;
