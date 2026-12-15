@@ -182,6 +182,16 @@ Edit takes an enqueue lock other users see (a planner is blocked until it
 ends), and some apps save a draft when it is pressed. A check that only
 reads needs the display app. With `SAP_WRITE=on` Edit runs.
 
+### When an app's session ends
+
+A Web Dynpro app keeps its server session, and every lock it holds, as
+long as a page shows it. Leaving the app ends the session: the
+launchpad's home, `open` of another app in a Web Dynpro tab, or closing
+the tab. The app's page sends SAP's logoff itself as it unloads. When the agent stops, the server
+leaves the app on screen for the user, so its locks stay until the user
+leaves it or SAP's session times out. A script or test that opens apps
+ends them by leaving them at its end.
+
 ### The planning cockpit
 
 Every planning function of the TM cockpit (VSR, the Optimizer, Carrier
