@@ -548,8 +548,8 @@ function Shown($tree, [string]$k, $seen) {
 }
 
 # Where a tree is scrolled to: the index of its top node among the nodes on show ($keys), and about how many
-# nodes it shows (its height over a node's, less one for a column header or a scrollbar). $null when SAP GUI
-# does not say.
+# nodes it shows (its height over a node's, less one for a scrollbar, and one more for a column tree's header).
+# Too few costs a scroll; too many leaves a node behind the scrollbar said on screen. $null when SAP GUI does not say.
 function Tree-View($o, $keys) {
   $top = [string](T $o 'TopNode')
   if (-not $top) { return $null }
@@ -559,6 +559,9 @@ function Tree-View($o, $keys) {
   $h = T $o 'Height'
   $nh = T $o 'GetNodeHeight' @($top)
   if ($null -ne $h -and $null -ne $nh -and [int]$nh -gt 0) { $rows = [int][Math]::Floor([int]$h / [int]$nh) - 1 }
+  $cn = $null
+  try { $cn = G $o 'GetColumnNames' } catch { $cn = $null }
+  if ($null -ne $cn) { $rows-- }
   if ($rows -lt 1) { return $null }
   @{ top = $at; visible = $rows }
 }

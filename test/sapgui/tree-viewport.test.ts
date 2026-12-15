@@ -112,6 +112,17 @@ describe("sapgui: a tree longer than SAP GUI shows", () => {
     ]);
   });
 
+  test("rows of a SAP GUI tree: the answer does not say the tree scrolled (only the view pages; TopNode stays)", async () => {
+    const w = world(10);
+    const d = await w.open();
+    const out = await d.look({ compact: true, id: "shell", rows: { from: 0, to: 39 } });
+    expect(out).toContain("Sales and Distribution");
+    expect(out).toContain("an action on any node scrolls to it.");
+    expect(out).not.toContain("scrolled there");
+    expect(out).not.toContain("scrolled back");
+    expect(w.acts()).toEqual([]);
+  });
+
   test("guard: expanding a node is a read; opening a node or its activity is a navigation, as before", () => {
     const w = world(0);
     const s = w.screen();

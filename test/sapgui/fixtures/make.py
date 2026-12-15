@@ -161,7 +161,8 @@ HELD = chrome(
     status=("E", "Enter a valid value"),
 )
 
-# SPRO's IMG: a column tree of 40 nodes that shows 8 (height over node height, less one), the text in the last item;
+# SPRO's IMG: a column tree of 40 nodes that shows 7 (height over node height, less a scrollbar and the header), the
+# text in the last item;
 # an activity's icons are links with tooltips and no text (fake-sapgui.wsc: "tips", "links"); their columns have no
 # title, which SAP GUI refuses to give (fake-sapgui.wsc: a title None throws). Column 4 is not shown (width 0, "hidden")
 # and has a tooltip on every node, as SPRO's status and note columns. It is scrolled to the

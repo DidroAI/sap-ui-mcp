@@ -604,7 +604,8 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       ? " the table is now scrolled there."
       : ` the table is scrolled back to row ${at}, as it was.`
     : tree
-      ? `${treeBack ? ` the tree is scrolled back to row ${prior?.first ?? 0}, as it was;` : " the tree is now scrolled there;"} an action on any node scrolls to it.`
+      ? // Only a Web GUI tree scrolls with a read ("rows N to M on screen"); SAP GUI's stays where it was, the view pages.
+        `${!/\(rows \d+ to \d+ on screen\b/.test(page.head) ? "" : treeBack ? ` the tree is scrolled back to row ${prior?.first ?? 0}, as it was;` : " the tree is now scrolled there;"} an action on any node scrolls to it.`
       : " the control is now scrolled there.";
   const where = table
     ? ` Rows are numbered in the whole table: "row" in select, set and check takes these numbers, and the server scrolls to the row. A cell id counts rows on the screen instead${at ? `: <id>[col,0] is row ${at} now` : ""}.`
