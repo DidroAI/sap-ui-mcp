@@ -77,7 +77,7 @@ describe("okcode /nSMEN", () => {
         s.add({ id: "s1", system: "XYZ", client: "100", transaction: "FB70" }, { view: fb70("tabpMAIN"), actNote: (a) => `okcode ${a.value}` });
         const r = await call({ do: "okcode", value: "/nSMEN" });
         expect(r.isError).toBeFalsy();
-        expect(r.text).toContain('okcode /n (sent as /n: in a transaction, SAP answers /nSMEN with "Cannot start transaction SMEN"; /n leaves the transaction)');
+        expect(r.text).toContain('okcode /n (sent as /n, which goes from a transaction to SAP Easy Access)');
         expect(s.acts().map((a) => a.value)).toEqual(["/n"]);
         expect(s.log.filter((l) => l.op === "assess").map((l) => l.action?.value)).toEqual(["/n"]);
       });

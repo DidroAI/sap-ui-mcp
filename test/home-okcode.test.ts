@@ -43,7 +43,7 @@ describe("homeOkcode: /n only in a transaction", () => {
         for (const v of [OK, "/nsmen", " /n SMEN "]) {
           const a = homeOkcode(normalizeAction({ do: "okcode", value: v }), { surface, transaction });
           expect([surface, transaction, v, a.value]).toEqual([surface, transaction, v, "/n"]);
-          expect(setAsOkcode(a)).toBe(' (sent as /n: in a transaction, SAP answers /nSMEN with "Cannot start transaction SMEN"; /n leaves the transaction)');
+          expect(setAsOkcode(a)).toBe(' (sent as /n, which goes from a transaction to SAP Easy Access)');
           expect(asksHome(a)).toBe(true);
         }
   });
@@ -74,7 +74,7 @@ describe("homeOkcode: /n only in a transaction", () => {
     expect([set.do, set.value]).toEqual(["okcode", OK]);
     // From the command field, in a transaction: both notes.
     expect(setAsOkcode(homeOkcode(set, { surface: "sapgui", transaction: "VA03" }))).toBe(
-      ' (set on the command field ran as okcode: it submitted, no Enter needed; sent as /n: in a transaction, SAP answers /nSMEN with "Cannot start transaction SMEN"; /n leaves the transaction)',
+      ' (set on the command field ran as okcode: it submitted, no Enter needed; sent as /n, which goes from a transaction to SAP Easy Access)',
     );
     for (const v of ["/oSMEN", "/nSMENX", "/nSMEN X=1", "/nSMEN;=SAVE", "/n*SMEN", "SMEN", "/nS000", "/nVA03", "/n"])
       expect([v, homeOkcode(normalizeAction({ do: "okcode", value: v }), { surface: "sapgui", transaction: "VA03" }).value]).toEqual([v, v]);
@@ -141,7 +141,7 @@ describe("SAP GUI (the surface on the fake host): what reaches SAP GUI for /nSME
         const r = await call({ session, do: "okcode", value: OK });
         expect([session, r.isError ?? false]).toEqual([session, false]);
         expect([session, okcodes()]).toEqual([session, [sent]]);
-        if (sent === "/n") expect(r.text).toContain("sent as /n: in a transaction");
+        if (sent === "/n") expect(r.text).toContain("sent as /n, which goes from a transaction to SAP Easy Access");
         else expect(r.text).not.toContain("sent as /n");
         // In a batch, and as {"app":"SMEN"}: the same.
         const b = await call({ session, actions: [{ do: "okcode", value: OK }] });

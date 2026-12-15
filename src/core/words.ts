@@ -967,6 +967,27 @@ export function selectButton(program: string | undefined, name: string, ...texts
 }
 
 /**
+ * Buttons of a toolbar control (GuiToolbarControl) of SAP's own transactions that only open an object to work on, by
+ * program and function code (field test 2026-12-14): CJ20N's "Open" (SAPLCNPB_M OPEN) asks which project, WBS element
+ * or network to open, and loads it into the Project Builder. Opening it locks it at most, as a key entered on a change
+ * transaction's initial screen does; nothing is saved but by Save. "Open" is no safe word elsewhere ("Open Period").
+ */
+export const OPEN_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["SAPLCNPB_M", new Set(["OPEN"])]]);
+/** Is this toolbar button (its program and function code) one of OPEN_BUTTONS, with no text that writes or acts? */
+export function opensObject(program: string | undefined, code: string | undefined, ...texts: (string | undefined)[]): boolean {
+  const codes = OPEN_BUTTONS.get((program ?? "").trim().toUpperCase());
+  return !!code && !!codes?.has(code.trim().toUpperCase()) && !commitWord(...texts) && !actWord(...texts);
+}
+
+/**
+ * A popup's title that says it displays (displayTitle) and names no function that acts: SE09's "Display..." (Display
+ * Individually), XD03's and VD03's "Customer Display: Initial Screen". What the popup leads to is a display.
+ */
+export function displayPopupTitle(language: string | undefined | null, title: string | undefined): boolean {
+  return displayTitle(language, title) && !actWord(title);
+}
+
+/**
  * A button of a filter, sort or condition dialog that takes a criterion out of the view: "Remove filter
  * criterion (F6)" (ALV's Filter dialog), "Delete Sort Criterion", Fiori's "Remove Condition" in a value
  * help. "Remove" is a commit word, but here it only changes which rows the list shows. The text must mean

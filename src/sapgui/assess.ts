@@ -31,7 +31,7 @@
 import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, displayPopupTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -91,10 +91,36 @@ function hitList(w: Screen["windows"][number]): boolean {
   return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
 }
 
-/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list or the choice of a selection option. */
+/**
+ * Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list, the choice of a
+ * selection option, or a popup whose title says it displays (SE09's "Display..." takes the request to display: core/words.ts
+ * displayPopupTitle).
+ */
 function enterNamesHold(screen: Screen, win: string): boolean {
   const w = screen.windows.find((x) => x.id === win);
-  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w));
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w) || displayPopupTitle(screen.language, w.title));
+}
+
+/**
+ * A button in the body of the active popup of a screen that only displays: the popup's title says it displays
+ * (displayPopupTitle), the main window's says so too or the transaction displays (displayScreen), and neither offers
+ * Save. XD03's and VD03's initial popup ("Customer Display: Initial Screen") lists sales areas with "All sales areas..."
+ * and "Customer's sales areas...". The main window's toolbar is often not read under a popup: the titles decide, and a
+ * Save that was read still counts. Its own toolbar (Create, Change) is not the body: judged by its words.
+ */
+function displayPopupButton(screen: Screen, b: Control): boolean {
+  const win = /^(wnd\[[1-9]\d*\])\/usr\//.exec(b.id)?.[1];
+  if (!win || win !== screen.activeWindow || b.id.includes("/shell") || actWord(b.text, b.tip)) return false;
+  const w = screen.windows.find((x) => x.id === win);
+  const main = screen.windows.find((x) => x.id === "wnd[0]");
+  if (!w || !main || !displayPopupTitle(screen.language, w.title) || !displayScreen(screen.language, main.title, screen.transaction)) return false;
+  return ![main, w].some((x) =>
+    x.controls.some((c) => {
+      if (c.type !== "GuiButton" || c.changeable === false) return false;
+      const key = buttonKey(c.id) ?? tooltipKey(c);
+      return key !== undefined && SAVE_VKEYS.has(key);
+    }),
+  );
 }
 
 /**
@@ -312,6 +338,7 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (displayButton(screen, b)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
+  if (displayPopupButton(screen, b)) return { risk: "navigate", reason: `${named} on a popup that only displays` };
   // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
   // the transaction's buttons read (displayButton). The refusal says so, in place of the general way round it (UNSURE).
   // Only where the screen is in change mode and the switch makes it a display screen: Save on offer and a title that
@@ -356,6 +383,20 @@ function assessMenu(screen: Screen, m: Control | undefined): Assessment {
   const parents = allControls(screen).filter((c) => c.type === "GuiMenu" && m.id.startsWith(`${c.id}/`)).map((c) => c.text);
   if (!safe && layoutMenu(screen.language, ...parents) && !actWord(m.text, m.tip)) return { risk: "navigate", reason: `${named} is in the layout menu` };
   return safe ? outweighed(named, safe) : notSafe(named);
+}
+
+/**
+ * The button of a toolbar control an action's "button" names: by its id (the host presses that), else by its text or
+ * tooltip, key and "..." aside, when exactly one button has it ("Open" for OPEN in CJ20N). Undefined otherwise.
+ */
+export function toolbarButton(target: Control | undefined, button: unknown): NonNullable<Control["buttons"]>[number] | undefined {
+  const want = typeof button === "string" ? button.trim() : "";
+  const all = target?.buttons ?? [];
+  const byId = all.find((x) => x.id === want);
+  if (byId || !want) return byId;
+  const bare = (s: string | undefined) => withoutShortcut(s).replace(/\.\.\.|…/g, "").trim().toLowerCase();
+  const hits = all.filter((x) => [x.text, x.tip].some((t) => bare(t) && bare(t) === bare(want)));
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** Toolbar button types on which the host presses the button and chooses no entry (ps/host-lib.ps1 Toolbar-Act). */
@@ -657,8 +698,9 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
     case "toolbar": {
       // A button of the screen's own toolbar named as a grid's toolbar button: there is no grid toolbar to act on.
       if (target?.type === "GuiButton") throw new ActionError(`"${action.id ?? ""}" is a button of the screen, not a grid's or a tree's toolbar. Press it: {"do":"press","id":"${action.id ?? ""}"}.`);
-      const id = String(action.button ?? "");
-      const b = target?.buttons?.find((x) => x.id === id);
+      // The button by its id, or by its text where the agent wrote that (CJ20N's "Open" for OPEN): judged, and pressed, as that button.
+      const b = toolbarButton(target, action.button);
+      const id = b?.id ?? String(action.button ?? "");
       const label = b ? [b.text, b.tip].map((s) => s.trim()).find(Boolean) ?? id : id;
       // Trimmed as the host reads it (ps/host-lib.ps1 Toolbar-Act), so the value judged is the value chosen.
       const entry = toolbarEntry(action.value);
@@ -674,6 +716,8 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       const what = entry === undefined ? `toolbar button "${label}"` : `toolbar button "${label}" with the entry "${entry}"`;
       if (safeCode(id)) return { risk: "navigate", reason: what };
       if (commitWord(b?.text, b?.tip) || commitCode(id)) return commit(`toolbar button "${label}" {${id}}`);
+      // A button of SAP's own toolbar that opens an object to work on (core/words.ts OPEN_BUTTONS: CJ20N's Open).
+      if (b && entry === undefined && opensObject(screen.program, id, b.text, b.tip)) return { risk: "navigate", reason: `${what} opens an object to work on` };
       const safe = b ? safeTexts(screen.language, b.text, b.tip) : undefined;
       if (safe === true) return { risk: "navigate", reason: what };
       return safe ? outweighed(`${what} {${id}}`, safe) : notSafe(`${what} {${id}}`);
