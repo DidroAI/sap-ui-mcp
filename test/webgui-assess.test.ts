@@ -13,7 +13,7 @@ const EDIT = [
   "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
   "wnd[0]/tbar[0]/btn[15]  button  Exit (Shift+F3)",
   "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
-  "wnd[0]/tbar[1]/btn[13]  button  Generate (Shift+F1)",
+  "wnd[0]/tbar[1]/btn[13]  button  Adjust (Shift+F1)",
   "wnd[0]/tbar[1]/btn[14]  button  Delete (Shift+F2)",
   "wnd[0]/tbar[1]/btn[20]  button  Release  (Release order (Shift+F8))",
   'wnd[0]/usr/ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
@@ -616,7 +616,7 @@ describe("assess: a word for a function that acts outweighs a safe word", () => 
       expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
   });
   test("the refusal names the word that outweighed the safe one", () => {
-    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Transfer details"))).toBe('button "Transfer details": "transfer" names a function that acts beyond the screen, so it is treated as a write');
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Print details"))).toBe('button "Print details": "print" names a function that acts beyond the screen, so it is treated as a write');
     const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text: "Print Overview", key: "" }];
     expect(reason({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)).toBe('menu entry "Print Overview": "print" names a function that acts beyond the screen, so it is treated as a write');
   });

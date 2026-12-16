@@ -210,6 +210,49 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
       nl: ["intrekken", "afsluiten", "publiceren", "uploaden", "importeren"],
     },
   },
+  {
+    // SAP-97. "Finalizar" (Spanish, Portuguese) is left out: in Spanish it is the exit of a popup (SAFE_WORDS), and the
+    // words of all languages are read together. Portuguese "concluir" is a commit word already (complete).
+    means: "finalize or commit",
+    words: {
+      en: ["finalize", "finalise", "commit"],
+      de: ["finalisieren", "fertigstellen", "festschreiben"],
+      fr: ["finaliser"],
+      pt: ["efetivar"],
+      it: ["finalizzare"],
+      nl: ["finaliseren", "vastleggen"],
+    },
+  },
+  {
+    // Not where it names a field ("+/- Sign", "Sign Indicator") or the logon ("Sign In"): SIGN_FIELD.
+    means: "sign",
+    words: { en: ["sign", "e-sign"], de: ["signieren", "unterschreiben"], fr: ["signer"], es: ["firmar"], pt: ["assinar"], it: ["firmare"], nl: ["ondertekenen"] },
+  },
+  {
+    // Not where it names an object ("Transfer Order", "Display Transfer Order", "Stock Transfer"): TRANSFER_OBJECT.
+    means: "transfer",
+    words: {
+      en: ["transfer"],
+      de: ["übertragen", "transferieren", "umbuchen"],
+      fr: ["transférer"],
+      es: ["transferir", "traspasar"],
+      pt: ["transferir"],
+      it: ["trasferire"],
+      nl: ["overdragen", "overboeken"],
+    },
+  },
+  {
+    means: "generate or convert",
+    words: {
+      en: ["generate", "regenerate", "convert"],
+      de: ["generieren", "konvertieren", "umwandeln"],
+      fr: ["générer", "convertir"],
+      es: ["generar", "convertir"],
+      pt: ["gerar", "converter"],
+      it: ["generare", "convertire"],
+      nl: ["genereren", "converteren", "omzetten"],
+    },
+  },
 ];
 
 /**
@@ -696,6 +739,19 @@ const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|ti
 const FIELD_BEFORE = /(?<![\p{L}\p{N}])(?:date|fecha|data|période|periodo|período|clé|clave|chiave|chave)\s+(?:de|del|di|da|du|della|do)\s*$/iu;
 const namesField = (t: string, m: RegExpExecArray) => POSTING_NOUN.test(m[0]) && (FIELD_AFTER.test(t.slice(m.index + m[0].length)) || FIELD_BEFORE.test(t.slice(0, m.index)));
 /**
+ * "Transfer" as the noun of an object shown (SAP-97): "Transfer Order", "Display Transfer Order 1234", "Transfer
+ * Requirement", "Stock Transfer". The verb ("Transfer", "Transfer Stock") stays a commit; so does any other commit
+ * word beside the noun ("Create Transfer Order").
+ */
+const TRANSFER_OBJECT_AFTER = /^\s+(?:orders?|requirements?|rules?|structures?|prices?|dates?|status|logs?|overview|list|history|types?|items?)(?![\p{L}\p{N}])/iu;
+const TRANSFER_OBJECT_BEFORE = /(?<![\p{L}\p{N}])stock[\s-]+$/iu;
+const namesTransfer = (t: string, m: RegExpExecArray) => /^transfer$/i.test(m[0]) && (TRANSFER_OBJECT_AFTER.test(t.slice(m.index + m[0].length)) || TRANSFER_OBJECT_BEFORE.test(t.slice(0, m.index)));
+/** "Sign" as a field ("+/- Sign", "Debit/Credit Sign", "Sign Indicator") or the logon ("Sign In", "Sign On"), not the verb (SAP-97). */
+const SIGN_FIELD_AFTER = /^\s+(?:in|on|indicator|convention|field|key|reversal|handling)(?![\p{L}\p{N}])/iu;
+const SIGN_FIELD_BEFORE = /(?:\+\/-|±|(?<![\p{L}\p{N}])(?:plus\/minus|minus|plus|debit\/credit|algebraic|negative|positive))\s*$/iu;
+const namesSign = (t: string, m: RegExpExecArray) => /^sign$/i.test(m[0]) && (SIGN_FIELD_AFTER.test(t.slice(m.index + m[0].length)) || SIGN_FIELD_BEFORE.test(t.slice(0, m.index)));
+
+/**
  * "Import" as the noun of a record shown: "Import Overview" (STMS's import queues, field test 2026-12-12 F9),
  * "Import History", "Import Log". The overview of imports imports nothing; "Import", "Import Request", "Import All
  * Requests", "Import Queue" stay commits.
@@ -709,7 +765,7 @@ export function commitWord(...texts: (string | undefined)[]): string | undefined
     for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
         re.lastIndex = 0;
-        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m)) return means;
+        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m) && !namesTransfer(t, m) && !namesSign(t, m)) return means;
       }
       if (cancelsDocument(t)) return "cancel a document";
     }
