@@ -9,7 +9,7 @@
  * "a row filter on a column value (e.g. VKORG=1710)" in 8 runs: a term `<column>=<value>` matches the rows
  * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or "yes" ticked, "" or "no" not; SAP-151); a
  * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns); when no cell is the value, the cells that
- * hold it are named (SAP-152). Any other term,
+ * hold it as a word or with leading zeros are named (SAP-152). Any other term,
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either.
  */
 import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
@@ -173,15 +173,22 @@ function compare(cell: Cell, value: string): boolean | string {
   return false;
 }
 
+/** Is `cell` (plain) the number `want` with leading zeros ("0000000100" for "100")? */
+const padded = (cell: string, want: string): boolean => /^\d+$/.test(want) && /^0+\d+$/.test(cell) && cell.replace(/^0+(?=\d)/, "") === want.replace(/^0+(?=\d)/, "");
+
 /**
  * The cells of `cells` that hold `value` but are not it: a text cell, a value of two characters at least, no `*`.
  * A term matches the whole cell, and "View=Accounting" answered "no row matches" next to "Accounting 1" and
- * "Accounting 2": the agent took it for no Accounting view (open-ended set 2026-12-16, SAP-152).
+ * "Accounting 2": the agent took it for no Accounting view (open-ended set 2026-12-16, SAP-152). Only as a word of
+ * the cell, or as the same number with leading zeros: "100" inside "1000" is another key, not a near miss.
  */
 function holding(cells: Cell[], value: string): string[] {
   const want = plain(value);
   if (want.length < 2 || want.includes("*")) return [];
-  return cells.filter((c) => !c.kind && !/^\[[xX ]?\]/.test(c.v.trim()) && plain(c.v).includes(want)).map((c) => c.v.trim().replace(/^"(.*)"$/, "$1").trim());
+  const word = new RegExp(`(^|[^\\p{L}\\p{N}])${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}\\p{N}]|$)`, "u");
+  return cells
+    .filter((c) => !c.kind && !/^\[[xX ]?\]/.test(c.v.trim()) && (word.test(plain(c.v)) || padded(plain(c.v), want)))
+    .map((c) => c.v.trim().replace(/^"(.*)"$/, "$1").trim());
 }
 
 /** The most runs of rows, and of cell texts, a near miss names. */
@@ -198,7 +205,15 @@ function nearLine(t: { col: string; value: string }, near: Map<number, string>):
   const texts = [...new Set(ns.map((n) => near.get(n) ?? ""))];
   const want = plain(t.value);
   const low = texts.map((x) => x.toLowerCase());
-  const pattern = low.every((x) => x.startsWith(want)) ? `${t.value}*` : low.every((x) => x.endsWith(want)) ? `*${t.value}` : `*${t.value}*`;
+  // The same number with leading zeros: that cell, not "*100" (which finds 1100 too).
+  const pattern =
+    texts.length === 1 && padded(low[0] ?? "", want)
+      ? (texts[0] ?? "")
+      : low.every((x) => x.startsWith(want))
+        ? `${t.value}*`
+        : low.every((x) => x.endsWith(want))
+          ? `*${t.value}`
+          : `*${t.value}*`;
   const where = runs.length > NEAR_RUNS ? `${ns.length} rows (${runs.slice(0, NEAR_RUNS).join(",")},...) hold` : ns.length === 1 ? `row ${ns[0]} holds` : `rows ${runs.join(",")} hold`;
   const shown = `${texts.slice(0, NEAR_TEXTS).map((x) => JSON.stringify(x)).join(", ")}${texts.length > NEAR_TEXTS ? ", ..." : ""}`;
   return `${where} ${JSON.stringify(t.value)} in column ${t.col}, not as the whole cell (${shown}): ${JSON.stringify(`${t.col}=${pattern}`)} finds ${ns.length === 1 ? "it" : "them"}`;

@@ -988,10 +988,44 @@ describe("no cell equals the value: the cells that hold it are named, with the t
     expect(r.found).toBe(1);
     expect(r.text).toContain('rows 20-21 hold "Accounting" in column View');
   });
-  test("a grid's column, a value inside a number: 1000 holds 100", async () => {
-    const r = await searchRows(reader(table()), T, "BUKRS=100", 0, Number.MAX_SAFE_INTEGER);
+  test('a part of a word is no near miss: "View=Count" (in "Accounting") and "View=Stor" say only "no row matches"', async () => {
+    for (const q of ["View=Count", "View=Stor", "View=ata"]) {
+      const r = await searchRows(views, V, q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.text).toContain("no row matches among rows 0 to 26 (all rows read).");
+      expect(r.text).not.toContain("not as the whole cell");
+    }
+    const r = await searchRows(views, V, "View=Stock", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 24-25 hold "Stock" in column View, not as the whole cell ("Plant Stock", "Storage Location Stock"): "View=*Stock" finds them');
+  });
+  test("a number inside a number is another key: BUKRS=100 against 1000, 1100, 2100 says only \"no row matches\"", async () => {
+    for (const q of ["BUKRS=100", "BUKRS=00", "BUKRS=10"]) {
+      const r = await searchRows(reader(table()), T, q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found).toBe(0);
+      expect(r.text).toContain(`(QUERY "${q}": no row matches among rows 0 to 259`);
+      expect(r.text).not.toContain("not as the whole cell");
+    }
+  });
+  test("a Web GUI column out of view, read by title: Plant=10 against 1710 and 1000, no near miss", async () => {
+    const r = await searchRows(migo([ITEM, { ...ITEM, 0: "2", 50: "1000" }], 3, 3).read, MIGO, "Plant=10", 0, Number.MAX_SAFE_INTEGER);
     expect(r.found).toBe(0);
-    expect(r.text).toContain('(QUERY "BUKRS=100": no row matches among rows 0 to 259');
-    expect(r.text).toContain('hold "100" in column BUKRS, not as the whole cell ("1000", "1100", "2100"): "BUKRS=*100*" finds them');
+    expect(r.text).not.toContain("not as the whole cell");
+  });
+  test('the same number with leading zeros: "KUNNR=100" names 0000000100, and that cell is the term, not "*100"', async () => {
+    const K = "tblSAPLZKUNTC";
+    const KUNNR = ["0000000100", "0000001100", "0000100000", "0000000200"];
+    const kun = async (f: number, t: number) =>
+      [
+        "TRANSACTION ZKUN  PROGRAM SAPLZKUN  SCREEN 100",
+        'WINDOW wnd[0]  "Customers"',
+        `${K}  table  rows ${KUNNR.length} (visible ${KUNNR.length})  (cell id: <id>[col,row], e.g. txtKNA1-KUNNR[0,0])`,
+        "  columns: 0 Customer=txtKNA1-KUNNR (read-only)",
+        ...KUNNR.map((n, i) => ({ n, i })).filter(({ i }) => i >= f && i <= t).map(({ n, i }) => `  row ${i}: Customer=${n}`),
+        `  (rows ${f} to ${Math.min(t, KUNNR.length - 1)} of ${KUNNR.length})`,
+      ].join("\n");
+    const r = await searchRows(kun, K, "KUNNR=100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('row 0 holds "100" in column KUNNR, not as the whole cell ("0000000100"): "KUNNR=0000000100" finds it');
+    const exact = await searchRows(kun, K, "KUNNR=0000000100", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(exact.text)).toEqual(["  row 0: Customer=0000000100"]);
   });
 });
