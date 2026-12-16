@@ -509,10 +509,13 @@ Each is accepted for now, or open as named:
   reader, Execute on a selection screen runs even where the screen shows
   that the report updates, and a screen in change mode has no `MODE` line.
   Set `SAP_GUI_METHOD=scripting` where this matters.
-- **A Fiori draft the agent did not open.** Typing into a field of a draft
-  that is already open (yours, or another user's) saves that draft on the
-  server at once, as any typing in a draft app does; Discard Draft deletes
-  it. Neither counts as a write. Activating the draft (Save) does.
+- **A Fiori draft the agent did not open, with writes on.** Typing into a
+  field of a draft that is already open (yours, or another user's) saves
+  that draft on the server at once, as any typing in a draft app does;
+  Discard Draft deletes it. With `SAP_WRITE=on` neither counts as a write.
+  With `SAP_WRITE=off` both are refused ([above](#fiori)), on a
+  page known to be a draft: by its address or a visible Discard Draft
+  button. An app that shows neither is not known to be one.
 - **A function of the transaction on a screen that only displays.** On
   a "Display ..." screen with no Save
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
