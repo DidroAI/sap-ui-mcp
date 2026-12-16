@@ -37,6 +37,7 @@ import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts,
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
+import { codeRun, type Invoked } from "../core/code-runner.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
 import { noSuchKey, tabKey, vkeyNumber } from "../sapgui/keys.js";
@@ -337,10 +338,46 @@ function inDebugger(s: DiagScreen): boolean {
 
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
   if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  const inv = invokedDiag(s, action, actedOn(s, action, found));
+  const run = inv && codeRun({ tcode: s.session.tcode, program: s.windows[0]?.program }, action, inv);
+  if (run) return run;
   const a = withEditing(judgeDiag(s, action, found, ctx), editingDiag(s));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
   const w = active(s);
   return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
+}
+
+/** What an action invokes, for core/code-runner.ts: a key (a menu entry runs with its key), a toolbar key, a button. */
+function invokedDiag(s: DiagScreen, action: Action, target: Target | undefined): Invoked | undefined {
+  const w = active(s);
+  const main = w.index === 0 && !w.modal;
+  const key = (n: number | undefined): Invoked | undefined => {
+    if (n === undefined) return undefined;
+    const k = keyOf(w, n);
+    return { vkey: n, texts: [k?.text, k?.tooltip], main };
+  };
+  switch (action.do) {
+    case "key":
+      return tabKey(action.key ?? action.value) ? undefined : key(vkeyNumber(action.key ?? action.value));
+    case "okcode": {
+      const k = okcodeKind(String(action.value ?? ""));
+      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : undefined;
+    }
+    case "toolbar": {
+      const k = toolbarKey(w, clean(String(action.button ?? "")));
+      return k ? key(k.vkey) : { texts: [String(action.button ?? "")], main };
+    }
+    case "press":
+    case "click":
+    case "select":
+      if (rowControl(s, action)) return undefined;
+      if (target?.kind === "key") return key(target.key.vkey);
+      if (target?.kind === "element" && target.element.kind === "button") return { texts: [target.element.text, target.element.tooltip], main };
+      return undefined;
+    default:
+      return undefined;
+  }
 }
 
 /**

@@ -110,7 +110,9 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["Programm ausführen", "Programm ausführen   (F8)"],
       ["", ""],
       // F8's other names in SAP's tools (SAP-9 inventory, labelled read or navigate): SE16N, SM12, SE37, SE51,
-      // and a switch to change mode (MD04, FS00).
+      // and a switch to change mode (MD04, FS00). SE37's "Test/Execute" only opens the test screen; Execute on that
+      // test screen, and on SE38's, SA38's, SE24's and SE80's, runs code and is refused (SAP-163,
+      // test/guard-code-runner.test.ts): these screens are a report's (ZPAYRUN), not a code runner's.
       ["", "Online   (F8)"],
       ["List", "List"],
       ["", "Test/Execute   (F8)"],

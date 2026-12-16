@@ -30,6 +30,7 @@
  */
 import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
+import { codeRun, type Invoked } from "../core/code-runner.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
@@ -649,6 +650,10 @@ export function stripTab(screen: Screen, strip: Control, value: unknown): Contro
  * @param target the control the action's id means (resolve.ts), when it has one and it was found.
  */
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  const inv = invoked(screen, action, target);
+  const run = inv && codeRun({ tcode: screen.transaction, program: screen.program }, action, inv);
+  if (run) return run;
   const a = judge(screen, action, target);
   if (a.risk !== "commit") return a;
   // What the refusal says depends on whether a document is open for change here (core/guard.ts decide): text only.
@@ -657,6 +662,35 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
   const active = screen.activeWindow;
   if (!active || active === "wnd[0]") return e;
   return { ...e, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
+}
+
+/** What an action invokes, for core/code-runner.ts: a key and its button, a button, a menu entry, a toolbar button and its entry. */
+function invoked(screen: Screen, action: Action, target?: Control): Invoked | undefined {
+  const active = screen.activeWindow ?? "wnd[0]";
+  const key = (n: number | undefined): Invoked | undefined => {
+    if (n === undefined) return undefined;
+    const b = button(screen, active, n);
+    return { vkey: n, texts: [b?.text, b?.tip], main: active === "wnd[0]" };
+  };
+  switch (action.do) {
+    case "key":
+      return key(vkeyNumber(action.key ?? action.value));
+    case "okcode": {
+      const k = okcodeKind(String(action.value ?? ""));
+      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : undefined;
+    }
+    case "press":
+    case "click":
+    case "select":
+      if (!target || !(BUTTON_TYPES.has(target.type) || target.type === "GuiMenu" || target.type === "GuiContextMenu")) return undefined;
+      return { vkey: BUTTON_TYPES.has(target.type) ? (buttonKey(target.id) ?? tooltipKey(target)) : undefined, texts: [target.text, target.tip], main: target.id.startsWith("wnd[0]/") };
+    case "toolbar": {
+      const b = toolbarButton(target, action.button);
+      return { texts: [b?.text, b?.tip, toolbarEntry(action.value)], main: (target?.id ?? "wnd[0]/").startsWith("wnd[0]/") };
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**

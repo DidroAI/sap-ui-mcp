@@ -272,6 +272,14 @@ a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
 that updates without any of these signs still runs: put known update
 programs in `SAP_BLOCK_TCODES`.
 
+Screens that run code you name are different. On SE38 and SA38 (a program),
+SE37's test screen (a function module), SE24 (a class's test environment),
+SE80, SAT and SE30, Execute and its kin (F8, Direct Processing, Debugging,
+Background, With Variant, unit tests) run ABAP code the server cannot
+judge. With `SAP_WRITE=off` they are refused, and the refusal names the
+control for the user to press; reading the screen and filling in its fields
+still run. SE37's "Test/Execute" only opens the test screen and still runs.
+
 ### Display and change mode (SAP GUI, Web GUI, DIAG)
 
 The button that switches a screen between display and change mode
