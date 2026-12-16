@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { normalizeAction, writtenWdaNameOf } from "../src/core/action.js";
 import { asJudged, CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, orAppOf, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
 import { userSees, writeRule } from "../src/server.js";
@@ -315,12 +317,19 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     expect(rule).toContain("where it says stop, ask the user to press the control it names and stay;");
     expect(rule).toContain("where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n)");
   });
-  test("the instructions with writing on: a value the task leaves open is asked, not picked (SAP-166, INV-09)", () => {
-    const ask = "If the task leaves a value open (two entries match its words), ask the user which before you save; do not pick one.";
+  test("the instructions with writing on: two entries matching the task are asked, not picked; a proposed value is not (SAP-166, INV-09)", () => {
+    const ask = "If the task's words match two entries (two storage locations with the same name), ask the user which before you save; do not pick one.";
+    const proposed = "A value SAP proposes is not open.";
     const on = writeRule(policyFromEnv({ SAP_WRITE: "on" }));
     expect(on).toContain("runs: writing is on");
-    expect(on).toContain(ask);
-    expect(on.length).toBeLessThan(260);
+    expect(on).toContain(`${ask} ${proposed}`);
+    expect(on.length).toBeLessThan(320);
+    // The CLI agent never reads the server instructions: both skills carry the same rule under "on".
+    for (const skill of ["skills/sap-ui-automation/SKILL.md", "skills/sap-ui-automation-cli/SKILL.md"]) {
+      const text = readFileSync(join(import.meta.dir, "..", skill), "utf8").replace(/\s+/g, " ");
+      expect(text).toContain(ask);
+      expect(text).toContain(proposed);
+    }
     // Writing off: the write is refused anyway and the user saves; the rule stays as it was.
     expect(writeRule(off)).not.toContain(ask);
     expect(writeRule(off)).toContain("is refused: the user has set writing off");

@@ -150,8 +150,11 @@ Saving, posting, releasing and deleting change the system for real. The
 user's `SAP_WRITE` setting decides what happens:
 
 - **on** (default): the action runs, and the user's approval of your
-  command is the check. Only perform a save the user requested. Afterwards
-  say what you saved, with the document number.
+  command is the check. Only perform a save the user requested. If the
+  task's words match two entries (two storage locations with the same
+  name), ask the user which before you save; do not pick one. A value SAP
+  proposes is not open. Afterwards say what you saved, with the document
+  number.
 - **off** (read-only): the action is refused. The answer names the control the
   user presses (label and id). Where it says stop, ask them to press it, say
   what you prepared and stay on the screen; the document stays locked until
