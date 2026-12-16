@@ -8,7 +8,8 @@
  * for company code 1000 and answered that it had only that one (bench 2026-12-15, SAP-137). Agents asked for
  * "a row filter on a column value (e.g. VKORG=1710)" in 8 runs: a term `<column>=<value>` matches the rows
  * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or "yes" ticked, "" or "no" not; SAP-151); a
- * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns). Any other term,
+ * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns); when no cell is the value, the cells that
+ * hold it are named (SAP-152). Any other term,
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either.
  */
 import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
@@ -170,6 +171,37 @@ function compare(cell: Cell, value: string): boolean | string {
   if (/^x$/i.test(t) && TICKED.includes(want)) return true;
   if (!t && want && UNTICKED.includes(want)) return `the cell is blank, a checkbox not ticked or an empty text: "<column>=" finds blank cells`;
   return false;
+}
+
+/**
+ * The cells of `cells` that hold `value` but are not it: a text cell, a value of two characters at least, no `*`.
+ * A term matches the whole cell, and "View=Accounting" answered "no row matches" next to "Accounting 1" and
+ * "Accounting 2": the agent took it for no Accounting view (open-ended set 2026-12-16, SAP-152).
+ */
+function holding(cells: Cell[], value: string): string[] {
+  const want = plain(value);
+  if (want.length < 2 || want.includes("*")) return [];
+  return cells.filter((c) => !c.kind && !/^\[[xX ]?\]/.test(c.v.trim()) && plain(c.v).includes(want)).map((c) => c.v.trim().replace(/^"(.*)"$/, "$1").trim());
+}
+
+/** The most runs of rows, and of cell texts, a near miss names. */
+const NEAR_RUNS = 8;
+const NEAR_TEXTS = 3;
+
+/**
+ * The line that names the cells holding a term's value that matched none: "rows 20-21 hold "Accounting" in column
+ * View, not as the whole cell ("Accounting 1", "Accounting 2"): "View=Accounting*" finds them".
+ */
+function nearLine(t: { col: string; value: string }, near: Map<number, string>): string {
+  const ns = [...near.keys()].sort((x, y) => x - y);
+  const runs = spans(ns).split(",");
+  const texts = [...new Set(ns.map((n) => near.get(n) ?? ""))];
+  const want = plain(t.value);
+  const low = texts.map((x) => x.toLowerCase());
+  const pattern = low.every((x) => x.startsWith(want)) ? `${t.value}*` : low.every((x) => x.endsWith(want)) ? `*${t.value}` : `*${t.value}*`;
+  const where = runs.length > NEAR_RUNS ? `${ns.length} rows (${runs.slice(0, NEAR_RUNS).join(",")},...) hold` : ns.length === 1 ? `row ${ns[0]} holds` : `rows ${runs.join(",")} hold`;
+  const shown = `${texts.slice(0, NEAR_TEXTS).map((x) => JSON.stringify(x)).join(", ")}${texts.length > NEAR_TEXTS ? ", ..." : ""}`;
+  return `${where} ${JSON.stringify(t.value)} in column ${t.col}, not as the whole cell (${shown}): ${JSON.stringify(`${t.col}=${pattern}`)} finds ${ns.length === 1 ? "it" : "them"}`;
 }
 
 /** The verdict of the cells of a row in a term's column: a match in any, else why one says nothing, else none. */
@@ -441,6 +473,16 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     doubts.set(t, by);
     by.set(why, (by.get(why) ?? new Set<number>()).add(n));
   };
+  // The cells that hold a term's value but are not it, by term and row (SAP-152).
+  const nears = new Map<Term, Map<number, string>>();
+  const nearOf = (t: Term, cells: Cell[], n: number) => {
+    if (!("col" in t)) return;
+    const got = holding(cells, t.value);
+    if (!got.length) return;
+    const by = nears.get(t) ?? new Map<number, string>();
+    nears.set(t, by);
+    if (!by.has(n)) by.set(n, got[0] ?? "");
+  };
   const byColumn = new Map<string, Map<number, string>>();
   const byText = new Map<number, string[]>();
   let unsearched: number[] = [];
@@ -474,6 +516,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
               inCol.set(row.n, bodyOf(onlyColumns({ ...p, rows: [row] }, [t.col]).rows[0]?.text ?? ""));
             }
             else if (typeof v === "string") doubt(t, v, row.n);
+            else nearOf(t, cells, row.n);
           }
         }
       // Read, the column holds no match in those rows: known all the same.
@@ -562,6 +605,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
             hit = true;
             hits.add(t);
           } else if (typeof v === "string") doubt(t, v, row.n);
+          else nearOf(t, cells, row.n);
           continue;
         }
       }
@@ -593,6 +637,11 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       if (left.length) unsure.push(`${left.length === 1 ? "row" : "rows"} ${spans(left)} not compared to ${JSON.stringify(t.text)}: in column ${t.col}, ${why}`);
     }
   }
+
+  // A term that matched no row, whose value some cells hold: those cells, and the term that finds them.
+  const near = [...nears].filter(([t]) => "col" in t && !hits.has(t)).map(([t, by]) => nearLine(t as { col: string; value: string }, by));
+  const nearText = near.length ? `${near.join("; ")}.` : "";
+  const cap = (x: string) => `${x.charAt(0).toUpperCase()}${x.slice(1)}`;
 
   // "cols": the columns in view kept as a read keeps them (core/rows.ts onlyColumns), the cells out of view by title.
   // Before, a column out of view in "cols" was looked for in the first read's legend, which has only those in view:
@@ -674,7 +723,12 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     .join(" ")
     .trim();
   // Not everything searched: said with the count, with what was not and how to go on.
-  const where = gaps.length ? ` in ${span}, not all searched: ${gaps.join("; ")}.${tail ? ` ${tail.charAt(0).toUpperCase()}${tail.slice(1)}` : ""}` : ` among ${span}${tail ? `; ${tail}` : "."}`;
+  // A near miss (SAP-152) right after the count it explains, before where the control is.
+  const where = gaps.length
+    ? ` in ${span}, not all searched: ${gaps.join("; ")}.${nearText ? ` ${cap(nearText)}` : ""}${tail ? ` ${cap(tail)}` : ""}`
+    : nearText
+      ? ` among ${span}; ${nearText}${tail ? ` ${cap(tail)}` : ""}`
+      : ` among ${span}${tail ? `; ${tail}` : "."}`;
   // A column in "cols" out of view that no match showed: the read that gives it.
   const notShown = colsOff.filter((c) => !shownOff.has(c.trim().toLowerCase()));
   const offCols = notShown.length && found ? `${notShown.join(", ")} out of view: sap_look ${JSON.stringify({ id, rows: `${from}-${Math.max(from, readTo)}`, cols: notShown.join(",") })} reads ${notShown.length === 1 ? "it" : "them"}` : "";

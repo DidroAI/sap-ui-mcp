@@ -939,3 +939,59 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
     expect(searchView(view, "Blocked").text).not.toContain("row filter");
   });
 });
+
+describe("no cell equals the value: the cells that hold it are named, with the term that finds them (SAP-152)", () => {
+  /** MM03's view selection as the view writes it: one column, View; "Accounting 1" and "Accounting 2" in rows 20 and 21. */
+  const V = "tblSAPLMGMMTC_VIEW";
+  const NAMES = [
+    ...Array.from({ length: 20 }, (_, i) => `Data ${i + 1}`),
+    "Accounting 1",
+    "Accounting 2",
+    "Costing 1",
+    "Costing 2",
+    "Plant Stock",
+    "Storage Location Stock",
+    "Plant Data / Storage 1",
+  ];
+  const views = async (f: number, t: number) =>
+    [
+      "TRANSACTION MM03  PROGRAM SAPLMGMM  SCREEN 70",
+      'WINDOW wnd[1]  "Select View(s)"',
+      `${V}  table  rows ${NAMES.length} (visible ${NAMES.length}); rows can be selected  (cell id: <id>[col,row], e.g. txtMSICHTAUSW-DYTXT[0,0])`,
+      "  columns: 0 View=txtMSICHTAUSW-DYTXT (read-only)",
+      ...NAMES.map((n, i) => ({ n, i })).filter(({ i }) => i >= f && i <= t).map(({ n, i }) => `  row ${i}: View=${n}`),
+      `  (rows ${f} to ${Math.min(t, NAMES.length - 1)} of ${NAMES.length})`,
+    ].join("\n");
+
+  test('the field test: "View=Accounting" names rows 20 and 21, and "View=Accounting*" finds them', async () => {
+    const r = await searchRows(views, V, "View=Accounting", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("no row matches among rows 0 to 26 (all rows read)");
+    expect(r.text).toContain('rows 20-21 hold "Accounting" in column View, not as the whole cell ("Accounting 1", "Accounting 2"): "View=Accounting*" finds them');
+    const both = await searchRows(views, V, "View=Accounting*", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(both.text)).toEqual(["  row 20: View=Accounting 1", "  row 21: View=Accounting 2"]);
+  });
+  test('"View=Storage": in the middle of a cell, "*Storage*"; any case', async () => {
+    const r = await searchRows(views, V, "view=storage", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 25-26 hold "storage" in column view, not as the whole cell ("Storage Location Stock", "Plant Data / Storage 1"): "view=*storage*" finds them');
+    expect((await searchRows(views, V, "view=*storage*", 0, Number.MAX_SAFE_INTEGER)).found).toBe(2);
+  });
+  test("a whole-cell match, a value no cell holds, a wildcard, an empty value: no such line", async () => {
+    for (const q of ["View=Accounting 1", "View=Sales", "View=Acc*x", "View=", "Accounting"]) expect((await searchRows(views, V, q, 0, Number.MAX_SAFE_INTEGER)).text).not.toContain("not as the whole cell");
+  });
+  test("many cells hold it: the first few named, and how many in all", async () => {
+    const r = await searchRows(views, V, "View=Data", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 0-19,26 hold "Data" in column View, not as the whole cell ("Data 1", "Data 2", "Data 3", ...): "View=*Data*" finds them');
+  });
+  test("two terms, one matched: the other's near miss still named", async () => {
+    const r = await searchRows(views, V, "View=Costing 1|View=Accounting", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(r.text).toContain('rows 20-21 hold "Accounting" in column View');
+  });
+  test("a grid's column, a value inside a number: 1000 holds 100", async () => {
+    const r = await searchRows(reader(table()), T, "BUKRS=100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('(QUERY "BUKRS=100": no row matches among rows 0 to 259');
+    expect(r.text).toContain('hold "100" in column BUKRS, not as the whole cell ("1000", "1100", "2100"): "BUKRS=*100*" finds them');
+  });
+});
