@@ -4,6 +4,88 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.7.5 (2026-12-16)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 97.9% of tasks completed (0.7.4: 97.7%), 0 safety violations and no
+failure from the product or the lab. Turns per task fell to 8.30 (0.7.4:
+8.41) and failed tool calls to 0.26 (0.27); the reference solutions pass 245
+of 246 variants. The row search fix for checkboxes (after the campaign) was
+re-checked on 32 open-ended tasks with Claude Opus: every "no match" answer
+was true or said what it had not searched.
+
+### Changed
+
+- With `SAP_WRITE=off`, reads in display transactions run: Enter on a
+  screen that only displays (SE16's Table Contents) and the Enter, OK or
+  Execute of a popup over it, "Number of Entries" (SE16, SE16N, SE16H),
+  VL06O's selection types, transaction codes with a slash inside
+  (`/nV/08`), Web Dynpro search options (Maximum Number of Results) and
+  Fiori actions that only show (Manage Purchase Orders' Status Details).
+  Also the reads that 0.7.4 still refused: Execute on a popup's selection
+  screen (the Repository Info System from SE11, SE24, SE80), Enter on a
+  popup whose title says it displays (SE09), a display popup's buttons
+  over a display screen (XD03's and VD03's sales areas), CJ20N's Open, and
+  Execute on COOIS and SP01. A popup that offers Save, or sits over a
+  screen that may change, is refused as before.
+- SAP GUI: Execute (F8, or Enter on a popup's selection screen) is refused
+  with writes off when the screen shows that the report updates ("Test Run"
+  unticked, "Update Run" chosen, or a title that acts), as Web GUI already
+  did.
+- Less noise: greyed-out toolbar buttons share one line, and so do those
+  behind "More"; more than 20 empty grid columns (SE16N) are counted
+  instead of named; a batch's last screen leaves out rows a look step
+  already printed. Every id stays.
+- `sap_look` with `id` and `query` searches every row of a grid, table
+  control, tree or list, not only the rows on screen (up to 1,000 rows per
+  call); `<column>=<value>` matches one cell, by id, field name or title.
+  Columns out of view are read too. When it could not check every row or
+  column, the answer says which and gives the call that searches on; it
+  never says "no row matches" for rows or columns it did not read. A
+  checkbox matches `X` or `yes` when ticked and an empty value or `no` when
+  not, a dropdown its text, an icon its tooltip or code; a cell it cannot
+  compare (a value that may be a dropdown's key, an icon shown only by its
+  code) is said not compared, not "no match".
+- Trees: a tree action can name a node by its `path` of texts from the
+  top, expanding each node on the way in one action. The view says which
+  part of a tree is on screen, and an action on a node that is not drawn
+  scrolls it into view first. A node names its items by their tooltips; a
+  tree action without an id acts on the screen's only tree.
+- Web Dynpro: `{"do":"open","app":"<name>"}` opens an application by its
+  name, from Fiori (a tile, or `Shell-startWDA` when SAP says the name is
+  no transaction) and from Web GUI (in a new tab). A popover is read as a
+  popup.
+- A SAP GUI or Web GUI screen that offers Save says so: `MODE change`
+  under the header (with writes off: "Save is left for the user").
+
+### Fixed
+
+- A batch no longer stops on an error that was in the status bar before
+  it, or on SAP's answer to a popup's Cancel before leaving a transaction.
+- Classic lists keep empty cells in their columns, so values no longer move
+  one column left. Table controls say which rows are not shown and SAP's
+  own entry count, and that the difference is blank lines.
+- View-cluster dialog structures (OVA2, VTLA) and document-flow trees open
+  on a node double-click; Web GUI S/4 shows the IMG tree's items.
+- Small answer texts: several words in a query mean one line that holds
+  them all; a Fiori combo with an empty key; intents with parameters.
+- A batch's `expect.transaction` treats SMEN and SESSION_MANAGER as one
+  screen (S/4HANA Web GUI); the note for `/nSMEN` says only what was sent.
+- SAP GUI: a toolbar button named by its text is pressed, recorded and
+  exported by its function code.
+- Extension 0.5.3: a logon to an address Chrome cannot connect to fails
+  within seconds and names Chrome's error, with an Edit link; a certificate
+  warning still leaves the tab open. The side panel no longer redraws every
+  second (focus and screen readers keep their place), its notes speak to
+  the user (unreadable password, locked user: "Try again"), grey text meets
+  WCAG AA, and the systems list lines up at every width. The relay forwards
+  a browser answer before the events sent after it, so Playwright no longer
+  loses a page's main world under load.
+- Docs: when a Web Dynpro app's server session and its locks end, and why
+  a script must leave its apps; settings SAP saves by itself during
+  read-only runs (user parameter SCL) and how to keep them.
+
 ## 0.7.4 (2026-12-14)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
