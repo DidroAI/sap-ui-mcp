@@ -68,6 +68,8 @@ async function load(path: string) {
 
 /** `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts. */
 export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
+  // The write setting each entry says is the one the replay runs under (the version is the caller's: cli.ts).
+  if (ledger) ledger.writes = policy.write;
   const { files, flags } = parseArgs(argv);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};

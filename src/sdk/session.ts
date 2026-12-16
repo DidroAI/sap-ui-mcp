@@ -216,6 +216,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
   ledger?.hide(ledgerSecrets.get(options) ?? {});
+  ledger?.runsUnder(policy.write, SDK_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;

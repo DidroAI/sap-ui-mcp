@@ -31,7 +31,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
-import { asJudged, isCommandField, originOf } from "./core/guard.js";
+import { asJudged, isCommandField, originOf, type WriteMode } from "./core/guard.js";
 import { type Action, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
@@ -43,6 +43,10 @@ export interface LedgerEntry {
   via: LedgerVia;
   /** The MCP client that asked ("Claude Code"), when known. */
   agent?: string;
+  /** The write setting the action ran (or was refused) under: SAP_WRITE, or a script's write option. */
+  write?: WriteMode;
+  /** The version of sap-ui-automation that sent it. */
+  version?: string;
   outcome: "ran" | "failed" | "refused";
   session: string;
   surface: string;
@@ -163,6 +167,10 @@ type Watched = Driver & { [WATCHED]?: Ledger };
 export class Ledger {
   /** The MCP client's name, asked when an entry is written (it is known only after the client says it). */
   agent: (() => string) | undefined;
+  /** The write setting written in each entry: the policy's, set by whoever builds the guard (server, SDK, replay). */
+  writes: WriteMode | undefined;
+  /** The version written in each entry: the server's or the SDK's. */
+  version: string | undefined;
   private warned = false;
   /** Values masked besides the environment's secrets: the secret-named variables of a replay or test (`hide`). */
   private readonly secrets: string[] = [];
@@ -196,13 +204,19 @@ export class Ledger {
     return String(mask({ action: { ...actionOf(action), value } }, this.env, this.secrets, { blind, learn }).action.value);
   }
 
-  write(e: Omit<LedgerEntry, "at" | "via" | "agent">, blind = false, via: LedgerVia = this.via): void {
+  /** The write setting and the version the actions run under, written in each entry from now on. */
+  runsUnder(write: WriteMode, version: string): void {
+    this.writes = write;
+    this.version = version;
+  }
+
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent" | "write" | "version">, blind = false, via: LedgerVia = this.via): void {
     const at = this.now();
     // A person's step is no agent's.
     const agent = via === "person" ? undefined : this.agent?.();
     // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
     const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
-    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
+    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...(this.writes ? { write: this.writes } : {}), ...(this.version ? { version: this.version } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
     try {
       // Owner only, as the other local state: it holds typed values, the SAP user and system.
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -309,13 +323,26 @@ export function ledgerFromEnv(via: LedgerVia, env: Record<string, string | undef
   const mode = (env.SAP_LEDGER?.trim() || "on").toLowerCase();
   if (mode !== "on" && mode !== "off") throw new Error(`SAP_LEDGER must be on or off (got "${env.SAP_LEDGER}")`);
   if (mode === "off") return undefined;
-  return new Ledger(env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env), via, undefined, env);
+  const ledger = new Ledger(env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env), via, undefined, env);
+  // As policyFromEnv reads it (confirm was removed and reads as off); a caller with a policy sets it again (runsUnder).
+  const w = (env.SAP_WRITE?.trim() || "on").toLowerCase();
+  if (w === "on" || w === "off" || w === "confirm") ledger.writes = w === "on" ? "on" : "off";
+  return ledger;
 }
 
-export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--json] [--path]
+export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]
                                 what was sent to SAP or refused, one line each (today by default): when, ran / failed /
-                                refused, system, transaction, the action, SAP's status bar after it. --json: the lines as
-                                written; --path: where the ledger is. SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it`;
+                                refused, system, transaction, the action, SAP's status bar after it, SAP_WRITE. --writes:
+                                only the actions that may have written; --json: the lines as written; --path: where the
+                                ledger is. SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it`;
+
+/**
+ * An action that may have written: it ran or failed (a failure may come after SAP saved) and the guard rated it
+ * "commit", or nobody rated it (a step the server sent itself, a person's step), so the ledger cannot tell.
+ */
+export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk">): boolean {
+  return e.outcome !== "refused" && (e.risk === "commit" || e.risk === undefined);
+}
 
 /** One entry as a line a person reads. */
 export function ledgerLine(e: LedgerEntry): string {
@@ -328,14 +355,15 @@ export function ledgerLine(e: LedgerEntry): string {
     .join(" ");
   const where = [e.system ? `${e.system}${e.client ? `/${e.client}` : ""}` : e.origin, e.transaction].filter(Boolean).join(" ");
   const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : "") : `→ ${e.note ?? ""}`;
-  return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${e.risk === "commit" ? " (may write)" : ""}`, tail, `· ${e.agent ?? e.via}`].filter(Boolean).join("  ");
+  const rating = e.risk === "commit" ? " (may write)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
+  return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${rating}`, tail, `· ${e.agent ?? e.via}${e.write ? `, writes ${e.write}` : ""}`].filter(Boolean).join("  ");
 }
 
 /** `sap-ui-automation ledger`: prints a day of the ledger. */
 export async function ledgerCommand(argv: string[], env: Record<string, string | undefined> = process.env, out: (s: string) => void = console.log): Promise<number> {
   const dir = env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env);
-  const unknown = argv.filter((a, n) => a.startsWith("-") && !["--day", "--json", "--path"].includes(a) && argv[n - 1] !== "--day");
-  if (unknown.length) throw new Error(`Unknown option ${unknown[0]}: use --day YYYY-MM-DD, --json or --path.`);
+  const unknown = argv.filter((a, n) => a.startsWith("-") && !["--day", "--writes", "--json", "--path"].includes(a) && argv[n - 1] !== "--day");
+  if (unknown.length) throw new Error(`Unknown option ${unknown[0]}: use --day YYYY-MM-DD, --writes, --json or --path.`);
   if (argv.includes("--path")) return out(dir), 0;
   const i = argv.indexOf("--day");
   const day = i >= 0 ? argv[i + 1] : new Date().toISOString().slice(0, 10);
@@ -349,17 +377,27 @@ export async function ledgerCommand(argv: string[], env: Record<string, string |
     out(`Nothing in the ledger for ${day} (${file}).${off ? " SAP_LEDGER=off: nothing is written." : ""}`);
     return 0;
   }
+  const writes = argv.includes("--writes");
+  let shown = 0;
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
-    if (argv.includes("--json")) {
-      out(raw);
-      continue;
-    }
+    let e: LedgerEntry | undefined;
     try {
-      out(ledgerLine(JSON.parse(raw) as LedgerEntry));
-    } catch {
-      out(`(a line that is not JSON: ${raw.slice(0, 80)})`);
+      const v = JSON.parse(raw) as LedgerEntry;
+      if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
+    } catch {}
+    // A line that cannot be read may be a write: --writes keeps it.
+    if (writes && e && !mayHaveWritten(e)) continue;
+    shown++;
+    if (argv.includes("--json")) out(raw);
+    else {
+      let line: string | undefined;
+      try {
+        if (e) line = ledgerLine(e);
+      } catch {}
+      out(line ?? `(a line that is not a ledger entry: ${raw.slice(0, 80)})`);
     }
   }
+  if (writes && !shown) out(`No action that may have written on ${day}.`);
   return 0;
 }
