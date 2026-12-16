@@ -700,7 +700,7 @@ export function stripTab(screen: Screen, strip: Control, value: unknown): Contro
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
   // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
   const inv = invoked(screen, action, target);
-  const run = codeRun({ tcode: screen.transaction, program: screen.program }, action, inv);
+  const run = codeRun({ tcode: screen.transaction, program: screen.program, popupProgram: (screen.activeWindow ?? "wnd[0]") !== "wnd[0]" }, action, inv);
   if (run) return run;
   const a = judge(screen, action, target);
   if (a.risk !== "commit") return a;
