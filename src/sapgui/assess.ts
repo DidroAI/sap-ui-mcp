@@ -31,7 +31,7 @@
 import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -196,7 +196,7 @@ function isMessagePopup(screen: Screen, windowId: string): boolean {
   const input = (c: Control) => c.type === "GuiShell" || (INPUT_TYPES.has(c.type) && c.changeable !== false) || (c.type === "GuiButton" && c.id.includes("/usr/"));
   if (w.controls.some(input)) return false;
   const lines = w.controls.filter((c) => c.type === "GuiLabel" || c.type === "GuiTextField").map((c) => clean(c.text)).filter(Boolean);
-  return lines.length > 0 && !commitWord(clean(w.title), ...lines);
+  return lines.length > 0 && !screenCommitWord(clean(w.title), ...lines);
 }
 
 /** Does this button of a popup decline what the popup asks? Cancel by its key, or No, Cancel, Back... by its text. */

@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -458,7 +458,7 @@ function isMessagePopup(w: ViewWindow | undefined): boolean {
   if (!w || w.number === 0) return false;
   if (w.controls.some((c) => INPUT_KINDS.has(c.kind) || (c.kind === "button" && c.id.includes("/usr/")))) return false;
   const lines = w.controls.filter((c) => c.kind === "label").map((c) => c.text);
-  return lines.length > 0 && !commitWord(w.title, ...lines);
+  return lines.length > 0 && !screenCommitWord(w.title, ...lines);
 }
 
 /**

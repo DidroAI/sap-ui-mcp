@@ -759,11 +759,37 @@ const namesSign = (t: string, m: RegExpExecArray) => /^sign$/i.test(m[0]) && (SI
 const IMPORT_RECORD = /^\s+(?:overview|history|logs?)(?![\p{L}\p{N}])/iu;
 const namesImportRecord = (t: string, m: RegExpExecArray) => /^import$/i.test(m[0]) && IMPORT_RECORD.test(t.slice(m.index + m[0].length));
 
+/**
+ * SAP-97's meanings: on a button, a menu entry or a key they name what it does ("Transfer", "Sign", "Generate"). In a
+ * window title or a message line they are as often nouns ("Data Transfer Settings", "The sign of the amount is
+ * negative", "Generate the list first"), so screenWords does not read them there.
+ */
+const CONTROL_ONLY: ReadonlySet<string> = new Set(["finalize or commit", "sign", "transfer", "generate or convert"]);
+
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
+  return commitIn(false, texts);
+}
+
+/**
+ * commitWord for what a screen says rather than what a control is labelled: a window title or message lines, where
+ * they decide whether a screen only displays or a popup is only a message. Without CONTROL_ONLY's meanings, so that a
+ * noun there ("Display Data Transfer", "Sign must be + or -") does not turn a read into a write; a line that asks
+ * ("Transfer the stock?") is read with all of them.
+ */
+export function screenCommitWord(...texts: (string | undefined)[]): string | undefined {
+  for (const text of texts) {
+    const means = commitIn(!/\?\s*$/.test(clean(text)), [text]);
+    if (means) return means;
+  }
+  return undefined;
+}
+
+function commitIn(screen: boolean, texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
     for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
+        if (screen && CONTROL_ONLY.has(means)) continue;
         re.lastIndex = 0;
         for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m) && !namesTransfer(t, m) && !namesSign(t, m)) return means;
       }
@@ -872,7 +898,7 @@ const CHANGE_TITLE_RE = wholeWords([
 export function displayTitle(language: string | undefined | null, title: string | undefined): boolean {
   if (!languageCovered(language)) return false;
   const t = clean(title);
-  return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !commitWord(t);
+  return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !screenCommitWord(t);
 }
 
 /** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
@@ -907,7 +933,7 @@ export function displayTransaction(tcode: string | undefined): boolean {
 export function displayScreen(language: string | undefined | null, title: string | undefined, tcode: string | undefined): boolean {
   if (displayTitle(language, title)) return true;
   if (!languageCovered(language) || !displayTransaction(tcode)) return false;
-  return !CHANGE_TITLE_RE.test(clean(title)) && !commitWord(title);
+  return !CHANGE_TITLE_RE.test(clean(title)) && !screenCommitWord(title);
 }
 
 // ---- documents being created, before their first save --------------------------------
@@ -964,6 +990,8 @@ const COPY_RE = /(?<![\p{L}\p{N}])(copy|copies|kopieren|kopiert|copier|copie|cop
 export function draftEdit(text: string): boolean {
   const t = clean(text);
   const means = commitWord(t);
+  // Any other commit word beside the line edit is that commit ("Delete and Sign", "Create and Finalize").
+  if (means !== undefined && commitBesides([...DRAFT_EDITS], t)) return false;
   COPY_RE.lastIndex = 0;
   const copies = COPY_RE.test(t);
   COPY_RE.lastIndex = 0;
@@ -1097,13 +1125,13 @@ export function removesViewCriterion(language: string | undefined | null, text: 
 const OPTION_DIALOG_RE =
   /^(?:(?:define|maintain|choose|select)\s+)?selection\s+options?$|^selektionsoptionen(?:\s+(?:festlegen|pflegen|auswählen|wählen))?$|^(?:(?:définir|choisir)\s+(?:les\s+)?)?options?\s+de\s+sélection$|^(?:(?:definir|seleccionar)\s+)?opciones\s+de\s+selección$/iu;
 export function optionDialog(language: string | undefined | null, title: string | undefined): boolean {
-  if (!languageCovered(language) || commitWord(title)) return false;
+  if (!languageCovered(language) || screenCommitWord(title)) return false;
   return OPTION_DIALOG_RE.test(clean(title));
 }
 
 /** Is a popup's title that of a dialog that only changes how a list looks: filter, sort, layout (not saving one)? */
 export function viewDialog(language: string | undefined | null, title: string | undefined): boolean {
-  if (commitWord(title)) return false;
+  if (screenCommitWord(title)) return false;
   const means = safeWord(language, title);
   return means === "filter" || means === "sort" || means === "list layout";
 }

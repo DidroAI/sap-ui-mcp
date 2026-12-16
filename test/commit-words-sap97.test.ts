@@ -9,8 +9,9 @@ import { normalizeAction } from "../src/core/action.js";
 import { decide, merelyUnknown, policyFromEnv } from "../src/core/guard.js";
 import type { Assessment } from "../src/core/types.js";
 import type { DiagScreen, DiagWindow } from "../src/diag/index.js";
-import { commitWord, displayTitle, safeWord } from "../src/core/words.js";
+import { commitWord, displayTitle, draftEdit, safeWord } from "../src/core/words.js";
 import { assessAction as fioriAssess } from "../src/fiori/risk.js";
+import type { ControlFacts } from "../src/fiori/ui5.js";
 import { assess } from "../src/sapgui/assess.js";
 import type { Control } from "../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
@@ -45,6 +46,7 @@ function ratings(text: string): [string, Assessment][] {
   ];
 }
 
+const button = (text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id: "app--ok", text, buttonType: "Default", ...more });
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const press = normalizeAction({ do: "press", id: "wnd[0]/usr/btnX" });
 
@@ -125,7 +127,6 @@ describe("SAP-97: the new commit words", () => {
     expect(commitWord("Stock Transfer Posting")).toBe("post");
     // A display title that names a transfer order still says the screen only displays.
     expect(displayTitle("EN", "Display Transfer Order 1234: Overview")).toBe(true);
-    expect(displayTitle("EN", "Transfer Stock: Display")).toBe(false);
   });
 
   test("Spanish Finalizar stays the exit it is on a popup; Finalizar la sesión still logs off", () => {
@@ -142,5 +143,110 @@ describe("SAP-97: the new commit words", () => {
       }
     for (const text of ["Back", "Display"])
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "navigate", true]);
+  });
+});
+
+/**
+ * Review of #212: the new words are read on what a control is labelled, not as nouns in what a screen says. A message
+ * popup that names a transfer or a sign is still only a message (its Enter acknowledges it), a display title that
+ * names one still displays; a question that asks for one, a button that does one and a line edit beside one stay writes.
+ */
+describe("SAP-97: the new words in titles and messages", () => {
+  const MESSAGES: [string, string][] = [
+    ["Error", "Sign must be + or -"],
+    ["Information", "Transfer not possible: bin 01 is locked"],
+    ["Error", "Generate the program first"],
+    ["Information", "Convert the document before you continue"],
+    ["Error", "Commit work failed"],
+    ["Information", "Data transfer completed"],
+    ["Transfer Data", "Specify a plant"],
+  ];
+  const ctl = (id: string, type: string, text: string, more: Partial<Control> = {}): Control => ({ id, type, name: id.split("/").pop() ?? id, text, tip: "", ...more });
+  const comPopup = (title: string, line: string, body: Control[] = []) => ({
+    transaction: "VA02",
+    program: "SAPMV45A",
+    screen: "4001",
+    language: "EN",
+    activeWindow: "wnd[1]",
+    windows: [
+      { id: "wnd[0]", title: "Change Sales Order", controls: [ctl("wnd[0]", "GuiMainWindow", "")] },
+      {
+        id: "wnd[1]",
+        title,
+        controls: [
+          ctl("wnd[1]", "GuiModalWindow", title),
+          ctl("wnd[1]/usr/txtMESSTXT1", "GuiTextField", line, { changeable: false }),
+          ...body,
+          ctl("wnd[1]/tbar[0]/btn[0]", "GuiButton", "", { tip: "Confirm   (Enter)" }),
+        ],
+      },
+    ],
+  });
+  const webPopup = (title: string, line: string, body: string[] = []) =>
+    [...WEB, `WINDOW wnd[1]  "${title}"`, `wnd[1]/usr/txtMESSTXT1  label  ${line}`, ...body, "wnd[1]/tbar[0]/btn[0]  button  Confirm (Enter)"].join("\n");
+  const diagPopup = (title: string, line: string): DiagScreen => {
+    const s = diag("Back");
+    const popup = {
+      ...s.windows[0],
+      index: 1,
+      modal: true,
+      title,
+      program: "SAPMSDYP",
+      dynpro: "0010",
+      toolbar: [{ vkey: 0, key: "Enter", text: "Confirm", tooltip: "", icon: "", enabled: true }],
+      keys: [{ vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }],
+      elements: [{ kind: "field", name: "MESSTXT1", text: line, row: 0, col: 5, width: 50, input: false, hidden: false, path: [], etype: 130 }],
+    } as unknown as DiagWindow;
+    return { ...s, windows: [s.windows[0] as DiagWindow, popup] } as DiagScreen;
+  };
+  const enter = normalizeAction({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
+  const key0 = normalizeAction({ do: "key", key: 0 });
+
+  test("Confirm on a message popup that names one acknowledges the message, on SAP GUI, Web GUI and DIAG", () => {
+    for (const [title, line] of MESSAGES) {
+      const com = comPopup(title, line);
+      const target = com.windows[1]?.controls.find((c) => c.id === "wnd[1]/tbar[0]/btn[0]");
+      const rated: [string, Assessment][] = [
+        ["com", assess(com, enter, target)],
+        ["web", webAssess(enter, webPopup(title, line), [], { language: "EN" })],
+        ["diag", assessDiag(diagPopup(title, line), key0)],
+      ];
+      for (const [surface, r] of rated) expect([line, surface, r.reason.includes("acknowledges the message"), decide(off, enter, r).run]).toEqual([line, surface, true, true]);
+    }
+  });
+
+  test("a popup that asks for one is still a write: its question, and a Yes in its body", () => {
+    for (const line of ["Transfer the stock?", "Do you want to sign the document?"]) {
+      const com = comPopup("Question", line);
+      const target = com.windows[1]?.controls.find((c) => c.id === "wnd[1]/tbar[0]/btn[0]");
+      expect([line, decide(off, enter, assess(com, enter, target)).run]).toEqual([line, false]);
+      expect([line, decide(off, enter, webAssess(enter, webPopup("Question", line), [], { language: "EN" })).run]).toEqual([line, false]);
+      expect([line, decide(off, key0, assessDiag(diagPopup("Question", line), key0)).run]).toEqual([line, false]);
+      const yes = normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" });
+      const withYes = comPopup("Transfer Stock", line, [ctl("wnd[1]/usr/btnSPOP-OPTION1", "GuiButton", "Yes")]);
+      expect([line, decide(off, yes, assess(withYes, yes, withYes.windows[1]?.controls.find((c) => c.id === "wnd[1]/usr/btnSPOP-OPTION1"))).run]).toEqual([line, false]);
+    }
+  });
+
+  test("a display title that names one still displays; a button that does one there is still refused", () => {
+    for (const title of ["Display Data Transfer", "Display Bank Transfer 100", "Display Archive Files: Generate", "Display Sign Logic", "Display Commit Log", 'Display View "Data Transfer Settings": Details'])
+      expect([title, displayTitle("EN", title)]).toEqual([title, true]);
+    const view = (title: string, button: string) => ["TRANSACTION SM30  PROGRAM SAPLSVIM  SCREEN 0101  SYSTEM XYZ (100) host", `WINDOW wnd[0]  "${title}"`, "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back (F3)", `wnd[0]/usr/btnX  button  ${button}`].join("\n");
+    for (const title of ['Display View "Data Transfer Settings": Details', "Display Bank Transfer 100", "Display Standard Order 100"]) {
+      const partner = webAssess(press, view(title, "Partner"), [], { language: "EN" });
+      expect([title, partner.reason, decide(off, press, partner).run]).toEqual([title, 'button "Partner" on a screen that only displays', true]);
+      for (const write of ["Transfer", "Generate", "Sign"]) expect([title, write, decide(off, press, webAssess(press, view(title, write), [], { language: "EN" })).run]).toEqual([title, write, false]);
+    }
+  });
+
+  test("on an unsaved new document, a line edit beside one of them is that write", () => {
+    for (const t of ["Delete and Sign", "Create and Finalize", "Delete and Commit", "Delete and Transfer", "Lock and Generate"]) expect([t, draftEdit(t)]).toEqual([t, false]);
+    for (const t of ["Delete", "Create item", "Delete item"]) expect([t, draftEdit(t)]).toEqual([t, true]);
+  });
+
+  test("Fiori: OK of an error that names one is refused with the way out", () => {
+    const ok = button("OK", { dialog: { type: "sap.m.MessageBox", title: "Error", text: "Transfer failed: plant 1010 is blocked" } });
+    const r = fioriAssess(normalizeAction({ do: "press", id: "x" }), ok, { language: "en-US" });
+    expect([r.risk, r.reason.includes("press its Cancel or Close, or key Escape")]).toEqual(["commit", true]);
   });
 });
