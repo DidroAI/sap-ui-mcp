@@ -285,6 +285,18 @@ const PARTS_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann)(?![
 const closesView = viewCloser(VIEW_PARTS, ["display", "help", "show information", "value help", "filter", "sort", "print preview", "preview", "find"]);
 
 /**
+ * Two nouns joined by a "/" that name one object, after a display verb: "Display request/task" (SE09, SE10; field
+ * test 2026-12-16) shows a transport request or one of its tasks. Only the pairs listed: an unknown word may be a
+ * function ("Display G/L/Settle"), so a "/" before it still joins two functions.
+ */
+const NOUN_PAIRS = new Set(["request/task", "auftrag/aufgabe", "ordre/tâche", "orden/tarea"]);
+const NOUN_PAIR_RE = /(?<![\p{L}\p{N}/])(\p{L}+)\/(\p{L}+)(?![\p{L}\p{N}/])/gu;
+function nounPairs(text: string): string {
+  if (!(SHOW_FIRST_RE.test(text) || SHOW_LAST_RE.test(text))) return text;
+  return text.replace(NOUN_PAIR_RE, (m: string, a: string, b: string) => (NOUN_PAIRS.has(m.toLowerCase()) ? `${a} ${b}` : m));
+}
+
+/**
  * Does a safe word make this label safe? `true` when it does; the reason when
  * the label holds a safe word and still does more; undefined when it holds none.
  */
@@ -309,7 +321,7 @@ function safeReading(language: string | undefined | null, t: string): true | str
   // A "/" or "+" in a term joins nothing ("Other G/L account", "On/Off", "(Ctrl+F10)": withoutTerms). "No" is safe
   // only as the whole label, its tail only declines ("No, do not save"): nothing is joined to it.
   if (means === "no") return true;
-  const joined = withoutTerms(t);
+  const joined = nounPairs(withoutTerms(t));
   // A key taken out may have been the only safe word ("Settle Ctrl+Enter Order"): the label's own words must hold one.
   if (!safeMeaning(language, joined)) return "only a key in it is a safe word";
   const parts = joined.split(PARTS_RE);

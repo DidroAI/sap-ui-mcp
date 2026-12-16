@@ -145,7 +145,8 @@ export function isLook(raw: unknown): boolean {
  * screen: "Enter valid date", and the fields stayed closed.
  */
 const vague = (e: Expect | undefined) => !e || Object.entries(e).every(([k, v]) => v === undefined || (k === "screen" && v === ANY) || (k === "popup" && v === true));
-const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0 || s.action.key === "Enter") && vague(s.expect) && !s.show && !s.unseen;
+/** Enter alone, or with only "show" (the screen after it, which the okcode's step then shows: SAP-149, SMEN). */
+const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0 || s.action.key === "Enter") && vague(s.expect) && !s.unseen;
 
 /**
  * The steps of a batch, each action normalised as `sap_act` normalises one.
@@ -157,7 +158,7 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  *   with "id", "rows", "cols" or "full" it is a read step (`read`): what
  *   sap_look with them answers (bench 2026-12-04: 360 such steps were sent,
  *   and each cost the agent a sap_look of its own);
- * - a bare Enter right after an okcode (read steps between do not count)
+ * - a bare Enter right after an okcode (read steps between do not count; "show" moves to the okcode)
  *   does not run: the okcode already submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
  *   document. The okcode's line says it was skipped.
@@ -201,6 +202,7 @@ export function parseBatch(input: unknown): BatchStep[] {
     // Reads between change nothing: [okcode, look id, Enter] submits twice as [okcode, Enter] does (VF01).
     if (okcode && bareEnter(step)) {
       okcode.note = SKIPPED_ENTER;
+      if (step.show) okcode.show = true;
       okcode = undefined;
       continue;
     }

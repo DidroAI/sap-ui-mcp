@@ -45,7 +45,7 @@ import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
+import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -517,6 +517,9 @@ export const RULES: Rule[] = [
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },
   { name: "discards a draft", risk: "navigate", when: (f) => discardsDraft(f) },
   { name: "leaves the page, unsaved input is lost", risk: "navigate", when: (f, ctx) => leavesWithLoss(f, ctx) },
+  // The delete icon of a token in a field ("Remove" on a filter bar's token, SAP-78): the token leaves the field's value,
+  // as the Delete key on the token does (a key the table runs in a token). Its handlers are UI5's own.
+  { name: "removes a token from a field's value", risk: "navigate", when: (f) => f.tokenOfField === true && /\.Icon$/.test(f.type) },
   { name: "press handler that writes", risk: "commit", when: (f) => (isButton(f) || isPressable(f)) && (f.handlers ?? []).some((h) => HANDLER_COMMIT.test(h)) },
   // A link to a launchpad app opens it, as open and a tile do ("Create Order" to #SalesOrder-create): the app's own buttons are judged there.
   { name: "link to a launchpad app", risk: "navigate", when: (f) => isLink(f) && onlyMoves(f) && !!appOf(address(f)) },
@@ -729,8 +732,19 @@ const FUNCTION_CODE = /dynp_okcode|dynp_no1st|okcode\s*=|(?:sap-ui2-tcode|~?tran
 function runsFunction(app: string): string | undefined {
   const rounds = decodeRounds(app);
   if (rounds === undefined) return 'the address does not decode (write a literal "%" as %25, and escape the address once), so what it does is unknown';
-  return [app, ...rounds].some((t) => FUNCTION_CODE.test(t)) ? "the address carries a function code" : undefined;
+  return [app, ...rounds].some((t) => FUNCTION_CODE.test(withoutDisplayStart(t))) ? "the address carries a function code" : undefined;
 }
+
+/**
+ * A transaction that only displays (core/words.ts DISPLAY_TCODES: ME23N, VA03...) started with "*" and nothing after
+ * its code, as the command "/*ME23N" starts it: its first screen is skipped with Enter, which opens the object for
+ * display. The okcode surfaces run "/*ME23N" with writes off; the launchpad's "Display Purchase Order Advanced"
+ * (#PurchaseOrder-display?uitype=advanced, which the server proposes for ME23N) may start it so (field test
+ * 2026-12-15). Taken out before FUNCTION_CODE is matched; a code or a field after it ("*ME23N DYNP_OKCODE=...",
+ * "*VA02 VBAK-VBELN=1"), any other transaction, or an escaped "&" after it keeps the address a function code.
+ */
+const DISPLAY_START = /((?:sap-ui2-tcode|~?transaction)=)(?:\*|%2a)([A-Z0-9_]+)(?=&|#|$)/gi;
+const withoutDisplayStart = (t: string) => t.replace(DISPLAY_START, (m: string, key: string, code: string) => (displayTransaction(code) ? `${key}${code}` : m));
 
 /**
  * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a
@@ -794,10 +808,10 @@ const HANDLER_WRITES = /save|create|post(?!al)|delet|approv|reject|release|activ
 const namedWrites = (h: string) => {
   if (h === ANONYMOUS) return false;
   // The event a handler is named for ("onSearchFieldSubmit", "onEnter") says nothing of what it does.
-  const t = handlerWords(h)
-    .filter((w) => !/^(submit|submitted|enter|change|changed|live|press|pressed|select|selected|selection)$/.test(w))
-    .join(" ");
-  return HANDLER_WRITES.test(t) || !!commitWord(t) || !!actWord(t) || ALSO.test(t);
+  const words = handlerWords(h).filter((w) => !/^(submit|submitted|enter|change|changed|live|press|pressed|select|selected|selection)$/.test(w));
+  const t = words.join(" ");
+  // A join needs a second thing: a minified name alone ("et", "e", "y") joins nothing (field test 2026-12-16, a table's search).
+  return HANDLER_WRITES.test(t) || !!commitWord(t) || !!actWord(t) || (words.length > 1 && ALSO.test(t));
 };
 /**
  * Does an input's submit handler (what Enter runs) write, as far as is known? Yes unless named for searching or moving
@@ -817,7 +831,9 @@ const submitWrites = (h: string, searchesHere: boolean) => {
  * its name says it writes, as most of them check or fill in).
  */
 function fieldRuns(f: ControlFacts, enter: boolean): string | undefined {
-  const searchesHere = !!f.inFilterBar || !!f.inValueHelp;
+  // A search field searches on Enter by its type (sap.m.SearchField's search event), whatever its handler is called
+  // ("et", minified: Fiori elements' table search, field test 2026-12-16); a handler named for a write still counts.
+  const searchesHere = !!f.inFilterBar || !!f.inValueHelp || !!f.search;
   if (enter) {
     const submit = (f.enterHandlers ?? []).find((h) => submitWrites(h, searchesHere));
     if (submit) return submit;

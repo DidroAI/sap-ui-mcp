@@ -449,6 +449,14 @@ describe("an Enter right after an okcode", () => {
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, CUSTOMER, ENTER])).toHaveLength(3);
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, { do: "look" }, ENTER])).toHaveLength(2);
   });
+  test('an Enter with only "show" after an okcode is skipped too, and the okcode shows the screen (SAP-149, SMEN)', () => {
+    // Field test 2026-12-16 (s4-easy-access): set okcd /nSESSION_MANAGER, then Enter with show, was refused as a write.
+    const steps = parseBatch([{ do: "set", id: "okcd", value: "/nSESSION_MANAGER" }, { ...ENTER, show: true }]);
+    expect(steps.map((s) => [s.n, s.action.do, s.note ?? null, s.show])).toEqual([[1, "okcode", "(skipped Enter: okcode already submits)", true]]);
+    // "unseen" or an expectation that names something still runs the Enter.
+    expect(parseBatch([{ do: "okcode", value: "/nZA03" }, { ...ENTER, show: true, unseen: true }])).toHaveLength(2);
+    expect(parseBatch([{ do: "okcode", value: "/nZA03" }, { ...ENTER, show: true, expect: { screen: "4001" } }])).toHaveLength(2);
+  });
   test("read steps between the okcode and the Enter do not count: the Enter is still skipped (VF01's extra Enter)", () => {
     const steps = parseBatch([{ do: "okcode", value: "/nVF01" }, { do: "look", id: "tblITEMS", rows: "0-5" }, { do: "look", rows: "6-9" }, ENTER]);
     expect(steps.map((s) => [s.n, s.action.do, s.note ?? null])).toEqual([

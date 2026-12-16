@@ -38,7 +38,7 @@
 import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../core/types.js";
-import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, logoffAnswerWrites, safeWord } from "../core/words.js";
+import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, logoffAnswerWrites, removesViewCriterion, safeWord } from "../core/words.js";
 import { closesView } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 
@@ -210,10 +210,25 @@ const setsSearch = (p: WdaPress) => {
   return !commitWord(text) && !actsIn(text);
 };
 
+/**
+ * A control of the select options themselves (SELECT_OPTIONS_SID) that only changes the search's conditions (field test
+ * 2026-12-16, S_EPM_FPM_PO, SAP-152): the link "Delete Condition" takes a condition out (core/words.ts
+ * removesViewCriterion), and "Clear" and "Reset" of the Adapt Filters popup empty the conditions or set them back.
+ * Nothing runs until Go; saving or deleting a saved search has buttons of its own, which are not the select options'.
+ */
+const CLEARS = words("clear|clear all|reset|leeren|zurücksetzen|réinitialiser|restablecer");
+const changesConditions = (p: WdaPress) => {
+  if (p.entry || !SELECT_OPTIONS_SID.test(p.c.sid) || (p.c.kind !== "button" && p.c.kind !== "link")) return false;
+  const t = plain(p.text);
+  if (actsIn(t) || EDIT.test(t)) return false;
+  return removesViewCriterion(p.ctx.language, t) || (CLEARS.test(t) && !commitWord(t) && t.split(/\s+/).length <= 2);
+};
+
 /** The rules that say a text writes or acts: a menu's own text counts for its entries too. */
 const WORD_RULES = new Set(["text says it writes", "opens the object for editing", "function of transport planning or charges", "names a function that acts"]);
 
 export const RULES: WdaRule[] = [
+  { name: "changes the search's conditions", risk: "navigate", when: changesConditions },
   { name: "text says it writes", risk: "commit", when: (p) => !!commitWord(plain(p.text)) },
   { name: "opens the object for editing", risk: "commit", when: (p) => EDIT.test(plain(p.text)) },
   { name: "function of transport planning or charges", risk: "commit", when: (p) => PLANNING.test(plain(p.text)) },

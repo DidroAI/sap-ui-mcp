@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { vkey, vkeyNumber } from "./keys.js";
@@ -106,6 +106,8 @@ export interface ViewControl {
   text: string;
   /** A grid or table with a row the view marks "(selected)". */
   rowSelected?: boolean;
+  /** An HTML viewer's text, its indented lines (a popup's question: POPUP_TO_CONFIRM's "Exit editing?"). */
+  lines?: string[];
 }
 export interface ViewWindow {
   number: number;
@@ -127,6 +129,7 @@ export function parseView(view: string): ViewWindow[] {
     // A row marked selected is kept on its grid: Enter on a value help copies it (popupButtonIn).
     const last = current?.controls.at(-1);
     if (last && /^ +row \d+ \(selected\)/.test(line)) last.rowSelected = true;
+    if (last?.kind === "html-viewer" && /^ +\S/.test(line) && !/^ +\(/.test(line)) (last.lines ??= []).push(line.trim());
     // A row of an open popup menu may be named by its DOM id (u1234) when the page gives it no scripting id.
     if (!current || !(line.startsWith("wnd[") || /^\S+ {2}menu {2}/.test(line))) continue;
     const [id = "", kind = "", ...rest] = line.split("  ");
@@ -332,6 +335,10 @@ const onlyScreen = (text: string): boolean => !/[\p{L}\p{N}]/u.test(bareText(tex
 function safeText(language: string | undefined, named: string): true | string | undefined {
   // Its words, not its shortcut: "Copy (Enter)" holds no safe word.
   const text = withoutShortcuts(named);
+  // A label and its tooltip, as SAP GUI judges them (core safeTexts): "Own jobs  (A list of all your jobs (Shift+F2))",
+  // whose label is a safe word only as the whole label.
+  const tipped = /^(.+?) {2}\((.+)\)\s*$/.exec(text);
+  if (tipped && safeTexts(language, tipped[1], tipped[2]) === true && !safeMeaning(language, text)) return true;
   const means = safeMeaning(language, text);
   if (!means) return undefined;
   const act = webActsIn(text);
@@ -395,7 +402,7 @@ function commitQuestion(windows: ViewWindow[], language?: string): string | unde
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(language, top.title);
   const asks = (c: ViewControl) => c.kind === "label" && !choices.has(c.text) && !(view && isTableCell(c.id));
-  const whole = [own ? top.title : "", ...top.controls.filter(asks).map((c) => c.text), ...asking].join(" ");
+  const whole = [own ? top.title : "", ...top.controls.filter(asks).map((c) => c.text), ...asking, ...viewerText(top)].join(" ");
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // label such as MM03's "Create views selected" asks nothing.
@@ -404,9 +411,14 @@ function commitQuestion(windows: ViewWindow[], language?: string): string | unde
   // "Cancel Customer / Data will be lost. Do you want to cancel processing?": "cancel" followed by a word
   // reads as "cancel a document" (a reversal), but a popup that says the input will be lost asks whether to
   // stop editing, and Yes discards. A real commit word in it (save, post) still makes it a commit question.
-  if (commitWord(asked) === "cancel a document" && commitWord(whole) === "cancel a document" && discardsInput(whole)) return undefined;
+  // So does "Cancel Entry / Restrictions are obligatory. Exit editing?" (SM30's work area, OVA2; field test 2026-12-16):
+  // Yes leaves the entry without saving (quitsEditing).
+  if (commitWord(asked) === "cancel a document" && commitWord(whole) === "cancel a document" && (discardsInput(whole) || quitsEditing(whole))) return undefined;
   return asked;
 }
+
+/** The text an HTML viewer of a popup shows (POPUP_TO_CONFIRM writes its question there), as one text. */
+const viewerText = (w: ViewWindow): string[] => w.controls.filter((c) => c.kind === "html-viewer").flatMap((c) => c.lines ?? []);
 
 /**
  * The topmost popup, when it asks whether to throw unsaved input away ("Data
@@ -418,8 +430,8 @@ function discardQuestion(windows: ViewWindow[], language?: string): string | und
   const top = topOf(windows);
   if (!top || top.number === 0 || commitQuestion(windows, language)) return undefined;
   if (!top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) return undefined;
-  const whole = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text)].join(" ");
-  return discardsInput(whole) ? whole : undefined;
+  const whole = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
+  return discardsInput(whole) || quitsEditing(whole) ? whole : undefined;
 }
 
 /**
@@ -564,7 +576,7 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[0\\]$`).test(control.id)) return false;
   if (!languageCovered(ctx.language) || commitWord(top.title) || actWord(top.title) || changeTitle(ctx.language, top.title)) return false;
   const words = bareText(text);
-  if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && safeMeaning(ctx.language, words) !== "enter") return false;
+  if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && !continuesOrConfirms(words) && safeMeaning(ctx.language, words) !== "enter") return false;
   if (!isDisplayScreen(scene, ctx)) return false;
   return !top.controls.some((c) => {
     if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
@@ -750,6 +762,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // below as everywhere; a body button whose words mean anything else that writes (post, release, send...)
   // or acts beyond the screen (print, output) is not covered (draftEdit).
   if (control && bodyButton(control) && topOf(scene.windows)?.number === 0 && draftEdit(text) && draftScreen(scene, ctx)) return navigate(`${named} changes only the new document, which is not saved yet`);
+  // FB03's "Document Header" popup: its Enter, "Continue/Confirm (Enter)", goes on from a popup over a screen that only
+  // displays (field test 2026-12-16): "Confirm" there is the name of Enter, as on a message popup.
+  if (control && continuesOrConfirms(bareText(text)) && displayPopupEnter(control, text, scene, ctx)) return navigate(`${named} goes on from a popup over a screen that only displays`);
   if (commitWord(text)) return commit(named);
   if (control && control.window > 0 && control.kind === "button") {
     const asked = commitQuestion(scene.windows, ctx.language);
@@ -812,6 +827,10 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // the words are read (a covered logon language).
   const placed = languageCovered(ctx.language);
   if (placed && control && isValueHelp(win)) return navigate(`${named} of a value help`);
+  // A value help's choice of search help ("Selection of Input Help", one button per search help: G_SELONE_STATE-BUTTON_TEXT,
+  // field test 2026-12-16 CR03): it opens that search help's criteria, as SAP GUI's rule (sapgui/assess.ts).
+  if (control && control.kind === "button" && control.window > 0 && control.window === topOf(scene.windows)?.number && sapName(control.id) === "G_SELONE_STATE-BUTTON_TEXT" && !webActsIn(text))
+    return navigate(`${named} chooses the value help's search help`);
   if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) return navigate(`${named} of a selection screen`);
   // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.
   if (control && !safe && !webActsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
@@ -1069,7 +1088,11 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
   // F8 without a button or menu entry the view shows is Execute only on a selection screen (selectionMarked), and a
   // write there too where the report updates (updateRun). Elsewhere the program may bind anything to it unseen.
   if (name === "F8") {
-    if (!selectionMarked(scene, windows.find((w) => w.number === top))) return commit(`${what} has no button or menu entry on this screen, so what it does is unknown`);
+    // VF05's and ME13's first screens (field test 2026-12-16: 5 runs): said what goes on instead.
+    if (!selectionMarked(scene, windows.find((w) => w.number === top)))
+      return commit(
+        `${what} has no button${menus.length ? " or menu entry" : ""} on this screen, so what it does is unknown (F8 executes only on a selection screen; from an initial screen, Enter goes on${menus.length ? "" : '; a menu entry named Execute shows with sap_look {"id":"mbar"}'})`,
+      );
     const writes = top === 0 ? updateRun(scene, ctx) : undefined;
     if (writes) return commit(`${what}: ${writes}`);
   }
@@ -1314,6 +1337,12 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
+      // A click or a press on a line of a classic list (reader.ts rowCellAction: on that line's cell, as "select"): a
+      // hotspot there runs as a double-click does, so it is judged as F2 (SM37, field test 2026-12-16).
+      if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "click" || action.do === "press")) {
+        const a = assessKey(2, scene, `${action.do} on a line of the list (F2 on a hotspot)`, ctx);
+        return a.risk === "commit" ? a : NAVIGATE;
+      }
       // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.
       // The reader refuses it (reader.ts `viewerClick`); the viewer's elements are pressed by their own ids.
       if (acts && control.kind === "html-viewer") return commit(`${action.do} on the HTML viewer ${control.id} would click whatever its page shows in the middle: press one of its elements by its html[n] id`);
