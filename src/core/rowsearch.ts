@@ -24,6 +24,8 @@ type Term = { text: string } | { col: string; value: string; text: string };
 
 /** A read's answer (core/rows.ts readRows) taken apart again. */
 interface Answer extends Page {
+  /** A list's title lines as the read wrote them, when `titles` has each cell's column put back. */
+  shownTitles?: string[];
   /** Its notes: the lines in parentheses after the head and after the rows. */
   notes: string[];
   /** Runs of blank rows a read folds to one line, "  rows A to B: (empty)": rows read, not the end of the control. */
@@ -83,11 +85,35 @@ export function answerPage(text: string, start = 0): Answer {
     else if (ROW.test(l)) rows.push({ n: Number(ROW.exec(l)?.[1]), text: l });
     else if (kind === "tree" && l.startsWith("  ")) nodes.push(l);
   }
+  // A list in its heading's columns (core/rows.ts): each cell's column put back, as the search reads cells by it.
+  const cols = kind === "list" ? /Rows without braces have their cells in columns ([\d,]+)/.exec(notes.join(" "))?.[1]?.split(",").map(Number) : undefined;
+  let shownTitles: string[] | undefined;
+  if (cols) {
+    shownTitles = [...titles];
+    titles.splice(0, titles.length, ...titles.map((t) => withColumns(t, cols)));
+    for (const r of rows) {
+      const back = withColumns(r.text, cols);
+      if (back !== r.text) {
+        r.plain = r.text;
+        r.text = back;
+      }
+    }
+  }
   // Numbered by the read, not from 0 on each page: else a search from row 200 matched none of them.
   const first = Number(/^\(rows (\d+) to \d+/.exec(notes.at(-1) ?? "")?.[1] ?? start);
   nodes.forEach((text, i) => rows.push({ n: first + i, text }));
   const total = Number(/\bof (\d+)\b/.exec(notes.at(-1) ?? "")?.[1] ?? Number.NaN);
-  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes, blank };
+  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes, blank, ...(shownTitles ? { shownTitles } : {}) };
+}
+
+/** A list line written in its heading's columns ("a |  | c"), each cell with its column again ("a {3} | c {15}"); any other line as it is. */
+function withColumns(line: string, cols: number[]): string {
+  const m = /^( {2}(?:row|title) \d+: )(.*)$/.exec(line);
+  if (!m) return line;
+  const parts = (m[2] ?? "").split(" | ");
+  if (parts.length > cols.length || parts.some((p) => / \{\d+\}$/.test(p))) return line;
+  const cells = parts.flatMap((p, i) => (p ? [`${p} {${cols[i]}}`] : []));
+  return cells.length ? `${m[1]}${cells.join(" | ")}` : line;
 }
 
 /** The text of a row after its number, without a list cell's column in braces. */
@@ -678,8 +704,10 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const all0 = {
     ...base,
     rows: matches.flatMap(({ row, add }): Row[] => {
-      const b = baseOf.get(row.n);
-      if (!b) return [];
+      const got = baseOf.get(row.n);
+      if (!got) return [];
+      // Written as the read wrote it (a list in its heading's columns) when its cells are all kept.
+      const b = !colsIn.length && !want.length && got.plain ? { ...got, text: got.plain } : got;
       const extra = want.length ? add.filter((c) => want.includes(titleOf(c))) : add;
       for (const c of extra) shownOff.add(titleOf(c));
       if (!extra.length) return [b];
@@ -688,7 +716,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   };
   // At most SHOWN_ROWS rows and VIEW_BUDGET characters: a broad query (a common value, "X=*") matched 1,000 rows,
   // 130,000 characters.
-  const head = [...page.frame, all0.head, ...all0.titles, ...(heading ? [heading.text] : [])];
+  const head = [...page.frame, all0.head, ...(!colsIn.length && page.shownTitles ? page.shownTitles : all0.titles), ...(heading ? [!colsIn.length && heading.plain ? heading.plain : heading.text] : [])];
   let size = head.join("\n").length + 2_000;
   const shownRows: Row[] = [];
   for (const r of all0.rows) {

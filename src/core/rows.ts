@@ -25,7 +25,7 @@
  * at its top (line 0 is row `titles`), as its view, its actions and its cell
  * ids do (SAP-143).
  */
-import { compact } from "./compact.js";
+import { compact, inHeadingColumns } from "./compact.js";
 import { type Column, legendColumns, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
@@ -68,6 +68,8 @@ export interface Row {
   text: string;
   /** The row its cell ids name (table control, list), when the control counts rows on the screen. */
   cell?: number;
+  /** A list's line as a read wrote it in its heading's columns, when `text` is it with each cell's column put back (core/rowsearch.ts). */
+  plain?: string;
 }
 
 export interface Page {
@@ -430,6 +432,45 @@ function listOnly(page: Page, cols: string[], want: string[]): Page {
 }
 
 /**
+ * A page of a list with its heading line and the lines under it in the heading's columns (core/compact.ts
+ * inHeadingColumns); undefined when the list has no heading line. Title lines are keyed by their screen row,
+ * rows after them.
+ */
+function inPlainColumns(page: Page, fixed: number): { page: Page; cols: number[] } | undefined {
+  const TITLE = /^( {2}title (\d+): )(.*)$/;
+  const ROW_LINE = /^( {2}row \d+: )(.*)$/;
+  const entries: { key: number; cells: { c: number; text: string }[] }[] = [];
+  // Only lines whose every cell has its column.
+  const cellsOf = (body: string) => {
+    const cells = listCells(body);
+    return cells.length && cells.length === body.split(" | ").length ? cells : undefined;
+  };
+  for (const t of page.titles) {
+    const m = TITLE.exec(t);
+    const cells = m ? cellsOf(m[3] ?? "") : undefined;
+    if (m && cells) entries.push({ key: Number(m[2]), cells });
+  }
+  page.rows.forEach((r, i) => {
+    const m = ROW_LINE.exec(r.text);
+    const cells = m ? cellsOf(m[2] ?? "") : undefined;
+    if (cells) entries.push({ key: fixed + 1 + i, cells });
+  });
+  const got = inHeadingColumns(entries);
+  if (!got) return undefined;
+  const titles = page.titles.map((t) => {
+    const m = TITLE.exec(t);
+    const body = m ? got.plain.get(Number(m[2])) : undefined;
+    return m && body !== undefined ? `${m[1]}${body}` : t;
+  });
+  const rows = page.rows.map((r, i) => {
+    const m = ROW_LINE.exec(r.text);
+    const body = got.plain.get(fixed + 1 + i);
+    return m && body !== undefined ? { ...r, text: `${m[1]}${body}` } : r;
+  });
+  return { page: { ...page, titles, rows }, cols: got.cols };
+}
+
+/**
  * The title rows of a list, from pages read at different scroll positions:
  * the count under which the pages agree best. Below it a row is the same on
  * every page (a title); from it on, a row shows line `first + row - count`,
@@ -637,6 +678,10 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   };
   const read0 = [...titlesAsked, ...page.rows.map((r) => r.n)];
   if (cols?.length) page = onlyColumns(page, cols);
+  // A list with a heading line (SE16) in its columns, as the screen's view writes it: an empty cell where a line
+  // has no value, not each cell with its column (SAP-147). Not with "cols": its lines hold some columns only.
+  const plain = cols?.length ? undefined : inPlainColumns(page, fixed);
+  if (plain) page = plain.page;
   const firstOn = [...onScreen.entries()].sort((a, b) => a[0] - b[0])[0];
   // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
   // one number for the view and the read (SAP-143: a read of "20-46" after a view up to row 20 skipped 4 lines).
@@ -648,7 +693,7 @@ async function readList(source: RowSource, id: string, from: number, to: number,
       : last.first === 0
         ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
         : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
-  const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
+  const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}${plain ? ` Rows without braces have their cells in columns ${plain.cols.join(",")}.` : ""}`;
   // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
   const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);
   const scrolledTo = still ? "" : !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
