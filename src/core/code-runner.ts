@@ -48,10 +48,20 @@ const TRANSACTIONS: Readonly<Record<string, string>> = { SAT: "the runtime analy
 /** Transactions whose first screen, skipped with "/*" (SAP processes it as Enter), runs the program the user's last entry named. */
 const SKIP_RUNS: Readonly<Record<string, string>> = { SA38: "SA38's start screen", START_REPORT: "START_REPORT", SAT: "the runtime analysis (SAT)", SE30: "the runtime analysis (SE30)" };
 
+/**
+ * Where a popup is open, SAP GUI and Web GUI name the popup's program, not the main window's: SE38's start screen with
+ * its "Program Attributes" popup open reads as SAPLSKEY. A function of the main window acted on there is judged by the
+ * transaction (UNDER_POPUP): SE38 and SA38 stay sy-tcode on all their screens (SAP-9 inventory 2026-12-16, SE38's
+ * Program > Execute > With Variant on SAP GUI).
+ */
+const UNDER_POPUP: Readonly<Record<string, string>> = { SE38: "the ABAP Editor (SE38), under its popup", SA38: "SA38, under its popup" };
+
 /** The screen as every surface reads it: its transaction and program. */
 export interface RunnerScreen {
   tcode: string | undefined;
   program: string | undefined;
+  /** A popup is open and `program` is the popup's: the main window's program is not known. */
+  popupProgram?: boolean;
 }
 
 const up = (t: string | undefined) => (t ?? "").trim().toUpperCase();
@@ -60,7 +70,7 @@ const up = (t: string | undefined) => (t ?? "").trim().toUpperCase();
 export function codeRunner(s: RunnerScreen): string | undefined {
   const program = up(s.program);
   const tcode = up(s.tcode);
-  return PROGRAMS[program]?.where ?? (program === "SAPMSSY0" ? TEST_FRAMES[tcode] : undefined) ?? TRANSACTIONS[tcode];
+  return PROGRAMS[program]?.where ?? (program === "SAPMSSY0" ? TEST_FRAMES[tcode] : undefined) ?? TRANSACTIONS[tcode] ?? (s.popupProgram ? UNDER_POPUP[tcode] : undefined);
 }
 
 /**

@@ -385,7 +385,7 @@ the surface has no such screen.
 | `MODE change` line under the header ([screen view](./screen-view.md)) | yes | yes | a `DRAFT` line instead | no | **no** |
 | ABAP Debugger | stepped (F5 to F8, Exit); values, jumps, breakpoints and scripts refused; a stop the agent did not cause counts as a write. With writes off, `/h` is refused and a non-exclusive debugger is only read | only read, with writes on or off; `/h` refused with writes off | — | — | only read, with writes on or off; `/h` refused with writes off |
 | Handover of a refused write (writes off) | in your SAP GUI window | in your tab; with a headless SAP window, the values to enter yourself | in your tab, or the values; leave by "Discard Draft" for the agent's own draft, else Back | in your tab, or the values; leave by the app's Cancel | in your SAP GUI window |
-| Code runners: Execute on the SE37, SE24 and SE80 test screens and on the SE38 and SA38 program entry screen | **runs** (known gap, below) | **runs** (known gap, below) | — | — | **runs** (known gap, below) |
+| Code runners: Execute on the SE37, SE24 and SE80 test screens and on the SE38 and SA38 program entry screen ([above](#execute-f8)) | refused, handed to you | refused, handed to you | — | — | refused, handed to you |
 
 ## A write goes only to the screen the agent saw
 
@@ -505,12 +505,6 @@ case, known so far, where an action that may write runs with
 `SAP_WRITE=off`, or where a rule does not hold. The list is not complete.
 Each is accepted for now, or open as named:
 
-- **Code runners (known gap).** Execute (F8) on the SE37 test screen and
-  on the SE38 and SA38 program entry screen counts as Execute on a
-  selection screen and runs, and the test screens of SE24 and SE80 are
-  not refused either. A function module, a method or a report can write.
-  Until the guard refuses these, put SE37, SE24, SE80, SE38 and SA38 in
-  `SAP_BLOCK_TCODES` when the agent must not run code.
 - **A report that updates and shows no sign of it** runs with Execute (F8),
   on every surface. Put known update programs in `SAP_BLOCK_TCODES`.
 - **DIAG has no update-run rule and no `MODE` line.** On the network
@@ -528,11 +522,12 @@ Each is accepted for now, or open as named:
   a "Display ..." screen with no Save
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
   transaction's own menu entries and keys run as navigate unless their
-  name holds a commit word. Some of them change data or objects all the
-  same: Rename, Restore, Undo Modification (also Shift+F10), Change
-  Option and Add to Transport in the ABAP Workbench (SE37, SE38, SE11),
-  Confirm Pick Order (VL03N), Deallocate (CO03), Register Document
-  (CV03N). Put such transactions in `SAP_BLOCK_TCODES` when this matters.
+  name says they write or act. Names that do are held back: Rename,
+  Restore, Undo Modification (also Shift+F10), Change Option, Add to
+  Transport, Clean Up, Debugging, Everything in BC Set, Deallocate,
+  Register Document. A function with another name that changes data or
+  objects all the same still runs. Put such transactions in
+  `SAP_BLOCK_TCODES` when this matters.
 - **A custom button whose name is on the safe list** can still write.
 - **Display and change mode.** Switching a screen to change mode (and
   Edit on Fiori and Web Dynpro, refused with writes off on those two) locks
