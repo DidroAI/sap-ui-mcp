@@ -313,9 +313,11 @@ export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: W
     const parent = firstRule({ ...p, text: c.label, entry: false });
     if (parent.risk === "commit" && WORD_RULES.has(parent.rule)) return { ...parent, reason: `${parent.reason} (the menu of "${entry}")` };
     // An entry that names only its object ("Check" > "Capacity"): read with its menu's text, "Check Capacity". Not under
-    // FPM's own menus (Help, Settings, Export): their names are no verb for an entry's object.
+    // FPM's own menus (Help, Settings, Export): their names are no verb for an entry's object. Nor a menu named only as a
+    // group, "Other Functions", "Weitere Funktionen": its safe word ("other") would excuse any entry under it (SAP-182).
     const own = firstRule(p);
     if (own.rule !== "default" || !c.label || READ_IDS.test(sidTail(c.sid)) || NAVIGATE_IDS.test(sidTail(c.sid))) return own;
+    if (safeWord(p.ctx.language, plain(c.label)) === "another object or more entries") return own;
     const both = firstRule({ ...p, text: `${c.label} ${entry}` });
     return both.risk === "commit" ? own : { ...both, reason: `menu entry "${c.label} > ${entry}": ${both.rule}` };
   }

@@ -75,7 +75,7 @@ describe("SAP-181: Web GUI display screens no longer pass entries that debug or 
   });
   test("the words in the languages the word tables cover", () => {
     for (const t of ["Debugging", "Debuggen", "Débogage", "Depuración", "Everything in BC Set", "Alles in BC-Set", "Tout dans BC Set"]) expect([t, !!actWord(t)]).toEqual([t, true]);
-    for (const t of ["Existing BC Sets", "BC Set: Field Value Origin", "Debug ABAP", "Where-Used List"]) expect([t, actWord(t)]).toEqual([t, undefined]);
+    for (const t of ["Existing BC Sets", "BC Set: Field Value Origin", "Where-Used List"]) expect([t, actWord(t)]).toEqual([t, undefined]);
   });
 });
 
@@ -98,11 +98,16 @@ describe("SAP-187: Workbench and document entries that change objects are held b
     at("menu[3]/menu[7]", "Versions"),
   ];
   test("refused with writes off; Where-Used List and Versions still run", () => {
-    for (const sid of ["menu[1]/menu[2]/menu[1]", "menu[1]/menu[10]/menu[2]", "menu[3]/menu[3]", "menu[3]/menu[4]", "menu[3]/menu[6]/menu[0]", "menu[1]/menu[13]", "menu[1]/menu[14]"]) {
+    for (const sid of ["menu[1]/menu[10]/menu[2]", "menu[3]/menu[3]", "menu[3]/menu[4]", "menu[3]/menu[6]/menu[0]", "menu[1]/menu[13]", "menu[1]/menu[14]"]) {
       const r = webMenu(view, menus, sid);
       expect([sid, r.a.risk, r.off, r.on]).toEqual([sid, "commit", false, true]);
     }
     for (const sid of ["menu[2]/menu[1]", "menu[3]/menu[7]", "menu[1]/menu[2]", "menu[3]/menu[6]"]) expect([sid, webMenu(view, menus, sid).off]).toEqual([sid, true]);
+  });
+  test("the words in DE, FR, ES; and what is left alone: Restore (Fiori's table settings), a where-used in BC Sets, a deallocation log", () => {
+    for (const t of ["Modifikation zurücknehmen", "Réinitialiser la modification", "Deshacer modificación", "Zum Transportauftrag hinzufügen", "Ajouter à l'ordre de transport", "Añadir a orden de transporte", "Add to Request"]) expect([t, !!commitWord(t)]).toEqual([t, true]);
+    for (const t of ["Bereinigen", "Nettoyer", "Limpiar", "Zuordnung aufheben", "Désaffecter", "Desasignar", "Navigationsindex aktualisieren", "Actualiser index de navigation", "Actualizar índice de navegación", "Refresh Navigation Index", "Debug"]) expect([t, !!actWord(t)]).toEqual([t, true]);
+    for (const t of ["Restore", "Restore Defaults", "Where-Used List in BC Sets", "Verwendung in BC-Sets", "Display Deallocation Log", "Zum Auftrag", "Undo Filter", "Undo Sorting of Selection Fields"]) expect([t, actWord(t)]).toEqual([t, undefined]);
   });
 });
 
@@ -141,6 +146,10 @@ describe("SAP-182: Rename is a write on every surface", () => {
     expect(wda({ do: "press", id: `${MAIN}.button_other_func`, button: "Display Versions" }).off).toBe(true);
     expect(wda({ do: "press", id: `${MAIN}.button_other_func` }).off).toBe(true);
     expect(wda({ do: "press", id: `${MAIN}.button_display` }).off).toBe(true);
+  });
+  test("Web Dynpro: an entry of a menu named as a group (Other Functions) is not excused by the group's name", () => {
+    for (const e of ["Enhance", "Reset Configuration", "Wipe"]) expect([e, wda({ do: "press", id: `${MAIN}.button_other_func`, button: e }).off]).toEqual([e, false]);
+    expect(wda({ do: "press", id: `${MAIN}.button_other_func`, button: "Display Versions" }).off).toBe(true);
   });
   test("Web GUI: SU01's User Names > Rename is refused on the display screen; Display still runs", () => {
     const T = ["User Names", "Edit", "Goto", "Information", "Environment"];
@@ -184,15 +193,15 @@ describe("SAP-163: With Variant chosen in SE38's main window while its popup is 
     const a = assess(s, action, target);
     return { a, off: runsOff(action, a), on: decide(on, action, a).run };
   };
-  test("SE38 and SA38: refused as a code run; the popup's Cancel still runs", () => {
-    for (const tcode of ["SE38", "SA38"]) {
+  test("SE38, SA38, SE80 (its editor has the same menu): refused as a code run; the popup's Cancel still runs", () => {
+    for (const tcode of ["SE38", "SA38", "SE80"]) {
       const r = rate(popupOver(tcode), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
       expect([tcode, r.a.risk, r.off, r.on, /runs ABAP code/.test(r.a.reason)]).toEqual([tcode, "commit", false, true, true]);
       expect([tcode, rate(popupOver(tcode), { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }).off]).toEqual([tcode, true]);
     }
   });
-  test("another transaction under a popup of that program is no code runner", () => {
-    const r = rate(popupOver("SE37"), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
+  test("a transaction that runs no code, under a popup, is no code runner", () => {
+    const r = rate(popupOver("VA03"), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
     expect(/runs ABAP code/.test(r.a.reason)).toBe(false);
   });
   test("Web GUI: the same, by the popup in the view", () => {

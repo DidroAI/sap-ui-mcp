@@ -189,14 +189,16 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     // The repository and Customizing: recording an object in a transport request, or undoing a modification of SAP's code.
     means: "change the repository",
     words: {
-      en: ["include in request", "include in transport", "include in transport request", "add to transport", "add to transport request", "reset modification", "reset modifications", "undo modification", "undo modifications"],
-      de: ["in auftrag aufnehmen", "in transportauftrag aufnehmen", "modifikation zurücksetzen", "modifikationen zurücksetzen", "modifikation rückgängig", "modifikationen rückgängig"],
+      en: ["include in request", "include in transport", "include in transport request", "add to transport", "add to transport request", "add to request", "reset modification", "reset modifications", "undo modification", "undo modifications", "discard modification", "discard modifications"],
+      de: ["in auftrag aufnehmen", "in transportauftrag aufnehmen", "zum transportauftrag hinzufügen", "zum auftrag hinzufügen", "modifikation zurücksetzen", "modifikationen zurücksetzen", "modifikation rückgängig", "modifikationen rückgängig", "modifikation zurücknehmen", "modifikationen zurücknehmen"],
+      fr: ["ajouter à l'ordre de transport", "ajouter à l'ordre", "réinitialiser modification", "réinitialiser la modification", "annuler la modification"],
+      es: ["añadir a orden de transporte", "añadir a la orden de transporte", "añadir a orden", "deshacer modificación", "deshacer la modificación"],
     },
   },
   {
     // SAP-182: renaming an object (a user, a configuration, a menu) writes its new name ("Rename Configuration").
     means: "rename",
-    words: { en: ["rename"], de: ["umbenennen"], fr: ["renommer"], es: ["renombrar", "cambiar nombre"], pt: ["renomear"], it: ["rinominare"], nl: ["hernoemen"] },
+    words: { en: ["rename", "renaming"], de: ["umbenennen", "umbenennung"], fr: ["renommer", "renommage"], es: ["renombrar", "cambiar nombre", "cambiar el nombre"], pt: ["renomear"], it: ["rinominare"], nl: ["hernoemen"] },
   },
   {
     // Document management: checking an original in or out writes its status ("Check" alone only checks input).
@@ -1280,10 +1282,10 @@ export function showsOnly(language: string | undefined | null, text: string | un
  * compounds ("Nachrichtenausgabe"); the others from the start of a word.
  */
 const ACT_WORDS: Record<SafeLanguage, string> = {
-  en: "debugg\\p{L}*|(?:in|into)\\s+(?:an?\\s+)?bc[- ]?sets?|deallocat\\p{L}*|restor\\p{L}*|register\\s+document\\p{L}*|change\\s+option|add\\s+to\\s+pool\\p{L}*|update\\s+navigation\\s+index|clean\\s*-?up|print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|(?:re)?start\\p{L}*|process\\p{L}*|repeat\\p{L}*|(?:re-?)?generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
-  de: "in\\s+(?:ein\\s+)?bc-?sets?|\\p{L}*(debugg|druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier|zuordnen|zuweisen|verteilen)\\p{L}*|ausf\\.?",
-  fr: "débog\\p{L}*|dans\\s+(?:un\\s+)?bc[- ]?sets?|imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|(?:re)?démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|(?:ré)?générer|(?:ré)?génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
-  es: "depur\\p{L}*|en\\s+(?:un\\s+)?bc[- ]?sets?|imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|(?:re)?iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|(?:re)?generar|(?:re)?generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
+  en: "debug\\p{L}*|bc[- ]?sets?:\\s*(?:everything|all)|(?:everything|all|selected\\s+\\p{L}+)\\s+(?:in|into)\\s+(?:an?\\s+)?bc[- ]?sets?|add\\s+to\\s+(?:an?\\s+)?bc[- ]?sets?|de-?allocate|register\\s+documents?|change\\s+options?|add\\s+to\\s+pool\\p{L}*|navigation\\s+index|clean\\s*-?up|print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|(?:re)?start\\p{L}*|process\\p{L}*|repeat\\p{L}*|(?:re-?)?generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
+  de: "alles\\s+in\\s+(?:ein\\s+)?bc-?sets?|zu(?:m)?\\s+transportauftrag|zuordnung\\s+aufheben|dokument\\s+registrier\\p{L}*|option\\s+ändern|in\\s+(?:den\\s+)?pool\\p{L}*|\\p{L}*(debug|bereinig|aufräum|navigationsindex|druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier|zuordnen|zuweisen|verteilen)\\p{L}*|ausf\\.?",
+  fr: "débog\\p{L}*|inclure\\s+dans\\s+(?:l'|un\\s+)?ordre|tout\\s+dans\\s+(?:un\\s+)?bc[- ]?sets?|nettoy\\p{L}*|désaffect\\p{L}*|modifier\\s+(?:l'|les\\s+)?options?|index\\s+de\\s+navigation|pool\\s+des\\s+objets\\s+inactifs|imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|(?:re)?démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|(?:ré)?générer|(?:ré)?génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
+  es: "depur\\p{L}*|resetear|incluir\\s+en\\s+(?:la\\s+|una\\s+)?orden|pool\\s+de\\s+objetos|todo\\s+en\\s+(?:un\\s+)?bc[- ]?sets?|limpi\\p{L}*|desasign\\p{L}*|registrar\\s+documentos?|modificar\\s+opci\\p{L}*|índice\\s+de\\s+navegación|imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|(?:re)?iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|(?:re)?generar|(?:re)?generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 

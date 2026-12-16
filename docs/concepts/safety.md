@@ -523,10 +523,11 @@ Each is accepted for now, or open as named:
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
   transaction's own menu entries and keys run as navigate unless their
   name says they write or act. Names that do are held back: Rename,
-  Restore, Undo Modification (also Shift+F10), Change Option, Add to
-  Transport, Clean Up, Debugging, Everything in BC Set, Deallocate,
-  Register Document. A function with another name that changes data or
-  objects all the same still runs. Put such transactions in
+  Undo Modification (also Shift+F10), Change Option, Add to Transport,
+  Clean Up, Debugging, Everything in BC Set, Deallocate, Register
+  Document. A function with another name that changes data or objects
+  all the same still runs, such as Restore in the ABAP Workbench (SAP
+  greys it out on a display screen). Put such transactions in
   `SAP_BLOCK_TCODES` when this matters.
 - **A custom button whose name is on the safe list** can still write.
 - **Display and change mode.** Switching a screen to change mode (and

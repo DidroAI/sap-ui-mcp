@@ -51,10 +51,13 @@ const SKIP_RUNS: Readonly<Record<string, string>> = { SA38: "SA38's start screen
 /**
  * Where a popup is open, SAP GUI and Web GUI name the popup's program, not the main window's: SE38's start screen with
  * its "Program Attributes" popup open reads as SAPLSKEY. A function of the main window acted on there is judged by the
- * transaction (UNDER_POPUP): SE38 and SA38 stay sy-tcode on all their screens (SAP-9 inventory 2026-12-16, SE38's
- * Program > Execute > With Variant on SAP GUI).
+ * transaction (UNDER_POPUP): SA38 and the workbench transactions stay sy-tcode on all their screens (SAP-9 inventory
+ * 2026-12-16, SE38's Program > Execute > With Variant on SAP GUI; SE80's editor has the same menu).
  */
-const UNDER_POPUP: Readonly<Record<string, string>> = { SE38: "the ABAP Editor (SE38), under its popup", SA38: "SA38, under its popup" };
+const UNDER_POPUP: Readonly<Record<string, string>> = {
+  SA38: "a screen of SA38 (a popup is open over it)",
+  ...Object.fromEntries(WORKBENCH.map((t) => [t, `a screen of ${t} (a popup is open over it)`])),
+};
 
 /** The screen as every surface reads it: its transaction and program. */
 export interface RunnerScreen {
