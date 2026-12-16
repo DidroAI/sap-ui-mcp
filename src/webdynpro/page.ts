@@ -80,6 +80,11 @@ export interface WdaWindow {
 
 export interface WdaPage {
   windows: WdaWindow[];
+  /**
+   * The text of the error page Lightspeed shows over the app (`iframe#--ls-errorFrame`: a server error, "500 Internal
+   * Server Error", SAP-157); "" when its text cannot be read. Absent when none shows. The app behind it takes no input.
+   */
+  error?: string;
   /** Read in this many milliseconds. */
   ms: number;
 }
@@ -601,5 +606,15 @@ export function extractWda(limits: WdaLimits): WdaPage {
       }
     }
   }
-  return { windows, ms: Date.now() - t0 };
+  // Lightspeed's error page: an iframe over the whole app, which then takes no click (SAP-157: a 500 after Go).
+  const frameEl = document.getElementById("--ls-errorFrame") as HTMLIFrameElement | null;
+  let error: string | undefined;
+  if (frameEl && shown(frameEl)) {
+    try {
+      error = norm(frameEl.contentDocument?.body?.innerText).slice(0, 300);
+    } catch {
+      error = "";
+    }
+  }
+  return { windows, ms: Date.now() - t0, ...(error !== undefined ? { error } : {}) };
 }

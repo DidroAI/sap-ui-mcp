@@ -82,6 +82,15 @@ describe("the view", () => {
     };
     expect(wdaView(facts, page).split("\n").slice(2)).toEqual(["SECTION Data", 'inp_a  field  A = "1"  (edit)', "MESSAGES  E: Enter a carrier; W: Late"]);
   });
+  test("SAP-157: Lightspeed's error page over the app is the first line after the header; one it cannot read says so", () => {
+    const page: WdaPage = { ms: 0, error: "500 Internal Server Error Invalid value in OPTION field", windows: [{ name: "main", title: "", controls: [field("v.inp_a", "A", "1")] }] };
+    expect(wdaView(facts, page).split("\n").slice(1, 3)).toEqual([
+      "ERROR PAGE  \"500 Internal Server Error Invalid value in OPTION field\"  Web Dynpro shows this server error over the app, which takes no input now: start the app again.",
+      `WINDOW main  "${facts.title}"`,
+    ]);
+    expect(wdaView(facts, { ...page, error: "" })).toContain("ERROR PAGE  (its text cannot be read: sap_screenshot shows it)");
+    expect(wdaView(facts, { ms: 0, windows: page.windows })).not.toContain("ERROR PAGE");
+  });
   test("a dropdown shows its entries up to DROPDOWN_OPTIONS, then their number; the full view all of them", () => {
     const many = Array.from({ length: 20 }, (_, i) => `Entry ${i}`);
     const page: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [{ sid: "v.ddlb", dom: "", kind: "dropdown", label: "Type", value: "Entry 0", states: ["edit"], options: many }] }] };

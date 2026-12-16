@@ -11,7 +11,7 @@ import { resolveId } from "../src/core/ids.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
 import { markControl, normalizeLsdata } from "../src/webgui/page.js";
-import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
+import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
 import { act } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
 import { fastWebGuiSession, openTestPage } from "./shared-chrome.js";
@@ -84,6 +84,15 @@ describe("a key that did nothing on a value help's hit list says how a row is ta
   test("with Copy: select and press btnCOPY, or double-click", () => {
     const p = topPopup(HIT);
     expect(p && hitListHint(p)).toBe(' To take a row of its hit list, select it and press btnCOPY, or double-click it ({"do":"grid","id":"wnd[1]/shell/gridRESULT","row":N,"how":"double"}).');
+  });
+  test("SAP-158: OK greyed out (a field that takes no input): the hit list only shows values, and Cancel closes it", () => {
+    const p = topPopup(HIT.replace("btnCOPY  button  Copy", "btnCOPY  button  OK  (greyed out: SAP does not offer it now)"));
+    const said = "This value help only shows values: its OK (btnCOPY) is greyed out, so SAP takes no row from it (the field it was opened for takes no input here). Read the values from its list, then close it with wnd[1]/shell/tbar/btnCLOSE.";
+    expect(p && showOnlyHint(p)).toBe(said);
+    expect(p && hitListHint(p)).toBe(` ${said}`);
+    // With an OK that SAP offers, nothing is said.
+    const ok = topPopup(HIT);
+    expect(ok && showOnlyHint(ok)).toBe("");
   });
   test("without Copy: double-click; on any other popup: nothing", () => {
     const p = topPopup(HIT.replace(/^.*btnCOPY.*\n/m, ""));

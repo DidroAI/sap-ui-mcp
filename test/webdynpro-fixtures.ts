@@ -385,3 +385,41 @@ export const WDA_POPOVER = `<!doctype html><html lang="en"><head><title>Search</
   </div>
 </div>
 </body></html>`;
+
+const SEARCH = "wd_select_options_20.ztest_po.fpm_search_uibb_ztest_po_search_cfg_00_.sel_opts:v_select_options";
+
+/**
+ * A search with token fields (S/4HANA shape of FPM's search, SAP-157): Purchase Order ID holds the token "*" beside its
+ * empty input, Supplier holds none. The fake Lightspeed below removes tokens as Lightspeed does: Backspace in the empty
+ * input selects the last token, Backspace on a token removes it (a round trip). A field with `data-stuck` keeps them.
+ * With `error`, Lightspeed's error page shows over the app (`iframe#--ls-errorFrame`), as after a 500.
+ */
+export function wdaTokenPage(options: { stuck?: boolean; error?: boolean } = {}): string {
+  const token = (text: string) => `<div ct="TOKEN" role="listitem" tabindex="-1" class="lsTokenizer__token">${text}</div>`;
+  const field = (n: number, sid: string, label: string, tokens: string[]) =>
+    `<label id="WD${n}-l" ct="L" lsdata='{"1":"WD${n}","3":"${label}"}' for="WD${n}-input">${label}</label>
+<span ${sidAttr(`${SEARCH}.${sid}`)} id="WD${n}" ct="TOKENIZER" role="list" lsdata='{"7":"F4LOOKUP"}'${options.stuck ? " data-stuck" : ""} style="display:inline-block;min-width:200px">${tokens.map(token).join("")}<input id="WD${n}-input" ct="CBS" name="TokenizerComboBox" aria-roledescription="Tokenizer" lsdata='{"1":"FREETEXT"}' type="text" value="" role="textbox"></span>`;
+  const error = options.error
+    ? `<iframe id="--ls-errorFrame" style="position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#fff;z-index:1000" srcdoc="<html><body><h1>500 Internal Server Error</h1><p>Invalid value in OPTION field</p></body></html>"></iframe>`
+    : `<iframe id="--ls-errorFrame" style="display:none"></iframe>`;
+  return `<!doctype html><html lang="en"><head><title>Search: Test Purchase Orders</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="ZTEST_PO~ZTEST_PO">
+<div id="WD01" ct="PHM" lsdata='{"1":"Search: Test Purchase Orders"}'>Search: Test Purchase Orders</div>
+${field(46, "tk_attr_10", "Purchase Order ID", ["*"])}
+${field(53, "tk_attr_3", "Supplier Name", [])}
+<div ${sidAttr(`${SEARCH}.fiori_go`)} id="WD60" ct="B" lsdata='{"0":"Go","2":"EMPHASIZED"}' role="button">Go</div>
+<div id="ur-loading" ct="LA" style="display:none"></div>
+${error}
+${FAKE_LS}
+<script>
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Backspace") return;
+  const e = ev.target;
+  const field = e.closest && e.closest("[ct=TOKENIZER]");
+  if (!field) return;
+  if (e.matches("[ct=TOKEN]")) { ev.preventDefault(); if (field.hasAttribute("data-stuck")) return; e.remove(); field.querySelector("input").focus(); roundTrip(); return; }
+  if (e.matches("input") && !e.value) { const all = field.querySelectorAll("[ct=TOKEN]"); const last = all[all.length - 1]; if (last) { ev.preventDefault(); last.focus(); } }
+}, true);
+</script>
+</body></html>`;
+}

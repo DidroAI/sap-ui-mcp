@@ -54,6 +54,14 @@ export const WDA_BUSY = "NOTE SAP is still working on a step: this screen is fro
 
 const quote = (s: string) => `"${s.replace(/"/g, "'")}"`;
 
+/**
+ * The line of the error page Lightspeed shows over the app (page.ts `WdaPage.error`, SAP-157): first after the header,
+ * so the agent reads it before the controls behind it, which take no click.
+ */
+export function wdaErrorLine(error: string): string {
+  return `ERROR PAGE  ${error ? quote(error) : "(its text cannot be read: sap_screenshot shows it)"}  Web Dynpro shows this server error over the app, which takes no input now: start the app again.`;
+}
+
 /** The view's header: application, configuration, system. */
 export function wdaHead(f: Pick<WdaFacts, "app" | "config">, system: string): string {
   return [`WEBDYNPRO ${f.app || "?"}`, f.config && f.config !== f.app ? `CONFIG ${f.config}` : "", system ? `SYSTEM ${system}` : ""].filter(Boolean).join("  ");
@@ -198,7 +206,7 @@ export function wdaView(f: WdaFacts, page: WdaPage | undefined, options: WdaView
   const ids = wdaIds(page, compact);
   const idOf = (c: WdaControl) => ids.get(c) ?? "";
   const render = (cut: Set<WdaControl>) => {
-    const lines = [head];
+    const lines = [head, ...(page.error !== undefined ? [wdaErrorLine(page.error)] : [])];
     const popups = page.windows.length > 1;
     for (const w of page.windows) {
       const title = w.name === "main" ? f.title : w.title;

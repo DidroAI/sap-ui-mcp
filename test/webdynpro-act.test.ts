@@ -17,7 +17,7 @@ import { afterFirst, clickFailed } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
 import { IDLE_TIMEOUT_MS, wdaInFlight, wdaWait, watchWda } from "../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
-import { WDA_CONFIRM, wdaActPage, wdaKeysPage, FAKE_LS } from "./webdynpro-fixtures.js";
+import { WDA_CONFIRM, wdaActPage, wdaKeysPage, wdaTokenPage, FAKE_LS } from "./webdynpro-fixtures.js";
 import { rejected } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -44,6 +44,9 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/act": wdaActPage(),
     "/sap/bc/webdynpro/ztest/keys": wdaKeysPage(),
+    "/sap/bc/webdynpro/ztest/token": wdaTokenPage(),
+    "/sap/bc/webdynpro/ztest/token-stuck": wdaTokenPage({ stuck: true }),
+    "/sap/bc/webdynpro/ztest/token-error": wdaTokenPage({ error: true }),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -371,6 +374,48 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
   });
 
+  describe("token fields and the error page (SAP-157)", () => {
+    const look = () => webdynproLookInFrame(page.mainFrame());
+    test('set "" on a token field removes its token, and says so; the view shows the field empty', async () => {
+      // Field test 2026-12-16 (wda-epm-po): set "" answered `set "Purchase Order ID" = ""; idle`, and the token "*" stayed.
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token");
+      expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = "*"  (edit, f4)');
+      expect(await act({ do: "set", id: "tk_attr_10", value: "" })).toBe('set "Purchase Order ID" = "" (its token "*" removed); idle');
+      expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = ""  (edit, f4)');
+      // A field without tokens is set as before.
+      expect(await act({ do: "set", id: "tk_attr_3", value: "ACME*" })).toBe('set "Supplier Name" = "ACME*"; idle');
+    });
+
+    test("a token Web Dynpro does not remove: the answer says so, with the way that works", async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token-stuck");
+      expect(await rejected(act({ do: "set", id: "tk_attr_10", value: "" }))).toThrow(
+        'set "Purchase Order ID" = "" was typed, but the field still holds "*": Web Dynpro did not remove this token. Open its value help ({"do":"f4","id":"tk_attr_10"}) and remove the condition there.',
+      );
+    });
+
+    test("an error page over the app is in the view, and an action on the app is refused at once, not after a click timed out", async () => {
+      // Field test 2026-12-16 (Opus, wda-epm-po): a 500 after Go answered "CHANGED 0 of 31 lines"; the next f4 waited
+      // 8 s on "<iframe id="--ls-errorFrame"> intercepts pointer events"; a screenshot showed the error.
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token-error");
+      await page.waitForFunction(() => (document.getElementById("--ls-errorFrame") as HTMLIFrameElement).contentDocument?.body?.innerText.includes("500"));
+      const view = (await look()) ?? "";
+      expect(view.split("\n")[1]).toBe('ERROR PAGE  "500 Internal Server Error Invalid value in OPTION field"  Web Dynpro shows this server error over the app, which takes no input now: start the app again.');
+      const t0 = Date.now();
+      expect(await rejected(act({ do: "f4", id: "tk_attr_3" }))).toThrow('Nothing was sent: Web Dynpro shows a server error over the app ("500 Internal Server Error Invalid value in OPTION field"), and the app takes no input. Start the app again.');
+      expect(Date.now() - t0).toBeLessThan(2000);
+      expect(await events()).toEqual([]);
+    });
+
+    test("a hidden error frame (always in the page) is not an error page", async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token");
+      expect(await look()).not.toContain("ERROR PAGE");
+    });
+  });
+
   describe("a popup", () => {
     beforeEach(async () => {
       await page?.close();
@@ -425,6 +470,11 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 });
 
 describe("a click Playwright cannot make", () => {
+  test("Web Dynpro's error page over the control is named (SAP-157)", () => {
+    const log = 'locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator(\'[data-sap-wda-act]\').first()\n      - <iframe id="--ls-errorFrame"></iframe> intercepts pointer events\n    - retrying click action';
+    expect(clickFailed(new Error(log))).toBe("The click did not reach the control: Web Dynpro shows a server error page over the app (sap_look shows its text), so nothing was sent. Start the app again.");
+  });
+
   test("is said in one line, with what to do, not as Playwright's call log", () => {
     // Live, S/4 2026-12-06: a press behind a modal popup timed out with the whole call log in the answer.
     const covered = new Error('locator.click: Timeout 8000ms exceeded.\nCall log:\n  - <div id="urPopupWindowBlockLayer"></div> intercepts pointer events\n  - retrying click action');

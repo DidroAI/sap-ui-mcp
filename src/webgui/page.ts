@@ -1776,7 +1776,9 @@ export function markControl(ident: string): MarkedControl | string {
     overflow: opener && !visible(h.el) ? opener.id : "",
     dom: h.el.id,
     drawnAsText: h.el.tagName !== "INPUT" && h.el.tagName !== "TEXTAREA" && h.el.getAttribute("role") === "textbox" && /^Gui(C?Text|Password)Field$/.test(h.type),
-    disabled: /^Gui(Button|ToggleButton|DropDownButton|Tab)$/.test(h.type) && (/--disabled\b|Dsbl\b/.test(cls) || h.el.getAttribute("aria-disabled") === "true"),
+    // The value help dialog of S/4HANA 2025 types its OK and Cancel buttons as the dialog (GuiSearchHelp): a button all the same
+    // (SAP-158: its OK greyed out was clicked, and the click waited 10 s).
+    disabled: (/^Gui(Button|ToggleButton|DropDownButton|Tab)$/.test(h.type) || (h.type === "GuiSearchHelp" && h.el.getAttribute("ct") === "B")) && (/--disabled\b|Dsbl\b/.test(cls) || h.el.getAttribute("aria-disabled") === "true"),
     face:
       h.type === "ABAPLISTCHECKBOX"
         ? [h.el, ...Array.from(h.el.querySelectorAll("*"))]

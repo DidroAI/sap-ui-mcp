@@ -83,6 +83,7 @@ export function refocus(req: { attr: string; dom: string }): boolean {
 /** A click Playwright could not make, in one line: not Playwright's call log. */
 export function clickFailed(e: Error): string {
   const msg = e.message ?? "";
+  if (/ls-errorFrame[^\n]*intercepts pointer events/.test(msg)) return "The click did not reach the control: Web Dynpro shows a server error page over the app (sap_look shows its text), so nothing was sent. Start the app again.";
   if (/intercepts pointer events/.test(msg)) return "The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.";
   if (/Timeout \d+ms exceeded/.test(msg)) return "The control did not take the click in time, so nothing was sent. Look again.";
   return msg.split("\n")[0]?.slice(0, 200) ?? "The click failed.";
@@ -101,6 +102,40 @@ export async function afterFirst<T>(done: string, step: () => Promise<T>): Promi
   }
 }
 
+/** Runs in the page: the texts of the tokens of a token field (Lightspeed's TOKENIZER), as the reader reads them (page.ts). */
+export function tokenTexts(dom: string): string[] {
+  const el = document.getElementById(dom);
+  const field = el?.matches("[ct=TOKENIZER]") ? el : (el?.querySelector("[ct=TOKENIZER]") ?? el?.closest("[ct=TOKENIZER]"));
+  if (!field) return [];
+  return Array.from(field.querySelectorAll("[ct=TOKEN], .lsTokenizer__token, [role=listitem]"))
+    .map((x) => (x.textContent ?? "").replace(/[\s\u200b]+/g, " ").trim())
+    .filter(Boolean);
+}
+
+const tokensOf = (frame: Frame, t: WdaTarget): Promise<string[]> => frame.evaluate(tokenTexts, t.c.dom).catch(() => [] as string[]);
+
+/**
+ * Removes the tokens of a token field as a person does: Backspace in its empty input selects the last token, a second
+ * Backspace removes it. Each removal is a round trip; it stops when no token is left or one did not go.
+ */
+async function dropTokens(frame: Frame, t: WdaTarget, count: number): Promise<void> {
+  let left = count;
+  for (let i = 0; i < count + 2 && left > 0; i++) {
+    await markPart(frame, t, "input");
+    const mark = wdaMark(frame);
+    const loc = marked(frame);
+    await loc.click(CLICK);
+    await loc.fill("", { timeout: CLICK_MS });
+    await frame.page().keyboard.press("Backspace");
+    await frame.page().keyboard.press("Backspace");
+    await wdaIdle(frame, mark);
+    const now = (await tokensOf(frame, t)).length;
+    if (now >= left) break;
+    left = now;
+  }
+  await markPart(frame, t, "input");
+}
+
 /** The name an action gives for a tab, step or entry: "value", else "key". */
 const nameOf = (a: Action): string => String(a.value ?? a.key ?? "").trim();
 
@@ -114,6 +149,8 @@ const greyed = (c: WdaControl) => c.states.includes("greyed out");
 
 /** Runs one action on the control it names, on a screen just read; the answer's first words say what was done. */
 export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Promise<string> {
+  // Lightspeed's error page covers the app: a click would wait for its whole timeout and fail (SAP-157).
+  if (page.error !== undefined) throw new ActionError(`Nothing was sent: Web Dynpro shows a server error over the app${page.error ? ` (${JSON.stringify(page.error.slice(0, 120))})` : ""}, and the app takes no input. Start the app again.`);
   const t = wdaFind(page, String(action.id ?? ""));
   const { c, id } = t;
   const what = `${c.kind} ${id}`;
@@ -167,6 +204,10 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
         .catch(() => false);
       const single = oneLine(raw);
       const text = lines ? raw : single.text;
+      // A token field (a search criterion: "*" became a token with Enter) holds its tokens beside its input: set
+      // replaces them, as typing over a value does. Typing "" left the token, and the answer said it was set (SAP-157).
+      const tokens = await tokensOf(frame, t);
+      if (tokens.length) await dropTokens(frame, t, tokens.length);
       const mark = wdaMark(frame);
       const loc = marked(frame);
       await loc.click(CLICK);
@@ -178,6 +219,12 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       // Back into the field: a key after the set ("set", then Enter) lands in it, not on the control after it. Focus
       // sends nothing; not when the field is gone or a popup came up.
       await frame.evaluate(refocus, { attr: ACT_ATTR, dom: t.c.dom }).catch(() => undefined);
+      if (tokens.length) {
+        const left = (await tokensOf(frame, t)).filter((x) => tokens.includes(x) && x !== text);
+        if (left.length)
+          throw new ActionError(`set ${quote(c.label)} = ${quote(text)} was typed, but the field still holds ${left.map(quote).join(", ")}: Web Dynpro did not remove ${left.length > 1 ? "these tokens" : "this token"}. Open its value help ({"do":"f4","id":"${id}"}) and remove the condition there.`);
+        return `set ${quote(c.label)} = ${quote(text)}${note} (its ${tokens.length > 1 ? "tokens" : "token"} ${tokens.map(quote).join(", ")} removed); ${idle}`;
+      }
       return `set ${quote(c.label)} = ${quote(text)}${note}; ${idle}`;
     }
     case "check":
