@@ -384,7 +384,7 @@ export async function ledgerCommand(argv: string[], env: Record<string, string |
     let e: LedgerEntry | undefined;
     try {
       const v = JSON.parse(raw) as LedgerEntry;
-      if (v && typeof v === "object" && typeof v.at === "string" && v.action && typeof v.action === "object") e = v;
+      if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
     } catch {}
     // A line that cannot be read may be a write: --writes keeps it.
     if (writes && e && !mayHaveWritten(e)) continue;

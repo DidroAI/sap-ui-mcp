@@ -134,6 +134,18 @@ describe("ledger --writes: only the actions that may have written", () => {
     expect(out.map((l) => (JSON.parse(l) as LedgerEntry).at.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05"]);
   });
 
+  test("an entry without an outcome is shown as unreadable and the listing goes on to the save after it", async () => {
+    const dir = await tmp("sap-ledger-writes-");
+    const odd = JSON.stringify({ at: `${DAY}T10:00:01Z`, action: { do: "key", key: 11 } });
+    await Bun.write(join(dir, `${DAY}.jsonl`), [JSON.stringify(entries[0]), odd, JSON.stringify(entries[2])].join("\n"));
+    for (const args of [[], ["--writes"]]) {
+      const out: string[] = [];
+      expect(await ledgerCommand(["--day", DAY, ...args], { SAP_LEDGER_DIR: dir }, (l) => out.push(l))).toBe(0);
+      expect(out.filter((l) => l.startsWith("(a line that is not a ledger entry"))).toHaveLength(1);
+      expect(out.at(-1)).toContain("key 11 (may write)  → S: Order 4711 has been saved");
+    }
+  });
+
   test("a day without any: says so", async () => {
     const dir = await tmp("sap-ledger-writes-");
     await Bun.write(join(dir, `${DAY}.jsonl`), `${JSON.stringify(entries[0])}\n`);
