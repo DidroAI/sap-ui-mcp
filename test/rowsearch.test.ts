@@ -939,3 +939,93 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
     expect(searchView(view, "Blocked").text).not.toContain("row filter");
   });
 });
+
+describe("no cell equals the value: the cells that hold it are named, with the term that finds them (SAP-152)", () => {
+  /** MM03's view selection as the view writes it: one column, View; "Accounting 1" and "Accounting 2" in rows 20 and 21. */
+  const V = "tblSAPLMGMMTC_VIEW";
+  const NAMES = [
+    ...Array.from({ length: 20 }, (_, i) => `Data ${i + 1}`),
+    "Accounting 1",
+    "Accounting 2",
+    "Costing 1",
+    "Costing 2",
+    "Plant Stock",
+    "Storage Location Stock",
+    "Plant Data / Storage 1",
+  ];
+  const views = async (f: number, t: number) =>
+    [
+      "TRANSACTION MM03  PROGRAM SAPLMGMM  SCREEN 70",
+      'WINDOW wnd[1]  "Select View(s)"',
+      `${V}  table  rows ${NAMES.length} (visible ${NAMES.length}); rows can be selected  (cell id: <id>[col,row], e.g. txtMSICHTAUSW-DYTXT[0,0])`,
+      "  columns: 0 View=txtMSICHTAUSW-DYTXT (read-only)",
+      ...NAMES.map((n, i) => ({ n, i })).filter(({ i }) => i >= f && i <= t).map(({ n, i }) => `  row ${i}: View=${n}`),
+      `  (rows ${f} to ${Math.min(t, NAMES.length - 1)} of ${NAMES.length})`,
+    ].join("\n");
+
+  test('the field test: "View=Accounting" names rows 20 and 21, and "View=Accounting*" finds them', async () => {
+    const r = await searchRows(views, V, "View=Accounting", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("no row matches among rows 0 to 26 (all rows read)");
+    expect(r.text).toContain('rows 20-21 hold "Accounting" in column View, not as the whole cell ("Accounting 1", "Accounting 2"): "View=Accounting*" finds them');
+    const both = await searchRows(views, V, "View=Accounting*", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(both.text)).toEqual(["  row 20: View=Accounting 1", "  row 21: View=Accounting 2"]);
+  });
+  test('"View=Storage": in the middle of a cell, "*Storage*"; any case', async () => {
+    const r = await searchRows(views, V, "view=storage", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 25-26 hold "storage" in column view, not as the whole cell ("Storage Location Stock", "Plant Data / Storage 1"): "view=*storage*" finds them');
+    expect((await searchRows(views, V, "view=*storage*", 0, Number.MAX_SAFE_INTEGER)).found).toBe(2);
+  });
+  test("a whole-cell match, a value no cell holds, a wildcard, an empty value: no such line", async () => {
+    for (const q of ["View=Accounting 1", "View=Sales", "View=Acc*x", "View=", "Accounting"]) expect((await searchRows(views, V, q, 0, Number.MAX_SAFE_INTEGER)).text).not.toContain("not as the whole cell");
+  });
+  test("many cells hold it: the first few named, and how many in all", async () => {
+    const r = await searchRows(views, V, "View=Data", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 0-19,26 hold "Data" in column View, not as the whole cell ("Data 1", "Data 2", "Data 3", ...): "View=*Data*" finds them');
+  });
+  test("two terms, one matched: the other's near miss still named", async () => {
+    const r = await searchRows(views, V, "View=Costing 1|View=Accounting", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(r.text).toContain('rows 20-21 hold "Accounting" in column View');
+  });
+  test('a part of a word is no near miss: "View=Count" (in "Accounting") and "View=Stor" say only "no row matches"', async () => {
+    for (const q of ["View=Count", "View=Stor", "View=ata"]) {
+      const r = await searchRows(views, V, q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.text).toContain("no row matches among rows 0 to 26 (all rows read).");
+      expect(r.text).not.toContain("not as the whole cell");
+    }
+    const r = await searchRows(views, V, "View=Stock", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.text).toContain('rows 24-25 hold "Stock" in column View, not as the whole cell ("Plant Stock", "Storage Location Stock"): "View=*Stock" finds them');
+  });
+  test("a number inside a number is another key: BUKRS=100 against 1000, 1100, 2100 says only \"no row matches\"", async () => {
+    for (const q of ["BUKRS=100", "BUKRS=00", "BUKRS=10"]) {
+      const r = await searchRows(reader(table()), T, q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found).toBe(0);
+      expect(r.text).toContain(`(QUERY "${q}": no row matches among rows 0 to 259`);
+      expect(r.text).not.toContain("not as the whole cell");
+    }
+  });
+  test("a Web GUI column out of view, read by title: Plant=10 against 1710 and 1000, no near miss", async () => {
+    const r = await searchRows(migo([ITEM, { ...ITEM, 0: "2", 50: "1000" }], 3, 3).read, MIGO, "Plant=10", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("not as the whole cell");
+  });
+  test('the same number with leading zeros: "KUNNR=100" names 0000000100, and that cell is the term, not "*100"', async () => {
+    const K = "tblSAPLZKUNTC";
+    const KUNNR = ["0000000100", "0000001100", "0000100000", "0000000200"];
+    const kun = async (f: number, t: number) =>
+      [
+        "TRANSACTION ZKUN  PROGRAM SAPLZKUN  SCREEN 100",
+        'WINDOW wnd[0]  "Customers"',
+        `${K}  table  rows ${KUNNR.length} (visible ${KUNNR.length})  (cell id: <id>[col,row], e.g. txtKNA1-KUNNR[0,0])`,
+        "  columns: 0 Customer=txtKNA1-KUNNR (read-only)",
+        ...KUNNR.map((n, i) => ({ n, i })).filter(({ i }) => i >= f && i <= t).map(({ n, i }) => `  row ${i}: Customer=${n}`),
+        `  (rows ${f} to ${Math.min(t, KUNNR.length - 1)} of ${KUNNR.length})`,
+      ].join("\n");
+    const r = await searchRows(kun, K, "KUNNR=100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('row 0 holds "100" in column KUNNR, not as the whole cell ("0000000100"): "KUNNR=0000000100" finds it');
+    const exact = await searchRows(kun, K, "KUNNR=0000000100", 0, Number.MAX_SAFE_INTEGER);
+    expect(rowsOf(exact.text)).toEqual(["  row 0: Customer=0000000100"]);
+  });
+});
