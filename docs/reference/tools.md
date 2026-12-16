@@ -252,7 +252,8 @@ Other answers:
   enter and save in their own SAP, and leaves without saving.
   An action refused only because nothing says it is safe (a button the
   server does not know) instead names the controls that only move or read
-  (a tab, Back, Display), each judged on its own.
+  (a tab, Back, Display), each judged on its own; it asks the user without
+  telling the agent to stop, so the agent goes on with the task.
   Leaving with `/n` discards unsaved edits: preserve existing work unless
   the user authorizes discarding it.
   With a popup open, the refusal says to close the popup first

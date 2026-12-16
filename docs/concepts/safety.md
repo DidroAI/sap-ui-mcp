@@ -360,6 +360,13 @@ key, such as "Save (Ctrl+S)"). On a screen you can see, the agent
 stays there. You check the screen and press Save yourself. The agent can then
 look again and read SAP's answer ("Standard Order 12345 has been saved").
 
+Only a named write (Save, Post, Create...) on a screen that may be open for
+change tells the agent to stop and stay. A button refused only because
+nothing says it is safe, or a write where nothing is open for change, still
+names the control for you to press if the task needs it, and tells the
+agent what it can do instead (a tab, Back, Display), so it goes on with the
+rest of the task.
+
 A screen you can see is your SAP GUI window (by scripting or the network
 reader, which drives the same window), or a tab in your Chrome or in a SAP
 window the server started that shows. In a headless SAP window

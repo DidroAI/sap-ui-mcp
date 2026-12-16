@@ -148,7 +148,8 @@ describe("refusals that are not about a write say what to do instead", () => {
     const text = (verdict as { refused: string }).refused;
     expect(text).toContain("is not known to be safe");
     expect(text).toContain(UNSURE);
-    expect(text).toContain("If it is the step that saves, it is left for the user");
+    expect(text).toContain('If it is the step that saves, ask the user to press "Zorbit"');
+    expect(text).not.toContain("stop and ask");
     expect(text).not.toContain("another way");
     // Headless (nobody sees the window), and the second refusal: the same, shorter.
     const a = normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[20]" });
