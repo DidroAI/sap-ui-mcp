@@ -60,7 +60,7 @@ Notes:
   every entry with `sap_look` and `id: "mbar"`.
 - Every act is judged by the guard first: under `SAP_WRITE=off` what may
   write is refused on every surface ([Safety model](../concepts/safety.md)).
-  The Fiori radio button is refused there too, though choosing one writes
-  nothing (SAP-193).
+  The Fiori radio button is refused there too, even where choosing one only
+  changes unsaved input (SAP-193).
 
 What each verb does on each surface: [Actions](actions.md#support-by-surface).
