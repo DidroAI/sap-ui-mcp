@@ -606,15 +606,24 @@ export function extractWda(limits: WdaLimits): WdaPage {
       }
     }
   }
-  // Lightspeed's error page: an iframe over the whole app, which then takes no click (SAP-157: a 500 after Go).
-  const frameEl = document.getElementById("--ls-errorFrame") as HTMLIFrameElement | null;
-  let error: string | undefined;
-  if (frameEl && shown(frameEl)) {
-    try {
-      error = norm(frameEl.contentDocument?.body?.innerText).slice(0, 300);
-    } catch {
-      error = "";
-    }
+  return { windows, ms: Date.now() - t0 };
+}
+
+/**
+ * Runs in the page: the text of the error page Lightspeed shows over the app (`iframe#--ls-errorFrame`, a 500 after Go,
+ * SAP-157), "" when its text cannot be read; null when none covers the app. It counts only when it is what a click at
+ * the middle of the window reaches (what Playwright reported: "intercepts pointer events"): a frame kept in the page,
+ * hidden, off-screen or behind the app, is not an error page. Uses nothing from outside itself.
+ */
+export function wdaErrorPage(): string | null {
+  const f = document.getElementById("--ls-errorFrame") as HTMLIFrameElement | null;
+  if (!f) return null;
+  const r = f.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return null;
+  if (document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2) !== f) return null;
+  try {
+    return (f.contentDocument?.body?.innerText ?? "").replace(/[\s\u200b]+/g, " ").trim().slice(0, 300);
+  } catch {
+    return "";
   }
-  return { windows, ms: Date.now() - t0, ...(error !== undefined ? { error } : {}) };
 }

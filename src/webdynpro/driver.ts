@@ -19,12 +19,12 @@ import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { sessionCookies } from "../webgui/screen.js";
-import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
+import { errorPageRefusal, wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
 import { wdaAppUrl, wdaOfAddress } from "../core/action.js";
 import { assessWda } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
-import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
+import { extractWda, wdaErrorPage, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
 import { wdaControlView, wdaFind, wdaView } from "./view.js";
 
 type Env = Record<string, string | undefined>;
@@ -37,7 +37,7 @@ const READ_TIMEOUT_MS = 10_000;
 
 /** What the frame says about itself and its screen, in one round trip; undefined parts when it does not answer in time. */
 export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }> {
-  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})({ rows: ${Number(ROW_CAP)} }); } catch (e) { page = undefined; } let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
+  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})({ rows: ${Number(ROW_CAP)} }); } catch (e) { page = undefined; } try { const error = page && (${wdaErrorPage})(); if (typeof error === "string") page.error = error; } catch (e) {} let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
   return within(
     Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }>),
     READ_TIMEOUT_MS,
@@ -277,6 +277,9 @@ async function wdaOpen(page: Page, action: Action, client: string | undefined): 
 export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
   if (action.do === "key") {
     if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
+    // A key goes past the error page to the app behind it (focus is not covered): refused as a click is (SAP-157).
+    const error = await frame.evaluate(wdaErrorPage).catch(() => null);
+    if (error !== null) throw new ActionError(errorPageRefusal(error));
     return wdaKey(frame, action);
   }
   if (action.do === "open") throw new ActionError("In a launchpad, open apps with the launchpad's intents; open works on a Web Dynpro tab of its own.");

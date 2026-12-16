@@ -13,7 +13,7 @@ import { decide, policyFromEnv } from "../src/core/guard.js";
 import { sinceJudged } from "../src/batch.js";
 import { stillWorking } from "../src/record/screen.js";
 import { ActionError } from "../src/core/types.js";
-import { afterFirst, clickFailed } from "../src/webdynpro/act.js";
+import { afterFirst, clickFailed, tokensGone } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
 import { IDLE_TIMEOUT_MS, wdaInFlight, wdaWait, watchWda } from "../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
@@ -47,6 +47,9 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/token": wdaTokenPage(),
     "/sap/bc/webdynpro/ztest/token-stuck": wdaTokenPage({ stuck: true }),
     "/sap/bc/webdynpro/ztest/token-error": wdaTokenPage({ error: true }),
+    "/sap/bc/webdynpro/ztest/token-behind": wdaTokenPage({ behind: true }),
+    "/sap/bc/webdynpro/ztest/token-two": wdaTokenPage({ tokens: ["*", "4500*"] }),
+    "/sap/bc/webdynpro/ztest/token-loses": wdaTokenPage({ losesInput: true }),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -390,9 +393,29 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("a token Web Dynpro does not remove: the answer says so, with the way that works", async () => {
       await page?.close();
       page = await open("/sap/bc/webdynpro/ztest/token-stuck");
-      expect(await rejected(act({ do: "set", id: "tk_attr_10", value: "" }))).toThrow(
-        'set "Purchase Order ID" = "" was typed, but the field still holds "*": Web Dynpro did not remove this token. Open its value help ({"do":"f4","id":"tk_attr_10"}) and remove the condition there.',
+      const refusal = (v: string) => `"${v}" was not typed into tk_attr_10: the field still holds "*": Web Dynpro did not remove this token. Open its value help ({"do":"f4","id":"tk_attr_10"}) and remove the condition there.`;
+      expect(await rejected(act({ do: "set", id: "tk_attr_10", value: "" }))).toThrow(refusal(""));
+      // The same text as the token it could not remove: not "removed" (review of #214: the field then held "*; *").
+      expect(await rejected(act({ do: "set", id: "tk_attr_10", value: "*" }))).toThrow(refusal("*"));
+      expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = "*"  (edit, f4)');
+    });
+
+    test("two tokens: each is removed, and the answer names both", async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token-two");
+      expect(await act({ do: "set", id: "tk_attr_10", value: "45*" })).toBe('set "Purchase Order ID" = "45*" (its tokens "*", "4500*" removed); idle');
+      expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = "45*"  (edit, f4)');
+    });
+
+    test("a step that fails after a token went says that it went, not that nothing was sent", async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/token-loses");
+      const e = await act({ do: "set", id: "tk_attr_10", value: "45*" }).then(
+        () => undefined,
+        (x: Error) => x,
       );
+      expect(e?.message).toStartWith('its token "*" removed, but then: tk_attr_10: ');
+      expect(e?.message).not.toContain("nothing was sent");
     });
 
     test("an error page over the app is in the view, and an action on the app is refused at once, not after a click timed out", async () => {
@@ -407,12 +430,22 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await rejected(act({ do: "f4", id: "tk_attr_3" }))).toThrow('Nothing was sent: Web Dynpro shows a server error over the app ("500 Internal Server Error Invalid value in OPTION field"), and the app takes no input. Start the app again.');
       expect(Date.now() - t0).toBeLessThan(2000);
       expect(await events()).toEqual([]);
+      // A key goes past the error page to the app behind it: refused as well (review of #214: Enter made a round trip).
+      await page.focus("#WD53-input");
+      for (const key of ["Enter", "Backspace"]) expect(await rejected(act({ do: "key", key }))).toThrow(/^Nothing was sent: Web Dynpro shows a server error over the app/);
+      expect(await posts()).toEqual({ posts: 0, answered: 0 });
     });
 
     test("a hidden error frame (always in the page) is not an error page", async () => {
       await page?.close();
       page = await open("/sap/bc/webdynpro/ztest/token");
       expect(await look()).not.toContain("ERROR PAGE");
+      // One with the window's size behind the app covers nothing: the app takes its keys and clicks.
+      await page.close();
+      page = await open("/sap/bc/webdynpro/ztest/token-behind");
+      expect(await look()).not.toContain("ERROR PAGE");
+      expect(await act({ do: "set", id: "tk_attr_3", value: "ACME*" })).toBe('set "Supplier Name" = "ACME*"; idle');
+      expect(await act({ do: "key", key: "Enter" })).toStartWith("key Enter; ");
     });
   });
 
@@ -466,6 +499,15 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       await Bun.sleep(1800);
       expect(stillWorking(await look())).toBe(false);
     });
+  });
+});
+
+describe("tokensGone", () => {
+  test("counts tokens as a multiset: a token left with the same text is not gone", () => {
+    expect(tokensGone(["*", "*"], ["*"])).toEqual(["*"]);
+    expect(tokensGone(["*", "45*"], ["*"])).toEqual(["45*"]);
+    expect(tokensGone(["*"], ["*"])).toEqual([]);
+    expect(tokensGone(["*"], [])).toEqual(["*"]);
   });
 });
 
