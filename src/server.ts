@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { namedTree } from "./core/trees.js";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -27,7 +27,7 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, searchRows, unquoted } from "./core/rowsearch.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, popupReadBack, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -1049,7 +1049,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     actShown.set(session, fingerprint(v));
     // What the agent would look for next: the rows a scroll brought into view, the table cell a set wrote (core/reads.ts).
     // A tab that did not open, what a popup an okcode raised says (core/reads.ts).
-    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v);
+    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || popupReadBack(action, judged, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
     return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
@@ -1310,7 +1310,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function opensAsOkcode(ref: string | undefined, actions: unknown): Promise<unknown> {
     const opens = (step: unknown): step is Record<string, unknown> =>
       !!step && typeof step === "object" && !Array.isArray(step) && (step as Record<string, unknown>).do === "open" && typeof (step as Record<string, unknown>).app === "string" &&
-      Object.keys(step).every((k) => ["do", "app", "expect", "show"].includes(k)) && transactionOf(String((step as Record<string, unknown>).app)) !== undefined;
+      Object.keys(step).every((k) => ["do", "app", "expect", "show"].includes(k)) && transactionOf(oneSlashName(String((step as Record<string, unknown>).app))) !== undefined;
     if (!Array.isArray(actions) || !actions.some(opens)) return actions;
     let surface: string | undefined;
     try {
@@ -1323,7 +1323,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return actions.map((step) => {
       if (!opens(step)) return step;
       const { app, do: _d, ...keep } = step;
-      return { do: "okcode", value: `/n${transactionOf(String(app))}`, ...keep };
+      return { do: "okcode", value: `/n${transactionOf(oneSlashName(String(app)))}`, ...keep };
     });
   }
 
@@ -1331,6 +1331,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext): Promise<CallToolResult> {
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
+    // "/S_EPM_FPM_PO": the application's name, as open reads it (SAP-160).
+    if (typeof flat.app === "string") flat.app = oneSlashName(flat.app);
     // "app" with no "do", with a look, or beside "actions": open it first (bench 2026-12-06: {app, actions:[look]} answered
     // the Home page, and {app} alone a list of verbs). Only where open opens it: a launchpad intent in a Fiori tab, a
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops

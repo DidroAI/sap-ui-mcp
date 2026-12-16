@@ -134,6 +134,17 @@ export function writtenWdaNameOf(app: string): string | undefined {
   return !/[a-z]/.test(name) && WDA_NAME.test(name) && /[_/]/.test(name) ? name : undefined;
 }
 
+/**
+ * "/S_EPM_FPM_PO": an application's name with one slash in front and no namespace (field test 2026-12-16, SAP-160:
+ * taken as an address and refused, 1 call lost). Its name ("S_EPM_FPM_PO"); anything else as written. A name with
+ * "_" only, and none that starts with n, o or i: "/nVA03", "/oVA01", "/i" are commands.
+ */
+export function oneSlashName(app: string): string {
+  const s = app.trim();
+  const name = /^\/([A-Za-z0-9_]{1,40})$/.exec(s)?.[1];
+  return name?.includes("_") && !/^[noi]/i.test(name) ? name : s;
+}
+
 /** An open a Web GUI tab runs: a Web Dynpro application's name or address, opened in a new tab (SAP-139). */
 export function opensWdaInWebgui(action: { do: string; app?: unknown }): boolean {
   return action.do === "open" && typeof action.app === "string" && (writtenWdaNameOf(action.app) !== undefined || wdaOfAddress(action.app) !== undefined);
@@ -416,7 +427,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
     // A Fiori launchpad app by its intent, or a Web Dynpro application by its name; each surface checks its shape (never a URL).
     if (typeof out.app !== "string" || !out.app.trim())
       throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
-    out.app = out.app.trim();
+    out.app = oneSlashName(out.app);
     if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))
       throw new ActionError('open\'s "config" is the name of a Web Dynpro application configuration, e.g. "/ZNS/ZAPP_CFG".');
     if (typeof out.config === "string") out.config = out.config.trim();

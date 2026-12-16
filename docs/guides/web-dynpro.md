@@ -134,10 +134,13 @@ prints every id whole. Every action takes a handle or the whole id.
 `okcode`, `grid`, `toolbar` and `focus` belong to SAP GUI screens and are
 refused with the actions above. After each action the answer waits for
 Web Dynpro's round trip: until no request of the app is in flight, its
-busy indicator is hidden and nothing has moved for a moment.
+busy indicator is hidden and nothing has moved for a moment. When a
+popup's Cancel, Close, No or OK leaves the popup open (an FPM popover
+such as Restrict Results), the answer says so and names Escape, which
+closes it.
 
 `open` builds the address itself, on the tab's own host, with its client
-and language: it takes a name (`/NS/APP` or `APP`), never an address or
+and language: it takes a name (`/NS/APP` or `APP`; `/APP` is read as `APP`), never an address or
 parameters. Unsaved input of the app on screen is dropped, as `/n` drops
 it in SAP GUI. Inside a launchpad, `open` is refused: open apps there by
 their intent.
