@@ -137,6 +137,8 @@ export interface VerifyHost {
   screen(): Promise<ParsedScreen>;
   look(): Promise<string>;
   driver(): Promise<Driver>;
+  /** The guard's SAP_WRITE, for the assessment of a repair's actions. */
+  writes?(): "on" | "off";
 }
 
 export interface Performed {
@@ -576,7 +578,7 @@ export class Verifier {
     let did: string[];
     try {
       const screen = await host.screen();
-      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous);
+      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous, host.writes?.());
       did = run.did;
     } catch (e) {
       return no(`${(e as Error).name === "RepairRefused" ? "refused: " : ""}${(e as Error).message.split("\n")[0]}`);

@@ -156,3 +156,20 @@ test("timing out during lock publication preserves the other writer's file and p
   await rm(pending);
   expect((await runIsolatedWorkflow(run, registry, policy)).ok).toBe(true);
 }, 15000);
+
+test("the worker's assessments are judged with the host's SAP_WRITE (a surface may judge by it)", async () => {
+  for (const write of ["on", "off"] as const) {
+    const target = new FakeSap();
+    const driver = target.driver();
+    const options: unknown[] = [];
+    const surface: Surface = { name: target.name, discover: () => target.discover(), doctor: async () => [],
+      open: async (): Promise<Driver> => ({ ...driver, assess: async (action, o) => { options.push(o); return driver.assess(action, o); } }),
+    };
+    const hostPolicy = policyFromEnv({ SAP_WRITE: write });
+    const registry = new Registry([surface], hostPolicy);
+    const run = await job(target, 'test("lookup", async ({sap}) => { await sap.okcode("/nZA03"); });', 6000);
+    expect((await runIsolatedWorkflow({ ...run, options: { ...run.options, clamp: { ...run.options.clamp, write } } }, registry, hostPolicy)).ok).toBe(true);
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every((o) => (o as { writes?: string } | undefined)?.writes === write)).toBe(true);
+  }
+}, 15000);

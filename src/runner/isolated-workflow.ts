@@ -73,7 +73,7 @@ export function runIsolatedWorkflow(job: WorkflowJob, registry: Registry, policy
       switch (call.method) {
         case "refresh": return info;
         case "look": return driver.look(call.arg);
-        case "assess": return driver.assess(call.arg);
+        case "assess": return driver.assess(call.arg, { writes: policy.write });
         case "screenshot": return driver.screenshot();
         default: throw new Error("Unsupported workflow driver operation.");
       }

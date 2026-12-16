@@ -8,13 +8,14 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
-import { draftKey } from "../src/fiori/driver.js";
+import { appAt, draftKey } from "../src/fiori/driver.js";
 import { draftChange } from "../src/fiori/risk.js";
 import type { ControlFacts } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { surfaceOf } from "./contract/contract.js";
 import { type FioriPlace, openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
+import { FakeControl } from "./fiori-fixtures.js";
 
 const input = (more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Input", id: "so::Obj--reference", text: "Cust. Reference", field: true, ...more });
 const button = (id: string, text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id, text, handlers: ["onPress"], ...more });
@@ -30,6 +31,28 @@ describe("draftChange: what changes the draft on screen", () => {
     expect(draftChange({ do: "select", id: "x" }, { type: "sap.m.ColumnListItem", id: "vh--row-0", text: "EXW", inValueHelp: true })).toBeDefined();
     expect(draftChange({ do: "key", key: "Delete" }, undefined, { focused: input() })).toBeDefined();
     expect(draftChange({ do: "key", key: "Backspace" }, undefined, { focused: input() })).toBeDefined();
+    // The popover of a V4 dropdown or typeahead (sap.ui.mdc): its entries pick the value too.
+    const popover = { type: "sap.m.Popover", title: "", text: "" };
+    expect(draftChange({ do: "press", id: "x" }, { type: "sap.m.StandardListItem", id: "vh--item-0", text: "EXW", inValueHelp: true, dialog: popover })).toContain("its value goes into a field");
+    expect(draftChange({ do: "press", id: "x" }, { type: "sap.m.ColumnListItem", id: "vh--row-0", text: "EXW", inValueHelp: true, dialog: popover })).toBeDefined();
+    // The OK of a value help dialog puts the values picked into the field.
+    const vhd = { type: "sap.m.Dialog", kind: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Incoterms", text: "" };
+    expect(draftChange({ do: "press", id: "x" }, button("vh--ok", "OK", { inValueHelp: true, dialog: vhd }))).toContain("puts the values picked");
+  });
+  test("keys that change the focused field: Space, arrows, page keys, Enter; Enter on a value help's OK", () => {
+    const checkbox: ControlFacts = { type: "sap.m.CheckBox", id: "so::Obj--blocked", text: "Blocked", field: true };
+    const select: ControlFacts = { type: "sap.m.Select", id: "so::Obj--incoterms", text: "Incoterms", field: true };
+    const date: ControlFacts = { type: "sap.m.DatePicker", id: "so::Obj--date", text: "Date", field: true };
+    expect(draftChange({ do: "key", key: "Space" }, undefined, { focused: checkbox })).toContain("Space");
+    expect(draftChange({ do: "key", key: "Space" }, undefined, { focused: { ...checkbox, type: "sap.m.Switch" } })).toBeDefined();
+    for (const key of ["ArrowDown", "ArrowUp", "Enter", "Home"]) expect(draftChange({ do: "key", key }, undefined, { focused: select })).toBeDefined();
+    for (const key of ["PageUp", "PageDown"]) expect(draftChange({ do: "key", key }, undefined, { focused: date })).toBeDefined();
+    // Focus in another frame's field counts too.
+    expect(draftChange({ do: "key", key: "ArrowDown" }, undefined, { focused: undefined, alsoFocused: [select] })).toBeDefined();
+    const vhd = { type: "sap.m.Dialog", kind: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Incoterms", text: "" };
+    expect(draftChange({ do: "key", key: "Enter" }, undefined, { dialogDefault: button("vh--ok", "OK", { inValueHelp: true, dialog: vhd }) })).toContain("puts the values picked");
+    // Tab, F4 and Escape leave the value as it is.
+    for (const key of ["Tab", "Shift+Tab", "F4", "Escape"]) expect(draftChange({ do: "key", key }, undefined, { focused: select })).toBeUndefined();
   });
   test("Discard Draft and Cancel of a draft, by id, and the Discard of its question", () => {
     expect(draftChange({ do: "press", id: "discard" }, button("so::Obj--discard", "Discard Draft"))).toContain("deletes a draft");
@@ -54,6 +77,28 @@ describe("draftChange: what changes the draft on screen", () => {
     expect(draftChange({ do: "press", id: "x" }, button("so::Obj--activate", "Save"))).toBeUndefined();
     // A dialog's own Cancel (a value help's) closes it.
     expect(draftChange({ do: "press", id: "x" }, button("vh--cancel", "Cancel", { dialog: { type: "sap.m.Dialog", title: "Select: Incoterms", text: "" } }))).toBeUndefined();
+    // A value help's search button and tabs.
+    const vhd = { type: "sap.m.Dialog", kind: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Incoterms", text: "" };
+    expect(draftChange({ do: "press", id: "x" }, button("vh--go", "Go", { inValueHelp: true, dialog: vhd }))).toBeUndefined();
+    expect(draftChange({ do: "press", id: "x" }, { type: "sap.m.IconTabFilter", id: "vh--tab", text: "Define Conditions", inValueHelp: true, dialog: vhd })).toBeUndefined();
+    // A press on an input or a dropdown focuses it or opens its list: nothing is chosen yet.
+    expect(draftChange({ do: "press", id: "x" }, input())).toBeUndefined();
+    expect(draftChange({ do: "press", id: "x" }, { type: "sap.m.Select", id: "so::Obj--incoterms", text: "Incoterms", field: true })).toBeUndefined();
+    // The table settings, sort and filter dialogs over a draft page change the view, not the draft.
+    const p13n = { type: "sap.m.Dialog", kind: "sap.m.p13n.Popup", title: "Columns", text: "" };
+    expect(draftChange({ do: "check", id: "x" }, { type: "sap.m.CheckBox", id: "p13n--net", text: "Net Value", field: true, dialog: p13n })).toBeUndefined();
+    expect(draftChange({ do: "set", id: "x", value: "net" }, input({ dialog: p13n }))).toBeUndefined();
+    const vsd = { type: "sap.m.Dialog", kind: "sap.m.ViewSettingsDialog", title: "Sort", text: "" };
+    expect(draftChange({ do: "combo", id: "x", value: "A" }, { type: "sap.m.Select", id: "vsd--by", text: "Sort By", field: true, dialog: vsd })).toBeUndefined();
+  });
+});
+
+describe("appAt: the app a frame shows", () => {
+  test("its launchpad intent, else its address (an app run on its own)", () => {
+    expect(appAt("https://h/sap/bc/ui2/flp?sap-client=100#SalesOrder-manage&/SalesOrder('1')")).toBe("#SalesOrder-manage");
+    const own = "https://h/sap/bc/ui5_ui5/sap/x/index.html";
+    expect(appAt(`${own}?sap-client=100#/C_SalesOrder(SalesOrder='1',IsActiveEntity=false)`)).toBe(own);
+    expect(appAt(`${own}#/C_SalesOrder(SalesOrder='1',IsActiveEntity=true)`)).toBe(own);
   });
 });
 
@@ -131,7 +176,10 @@ describe("writes off: a draft the session did not open (SAP-164)", () => {
     };
     const r = await act({ do: "set", id: "soldTo", value: "1001" });
     expect(r.error).toBe(true);
-    expect(r.text).toContain("did not say whether it is a draft");
+    expect(r.text).toContain("did not say whether the page is a draft");
+    // Not a hand-over: nothing is known to be a draft, and the agent sends the step again.
+    expect(r.text).not.toContain("writes are off");
+    expect(r.text).toContain("Look, then send the step again");
     silent = false;
     // The order's display page: no draft, so not refused (the field is read-only there).
     const again = await act({ do: "set", id: "soldTo", value: "1001" });
@@ -171,5 +219,61 @@ describe("writes off: a draft the user opened at the session's hand-over", () =>
     expect(r.error).toBe(true);
     expect(r.text).toContain("a draft this session did not open");
     expect(o.sent()).not.toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+describe("writes off: the hand-over is not ended by moving on a draft the user opened for it", () => {
+  for (const step of [{ do: "key", key: "Enter" }, { do: "key", key: "Escape" }, { do: "press", id: "soldTo" }]) {
+    test(`Edit handed over, user edits, ${JSON.stringify(step)}: typing runs; a foreign draft is still refused`, async () => {
+      const { o, act, userEdits } = await on("object", "off");
+      expect((await act({ do: "press", id: "edit" })).error).toBe(true);
+      userEdits();
+      expect((await act(step)).error).toBe(false);
+      const typed = await act(TYPE);
+      expect(typed.error).toBe(false);
+      expect(o.sent()).toContain("fill so::Obj--reference PO-1");
+    });
+  }
+  test("a draft found on screen in another session stays the user's after the same steps", async () => {
+    const { act } = await on("draft", "off");
+    expect((await act({ do: "key", key: "Escape" })).error).toBe(false);
+    expect((await act(TYPE)).error).toBe(true);
+  });
+  test("an Edit refused on the user's own draft is no hand-over, also when editing is not known", async () => {
+    const { o, act } = await on("draft", "off");
+    const base = o.world.run.bind(o.world);
+    // The page does not say whether a document is open for change (ui5Editing unanswered).
+    o.world.run = (fn, arg) => {
+      if (fn.name === "ui5Editing") throw new Error("busy");
+      return base(fn, arg);
+    };
+    const draw = o.world.draw.bind(o.world);
+    o.world.draw = () => {
+      draw();
+      o.world.controls.push(new FakeControl({ type: "sap.m.Button", id: "so::Obj--edit", isA: ["sap.m.Button"], props: { text: "Edit", enabled: true }, handlers: { press: ["onPress"] } }));
+    };
+    o.world.draw();
+    expect((await act({ do: "press", id: "edit" })).error).toBe(true);
+    const r = await act(TYPE);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("a draft this session did not open");
+    expect(o.sent()).not.toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+describe("callers that judge for the guard say its SAP_WRITE (a missing one is judged as off)", () => {
+  test("a repair's actions are judged with the run's writes", async () => {
+    const { runRepairActions } = await import("../src/record/repair.js");
+    const seen: unknown[] = [];
+    const driver = { assess: async (_a: unknown, o: unknown) => (seen.push(o), { risk: "read", reason: "r" }) } as unknown as Parameters<typeof runRepairActions>[0];
+    const screen = { windows: [], controls: [], logon: false, text: "" } as unknown as Parameters<typeof runRepairActions>[5];
+    const test = { format: 1, name: "t", recorded: { at: "", surface: "fiori" }, start: {}, variables: {}, steps: [] } as unknown as Parameters<typeof runRepairActions>[1];
+    const step = { action: { do: "key", key: "Tab" }, risk: "read" } as unknown as Parameters<typeof runRepairActions>[2];
+    const repair = { why: "w", place: "instead", actions: [{ do: "key", key: "Tab" }] } as unknown as Parameters<typeof runRepairActions>[3];
+    const run = (writes?: "on" | "off") => runRepairActions(driver, test, step, repair, {}, screen, async () => "", async () => screen, undefined, writes);
+    await run("on");
+    await run("off");
+    await run();
+    expect(seen).toEqual([{ writes: "on" }, { writes: "off" }, {}]);
   });
 });

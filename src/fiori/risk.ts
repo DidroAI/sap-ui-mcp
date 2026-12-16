@@ -982,28 +982,48 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
 
 /**
  * What an action does to the draft on screen when the server keeps it (SAP-164), else undefined: a value typed,
- * ticked or picked into a field of the page (a draft sends each change to the server as the field is left), Delete or
- * Backspace in one, or the draft's Discard (its Cancel, Discard Draft, the Discard of its question), which deletes it.
- * A search field, a filter bar and a value help's own fields only search; Save and Edit are writes by the rules. The
- * driver asks only with writes off, on a page that is a draft the session did not open.
+ * ticked or picked into a field of the page (a draft sends each change to the server as the field is left), a key
+ * that changes the focused field, or the draft's Discard (its Cancel, Discard Draft, the Discard of its question),
+ * which deletes it. A search field, a filter bar, a value help's own fields and the settings dialogs of a table only
+ * search or change the view; a press that only focuses a field or opens its list changes nothing. Save and Edit are
+ * writes by the rules. The driver asks only with writes off, on a page that is a draft the session did not open.
  */
 const CHANGES = "it changes a draft this session did not open, which the server saves at once";
+/** Keys that leave a focused field's value as it is: they move the focus, open a value help or close a list. */
+const KEEPS_VALUE = new Set(["tab", "shift+tab", "f4", "escape", "esc", "back"]);
+/** Fields a press changes: it ticks or picks them. */
+const TOGGLE = /CheckBox$|Switch$|RadioButton$/;
+/** An entry of a list: in a value help or a select dialog, picking it puts its value into a field. */
+const ENTRY = (t: string) => (/ListItem$|sap\.ui\.table\.Row$/.test(t) && !/(Action|GroupHeader)ListItem$/.test(t)) || /InputListItem$/.test(t);
 export function draftChange(action: Action, rawFacts: ControlFacts | undefined, rawCtx: KeyContext = {}): string | undefined {
   const facts = folded(rawFacts);
   const ctx = folded(rawCtx);
   const d = action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
-  const typesIn = (f: ControlFacts | undefined) => !!f && isField(f) && !f.inFilterBar && !f.inValueHelp && f.search !== true && !/SearchField$/.test(f.type);
+  const typesIn = (f: ControlFacts | undefined) => !!f && isField(f) && !picksFromList(f) && f.search !== true && !/SearchField$/.test(f.type);
   if (d === "key") {
     const k = keyOf(action);
-    const f = ctx.focused;
-    return (k?.name === "delete" || k?.name === "backspace") && typesIn(f) && f ? `key ${k.press} in ${label(f)}: ${CHANGES}` : undefined;
+    if (!k || KEEPS_VALUE.has(k.name)) return undefined;
+    const focused = [ctx.focused, ...(ctx.alsoFocused ?? [])];
+    const field = focused.find((f): f is ControlFacts => typesIn(f));
+    if (field) return `key ${k.press} in ${label(field)}: ${CHANGES}`;
+    // Enter and Space press what has the focus; Enter also the default button of an open dialog (a value help's OK).
+    const pressed = k.name === "enter" ? [...focused, ctx.dialogDefault, ...(ctx.alsoDefaults ?? [])] : k.name === "space" ? focused : [];
+    for (const f of pressed) {
+      const why = f && draftChange({ do: "press", id: f.id }, f);
+      if (why) return `key ${k.press} on ${why.replace(/^press on /, "")}`;
+    }
+    return undefined;
   }
   if (!facts) return undefined;
   if (d === "set" || d === "combo" || d === "check") return typesIn(facts) || (d === "set" && /InputListItem$/.test(facts.type) && !facts.inFilterBar) ? `${d} on ${label(facts)}: ${CHANGES}` : undefined;
   if (d !== "press" && d !== "click" && d !== "select" && d !== "dblclick") return undefined;
-  if (typesIn(facts)) return `${d} on ${label(facts)}: ${CHANGES}`;
-  // An entry of a value help: picking it puts its value into the field the help was opened for.
-  if (facts.inValueHelp && ROW_LIKE.test(facts.type) && !isButton(facts)) return `${d} on ${label(facts)}: its value goes into a field, and ${CHANGES}`;
+  // A press on an input or a dropdown focuses it or opens its list; a checkbox, a switch or a radio button changes.
+  if (typesIn(facts) && (TOGGLE.test(facts.type) || (d === "select" && action.value != null))) return `${d} on ${label(facts)}: ${CHANGES}`;
+  // An entry of a value help (a dialog's, or the popover of a dropdown or typeahead) or of a select dialog: picking it
+  // puts its value into the field the help was opened for. Its transfer button (OK) puts the picked values there.
+  const picks = !!facts.inValueHelp || (!!facts.dialog && /SelectDialog$/.test(kindOf(facts.dialog)));
+  if (picks && !facts.inFilterBar && ENTRY(facts.type)) return `${d} on ${label(facts)}: its value goes into a field, and ${CHANGES}`;
+  if (facts.inValueHelp && !facts.inFilterBar && isButton(facts) && agrees(facts, ctx)) return `${d} on ${label(facts)}: it puts the values picked into a field, and ${CHANGES}`;
   if ((isButton(facts) && !facts.dialog && ID_DISCARD.test(facts.id)) || discardsDraft(facts)) return `${d} on ${label(facts)}: it deletes a draft this session did not open, with the changes in it`;
   return undefined;
 }
