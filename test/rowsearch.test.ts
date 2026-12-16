@@ -161,7 +161,7 @@ describe("searchRows: the rows of a control that match, among all of them", () =
     const block = ["TRANSACTION SE16  PROGRAM SAPMSSY0  SCREEN 120", 'WINDOW wnd[0]  "Data Browser"', "wnd[0]/usr  list  all rows shown", ...lines].join("\n");
     const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block, screen: block }) };
     const r = await searchRows((f, t) => readRows(src, "usr", f, t), "usr", "MKOAR=D", 0, Number.MAX_SAFE_INTEGER);
-    expect(rowsOf(r.text)).toEqual(["  row 3: MANDT {3} | BUKRS {9} | MKOAR {15}", "  row 5: 100 {3} | 7000 {9} | D {15}", "  row 6: 100 {3} | 7100 {9} | D {15}"]);
+    expect(rowsOf(r.text)).toEqual(["  row 3: MANDT | BUKRS | MKOAR", "  row 5: 100 | 7000 | D", "  row 6: 100 | 7100 | D"]);
     expect(r.found).toBe(2);
     // An empty value: the lines of values with no cell in the column, not the list's header line (live SE16 T001B).
     const header = ["wnd[0]/usr/lbl[0,0]  label  Table:", "wnd[0]/usr/lbl[16,0]  label  T001B"];

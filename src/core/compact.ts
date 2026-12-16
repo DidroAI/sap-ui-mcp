@@ -25,8 +25,10 @@
  *   top, title rows included, and `"rows"` numbers them so too (core/rows.ts
  *   measures the title rows; SAP-143).
  * - **Lists.** The cells of a classic list (`lbl[col,row]`) become one line
- *   per row of the list, each cell with its column in braces; rows that share
- *   their columns (a table drawn as a list) are written without them.
+ *   per row of the list, each cell with its column in braces. A list with a
+ *   heading line (SE16) is written in the heading's columns, without braces,
+ *   an empty cell where a row has no value; else rows that share their
+ *   columns (a table drawn as a list) are written without them.
  * - **Numbers.** A `NUMBERS 1.234,56` line under the header says the user's
  *   decimal notation, from the user's setting when the surface knows it,
  *   else from the amounts on the screen ("1.000" is a thousand with a
@@ -587,8 +589,84 @@ interface List {
   /** What the reader said about it (how many lines, where it is scrolled to); "" when it said nothing. */
   text: string;
   /** `id`: the handle of a cell that takes input (txt[col,row]), written in its braces in place of its column. */
-  lines: Map<number, { c: number; text: string; id?: string }[]>;
+  lines: Map<number, { c: number; text: string; id?: string; box?: boolean }[]>;
 }
+
+/** The columns of a list's rows written without braces; `rows`: the lines written so (the heading and the lines under it). */
+interface ListColumns {
+  cols: number[];
+  rows?: Set<number>;
+  /** The heading line's key. */
+  head?: number;
+}
+
+/**
+ * The columns of a table drawn as a list, from its heading line (SE16: one title per field, at the field's
+ * offset): the line of three titles or more under which the most lines have every cell at a title's offset, or
+ * left of the first (a line's checkbox). Each such line is written in those columns, an empty cell where it has
+ * no value. SE16's lines differ by their blank cells, so no one set of cells is shared by most of them: the
+ * field test read 14 SE16 lists cell by cell with offsets, and 7 of 64 answers asked for this (SAP-147).
+ */
+function headingColumns(list: List, heads?: Set<number>): ListColumns | undefined {
+  const rows = [...list.lines.keys()].sort((a, b) => a - b);
+  let best: { h: number; fits: number[]; lead: number[] } | undefined;
+  for (const h of rows) {
+    if (heads && !heads.has(h)) continue;
+    const head = list.lines.get(h) ?? [];
+    // A heading: three titles or more, each at its own offset, none a checkbox, a field or a number (a line of values).
+    if (head.length < 3 || head.some((x) => x.box || x.id || NUMBER.test(x.text)) || new Set(head.map((x) => x.c)).size < head.length) continue;
+    const at = new Set(head.map((x) => x.c));
+    const first = Math.min(...at);
+    const below = rows.filter((r) => r > h);
+    // Every cell under a title or left of them all (a checkbox); three titles at least, and half the cells. Not two:
+    // FBL5N's header block ("City {0} | * {26}") is no table.
+    const fit = (lead: (c: number) => boolean) =>
+      below.filter((r) => {
+        const cells = list.lines.get(r) ?? [];
+        const hits = cells.filter((x) => at.has(x.c)).length;
+        return hits >= 3 && hits * 2 >= cells.length && cells.every((x) => at.has(x.c) || (x.c < first && lead(x.c))) && new Set(cells.map((x) => x.c)).size === cells.length;
+      });
+    // A column left of the titles is one when half the lines under them have a cell there (SE16's checkboxes).
+    const seen = new Map<number, number>();
+    const any = fit(() => true);
+    for (const r of any) for (const x of list.lines.get(r) ?? []) if (x.c < first) seen.set(x.c, (seen.get(x.c) ?? 0) + 1);
+    const lead = [...seen].filter(([, n]) => n * 2 >= any.length).map(([c]) => c);
+    const fits = fit((c) => lead.includes(c));
+    // The lines under a heading are its table: three in four of them at least (ME2L's lines of an item differ, and
+    // one of them is no heading of the others).
+    if (!fits.length || fits.length * 4 < below.length * 3) continue;
+    if (!best || fits.length > best.fits.length) best = { h, fits, lead };
+  }
+  if (!best) return undefined;
+  const head = list.lines.get(best.h) ?? [];
+  return { cols: [...new Set([...best.lead, ...head.map((x) => x.c)])].sort((a, b) => a - b), rows: new Set([best.h, ...best.fits]), head: best.h };
+}
+
+/** A line in the columns of a list: its cells in order, an empty one where it has none, up to its last value. */
+const plainBody = (cells: { c: number; text: string; id?: string }[], columns: number[]): string => {
+  const upTo = Math.max(...cells.map((c) => columns.indexOf(c.c)));
+  // A cell that takes input keeps its id in braces, also in a line written without them.
+  const inPlain = (c: { text: string; id?: string } | undefined) => (c?.id ? `${c.text} {${c.id}}` : (c?.text ?? ""));
+  return columns.slice(0, upTo + 1).map((at) => inPlain(cells.find((c) => c.c === at))).join(" | ");
+};
+
+/**
+ * The lines of a list read row by row (core/rows.ts: title lines and rows, each cell with its column) in the
+ * columns of its heading line, as the screen's view writes them: the columns, and the body of each line written
+ * without braces, by key, and the heading line's key. Undefined when the list has no heading line. `heads`: the
+ * keys a heading may have (a read from past the top: its title lines only, else a line of values was taken for it).
+ */
+export function inHeadingColumns(lines: { key: number; cells: { c: number; text: string }[] }[], heads?: Set<number>): { cols: number[]; plain: Map<number, string>; head: number } | undefined {
+  const list: List = { area: "", text: "", lines: new Map(lines.map((l) => [l.key, l.cells.map((x) => ({ ...x, ...(/^\[[ x]\]$/.test(x.text) ? { box: true } : {}) }))])) };
+  const plan = headingColumns(list, heads);
+  if (!plan?.rows || plan.head === undefined) return undefined;
+  const plain = new Map<number, string>();
+  for (const r of plan.rows) plain.set(r, plainBody(list.lines.get(r) ?? [], plan.cols));
+  return { cols: plan.cols, plain, head: plan.head };
+}
+
+/** A value that is a number, an amount or a date: not a title. */
+const NUMBER = /^[-+]?[\d.,/:' ]*\d[\d.,/:' ]*[-%]?$/;
 
 /**
  * The columns most lines of a list share (a table drawn as a list), when at
@@ -1175,7 +1253,8 @@ export function compact(full: string, options: CompactOptions = {}): string {
       }
       let text = rest.replace(/^label {2}/, "");
       let input: string | undefined;
-      if (rest.startsWith("checkbox  ")) text = rest.slice(10).trimEnd();
+      const box = rest.startsWith("checkbox  ");
+      if (box) text = rest.slice(10).trimEnd();
       else if (rest.startsWith("field  ")) {
         // SAP GUI writes "(edit)  required" for a required field.
         const f = withoutF4(rest.replace(/ {2}required$/, "")).replace(/ {2}required$/, "");
@@ -1186,7 +1265,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
         // A cell that takes input is named by its own id (txt[col,row], not lbl[...]): the one "set" takes.
         if (suffix === 9 && opt.listInputIds !== false) input = short(id);
       }
-      line.push({ c: Number(cell.c), text, ...(input ? { id: input } : {}) });
+      line.push({ c: Number(cell.c), text, ...(input ? { id: input } : {}), ...(box ? { box } : {}) });
       continue;
     }
     if (opt.lists && /^wnd\[\d+\]\/usr$/.test(id) && rest.startsWith("list")) {
@@ -1210,8 +1289,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
     out.push(`${short(id)}  ${rest}`);
   }
 
-  const shared = new Map<List, string | undefined>();
-  for (const l of lists.values()) shared.set(l, opt.listColumns ? sharedColumns(l) : undefined);
+  // Columns from the list's heading line (SE16), else those most of its lines share.
+  const shared = new Map<List, ListColumns | undefined>();
+  for (const l of lists.values()) {
+    if (!opt.listColumns) continue;
+    const sig = headingColumns(l) ?? sharedColumns(l);
+    shared.set(l, typeof sig === "string" ? { cols: sig.split(",").map(Number) } : sig);
+  }
   // The line after a table control's rows that says which rows of it are not shown (not in a read of rows: its note says).
   const trails = opt.screenRows ? new Map<number, string>() : tableTrails(out, tables, entriesOf(opt.screen ?? full));
   let text = out.flatMap((x, i): string[] => {
@@ -1258,7 +1342,8 @@ export function compact(full: string, options: CompactOptions = {}): string {
       return [`${x.prefix.replace(/row \d+$/, `rows ${at(r0)} to ${at(last)}`)}: (empty)`];
     }
     const h = short(x.list.area);
-    const cols = shared.get(x.list);
+    const plan = shared.get(x.list);
+    const cols = plan?.cols.join(",");
     // A list that scrolls: its lines below the title rows are numbered in the whole list when the reader says how many title rows it has (Web GUI).
     const scrolls = /\bvisible \d+/.test(x.list.text);
     const below = /\bbelow (\d+) title rows/.exec(x.list.text)?.[1];
@@ -1286,15 +1371,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
     // A line whose cells are in some of the shared columns is written without braces too, an empty cell where a
     // column holds nothing: its values stay under their columns (FBL5N open items, no clearing date: 8 values
     // under 9 columns, live 2026-11-23).
-    const columns = cols?.split(",").map(Number) ?? [];
+    const columns = plan?.cols ?? [];
     const exact = cols !== undefined && cells.map((c) => c.c).join(",") === cols;
     const title = fixed !== undefined && x.r < fixed;
     const most = !title && cells.length > 1 && cells.length * 2 >= columns.length && cells.every((c) => columns.includes(c.c)) && new Set(cells.map((c) => c.c)).size === cells.length;
-    const plain = exact || most;
-    const upTo = Math.max(...cells.map((c) => columns.indexOf(c.c)));
-    // A cell that takes input keeps its id in braces, also in a line written without them.
-    const inPlain = (c: { text: string; id?: string } | undefined) => (c?.id ? `${c.text} {${c.id}}` : (c?.text ?? ""));
-    const body = plain ? columns.slice(0, upTo + 1).map((at) => inPlain(cells.find((c) => c.c === at))).join(" | ") : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
+    // From a heading line: that line and the lines under it whose cells are all in its columns.
+    const plain = plan?.rows ? plan.rows.has(x.r) : exact || most;
+    const body = plain ? plainBody(cells, columns) : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
     if (fixed === undefined) return [`  row ${x.r}: ${body}`];
     if (x.r < fixed) return [`  title ${x.r}: ${body}`];
     return [`  row ${first + x.r - fixed}: ${body}`];

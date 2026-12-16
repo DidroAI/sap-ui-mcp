@@ -296,7 +296,9 @@ describe("SAP GUI: a classic list's line by row", () => {
   test("a read of rows numbers them as the view does, the numbers \"row\" in actions takes", async () => {
     const { d } = await on(hitList());
     const out = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
-    expect(out).toContain("  row 3: 100 {1} | M-01 {12} | 9000000001 {30}");
+    // Written in its heading's columns, as the view writes it (SAP-147).
+    expect(out).toContain("  row 3: 100 | M-01 | 9000000001");
+    expect(out).toContain("Rows without braces have their cells in columns 1,12,30.");
     expect(out).toContain('Rows are numbered as the screen shows them with the list at its top (it has no title rows): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.');
   });
 });
