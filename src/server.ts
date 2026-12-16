@@ -62,6 +62,14 @@ export function writeRule(policy: Policy): string {
   return "An action that may write (save, post, delete...) runs: writing is on. Say what you saved, with the document number from the status bar.";
 }
 
+/** The first line of the server's first answer: the write setting it runs with (settingNotice). */
+export function writesLine(policy: Policy): string {
+  if (policy.confirmRemoved) return `NOTE: ${CONFIRM_REMOVED} Actions that may write will be refused: say so to the user before working towards a save.`;
+  return policy.write === "off"
+    ? "WRITES off (SAP_WRITE=off): actions that may save, post or delete are refused; the user saves."
+    : "WRITES on (SAP_WRITE=on): actions that may save, post or delete run.";
+}
+
 /**
  * The server instructions. Some clients read only the first 512 characters
  * (Codex), so the first paragraph stands on its own: what this is, in the
@@ -219,6 +227,12 @@ export interface ServerOptions {
   state?: string | undefined;
   /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
   recordTools?: boolean;
+  /**
+   * Starts the first answer with the write setting (writesLine, SAP-165). The MCP entry point (stdio.ts) turns it on;
+   * default off, so a server made in code (tests, the CLI's daemon, whose help says the setting) answers as before.
+   * SAP_WRITE=confirm, removed, is said either way.
+   */
+  sayWrites?: boolean;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -292,7 +306,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env) }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env), sayWrites = false }: ServerOptions) {
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
   const views = new Views(view, hints, (v, session) => (registry.resolve(session)?.method === "diag" ? v : withMode(v, policy.write === "off")));
@@ -482,7 +496,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         lines.push(...hiddenLines(found));
         for (const e of errors) lines.push(`(${e})`);
         return withData(text(lines.join("\n")), data(() => sessionsData(sessions, registry.active)));
-      }),
+      }).then(settingNotice),
   );
 
   /** With no session open: the registered systems, so that the agent can log on without asking for an address. */
@@ -623,7 +637,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(removedNotice),
+      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(settingNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
@@ -755,17 +769,18 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /**
-   * SAP_WRITE=confirm, removed and read as off (core/guard.ts CONFIRM_REMOVED): said once, before anything
-   * else of the first answer, so the agent knows before the work that a save will be refused (stdio.ts
-   * also says it in the server's log).
+   * The write setting, said once, before anything else of the first answer that is not an error (SAP-165): the
+   * agent knows before the work whether a save will run or be left for the user, also in a client that does not
+   * show the instructions (only with `sayWrites`). SAP_WRITE=confirm, removed and read as off (core/guard.ts
+   * CONFIRM_REMOVED), says so in its place, always (stdio.ts also says it in the server's log).
    */
   let noticed = false;
-  function removedNotice(r: CallToolResult): CallToolResult {
-    if (noticed || !policy.confirmRemoved || r.isError) return r;
-    noticed = true;
+  function settingNotice(r: CallToolResult): CallToolResult {
+    if (noticed || r.isError || (!sayWrites && !policy.confirmRemoved)) return r;
     const first = r.content[0];
     if (first?.type !== "text") return r;
-    return { ...r, content: [{ ...first, text: `NOTE: ${CONFIRM_REMOVED} Actions that may write will be refused: say so to the user before working towards a save.\n${first.text}` }, ...r.content.slice(1)] };
+    noticed = true;
+    return { ...r, content: [{ ...first, text: `${writesLine(policy)}\n${first.text}` }, ...r.content.slice(1)] };
   }
 
   /**
@@ -1254,7 +1269,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
-      }).then(removedNotice),
+      }).then(settingNotice),
   );
 
   /**

@@ -24,9 +24,9 @@ const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { ri
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` counts it). */
 /** `recordTools`: list sap_record, sap_replay and sap_history; default: what SAP_RECORD_TOOLS says (off in tests). */
-async function setup(env: Record<string, string> = {}, canAsk = false, recordTools?: boolean) {
+async function setup(env: Record<string, string> = {}, canAsk = false, recordTools?: boolean, sayWrites?: boolean) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5, ...(recordTools === undefined ? {} : { recordTools }) });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5, ...(recordTools === undefined ? {} : { recordTools }), ...(sayWrites === undefined ? {} : { sayWrites }) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: unknown[] = [];
   if (canAsk)
@@ -218,11 +218,12 @@ describe("SAP_WRITE=confirm, a removed mode: read as off", () => {
     expect((await call("sap_act", { action: { do: "key", key: 0 } })).error).toBe(false);
     expect(surface.acts()).toEqual([{ do: "key", key: 0 }]);
   });
-  test("the first answer says it once; off and on have nothing to say", async () => {
+  test("the first answer says it once, in place of the WRITES line; off and on have no NOTE", async () => {
     const { surface, call } = await setup(env);
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     const first = await call("sap_look");
     expect(first.text).toStartWith(`NOTE: ${CONFIRM_REMOVED}`);
+    expect(first.text).not.toContain("WRITES ");
     expect((await call("sap_look")).text).not.toContain("NOTE:");
     for (const write of ["off", "on", ""]) {
       const other = await setup({ SAP_WRITE: write });
@@ -241,6 +242,45 @@ describe("SAP_WRITE=confirm, a removed mode: read as off", () => {
       // Off or confirm (read as off): no Save reached SAP. On: both ran.
       expect(surface.acts().filter((a) => a.do === "key").length).toBe(write === "on" || write === "" ? 2 : 0);
     }
+  });
+});
+
+describe("the first answer states the write setting (SAP-165)", () => {
+  const ON = "WRITES on (SAP_WRITE=on): actions that may save, post or delete run.";
+  const OFF = "WRITES off (SAP_WRITE=off): actions that may save, post or delete are refused; the user saves.";
+  for (const [write, line] of [["on", ON], ["", ON], ["off", OFF]] as const)
+    test(`SAP_WRITE=${write || "(unset: on)"}: the first answer starts with it, the next ones do not`, async () => {
+      const { surface, call } = await setup({ SAP_WRITE: write }, false, undefined, true);
+      surface.add({ id: "chrome:1", system: "ABA" }, { assess });
+      const first = await call("sap_look");
+      expect(first.text.split("\n")[0]).toBe(line);
+      expect((await call("sap_look")).text).not.toContain("WRITES ");
+      expect((await call("sap_act", { action: { do: "key", key: 0 } })).text).not.toContain("WRITES ");
+    });
+  test("sap_sessions, when it comes first, says it; an error answer does not use it up", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "on" }, false, undefined, true);
+    const none = await call("sap_act", { session: "nope", action: { do: "key", key: 0 } });
+    expect(none.error).toBe(true);
+    expect(none.text).not.toContain("WRITES ");
+    surface.add({ id: "chrome:1", system: "ABA" }, { assess });
+    expect((await call("sap_sessions")).text.split("\n")[0]).toBe(ON);
+    expect((await call("sap_look")).text).not.toContain("WRITES ");
+  });
+  test("a server made in code without sayWrites answers as before", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "on" });
+    surface.add({ id: "chrome:1", system: "ABA" }, { assess });
+    expect((await call("sap_look")).text).not.toContain("WRITES ");
+  });
+  test("writes off: the first answer says off, a read runs, and Save next to it is still refused", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "off" }, false, undefined, true);
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
+    const read = await call("sap_act", { action: { do: "key", key: 0 } });
+    expect(read.error).toBe(false);
+    expect(read.text.split("\n")[0]).toBe(OFF);
+    const save = await call("sap_act", { action: { do: "key", key: 11 } });
+    expect(save.error).toBe(true);
+    expect(save.text).toContain("writes are off");
+    expect(surface.acts()).toEqual([{ do: "key", key: 0 }]);
   });
 });
 

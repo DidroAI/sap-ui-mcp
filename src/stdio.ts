@@ -31,6 +31,7 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
     headless: sapWindowHeadless(env),
     ledger: ledgerFromEnv("mcp", env),
     state: stateHome(env),
+    sayWrites: true,
   });
   // Runs once, and gives up after 3 s: a host that hangs never keeps the server alive.
   let closing: Promise<void> | undefined;

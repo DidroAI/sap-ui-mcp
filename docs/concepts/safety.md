@@ -37,6 +37,32 @@ Lists are separated by commas (or spaces) and are not case-sensitive. A
 value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know stops
 it at start. Every setting: [Configuration](../reference/configuration.md).
 
+Writes are on by default. The agent is told the setting in the server's
+instructions and on the first line of the server's first answer
+(`WRITES on (SAP_WRITE=on): ...` or `WRITES off (SAP_WRITE=off): ...`).
+You see it under `Writes` in `npx sap-ui-automation setup`, for each
+agent's MCP entry, which is what the agent's server runs with. `doctor`
+shows only the setting of the shell it runs in; a client such as Codex
+does not pass the shell's variables to its server.
+
+### What writes on protects, and what it does not
+
+With `SAP_WRITE=on` these rules still hold: the system, origin and
+transaction lists; no logon and no password fields; the command field only
+through `okcode`; logging off only with `SAP_ALLOW_LOGOFF=on`; never saving
+and logging off in one step; the ABAP Debugger rules
+([below](#rules-by-surface)); and a write goes only to the screen the agent
+saw ([below](#a-write-goes-only-to-the-screen-the-agent-saw)). A batch stops
+after a write and at SAP's error messages, and a write after its first one
+does not run on a screen the agent has not seen in the batch
+([Several actions in one call](../reference/tools.md#several-actions-in-one-call)).
+
+Writes on does not protect against wrong data. An agent that saves the
+wrong customer, quantity, price or storage location saves it, as far as
+your SAP authorisations allow: SAP raises no message for wrong but valid
+data. Your SAP user, a test system and your client's tool approval are what
+stand before such a save.
+
 ## Approval in the client
 
 With `SAP_WRITE=on` the server asks nothing itself. `sap_act`, `sap_replay`
@@ -145,11 +171,13 @@ is a commit unless it is known to be safe:
 - by its function code, such as the standard functions of ALV grids (sort,
   filter, find, details) and choosing or changing a classic list's layout
   (saving or deleting a layout stays a commit);
-- by its menu, on Web GUI: entries under a list's Settings > Layout, and
-  further selection criteria or dynamic selections;
+- by its menu: entries under a list's Settings > Layout (SAP GUI
+  scripting and Web GUI), and on Web GUI further selection criteria or
+  dynamic selections;
 - by its text, when the logon language is one the word lists cover;
-- by its place, on Web GUI: the Goto menu, value help, a message popup, a
-  report's selection screen, a screen that only displays (below).
+- by its place: a screen that only displays (SAP GUI scripting, Web GUI
+  and DIAG; below), and on Web GUI the Goto menu, value help, a message
+  popup, a report's selection screen.
 
 A text that holds a commit word is a commit even when the rest of it is
 safe ("Save and back"). On every surface, a word for a function that acts
@@ -178,10 +206,10 @@ the changes?" is a commit).
 Ending sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the
 Log Off popup) is judged on its own, because it closes sessions and drops
 unsaved data: it is refused unless `SAP_ALLOW_LOGOFF=on`, whatever
-`SAP_WRITE` says, and runs when it is on. On the network reader (`diag`),
-an action that would save and log off at once ("Save and Log Off", Yes to
-"Save the changes before you log off?") is refused under every setting:
-save first, then log off. To leave a transaction, the agent uses `/n`.
+`SAP_WRITE` says, and runs when it is on. On every surface, an action that
+would save and log off at once ("Save and Log Off", Yes to "Save the
+changes before you log off?") is refused under every setting: save first,
+then log off. To leave a transaction, the agent uses `/n`.
 
 ### Safe and commit words
 
@@ -204,12 +232,13 @@ name whose press handler has no telling name, the Select button of a Fiori
 SelectDialog, and on DIAG a "data will be lost" popup over a transaction
 that names no editing, back or cancel (taken as the Log Off popup).
 
-### A screen that only displays (Web GUI)
+### A screen that only displays (SAP GUI, Web GUI, DIAG)
 
 When the title of the main window says "Display ..." and the system toolbar
 has no Save, the transaction's own buttons and menu entries count as
-navigate (item conditions, schedule lines, a list of orders). SAP offers no
-way to save there. Still commits: anything named with a commit word, functions
+navigate (item conditions, schedule lines, a list of orders). Such a screen
+has no Save, but some of its own functions can still change data: see
+[What it does not catch](#what-it-does-not-catch). Still commits: anything named with a commit word, functions
 that act beyond the screen (print, issue output, start, execute...),
 "Close" with a word that is not a part of the screen ("Close Order"), a
 submenu named for a write (Delete, Issue Output, Background, Generate), the
@@ -234,8 +263,9 @@ icon alone) only on a selection screen. Other words decide by themselves
 read whole is not active and runs nothing. F2 (and a double-click,
 which SAP receives as F2) counts as Choose where it has no words or its
 words are Choose, Select, Details and what they name; other words decide
-("Process (F2)" is a write). In Web GUI, Execute on a selection screen is a commit
-when the screen shows that the report updates: a "Test Run" box that is not
+("Process (F2)" is a write). On SAP GUI scripting and Web GUI (not on DIAG),
+Execute on a selection screen is a commit when the screen shows that the
+report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
 choice that is selected, or a title that names what the report does and not
 a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
@@ -319,6 +349,24 @@ fails closed there too:
 - a menu entry is a write when the menu's own text writes or acts.
 
 The whole table is in [Web Dynpro](../guides/web-dynpro.md#what-the-guard-allows).
+
+## Rules by surface
+
+Not every rule holds on every surface. DIAG is the network reader
+(experimental): with `SAP_GUI_METHOD` unset (`auto`) it runs next to SAP GUI
+scripting on Windows, and its sessions follow the DIAG column. "—" means
+the surface has no such screen.
+
+| Rule | SAP GUI scripting | Web GUI | Fiori | Web Dynpro | DIAG |
+| --- | --- | --- | --- | --- | --- |
+| A screen that only displays: the transaction's own buttons count as navigate ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)) | yes | yes | no: each control is judged by its id, text and handler | only the initial screen's Continue and Enter, when the title says the app displays | yes |
+| Update run: Execute on a selection screen that shows the report updates is a commit ([above](#execute-f8)) | yes | yes | — | — | **no** (accepted risk, below) |
+| Save and log off in one step: refused under every setting | yes | yes | yes | yes | yes |
+| Log off: only with `SAP_ALLOW_LOGOFF=on` | yes | yes | yes | yes | yes |
+| `MODE change` line under the header ([screen view](./screen-view.md)) | yes | yes | a `DRAFT` line instead | no | **no** |
+| ABAP Debugger | stepped (F5 to F8, Exit); values, jumps, breakpoints and scripts refused; a stop the agent did not cause counts as a write. With writes off, `/h` is refused and a non-exclusive debugger is only read | only read, with writes on or off; `/h` refused with writes off | — | — | only read, with writes on or off; `/h` refused with writes off |
+| Handover of a refused write (writes off) | in your SAP GUI window | in your tab; with a headless SAP window, the values to enter yourself | in your tab, or the values; leave by "Discard Draft" for the agent's own draft, else Back | in your tab, or the values; leave by the app's Cancel | in your SAP GUI window |
+| Code runners: Execute on the SE37, SE24 and SE80 test screens and on the SE38 and SA38 program entry screen | **runs** (known gap, below) | **runs** (known gap, below) | — | — | **runs** (known gap, below) |
 
 ## A write goes only to the screen the agent saw
 
@@ -424,10 +472,46 @@ SAP's own change documents.
 
 ## What it does not catch
 
-This is a safety net, not a guarantee. A custom button whose name is on the
-safe list can still write, and so can a report started with F8 that shows
-no sign of updating. Use a test system and a user with the authorisations
-you want the agent to have.
+This is a safety net, not a guarantee. Use a test system and a user with
+the authorisations you want the agent to have. These are the kinds of
+case, known so far, where an action that may write runs with
+`SAP_WRITE=off`, or where a rule does not hold. The list is not complete.
+Each is accepted for now, or open as named:
+
+- **Code runners (known gap).** Execute (F8) on the SE37 test screen and
+  on the SE38 and SA38 program entry screen counts as Execute on a
+  selection screen and runs, and the test screens of SE24 and SE80 are
+  not refused either. A function module, a method or a report can write.
+  Until the guard refuses these, put SE37, SE24, SE80, SE38 and SA38 in
+  `SAP_BLOCK_TCODES` when the agent must not run code.
+- **A report that updates and shows no sign of it** runs with Execute (F8),
+  on every surface. Put known update programs in `SAP_BLOCK_TCODES`.
+- **DIAG has no update-run rule and no `MODE` line.** On the network
+  reader, Execute on a selection screen runs even where the screen shows
+  that the report updates, and a screen in change mode has no `MODE` line.
+  Set `SAP_GUI_METHOD=scripting` where this matters.
+- **A Fiori draft the agent did not open.** Typing into a field of a draft
+  that is already open (yours, or another user's) saves that draft on the
+  server at once, as any typing in a draft app does; Discard Draft deletes
+  it. Neither counts as a write. Activating the draft (Save) does.
+- **A function of the transaction on a screen that only displays.** On
+  a "Display ..." screen with no Save
+  ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
+  transaction's own menu entries and keys run as navigate unless their
+  name holds a commit word. Some of them change data or objects all the
+  same: Rename, Restore, Undo Modification (also Shift+F10), Change
+  Option and Add to Transport in the ABAP Workbench (SE37, SE38, SE11),
+  Confirm Pick Order (VL03N), Deallocate (CO03), Register Document
+  (CV03N). Put such transactions in `SAP_BLOCK_TCODES` when this matters.
+- **A custom button whose name is on the safe list** can still write.
+- **Display and change mode.** Switching a screen to change mode (and
+  Edit on Fiori and Web Dynpro, refused with writes off on those two) locks
+  the object for other users until the agent leaves. It saves nothing.
+- **Settings SAP saves by itself** (below): user settings, not business
+  data.
+- **What runs outside the guard:** a person's own clicks while a recording
+  runs, and exported scripts (`.vbs`, Playwright) run on their own
+  ([Record and replay](../guides/record-replay.md)).
 
 ### Settings SAP saves by itself
 
