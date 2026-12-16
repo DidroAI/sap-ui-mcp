@@ -40,8 +40,10 @@ it at start. Every setting: [Configuration](../reference/configuration.md).
 Writes are on by default. The agent is told the setting in the server's
 instructions and on the first line of the server's first answer
 (`WRITES on (SAP_WRITE=on): ...` or `WRITES off (SAP_WRITE=off): ...`).
-You see it under `Writes` in `npx sap-ui-automation doctor`, for this shell
-and for each agent's MCP entry.
+You see it under `Writes` in `npx sap-ui-automation setup`, for each
+agent's MCP entry, which is what the agent's server runs with. `doctor`
+shows only the setting of the shell it runs in; a client such as Codex
+does not pass the shell's variables to its server.
 
 ### What writes on protects, and what it does not
 
@@ -234,8 +236,9 @@ that names no editing, back or cancel (taken as the Log Off popup).
 
 When the title of the main window says "Display ..." and the system toolbar
 has no Save, the transaction's own buttons and menu entries count as
-navigate (item conditions, schedule lines, a list of orders). SAP offers no
-way to save there. Still commits: anything named with a commit word, functions
+navigate (item conditions, schedule lines, a list of orders). Such a screen
+has no Save, but some of its own functions can still change data: see
+[What it does not catch](#what-it-does-not-catch). Still commits: anything named with a commit word, functions
 that act beyond the screen (print, issue output, start, execute...),
 "Close" with a word that is not a part of the screen ("Close Order"), a
 submenu named for a write (Delete, Issue Output, Background, Generate), the
@@ -470,9 +473,10 @@ SAP's own change documents.
 ## What it does not catch
 
 This is a safety net, not a guarantee. Use a test system and a user with
-the authorisations you want the agent to have. These are the known cases
-where an action that may write runs with `SAP_WRITE=off`, or where a rule
-does not hold. Each is accepted for now, or open as named:
+the authorisations you want the agent to have. These are the kinds of
+case, known so far, where an action that may write runs with
+`SAP_WRITE=off`, or where a rule does not hold. The list is not complete.
+Each is accepted for now, or open as named:
 
 - **Code runners (known gap).** Execute (F8) on the SE37 test screen and
   on the SE38 and SA38 program entry screen counts as Execute on a
@@ -490,6 +494,15 @@ does not hold. Each is accepted for now, or open as named:
   that is already open (yours, or another user's) saves that draft on the
   server at once, as any typing in a draft app does; Discard Draft deletes
   it. Neither counts as a write. Activating the draft (Save) does.
+- **A function of the transaction on a screen that only displays.** On
+  a "Display ..." screen with no Save
+  ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
+  transaction's own menu entries and keys run as navigate unless their
+  name holds a commit word. Some of them change data or objects all the
+  same: Rename, Restore, Undo Modification (also Shift+F10), Change
+  Option and Add to Transport in the ABAP Workbench (SE37, SE38, SE11),
+  Confirm Pick Order (VL03N), Deallocate (CO03), Register Document
+  (CV03N). Put such transactions in `SAP_BLOCK_TCODES` when this matters.
 - **A custom button whose name is on the safe list** can still write.
 - **Display and change mode.** Switching a screen to change mode (and
   Edit on Fiori and Web Dynpro, refused with writes off on those two) locks
