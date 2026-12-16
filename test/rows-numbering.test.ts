@@ -108,7 +108,7 @@ describe("P3. classic lists: list rows only, skipped rows said, cols, empty cell
     const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block, screen: block }) };
     const out = await readRows(src, "usr", 0, 20);
     expect(rowLines(out)).toEqual(Array.from({ length: 10 }, (_, i) => `  row ${i}: Item ${i} {1}`));
-    expect(out.split("\n").at(-1)).toStartWith("  (rows 0 to 9 of 10;");
+    expect(out.split("\n").at(-1)).toStartWith("  (rows 0 to 9 of 10. Rows are numbered");
   });
   test('"cols" keeps the columns named by heading title or position (FBL5N "Type,DocumentNo")', async () => {
     const f = { ...FBL5N, webgui: true };

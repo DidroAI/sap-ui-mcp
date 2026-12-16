@@ -20,7 +20,10 @@
  * shown, page size 12), so the count is measured: one extra page one line
  * further on, and the count that makes both pages agree. Lines are then
  * numbered once, title rows written once, and the next page starts at the
- * first line not read yet.
+ * first line not read yet. Web GUI numbers lines from 0 below the title rows,
+ * as its view does; SAP GUI numbers a line as the screen does with the list
+ * at its top (line 0 is row `titles`), as its view, its actions and its cell
+ * ids do (SAP-143).
  */
 import { compact } from "./compact.js";
 import { type Column, legendColumns, pickColumns } from "./reads.js";
@@ -129,6 +132,7 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
   // A Web GUI tree says which of its rows are on screen: "(rows 30 to 50 on screen; ...)".
   const first = Number(/\bfirst (\d+)/.exec(head)?.[1] ?? /\(rows (\d+) to \d+ on screen\b/.exec(head)?.[1] ?? 0);
   const visible = /\bvisible (\d+)/.exec(head)?.[1];
+  const said = /\bbelow \d+ title rows/.test(head);
   const total = Number(/\b(\d+) (?:rows|lines)\b|\brows (\d+)|\bof (\d+) \(/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
   const listed = new Map<number, string>();
   if (kind === "list")
@@ -162,7 +166,9 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
     else if (kind === "list" && m && Number(m[2]) < fixed) titles.push(`  title ${m[2]}: ${body}`);
     else if ((kind === "table" || kind === "list") && m) {
       const cell = Number(m[2]);
-      const n = first + cell - fixed;
+      // A list whose reader does not say its title rows (SAP GUI) numbers its rows as the screen does with the list at
+      // its top, title rows included: the numbers its view prints (core/rows.ts readList).
+      const n = first + cell - (kind === "list" && !said ? 0 : fixed);
       rows.push({ n, text: rowText(n, m[3] ?? "", body), cell });
     } else if (kind === "tree") rows.push({ n: first + i++, text: l });
   }
@@ -492,6 +498,27 @@ export function skippedNote(before: Page | undefined, from: number): string {
   return ` The screen showed rows up to ${last}: row${a === b ? ` ${a} is` : `s ${a} to ${b} are`} not in this read ("rows":"${a}-${b}" reads ${a === b ? "it" : "them"}).`;
 }
 
+/**
+ * The title rows of a list whose reader does not say them (SAP GUI), measured as a read of "rows" measures them: the
+ * page on show and one a line further on (or back, at the end). The list is left on that second page. Undefined when
+ * the control is no scrolling list, or the two pages tell nothing (a list SAP holds where it is).
+ */
+export async function listTitleRows(source: RowSource): Promise<number | undefined> {
+  const now = await source.block();
+  if (!now) return undefined;
+  const one = pageOf(now.block, now.screen);
+  if (one.kind !== "list" || one.visible === undefined) return undefined;
+  const pages = [one];
+  const probe = async (row: number) => {
+    await source.scrollTo(row);
+    const b = await source.block();
+    if (b) pages.push(pageOf(b.block, b.screen));
+  };
+  await probe(one.first + 1);
+  if (pages[pages.length - 1]?.first === one.first && one.first > 0) await probe(one.first - 1);
+  return titleRowsOf(pages, one.titleRows ?? 0);
+}
+
 /** Reads lines `from` to `to` of a classic list: see the head of this file. */
 async function readList(source: RowSource, id: string, from: number, to: number, start: ReadPage, cols: string[] | undefined, skipped: string, prior: ReadPage | undefined): Promise<string> {
   const pages: ReadPage[] = [start];
@@ -546,9 +573,11 @@ async function readList(source: RowSource, id: string, from: number, to: number,
       const end = (asked[i] ?? 0) > p.first ? Number.MAX_SAFE_INTEGER : p.first + Math.max(fixed, ...p.screen.keys()) - fixed;
       return n <= end;
     });
+  // SAP GUI numbers a row as the screen shows it with the list at its top (line 0 is row `fixed`), Web GUI by line.
+  const off = () => (webgui ? 0 : fixed);
   for (let k = pages.length; scrolls && k < MAX_PAGES; k++) {
-    const end = Math.min(to, (total() ?? Number.MAX_SAFE_INTEGER) - 1);
-    let next = from;
+    const end = Math.min(to - off(), (total() ?? Number.MAX_SAFE_INTEGER) - 1);
+    let next = Math.max(0, from - off());
     while (next <= end && seen(next)) next++;
     if (next > end) break;
     const before = pages.map((p) => p.first);
@@ -582,44 +611,61 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   // read has the column heading only (the title line with the most cells), not 900 bytes again each time.
   const heading = allTitles.reduce<[number, string] | undefined>((a, t) => (!a || t[1].split(" | ").length >= a[1].split(" | ").length ? t : a), undefined);
   const whole = from === 0 && !cols?.length;
-  const titles = (whole || !heading ? allTitles : [heading]).map(([r, t]) => `  title ${r}: ${t}`);
-  const titlesLeft = whole || !heading ? 0 : allTitles.length - 1;
+  const shift = off();
+  // SAP GUI numbers the title rows with the lines: those in the range asked for are read too.
+  const titlesAsked = webgui ? [] : allTitles.filter(([r]) => r >= from && r <= to).map(([r]) => r);
+  const kept = whole || !heading ? allTitles : allTitles.filter(([r]) => r === heading[0] || titlesAsked.includes(r));
+  const titles = kept.map(([r, t]) => `  title ${r}: ${t}`);
+  const titlesLeft = allTitles.length - kept.length;
   const max = Math.max(-1, ...lines.keys());
   const count = Math.max(total() ?? 0, max + 1);
-  const head = `${last.head.replace(/\bbelow \d+ title rows/, `below ${fixed} title rows`)}`;
+  // SAP GUI: the list's line says its rows in the numbers the read gives them.
+  const head = webgui
+    ? last.head.replace(/\bbelow \d+ title rows/, `below ${fixed} title rows`)
+    : last.head.replace(/\b\d+ rows \((visible \d+(?:, first \d+)?)[^)]*\)/, `${count} lines${fixed ? ` below ${fixed} title rows` : ""}: rows 0 to ${count + shift - 1} ($1)`);
   let page: Page = {
     head,
     frame: last.frame,
     kind: "list",
     titles,
     rows: [...lines.entries()]
+      .map(([line, t]): [number, string] => [line + shift, t])
       .filter(([n]) => n >= from && n <= to)
       .sort((a, b) => a[0] - b[0])
       .map(([n, t]) => ({ n, text: rowText(n, "", t) })),
-    total: count,
+    total: count + shift,
   };
-  const read0 = page.rows.map((r) => r.n);
+  const read0 = [...titlesAsked, ...page.rows.map((r) => r.n)];
   if (cols?.length) page = onlyColumns(page, cols);
   const firstOn = [...onScreen.entries()].sort((a, b) => a[0] - b[0])[0];
-  // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions; SAP GUI's view and
-  // actions count screen rows, as cell ids do (sapgui/list.ts).
+  // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
+  // one number for the view and the read (SAP-143: a read of "20-46" after a view up to row 20 skipped 4 lines).
+  const titled = fixed ? `rows 0 to ${fixed - 1} are its title rows` : "it has no title rows";
   const where = !firstOn
     ? ""
     : webgui
       ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
-      : ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as the screen view shows them (not the numbers above): row ${firstOn[0]} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]) now, col in braces.`;
+      : last.first === 0
+        ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
+        : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
-  const scrolledTo = restored ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : " the control is now scrolled there.";
+  // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
+  const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);
+  const scrolledTo = still ? "" : !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
   // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
   // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).
-  const ends = max >= 0 && max < count - 1 && to >= count - 1 && seen(count - 1);
-  const lastLine = ends ? ` Row ${max} is the list's last line with anything in it (SAP counts ${count} lines, blank ones included).` : "";
+  const ends = max >= 0 && max < count - 1 && to - shift >= count - 1 && seen(count - 1);
+  const lineCount = `${count} lines${shift ? ` below its ${shift} title rows` : ""}`;
+  const lastLine = ends ? ` Row ${max + shift} is the list's last line with anything in it (SAP counts ${lineCount}, blank ones included).` : "";
+  // A read that ends short of the list's end says what is left (SAP GUI: the list's line gives its last row as a guess).
+  const lastRow = count + shift - 1;
+  const rest = !webgui && read0.length && !ends && to < lastRow ? ` Rows ${to + 1} to ${lastRow} are not in this read ("rows":"${to + 1}-${lastRow}" reads them).` : "";
   const note = read0.length
-    ? `  (rows ${read0[0]} to ${read0[read0.length - 1]} of ${count};${scrolledTo}${left}${where}${moreTitles}${lastLine})`
-    : ends && from > max
-      ? `  (no rows ${from} to ${to}: row ${max} is the list's last line with anything in it; SAP counts ${count} lines, blank ones included)`
-      : `  (no rows ${from} to ${to}: the list has ${count || "fewer"} lines)`;
+    ? `  (rows ${Math.min(...read0)} to ${Math.max(...read0)} of ${count + shift}${scrolledTo ? `;${scrolledTo}` : "."}${left}${where}${moreTitles}${lastLine}${rest})`
+    : ends && from - shift > max
+      ? `  (no rows ${from} to ${to}: row ${max + shift} is the list's last line with anything in it; SAP counts ${lineCount}, blank ones included)`
+      : `  (no rows ${from} to ${to}: the list has ${count ? (shift ? `rows 0 to ${lastRow}` : `${count} lines`) : "fewer lines"})`;
   // Rows the read skips past are said first: at the end of a long answer the agent did not see it (live 2026-11-23).
   const first = skipped ? [`  (${skipped.trim()})`] : [];
   return [...page.frame, page.head, ...first, ...page.titles, ...page.rows.map((r) => r.text), note].join("\n");

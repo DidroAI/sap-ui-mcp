@@ -15,15 +15,16 @@ const rowLines = (out: string) => out.split("\n").filter((l) => /^ {2}row \d+/.t
 const numberOf = (l: string) => Number(/^ {2}row (\d+)/.exec(l)?.[1]);
 
 describe("1. classic lists read page by page: every line once, title rows once, a true count", () => {
-  for (const [name, f] of [
-    ["SAP GUI", ME2L],
-    ["Web GUI", { ...ME2L, webgui: true }],
+  // SAP GUI numbers a list's rows as the screen does with the list at its top (line 0 is row 5), Web GUI by line (SAP-143).
+  for (const [name, f, at] of [
+    ["SAP GUI", ME2L, 5],
+    ["Web GUI", { ...ME2L, webgui: true }, 0],
   ] as const)
     test(`ME2L (P2P-05, ${name}): PO 4500001184 (lines 16 to 20) is read, the open quantity in pieces is 3090`, async () => {
-      const out = await readRows(listSource(f), "usr", 0, 46);
+      const out = await readRows(listSource(f), "usr", 0, 46 + at);
       const rows = rowLines(out);
-      expect(rows.map(numberOf)).toEqual(Array.from({ length: 46 }, (_, i) => i));
-      expect(rows[16]).toBe("  row 16: 4500001184 {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | 05/12/2021 {69}");
+      expect(rows.map(numberOf)).toEqual(Array.from({ length: 46 }, (_, i) => i + at));
+      expect(rows[16]).toBe(`  row ${16 + at}: 4500001184 {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | 05/12/2021 {69}`);
       // The title rows once, as titles; never among the rows.
       expect(out.split("\n").filter((l) => l.includes("PO         Type Supplier"))).toEqual(["  title 1: PO         Type Supplier   Name                                 PGp Order Date {1}"]);
       // Every PO once.
@@ -31,28 +32,28 @@ describe("1. classic lists read page by page: every line once, title rows once, 
       expect(pos).toEqual(["4500000028", "4500000613", "4500000614", "4500001184", "4500001264", "4500001265", "4500001385", "4500001456", "4500001762"]);
       const open = rows.filter((l) => l.includes("Still to be delivered") && l.includes("PC {45}")).reduce((n, l) => n + Number((/\| ([\d,]+) \{27\}/.exec(l)?.[1] ?? "0").replace(/,/g, "")), 0);
       expect(open).toBe(3090);
-      expect(out.split("\n").at(-1)).toStartWith("  (rows 0 to 45 of 47; the control is now scrolled there.");
+      expect(out.split("\n").at(-1)).toStartWith(at ? "  (rows 1 to 50 of 52; the control is now scrolled there." : "  (rows 0 to 45 of 47; the control is now scrolled there.");
     });
 
   test("ME2L: the last lines, read from the end of the list, keep their numbers", async () => {
-    const out = await readRows(listSource(ME2L), "usr", 45, 46);
-    expect(rowLines(out)).toEqual(["  row 45: Still to be invoiced {6} | 99 {27} | EA {45} | 9,900.00 {48} | USD {65} | 99.00 {70} | % {78}"]);
-    expect(out.split("\n").at(-1)).toStartWith("  (rows 45 to 45 of 47;");
+    const out = await readRows(listSource(ME2L), "usr", 50, 51);
+    expect(rowLines(out)).toEqual(["  row 50: Still to be invoiced {6} | 99 {27} | EA {45} | 9,900.00 {48} | USD {65} | 99.00 {70} | % {78}"]);
+    expect(out.split("\n").at(-1)).toStartWith("  (rows 50 to 50 of 52;");
   });
 
-  test("FBL5N (REP-06, ECC SAP GUI): 34 items, the customer header once, rows 0 to 55 of 56", async () => {
-    const out = await readRows(listSource(FBL5N), "usr", 0, 60);
+  test("FBL5N (REP-06, ECC SAP GUI): 34 items, the customer header once, rows 17 to 72 of 73 (56 lines below 17 title rows)", async () => {
+    const out = await readRows(listSource(FBL5N), "usr", 0, 80);
     const rows = rowLines(out);
     const items = rows.filter((l) => l.includes("EUR {72} | "));
     expect(items.length).toBe(34);
-    expect(items.map(numberOf)).toEqual(Array.from({ length: 34 }, (_, i) => i));
+    expect(items.map(numberOf)).toEqual(Array.from({ length: 34 }, (_, i) => i + 17));
     expect(new Set(items.map((l) => /\| (\d+) \{78\}$/.exec(l)?.[1])).size).toBe(34);
     // The header block of the customer: titles, once.
     expect(out.split("\n").filter((l) => l.includes("Example Trading Ltd"))).toEqual(["  title 2: Name {0} | Example Trading Ltd {26}"]);
     expect(rows.some((l) => l.includes("2004 {26}"))).toBe(false);
-    expect(Math.max(...rows.map(numberOf))).toBe(55);
-    expect(rows.find((l) => l.includes("***"))).toStartWith("  row 55: ");
-    expect(out.split("\n").at(-1)).toStartWith("  (rows 0 to 55 of 56; the control is now scrolled there. Rows are numbered in the whole list (line 0 is the first line below 17 title rows)");
+    expect(Math.max(...rows.map(numberOf))).toBe(72);
+    expect(rows.find((l) => l.includes("***"))).toStartWith("  row 72: ");
+    expect(out.split("\n").at(-1)).toStartWith("  (rows 1 to 72 of 73; the control is now scrolled there. Rows are numbered as the screen shows them with the list at its top (rows 0 to 16 are its title rows).");
   });
 
   test("the title rows are measured on two pages one line apart, also when SAP GUI's page size is one off", () => {
@@ -75,10 +76,10 @@ describe("3. rows have one number, the one rows= and actions take; the list's li
     expect(lines).toContain("  title 1: PO         Type Supplier   Name                                 PGp Order Date {1}");
     expect(lines.filter((l) => l.startsWith("  row ")).at(-1)).toBe("  row 15: Still to be invoiced {6} | 910 {27} | PC {45} | 2,730.00 {48} | USD {65} | 100.00 {70} | % {78}");
   });
-  test("SAP GUI says no title rows: its list rows stay screen rows, and the head says how rows= counts", () => {
+  test("SAP GUI says no title rows: its rows keep the numbers the screen gives them at the top, which rows= takes too (SAP-143)", () => {
     const head = compact(listView(FBL5N, 0)).split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
-    expect(head).toContain("rows here are screen rows, as cell ids count them");
-    expect(head).toContain('"rows" and scroll count the list\'s lines from 0, below its title rows');
+    expect(head).toStartWith('usr  list  56 lines below its title rows (visible 13; all rows in one read: sap_look {"id":"usr","rows":"0-84"})');
+    expect(head).toContain('rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers');
   });
 });
 

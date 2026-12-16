@@ -282,6 +282,8 @@ export function scrollAddition(note: string, view: string, shown: string): strin
   }
   const c = rowControl(view, id);
   if (!c) return "";
+  // A scrolled SAP GUI list: its view numbers screen rows, the answer rows from the list's top (SAP-143). Not mixed.
+  if (/ {2}\(rows here are screen rows\b/.test(view.split("\n")[c.at] ?? "")) return "";
   const rows = rowLines(view, c).filter((r) => r.n >= from && r.n <= to);
   const fresh = rows.filter((r) => !shown.includes(r.text.trim()));
   if (!fresh.length) return "";

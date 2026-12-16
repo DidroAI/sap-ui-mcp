@@ -36,7 +36,7 @@ import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -313,7 +313,11 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     let unscrolled = statusMessage(full)?.type === "W" ? `  (not scrolled: the status bar shows a warning, which a scroll would send to SAP as confirmed; only what is on show was read)` : "";
     const noBar = (e: unknown) => {
       if (!(e instanceof NoScrollbar)) throw e;
-      unscrolled = `  (not scrolled: this Web GUI does not let the server move ${options.id} to a row; only what is on show was read. Scroll it with {"do":"scroll","id":"${options.id}","to":"next"})`;
+      // A scrollbar that could not be read: what is on show is read, and said to be all that was (SAP-127).
+      unscrolled =
+        e instanceof UnreadScrollbar
+          ? `  (not scrolled: the scrollbar of ${options.id} could not be read; only the rows on show were read)`
+          : `  (not scrolled: this Web GUI does not let the server move ${options.id} to a row; only what is on show was read. Scroll it with {"do":"scroll","id":"${options.id}","to":"next"})`;
     };
     // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
     if (!unscrolled && options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols).catch(noBar);

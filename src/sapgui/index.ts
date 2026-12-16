@@ -21,7 +21,7 @@
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
 import { scrollAim, scrollAnswer } from "../core/reads.js";
-import { readRows } from "../core/rows.js";
+import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
@@ -92,6 +92,17 @@ export interface MainScreen {
 }
 
 /** The ids of the controls of the main window's screen area, which a popup over it leaves readable. */
+/**
+ * What a scroll of a classic list sends: a line of SAP's scrollbar (from 0, below the list's title rows). "to" is a row as
+ * "rows" numbers it, title rows included (a title row is the top), or next, prev, first, last from where the list was.
+ */
+export function listLine(to: number | string, bar: { position: number; maximum: number; pageSize: number }, titles: number): number | string {
+  const n = typeof to === "number" ? to : /^\s*\d+\s*$/.test(to) ? Number(to) : undefined;
+  const page = Math.max(1, bar.pageSize);
+  const want = n !== undefined ? n - titles : to === "next" ? bar.position + page : to === "prev" ? bar.position - page : to === "first" ? 0 : to === "last" ? bar.maximum : undefined;
+  return want === undefined ? to : Math.max(0, Math.min(want, bar.maximum));
+}
+
 function usrOf(screen: Screen): string {
   const main = screen.windows.find((w) => w.id === "wnd[0]");
   return (main?.controls ?? [])
@@ -674,18 +685,7 @@ class SapguiDriver implements Driver {
     if (options.rows) {
       const before = controlBlock(full, id);
       return readRows(
-        {
-          scrollTo: async (row) => {
-            // A list with no scrollbar (all its rows on screen, MI24 live) has nothing to scroll: its rows are read as they are.
-            if (target.type === "GuiUserArea" && !target.scroll) return;
-            await this.scroll(target, row);
-          },
-          block: async () => {
-            const now = fullView(await this.screen());
-            const block = controlBlock(now, id);
-            return block === undefined ? undefined : { block, screen: now };
-          },
-        },
+        this.rowSource(target),
         options.id,
         options.rows.from,
         options.rows.to,
@@ -709,8 +709,12 @@ class SapguiDriver implements Driver {
     return "control" in r ? r.control : undefined;
   }
 
-  /** Moves a grid, a table control, a list or a long tree; answers where it is now. */
-  private async scroll(target: Control, to: number | string, timeoutMs = ACT_MS): Promise<string> {
+  /**
+   * Moves a grid, a table control, a list or a long tree; answers where it is now. A classic list's rows are numbered
+   * as "rows" and the view number them, title rows included (SAP-143): "to" and the answer too, unless `lines` (a read
+   * of "rows" moves the list by its lines below the title rows, as SAP's scrollbar counts them).
+   */
+  private async scroll(target: Control, to: number | string, timeoutMs = ACT_MS, lines = false): Promise<string> {
     const id = target.id;
     const sideways = to === "right" || to === "left" || to === "rightmost" || to === "leftmost";
     // A grid's view reads every column, on screen or not; a tree or an editor has no columns to move.
@@ -733,21 +737,47 @@ class SapguiDriver implements Driver {
     const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
-    const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to }, timeoutMs);
+    // A list: its title rows, measured as a read of "rows" measures them (a page one line on), so that "to" and the answer
+    // take the numbers "rows" gives. "next" and the like are then made rows of SAP's scrollbar, from where the list was.
+    const bar = target.type === "GuiUserArea" && !sideways && !lines ? target.scroll : undefined;
+    const titles = bar ? ((await listTitleRows(this.rowSource(target)).catch(() => undefined)) ?? 0) : 0;
+    const sent = bar && titles ? listLine(to, bar, titles) : to;
+    const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to: sent }, timeoutMs);
+    if (bar && titles) r.from = bar.position;
     if (r.first === undefined) return `scrolled ${id}`;
     // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
     if (sideways) return r.first === (r.from ?? r.first) ? `${id} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${id} sideways: the view lists the columns on screen now`;
     const last = Math.min((r.first ?? 0) + (r.visible ?? 1), r.total ?? Number.MAX_SAFE_INTEGER) - 1;
     const unit = target.sub === "AbapEditor" ? "lines" : "rows";
     const from = r.from ?? r.first;
-    const aimed = unit === "rows" ? scrollAim(to, from, r.visible, r.total) : undefined;
+    const aimed = unit === "rows" ? scrollAim(sent, from, r.visible, r.total) : undefined;
     // SAP kept the control short of the row asked for: an error or a warning in the status bar holds the screen.
     let why = "";
     if (r.first === from && aimed !== undefined && aimed !== r.first) {
       const bar = (await this.screen().catch(() => undefined))?.windows.flatMap((w) => w.controls).find((c) => c.type === "GuiStatusbar" && (c.messageType === "E" || c.messageType === "W"));
       if (bar) why = `SAP holds the screen while the status bar shows the ${bar.messageType === "E" ? "error" : "warning"} "${bar.text ?? ""}": ${bar.messageType === "E" ? "correct the field it is about, then Enter" : "Enter accepts it"}; then scroll`;
     }
-    return scrollAnswer({ id, unit, from, first: r.first, last, total: r.total, aimed, why });
+    // A list's lines are said as rows from its top, title rows included: at its top from row 0, the title rows on screen too.
+    const row = (n: number) => (titles && n > 0 ? n + titles : n);
+    const shownLast = titles ? last + titles : last;
+    const total = titles && r.total !== undefined ? r.total + titles : r.total;
+    return scrollAnswer({ id, unit, from: row(from), first: row(r.first), last: shownLast, total, aimed: aimed === undefined ? undefined : row(aimed), why });
+  }
+
+  /** A list's rows for a read of "rows" or a measure of its title rows: moved by SAP's scrollbar, read from the screen. */
+  private rowSource(target: Control): RowSource {
+    return {
+      scrollTo: async (row) => {
+        // A list with no scrollbar (all its rows on screen, MI24 live) has nothing to scroll: its rows are read as they are.
+        if (target.type === "GuiUserArea" && !target.scroll) return;
+        await this.scroll(target, row, ACT_MS, true);
+      },
+      block: async () => {
+        const now = fullView(await this.screen());
+        const block = controlBlock(now, target.id);
+        return block === undefined ? undefined : { block, screen: now };
+      },
+    };
   }
 
   /** The control an action's id means: on the screen read, or asked from SAP GUI (menu entries are not in the read). */

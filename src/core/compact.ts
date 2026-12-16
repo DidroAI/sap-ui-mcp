@@ -21,8 +21,9 @@
  *   rows on the screen: the control's line says how (`<id>[col,0] is row
  *   60`); the rows do not repeat it (an agent took "row 15 (cell row 20)"
  *   for row 20, live 2026-11-23). A list whose reader does not say its title
- *   rows (SAP GUI) keeps its screen rows, and its line says how `"rows"`
- *   counts (core/rows.ts measures the title rows).
+ *   rows (SAP GUI) keeps the rows the screen gives it with the list at its
+ *   top, title rows included, and `"rows"` numbers them so too (core/rows.ts
+ *   measures the title rows; SAP-143).
  * - **Lists.** The cells of a classic list (`lbl[col,row]`) become one line
  *   per row of the list, each cell with its column in braces; rows that share
  *   their columns (a table drawn as a list) are written without them.
@@ -189,6 +190,25 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
   // A read takes at most MAX_READ_ROWS rows: a longer list is read in parts, and says so.
   const how = total <= MAX_READ_ROWS ? "all of them in one read" : `read them from row 0, ${MAX_READ_ROWS} at a time`;
   return text.replace("; scroll for the others)", `; ${how}: ${lookCall(id, 0, total - 1)})`);
+}
+
+/**
+ * The line of a list that scrolls and does not say its title rows (SAP GUI): its lines, and the call that reads
+ * all its rows, numbered as the screen shows them with the list at its top. The title rows are the rows on the screen
+ * past the page size, a guess that blank screen rows at the bottom make too low (core/rows.ts measures them): the call
+ * reads up to a page further, which no blank bottom can pass (a read past the list's end stops there). Undefined for a
+ * line in another form.
+ */
+function screenList(text: string, id: string, lines: Map<number, unknown>): { text: string } | undefined {
+  const m = /^(\d+) rows \(visible (\d+)((?:, first \d+)?);/.exec(text);
+  if (!m || !lines.size) return undefined;
+  const total = Number(m[1]);
+  const visible = Number(m[2]);
+  const titles = Math.max(0, Math.max(...lines.keys()) + 1 - visible);
+  const last = titles + total - 1 + (visible - 1);
+  if (!m[3] && visible >= total) return { text: `${total} lines below its title rows (visible ${visible}: all on the screen)` };
+  const how = last < MAX_READ_ROWS ? `all rows in one read: ${lookCall(id, 0, last)}` : `read them from row 0, ${MAX_READ_ROWS} at a time: ${lookCall(id, 0, last)}`;
+  return { text: `${total} lines below its title rows (visible ${visible}${m[3] ?? ""}; ${how})` };
 }
 
 /** A SAP GUI scripting line of a layout container: `<id>  splittershell  SAPGUI.SplitterCtrl.1`, `<id>  gosshell  ...`, `<id>  shell Picture`. */
@@ -1248,13 +1268,19 @@ export function compact(full: string, options: CompactOptions = {}): string {
       // Only a list with a cell that takes input says so: its braces hold the cell's id ("Test" {txt[0,4]}).
       const inputs = [...x.list.lines.values()].some((cs) => cs.some((c) => c.id)) ? "; a cell that takes input has its id in braces" : "";
       const how = `${cols ? `; rows without braces have their cells in columns ${cols}` : ""}${inputs}`;
+      // SAP GUI does not say its title rows: its rows keep the numbers the screen gives them with the list at its top,
+      // the numbers "rows" gives them too (core/rows.ts readList). Before, "rows" counted lines below the title rows,
+      // and a read of "20-46" after a view that ended at row 20 skipped four lines (SAP-143, ME2L P2P-05).
+      const atTop = fixed === undefined && scrolls && !opt.screenRows ? screenList(x.list.text, h, x.list.lines) : undefined;
       const ids =
         fixed !== undefined
           ? `rows numbered in the whole list below its ${fixed} title row${fixed === 1 ? "" : "s"}: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N,"col":<col>}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N${fixed - first >= 0 ? "+" : ""}${fixed - first}] now, col in braces${how}; a checkbox is chk[col,...]`
-          : scrolls && !opt.screenRows
-            ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "row" in actions takes these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}; "rows" and scroll count the list's lines from 0, below its title rows: sap_look with id "${h}" and rows numbers each line`
-            : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
-      return [`${h}  list  ${listRest(x.list.text, h, fixed, first) || `${x.list.lines.size} rows`}  (${ids})`];
+          : atTop && !first
+            ? `rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}; cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`
+            : atTop
+              ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "row" in actions takes these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}. The list is scrolled ${first} lines down: "rows" numbers its rows as with the list at its top, where a row here below the title rows is ${first} more`
+              : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
+      return [`${h}  list  ${atTop?.text ?? (listRest(x.list.text, h, fixed, first) || `${x.list.lines.size} rows`)}  (${ids})`];
     }
     const cells = x.list.lines.get(x.r) ?? [];
     // A line whose cells are in some of the shared columns is written without braces too, an empty cell where a
