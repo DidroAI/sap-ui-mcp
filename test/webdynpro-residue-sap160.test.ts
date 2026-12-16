@@ -1,7 +1,6 @@
 /**
  * The Web Dynpro residue of SAP-139 (SAP-160), from the field tests of 2026-12-15 and 2026-12-16:
  * - {"do":"open","app":"/S_EPM_FPM_PO"}: a name with one slash and no namespace, taken as an address and refused;
- * - Cancel of FPM's "Restrict Results" popover answered "idle", and the popover stayed open (only Escape closed it);
  * - Web GUI's E status for a code that is no transaction, in the live wording ("E: Transaction XX does not exist",
  *   Web GUI on ECC and S/4, bench transcripts 2026-12-04..12-14).
  */
@@ -10,7 +9,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { normalizeAction, oneSlashName, transactionOf, writtenWdaNameOf } from "../src/core/action.js";
 import { decide, policyFromEnv, tcodeOf } from "../src/core/guard.js";
-import { popupReadBack } from "../src/core/reads.js";
 import type { Action, Assessment, SurfaceName } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
 import { type FakeSession, FakeSurface } from "./fakes.js";
@@ -78,53 +76,5 @@ describe('an application\'s name with one slash: "/S_EPM_FPM_PO" (SAP-160)', () 
     expect(r.error).toBe(false);
     expect(r.text).toStartWith('okcode /nS_EPM_FPM_PO: SAP answered "Transaction S_EPM_FPM_PO does not exist"; S_EPM_FPM_PO is opened as a Web Dynpro application.');
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nS_EPM_FPM_PO" }, { do: "open", app: "/sap/bc/webdynpro/sap/s_epm_fpm_po" }] as Action[]);
-  });
-});
-
-/** The view of S_EPM_FPM_PO with FPM's "Restrict Results" popover open, as the field test read it (shortened). */
-const MAIN = [
-  "WEBDYNPRO S_EPM_FPM_PO  SYSTEM S4H (300)",
-  'WINDOW main  "Search: Purchase Orders"',
-  'tb_header_fpm_search_4f235c8b.1  dropdown  View = "Standard *"  (edit)',
-  'tk_attr_10  field  Purchase Order ID = "*"  (edit, f4)',
-  "  (18 more lines behind the popup: buttons, links, empty fields, tables; sap_look full=true shows them)",
-];
-const POPOVER = ['WINDOW popup1  "Maximum Number of Results"', "chk_max_nr_hits  checkbox  [x] Restrict result", 'inp_max_nr_hits.1  field  Limit to = "100"  (edit)', "btn_ok  button  OK  (emphasized)", "btn_cancel  button  Cancel"];
-const OPEN_VIEW = [...MAIN, ...POPOVER].join("\n");
-const CLOSED_VIEW = [MAIN[0], MAIN[1], MAIN[2], MAIN[3], "tk_attr_6  field  Employee ID = \"\"  (edit, f4)"].join("\n");
-const F4_VIEW = [...MAIN, 'WINDOW popup1  "Employee ID"', 'tk_attr_1  field  First Name = ""  (edit, f4)', "wdr_f4_elementary_h_epm_em:v_select_options.fiori_go  button  Go  (emphasized)", "btn_cancel  button  Cancel"].join("\n");
-const STILL_OPEN = 'the popup popup1 "Maximum Number of Results" is still open: Cancel did not close it. Close it with {"do":"key","key":"Escape"}';
-
-describe("a press that leaves a Web Dynpro popup open says so (SAP-160)", () => {
-  test("Cancel, by its handle or its whole stable id, with the popup still there: said", () => {
-    expect(popupReadBack({ do: "press", id: "btn_cancel" }, OPEN_VIEW, OPEN_VIEW)).toBe(STILL_OPEN);
-    expect(popupReadBack({ do: "press", id: "wd_select_options_20.s_epm_fpm_po.max_hits:v_edit.btn_cancel" }, OPEN_VIEW, OPEN_VIEW)).toBe(STILL_OPEN);
-    expect(popupReadBack({ do: "press", id: "btn_ok" }, OPEN_VIEW, OPEN_VIEW)).toBe(STILL_OPEN.replace("Cancel did not", "OK did not"));
-    // Inside the launchpad (the WEBDYNPRO FRAME of a Fiori view), the same.
-    const framed = `FIORI  Shell-startWDA  system S4H/300\nFRAME Web Dynpro app S_EPM_FPM_PO: see WEBDYNPRO FRAME below\nWEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\n${OPEN_VIEW}`;
-    expect(popupReadBack({ do: "press", id: "btn_cancel" }, framed, framed)).toBe(STILL_OPEN);
-  });
-  test("nothing said when the popup closed, the press was no Cancel/OK of it, or another popup is on top", () => {
-    expect(popupReadBack({ do: "press", id: "btn_cancel" }, OPEN_VIEW, CLOSED_VIEW)).toBe("");
-    expect(popupReadBack({ do: "press", id: "tk_attr_10" }, OPEN_VIEW, OPEN_VIEW)).toBe("");
-    expect(popupReadBack({ do: "press", id: "wdr_f4_elementary_h_epm_em:v_select_options.fiori_go" }, F4_VIEW, F4_VIEW)).toBe("");
-    expect(popupReadBack({ do: "press", id: "btn_cancel" }, OPEN_VIEW, F4_VIEW)).toBe("");
-    expect(popupReadBack({ do: "set", id: "btn_cancel" }, OPEN_VIEW, OPEN_VIEW)).toBe("");
-    expect(popupReadBack({ do: "press", id: "btn_cancel" }, CLOSED_VIEW, CLOSED_VIEW)).toBe("");
-    // SAP GUI's popups (wnd[1]) are not Web Dynpro's.
-    const gui = 'WINDOW wnd[1]  "Information"\nwnd[1]/tbar[0]/btn[12]  button  Cancel';
-    expect(popupReadBack({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, gui, gui)).toBe("");
-  });
-  test("sap_act: the press's answer names the open popup, alone and in a batch", async () => {
-    const { surface, call } = await setup("webdynpro", "S_EPM_FPM_PO", { view: OPEN_VIEW });
-    const one = await call({ do: "press", id: "btn_cancel" });
-    expect(one.error).toBe(false);
-    expect(one.text).toContain(`(${STILL_OPEN})`);
-    const batch = await call({ actions: [{ do: "press", id: "btn_cancel" }, { do: "f4", id: "tk_attr_10" }] });
-    expect(batch.text).toContain(`1. did press (${STILL_OPEN})`);
-    expect(surface.acts().length).toBe(3);
-    // A Cancel that closes the popup: nothing more.
-    const closes = await setup("webdynpro", "S_EPM_FPM_PO", { view: OPEN_VIEW, onAct: (_a, s) => void (s.view = CLOSED_VIEW) });
-    expect((await closes.call({ do: "press", id: "btn_cancel" })).text).not.toContain("still open");
   });
 });

@@ -9,7 +9,7 @@ import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNIN
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
-import { cellReadBack, okcodePopup, popupReadBack, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import type { Attached } from "./core/registry.js";
 import { type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
@@ -446,7 +446,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const next = steps.slice(i + 1).find((x) => !x.read);
       // A tab SAP did not open, what a popup an okcode raised says: on the step's line. Steps meant for that tab wait.
       const tabMiss = tabReadBack(acting, view);
-      const said = tabMiss || popupReadBack(acting, before.text, view) || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
+      const said = tabMiss || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
       if (said) lines[lines.length - 1] += ` (${said})`;
       const stop = stopAfter(acting, before, after, s.expect, driver.stayedInPage?.() === true) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
       const readsNext = !!steps[i + 1]?.read;

@@ -9,9 +9,7 @@
  * control. Each extra call costs some 20k tokens of re-read prefix; a few
  * hundred characters more in an answer cost far less.
  */
-import { namesSid } from "../webdynpro/ids.js";
 import { ActionError } from "./types.js";
-import { safeWord } from "./words.js";
 
 /** What a read asks for: `sap_look`'s "id", "rows", "cols", "full" and "query". */
 export interface ReadArgs {
@@ -492,37 +490,6 @@ export function okcodePopup(action: { do: string }, before: string, view: string
   const said = parts.join(" ");
   if (!said || before.includes(parts[0] ?? said)) return "";
   return `SAP answered in a popup "${title}": "${said}"; close it before the next action`;
-}
-
-/** The top Web Dynpro popup of a view (`WINDOW popup1  "Restrict Results"`): its header line and its lines. */
-function topWdaPopup(view: string): { head: string; lines: string[] } | undefined {
-  const lines = view.split("\n");
-  const at = lines.findLastIndex((l) => /^WINDOW popup\d+ {2}/.test(l));
-  if (at < 0) return undefined;
-  const end = lines.findIndex((l, i) => i > at && /^(?:WINDOW|WEBDYNPRO|FRAME|PAGE|NOTE) /.test(l));
-  return { head: lines[at] as string, lines: lines.slice(at + 1, end < 0 ? undefined : end) };
-}
-
-/**
- * A Web Dynpro popup that a press of its Cancel, Close, No or OK left open (field test 2026-12-15, SAP-160: Cancel of
- * FPM's "Restrict Results" answered "idle", the popover stayed, and only Escape closed it): one line for the press's
- * answer. "" when the button is not one of that popup's, or the popup closed.
- */
-export function popupReadBack(action: { do: string; id?: unknown }, before: string, view: string): string {
-  if ((action.do !== "press" && action.do !== "click") || typeof action.id !== "string") return "";
-  const was = topWdaPopup(before);
-  if (!was) return "";
-  const id = action.id.trim();
-  const names = (shown: string) => shown.toLowerCase() === id.toLowerCase() || (!shown.includes("/") && namesSid(id, shown));
-  const pressed = was.lines.map((l) => /^(\S+) {2}button {2}(.+?)(?: {2}\(.*\))?$/.exec(l)).find((m) => m && names(m[1] as string));
-  if (!pressed) return "";
-  const label = (pressed[2] as string).trim();
-  const means = safeWord("EN", label);
-  if (!(means === "cancel" || means === "no" || means === "exit" || /^ok$/i.test(label))) return "";
-  const now = topWdaPopup(view);
-  if (!now || now.head !== was.head || !now.lines.some((l) => l.startsWith(`${pressed[1]}  button  `))) return "";
-  const name = now.head.replace(/^WINDOW /, "").replace(/ {2}/, " ");
-  return `the popup ${name} is still open: ${label} did not close it. Close it with {"do":"key","key":"Escape"}`;
 }
 
 /** SAP's start screen, shown after logon and after "/n" from SAP Easy Access: SAPMSYST 0040, the old start menu. */
