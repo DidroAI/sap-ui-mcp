@@ -1157,7 +1157,7 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
   // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
   const inv = invoked(action, visible(rawView), rawMenus);
-  const run = inv && codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)) }, action, inv);
+  const run = codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)) }, action, inv);
   if (run) return run;
   const judged = judgeAction(action, rawView, rawMenus, ctx);
   if (judged.risk !== "commit") return judged;
@@ -1193,7 +1193,7 @@ function invoked(action: Action, view: string, menus: MenuEntry[]): Invoked | un
       return key(action.key ?? action.value);
     case "okcode": {
       const k = okcodeKind(String(action.value ?? ""));
-      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : undefined;
+      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : { texts: [], main: top === 0 };
     }
     case "press":
     case "click":

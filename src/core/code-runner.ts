@@ -1,36 +1,52 @@
 /**
  * Code runners (SAP-163): screens whose Execute runs an ABAP program, function module or method the user names
  * there. What that code does is not on the screen, and it may write, so with writes off it is the user's step: the
- * guard hands it over and names the control. Reading the screen, filling in its fields (a program's name, a function
- * module's parameters), value help and leaving still run.
+ * guard hands it over (core/guard.ts decide) and names the control. Reading the screen, filling in its fields (a
+ * program's name, a function module's parameters), value help and leaving still run.
  *
  * Live check 2026-12-16 (Web GUI, ECC 800 and S/4 300, judged only): with writes off the guard ran Execute on SE37's
- * test screen and on SE38's and SA38's start screens, and SE24's "In Test Environment" from a displayed class.
+ * test screen and on SE38's and SA38's start screens.
  *
  * The screens, by program, and by transaction where the program is SAP's generic one (SAPMSSY0) or not known:
  * - SAPLWBABAP: SE38's start screen (Execute F8, Debugging, With Variant, Background).
  * - SAPLS38E: the ABAP Editor (Direct Processing F8).
- * - SAPMS38M: SA38 (Execute F8, Background); Enter too, which may start the program named there.
- * - SAPLSEOD: SE24's Class Builder ("In Test Environment" F8: the test environment runs the class's code).
- * - SAPLWB_INITIAL_TOOL: SE80's Object Navigator, whose F8 is the open object's (Direct Processing, Test/Execute).
- * - SAPMSSY0 under SE37, SE24, SE80: their test screens (SE37's "Test Function Module: Initial Screen").
- * - Transactions SAT and SE30 (the runtime analysis runs what it measures) and START_REPORT (a program by its name).
+ * - SAPMS38M: SA38 (Execute F8, Background); Enter too (its key, /0, ENTR and the other Enter codes, PICK), which
+ *   may start the program named there.
+ * - SAPLSEOD: SE24's Class Builder (Unit Tests). Its "In Test Environment" (F8) only opens the test environment.
+ * - SAPLWB_INITIAL_TOOL: SE80's Object Navigator: its F8 is the open object's (Direct Processing runs, Test/Execute
+ *   only opens the test screen), so the words decide there.
+ * - SAPMSSY0 under SE37, SE24, SE80 and the other workbench transactions (TEST_FRAMES): the test screens, reached
+ *   directly or by forward navigation (a double-click on a CALL FUNCTION in SE38).
+ * - Transactions SAT and SE30 (the runtime analysis runs what it measures) and START_REPORT (a program by its name);
+ *   "/*" before SA38, START_REPORT, SAT or SE30 skips their first screen with Enter, which runs the program.
  * Not SE37's Function Builder (SAPLSFUNCTION_BUILDER): its F8 "Test/Execute" only opens the test screen. Not SE93's
  * "Test": it starts a transaction, as /n does, and that transaction's screens are judged on their own.
+ * Only the main window: a popup over these screens (Program Attributes, Register Developer) is judged as any popup.
  */
 import type { Action, Assessment } from "./types.js";
-import { vkeyName } from "./vkeys.js";
+import { visible } from "./words.js";
 
-const PROGRAMS: Readonly<Record<string, string>> = {
-  SAPLWBABAP: "the ABAP Editor's start screen (SE38)",
-  SAPLS38E: "the ABAP Editor (SE38)",
-  SAPMS38M: "SA38's start screen",
-  SAPLSEOD: "the Class Builder (SE24)",
-  SAPLWB_INITIAL_TOOL: "the Object Navigator (SE80)",
+/** Programs that run code, and whether their F8 with no words is Execute (not on SE24's and SE80's, where it may only open a test screen). */
+const PROGRAMS: Readonly<Record<string, { where: string; f8: boolean }>> = {
+  SAPLWBABAP: { where: "the ABAP Editor's start screen (SE38)", f8: true },
+  SAPLS38E: { where: "the ABAP Editor (SE38)", f8: true },
+  SAPMS38M: { where: "SA38's start screen", f8: true },
+  SAPLSEOD: { where: "the Class Builder (SE24)", f8: false },
+  SAPLWB_INITIAL_TOOL: { where: "the Object Navigator (SE80)", f8: false },
 };
-/** SAPMSSY0 is SAP's generic program (lists, generated screens): a code runner only under these transactions. */
-const TEST_FRAMES: Readonly<Record<string, string>> = { SE37: "SE37's test screen", SE24: "SE24's test environment", SE80: "a test screen of SE80" };
+/**
+ * SAPMSSY0 is SAP's generic program (lists, generated screens): a code runner only under these transactions, where it
+ * is a test screen (SE37's "Test Function Module", SE24's test environment), reached directly or by forward navigation
+ * from another workbench transaction, which stays sy-tcode. A report's list under SE38 is taken for one too: only its
+ * Execute words and F8 are refused there.
+ */
+const WORKBENCH = "SE37 SE24 SE80 SE38 SE84 SE11 SE15 SE18 SE19 SE39 SE41 SE51 SE09 SE10 SE03 SE90".split(" ");
+const TEST_FRAMES: Readonly<Record<string, string>> = Object.fromEntries(
+  WORKBENCH.map((t) => [t, t === "SE37" ? "SE37's test screen" : t === "SE24" ? "SE24's test environment" : `a test screen of ${t}`]),
+);
 const TRANSACTIONS: Readonly<Record<string, string>> = { SAT: "the runtime analysis (SAT)", SE30: "the runtime analysis (SE30)", START_REPORT: "START_REPORT" };
+/** Transactions whose first screen, skipped with "/*" (SAP processes it as Enter), runs the program the user's last entry named. */
+const SKIP_RUNS: Readonly<Record<string, string>> = { SA38: "SA38's start screen", START_REPORT: "START_REPORT", SAT: "the runtime analysis (SAT)", SE30: "the runtime analysis (SE30)" };
 
 /** The screen as every surface reads it: its transaction and program. */
 export interface RunnerScreen {
@@ -38,20 +54,28 @@ export interface RunnerScreen {
   program: string | undefined;
 }
 
+const up = (t: string | undefined) => (t ?? "").trim().toUpperCase();
+
 /** What the screen is, named for the agent, when its Execute runs code the user names; undefined elsewhere. */
 export function codeRunner(s: RunnerScreen): string | undefined {
-  const program = (s.program ?? "").trim().toUpperCase();
-  const tcode = (s.tcode ?? "").trim().toUpperCase();
-  return PROGRAMS[program] ?? (program === "SAPMSSY0" ? TEST_FRAMES[tcode] : undefined) ?? TRANSACTIONS[tcode];
+  const program = up(s.program);
+  const tcode = up(s.tcode);
+  return PROGRAMS[program]?.where ?? (program === "SAPMSSY0" ? TEST_FRAMES[tcode] : undefined) ?? TRANSACTIONS[tcode];
 }
 
 /**
- * The words of a function that runs the code: Execute, Direct Processing, Debugging, Background, With Variant, the
- * test environment, unit tests, Run, Start, in the logon languages the word tables cover. Not "Variants" (the
- * variant maintenance), "Runtime Analysis" (it opens SAT, a runner of its own), "Test Repository" or "Local Test Classes".
+ * The words of a function that runs the code: Execute, Direct Processing, Debugging, Background, With Variant, unit
+ * tests, in the logon languages the word tables cover. Not "Run", "Start" or "Debug" alone: they name cursor moves
+ * ("Go to Start of Unit") and the System menu's debugger ("Debug ABAP"), judged as before. Not "Variants" (the variant
+ * maintenance), "Runtime Analysis" (it opens SAT, a runner of its own), "Test Repository" or "Local Test Classes".
  */
 const RUNS =
-  /(?<![\p{L}\p{N}])(?:execute|execution|direct processing|debugging|debug|background|with variant|test environment|unit tests?|run|start|ausführen|direktverarbeitung|direkt|debuggen|hintergrund|mit variante|testumgebung|modultests?|exécuter|traitement direct|arrière-plan|avec variante|environnement de test|tests unitaires|ejecutar|procesamiento directo|fondo|con variante|entorno de test|entorno de prueba|pruebas unitarias)(?![\p{L}\p{N}])/iu;
+  /(?<![\p{L}\p{N}])(?:execute|execution|direct processing|debugging|background|with variant|unit tests?|ausführen|direktverarbeitung|debuggen|hintergrund|mit variante|modultests?|exécuter|traitement direct|arrière-plan|avec variante|tests unitaires|ejecutar|procesamiento directo|fondo|con variante|pruebas unitarias)(?![\p{L}\p{N}])/iu;
+/** Words of a function that only opens a test screen or the test environment, where the user then runs the code (refused there). */
+const OPENS_TEST =
+  /test\s*\/\s*(?:execute|ausführen|exécuter|ejecutar)|test environment|testumgebung|environnement de test|entorno de (?:test|prueba)/iu;
+/** Function codes SAP processes as Enter (core/words.ts SAFE_CODES), and PICK (F2), which SA38 may take as Enter too. */
+const ENTER_CODES: ReadonlySet<string> = new Set(["ENTR", "ENTE", "ENTER", "E", "PICK"]);
 
 /** What an action invokes on the screen: its virtual key (a key, a toolbar button's btn[N]), the words of its button, key or menu entry. */
 export interface Invoked {
@@ -61,45 +85,39 @@ export interface Invoked {
   main: boolean;
 }
 
-/** Does the function run the code here: F8 (whatever its words), a function whose words name running, Enter on SA38's start screen. */
-export function runsCode(s: RunnerScreen, inv: Invoked): boolean {
-  if (inv.vkey === 8) return true;
-  if (inv.vkey === 0 && inv.main && (s.program ?? "").trim().toUpperCase() === "SAPMS38M") return true;
-  return inv.texts.some((t) => RUNS.test((t ?? "").replace(/&/g, "")));
-}
-
-/** The step the user takes, naming the control: "press F8 (\"Execute\")", "press \"Execute\" (wnd[0]/tbar[1]/btn[8])", "select \"Direct Processing\"". */
-function stepOf(action: Action, label: string, vkey: number | undefined): string {
-  const quoted = label ? `"${label.length > 60 ? `${label.slice(0, 57)}...` : label}"` : "";
-  if (action.do === "okcode") return `enter ${JSON.stringify(String(action.value ?? ""))} in the command field${quoted ? ` (${quoted})` : ""}`;
-  if (action.do === "key") {
-    const key = vkey !== undefined ? (vkeyName(vkey) ?? `key ${vkey}`) : String(action.key ?? action.value ?? "");
-    // The key's own name at the end of its label is said once: press F8 ("Execute").
-    const bare = label.replace(/\s*\([^()]*\)\s*$/, "").trim();
-    return `press ${key}${bare ? ` ("${bare.slice(0, 60)}")` : ""}`;
-  }
-  const id = typeof action.id === "string" && action.id ? action.id : typeof action.button === "string" ? action.button : "";
-  const verb = action.do === "select" ? "select" : "press";
-  if (quoted && id && id !== label) return `${verb} ${quoted} (${id})`;
-  return `${verb} ${quoted || id || "it"}`;
+/**
+ * Does the function run the code here: on the main window, a function whose words name running, F8 with no words
+ * where F8 is Execute, Enter on SA38's start screen (its key or a function code SAP takes as Enter). Words that only
+ * open a test screen ("Test/Execute", "In Test Environment") run nothing.
+ */
+export function runsCode(s: RunnerScreen, inv: Invoked, action?: Action): boolean {
+  if (!inv.main) return false;
+  const texts = inv.texts.map((t) => (t ?? "").replace(/&/g, "")).filter((t) => t.trim());
+  if (texts.some((t) => OPENS_TEST.test(t))) return false;
+  if (texts.some((t) => RUNS.test(t))) return true;
+  const program = up(s.program);
+  if (inv.vkey === 8) return PROGRAMS[program]?.f8 ?? true;
+  if (program !== "SAPMS38M") return false;
+  if (inv.vkey === 0) return true;
+  return action?.do === "okcode" && ENTER_CODES.has(up(visible(String(action.value ?? ""))).replace(/^=/, ""));
 }
 
 /**
- * The verdict for an action that runs code on a code runner (runsCode): a write, refused with writes off as a
- * hand-over that names the control; with writes on it runs as before. Undefined where the screen is no code runner
- * or the action runs nothing there.
+ * The verdict for an action that runs code on a code runner (runsCode): a write on a screen with nothing open for
+ * change, so with writes off decide hands it over and names the control (stepOf), on a popup or not, repeated or not;
+ * with writes on it runs as before. Also "/*" before a transaction whose skipped first screen runs a program (SKIP_RUNS).
+ * Undefined where the screen is no code runner or the action runs nothing there.
  */
-export function codeRun(s: RunnerScreen, action: Action, inv: Invoked): Assessment | undefined {
+export function codeRun(s: RunnerScreen, action: Action, inv: Invoked | undefined): Assessment | undefined {
+  if (action.do === "okcode") {
+    const t = /^\/\*([A-Z0-9_]+)$/.exec(up(visible(String(action.value ?? ""))))?.[1];
+    const where = t ? SKIP_RUNS[t] : undefined;
+    if (where) return { risk: "commit", reason: `"/*" skips ${where} with Enter, which runs ABAP code (the program named there) the server cannot judge, which may write`, editing: false };
+  }
   const where = codeRunner(s);
-  if (!where || !runsCode(s, inv)) return undefined;
+  if (!where || !inv || !runsCode(s, inv, action)) return undefined;
   const label = (inv.texts.map((t) => (t ?? "").replace(/\s+/g, " ").trim()).find(Boolean) ?? "").slice(0, 80);
-  const key = inv.vkey !== undefined ? vkeyName(inv.vkey) : undefined;
-  const what = label ? `"${label}"` : key ? key : action.do;
-  const step = stepOf(action, label, inv.vkey);
-  return {
-    risk: "commit",
-    reason: `${what} on ${where} runs ABAP code the server cannot judge, which may write`,
-    editing: false,
-    refusal: `Nothing was sent: ${what} on ${where} runs ABAP code (a program, function module or method) the server cannot judge, and it may write, so with writes off it is left to the user: ask them to ${step} in their own SAP and to tell you what it showed. Do not look for another way to run it. Reading this screen and filling in its fields still run; go on with the rest of the task.`,
-  };
+  const key = inv.vkey === 8 ? "F8" : inv.vkey === 0 ? "Enter" : undefined;
+  const what = label ? `"${label}"` : action.do === "okcode" ? `the function code ${JSON.stringify(up(String(action.value ?? "")))}` : (key ?? action.do);
+  return { risk: "commit", reason: `${what} on ${where} runs ABAP code the server cannot judge, which may write`, editing: false };
 }

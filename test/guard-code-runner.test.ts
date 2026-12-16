@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
+import { codeRun } from "../src/core/code-runner.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../src/diag/index.js";
@@ -108,17 +109,24 @@ const SE38: Spec = {
   menus: [["menu[0]/menu[7]/menu[1]", "Direct Processing"], ["menu[0]/menu[7]/menu[4]", "Background"], ["menu[0]/menu[7]/menu[6]", "With Variant"], ["menu[2]/menu[0]", "Variants"]],
 };
 const SA38: Spec = { tcode: "SA38", program: "SAPMS38M", dynpro: "0101", title: "ABAP: Program Execution", buttons: [[8, "Execute"], [9, "Background"]], fields: [["RS38M-PROGRAMM", "Program"]] };
-const SE24: Spec = { tcode: "SE24", program: "SAPLSEOD", dynpro: "2000", title: "Class Builder: Display Class CL_ABAP_TSTMP", buttons: [[8, "In Test Environment"], [26, "Check"]], fields: [] };
+const SE24: Spec = { tcode: "SE24", program: "SAPLSEOD", dynpro: "2000", title: "Class Builder: Display Class CL_ABAP_TSTMP", buttons: [[8, "In Test Environment"], [26, "Check"]], fields: [], menus: [["menu[0]/menu[9]", "Unit Tests"]] };
 const SE38_EDITOR: Spec = { tcode: "SE38", program: "SAPLS38E", dynpro: "0500", title: "ABAP Editor: Display Report RSPARAM", buttons: [[8, "Direct Processing"], [39, "Where-Used List"]], fields: [] };
 
 const refused = (rs: [string, Action, Assessment][], why: string) => {
   for (const [surface, action, r] of rs) {
     const v = decide(off, action, r);
     expect([why, surface, r.risk, v.run]).toEqual([why, surface, "commit", false]);
-    // The hand-over: the user runs it, the agent goes on; it names what runs the code.
-    expect([why, surface, "refused" in v && /left to the user/.test(v.refused) && /go on with the rest of the task/.test(v.refused)]).toEqual([why, surface, true]);
+    // decide's hand-over: the user runs it; nothing is open for change here, so no lock and no leaving.
+    expect([why, surface, "refused" in v && /runs ABAP code/.test(v.refused) && /left to the user/.test(v.refused) && /nothing is locked/.test(v.refused)]).toEqual([why, surface, true]);
     // Writes on: it runs as before.
     expect([why, surface, decide(on, action, r).run]).toEqual([why, surface, true]);
+  }
+};
+/** Refused with writes off, but not as a code run: judged as on main (a popup's key, the debugger, a cursor move). */
+const refusedNotAsRun = (rs: [string, Action, Assessment][], why: string) => {
+  for (const [surface, action, r] of rs) {
+    const v = decide(off, action, r);
+    expect([why, surface, v.run, /runs ABAP code/.test(r.reason)]).toEqual([why, surface, false, false]);
   }
 };
 const runs = (rs: [string, Action, Assessment][], why: string) => {
@@ -169,21 +177,85 @@ describe("code runners: Execute is the user's step with writes off", () => {
     runs(rated(SA38, { do: "set", id: "wnd[0]/usr/ctxtRS38M-PROGRAMM", value: "RSPARAM" }), "set the program");
     runs(rated(SA38, { do: "key", key: 3 }), "Back");
   });
-  test("SE24 (In Test Environment) and SE38's editor (Direct Processing) are refused; Back still runs", () => {
-    refused(rated(SE24, { do: "key", key: 8 }), "SE24 F8");
-    refused(rated(SE24, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }), "SE24 In Test Environment");
+  test("SE24's In Test Environment only opens the test environment and still runs; Unit Tests and SE38's editor's Direct Processing are refused", () => {
+    runs(rated(SE24, { do: "key", key: 8 }), "SE24 F8");
+    runs(rated(SE24, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }), "SE24 In Test Environment");
+    refused(rated(SE24, { do: "select", id: "wnd[0]/mbar/menu[0]/menu[9]" }), "SE24 Unit Tests");
+    // The test environment is a test frame (SAPMSSY0 under SE24): Execute there is refused.
+    refused(rated({ ...SE37_TEST, tcode: "SE24", title: "Test Class CL_ABAP_TSTMP" }, { do: "key", key: 8 }), "SE24 test environment F8");
     refused(rated(SE38_EDITOR, { do: "key", key: 8 }), "editor F8");
     refused(rated(SE38_EDITOR, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }), "editor Direct Processing");
     runs(rated(SE38_EDITOR, { do: "key", key: 3 }), "editor Back");
     runs(rated(SE24, { do: "key", key: 3 }), "SE24 Back");
   });
-  test("the refusal names the control the user presses", () => {
+  test("SE80: F8 is the open object's; Test/Execute and In Test Environment run, Direct Processing is refused, F8 with no words is not run", () => {
+    const se80 = (b: string): Spec => ({ tcode: "SE80", program: "SAPLWB_INITIAL_TOOL", dynpro: "0100", title: "Object Navigator", buttons: [[8, b]], fields: [] });
+    runs(rated(se80("Test/Execute"), { do: "key", key: 8 }), "SE80 FM Test/Execute");
+    // A class's "In Test Environment": no code run; judged as before (not known to be safe on SAP GUI off a display screen).
+    for (const [surface, , r] of rated(se80("In Test Environment"), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })) expect([surface, /runs ABAP code/.test(r.reason)]).toEqual([surface, false]);
+    refused(rated(se80("Direct Processing"), { do: "key", key: 8 }), "SE80 program Direct Processing");
+    // No words: judged as any key with no button (not known), never run; on DIAG, which reads the active keys, F8 not active does nothing.
+    const bare: Spec = { tcode: "SE80", program: "SAPLWB_INITIAL_TOOL", dynpro: "0100", title: "Object Navigator", buttons: [], fields: [] };
+    for (const [surface, action, r] of rated(bare, { do: "key", key: 8 })) expect([surface, decide(off, action, r).run && !/F8 is not active/.test(r.reason), /runs ABAP code/.test(r.reason)]).toEqual([surface, false, false]);
+  });
+  test("the test screen reached by forward navigation from another workbench transaction (sy-tcode SE38, SE84, SE11) is a code runner", () => {
+    for (const tcode of ["SE38", "SE84", "SE11", "SE15", "SE18"]) {
+      const s = { ...SE37_TEST, tcode };
+      refused(rated(s, { do: "key", key: 8 }), `${tcode} F8`);
+      refused(rated(s, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }), `${tcode} Execute`);
+      runs(rated(s, { do: "set", id: "wnd[0]/usr/ctxtRFC_READ_TABLE-QUERY_TABLE", value: "T000" }), `${tcode} set a parameter`);
+      runs(rated(s, { do: "key", key: 3 }), `${tcode} Back`);
+    }
+    // SAPMSSY0 elsewhere (a report's list under VA05) is no code runner.
+    const list = { ...SE37_TEST, tcode: "VA05", buttons: [[8, "Execute"]] as [number, string][] };
+    for (const [, , r] of rated(list, { do: "key", key: 8 })) expect(/runs ABAP code/.test(r.reason)).toBe(false);
+  });
+  test('"/*" before SA38, START_REPORT, SAT or SE30 skips the first screen with Enter: refused; "/n" before them still runs', () => {
+    const menu: Spec = { tcode: "SESSION_MANAGER", program: "SAPLSMTR_NAVIGATION", dynpro: "0100", title: "SAP Easy Access", buttons: [], fields: [] };
+    for (const t of ["SA38", "START_REPORT", "SAT", "SE30", "sa38"]) {
+      refused(rated(menu, { do: "okcode", value: `/*${t}` }), `/*${t}`);
+      runs(rated(menu, { do: "okcode", value: `/n${t}` }), `/n${t}`);
+    }
+    const [[, a, r]] = rated(menu, { do: "okcode", value: "/*SA38" }) as [[string, Action, Assessment]];
+    expect("refused" in decide(off, a, r, false, false, "window") && (decide(off, a, r, false, false, "window") as { refused: string }).refused).toContain('enter "/*SA38" in the command field');
+    // Other transactions: "/*" judged as before.
+    for (const [surface, , x] of rated(menu, { do: "okcode", value: "/*VA03" })) expect([surface, /runs ABAP code/.test(x.reason)]).toEqual([surface, false]);
+  });
+  test("SA38: the function codes SAP takes as Enter (ENTR, ENTE, ENTER, E) and PICK are refused as Enter is; BACK still runs", () => {
+    for (const code of ["ENTR", "ENTE", "ENTER", "E", "PICK", "=ENTR"]) refused(rated(SA38, { do: "okcode", value: code }), code);
+    runs(rated(SA38, { do: "okcode", value: "BACK" }), "BACK");
+    // Elsewhere ENTR is Enter, as before.
+    runs(rated(SE38, { do: "okcode", value: "ENTR" }), "SE38 ENTR");
+  });
+  test("editor cursor moves and the System menu's debugger entries are not code runs (judged as before)", () => {
+    const editor: Spec = { ...SE38_EDITOR, menus: [["menu[5]/menu[11]/menu[0]", "Debug ABAP"], ["menu[5]/menu[11]/menu[1]", "Debug System"]] };
+    expect(codeRun({ tcode: "SE38", program: "SAPLS38E" }, normalizeAction({ do: "key", key: "Shift+F11" }), { vkey: 23, texts: ["Go to Start of Unit"], main: true })).toBeUndefined();
+    refusedNotAsRun(rated(editor, { do: "select", id: "wnd[0]/mbar/menu[5]/menu[11]/menu[0]" }), "Debug ABAP");
+    refusedNotAsRun(rated(editor, { do: "select", id: "wnd[0]/mbar/menu[5]/menu[11]/menu[1]" }), "Debug System");
+  });
+  test("a popup over a code runner is judged as any popup: F8 there is no code run, and still not run", () => {
+    expect(codeRun({ tcode: "SE38", program: "SAPLWBABAP" }, normalizeAction({ do: "key", key: "F8" }), { vkey: 8, texts: [undefined], main: false })).toBeUndefined();
+    const c = com(SE38);
+    c.windows.push({ id: "wnd[1]", title: "Program Attributes", controls: [{ id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: "Program Attributes", tip: "", changeable: false }] });
+    c.activeWindow = "wnd[1]";
+    const a = normalizeAction({ do: "key", key: 8 });
+    const r = assess(c, a);
+    expect([decide(off, a, r).run, /runs ABAP code/.test(r.reason)]).toEqual([false, false]);
+  });
+  test("the refusal is decide's hand-over: names the control, says where the user sees it, and is short when repeated", () => {
     const [[, a, r]] = rated(SE38, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }) as [[string, Action, Assessment]];
-    const v = decide(off, a, r);
-    expect("refused" in v && v.refused).toContain('press "Execute (F8)" (wnd[0]/tbar[1]/btn[8])');
+    const text = (again: boolean, seen?: "window") => {
+      const v = decide(off, a, r, again, false, seen);
+      return "refused" in v ? v.refused : "";
+    };
+    expect(text(false, "window")).toContain('stop and ask the user to press "Execute (F8)" (wnd[0]/tbar[1]/btn[8]) in their SAP window');
+    expect(text(false)).toContain("in their own SAP");
+    expect(text(false)).not.toContain("go on with the rest");
+    expect(text(true, "window")).toContain("Do not retry it");
+    expect(text(true, "window").length).toBeLessThan(text(false, "window").length);
     const [[, k, kr]] = rated(SE37_TEST, { do: "key", key: 8 }) as [[string, Action, Assessment]];
-    const kv = decide(off, k, kr);
-    expect("refused" in kv && kv.refused).toContain('press F8 ("Execute');
+    const kv = decide(off, k, kr, false, false, "window");
+    expect("refused" in kv && kv.refused).toContain('press "Execute (F8)" in their SAP window');
   });
   test("a report's own selection screen reached from SA38 is judged as any report's: Execute still runs", () => {
     const sel: Spec = { tcode: "SA38", program: "RSPARAM", dynpro: "1000", title: "Display Profile Parameters", buttons: [[8, "Execute"]], fields: [["%_P_NAME_%_APP_%-TEXT", "Name"]] };

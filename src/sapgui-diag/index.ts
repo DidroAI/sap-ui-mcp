@@ -340,7 +340,7 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
   if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
   // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
   const inv = invokedDiag(s, action, actedOn(s, action, found));
-  const run = inv && codeRun({ tcode: s.session.tcode, program: s.windows[0]?.program }, action, inv);
+  const run = codeRun({ tcode: s.session.tcode, program: s.windows[0]?.program }, action, inv);
   if (run) return run;
   const a = withEditing(judgeDiag(s, action, found, ctx), editingDiag(s));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
@@ -362,7 +362,7 @@ function invokedDiag(s: DiagScreen, action: Action, target: Target | undefined):
       return tabKey(action.key ?? action.value) ? undefined : key(vkeyNumber(action.key ?? action.value));
     case "okcode": {
       const k = okcodeKind(String(action.value ?? ""));
-      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : undefined;
+      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : { texts: [], main };
     }
     case "toolbar": {
       const k = toolbarKey(w, clean(String(action.button ?? "")));
