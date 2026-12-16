@@ -179,11 +179,13 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     const wider = opts.full ? "" : `, or {"full":true,"query":${q}} (every id)`;
     const of = opts.both ? "the compact or the full view" : `${counted}`;
     const unloaded = unloadedSections(lines, query.trim());
+    // "Required=X" here is a text, not a value in a column: a Fiori table, a view without an id (SAP-151).
+    const filter = query.split("|").some((t) => /^[^=\s][^=]*=/.test(unquoted(t.trim()))) ? ` A "<column>=<value>" term is searched as text here: it is a row filter only with the id of a grid, table control, tree or list.` : "";
     // Only a line kept whatever the query holds it (bench 2026-12-09, P2P-01: "sbar" answered "no line matches" above
     // the status bar it named): said so, not "no line".
     const only = [...new Set(framed)];
     const none = only.length ? `only ${only.join(" and ")} matches (below); no other line of ${of} does` : `no line of ${of} matches. Try a shorter word or a part of an id${wider}`;
-    return { found, text: `QUERY ${q}: ${none}; without "query", the whole view.${unread}${unloaded}\n${shown.join("\n")}` };
+    return { found, text: `QUERY ${q}: ${none}; without "query", the whole view.${filter}${unread}${unloaded}\n${shown.join("\n")}` };
   }
   const where = offScreenHint(matched.map((i) => lines[i] as string));
   return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}${unread}\n${shown.join("\n")}` };

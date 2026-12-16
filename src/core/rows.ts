@@ -216,7 +216,7 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     const titleCase = new Map(parsed.map((c) => [c.index, c.title]));
     const { picked: byId, missing } = pickColumns(columns, want);
     const titleOf = (c: string) => (/^(.*?)(=| \[)/.exec(c)?.[1] ?? c).toLowerCase();
-    const indexOf = (c: string) => /^[^=]*? \[col (\d+)\]=/.exec(c)?.[1];
+    const indexOf = (c: string) => /^[^=]*? \[col (\d+)\](?:=| \[[xX ]\]$)/.exec(c)?.[1];
     const kept = (c: string) => {
       const t = titleOf(c);
       if (want.includes(t)) return true;
