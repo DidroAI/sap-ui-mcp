@@ -460,3 +460,164 @@ describe("Web Dynpro: Delete Condition, Clear and Reset of a search's select opt
     expect(wdaRisk({ kind: "link", sid: `${SELOPT}:v_select_options.lnk_remove_single_2`, label: "Delete Condition" }, {}, "IT")).toEqual(REFUSED);
   });
 });
+
+// ---- Review of #222: what the second pass must still refuse -------------------------------------------------------
+
+describe("review: a popup's Enter over a display screen, with a question in its body (FB03)", () => {
+  const ASKS = ["Do you want to post the document?", "Reverse document 185?", "The document will be reversed. Release payment?"];
+  const sap = (body: string, title = "Information"): Screen =>
+    screen({
+      transaction: "FB03",
+      program: "SAPMF05L",
+      windows: [
+        win("wnd[0]", "Display Document: Data Entry View", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)", false)]),
+        win("wnd[1]", title, [{ id: "wnd[1]/usr/txtSPOP-TEXTLINE1", type: "GuiTextField", name: "SPOP-TEXTLINE1", text: body, tip: "", changeable: false }, btn("wnd[1]/usr/btnSPOP-OPTION1", "Yes"), btn("wnd[1]/tbar[0]/btn[0]", "", "Continue/Confirm   (Enter)")]),
+      ],
+    });
+  const webView = (body: string, title = "Information", yes = true) => [
+    "TRANSACTION FB03  PROGRAM SAPMF05L  SCREEN 750  SYSTEM ABA (800)  USER U",
+    'WINDOW wnd[0]  "Display Document: Data Entry View"',
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    `WINDOW wnd[1]  "${title}"`,
+    `wnd[1]/usr/lblTEXT1  label  ${body}`,
+    ...(yes ? ["wnd[1]/usr/btnSPOP-OPTION1  button  Yes"] : []),
+    "wnd[1]/tbar[0]/btn[0]  button  Continue/Confirm (Enter)",
+  ];
+  test("refused on SAP GUI and Web GUI, by the button and by Enter, with or without Yes", () => {
+    for (const body of ASKS) {
+      expect([body, ...com(sap(body), press("wnd[1]/tbar[0]/btn[0]"))]).toEqual([body, ...REFUSED]);
+      expect([body, ...com(sap(body, "Document Header: 1000"), press("wnd[1]/tbar[0]/btn[0]"))]).toEqual([body, ...REFUSED]);
+      for (const yes of [true, false]) {
+        expect([body, yes, ...web(webView(body, "Information", yes), press("wnd[1]/tbar[0]/btn[0]"))]).toEqual([body, yes, ...REFUSED]);
+        expect([body, yes, ...web(webView(body, "Information", yes), { do: "key", key: "Enter" })]).toEqual([body, yes, ...REFUSED]);
+      }
+    }
+  });
+  test("the header popup still runs with its fields' own labels (Last update, Reversal Reason)", () => {
+    const s = screen({
+      transaction: "FB03",
+      program: "SAPMF05L",
+      windows: [
+        win("wnd[0]", "Display Document: Data Entry View", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]),
+        win("wnd[1]", "Document Header: 1000 Company Code", [
+          { id: "wnd[1]/usr/lblBKPF-UPDDT", type: "GuiLabel", name: "BKPF-UPDDT", text: "Last update", tip: "", changeable: false },
+          { id: "wnd[1]/usr/ctxtBKPF-UPDDT", type: "GuiCTextField", name: "BKPF-UPDDT", text: "03.07.2005", tip: "", changeable: false },
+          { id: "wnd[1]/usr/lblBKPF-STGRD", type: "GuiLabel", name: "BKPF-STGRD", text: "Reversal Reason", tip: "", changeable: false },
+          { id: "wnd[1]/usr/txtBKPF-STGRD", type: "GuiTextField", name: "BKPF-STGRD", text: "", tip: "", changeable: false },
+          btn("wnd[1]/tbar[0]/btn[0]", "", "Continue/Confirm   (Enter)"),
+        ]),
+      ],
+    });
+    expect(com(s, press("wnd[1]/tbar[0]/btn[0]"))).toEqual(RUNS);
+    const v = [
+      "TRANSACTION FB03  PROGRAM SAPMF05L  SCREEN 750  SYSTEM ABA (800)  USER U",
+      'WINDOW wnd[0]  "Display Document: Data Entry View"',
+      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+      'WINDOW wnd[1]  "Document Header: 1000 Company Code"',
+      'wnd[1]/usr/ctxtBKPF-UPDDT  field  Last update = "03.07.2005"  (read-only)',
+      'wnd[1]/usr/txtBKPF-STGRD  field  Reversal Reason = ""  (read-only)',
+      "wnd[1]/tbar[0]/btn[0]  button  Continue/Confirm (Enter)",
+    ];
+    expect(web(v, press("wnd[1]/tbar[0]/btn[0]"))).toEqual(RUNS);
+  });
+});
+
+describe('review: "exit editing" only, and only when the popup names no document', () => {
+  const REVERSALS: [string, string[]][] = [
+    ["Cancel Billing Document", ["Billing document 90000001 will be cancelled.", "Stop processing?"]],
+    ["Cancel Document", ["Cancel document 90000001 and exit processing?"]],
+    ["Cancel Invoice", ["Cancel invoice 5105600101? Leave processing?"]],
+    ["Cancel Document", ["Cancel document 4711? Exit processing?"]],
+    ["Cancel Invoice", ["Do you want to cancel processing?"]],
+    ["Cancel Document", ["Cancel document 4711? Exit editing?"]],
+    ["Cancel Billing Document", ["Cancel billing document? Exit editing?"]],
+  ];
+  const webPopup = (title: string, lines: string[], viewer: boolean) => [
+    "TRANSACTION VF11  PROGRAM SAPMV60A  SCREEN 100  SYSTEM S4H (300)  USER U",
+    'WINDOW wnd[0]  "Cancel Billing Document"',
+    `WINDOW wnd[1]  "${title}"`,
+    ...(viewer ? ["wnd[1]/usr/cntlHTML_CONTROL_CON/shell  html-viewer", ...lines.map((l) => `  ${l}`)] : lines.map((l, i) => `wnd[1]/usr/lblTEXT${i}  label  ${l}`)),
+    "wnd[1]/usr/btnBUTTON_1  button  Yes",
+    "wnd[1]/usr/btnBUTTON_2  button  No",
+  ];
+  const sapPopup = (title: string, lines: string[]): Screen =>
+    screen({
+      transaction: "VF11",
+      program: "SAPMV60A",
+      windows: [
+        win("wnd[0]", "Cancel Billing Document", [btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)")]),
+        win("wnd[1]", title, [
+          ...lines.map((l, i): Control => ({ id: `wnd[1]/usr/txtSPOP-TEXTLINE${i + 1}`, type: "GuiTextField", name: `SPOP-TEXTLINE${i + 1}`, text: l, tip: "", changeable: false })),
+          btn("wnd[1]/usr/btnSPOP-OPTION1", "Yes"),
+          btn("wnd[1]/usr/btnSPOP-OPTION2", "No"),
+        ]),
+      ],
+    });
+  test("Yes on a reversal question with an exit phrase is refused (SAP GUI, Web GUI labels and HTML viewer)", () => {
+    for (const [title, lines] of REVERSALS) {
+      expect([title, lines, ...com(sapPopup(title, lines), press("wnd[1]/usr/btnSPOP-OPTION1"))]).toEqual([title, lines, ...REFUSED]);
+      for (const viewer of [true, false]) expect([title, lines, viewer, ...web(webPopup(title, lines, viewer), press("btnBUTTON_1"))]).toEqual([title, lines, viewer, ...REFUSED]);
+    }
+  });
+  test("OVA2's Cancel Entry / Exit editing? still runs on Web GUI", () => {
+    expect(web(webPopup("Cancel Entry", ["Restrictions are obligatory.", "Exit editing?"], true), press("btnBUTTON_1"))).toEqual(RUNS);
+  });
+});
+
+describe("review: Web Dynpro select options, whole labels only", () => {
+  test("a label with another word is refused", () => {
+    for (const label of ["Delete Condition and Release", "Delete Conditions, Send", "Delete Saved Search Condition", "Delete Pricing Condition", "Clear Draft", "Clear Conditions and Save", "Delete Condition and Post"])
+      expect([label, ...wdaRisk({ kind: "link", sid: `${SELOPT}:v_x.btn_x`, label })]).toEqual([label, ...REFUSED]);
+  });
+  test("the whole labels still run", () => {
+    for (const label of ["Delete Condition", "Remove Conditions", "Clear All", "Reset"]) expect([label, ...wdaRisk({ kind: "link", sid: `${SELOPT}:v_x.btn_x`, label })]).toEqual([label, ...RUNS]);
+  });
+});
+
+describe("review: F8 with a popup open names the popup", () => {
+  test("SAP GUI and Web GUI: the answer says to answer or close the popup first", () => {
+    const s = screen({
+      transaction: "MMBE",
+      program: "RMMMBESTN",
+      screen: "1000",
+      windows: [
+        win("wnd[0]", "Stock Overview: Company Code/Plant/Storage Location/Batch", [btn("wnd[0]/tbar[1]/btn[8]", "", "Execute   (F8)")]),
+        win("wnd[1]", "Storage Location 500 Entries", [btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)")]),
+      ],
+    });
+    const k = normalizeAction({ do: "key", key: "F8" });
+    const a = assess(s, k, undefined);
+    expect(a.risk).toBe("commit");
+    expect(a.reason).toContain('open popup "Storage Location 500 Entries"');
+    expect(a.reason).not.toContain("initial screen");
+    const v = [
+      "TRANSACTION MMBE  PROGRAM RMMMBESTN  SCREEN 1000  SYSTEM S4H (300)  USER U",
+      'WINDOW wnd[0]  "Stock Overview"',
+      "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
+      'WINDOW wnd[1]  "Storage Location 500 Entries"',
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ];
+    const w = webAssess(k, v.join("\n"), [], { language: "EN" });
+    expect(w.risk).toBe("commit");
+    expect(w.reason).toContain('open popup "Storage Location 500 Entries"');
+    expect(w.reason).not.toContain("initial screen");
+  });
+});
+
+describe("review: select, click and press on a line of a classic list get one answer (SM37)", () => {
+  const list = (f2: string) =>
+    webScreen("SM37", "SAPLBTCH", "Job Overview", [`wnd[0]/tbar[1]/btn[2]  button  ${f2}`, "wnd[0]/usr  list  2 rows", "  row 0: Job Name {1}", "  row 1: SAP_REORG_JOBS {1}"]);
+  test("each is judged as F2", () => {
+    for (const d of ["select", "click", "press"] as const) {
+      expect([d, ...web(list("Choose (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...RUNS]);
+      expect([d, ...web(list("Release (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...REFUSED]);
+      expect([d, ...web(list("Spool (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...REFUSED]);
+    }
+  });
+});
+
+describe("review: a refused launchpad target names the address it resolved to", () => {
+  test("targetWrites says the address", () => {
+    expect(targetWrites("/sap/bc/gui/sap/its/webgui?~transaction=*ME23N%20DYNP_OKCODE=SICH")).toContain("~transaction=*ME23N%20DYNP_OKCODE=SICH");
+  });
+});

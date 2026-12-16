@@ -1448,9 +1448,11 @@ export function discardsInput(...texts: (string | undefined)[]): boolean {
 /**
  * "Exit editing?", "Cancel editing?": the question SAP's view maintenance asks before it leaves an entry it has not
  * saved (SM30's "Cancel Entry" popup over the work area; field test 2026-12-16, OVA2). Yes leaves without saving;
- * nothing is written. A commit word in the same text still makes it a commit question (the surfaces' rule).
+ * nothing is written. Editing only: "stop/exit processing" may end a reversal as well as an entry.
  */
-const QUITS_EDITING_RE = /(?<![\p{L}\p{N}])(?:(?:exit|cancel|stop|quit|leave)\s+(?:editing|processing)|bearbeitung\s+(?:abbrechen|beenden|verlassen))(?![\p{L}\p{N}])/iu;
+const QUITS_EDITING_RE = /(?<![\p{L}\p{N}])(?:(?:exit|cancel|stop|quit|leave)\s+editing|bearbeitung\s+(?:abbrechen|beenden|verlassen))(?![\p{L}\p{N}])/giu;
+/** The entry such a popup is titled for: "Cancel Entry" (SM30), "Erfassung abbrechen". */
+const CANCEL_ENTRY_RE = /(?<![\p{L}\p{N}])(?:cancel\s+entry|erfassung\s+abbrechen|eintrag\s+abbrechen)(?![\p{L}\p{N}])/giu;
 
 /**
  * "Continue/Confirm": the name SAP gives the Enter button (the green tick) of some popups, FB03's "Document Header"
@@ -1460,9 +1462,17 @@ const QUITS_EDITING_RE = /(?<![\p{L}\p{N}])(?:(?:exit|cancel|stop|quit|leave)\s+
  */
 export const continuesOrConfirms = (words: string): boolean => /^(?:continue\s*\/\s*confirm|weiter\s*\/\s*bestätigen)$/iu.test(words.trim());
 
-/** Does a popup's text ask whether to leave editing without saving ("Exit editing?")? */
+/**
+ * Does a popup's text ask whether to leave editing without saving ("Exit editing?"), and nothing else? Once the
+ * question and "Cancel Entry" are taken out, the rest names no document (a number of 3 digits or more) and no word that
+ * writes or acts: "Cancel document 4711? Exit editing?", "Save the changes and exit editing?" ask more than that.
+ */
 export function quitsEditing(...texts: (string | undefined)[]): boolean {
-  return texts.some((t) => QUITS_EDITING_RE.test(clean(t)));
+  const t = texts.map((x) => clean(x)).join(" ");
+  if (!QUITS_EDITING_RE.test(t)) return false;
+  QUITS_EDITING_RE.lastIndex = 0;
+  const rest = t.replace(QUITS_EDITING_RE, " ").replace(CANCEL_ENTRY_RE, " ");
+  return !/\p{N}{3,}/u.test(rest) && !commitWord(rest) && !actWord(rest);
 }
 
 const LOG_OFF_RE = wholeWords(Object.values(COMMIT_WORDS.find((r) => r.means === "log off")?.words ?? {}).flat(), "giu", COMMIT_SEP);

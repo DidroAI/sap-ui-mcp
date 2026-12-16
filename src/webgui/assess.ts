@@ -563,6 +563,16 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
   return control.window === 0 && control.kind === "button" && own && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
 }
 
+/** The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks. */
+function popupSays(w: ViewWindow): string[] {
+  const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
+  return [
+    ...w.controls.filter((c) => c.kind === "label" && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
+    ...w.controls.filter((c) => c.kind === "field").map((c) => /= "(.*?)"/.exec(c.text)?.[1] ?? ""),
+    ...viewerText(w),
+  ].filter((t) => t.trim());
+}
+
 /**
  * The Enter button of the top popup over a screen that only displays (isDisplayScreen): SE16's "Select Fields for
  * Selection" (a table of more than 40 fields), whose "Execute (Enter)" takes the ticked fields to the table's selection
@@ -578,6 +588,9 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   const words = bareText(text);
   if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && !continuesOrConfirms(words) && safeMeaning(ctx.language, words) !== "enter") return false;
   if (!isDisplayScreen(scene, ctx)) return false;
+  // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
+  // header to read on, whatever its Enter is called. A field's label names the field; its value and the rest count.
+  if (commitQuestion(scene.windows, ctx.language) || popupSays(top).some((t) => commitWord(t) || actWord(t))) return false;
   return !top.controls.some((c) => {
     if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
     const key = buttonKey(c.id);
@@ -1089,6 +1102,10 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
   // write there too where the report updates (updateRun). Elsewhere the program may bind anything to it unseen.
   if (name === "F8") {
     // VF05's and ME13's first screens (field test 2026-12-16: 5 runs): said what goes on instead.
+    // With a popup open, F8 goes to the popup, not to the screen behind it (MMBE's hit list over its selection screen).
+    const popup = top > 0 ? windows.find((w) => w.number === top) : undefined;
+    if (popup && !selectionMarked(scene, popup))
+      return commit(`${what} (F8) goes to the open popup${popup.title ? ` "${popup.title}"` : ""}, which has no button for it, so what it does is unknown: answer or close the popup first (its own buttons, or Cancel F12), then F8 acts on the screen behind it`);
     if (!selectionMarked(scene, windows.find((w) => w.number === top)))
       return commit(
         `${what} has no button${menus.length ? " or menu entry" : ""} on this screen, so what it does is unknown (F8 executes only on a selection screen; from an initial screen, Enter goes on${menus.length ? "" : '; a menu entry named Execute shows with sap_look {"id":"mbar"}'})`,
@@ -1335,11 +1352,12 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       }
       // A line of a classic list by its number: the reader ticks that line's checkbox or puts the cursor on
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
-      if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "check" || action.do === "focus"))
+      if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
-      // A click or a press on a line of a classic list (reader.ts rowCellAction: on that line's cell, as "select"): a
-      // hotspot there runs as a double-click does, so it is judged as F2 (SM37, field test 2026-12-16).
-      if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "click" || action.do === "press")) {
+      // A select, click or press on a line of a classic list is one click on that line's cell (reader.ts rowCellAction).
+      // A hotspot there runs as a double-click does, and the view does not say which cell is one: each is judged as F2
+      // (SM37, field test 2026-12-16), so the three get the same answer.
+      if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "click" || action.do === "press")) {
         const a = assessKey(2, scene, `${action.do} on a line of the list (F2 on a hotspot)`, ctx);
         return a.risk === "commit" ? a : NAVIGATE;
       }

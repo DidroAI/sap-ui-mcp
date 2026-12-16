@@ -764,7 +764,10 @@ export function opensEditMode(app: string): string | undefined {
  */
 export function targetWrites(url: string): string | undefined {
   const why = runsFunction(url) ?? opensEditMode(url);
-  return why ? `the launchpad starts it with ${why.replace(/^the address /, "an address that ")}` : undefined;
+  // The address itself is said, cut short: what the launchpad resolved the intent to is a fact the agent and a field
+  // test can check (ME23N's "Display Purchase Order Advanced", field test 2026-12-15, never showed it).
+  const shown = url.length > 160 ? `${url.slice(0, 159)}…` : url;
+  return why ? `the launchpad starts it with ${why.replace(/^the address /, "an address that ")}: ${shown}` : undefined;
 }
 
 /**

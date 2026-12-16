@@ -245,11 +245,23 @@ function displayPopupEnter(screen: Screen, b: Control): boolean {
   if (!words.length || !words.every(continuesOrConfirms)) return false;
   const w = screen.windows.find((x) => x.id === win);
   if (!w || commitWord(w.title) || actWord(w.title) || changeTitle(screen.language, w.title) || !isDisplayScreen(screen)) return false;
+  // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
+  // header to read on. Only a field's own label ("lblBKPF-UPDDT" "Last update" beside "txtBKPF-UPDDT") names a field.
+  if (commitQuestion(screen) || popupSays(w).some((t) => commitWord(t) || actWord(t))) return false;
   return !w.controls.some((c) => {
     if (c.type !== "GuiButton" || c.changeable === false) return false;
     const key = buttonKey(c.id) ?? tooltipKey(c);
     return key !== undefined && SAVE_VKEYS.has(key);
   });
+}
+
+/** The texts of a popup's body but the labels of its own fields, and its buttons: what it says or asks. */
+function popupSays(w: Screen["windows"][number]): string[] {
+  const fields = new Set(w.controls.filter((c) => c.type !== "GuiLabel").map((c) => sapName(c.id)));
+  return w.controls
+    .filter((c) => c.id !== w.id && c.type !== "GuiButton" && !(c.type === "GuiLabel" && /^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id))))
+    .map((c) => clean(c.text))
+    .filter(Boolean);
 }
 
 /** A button of the transaction on a display screen: its application toolbar or its body, not a shell's, and not named as a function that acts (print, output, execute...). */
@@ -563,6 +575,11 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   if (writes) return commit(`${how}: ${writes}`);
   if (b || (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(screen, windowId)))) return { risk: "navigate", reason: how };
   // F8 where no button names it (ME13's initial screen, field test 2026-12-16: 5 runs): said what goes on instead.
+  // With a popup open, F8 goes to the popup, not to the screen behind it (MMBE's hit list over its selection screen).
+  if (n === 8 && windowId !== "wnd[0]") {
+    const title = clean(screen.windows.find((x) => x.id === windowId)?.title);
+    return commit(`${how} (F8) goes to the open popup${title ? ` "${title}"` : ""}, which has no button for it, so what it does is unknown: answer or close the popup first (its own buttons, or Cancel F12), then F8 acts on the screen behind it`);
+  }
   if (n === 8) return commit(`${how} (F8) has no button on this screen, so what it does is unknown (F8 executes only on a selection screen; from an initial screen, Enter goes on)`);
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }
