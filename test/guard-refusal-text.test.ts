@@ -253,7 +253,9 @@ describe("Web GUI: the refusal says whether a document is open for change", () =
       const text = refusedText(a, action, "tab");
       expect(text).not.toMatch(LOCK);
       expect(text).toContain("nothing is locked");
-      expect(text).toContain(`stop and ask the user to press "${action.id === POPUP_ZORBIT.id ? "Zorbit (F7)" : "Zorbit (Shift+F1)"}" (${action.id}) in their SAP tab`);
+      // Not known to be safe, and nothing open for change: the user is asked, the agent is not stopped (SAP-162).
+      expect(text).toContain(`If it is the step the task needs, ask the user to press "${action.id === POPUP_ZORBIT.id ? "Zorbit (F7)" : "Zorbit (Shift+F1)"}" (${action.id}) in their SAP tab`);
+      expect(text).not.toContain("stop and ask");
     }
   });
   test("Save on offer: the lock is said; no system toolbar shown: not known", () => {
@@ -473,11 +475,11 @@ describe("Fiori: a list or overview page holds nothing open for change", () => {
 
 // ---- the hand-over: every refusal of a write names the control the user presses -------------------
 
-describe("every refusal of a write hands it over: stop, ask the user to press the named control", () => {
+describe("every refusal of a write hands it over: ask the user to press the named control", () => {
   /** The control by its label and, on a screen the user sees, the id the agent addressed it by. */
   const step = (a: Assessment, seen: boolean) => {
     const label = /"([^"]+)"/.exec(a.reason)?.[1];
-    return seen ? `stop and ask the user to press "${label}" (x)` : `so they can enter it in their own sap and press "${label}".`;
+    return seen ? `ask the user to press "${label}" (x)` : `so they can enter it in their own sap and press "${label}".`;
   };
   test("all shapes, surfaces, places, first and again, whatever the screen holds", () => {
     for (const { policy, a, surface, visible, again } of all())
@@ -489,8 +491,10 @@ describe("every refusal of a write hands it over: stop, ask the user to press th
         if (visible) {
           expect([what, text.includes("say what you prepared") && text.includes(`in their SAP ${visible}`)]).toEqual([what, true]);
           // A write the server knows is the user's step; one only not known to be safe, if it is the step the task needs.
+          // Only a named write where something may be open for change stops the agent (SAP-162).
           const unsure = /not known to be safe/.test(a.reason);
-          if (!a.instead) expect([what, unsure ? /If it is the step the task needs, stop|If it is the step that saves, it is left for the user: stop/.test(text) : /left (?:to|for) the user: stop/.test(text)]).toEqual([what, true]);
+          if (!a.instead)
+            expect([what, unsure ? /If it is the step (?:the task needs|that saves), ask the user/.test(text) : editing === false ? /left to the user: ask the user/.test(text) : /left (?:to|for) the user: stop/.test(text)]).toEqual([what, true]);
         } else {
           // Nobody sees this session: the user gets the values to enter in their own SAP; nobody is asked to press a
           // control here, and nobody is told to stop where the text then says to leave with /n.
@@ -528,7 +532,7 @@ describe("every refusal of a write hands it over: stop, ask the user to press th
     expect(say({ do: "key", key: 34 }, { risk: "commit", reason: 'key 34 presses the button "Save Layout"' })).toContain('press "Save Layout" (Ctrl+F10) in their SAP window');
     // A key the server does not know may be no step of the task: worded as unsure, by its name.
     const unknown = say({ do: "key", key: 74 }, { risk: "commit", reason: "key 74 is not a key the server knows" });
-    expect(unknown).toContain("If it is the step that saves, it is left for the user: stop and ask the user to press Ctrl+N in their SAP window");
+    expect(unknown).toContain("If it is the step the task needs, ask the user to press Ctrl+N in their SAP window");
     expect(unknown).not.toContain("left to the user");
     expect(say({ do: "okcode", value: "=SAVE" }, { risk: "commit", reason: "okcode =SAVE" })).toContain('ask the user to enter "=SAVE" in the command field in their SAP window');
     expect(say({ do: "press", id: "txtA-B" }, { risk: "commit", reason: 'button "Post"', resolved: "wnd[0]/usr/btnPOST" })).toContain('press "Post" (wnd[0]/usr/btnPOST)');

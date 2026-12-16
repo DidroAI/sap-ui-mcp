@@ -310,10 +310,10 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     expect(sapWindowHeadless({ SAP_BROWSER: "extension", SAP_CHROME_HEADLESS: "on" })).toBe(false);
     expect(sapWindowHeadless({ SAP_CHROME_HEADLESS: "maybe" })).toBe(false);
   });
-  test("the instructions with writing off: follow the refusal, stay where the user sees it, else leave", () => {
+  test("the instructions with writing off: follow the refusal, stay where it says to stop, tell and leave where it says so", () => {
     const rule = writeRule(off);
-    expect(rule).toContain("on a screen the user sees, stay there and ask them to press the control it names");
-    expect(rule).toContain("otherwise tell them the values you prepared, to enter and save in their own SAP, and leave without saving (okcode /n)");
+    expect(rule).toContain("where it says stop, ask the user to press the control it names and stay;");
+    expect(rule).toContain("where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n)");
   });
 });
 

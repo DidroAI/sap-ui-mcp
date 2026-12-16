@@ -479,11 +479,13 @@ export function stepOf(action: Action, assessment: Assessment, at = true): strin
  * The hand-over of a refused write: what the agent tells the user, and which control the user presses. With writes
  * off the agent prepares and the user saves. On a screen the user sees they press it there, so the agent stops and
  * asks; on one they do not see (a hidden window, a headless browser, DIAG) the agent gives them what it prepared, to
- * enter in their own SAP, and then leaves (LEAVE_UNSAVED) so the lock is released.
+ * enter in their own SAP, and then leaves (LEAVE_UNSAVED) so the lock is released. `stop`: only a named write on a
+ * screen that may be open for change stops the agent (SAP-162: in bench P2P-06 "stop and ask" on a tab only not known
+ * to be safe stopped agents one tab away from the answer); elsewhere the user is asked and the agent goes on.
  */
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-const handover = (step: string, seenIn?: "window" | "tab") =>
-  seenIn ? `stop and ask the user to ${step} in their SAP ${seenIn}; say what you prepared.` : `tell the user what you prepared (the values), so they can enter it in their own SAP and ${step}.`;
+const handover = (step: string, seenIn?: "window" | "tab", stop = true) =>
+  seenIn ? `${stop ? "stop and ask" : "ask"} the user to ${step} in their SAP ${seenIn}; say what you prepared.` : `tell the user what you prepared (the values), so they can enter it in their own SAP and ${step}.`;
 
 /**
  * With writes off, the agent prepares and the user saves: a write refused on a screen the user can see stays
@@ -495,8 +497,13 @@ export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "wind
   const page = fiori || surface === "webdynpro";
   // With a popup open SAP takes no /n: the popup is closed first (its Cancel), then the transaction left.
   const leave = closePopup ? `: ${closePopup}, then leave without saving ({"do":"okcode","value":"/n"})` : fiori ? ' with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? " with the app's Cancel" : ' by leaving without saving: {"do":"okcode","value":"/n"}';
-  // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so it is not forbidden here.
-  return `${unsure ? "If it is the step that saves, it" : "It"} is left for the user: ${handover(step, seenIn ?? (page ? "tab" : "window"))} Stay on this ${page ? "page" : "screen"}: do not leave, discard, retry${unsure ? "" : " or look for another way"}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
+  const seen = seenIn ?? (page ? "tab" : "window");
+  const after = `The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
+  // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so nothing stops the agent here.
+  // With a popup open, UNSURE's controls (a tab, Back) are not there: the way on is the popup's Cancel (bench REP-03).
+  const goOn = closePopup ? ` To go on without it, ${closePopup}.` : "";
+  if (unsure) return `If it is the step the task needs, ${handover(step, seen, false)} Do not retry it or discard input on this ${page ? "page" : "screen"}.${goOn} ${after}`;
+  return `It is left for the user: ${handover(step, seen)} Stay on this ${page ? "page" : "screen"}: do not leave, discard, retry or look for another way. ${after}`;
 }
 
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
@@ -592,12 +599,17 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure, visible, again, how, step, confirmNote }) };
   // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
   // first): said in place of the handoff, which is for a write the user saves.
-  if (visible && unsure && assessment.instead) return { run: false, refused: `${head} ${assessment.instead} Otherwise ${handover(step, visible)} ${how}` };
+  if (visible && unsure && assessment.instead) return { run: false, refused: `${head} ${assessment.instead} Otherwise ${handover(step, visible, false)} ${how}` };
   const mine = unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
+  if (visible && again && unsure)
+    return {
+      run: false,
+      refused: `${head} ${UNSURE} ${mine}${handover(step, visible, false)} Do not retry it.${popup ? ` To go on without it, ${close}.` : ""} If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
+    };
   if (visible && again)
     return {
       run: false,
-      refused: `${head} ${unsure ? `${UNSURE} ` : ""}${mine}${handover(step, visible)} Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}; do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
+      refused: `${head} ${mine}${handover(step, visible)} Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}; do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
     };
   if (visible) return { run: false, refused: `${head} ${unsure ? `${UNSURE} ` : ""}${handoff(surface, visible, popup ? close : undefined, unsure, step)} ${how}` };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
@@ -627,12 +639,12 @@ function idleRefusal(
   const close = o.popup ? `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} (Cancel/Escape)` : "";
   const head = `this action may write to SAP (${assessment.reason}) and writes are off. ${where}`;
   const mine = o.unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
-  if (o.again) return `${head} ${mine}${handover(o.step, o.visible)} Do not retry it${close ? `; to go on without it, ${close}` : ""}; actions that only read still run.${o.confirmNote}`;
+  if (o.again) return `${head} ${mine}${handover(o.step, o.visible, false)} Do not retry it${close ? `; to go on without it, ${close}` : ""}; actions that only read still run.${o.confirmNote}`;
   const way = o.unsure ? `${assessment.instead ?? UNSURE} ` : "";
   // Nothing is locked or prepared here, so a read misjudged as a write leaves the reads open (bench P2P-06).
   const after = o.unsure ? "" : ` Do not retry it; actions that only read${close ? "" : " (Display, Back, another tab or list)"} still run.`;
   const leave = !close ? "" : o.unsure ? ` To leave it, ${close}.` : ` If they will not do it, ${close}.`;
-  return `${head} ${way}${mine}${handover(o.step, o.visible)}${after}${leave} ${o.how}`;
+  return `${head} ${way}${mine}${handover(o.step, o.visible, false)}${after}${leave} ${o.how}`;
 }
 
 /**

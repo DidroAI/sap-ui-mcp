@@ -58,7 +58,7 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
  */
 export function writeRule(policy: Policy): string {
   if (policy.write === "off")
-    return "An action that may write (save, post, delete...) is refused: the user has set writing off. Follow the refusal: on a screen the user sees, stay there and ask them to press the control it names; otherwise tell them the values you prepared, to enter and save in their own SAP, and leave without saving (okcode /n) so its lock is released. Do not look for another way.";
+    return "An action that may write (save, post, delete...) is refused: the user has set writing off. Follow the refusal: where it says stop, ask the user to press the control it names and stay; where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n) to release the lock; else do what it says and go on.";
   return "An action that may write (save, post, delete...) runs: writing is on. Say what you saved, with the document number from the status bar.";
 }
 
