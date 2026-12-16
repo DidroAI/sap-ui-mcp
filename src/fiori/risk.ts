@@ -528,6 +528,7 @@ export const RULES: Rule[] = [
   {
     name: "agrees to a dialog that writes",
     risk: "commit",
+    hint: DIALOG_HINT,
     when: (f, ctx) => isButton(f) && (agrees(f, ctx) || YES_TEXT.test(f.text.trim())) && !!f.dialog && !f.inValueHelp && !!commitText(`${f.dialog.title} ${f.dialog.text}`),
   },
   // OK, Continue or the emphasized button of a question ("Assign order 4711 to supplier 100?", "削除しますか？"), in a

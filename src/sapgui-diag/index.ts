@@ -34,7 +34,7 @@ import { containerOf } from "../core/reads.js";
 import { commit, editingScreen, ending, namesExecute, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -251,7 +251,7 @@ function messagePopup(w: DiagWindow): boolean {
   const shown = w.elements.filter((e) => !e.hidden);
   if (shown.some((e) => e.input || e.fcode || (e.kind !== "field" && e.kind !== "label" && e.kind !== "group"))) return false;
   const lines = shown.map((e) => clean(e.text)).filter((t) => t && !/^@\w{2}\\Q.*@$/.test(t));
-  return lines.length > 0 && !commitWord(clean(w.title), ...lines);
+  return lines.length > 0 && !screenCommitWord(clean(w.title), ...lines);
 }
 
 /** The function key an action sends on its own: a key, a toolbar key pressed or named, an okcode /n with a key number. */

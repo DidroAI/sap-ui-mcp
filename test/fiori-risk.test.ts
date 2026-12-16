@@ -121,7 +121,9 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   // review S9(d): OK or the emphasized button of a question that is not known to be safe
   ["emphasized OK of a question", button("OK", { buttonType: "Emphasized", ...dialog("Confirmation", "Assign order 4711 to supplier 100?", "sap.m.MessageBox") }), "commit", "confirms a question"],
   ["plain OK of a question", button("OK", { ...dialog("Confirmation", "Assign order 4711 to supplier 100?", "sap.m.MessageBox") }), "commit", "confirms a question"],
-  ["Continue of a question", button("Continue", { ...dialog("Warning", "Transfer the stock to plant 1010?") }), "commit", "confirms a question"],
+  ["Continue of a question", button("Continue", { ...dialog("Warning", "Assign the stock to plant 1010?") }), "commit", "confirms a question"],
+  // SAP-97: "Transfer" is a commit word: the question names the write.
+  ["Continue of a question that names a transfer", button("Continue", { ...dialog("Warning", "Transfer the stock to plant 1010?") }), "commit", "agrees to a dialog that writes"],
   ["emphasized Assign of a question", button("Assign", { buttonType: "Emphasized", ...dialog("Assign", "Assign order 4711?") }), "commit", "confirms a question"],
   ["OK of a confirmation without a question mark, by its icon", button("OK", { dialog: { type: "sap.m.MessageBox", title: "Confirmation", text: "Assign order 4711", icon: "sys-help-2" } }), "commit", "confirms a question"],
   ["Cancel of a question", button("Cancel", { ...dialog("Confirmation", "Assign order 4711 to supplier 100?", "sap.m.MessageBox") }), "navigate", "text says it does not write"],

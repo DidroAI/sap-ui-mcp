@@ -92,11 +92,13 @@ describe("merelyUnknown: a write only because nothing says it is safe", () => {
     // Named writes, on Fiori and Web GUI: they end the batch whatever SAP shows.
     const web = (text: string) =>
       webguiAssess(normalizeAction({ do: "press", id: "wnd[0]/usr/btnX" }), ["TRANSACTION ZSUP  PROGRAM SAPMZSUP  SCREEN 0100  SYSTEM S4H (300)", 'WINDOW wnd[0]  "Supplier"', `wnd[0]/usr/btnX  button  ${text}`].join("\n"), []);
-    for (const t of ["Save", "Post", "Park", "Release", "Approve", "Delete", "Reverse"])
+    // SAP-97 added Finalize, Transfer, Commit, Sign, Generate and Convert.
+    for (const t of ["Save", "Post", "Park", "Release", "Approve", "Delete", "Reverse", "Finalize", "Transfer", "Commit", "Sign", "Generate", "Convert"])
       for (const a of [fiori({ do: "press", id: "x" }, button("app--x", t)), web(t)]) expect([t, a.risk, merelyUnknown(a)]).toEqual([t, "commit", false]);
-    // Words that sound like a write but are not in the commit words (core/words.ts COMMIT_WORDS) yet: with writes on,
-    // a batch goes on past one when SAP shows nothing after it. Adding one to the commit words changes this line.
-    for (const t of ["Finalize", "Transfer", "Commit", "Sign"])
+    // Words that sound like a write but are not in the commit words (core/words.ts COMMIT_WORDS): with writes on, a
+    // batch goes on past one when SAP shows nothing after it. "Order" and "Copy" name objects and lines too often
+    // ("Purchase Order", "Copy Item" of an unsaved document). Adding one to the commit words changes this line.
+    for (const t of ["Order", "Copy", "Add Row"])
       for (const a of [fiori({ do: "press", id: "x" }, button("app--x", t)), web(t)]) expect([t, a.risk, merelyUnknown(a)]).toEqual([t, "commit", true]);
   });
 
@@ -280,6 +282,23 @@ for (const format of ["fiori", "webgui", "webdynpro"] as const) {
     });
   });
 }
+
+describe("SAP-97: a button the commit words name stops the batch with writes on, even when SAP shows nothing", () => {
+  for (const format of ["fiori", "webgui"] as const)
+    for (const text of ["Finalize", "Transfer", "Sign", "Generate"])
+      test(`${format}: "${text}"`, async () => {
+        const id = ids(format);
+        const named =
+          format === "fiori"
+            ? fiori({ do: "press", id: "applyBtn" }, button("app--applyBtn", text))
+            : webguiAssess(normalizeAction({ do: "press", id: id.add }), ["TRANSACTION ZSUP  PROGRAM SAPMZSUP  SCREEN 0100  SYSTEM S4H (300)", 'WINDOW wnd[0]  "Supplier"', `wnd[0]/usr/btnADD_ROW  button  ${text}`].join("\n"), []);
+        const { batch, sent } = await page(format, { SAP_WRITE: "on" }, "", named);
+        const r = await batch([{ do: "press", id: id.add }, { do: "set", id: id.name, value: "Didro" }]);
+        expect(r.text.split("\n")[0]).toStartWith("Ran 1 of 2 actions. Stopped: after action 1: it may write (SAP showed no message), and a batch stops after a write.");
+        expect(r.text).not.toContain("so the batch went on");
+        expect(sent()).toEqual([`press ${id.add}`]);
+      });
+});
 
 describe("fiori: SAP's messages that are no toast", () => {
   test("a message strip after it: the batch stops, and the line quotes it", async () => {
