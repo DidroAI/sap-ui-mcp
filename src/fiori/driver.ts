@@ -30,6 +30,8 @@ import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyCo
 import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
+/** The note of a look whose range is past the rows a growing list has loaded: the last loaded, and how many there are. */
+const LOADED_SHORT = /^NOTE rows \d+-\d+: the page has loaded rows 0-(-?\d+) of (\d+); to load more/m;
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
 const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of (\d+))?;/m;
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
@@ -432,9 +434,9 @@ export interface LaunchpadApp {
  * a semantic object, the only app, or its only "manage", or its only "display" app; else the one app of that exact
  * title; else for a transaction code (`tcode`), the one tile that starts it, else Shell-startGUI with it when the
  * launchpad can open that and no app matches the word (else offered among the apps). `gui` false: the launchpad
- * cannot start the code with Shell-startGUI. Runs in the browser: it uses nothing from outside itself.
+ * cannot start the code with Shell-startGUI. `searched`: the catalogs were read. Runs in the browser: it uses nothing from outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false }> {
+export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false; searched?: true }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -475,7 +477,7 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
       .map((w) => w.toLowerCase().replace(/s$/, ""))
       .filter((w) => w.length > 1);
   const want = a.title ? norm(a.title) : "";
-  const asked = words(a.title ?? a.hash ?? "");
+  const asked = [...new Set(words(a.title ?? a.hash ?? ""))];
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   let list: any[] = [];
   try {
@@ -514,7 +516,8 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     }
     return out.filter(([k]) => k && !hint.test(k));
   };
-  const scored: { app: LaunchpadApp; score: number }[] = [];
+  const scored: { app: LaunchpadApp; score: number; every: boolean }[] = [];
+  const entries: { app: LaunchpadApp; have: string[]; bare: string; title: string }[] = [];
   const seen = new Set<string>();
   // A title, or a business object ("Customer", "sales order"): the intents of that exact title, or of that semantic object.
   const exact = new Set<string>();
@@ -554,15 +557,25 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
       if (norm(title) === want) exact.add(intent);
       if (bo && bare.slice(1, bare.indexOf("-")).toLowerCase() === bo && !byObject.has(intent)) byObject.set(intent, app);
     }
-    const have = new Set([...words(title), ...words(bare)]);
-    const hit = asked.filter((w) => have.has(w)).length;
-    // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
-    const object = a.hash ? words(a.hash.replace(/-.*$/, "")) : [];
-    const bonus = object.length && object.every((w) => have.has(w)) ? 0.5 : 0;
+    entries.push({ app, have: [...new Set([...words(title), ...words(bare)])], bare, title });
+  }
+  // A word asked for matches a word of the app, or the start of one ("Docs" of "Documents"), 3 letters at least.
+  const matches = (w: string, have: string[]) => have.some((x) => x === w || (w.length >= 3 && x.length >= 3 && (x.startsWith(w) || w.startsWith(x))));
+  // A word few apps have says more than one most have (SAP-174: "#SalesDocument-displayIncompleteDocs" named no app:
+  // 3 of its 5 words matched "List of Incomplete Documents", short of 4; "incomplete" is the word that tells).
+  const weight = new Map(asked.map((w) => [w, Math.log((entries.length + 1) / (entries.filter((e) => matches(w, e.have)).length + 1)) + 0.1]));
+  const all = asked.reduce((n, w) => n + (weight.get(w) ?? 0), 0);
+  // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
+  const object = a.hash ? words(a.hash.replace(/-.*$/, "")) : [];
+  for (const { app, have, bare, title } of entries) {
+    const got = asked.filter((w) => matches(w, have));
+    const share = all > 0 ? got.reduce((n, w) => n + (weight.get(w) ?? 0), 0) / all : 0;
+    const bonus = object.length && object.every((w) => matches(w, have)) ? 0.5 : 0;
     // The address asked for itself, with its tile's parameters: first.
     const same = a.hash && base(a.hash).toLowerCase() === bare.toLowerCase() ? 2000 : 0;
-    const score = same || (want && norm(title) === want ? 1000 : hit === asked.length && hit > 0 ? 100 + hit + bonus : hit >= Math.max(2, asked.length - 1) ? hit + bonus : 0);
-    if (score > 0) scored.push({ app, score });
+    // Then the same title; then every word; then most of them, the words few apps have counting most.
+    const score = same || (want && norm(title) === want ? 1000 : got.length === asked.length && got.length > 0 ? 100 + got.length + share + bonus : got.length >= Math.max(2, asked.length - 1) || (got.length > 0 && share >= 0.5) ? 10 * share + bonus : 0);
+    if (score > 0) scored.push({ app, score, every: score >= 100 });
   }
   scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
   const objects = [...byObject.keys()];
@@ -594,10 +607,10 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   if (!pick && a.tcode && !a.wdaOnly && !exact.size && !objects.length) {
     const address = `#Shell-startGUI?sap-ui2-tcode=${encodeURIComponent(a.tcode)}`;
     gui = (await supported([address]))[0] === true;
-    if (gui && !scored.length) pick = address;
+    if (gui && !scored.some((x) => x.every)) pick = address;
     else if (gui) apps.push({ title: `transaction ${a.tcode} in Web GUI`, intent: address });
   }
-  return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}) };
+  return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}), searched: true };
 }
 
 /** What SAP's browser dialog says for a Shell-startGUI code that is no transaction ("Invalid transaction code X ... (rc=1)"). */
@@ -1029,6 +1042,8 @@ export class FioriDriver implements Driver {
         .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`);
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
+      // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172).
+      else if (options.id && options.rows && LOADED_SHORT.test(r)) r = await this.growRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       if (r) parts.push(r);
     }
     // The home page while the address names an app that has not opened: the header names the page shown.
@@ -1089,6 +1104,34 @@ export class FioriDriver implements Driver {
       await this.page.waitForTimeout(250);
     }
     if (waited) await this.idle(3000);
+  }
+
+  /**
+   * The rows of a growing list or responsive table (it loads 20 or so at a time, and more with its "More" button or a
+   * scroll to its end) up to `rows.to`, ROW_CAP from `rows.from` at most: the next rows are asked for until those are
+   * loaded or no more come, then read. Field test 2026-12-16: 4 of 10 Fiori runs read 20 rows, scrolled, read again.
+   */
+  private async growRows(f: Frame, options: LookOptions & { id: string; rows: { from: number; to: number } }, first: string): Promise<string> {
+    const to = Math.min(options.rows.to, options.rows.from + ROW_CAP - 1);
+    let r = first;
+    for (let k = 0; k < 30; k++) {
+      const m = LOADED_SHORT.exec(r);
+      if (!m) break;
+      const last = Number(m[1]);
+      if (last >= Math.min(to, Number(m[2]) - 1)) break;
+      const g = await f.evaluate(ui5Control, { handle: options.id, op: "grow" } as ControlRequest).catch((): null => null);
+      if (g?.status !== "DONE") break;
+      await this.idle(5000);
+      const again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: options.rows, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
+      if (!again) break;
+      r = again;
+      const now = LOADED_SHORT.exec(again);
+      if (now && Number(now[1]) <= last) break;
+    }
+    // More than ROW_CAP rows asked for: the rows past them are loaded by the next read.
+    const m = LOADED_SHORT.exec(r);
+    if (options.rows.to > to && m && Number(m[1]) >= to) r = r.replace(LOADED_SHORT, (l) => `NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} loads and reads on.\n${l}`);
+    return r;
   }
 
   /**
@@ -1155,7 +1198,9 @@ export class FioriDriver implements Driver {
     const got = [...rows.keys()].filter((n) => n >= from && n <= to).sort((a, b) => a - b);
     if (!got.length) return first;
     const lost = to - from + 1 - got.length;
-    const notes: string[] = [];
+    // The first read's notes on the columns asked for (SAP-173: "no column", "not displayed"), kept; its note on the
+    // rows not drawn is the one this read answers.
+    const notes: string[] = first.split("\n").filter((l) => l.startsWith("NOTE ") && !l.startsWith("NOTE rows "));
     if (lost > 0) notes.push(`NOTE ${lost} of rows ${from}-${to} could not be read: the table did not draw them.`);
     if (scrolled) notes.push(`NOTE rows without an id are not on screen: scroll to one first ({"do":"scroll","id":"${options.id}","to":n}), then act on it as {"id":"${options.id}","row":n}.`);
     if (options.rows.to > to && to === capped) notes.push(`NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} reads on.`);
@@ -1361,7 +1406,15 @@ export class FioriDriver implements Driver {
       if (wdaName && !tcode && action.key === undefined) return this.assessWda(action, { app: wdaName }, options);
       if (!app && tcode && found?.gui === false && !found.apps.length)
         throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
-      if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.` : OPEN_HELP);
+      if (!app)
+        throw new ActionError(
+          found?.apps.length
+            ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.`
+            : // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
+              found?.searched && ask && "title" in ask
+              ? `No app of the user's launchpad has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. Try other words of the app's title (a word such as "incomplete" or "overdue" finds more than "display" or "manage"), or ${OPEN_HELP.charAt(0).toLowerCase()}${OPEN_HELP.slice(1)}`
+              : OPEN_HELP,
+        );
       if (found?.ok === false) {
         // The address alone is not an app, but its tile with the parameters it passes is: opened as the tile opens it.
         if (found.pick) return { ...judged(assessAction({ ...action, app: found.pick }, undefined), found.pick), app: found.pick };
@@ -1372,7 +1425,7 @@ export class FioriDriver implements Driver {
         const params = /\?(.+)$/.exec(app)?.[1];
         const named = params ? `${app.slice(0, app.indexOf("?"))} that takes ${params}` : app;
         const key = params ? ` An object's key goes in "key", not in the address: {"do":"open","app":"<intent>","key":${JSON.stringify(params)}}.` : "";
-        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}${key}`);
+        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : ' No app has most of its words: search by the words of the app\'s title ({"do":"open","app":"<words>"} names the apps that have them), or take the intent from a tile or a link.'}${key}`);
       }
       return judged(assessAction(action, undefined), app);
     }

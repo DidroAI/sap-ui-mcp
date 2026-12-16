@@ -739,6 +739,41 @@ export function ui5Look(opts: Ui5LookOptions): string {
     return "";
   };
   /**
+   * The order of a table's rows, from its binding's sorters ("sorted by Posting Date descending"), the column of each
+   * named by its title; a grid table without sorters by the columns marked sorted. "" when the order is not known.
+   * Field test 2026-12-16: the models asked for the order a Fiori list is in.
+   */
+  const sortOf = (t: C): string => {
+    try {
+      const b = t.getBinding?.("items") ?? t.getBinding?.("rows");
+      const cols: C[] = t.getColumns?.() ?? [];
+      const titleOf = (x: C) => (isA(t, "sap.m.Table") ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? ""));
+      const p13n = (x: C): C => {
+        try {
+          return x.data?.("p13nData") ?? null;
+        } catch {
+          return null;
+        }
+      };
+      const named = (path: string): string => {
+        const k = path.toLowerCase();
+        const col = cols.find((x) => {
+          const d = p13n(x);
+          return [x.getSortProperty?.(), d?.sortProperty, d?.columnKey, d?.leadingProperty].some((v) => typeof v === "string" && v.toLowerCase() === k) || String(x.getId?.() ?? "").toLowerCase().endsWith(`-${k}`);
+        });
+        return (col && titleOf(col)) || path;
+      };
+      const raw: C[] = [...(Array.isArray(b?.aSorters) ? b.aSorters : []), ...(Array.isArray(b?.aSorter) ? b.aSorter : [])];
+      let by = raw.map((x) => ({ path: String(x?.sPath ?? ""), desc: !!x?.bDescending })).filter((x) => x.path).map((x) => ({ name: named(x.path), desc: x.desc }));
+      if (!by.length) by = cols.filter((x) => x.getSorted?.() === true).map((x) => ({ name: titleOf(x), desc: String(x.getSortOrder?.() ?? "") === "Descending" }));
+      const seen = new Set<string>();
+      by = by.filter((x) => x.name && !seen.has(x.name) && !!seen.add(x.name));
+      return by.length ? `sorted by ${by.slice(0, 3).map((x) => `${x.name} ${x.desc ? "descending" : "ascending"}`).join(", ")}` : "";
+    } catch {
+      return "";
+    }
+  };
+  /**
    * A table still reading its rows ("loading": busy, or its OData request out), or one an object page's lazy section
    * has not bound yet ("unloaded": no binding, no rows, no context). Both read as empty, and "No data" was taken for
    * the answer (bench 2026-12-08, MD-02/MD-04: three other methods read Plants or Sales Areas before they loaded).
@@ -1083,7 +1118,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (head) bits.push(`columns: ${head}`);
         if (load === "loading") bits.push("(loading: its rows are not read yet; look again)");
         else if (load === "unloaded") bits.push("(rows not loaded yet: select its section)");
-        else if (n != null) bits.push(`(${n} rows)`);
+        else if (n != null) {
+          const order = sortOf(c);
+          bits.push(`(${n} rows${order ? `; ${order}` : ""})`);
+        }
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -1143,6 +1181,40 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
       lines.push(`${"  ".repeat(Math.min(depth, opts.compact ? 6 : 40))}${bits.join(" ")}`);
   };
+  /** The columns a table has but does not display: title, and its id and property names (lower case). */
+  const hiddenColumns = (t: C): { title: string; keys: string[] }[] => {
+    const out: { title: string; keys: string[] }[] = [];
+    try {
+      for (const x of (t.getColumns?.() ?? []) as C[]) {
+        if (x.getVisible?.() !== false) continue;
+        const title = isA(t, "sap.m.Table") ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "");
+        let p13n: C = null;
+        try {
+          p13n = x.data?.("p13nData");
+        } catch {
+          p13n = null;
+        }
+        const keys = [x.getId?.(), x.getSortProperty?.(), x.getFilterProperty?.(), p13n?.columnKey, p13n?.leadingProperty].filter((k) => typeof k === "string" && k).map((k) => String(k).toLowerCase());
+        if (title || keys.length) out.push({ title: title || String(p13n?.columnKey ?? x.getId?.()), keys });
+      }
+    } catch {
+      /* none known */
+    }
+    return out;
+  };
+  /** The handle of the settings button of the smart table around a table ("<smart table>-btnPersonalisation"), if drawn. */
+  const settingsOf = (t: C): string => {
+    try {
+      for (let p: C = t, i = 0; p && i < 4; p = p.getParent?.(), i++) {
+        if (!isA(p, "sap.ui.comp.smarttable.SmartTable")) continue;
+        const b = byId(`${p.getId()}-btnPersonalisation`);
+        return b?.getDomRef?.() ? handleOf(b.getId()) : "";
+      }
+    } catch {
+      /* none */
+    }
+    return "";
+  };
   /**
    * A table or list read alone with rows or columns: one line per row of those the page has loaded, the
    * columns asked for (by title), the notes first. Live 2026-11-23: rows and cols were ignored, 16.6 KB
@@ -1168,8 +1240,22 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const colIds: string[] = tableCols.map((x: C) => String(x.getId?.() ?? "").toLowerCase());
         const hit = (w: string) => titles.findIndex((x, i) => x.toLowerCase() === w || colIds[i]?.endsWith(`-${w}`) || colIds[i]?.endsWith(`::${w}`) || colIds[i]?.endsWith(`--${w}`));
         const found = want.map(hit);
-        const missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
-        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}.`);
+        let missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
+        // Columns the table has but does not display (SAP-173, field test 2026-12-16: "Item Payment Block" of a smart
+        // table was dropped with no word): said, with the settings that show them. Their cells are not read: the
+        // table asks SAP only for the columns it displays.
+        const settings = settingsOf(t);
+        const hidden = missing.length ? hiddenColumns(t) : [];
+        const off: string[] = [];
+        missing = missing.filter((w) => {
+          const h = hidden.find((x) => x.title.toLowerCase() === w || x.keys.some((k) => k === w || k.endsWith(`-${w}`) || k.endsWith(`::${w}`) || k.endsWith(`--${w}`)));
+          if (!h) return true;
+          if (!off.includes(h.title)) off.push(h.title);
+          return false;
+        });
+        const show = settings ? `show them in the table's settings ({"do":"press","id":"${settings}"}: tick them under Columns, then OK), then read again` : "show them with the table's settings, then read again";
+        if (off.length) notes.push(`NOTE not displayed: ${off.map((m) => `"${m}"`).join(", ")}: columns the table hides, so their cells are not read; ${show}.`);
+        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}${settings && !hidden.length ? `; columns it hides are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
         const picked = found.filter((i): i is number => i >= 0);
         if (picked.length) keep = picked;
       }
@@ -1222,7 +1308,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
         );
     }
     const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
-    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const order = sortOf(t);
+    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${order ? `; ${order}` : ""}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
     const load = tableLoad(t);
     if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
@@ -1489,7 +1576,7 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll";
+  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow";
   value?: unknown;
   how?: string;
 }
@@ -1500,7 +1587,7 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT" | "NOMORE";
   note: string;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
@@ -2206,6 +2293,22 @@ export function ui5Control(a: ControlRequest): ControlResult {
     dom.setAttribute(ATTR, "1");
     return { status, note };
   };
+
+  // ---- grow: a growing list or responsive table loads its next rows, as its "More" button or a scroll to its end
+  // does (a read: SAP is asked for the next rows). The driver's look asks for it when a range is past the loaded rows.
+  if (a.op === "grow") {
+    if (!c) return { status: "NOTFOUND", note: h };
+    let t: C = c;
+    for (let i = 0; i < 3 && t && !t.getItems; i++) t = t.getTable?.() ?? t._oTable;
+    if (!t || typeof t.getItems !== "function") return { status: "NOMORE", note: `${h} is not a list or a responsive table` };
+    const loaded = (t.getItems() as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).length;
+    const total = t.getBinding?.("items")?.getLength?.();
+    if (t.getGrowing?.() !== true || typeof total !== "number" || loaded >= total) return { status: "NOMORE", note: `${loaded} rows loaded${typeof total === "number" ? ` of ${total}` : ""}` };
+    const more = t._oGrowingDelegate;
+    if (typeof more?.requestNewPage !== "function") return { status: "NOMORE", note: "the list does not say how to load more" };
+    more.requestNewPage();
+    return { status: "DONE", note: `${loaded} of ${total} rows loaded; more asked for` };
+  }
 
   // ---- scroll: the area around a control, the open popup, or the page's main area
   if (a.op === "scroll") {
