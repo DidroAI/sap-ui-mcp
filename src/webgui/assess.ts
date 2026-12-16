@@ -32,6 +32,7 @@ import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTex
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
+import { codeRun, type Invoked } from "../core/code-runner.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 
@@ -1154,6 +1155,10 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  const inv = invoked(action, visible(rawView), rawMenus);
+  const run = codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)) }, action, inv);
+  if (run) return run;
   const judged = judgeAction(action, rawView, rawMenus, ctx);
   if (judged.risk !== "commit") return judged;
   const view = visible(rawView);
@@ -1163,6 +1168,49 @@ export function assessAction(action: Action, rawView: string, rawMenus: MenuEntr
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
   const top = topOf(windows);
   return top && top.number > 0 ? { ...a, popup: top.title.trim() } : a;
+}
+
+/** What an action invokes, for core/code-runner.ts: a key and the button or menu entry that carries it, a button, a menu entry. */
+function invoked(action: Action, view: string, menus: MenuEntry[]): Invoked | undefined {
+  const windows = parseView(view);
+  const top = topOf(windows)?.number ?? 0;
+  const id = String(action.id ?? "");
+  const key = (raw: unknown): Invoked | undefined => {
+    const n = vkeyNumber(raw);
+    if (n === undefined) return undefined;
+    let name = "";
+    try {
+      name = keyName(vkey(raw));
+    } catch {
+      // A key with no name: its number alone.
+    }
+    const b = windows.find((w) => w.number === top)?.controls.find((c) => c.kind === "button" && ((name && shortcutOf(c.text) === name) || (/\/tbar\[[01]\]\//.test(c.id) && buttonKey(c.id) === n)));
+    const entry = !b && top === 0 && name ? menus.find((m) => m.key && keyName(m.key) === name) : undefined;
+    return { vkey: n, texts: [b?.text ?? entry?.text], main: top === 0 };
+  };
+  switch (action.do) {
+    case "key":
+      return key(action.key ?? action.value);
+    case "okcode": {
+      const k = okcodeKind(String(action.value ?? ""));
+      return k.kind === "key" ? key(k.key) : k.kind === "empty" ? key(0) : { texts: [], main: top === 0 };
+    }
+    case "press":
+    case "click":
+    case "select": {
+      const full = menuSid(id);
+      const entry = full ? menus.find((m) => m.sid === full) : undefined;
+      if (entry) return { vkey: undefined, texts: [entry.text], main: true };
+      const c = findControl(windows, id);
+      if (!c || !(c.kind === "button" || c.kind === "menu")) return undefined;
+      const m = c.kind === "menu" ? menus.find((x) => x.sid === c.id) : undefined;
+      return { vkey: c.kind === "button" ? buttonKey(c.id) : undefined, texts: [m?.text ?? c.text], main: c.window === 0 };
+    }
+    case "toolbar":
+      return { texts: [String(action.button ?? ""), toolbarHits(windows, id, String(action.button ?? ""))[0]?.text], main: top === 0 };
+    default:
+      return undefined;
+  }
 }
 
 /**
