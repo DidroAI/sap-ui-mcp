@@ -275,7 +275,8 @@ describe("SAP GUI: a classic list's line by row", () => {
     };
     const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
     const read = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
-    expect(read).toContain("as the screen view shows them (not the numbers above)");
+    // Scrolled: the read numbers rows as with the list at its top, and says which screen row one is now (SAP-143).
+    expect(read).toContain('The list is scrolled 20 lines down now: "row" in actions and cell ids count rows on the screen, row 23 is screen row 3 (lbl[col,3])');
     acts.length = 0;
     const a = normalizeAction({ do: "dblclick", id: "usr", row: 5 } as Action);
     const assessment = await d.assess(a);
@@ -285,17 +286,17 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect(answer).toBe(`double-click wnd[0]/usr/lbl[1,5] (row 5 of the list: "DOC${pos + 2}")`);
   });
 
-  test("the view tells that \"row\" in actions takes the screen rows it shows", () => {
+  test("the view tells that \"rows\" and \"row\" in actions take the rows it shows", () => {
     const s = hitList();
     const view = compact(fullView(s), {});
-    expect(view).toContain('"row" in actions takes these numbers, e.g. {"do":"dblclick","id":"usr","row":N}');
+    expect(view).toContain('"rows", "row" in actions and cell ids take these numbers, e.g. {"do":"dblclick","id":"usr","row":N}');
     expect(view).toContain("row 3: 100 | M-01 | 9000000001");
   });
 
-  test("a read of rows says that \"row\" in actions counts screen rows, as the view does", async () => {
+  test("a read of rows numbers them as the view does, the numbers \"row\" in actions takes", async () => {
     const { d } = await on(hitList());
     const out = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
-    expect(out).toContain('"rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as the screen view shows them (not the numbers above): row 1 is screen row 1 (lbl[col,1]) now');
-    expect(out).not.toContain('"rows" and "row" in actions take these numbers');
+    expect(out).toContain("  row 3: 100 {1} | M-01 {12} | 9000000001 {30}");
+    expect(out).toContain('Rows are numbered as the screen shows them with the list at its top (it has no title rows): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.');
   });
 });

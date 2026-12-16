@@ -306,13 +306,13 @@ function chromeOf(line: string): { kind: string; head: string } | undefined {
  * usr/lbl[col,N+17]", "cells in columns 1,6,11"). Undefined for any other line.
  */
 export function listHint(line: string): { head: string; parts: string[] } | undefined {
-  const list = /^(\S+ {2}list {2}.*?) {2}\(((?:rows numbered in the whole list|rows here are screen rows|cell ids: ).*)\)$/.exec(line);
+  const list = /^(\S+ {2}list {2}.*?) {2}\(((?:rows numbered in the whole list|rows numbered as the screen shows them|rows here are screen rows|cell ids: ).*)\)$/.exec(line);
   if (!list) return undefined;
   const hint = list[2] ?? "";
   const at = /row N is (\S+) now/.exec(hint)?.[1];
   const cells = /\b(?:cell ids: |as cell ids count them: )(\S+?\[col,row\])/.exec(hint)?.[1];
   const cols = /rows without braces have their cells in columns ([\d,]+)/.exec(hint)?.[1];
-  const numbered = hint.startsWith("rows numbered") ? "rows numbered in the whole list" : hint.startsWith("rows here") ? "screen rows" : "";
+  const numbered = hint.startsWith("rows numbered in") ? "rows numbered in the whole list" : hint.startsWith("rows numbered as") ? "rows numbered as the screen shows them with the list at its top" : hint.startsWith("rows here") ? "screen rows" : "";
   return { head: list[1] ?? "", parts: [numbered, at ? `row N is ${at}` : cells ? `cell ${cells}` : "", cols ? `cells in columns ${cols}` : ""].filter(Boolean) };
 }
 

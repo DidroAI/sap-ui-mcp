@@ -2369,7 +2369,10 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const horizontal = /5:'HORIZONTAL'/.test(ls);
     return owner === root.id && horizontal === sideways && (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
   });
-  if (!bar) {
+  // A list's scrollbar that counts nothing (no key 10: the reader says "all rows shown") is drawn on a list that does
+  // not scroll: VKM1 on S/4HANA, where "rows" failed with "the scrollbar could not be read" (SAP-127).
+  const counts = (e: Element) => /[{,]"?10"?:\d/.test(e.getAttribute("data-ls") ?? "") || /[{,]"?10"?:\d/.test(e.getAttribute("lsdata") ?? "");
+  if (!bar || (!sideways && /Type:'ABAPLIST'/.test(root.getAttribute("data-ls") ?? "") && !counts(bar))) {
     if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
     // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
     // scrolled (FD10N, bench FIN-03). The row asked for is brought into the page's view, for a screenshot.
@@ -2418,7 +2421,7 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     }
     const at = live.iScrollPos;
     const page = Number(live.iLargeChange) > 0 ? Number(live.iLargeChange) : Number(live.iScrollClipping);
-    if (Number.isNaN(end) || !(page > 0)) return `the scrollbar of ${a.sid} could not be read`;
+    if (Number.isNaN(end) || !(page > 0)) return `the scrollbar of ${a.sid} could not be read, so it was not scrolled`;
     const to = a.to === "right" ? at + page : a.to === "left" ? at - page : a.to === "leftmost" ? 0 : end;
     const next = Math.min(Math.max(0, to), Math.max(0, end));
     const moved: Scrolled = { sid: a.sid, from: at, first: next, visible: page, total: Number(live.iScrollRange) || end + page, moved: true, bar: bar.id };
@@ -2443,7 +2446,7 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
   const livePage = Number(live?.iLargeChange) > 0 ? Number(live?.iLargeChange) : Number(live?.iScrollClipping) > 0 ? Number(live?.iScrollClipping) : NaN;
   const visible = Number.isNaN(num(3)) ? livePage : num(3);
   const total = num(10);
-  if ([pos, max, visible].some((x) => Number.isNaN(x))) return `the scrollbar of ${a.sid} could not be read`;
+  if ([pos, max, visible].some((x) => Number.isNaN(x))) return `the scrollbar of ${a.sid} could not be read, so it was not scrolled`;
   let want: number;
   if (typeof a.to === "number") want = a.to + 1;
   else if (a.to === "next" || a.to === "right") want = pos + visible;

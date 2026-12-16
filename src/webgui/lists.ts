@@ -21,6 +21,9 @@ export const scrolledNote = (sc: Scrolled): string => ` (scrolled to it: rows ${
 /** This Web GUI gives no access to a control's scrollbar object: it moves only by its page areas ("next", "prev"). */
 export class NoScrollbar extends ActionError {}
 
+/** The control's scrollbar is there, but where it is or how far it goes could not be read: nothing was scrolled. */
+export class UnreadScrollbar extends NoScrollbar {}
+
 /** Moves a grid, table control, tree or list to a row and waits for the rows. */
 export async function scrollTo(session: WebGuiSession, sid: string, to: number | string): Promise<Scrolled | string> {
   let r: Scrolled | string = "";
@@ -34,6 +37,8 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
   }, 600);
   const done = r as Scrolled | string;
   if (typeof done === "string") {
+    if (/^the scrollbar of .* could not be read/.test(done))
+      throw new UnreadScrollbar(`The scrollbar of ${sid} could not be read, so ${sid} was not scrolled. sap_look with id "${sid}" (no "rows") shows its rows on the screen now.`);
     if (!done.startsWith("all rows")) throw new ActionError(done);
     // More rows than the view shows (ROW_CAP): the read that gives the others.
     const n = /\(0 to (\d+)\): nothing to scroll$/.exec(done)?.[1];
