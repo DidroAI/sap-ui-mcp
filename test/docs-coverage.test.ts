@@ -32,7 +32,7 @@ function fileOf(href: string): string {
  * indentation; a closing line with less indentation ends the block at its level. Other lines (a page's HTML in a
  * template literal) are not code and say nothing.
  */
-export function inBrowserTest(text: string, quote: string): boolean | undefined {
+function inBrowserTest(text: string, quote: string): boolean | undefined {
   const lines = text.split("\n");
   let i = lines.findIndex((l) => l.includes(quote.slice(0, 40)));
   if (i < 0) return undefined;
