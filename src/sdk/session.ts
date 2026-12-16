@@ -19,6 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
+import { namedToolbarButton } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
@@ -457,6 +458,8 @@ export class Sap {
     action = homeOkcode(action, info, judged);
     // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
     action = await namedTree(action, driver, judged);
+    // A press on a control's toolbar with the button named in another field: that button, as in sap_act.
+    action = await namedToolbarButton(action, driver, info.surface, judged);
     const stay = (assessed?: Assessment) => {
       const here = stayRefusal(this.policy, info, action, assessed);
       if (!here) return;
