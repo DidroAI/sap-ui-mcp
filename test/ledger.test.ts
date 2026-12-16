@@ -275,8 +275,8 @@ describe("settings and reading", () => {
     const out: string[] = [];
     expect(await ledgerCommand(["--day", DAY], { SAP_LEDGER_DIR: s.dir }, (l) => out.push(l))).toBe(0);
     // The transaction is the one the action was sent from.
-    expect(out[0]).toBe(`${DAY} 10:00:00  ran      ABA/800 SMEN  okcode "/nZA01"  · Claude Code`);
-    expect(out[3]).toMatch(/^2026-12-05 10:00:00 {2}refused {2}ABA\/800 ZA01 {2}key 11 \(may write\) {2}→ .*writes are off.* · Claude Code$/);
+    expect(out[0]).toBe(`${DAY} 10:00:00  ran      ABA/800 SMEN  okcode "/nZA01"  · Claude Code, writes off`);
+    expect(out[3]).toMatch(/^2026-12-05 10:00:00 {2}refused {2}ABA\/800 ZA01 {2}key 11 \(may write\) {2}→ .*writes are off.* · Claude Code, writes off$/);
     const json: string[] = [];
     await ledgerCommand(["--day", DAY, "--json"], { SAP_LEDGER_DIR: s.dir }, (l) => json.push(l));
     expect(JSON.parse(json[0]!).action).toEqual({ do: "okcode", value: "/nZA01" });

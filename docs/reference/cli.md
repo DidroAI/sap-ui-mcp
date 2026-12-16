@@ -48,7 +48,7 @@ The following commands support project setup, testing, and interactive use:
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
 | `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks]` | runs `*.sap.ts` tests | [Writing tests](../guides/sdk-tests.md) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
-| `ledger [--day YYYY-MM-DD] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, and SAP's status bar after it | [The ledger](../concepts/safety.md#the-ledger) |
+| `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
 | `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
 

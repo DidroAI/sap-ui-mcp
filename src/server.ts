@@ -307,6 +307,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
 }
 
 export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env), sayWrites = false }: ServerOptions) {
+  ledger?.runsUnder(policy.write, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
   const views = new Views(view, hints, (v, session) => (registry.resolve(session)?.method === "diag" ? v : withMode(v, policy.write === "off")));

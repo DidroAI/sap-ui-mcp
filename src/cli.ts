@@ -201,7 +201,10 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "replay") {
     try {
-      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv(), console.log, ledgerFromEnv("replay"), stateHome());
+      const policy = policyFromEnv();
+      const ledger = ledgerFromEnv("replay");
+      ledger?.runsUnder(policy.write, SERVER_VERSION);
+      return await replayCommand(argv.slice(1), surfacesOf(), policy, console.log, ledger, stateHome());
     } finally {
       await disconnectChrome().catch(() => {});
     }
