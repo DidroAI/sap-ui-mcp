@@ -30,6 +30,7 @@ const control = (c: Partial<MarkedControl>): MarkedControl => ({
   dom: "",
   drawnAsText: false,
   disabled: false,
+  face: "",
   ...c,
 });
 

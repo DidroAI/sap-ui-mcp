@@ -20,6 +20,7 @@
  *   {"do":"grid","id":"shell","row":0,"col":"VBELN","how":"double|select"}
  *   {"do":"toolbar","id":"shell","button":"&FIND"}
  */
+import type { Locator } from "playwright-core";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
@@ -30,14 +31,14 @@ import { ActionError, type Action, type Assessment, type LookOptions } from "../
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, popupButton, questionRefusal, toolbarButtonIn } from "./assess.js";
-import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
+import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
-import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
+import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
@@ -946,9 +947,12 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
         throw new ActionError(`${c.sid} is ${aTypeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
+      if (c.readonly && c.type === "ABAPLISTCHECKBOX")
+        throw new ActionError(`${c.sid} is read-only: SAP only shows it (${c.checked ? "checked" : "unchecked"}) and sets it itself.${await listLineWay(session, c.sid)}`);
       if (c.readonly) throw new ActionError(await closedText(session, `${c.sid} cannot be changed here: it is greyed out (read-only). It stays ${c.checked ? "checked" : "unchecked"}.`));
       if (c.type === "GuiRadioButton" && !on) throw new ActionError(`${c.sid} is a radio button: it is turned off by selecting another one of its group.`);
       if (c.checked === on) return `${c.sid} was already ${on ? "checked" : "unchecked"}: nothing changed`;
+      if (c.type === "ABAPLISTCHECKBOX") return checkListBox(session, c, loc, on);
       await session.roundtrip(() => loc.click(), 800);
       // A click that was lost (see clickForRoundtrip) left the box as it was: made once more, by the box's own state.
       if ((await checkedNow(session, c.sid)) === !on) {
@@ -998,6 +1002,57 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
       throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, a radio button or a menu entry'}.` : `unknown action ${a.do}`);
   }
+}
+
+/**
+ * Ticks or unticks a checkbox of a classic list. A click can be lost in a
+ * tab Chrome draws slowly (see clickForRoundtrip): a second one is made,
+ * but only while the box looks as it did. A box that changed took the
+ * click, and one more would undo it. On
+ * S/4HANA 2025 the box can change and still not read as ticked (bench
+ * 2026-12-16: SE16's list and its field selection, where the second click
+ * unticked it again): the answer says so. A box that took no click is said,
+ * with the way that works: a double-click on the line's text.
+ */
+async function checkListBox(session: WebGuiSession, c: MarkedControl, loc: Locator, on: boolean): Promise<string> {
+  const tries: (() => Promise<unknown>)[] = [
+    () => session.roundtrip(() => loc.click(), 800),
+    async () => {
+      await session.closeSuggestions();
+      await session.roundtrip(() => marked(session).click(), 800);
+    },
+  ];
+  const state = on ? "checked" : "unchecked";
+  for (const click of tries) {
+    await click();
+    const now = await markExactly(session, c.sid);
+    if (!now) return `${c.sid} clicked; the list was drawn again and the box is gone. Look at the screen.`;
+    if (now.checked === on) return `${c.sid} ${state}`;
+    if (now.face !== c.face)
+      return `${c.sid} clicked: the box changed in the page, but it does not read as ${state} (the view may still show it as before).${await listLineWay(session, c.sid, "If the next step does not take the line")}`;
+  }
+  throw new ActionError(`${c.sid} cannot be ${on ? "ticked" : "unticked"} here: Web GUI took neither of 2 clicks on it.${await listLineWay(session, c.sid)}`);
+}
+
+/**
+ * The way to a line of a classic list without its checkbox: a double-click
+ * on the line's first text right of the box, which SAP takes as Choose (F2).
+ * "" when the line shows no text.
+ */
+async function listLineWay(session: WebGuiSession, sid: string, lead = "To choose the line"): Promise<string> {
+  const m = /^(wnd\[\d+\]\/usr)\/chk\[(\d+),(\d+)\]$/.exec(sid);
+  if (!m) return "";
+  const [, usr, col, row] = m;
+  const cells: [number, string][] = [];
+  for (const line of (await freshView(session).catch(() => "")).split("\n")) {
+    const at = line.indexOf("/lbl[");
+    if (at < 0 || line.slice(0, at) !== usr || !line.includes("  label  ")) continue;
+    const cell = /^\/lbl\[(\d+),(\d+)\]  label  \S/.exec(line.slice(at));
+    if (cell && cell[2] === row) cells.push([Number(cell[1]), `${usr}/lbl[${cell[1]},${row}]`]);
+  }
+  cells.sort((x, y) => x[0] - y[0]);
+  const text = cells.find(([x]) => x > Number(col)) ?? cells[0];
+  return text ? ` ${lead}, double-click its text: {"do":"dblclick","id":"${text[1]}"} (SAP takes it as Choose, F2).` : "";
 }
 
 /**

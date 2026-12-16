@@ -93,7 +93,7 @@ function onFreePoint(loc: Locator): Locator {
 export const isExactly = (r: MarkedControl | string, sid: string): r is MarkedControl => typeof r !== "string" && r.sid === sid;
 
 /** Marks the control with exactly this id; undefined when it is not on screen or the page cannot be read. */
-async function markExactly(session: WebGuiSession, sid: string): Promise<MarkedControl | undefined> {
+export async function markExactly(session: WebGuiSession, sid: string): Promise<MarkedControl | undefined> {
   const r = await evalLs(session, markControl, sid).catch(() => "gone");
   return isExactly(r, sid) ? r : undefined;
 }
@@ -205,7 +205,7 @@ export function verbFor(type: string, sid: string): string | undefined {
   const id = lastSegment(sid);
   if (type === "GuiButton") return `{"do":"press","id":"${id}"}`;
   if (type === "GuiTab" || type === "GuiRadioButton") return `{"do":"select","id":"${id}"}`;
-  if (type === "GuiCheckBox") return `{"do":"check","id":"${id}","value":true}`;
+  if (type === "GuiCheckBox" || type === "ABAPLISTCHECKBOX") return `{"do":"check","id":"${id}","value":true}`;
   if (type === "GuiComboBox") return `{"do":"combo","id":"${id}","key":"..."}`;
   if (type === "GuiTabStrip") return `{"do":"select","id":"<one of its tabs>"}`;
   return undefined;

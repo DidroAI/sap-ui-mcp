@@ -1616,6 +1616,11 @@ export interface MarkedControl {
   drawnAsText: boolean;
   /** A button, tab or menu entry SAP shows greyed out: a click on it does nothing. */
   disabled: boolean;
+  /**
+   * A list checkbox's look: the classes, aria state and images of the box and what is inside it (hover and
+   * focus left out); "" for other controls. A click that changed it reached the box, whatever the state reads.
+   */
+  face: string;
 }
 
 /** Runs in the Web GUI frame: marks the control an id names and describes it. */
@@ -1713,6 +1718,9 @@ export function markControl(ident: string): MarkedControl | string {
     const i = el as HTMLInputElement;
     const ls = el.getAttribute("data-ls") ?? "";
     if (/Type:'Gui(CheckBox|RadioButton)'/.test(ls)) return /--disabled\b|--readonly\b/.test(clsOf(el)) || el.getAttribute("aria-disabled") === "true";
+    // A list checkbox SAP only shows (SM37's status columns): lsdata key 2 is true and its images are the "Ro" ones.
+    if (/Type:'ABAPLISTCHECKBOX'/.test(ls))
+      return /[{,]2:true[,}]/.test(ls) || !!el.querySelector(".lsCBImgStdRO,.urCImgOnRo,.urCImgOffRo") || /--disabled\b|--readonly\b/.test(clsOf(el)) || el.getAttribute("aria-disabled") === "true";
     const frame = clsOf(el.closest(".lsField"));
     if (/lsField--(readonly|disabled)\b/.test(frame)) return true;
     if (i.disabled === true || el.getAttribute("aria-readonly") === "true" || el.getAttribute("aria-disabled") === "true") return true;
@@ -1769,6 +1777,15 @@ export function markControl(ident: string): MarkedControl | string {
     dom: h.el.id,
     drawnAsText: h.el.tagName !== "INPUT" && h.el.tagName !== "TEXTAREA" && h.el.getAttribute("role") === "textbox" && /^Gui(C?Text|Password)Field$/.test(h.type),
     disabled: /^Gui(Button|ToggleButton|DropDownButton|Tab)$/.test(h.type) && (/--disabled\b|Dsbl\b/.test(cls) || h.el.getAttribute("aria-disabled") === "true"),
+    face:
+      h.type === "ABAPLISTCHECKBOX"
+        ? [h.el, ...Array.from(h.el.querySelectorAll("*"))]
+            .map((e) => {
+              const own = clsOf(e).split(/\s+/).filter((k) => k && !/hover|focus|active|Hvr?$|Foc$/i.test(k)).join(".");
+              return `${own}|${e.getAttribute("aria-checked") ?? ""}|${e.getAttribute("src") ?? ""}|${(e as HTMLInputElement).checked ?? ""}`;
+            })
+            .join(";")
+        : "",
   };
 }
 
