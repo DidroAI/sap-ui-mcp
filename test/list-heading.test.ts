@@ -135,3 +135,113 @@ describe("SAP-147: a read of rows and a row search write the list in its heading
   });
 });
 
+
+/** A Web GUI SE16 list of `n` lines that scrolls (TVAKT: 5 fields, fewer cells than "Displayed Fields: 5 of 5 ..."), `rows` screen lines at a time. */
+function scrolled(n: number, rows = 23) {
+  const W = "wnd[0]/usr";
+  const F = 5;
+  let first = 0;
+  const desc = (i: number) => (i === 20 || i === 250 ? "Inquiry" : `Text ${i}`);
+  const block = () =>
+    [
+      "TRANSACTION SE16  PROGRAM SAPMSSY0  SCREEN 120",
+      `WINDOW wnd[0]  "Data Browser: Table TVAKT"`,
+      `${W}  list  ${n} rows (visible ${rows + F}${first ? `, first ${first}` : ""}, below ${F} title rows; scroll for the others)`,
+      `${W}/lbl[0,0]  label  Table:`,
+      `${W}/lbl[16,0]  label  TVAKT`,
+      ...[[0, "Displayed Fields:"], [19, "5"], [22, "of"], [26, "5"], [36, "Fixed Columns:"], [74, "List Width"]].map(([c, t]) => `${W}/lbl[${c},1]  label  ${t}`),
+      `${W}/txt[66,1]  field  = "3"  (edit)`,
+      `${W}/txt[85,1]  field  = "0250"  (edit)`,
+      ...[[3, "MANDT"], [9, "SPRAS"], [15, "AUART"], [22, "BEZEI"], [43, "TXT_BUTTON"]].map(([c, t]) => `${W}/lbl[${c},3]  label  ${t}`),
+      ...Array.from({ length: Math.min(rows, n - first) }, (_, k) => {
+        const i = first + k;
+        const r = F + k;
+        return [`${W}/chk[1,${r}]  checkbox  [ ] `, `${W}/lbl[3,${r}]  label  800`, ...(i % 3 ? [`${W}/lbl[9,${r}]  label  E`] : []), `${W}/lbl[15,${r}]  label  A${i}`, `${W}/lbl[22,${r}]  label  ${desc(i)}`];
+      }).flat(),
+    ].join("\n");
+  const src: RowSource = {
+    scrollTo: async (k: number) => {
+      first = Math.max(0, Math.min(k, n - rows));
+    },
+    block: async () => ({ block: block(), screen: block() }),
+  };
+  return { src, read: (f: number, t: number, c?: string[]) => readRows(src, "usr", f, t, c) };
+}
+
+describe("SAP-147 review: lists longer than one read, and reads from past the heading", () => {
+  test("a read past line 0 keeps the field heading, not the longer 'Displayed Fields' line: a search by title compares every row", async () => {
+    const { read } = scrolled(300);
+    const out = (await read(198, 202)).split("\n");
+    expect(out).toContain("  title 3:  | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
+    expect(out).toContain("  row 198: [ ] | 800 |  | A198 | Text 198");
+    expect(out.some((l) => l.includes("Displayed Fields"))).toBe(false);
+    // Before: 1 and 67, the rows past the first read not compared.
+    expect((await searchRows(read, "usr", "BEZEI=Inquiry", 0, Number.MAX_SAFE_INTEGER)).found).toBe(2);
+    expect((await searchRows(read, "usr", "SPRAS=", 0, Number.MAX_SAFE_INTEGER)).found).toBe(100);
+    // Before: "No column BEZEI".
+    expect((await searchRows(read, "usr", "BEZEI=Inquiry", 2, Number.MAX_SAFE_INTEGER)).found).toBe(2);
+  });
+
+  test("a search over several reads writes every row in one form, and its note names the columns", async () => {
+    const { read } = scrolled(300);
+    const got = await searchRows(read, "usr", "Inquiry", 0, Number.MAX_SAFE_INTEGER);
+    const lines = got.text.split("\n");
+    expect(lines).toContain("  row 20: [ ] | 800 | E | A20 | Inquiry");
+    expect(lines).toContain("  row 250: [ ] | 800 | E | A250 | Inquiry");
+    expect(lines).toContain("  title 3:  | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
+    expect(lines.at(-1)).toContain("Rows without braces have their cells in columns 1,3,9,15,22,43.");
+    expect(lines.at(-1)?.match(/Rows without braces/g)?.length).toBe(1);
+  });
+
+  // A list with no title rows (SA38): its heading is one of its lines, at the top.
+  const W = "wnd[0]/usr";
+  const users = (n: number) =>
+    [
+      "TRANSACTION SA38  PROGRAM X  SCREEN 120",
+      `WINDOW wnd[0]  "Users"`,
+      `${W}  list  all rows shown`,
+      `${W}/lbl[0,0]  label  User list`,
+      ...[[0, "User"], [14, "Name"], [30, "Type"], [40, "Group"], [50, "Valid"]].map(([c, t]) => `${W}/lbl[${c},2]  label  ${t}`),
+      ...Array.from({ length: n }, (_, i) => (i === 5 ? [[0, `U${i}`], [14, `Nm${i}`], [30, "Dialog"], [40, "SUPER"], [50, "X"]] : [[0, `U${i}`], [30, "Dialog"], [50, "X"]]).map(([c, t]) => `${W}/lbl[${c},${4 + i}]  label  ${t}`)).flat(),
+    ].join("\n");
+  const fixed = (view: string): RowSource => ({ scrollTo: async () => {}, block: async () => ({ block: view, screen: view }) });
+
+  test("a read from past the heading of a list with no title rows does not take a line of values for its heading", async () => {
+    const src = fixed(users(12));
+    const out = await readRows(src, "usr", 7, 30);
+    expect(out).toContain("  row 7: U3 {0} | Dialog {30} | X {50}");
+    expect(out).not.toContain("Rows without braces");
+    // The heading read apart (row 2) and rows of another read: each cell keeps its column, values not under the wrong titles.
+    const got = await searchRows((f, t, c) => readRows(src, "usr", f, t, c), "usr", "Name=", 7, Number.MAX_SAFE_INTEGER);
+    expect(got.found).toBe(8);
+    expect(got.text).toContain("  row 2: User {0} | Name {14} | Type {30} | Group {40} | Valid {50}");
+    expect(got.text).toContain("  row 7: U3 {0} | Dialog {30} | X {50}");
+    expect(got.text).not.toContain("Rows without braces");
+    // From the top, the heading is found and the rows are written in its columns.
+    const top = await readRows(src, "usr", 0, 30);
+    expect(top).toContain("  row 7: U3 |  | Dialog |  | X");
+  });
+
+  test("rows from a read with the heading and from one without: each cell keeps its column, no note for one of them", async () => {
+    // A list with no title rows that scrolls: the first read has the heading, the reads past line 200 do not.
+    const n = 260;
+    const view = users(n - 4);
+    let first = 0;
+    const rows = 30;
+    const lines = view.split("\n");
+    const page = () => {
+      const body = lines.slice(3).filter((l) => {
+        const r = Number(/,(\d+)\]/.exec(l)?.[1]);
+        return r >= first && r < first + rows;
+      });
+      const b = [...lines.slice(0, 2), `${W}  list  ${n} rows (visible ${rows}${first ? `, first ${first}` : ""}, below 0 title rows; scroll for the others)`, ...body.map((l) => l.replace(/,(\d+)\]/, (_, r) => `,${Number(r) - first}]`))].join("\n");
+      return { block: b, screen: b };
+    };
+    const src: RowSource = { scrollTo: async (k) => void (first = Math.max(0, Math.min(k, n - rows))), block: async () => page() };
+    const got = await searchRows((f, t, c) => readRows(src, "usr", f, t, c), "usr", "Dialog", 0, Number.MAX_SAFE_INTEGER);
+    expect(got.found).toBe(n - 4);
+    const out = got.text.split("\n");
+    expect(out.filter((l) => /^ {2}row \d+: /.test(l) && !l.includes("{")).length).toBe(0);
+    expect(got.text).not.toContain("Rows without braces");
+  });
+});

@@ -26,6 +26,8 @@ type Term = { text: string } | { col: string; value: string; text: string };
 interface Answer extends Page {
   /** A list's title lines as the read wrote them, when `titles` has each cell's column put back. */
   shownTitles?: string[];
+  /** The columns of the lines written without braces, when the read says them. */
+  plainCols?: string;
   /** Its notes: the lines in parentheses after the head and after the rows. */
   notes: string[];
   /** Runs of blank rows a read folds to one line, "  rows A to B: (empty)": rows read, not the end of the control. */
@@ -92,6 +94,7 @@ export function answerPage(text: string, start = 0): Answer {
     shownTitles = [...titles];
     titles.splice(0, titles.length, ...titles.map((t) => withColumns(t, cols)));
     for (const r of rows) {
+      r.plainCols = cols.join(",");
       const back = withColumns(r.text, cols);
       if (back !== r.text) {
         r.plain = r.text;
@@ -103,7 +106,7 @@ export function answerPage(text: string, start = 0): Answer {
   const first = Number(/^\(rows (\d+) to \d+/.exec(notes.at(-1) ?? "")?.[1] ?? start);
   nodes.forEach((text, i) => rows.push({ n: first + i, text }));
   const total = Number(/\bof (\d+)\b/.exec(notes.at(-1) ?? "")?.[1] ?? Number.NaN);
-  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes, blank, ...(shownTitles ? { shownTitles } : {}) };
+  return { head, frame: lines.slice(0, Math.max(0, at)), kind, titles, rows, total: Number.isNaN(total) ? undefined : total, notes, blank, ...(shownTitles && cols ? { shownTitles, plainCols: cols.join(",") } : {}) };
 }
 
 /** A list line written in its heading's columns ("a |  | c"), each cell with its column again ("a {3} | c {15}"); any other line as it is. */
@@ -700,6 +703,11 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const base = colsIn.length ? onlyColumns({ ...page, rows: matches.map((m) => m.row) }, colsIn) : { ...page, rows: matches.map((m) => (want.length ? blanked(m.row) : m.row)) };
   const baseOf = new Map(base.rows.map((r) => [r.n, r]));
   const sep = page.kind === "table" ? "; " : " | ";
+  // A list in its heading's columns: its lines written so, as a read writes them, only when the rows shown and the
+  // heading all come from reads in the same columns, and those are said. Else each cell keeps its column: rows of
+  // reads with another heading, or none, were written each their own way, under a note for the last read only.
+  const plainKeys = new Set([...matches.filter((m) => baseOf.get(m.row.n)?.text !== `  row ${m.row.n}: (empty)`).map((m) => m.row), ...(heading ? [heading] : [])].map((r) => r.plainCols));
+  const plainCols = !colsIn.length && !want.length && plainKeys.size === 1 ? [...plainKeys][0] : undefined;
   const shownOff = new Set<string>();
   const all0 = {
     ...base,
@@ -707,7 +715,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       const got = baseOf.get(row.n);
       if (!got) return [];
       // Written as the read wrote it (a list in its heading's columns) when its cells are all kept.
-      const b = !colsIn.length && !want.length && got.plain ? { ...got, text: got.plain } : got;
+      const b = plainCols !== undefined && got.plain ? { ...got, text: got.plain } : got;
       const extra = want.length ? add.filter((c) => want.includes(titleOf(c))) : add;
       for (const c of extra) shownOff.add(titleOf(c));
       if (!extra.length) return [b];
@@ -716,7 +724,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   };
   // At most SHOWN_ROWS rows and VIEW_BUDGET characters: a broad query (a common value, "X=*") matched 1,000 rows,
   // 130,000 characters.
-  const head = [...page.frame, all0.head, ...(!colsIn.length && page.shownTitles ? page.shownTitles : all0.titles), ...(heading ? [!colsIn.length && heading.plain ? heading.plain : heading.text] : [])];
+  const head = [...page.frame, all0.head, ...(plainCols !== undefined && page.plainCols === plainCols && page.shownTitles ? page.shownTitles : all0.titles), ...(heading ? [plainCols !== undefined && heading.plain ? heading.plain : heading.text] : [])];
   let size = head.join("\n").length + 2_000;
   const shownRows: Row[] = [];
   for (const r of all0.rows) {
@@ -762,7 +770,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     .slice(1)
     .join("; ")
     .split(/(?<=\.)\s+/)
-    .filter((t) => !SHORT.test(t))
+    .filter((t) => !SHORT.test(t) && !t.startsWith("Rows without braces "))
     .join(" ")
     .trim();
   // Not everything searched: said with the count, with what was not and how to go on.
@@ -775,7 +783,8 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // A column in "cols" out of view that no match showed: the read that gives it.
   const notShown = colsOff.filter((c) => !shownOff.has(c.trim().toLowerCase()));
   const offCols = notShown.length && found ? `${notShown.join(", ")} out of view: sap_look ${JSON.stringify({ id, rows: `${from}-${Math.max(from, readTo)}`, cols: notShown.join(",") })} reads ${notShown.length === 1 ? "it" : "them"}` : "";
-  const extra = [colsIn.length && base.said ? `${base.said}.` : "", offCols ? `${offCols}.` : ""].filter(Boolean).join(" ");
+  const plainShown = plainCols !== undefined && (shownRows.some((r) => r.plain) || !!heading?.plain);
+  const extra = [colsIn.length && base.said ? `${base.said}.` : "", offCols ? `${offCols}.` : "", plainShown ? `Rows without braces have their cells in columns ${plainCols}.` : ""].filter(Boolean).join(" ");
   const note = `  (QUERY ${q}: ${summary}${where}${on}${cols0}${searchedToo}${extra ? ` ${extra}` : ""})`;
   return { found, text: [...head, ...shownRows.map((r) => r.text), note].join("\n") };
 }

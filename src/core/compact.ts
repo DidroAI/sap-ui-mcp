@@ -596,6 +596,8 @@ interface List {
 interface ListColumns {
   cols: number[];
   rows?: Set<number>;
+  /** The heading line's key. */
+  head?: number;
 }
 
 /**
@@ -605,10 +607,11 @@ interface ListColumns {
  * no value. SE16's lines differ by their blank cells, so no one set of cells is shared by most of them: the
  * field test read 14 SE16 lists cell by cell with offsets, and 7 of 64 answers asked for this (SAP-147).
  */
-function headingColumns(list: List): ListColumns | undefined {
+function headingColumns(list: List, heads?: Set<number>): ListColumns | undefined {
   const rows = [...list.lines.keys()].sort((a, b) => a - b);
   let best: { h: number; fits: number[]; lead: number[] } | undefined;
   for (const h of rows) {
+    if (heads && !heads.has(h)) continue;
     const head = list.lines.get(h) ?? [];
     // A heading: three titles or more, each at its own offset, none a checkbox, a field or a number (a line of values).
     if (head.length < 3 || head.some((x) => x.box || x.id || NUMBER.test(x.text)) || new Set(head.map((x) => x.c)).size < head.length) continue;
@@ -636,7 +639,7 @@ function headingColumns(list: List): ListColumns | undefined {
   }
   if (!best) return undefined;
   const head = list.lines.get(best.h) ?? [];
-  return { cols: [...new Set([...best.lead, ...head.map((x) => x.c)])].sort((a, b) => a - b), rows: new Set([best.h, ...best.fits]) };
+  return { cols: [...new Set([...best.lead, ...head.map((x) => x.c)])].sort((a, b) => a - b), rows: new Set([best.h, ...best.fits]), head: best.h };
 }
 
 /** A line in the columns of a list: its cells in order, an empty one where it has none, up to its last value. */
@@ -650,15 +653,16 @@ const plainBody = (cells: { c: number; text: string; id?: string }[], columns: n
 /**
  * The lines of a list read row by row (core/rows.ts: title lines and rows, each cell with its column) in the
  * columns of its heading line, as the screen's view writes them: the columns, and the body of each line written
- * without braces, by key. Undefined when the list has no heading line.
+ * without braces, by key, and the heading line's key. Undefined when the list has no heading line. `heads`: the
+ * keys a heading may have (a read from past the top: its title lines only, else a line of values was taken for it).
  */
-export function inHeadingColumns(lines: { key: number; cells: { c: number; text: string }[] }[]): { cols: number[]; plain: Map<number, string> } | undefined {
+export function inHeadingColumns(lines: { key: number; cells: { c: number; text: string }[] }[], heads?: Set<number>): { cols: number[]; plain: Map<number, string>; head: number } | undefined {
   const list: List = { area: "", text: "", lines: new Map(lines.map((l) => [l.key, l.cells.map((x) => ({ ...x, ...(/^\[[ x]\]$/.test(x.text) ? { box: true } : {}) }))])) };
-  const plan = headingColumns(list);
-  if (!plan?.rows) return undefined;
+  const plan = headingColumns(list, heads);
+  if (!plan?.rows || plan.head === undefined) return undefined;
   const plain = new Map<number, string>();
   for (const r of plan.rows) plain.set(r, plainBody(list.lines.get(r) ?? [], plan.cols));
-  return { cols: plan.cols, plain };
+  return { cols: plan.cols, plain, head: plan.head };
 }
 
 /** A value that is a number, an amount or a date: not a title. */

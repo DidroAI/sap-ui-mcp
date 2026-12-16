@@ -70,6 +70,8 @@ export interface Row {
   cell?: number;
   /** A list's line as a read wrote it in its heading's columns, when `text` is it with each cell's column put back (core/rowsearch.ts). */
   plain?: string;
+  /** The columns of the read's lines written without braces ("1,3,9"), on each row of a read that has them. */
+  plainCols?: string;
 }
 
 export interface Page {
@@ -434,9 +436,10 @@ function listOnly(page: Page, cols: string[], want: string[]): Page {
 /**
  * A page of a list with its heading line and the lines under it in the heading's columns (core/compact.ts
  * inHeadingColumns); undefined when the list has no heading line. Title lines are keyed by their screen row,
- * rows after them.
+ * rows after them. `top`: the page starts at the list's first line, so a row may be its heading; else only a
+ * title line is (a read from row 7 of a list with no title rows took its first line of values for one).
  */
-function inPlainColumns(page: Page, fixed: number): { page: Page; cols: number[] } | undefined {
+function inPlainColumns(page: Page, fixed: number, top: boolean): { page: Page; cols: number[]; head: number } | undefined {
   const TITLE = /^( {2}title (\d+): )(.*)$/;
   const ROW_LINE = /^( {2}row \d+: )(.*)$/;
   const entries: { key: number; cells: { c: number; text: string }[] }[] = [];
@@ -455,7 +458,8 @@ function inPlainColumns(page: Page, fixed: number): { page: Page; cols: number[]
     const cells = m ? cellsOf(m[2] ?? "") : undefined;
     if (cells) entries.push({ key: fixed + 1 + i, cells });
   });
-  const got = inHeadingColumns(entries);
+  const heads = new Set(entries.filter((e) => top || e.key <= fixed).map((e) => e.key));
+  const got = inHeadingColumns(entries, heads);
   if (!got) return undefined;
   const titles = page.titles.map((t) => {
     const m = TITLE.exec(t);
@@ -467,7 +471,7 @@ function inPlainColumns(page: Page, fixed: number): { page: Page; cols: number[]
     const body = got.plain.get(fixed + 1 + i);
     return m && body !== undefined ? { ...r, text: `${m[1]}${body}` } : r;
   });
-  return { page: { ...page, titles, rows }, cols: got.cols };
+  return { page: { ...page, titles, rows }, cols: got.cols, head: got.head };
 }
 
 /**
@@ -649,8 +653,12 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   const top = pages.reduce((a, p) => (p.first < a.first ? p : a), pages[0]!);
   const allTitles = [...top.screen.entries()].filter(([r]) => r < fixed).sort((a, b) => a[0] - b[0]);
   // The list's header lines (FBL5N: 12 lines about the customer) come once, with a read from line 0; any other
-  // read has the column heading only (the title line with the most cells), not 900 bytes again each time.
-  const heading = allTitles.reduce<[number, string] | undefined>((a, t) => (!a || t[1].split(" | ").length >= a[1].split(" | ").length ? t : a), undefined);
+  // read has the column heading only, not 900 bytes again each time: the list's heading line (SE16: its field
+  // names), else the title line with the most cells. Not always that one: SE16's "Displayed Fields: 5 of 5 Fixed
+  // Columns ..." has more cells than a heading of 7 fields or fewer, and a search by title matched no row past 200.
+  const allRows = [...lines.entries()].sort((a, b) => a[0] - b[0]).map(([n, t]) => ({ n, text: rowText(n, "", t) }));
+  const headKey = inPlainColumns({ head: "", frame: [], kind: "list", total: undefined, titles: allTitles.map(([r, t]) => `  title ${r}: ${t}`), rows: allRows }, fixed, false)?.head;
+  const heading = allTitles.find(([r]) => r === headKey) ?? allTitles.reduce<[number, string] | undefined>((a, t) => (!a || t[1].split(" | ").length >= a[1].split(" | ").length ? t : a), undefined);
   const whole = from === 0 && !cols?.length;
   const shift = off();
   // SAP GUI numbers the title rows with the lines: those in the range asked for are read too.
@@ -680,7 +688,7 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   if (cols?.length) page = onlyColumns(page, cols);
   // A list with a heading line (SE16) in its columns, as the screen's view writes it: an empty cell where a line
   // has no value, not each cell with its column (SAP-147). Not with "cols": its lines hold some columns only.
-  const plain = cols?.length ? undefined : inPlainColumns(page, fixed);
+  const plain = cols?.length ? undefined : inPlainColumns(page, fixed, from === 0);
   if (plain) page = plain.page;
   const firstOn = [...onScreen.entries()].sort((a, b) => a[0] - b[0])[0];
   // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
