@@ -343,6 +343,8 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           return block === undefined ? undefined : { block, screen };
         },
         stuck: () => !!unscrolled,
+        // Columns asked for left and right of one page: the table scrolled sideways to the others, for one more pass.
+        sideways: async (names) => !!(await columnsIntoView(session, await look(session), sid, names).catch(() => undefined)),
       },
       options.id,
       options.rows.from,

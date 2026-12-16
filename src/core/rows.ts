@@ -40,6 +40,11 @@ export interface RowSource {
   block(): Promise<{ block: string; screen: string } | undefined>;
   /** True when scrollTo moved nothing (a warning in the status bar, no scrollbar object): only what is on show was read. */
   stuck?(): boolean;
+  /**
+   * Scrolls a table control sideways until the columns `names` names are in view (Web GUI draws only those);
+   * false when it did not move. A read of columns left and right of one page reads them in more passes (SAP-155).
+   */
+  sideways?(names: string[]): Promise<boolean>;
 }
 
 export interface Row {
@@ -157,6 +162,85 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
 const MAX_PAGES = 60;
 
 /**
+ * The columns a missing name is close to (its words in a column's id or title), when there are some: ten
+ * "Length" columns say more than all seventy (Astra's review, 2026-11-23).
+ */
+function nearColumns(names: string[], asked: string[]): string {
+  const words = asked.flatMap((w) => w.split(/[^a-z0-9]+/)).filter((w) => w.length > 1);
+  const close = names.filter((n) => words.some((w) => n.toLowerCase().includes(w)));
+  return close.length && close.length < names.length ? `the columns close to it are ${close.join(" | ")} (${close.length} of ${names.length})` : `its columns are ${names.join(" | ")}`;
+}
+
+/** A table control's columns in view, from its legend, as onlyColumns lists them ("title=id"), and the names of `cols` none of them is. */
+function tableColumnsIn(page: Page, cols: string[]): { listed: string[]; missing: string[] } {
+  const columns = legendColumns(page.titles.find((t) => t.startsWith("  columns: ")) ?? "").map((c) => ({ ...c, title: c.title.toLowerCase() }));
+  const { missing } = pickColumns(columns, cols.map((c) => c.trim().toLowerCase()).filter(Boolean));
+  const lower = new Set(missing.map((m) => m.toLowerCase()));
+  return { listed: columns.map((c) => (c.id ? `${c.title}=${c.id}` : c.title)), missing: cols.map((c) => c.trim()).filter((c) => c && lower.has(c.toLowerCase())) };
+}
+
+/** Rows of one pass of a table control's read with more cells: those of `more` added to the row of the same number. */
+function withCells(rows: Row[], more: Row[]): Row[] {
+  const parts = (text: string) => /^( {2}row \d+(?: \(cell row \d+\))?(?: \((?:selected|total)\))*: )(.*)$/.exec(text);
+  const out = new Map(rows.map((r) => [r.n, r]));
+  for (const m of more) {
+    const was = out.get(m.n);
+    const a = was && parts(was.text);
+    const b = parts(m.text);
+    if (!b || b[2] === "(empty)") {
+      if (!was) out.set(m.n, m);
+      continue;
+    }
+    if (!a || !was) {
+      out.set(m.n, m);
+      continue;
+    }
+    out.set(m.n, { ...was, text: `${a[1]}${a[2] === "(empty)" ? b[2] : `${a[2]}; ${b[2]}`}` });
+  }
+  return [...out.values()].sort((x, y) => x.n - y.n);
+}
+
+/** The cells of table rows ("Title=value; ...") in the order `cols` names their titles; the others after them, as they were. */
+function inOrder(rows: Row[], cols: string[]): Row[] {
+  const rank = new Map(cols.map((c, i) => [c.trim().toLowerCase(), i] as const).reverse());
+  const of = (cell: string) => rank.get((/^(.*?)(?:=| \[)/.exec(cell)?.[1] ?? cell).toLowerCase()) ?? cols.length;
+  return rows.map((r) => {
+    const m = /^( {2}row [^:]*: )(.*)$/.exec(r.text);
+    if (!m || m[2] === "(empty)") return r;
+    const cells = (m[2] ?? "").split("; ");
+    return { ...r, text: `${m[1]}${cells.map((c, i) => ({ c, i, k: of(c) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.c).join("; ")}` };
+  });
+}
+
+/** The most sideways passes one read of a table control makes for columns out of view. */
+const MAX_SIDEWAYS = 3;
+
+/** Rows `from` to `to` of a control, page by page, as the screen shows them now (a sideways pass of readRows). */
+async function rowsOf(source: RowSource, id: string, from: number, to: number): Promise<{ rows: Row[]; page: ReadPage } | undefined> {
+  const got = new Map<number, Row>();
+  let page: ReadPage | undefined;
+  let next = from;
+  for (let pages = 0; pages < MAX_PAGES && next <= to; pages++) {
+    if ((await source.scrollTo(next)) === false) break;
+    const now = await source.block();
+    if (!now) throw new ActionError(`No control "${id}" on this screen any more. Look at the screen again.`);
+    page = pageOf(now.block, now.screen);
+    let progress = false;
+    let last = -1;
+    for (const r of page.rows) {
+      last = Math.max(last, r.n);
+      if (r.n < from || r.n > to || got.has(r.n)) continue;
+      got.set(r.n, r);
+      progress = true;
+    }
+    if (!progress || last < next) break;
+    next = last + 1;
+    if (page.total !== undefined && next >= page.total) break;
+  }
+  return page ? { rows: [...got.values()], page } : undefined;
+}
+
+/**
  * Keeps only some columns of a page of a grid or a table control: `cols`
  * names them by column id or title (any case), by field part ("POSNR") or by
  * position (core/reads.ts pickColumns). A grid's head names its columns
@@ -168,13 +252,7 @@ const MAX_PAGES = 60;
 export function onlyColumns(page: Page, cols: string[]): Page {
   const want = cols.map((c) => c.trim().toLowerCase()).filter(Boolean);
   if (!want.length) return page;
-  // The columns a missing name is close to (its words in a column's id or title), when there are some: ten
-  // "Length" columns say more than all seventy (Astra's review, 2026-11-23).
-  const near = (names: string[], asked = want) => {
-    const words = asked.flatMap((w) => w.split(/[^a-z0-9]+/)).filter((w) => w.length > 1);
-    const close = names.filter((n) => words.some((w) => n.toLowerCase().includes(w)));
-    return close.length && close.length < names.length ? `the columns close to it are ${close.join(" | ")} (${close.length} of ${names.length})` : `its columns are ${names.join(" | ")}`;
-  };
+  const near = (names: string[], asked = want) => nearColumns(names, asked);
   const split = (row: string) => {
     const m = /^( {2}row \d+(?: \(cell row \d+\))?(?: \((?:selected|total)\))*: )(.*)$/.exec(row);
     return m ? { prefix: m[1] ?? "", body: m[2] ?? "" } : undefined;
@@ -571,6 +649,31 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   }
   if (!page || !read) throw new ActionError(`"${id}" could not be read.`);
   const table = page.kind === "table";
+  // Columns asked for on both sides of one page sideways (Web GUI draws only the columns in view): the read brought
+  // in some, and the others are read in more passes, the table scrolled sideways to them. Before, they were "no
+  // column" while the legend listed them as "more to the left" (VL03N, VA03 items, field test 2026-12-16, SAP-155).
+  let sideways: { rows: Row[]; missing: string[] } | undefined;
+  if (table && cols?.length && source.sideways && !(source.stuck?.() ?? false)) {
+    let { missing } = tableColumnsIn(page, cols);
+    if (missing.length) {
+      const found = cols.filter((c) => c.trim() && !missing.includes(c.trim()));
+      let rows = found.length ? onlyColumns({ ...page, rows: [...got.values()] }, found).rows : [...got.values()].map((r) => ({ ...r, text: r.text.replace(/^( {2}row [^:]*: ).*$/, "$1(empty)") }));
+      for (let k = 0; k < MAX_SIDEWAYS && missing.length; k++) {
+        if (!(await source.sideways(missing))) break;
+        const more = await rowsOf(source, id, from, to);
+        if (!more) break;
+        const still = tableColumnsIn(more.page, missing).missing;
+        const now = missing.filter((m) => !still.includes(m));
+        page = more.page;
+        read = more.page;
+        if (!now.length) break;
+        rows = withCells(rows, onlyColumns({ ...more.page, rows: more.rows }, now).rows);
+        missing = still;
+      }
+      // The cells in the order the read asked for them, not pass by pass.
+      sideways = { rows: inOrder(rows, cols), missing };
+    }
+  }
   // A table control goes back to where the screen had it: a read changes nothing on the screen (MM03 "Select
   // View(s)": a read left it scrolled, live 2026-11-23). Its rows keep their numbers either way.
   let at = read.first;
@@ -589,7 +692,14 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   // Nothing scrolled: what is not on show was not read, and is not said to be blank, missing or scrolled to.
   const stuck = source.stuck?.() ?? false;
   let said = "";
-  if (cols?.length) {
+  if (sideways) {
+    // The legend is the one of the screen as it is now; the names no pass found are said as a read says them.
+    const { missing } = sideways;
+    const { listed } = tableColumnsIn(page, missing);
+    if (missing.length) said = ` no column ${missing.map((m) => m.toLowerCase()).join(", ")}: ${nearColumns(listed, missing.map((m) => m.toLowerCase()))}.`;
+    got.clear();
+    for (const r of sideways.rows) got.set(r.n, r);
+  } else if (cols?.length) {
     const only = onlyColumns({ ...page, rows: [...got.values()] }, cols);
     const miss = stuck && only.said ? /no column (.+?)(?: in this \w+, so|:)/.exec(only.said)?.[1] : undefined;
     if (only.said) said = miss ? ` Column ${miss} is not on show: not read.` : ` ${only.said}.`;
