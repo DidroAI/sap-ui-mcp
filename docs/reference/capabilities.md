@@ -124,3 +124,5 @@ Its live checks, read-only on SAP S/4HANA, are not dated here yet.
 
 The guard and what it catches: [Safety model](../concepts/safety.md).
 What each verb does on each surface: [Actions](actions.md#support-by-surface).
+Which kinds of control each surface reads and acts on (fields, tables,
+trees, popups and more): [Coverage by control](coverage.md).
