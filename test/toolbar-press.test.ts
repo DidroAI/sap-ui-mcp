@@ -11,13 +11,16 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { normalizeAction } from "../src/core/action.js";
 import { compact } from "../src/core/compact.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
-import { namedToolbarButton, toolbarLines, toolbarPress } from "../src/core/toolbars.js";
+import { namedToolbarButton, ratedAgain, toolbarLines, toolbarPress } from "../src/core/toolbars.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import { assess as sapguiAssess } from "../src/sapgui/assess.js";
 import type { Control, Screen } from "../src/sapgui/facts.js";
 import { fullView } from "../src/sapgui/format.js";
 import { resolveStrict } from "../src/sapgui/resolve.js";
 import { assessAction as webAssess } from "../src/webgui/assess.js";
+import { FORMAT, type SapTest } from "../src/record/format.js";
+import { replay } from "../src/record/replay.js";
+import { connect } from "../src/sdk/index.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -263,5 +266,51 @@ describe("server: sap_act", () => {
     expect(r.error).toBe(true);
     expect(r.text).toContain('{"do":"toolbar","id":"shell","button":"<id in braces>"}. Its buttons: Find {btnSEARCH}, Cancel {btnCLOSE}.');
     expect(surface.log.some((x) => x.op === "act" || x.op === "assess")).toBe(false);
+  });
+});
+
+describe("SDK and replay: the same press", () => {
+  const fake = (full: string) => {
+    const surface = new FakeSurface("webgui");
+    surface.add({ id: "chrome:1", system: "XYZ", client: "100", transaction: "ZT02" }, { view: compact(full), fullView: full, assess: (a: Action) => webAssess(a, full, [], { language: "EN" }) });
+    return surface;
+  };
+  const recorded = (...actions: Action[]): SapTest =>
+    ({ format: FORMAT, name: "toolbar", recorded: { at: "now", surface: "webgui" }, start: {}, variables: {}, steps: actions.map((action) => ({ action })) }) as unknown as SapTest;
+
+  test("sap.act: judged and acted on as the toolbar button; Delete refused with writes off", async () => {
+    const surface = fake(TREE);
+    const sap = await connect({ surfaces: [surface], write: "off" });
+    await sap.act({ do: "press", id: BAR, button: "Search" });
+    expect(surface.log.find((x) => x.op === "act")?.action).toEqual({ do: "toolbar", id: BAR, button: "btnSEARCH" });
+    await expect(sap.act({ do: "press", id: BAR, button: "Delete" })).rejects.toThrow("may write");
+    expect(surface.log.filter((x) => x.op === "act")).toHaveLength(1);
+    await sap.close();
+  });
+
+  test("replay: judged and acted on as the toolbar button; Delete refused with writes off", async () => {
+    // A screen without a popup: replay closes popups before its first step.
+    const surface = fake(TREE);
+    const driver = await surface.open(surface.sessions[0]!.info);
+    await replay(driver, off, recorded({ do: "click", id: "shellcont[5]/shell", value: "btnF4" }), { pollMs: 5 });
+    expect(surface.log.find((x) => x.op === "act")?.action).toEqual({ do: "toolbar", id: "shellcont[5]/shell", button: "btnF4" });
+    const tree = fake(TREE);
+    const d2 = await tree.open(tree.sessions[0]!.info);
+    const r = await replay(d2, off, recorded({ do: "press", id: BAR, button: "btnDELETE" }), { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[0]?.failures?.[0]).toContain("refused: this action may write to SAP (toolbar button DELETE)");
+    expect(tree.log.find((x) => x.op === "assess")?.action).toEqual({ do: "toolbar", id: BAR, button: "btnDELETE" });
+    // Nothing of the toolbar was sent (replay goes to its start with "/n" on its own).
+    expect(tree.log.filter((x) => x.op === "act" && (x.action?.do === "toolbar" || x.action?.do === "press")).map((x) => x.action)).toEqual([]);
+  });
+
+  test("a repair's own rating of the press does not carry over to the button: rated again, and a commit stays one", async () => {
+    const full = TREE;
+    const driver = { assess: async (a: Action) => webAssess(a, full, [], { language: "EN" }) };
+    const del = { do: "toolbar", id: BAR, button: "btnDELETE" };
+    const search = { do: "toolbar", id: BAR, button: "btnSEARCH" };
+    expect((await ratedAgain(del, { risk: "navigate", reason: "press" }, driver, { writes: "off" })).risk).toBe("commit");
+    expect((await ratedAgain(search, { risk: "commit", reason: "completes a write" }, driver, { writes: "off" })).risk).toBe("commit");
+    expect((await ratedAgain(search, { risk: "navigate", reason: "press" }, driver, { writes: "off" })).risk).toBe("navigate");
   });
 });

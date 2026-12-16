@@ -7,7 +7,7 @@
  * refused it as "not on the screen", and the agent needed one or two calls to find {"do":"toolbar"}.
  */
 import { names } from "./ids.js";
-import { ActionError, type Driver } from "./types.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type Driver } from "./types.js";
 
 /** One button of a toolbar line: its text and its id (the braces). */
 export interface ToolbarEntry {
@@ -142,4 +142,13 @@ export async function namedToolbarButton<A extends { do: string; id?: unknown; b
   if (view !== undefined) return toolbarPress(action, view);
   if (action.button === undefined && action.value === undefined && action.key === undefined) return action;
   return toolbarPress(action, await driver.look({ compact: true }));
+}
+
+/**
+ * The rating of `action` once `namedToolbarButton` made it a toolbar action: a repair's own rating (`rated`) was of the
+ * press, so the button is rated again, and a press the repair rated a commit stays one (the stricter of the two).
+ */
+export async function ratedAgain(action: Action, rated: Assessment | undefined, driver: Pick<Driver, "assess">, options: AssessOptions): Promise<Assessment> {
+  const fresh = await driver.assess(action, options);
+  return rated?.risk === "commit" && fresh.risk !== "commit" ? { ...fresh, risk: "commit", reason: rated.reason } : fresh;
 }
