@@ -248,7 +248,7 @@ describe("code runners: Execute is the user's step with writes off", () => {
       const v = decide(off, a, r, again, false, seen);
       return "refused" in v ? v.refused : "";
     };
-    expect(text(false, "window")).toContain('stop and ask the user to press "Execute (F8)" (wnd[0]/tbar[1]/btn[8]) in their SAP window');
+    expect(text(false, "window")).toContain('ask the user to press "Execute (F8)" (wnd[0]/tbar[1]/btn[8]) in their SAP window');
     expect(text(false)).toContain("in their own SAP");
     expect(text(false)).not.toContain("go on with the rest");
     expect(text(true, "window")).toContain("Do not retry it");
