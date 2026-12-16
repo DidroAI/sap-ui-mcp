@@ -5,6 +5,7 @@
 import type { Locator } from "playwright-core";
 import { lookCall, ROW_CAP } from "../core/reads.js";
 import { NO_ROW_SELECTOR } from "../core/action.js";
+import type { Sideways } from "../core/rows.js";
 import { ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markRow, markSelector, nodeLine, type Scrolled, scrollControl } from "./page.js";
@@ -491,6 +492,55 @@ export async function columnsIntoView(
     now = await io.look();
   }
   return moved ? now : undefined;
+}
+
+/**
+ * One sideways pass of a read with "cols" (core/rows.ts readRows, SAP-155): scrolls table control `sid` toward
+ * the columns `cols` names that are out of view, one side at a time (right, then left), and stops at the first
+ * page that shows one of them. A side the table does not scroll to is given up for the other: the field case
+ * (VL03N, 2026-12-16) moved right one page and no further, while the columns to the left were one scroll away.
+ * `moved` when one came into view; `shifted` when the table moved at all; `left`
+ * and `right`, the names that are columns of the table still out of view, by side. Names that are no column are in neither.
+ */
+export async function columnsTowards(
+  session: WebGuiSession,
+  view: string,
+  sid: string,
+  cols: string[],
+  io: { scroll: (to: "right" | "left") => Promise<Scrolled | string>; look: () => Promise<string> } = { scroll: (to) => scrollTo(session, sid, to), look: () => look(session) },
+): Promise<Sideways> {
+  const at = cols.flatMap((name) => {
+    try {
+      return [{ name, c: tableColumn(view, sid, name) }];
+    } catch {
+      return [];
+    }
+  });
+  let now = view;
+  let shifted = false;
+  const sides = () => {
+    const shown = drawnColumns(now, sid);
+    const hi = shown.length ? Math.max(...shown) : -1;
+    const out = at.filter((x) => !shown.includes(x.c));
+    return { shown, left: out.filter((x) => x.c < hi), right: out.filter((x) => x.c > hi) };
+  };
+  const result = (moved: boolean): Sideways => {
+    const s = sides();
+    return { moved, shifted, left: s.left.map((x) => x.name), right: s.right.map((x) => x.name) };
+  };
+  if (!sides().shown.length) return result(false);
+  for (const way of ["right", "left"] as const) {
+    const aim = sides()[way];
+    for (let i = 0; aim.length && i < 12; i++) {
+      const r = await io.scroll(way).catch(() => "");
+      if (typeof r === "string" || r.first === r.from) break;
+      shifted = true;
+      now = await io.look();
+      const shown = drawnColumns(now, sid);
+      if (aim.some((x) => shown.includes(x.c))) return result(true);
+    }
+  }
+  return result(false);
 }
 
 /** Where a classic list of the view is scrolled to and how its rows are numbered, from its line. */

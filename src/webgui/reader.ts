@@ -35,7 +35,7 @@ import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -344,7 +344,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
         },
         stuck: () => !!unscrolled,
         // Columns asked for left and right of one page: the table scrolled sideways to the others, for one more pass.
-        sideways: async (names) => !!(await columnsIntoView(session, await look(session), sid, names).catch(() => undefined)),
+        sideways: async (names) => columnsTowards(session, await look(session), sid, names),
       },
       options.id,
       options.rows.from,
