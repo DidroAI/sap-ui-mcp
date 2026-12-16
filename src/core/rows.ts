@@ -498,6 +498,27 @@ export function skippedNote(before: Page | undefined, from: number): string {
   return ` The screen showed rows up to ${last}: row${a === b ? ` ${a} is` : `s ${a} to ${b} are`} not in this read ("rows":"${a}-${b}" reads ${a === b ? "it" : "them"}).`;
 }
 
+/**
+ * The title rows of a list whose reader does not say them (SAP GUI), measured as a read of "rows" measures them: the
+ * page on show and one a line further on (or back, at the end). The list is left on that second page. Undefined when
+ * the control is no scrolling list, or the two pages tell nothing (a list SAP holds where it is).
+ */
+export async function listTitleRows(source: RowSource): Promise<number | undefined> {
+  const now = await source.block();
+  if (!now) return undefined;
+  const one = pageOf(now.block, now.screen);
+  if (one.kind !== "list" || one.visible === undefined) return undefined;
+  const pages = [one];
+  const probe = async (row: number) => {
+    await source.scrollTo(row);
+    const b = await source.block();
+    if (b) pages.push(pageOf(b.block, b.screen));
+  };
+  await probe(one.first + 1);
+  if (pages[pages.length - 1]?.first === one.first && one.first > 0) await probe(one.first - 1);
+  return titleRowsOf(pages, one.titleRows ?? 0);
+}
+
 /** Reads lines `from` to `to` of a classic list: see the head of this file. */
 async function readList(source: RowSource, id: string, from: number, to: number, start: ReadPage, cols: string[] | undefined, skipped: string, prior: ReadPage | undefined): Promise<string> {
   const pages: ReadPage[] = [start];
@@ -628,7 +649,9 @@ async function readList(source: RowSource, id: string, from: number, to: number,
         ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
         : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
-  const scrolledTo = !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
+  // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
+  const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);
+  const scrolledTo = still ? "" : !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
   // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
   // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).
@@ -639,7 +662,7 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   const lastRow = count + shift - 1;
   const rest = !webgui && read0.length && !ends && to < lastRow ? ` Rows ${to + 1} to ${lastRow} are not in this read ("rows":"${to + 1}-${lastRow}" reads them).` : "";
   const note = read0.length
-    ? `  (rows ${Math.min(...read0)} to ${Math.max(...read0)} of ${count + shift};${scrolledTo}${left}${where}${moreTitles}${lastLine}${rest})`
+    ? `  (rows ${Math.min(...read0)} to ${Math.max(...read0)} of ${count + shift}${scrolledTo ? `;${scrolledTo}` : "."}${left}${where}${moreTitles}${lastLine}${rest})`
     : ends && from - shift > max
       ? `  (no rows ${from} to ${to}: row ${max + shift} is the list's last line with anything in it; SAP counts ${lineCount}, blank ones included)`
       : `  (no rows ${from} to ${to}: the list has ${count ? (shift ? `rows 0 to ${lastRow}` : `${count} lines`) : "fewer lines"})`;

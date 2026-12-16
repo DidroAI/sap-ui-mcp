@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
+import { scrollAddition } from "../../src/core/reads.js";
 import { readRows } from "../../src/core/rows.js";
 import { listHint } from "../../src/core/views.js";
 import type { Action } from "../../src/core/types.js";
@@ -54,9 +55,11 @@ async function surface() {
       if (op === "describe") return { found: false } as T;
       if (op === "act") {
         const a = params.action as { do: string; id?: string; to?: unknown };
+        const from = pos;
         if (a.do === "scroll" && typeof a.to === "number") pos = Math.max(0, Math.min(ME2L.lines.length - ME2L.shown, a.to));
         else acts.push(a);
-        return { done: true, first: pos } as T;
+        // As the host answers: SAP's scrollbar, which counts the lines below the title rows.
+        return { done: true, from, first: pos, visible: ME2L.shown, total: ME2L.lines.length } as T;
       }
       throw new HostError(`UNKNOWN_OP: ${op}`);
     },
@@ -87,9 +90,10 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     const { d, at } = await surface();
     const view = await d.look({ compact: true });
     const head = view.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
-    expect(head).toStartWith('usr  list  47 lines below its title rows (visible 16; all rows in one read: sap_look {"id":"usr","rows":"0-51"})');
+    // The call reads a page past the guessed end: a blank bottom row cannot make it end short (a read stops at the end).
+    expect(head).toStartWith('usr  list  47 lines below its title rows (visible 16; all rows in one read: sap_look {"id":"usr","rows":"0-66"})');
     expect(head).toContain('rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers');
-    const read = await d.look({ id: "usr", rows: { from: 0, to: 51 }, compact: true });
+    const read = await d.look({ id: "usr", rows: { from: 0, to: 66 }, compact: true });
     const rows = read.split("\n").filter((l) => l.startsWith("  row "));
     expect(rows.map((l) => /: (45\d{8}) \{1\}/.exec(l)?.[1]).filter(Boolean)).toEqual(["4500000028", "4500000613", "4500000614", "4500001184", "4500001264", "4500001265", "4500001385", "4500001456", "4500001762"]);
     // The rows the view showed keep their numbers in the read.
@@ -134,5 +138,54 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     const risky = await d.assess(dbl);
     expect(decide(off, dbl, risky, false, false, "window").run).toBe(false);
     expect(acts).toEqual([]);
+  });
+  test('scroll "to" takes the numbers "rows" gives: to 21 brings PO 4500001184 (row 21 of the read) to the top of the list', async () => {
+    const { d, acts, at } = await surface();
+    const read = await d.look({ id: "usr", rows: { from: 0, to: 66 }, compact: true });
+    expect(rowOf(read, 21)).toStartWith("  row 21: 4500001184 {1}");
+    const to = normalizeAction({ do: "scroll", id: "usr", to: 21 } as Action);
+    const judged = await d.assess(to);
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), to, judged, false, false, "window").run).toBe(true);
+    const answer = await d.act(asJudged(to, judged));
+    expect(answer).toBe("moved wnd[0]/usr to rows 21 to 36 of 52");
+    // Line 16 is the first line on the screen: the first row below the title rows is that PO.
+    expect(at()).toBe(16);
+    expect(rowOf(await d.look({ compact: true }), 5)).toStartWith("  row 5: 4500001184");
+    // Only scrolls were sent.
+    expect(acts).toEqual([]);
+  });
+
+  test("scroll's answer and its read hint name rows as \"rows\" numbers them: at the top, rows 0 to 20 are on the screen", async () => {
+    const { d } = await surface();
+    const first = await d.act(asJudged(normalizeAction({ do: "scroll", id: "usr", to: "first" } as Action), await d.assess(normalizeAction({ do: "scroll", id: "usr", to: "first" } as Action))));
+    expect(first).toBe("wnd[0]/usr is already there: rows 0 to 20 of 52");
+    const view = await d.look({ compact: true });
+    expect(scrollAddition(first, view, "")).toBe('nothing moved; not on screen: rows 21 to 51 (sap_look {"id":"wnd[0]/usr","rows":"21-51"})');
+    const next = normalizeAction({ do: "scroll", id: "usr", to: "next" } as Action);
+    const moved = await d.act(asJudged(next, await d.assess(next)));
+    expect(moved).toBe("moved wnd[0]/usr to rows 21 to 36 of 52");
+    // The view numbers screen rows once scrolled: its rows are not listed under the answer's numbers.
+    expect(scrollAddition(moved, await d.look({ compact: true }), "")).toBe("");
+    const last = normalizeAction({ do: "scroll", id: "usr", to: "last" } as Action);
+    expect(await d.act(asJudged(last, await d.assess(last)))).toBe("moved wnd[0]/usr to rows 36 to 51 of 52 (the end)");
+  });
+
+  test("a blank screen row at the bottom: the call the view gives still reads to the list's end in one read", async () => {
+    // A blank line placed at screen row 20 with the list at its top: the title rows guessed from the screen are 4, not 5.
+    const f = { ...ME2L, lines: [...ME2L.lines.slice(0, 15), "", ...ME2L.lines.slice(15)] };
+    const head = compact(listView(f, 0)).split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    const range = /"rows":"0-(\d+)"/.exec(head)?.[1];
+    expect(range).toBeDefined();
+    const out = await readRows(listSource(f), "usr", 0, Number(range));
+    expect(out).not.toContain("not in this read");
+    expect(out).toContain("4500001762 {1}");
+    expect(out.split("\n").at(-1)).toContain("Row 51 is the list's last line with anything in it");
+  });
+
+  test("a list that did not move is not said to be scrolled there", async () => {
+    const v = listView(ME2L, 0);
+    const out = await readRows({ scrollTo: async () => {}, block: async () => ({ block: v, screen: v }) }, "usr", 0, 66);
+    expect(out).not.toContain("scrolled there");
+    expect(out).not.toContain("scrolled back");
   });
 });

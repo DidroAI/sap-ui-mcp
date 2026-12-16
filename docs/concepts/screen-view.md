@@ -255,8 +255,8 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
 - A table control and a classic list count their rows on the screen: after
   a scroll the view says where they are scrolled to (`first 60`), and cell
   ids still count from the first row on screen.
-- A classic list numbers each row once, in the view, in `"rows"` and in
-  `row` of an action. On SAP GUI for Windows a row keeps the number the
+- A classic list numbers each row once, in the view, in `"rows"`, in
+  `row` of an action and in scroll `to` and its answer. On SAP GUI for Windows a row keeps the number the
   screen gives it with the list at its top, title rows included: ME2L's
   first order is row 5 in both. On Web GUI the rows count from the first
   line below the title rows, which show as `title N`. The list's line

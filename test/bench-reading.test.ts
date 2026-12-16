@@ -78,7 +78,7 @@ describe("3. rows have one number, the one rows= and actions take; the list's li
   });
   test("SAP GUI says no title rows: its rows keep the numbers the screen gives them at the top, which rows= takes too (SAP-143)", () => {
     const head = compact(listView(FBL5N, 0)).split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
-    expect(head).toStartWith('usr  list  56 lines below its title rows (visible 13; all rows in one read: sap_look {"id":"usr","rows":"0-72"})');
+    expect(head).toStartWith('usr  list  56 lines below its title rows (visible 13; all rows in one read: sap_look {"id":"usr","rows":"0-84"})');
     expect(head).toContain('rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers');
   });
 });

@@ -65,7 +65,8 @@ describe.skipIf(!exe)("SAP-127: Web GUI rows and scroll on a classic list with a
     expect(rowsOf(whole)).toEqual(ROWS);
     const all = await look({ compact: true, id: "usr", rows: { from: 0, to: 200 } });
     expect(rowsOf(all)).toEqual(ROWS);
-    expect(all.split("\n").at(-1)).toStartWith("  (rows 1 to 6 of 7;");
+    // Nothing scrolled: the read says no word of a scroll.
+    expect(all.split("\n").at(-1)).toStartWith("  (rows 1 to 6 of 7. ");
     // The batch's "rows":"0-0" after F8: no error, row 0 is the list's blank first line.
     const first = await look({ compact: true, id: "usr", rows: { from: 0, to: 0 } });
     expect(first).not.toContain("could not be read");
@@ -81,6 +82,7 @@ describe.skipIf(!exe)("SAP-127: Web GUI rows and scroll on a classic list with a
     const out = await look({ compact: true, id: "usr", rows: { from: 0, to: 200 } });
     expect(rowsOf(out)).toEqual(ROWS);
     expect(out).toContain("(not scrolled: the scrollbar of usr could not be read; only the rows on show were read)");
+    expect(out).not.toContain("now scrolled there");
     const err = await webguiActInFrame(tab.mainFrame(), { do: "scroll", id: "usr", to: "last" }).then(
       () => "",
       (e: unknown) => (e as Error).message,

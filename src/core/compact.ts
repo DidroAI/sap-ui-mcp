@@ -195,8 +195,9 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
 /**
  * The line of a list that scrolls and does not say its title rows (SAP GUI): its lines, and the call that reads
  * all its rows, numbered as the screen shows them with the list at its top. The title rows are the rows on the screen
- * past the page size (a guess: core/rows.ts measures them; a read past the list's end stops there, one short says
- * what is left). Undefined for a line in another form.
+ * past the page size, a guess that blank screen rows at the bottom make too low (core/rows.ts measures them): the call
+ * reads up to a page further, which no blank bottom can pass (a read past the list's end stops there). Undefined for a
+ * line in another form.
  */
 function screenList(text: string, id: string, lines: Map<number, unknown>): { text: string } | undefined {
   const m = /^(\d+) rows \(visible (\d+)((?:, first \d+)?);/.exec(text);
@@ -204,7 +205,7 @@ function screenList(text: string, id: string, lines: Map<number, unknown>): { te
   const total = Number(m[1]);
   const visible = Number(m[2]);
   const titles = Math.max(0, Math.max(...lines.keys()) + 1 - visible);
-  const last = titles + total - 1;
+  const last = titles + total - 1 + (visible - 1);
   if (!m[3] && visible >= total) return { text: `${total} lines below its title rows (visible ${visible}: all on the screen)` };
   const how = last < MAX_READ_ROWS ? `all rows in one read: ${lookCall(id, 0, last)}` : `read them from row 0, ${MAX_READ_ROWS} at a time: ${lookCall(id, 0, last)}`;
   return { text: `${total} lines below its title rows (visible ${visible}${m[3] ?? ""}; ${how})` };
