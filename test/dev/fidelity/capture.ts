@@ -21,8 +21,12 @@ import type { Driver, SessionInfo } from "../../../src/core/types.js";
 import { fioriSurface } from "../../../src/fiori/index.js";
 import { webguiSurface } from "../../../src/webgui/index.js";
 import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, onlyFilter, S4_WEBGUI_CORPUS } from "./corpus.js";
+import { fioriFactsOf, fioriMenus, wdaCapture, webguiDropdownMenus, webguiMenus } from "./capture-menus.js";
 import { guardedAct } from "./guarded.js";
+import { WebDynproDriver } from "../../../src/webdynpro/driver.js";
+import { WDA_CORPUS, type WdaScreenSpec } from "./wda-corpus.js";
 import { extractFioriRaw, extractWebguiRaw, findWebguiFrame } from "./raw-extractors.js";
+import { wdaRead } from "../../../src/webdynpro/driver.js";
 import { captureIsReusable, classicReadiness, dismissFirstUsePopups, popupValuesFromEnv } from "./screen-state.js";
 import type { AuditAction, AuditMethod, CaptureReadiness, ClassicScreenSpec, FioriScreenSpec, ScreenRecord } from "./types.js";
 
@@ -49,15 +53,15 @@ function parseArgs(argv: string[]) {
     const i = argv.indexOf(flag);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const method = get("--method") as "webgui" | "fiori" | undefined;
+  const method = get("--method") as "webgui" | "fiori" | "webdynpro" | undefined;
   const out = get("--out");
   const only = get("--only");
   const limit = get("--limit") ? Number(get("--limit")) : undefined;
   const system = get("--system");
   const corpus = get("--corpus");
   const skipExisting = argv.includes("--skip-existing");
-  if ((method !== "webgui" && method !== "fiori") || !out) {
-    throw new Error("Usage: capture.ts --method webgui|fiori --out <dir> [--corpus classic|s4-webgui] [--only <word|word>] [--limit N] [--system ecc|s4] [--skip-existing]");
+  if ((method !== "webgui" && method !== "fiori" && method !== "webdynpro") || !out) {
+    throw new Error("Usage: capture.ts --method webgui|fiori|webdynpro --out <dir> [--corpus classic|s4-webgui] [--only <word|word>] [--limit N] [--system ecc|s4] [--skip-existing]");
   }
   return { method, out: resolve(out), corpus, only: only ? onlyFilter(only) : undefined, limit, system, skipExisting };
 }
@@ -450,6 +454,22 @@ async function runWebgui(outDir: string, specs: ClassicScreenSpec[], systemLabel
         stepWarnings.push(`raw dump failed: ${(e as Error).message.split("\n")[0]}`);
       }
 
+      // SAP-9 (2026-12-16): the menu bar's entries as this page holds them, and each dropdown button's menu.
+      let menusJson: string | undefined;
+      try {
+        menusJson = JSON.stringify(await withTimeout(webguiMenus(page), 20_000, `${spec.id} menus`));
+      } catch (e) {
+        stepWarnings.push(`menus failed: ${(e as Error).message.split("\n")[0]}`);
+      }
+      if (full) {
+        const notes = await withTimeout(
+          webguiDropdownMenus({ driver, page, outDir, id: spec.id, system: sys, title: spec.title, target: spec.tcode, full }),
+          120_000,
+          `${spec.id} dropdown menus`,
+        ).catch((e: Error) => [`dropdown menus failed: ${e.message}`]);
+        stepWarnings.push(...notes.map((n) => `menu: ${n}`));
+      }
+
       if (spec.cleanup?.length) {
         for (const step of spec.cleanup) {
           assertSafeAction(step, { cancelsAfter: true });
@@ -483,6 +503,7 @@ async function runWebgui(outDir: string, specs: ClassicScreenSpec[], systemLabel
         rawNodes,
         timings,
       });
+      if (menusJson) writeFileSync(join(outDir, "webgui", spec.id, "menus.json"), menusJson);
       if (rec.ok) okCount++;
       const dt = ((Date.now() - tStart) / 1000).toFixed(1);
       const warn = stepWarnings.length ? ` [${stepWarnings.length} warn]` : "";
@@ -607,6 +628,25 @@ async function runFiori(outDir: string, specs: FioriScreenSpec[], systemLabel: s
         stepWarnings.push(`raw dump failed: ${(e as Error).message.split("\n")[0]}`);
       }
 
+      // SAP-9 (2026-12-16): the reader's own facts of each pressable control, and the popovers of the menu openers.
+      let factsJson: string | undefined;
+      if (rawJson && ok) {
+        const controls = (rawJson.controls as { id: string; type: string }[] | undefined) ?? [];
+        try {
+          const f = await withTimeout(fioriFactsOf(page, controls), 70_000, `${spec.id} facts`);
+          factsJson = JSON.stringify(f);
+          if (Object.keys(f.errors).length) stepWarnings.push(`facts: ${Object.keys(f.errors).length} controls without facts`);
+        } catch (e) {
+          stepWarnings.push(`facts failed: ${(e as Error).message.split("\n")[0]}`);
+        }
+        const notes = await withTimeout(
+          fioriMenus({ driver, page, outDir, id: spec.id, system: sys, title: spec.title, target: spec.app ?? "(same app)", controls }),
+          150_000,
+          `${spec.id} menus`,
+        ).catch((e: Error) => [`menus failed: ${e.message}`]);
+        stepWarnings.push(...notes.map((n) => `menu: ${n}`));
+      }
+
       if (spec.cleanup?.length) {
         for (const step of spec.cleanup) {
           assertSafeAction(step, { cancelsAfter: true });
@@ -645,6 +685,7 @@ async function runFiori(outDir: string, specs: FioriScreenSpec[], systemLabel: s
         rawNodes,
         timings,
       });
+      if (factsJson) writeFileSync(join(outDir, "fiori", spec.id, "facts.json"), factsJson);
       if (rec.ok) okCount++;
       const dt = ((Date.now() - tStart) / 1000).toFixed(1);
       const warn = stepWarnings.length ? ` [${stepWarnings.length} warn]` : "";
@@ -660,6 +701,83 @@ async function runFiori(outDir: string, specs: FioriScreenSpec[], systemLabel: s
   console.log(`Fiori done: ${okCount}/${specs.length} OK (${skipped} kept from an earlier run)`);
 }
 
+async function runWda(outDir: string, specs: WdaScreenSpec[], systemLabel: string, skipExisting: boolean) {
+  const cdp = process.env.SAP_CHROME_CDP || "http://127.0.0.1:9431";
+  const env = { ...process.env, SAP_CHROME_CDP: cdp, SAP_SURFACES: "webdynpro", SAP_WRITE: "off" };
+  const browser = await chromium.connectOverCDP(cdp, { noDefaults: true });
+  const pages = browser.contexts().flatMap((c) => c.pages());
+  const page = pages.find((p) => /webdynpro|webgui/i.test(p.url())) ?? pages.find((p) => !p.url().startsWith("about:"));
+  if (!page) throw new Error(`No logged-on page on ${cdp}`);
+  const origin = new URL(page.url()).origin;
+  const client = new URL(page.url()).searchParams.get("sap-client") ?? process.env.SAP_AUDIT_CLIENT ?? "";
+  const driver = new WebDynproDriver({ id: "audit", where: "audit tab", surface: "webdynpro" } as never, page, env);
+  console.log(`Web Dynpro capture: ${specs.length} screens on ${systemLabel} (${origin}, client ${client}) -> ${outDir}`);
+  let okCount = 0;
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]!;
+    if (skipExisting && alreadyCaptured(outDir, "webdynpro", spec.id)) {
+      okCount++;
+      continue;
+    }
+    const tStart = Date.now();
+    const stepWarnings: string[] = [];
+    let ok = true;
+    let error: string | undefined;
+    try {
+      if (!spec.fromPrev) {
+        const q = new URLSearchParams({ ...(client ? { "sap-client": client } : {}), "sap-language": "EN", ...(spec.config ? { "sap-wd-configId": spec.config } : {}) });
+        await page.goto(`${origin}/sap/bc/webdynpro/${spec.path}?${q}`, { waitUntil: "load", timeout: 60_000 });
+        const until = Date.now() + 60_000;
+        for (;;) {
+          await sleep(1000);
+          const r = await wdaRead(page.mainFrame());
+          if (r.facts?.logon) throw new Error("logon page: the session is not logged on");
+          if (r.page?.windows.some((w) => w.controls.length >= 2) && !r.loading) break;
+          if (Date.now() > until) throw new Error("the app's first screen did not come within 60 s");
+        }
+      }
+      for (const step of spec.steps ?? []) {
+        assertSafeAction(step, { cancelsAfter: false });
+        try {
+          await withTimeout(guardedAct(driver, step), 60_000, `${spec.id} ${JSON.stringify(step)}`);
+        } catch (e) {
+          stepWarnings.push(`${JSON.stringify(step)} -> ${(e as Error).message.split("\n")[0]}`);
+        }
+        await sleep(spec.settleMs ?? 800);
+      }
+    } catch (e) {
+      ok = false;
+      error = (e as Error).message;
+    }
+    let compact = "";
+    let full = "";
+    let screenshot: Buffer | undefined;
+    const timings = { lookCompactMs: 0, lookFullMs: 0, rawDumpMs: 0, screenshotMs: 0 };
+    let rawJson: Record<string, unknown> | undefined;
+    try {
+      compact = await withTimeout(driver.look({ compact: true }), 25_000, `${spec.id} compact`);
+      full = await withTimeout(driver.look({ compact: false }), 25_000, `${spec.id} full`);
+      screenshot = await withTimeout(page.screenshot({ type: "png" }), 15_000, `${spec.id} screenshot`);
+      const t0 = Date.now();
+      const r = await withTimeout(wdaCapture(page.mainFrame()), 180_000, `${spec.id} raw`);
+      rawJson = r.raw;
+      timings.rawDumpMs = Date.now() - t0;
+      stepWarnings.push(...r.notes.map((n) => `menu: ${n}`));
+    } catch (e) {
+      ok = false;
+      error = error ?? (e as Error).message;
+    }
+    const wdaPage = rawJson?.page as { windows?: { controls: unknown[] }[] } | undefined;
+    const controls = wdaPage?.windows?.reduce((n, w) => n + w.controls.length, 0) ?? 0;
+    const readiness: CaptureReadiness = ok && controls >= 2 ? { ready: true } : { ready: false, reason: error ?? `${controls} controls` };
+    const rec = writeScreenArtifacts({ readiness, outDir, method: "webdynpro" as AuditMethod, system: systemLabel, id: spec.id, title: spec.title, domain: "Web Dynpro" as ScreenRecord["domain"], target: spec.path, notes: spec.notes, ok: ok && controls >= 2, error, stepWarnings, compact, full, screenshot, rawJson, rawNodes: controls, timings });
+    if (rec.ok) okCount++;
+    console.log(`[${String(i + 1).padStart(2)}/${specs.length}] webdynpro/${spec.id.padEnd(28)} ${rec.ok ? "OK  " : "FAIL"} ${controls} controls ${Object.keys((rawJson?.menus as object) ?? {}).length} menus ${((Date.now() - tStart) / 1000).toFixed(1)}s${error ? ` ${error.slice(0, 120)}` : ""}${stepWarnings.length ? ` [${stepWarnings.length} warn]` : ""}`);
+  }
+  await browser.close().catch(() => {});
+  console.log(`Web Dynpro done: ${okCount}/${specs.length} OK`);
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   mkdirSync(opts.out, { recursive: true });
@@ -668,6 +786,11 @@ async function main() {
     if (opts.only) specs = specs.filter((s) => opts.only!.test(s.id) || opts.only!.test(s.tcode) || opts.only!.test(s.domain));
     if (opts.limit) specs = specs.slice(0, opts.limit);
     await runWebgui(opts.out, specs, opts.system ?? "", opts.skipExisting);
+  } else if (opts.method === "webdynpro") {
+    let specs = WDA_CORPUS.filter((s) => !opts.corpus || s.system === opts.corpus);
+    if (opts.only) specs = specs.filter((s) => opts.only!.test(s.id) || opts.only!.test(s.path));
+    if (opts.limit) specs = specs.slice(0, opts.limit);
+    await runWda(opts.out, specs, opts.system ?? "", opts.skipExisting);
   } else {
     let specs = FIORI_CORPUS;
     if (opts.only) specs = specs.filter((s) => opts.only!.test(s.id) || opts.only!.test(s.app ?? "") || opts.only!.test(s.domain));

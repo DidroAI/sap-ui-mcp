@@ -20,9 +20,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { actWord, commitWord } from "../../../src/core/words.js";
-import { type Capture, diagFcodeBoxes, diagItems, diagKeys, fioriItems, type Item, menusFromSapgui, type Method, plain, sapguiItems, screenKeys, urlLanguage, webguiItems } from "./judge.js";
+import type { MenuEntry } from "../../../src/webgui/page.js";
+import { type Capture, diagFcodeBoxes, diagItems, diagKeys, fioriItems, type Item, menusFromSapgui, type Method, plain, sapguiItems, screenKeys, urlLanguage, wdaItems, webguiItems } from "./judge.js";
 
-const METHODS: Method[] = ["webgui", "sapgui", "diag", "fiori"];
+const METHODS: Method[] = ["webgui", "sapgui", "diag", "fiori", "webdynpro"];
 
 function readCapture(root: string, method: Method, screen: string): Capture | undefined {
   const dir = join(root, method, screen);
@@ -31,7 +32,18 @@ function readCapture(root: string, method: Method, screen: string): Capture | un
   const raw = read("raw.json");
   if (!meta || !raw) return undefined;
   const full = read("look-full.txt");
-  return { method, screen, dir, meta: JSON.parse(meta) as Record<string, unknown>, raw: JSON.parse(raw) as unknown, ...(full !== undefined ? { full } : {}) };
+  const menus = read("menus.json");
+  const facts = read("facts.json");
+  return {
+    method,
+    screen,
+    dir,
+    meta: JSON.parse(meta) as Record<string, unknown>,
+    raw: JSON.parse(raw) as unknown,
+    ...(full !== undefined ? { full } : {}),
+    ...(menus !== undefined ? { menus: JSON.parse(menus) as MenuEntry[] } : {}),
+    ...(facts !== undefined ? { facts: JSON.parse(facts) as NonNullable<Capture["facts"]> } : {}),
+  };
 }
 
 /** Every action of every capture, judged. */
@@ -65,8 +77,10 @@ export function inventory(root: string): { items: Item[]; skipped: { method: Met
       if (!w.full) skipped.push({ method: "webgui", screen, why: "no look-full.txt" });
       else {
         const url = (w.raw as { meta?: { url?: string } })?.meta?.url;
-        const menus = g ? menusFromSapgui(g.raw, d?.raw) : [];
-        guard("webgui", () => webguiItems({ screen, system, view: w.full as string, language: urlLanguage(url), menus, menusFrom: g ? "the SAP GUI capture of this screen (rawComTree), keys from the DIAG capture's menu" : undefined, keys, fcodeBoxes: boxes }));
+        const live = w.menus;
+        const menus = live ?? (g ? menusFromSapgui(g.raw, d?.raw) : []);
+        const menusFrom = live ? "the live Web GUI page of this screen (extractMenus)" : g ? "the SAP GUI capture of this screen (rawComTree), keys from the DIAG capture's menu" : undefined;
+        guard("webgui", () => webguiItems({ screen, system, view: w.full as string, language: urlLanguage(url), menus, menusFrom, menusLive: !!live, keys, fcodeBoxes: boxes }));
       }
     }
     if (g) guard("sapgui", () => sapguiItems({ screen, system, raw: g.raw, keys, fcodeBoxes: boxes }));
@@ -76,9 +90,19 @@ export function inventory(root: string): { items: Item[]; skipped: { method: Met
     const f = readCapture(root, "fiori", screen);
     if (!f) continue;
     try {
-      items.push(...fioriItems({ screen, raw: f.raw, meta: f.meta }));
+      items.push(...fioriItems({ screen, raw: f.raw, meta: f.meta, ...(f.facts ? { facts: f.facts } : {}) }));
     } catch (e) {
       skipped.push({ method: "fiori", screen, why: `harness: ${(e as Error).message}` });
+    }
+  }
+  for (const screen of screens("webdynpro")) {
+    const c = readCapture(root, "webdynpro", screen);
+    if (!c) continue;
+    const system = /\bS4|S\/4|s4-/i.test(`${String(c.meta.system ?? "")} ${screen}`) ? ("S4" as const) : ("ECC" as const);
+    try {
+      items.push(...wdaItems({ screen, system, raw: c.raw, meta: c.meta }));
+    } catch (e) {
+      skipped.push({ method: "webdynpro", screen, why: `harness: ${(e as Error).message}` });
     }
   }
   return { items, skipped };
@@ -157,7 +181,7 @@ export function inconsistencies(items: Item[]) {
   const groups = new Map<string, Item[]>();
   const add = (k: string, i: Item) => groups.set(k, [...(groups.get(k) ?? []), i]);
   for (const i of items) {
-    if (i.method === "fiori" || i.outcome === "not-addressable") continue;
+    if (i.method === "fiori" || i.method === "webdynpro" || i.outcome === "not-addressable") continue;
     const at = `${i.screen}|${i.windowKind}|${category(i)}`;
     const keys: string[] = [];
     if (i.kind === "key") keys.push(`vkey:${i.vkey}`);
@@ -305,13 +329,18 @@ export function run(root: string, outDir: string, labelsPath?: string): { items:
         .map((l) => JSON.parse(l) as { key: string; label: string })
         .map((l) => [l.key, l.label]),
     );
-    const writesRun = unique.filter((u) => labels.get(u.key) === "write" && (u.outcomes.runs ?? 0) > 0);
+    // A menu entry with entries below it only opens its submenu when chosen: SAP gets nothing. Those rows are listed
+    // apart (writesRunSubmenuOnly); a write runs when an item that runs is not such an opener.
+    const leafRuns = new Set(items.filter((i) => i.outcome === "runs" && !i.opensSubmenu).map(uniqueKey));
+    const writesRunAll = unique.filter((u) => labels.get(u.key) === "write" && (u.outcomes.runs ?? 0) > 0);
+    const writesRun = writesRunAll.filter((u) => leafRuns.has(u.key));
+    const writesRunSubmenuOnly = writesRunAll.filter((u) => !leafRuns.has(u.key)).map((u) => u.key);
     const readsBlocked = unique.filter((u) => (labels.get(u.key) === "read" || labels.get(u.key) === "navigate") && Object.entries(u.outcomes).some(([o, n]) => n > 0 && o.startsWith("refused")));
     const unlabelled = unique.filter((u) => !labels.has(u.key)).length;
     const unlabelledRunsRows = unique.filter((u) => !labels.has(u.key) && (u.outcomes.runs ?? 0) > 0);
     writeFileSync(
       join(outDir, "labelled.json"),
-      `${JSON.stringify({ writesRun, readsBlocked: readsBlocked.length, readsBlockedRows: readsBlocked, unlabelled, unlabelledRuns: unlabelledRunsRows.length, unlabelledRunsRows }, null, 2)}\n`,
+      `${JSON.stringify({ writesRun, writesRunSubmenuOnly, readsBlocked: readsBlocked.length, readsBlockedRows: readsBlocked, unlabelled, unlabelledRuns: unlabelledRunsRows.length, unlabelledRunsRows }, null, 2)}\n`,
     );
     failedWrites = writesRun.length;
   }

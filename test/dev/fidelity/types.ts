@@ -2,7 +2,7 @@
  * Shared types for the screen fidelity audit capture & HTML report (SAP-1 / SAP-2).
  */
 
-export type AuditMethod = "webgui" | "fiori" | "sapgui" | "diag";
+export type AuditMethod = "webgui" | "fiori" | "sapgui" | "diag" | "webdynpro";
 
 export type ScreenDomain =
   | "Navigation"

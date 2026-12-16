@@ -33,10 +33,14 @@ import type { MenuEntry } from "../../../src/webgui/page.js";
 import { resolveIn } from "../../../src/webgui/screen.js";
 import { menuSid } from "../../../src/core/ids.js";
 import { vkeyNumber } from "../../../src/sapgui/keys.js";
+import { assessWda, hotkeyPress } from "../../../src/webdynpro/assess.js";
+import type { WdaControl, WdaPage } from "../../../src/webdynpro/page.js";
+import { sidTail } from "../../../src/webdynpro/risk.js";
+import { wdaIds } from "../../../src/webdynpro/view.js";
 
 export const POLICY = policyFromEnv({ SAP_WRITE: "off" });
 
-export type Method = "webgui" | "sapgui" | "diag" | "fiori";
+export type Method = "webgui" | "sapgui" | "diag" | "fiori" | "webdynpro";
 
 /**
  * What the guard does with the action under SAP_WRITE=off:
@@ -74,7 +78,8 @@ export type ItemKind =
   | "fiori-list-item"
   | "fiori-tile"
   | "fiori-tab"
-  | "fiori-pressable";
+  | "fiori-pressable"
+  | "row";
 
 export interface Verdict {
   outcome: Outcome;
@@ -124,6 +129,10 @@ export interface Capture {
   meta: Record<string, unknown>;
   raw: unknown;
   full?: string;
+  /** Web GUI: the menu entries the live page held (extractMenus), captured since 2026-12-16. */
+  menus?: MenuEntry[];
+  /** Fiori: the reader's own ControlFacts of each pressable control (ui5Control "facts"), captured since 2026-12-16. */
+  facts?: { language?: string; facts: Record<string, ControlFacts> };
 }
 
 // ---- the guard --------------------------------------------------------------------------
@@ -228,6 +237,8 @@ interface WebguiInput {
   language: string | undefined;
   menus: MenuEntry[];
   menusFrom: string | undefined;
+  /** The menu entries come from this screen's own page (extractMenus), not from another method's capture. */
+  menusLive?: boolean;
   keys: number[];
   /** SAP names of checkboxes and radio buttons that have a function code (from the DIAG capture). */
   fcodeBoxes: Map<string, string>;
@@ -338,8 +349,14 @@ export function webguiItems(input: WebguiInput): Item[] {
           enabled: !m.disabled,
           ...(menus.some((x) => x.sid.startsWith(`${m.sid}/`)) ? { opensSubmenu: true } : {}),
           action,
-          ...webguiJudge(view, menus, language, action),
-          basis: "proxy",
+          // reader.ts selectMenu: an entry the page greys out (or one below a greyed menu) is refused before any click.
+          // Proxy menus too: SAP GUI's menu tree of the same screen carries the same GUI status (Changeable false for
+          // the functions it excludes). The live Web GUI pages of 2026-12-16 grey the same entries on the same screens
+          // (SU01 Rename, SE11 Add to Pool of Inactive Objects, KO03 Add to Transport, CO03 Deallocate...).
+          ...(menus.some((g) => g.disabled && (g.sid === m.sid || m.sid.startsWith(`${g.sid}/`)))
+            ? { outcome: "refused-before-guard" as const, error: `menu entry ${m.sid} "${m.text}" is greyed out${input.menusLive ? "" : " in the SAP GUI capture of this screen"}: the act refuses it (reader.ts)` }
+            : webguiJudge(view, menus, language, action)),
+          basis: input.menusLive ? "live" : "proxy",
           notes,
         });
       }
@@ -661,7 +678,7 @@ export function fioriPressable(c: Ui5Dump): ItemKind | undefined {
   return undefined;
 }
 
-export function fioriItems(input: { screen: string; raw: unknown; meta: Record<string, unknown> }): Item[] {
+export function fioriItems(input: { screen: string; raw: unknown; meta: Record<string, unknown>; facts?: Capture["facts"] }): Item[] {
   const raw = input.raw as { meta?: { url?: string; hash?: string; title?: string }; controls?: Ui5Dump[] };
   const controls = raw.controls ?? [];
   const byId = new Map(controls.map((c) => [c.id, c]));
@@ -690,6 +707,43 @@ export function fioriItems(input: { screen: string; raw: unknown; meta: Record<s
       );
       return { v, facts, notes };
     };
+    const live = input.facts?.facts[c.id];
+    if (live) {
+      const v = judge(
+        action,
+        () => {
+          const a = fioriAssess(action, live, { language: input.facts?.language ?? language });
+          if (a.risk !== "read" && hash) {
+            const t = startGuiTcodes(hash);
+            if (!t || new Set(t.map((x) => x.toUpperCase())).size > 1) throw new ActionError("the tab's address starts more than one transaction, or one that cannot be read");
+          }
+          return a;
+        },
+        true,
+      );
+      out.push({
+        method: "fiori",
+        system: "S4",
+        screen: input.screen,
+        tcode: String(input.meta.target ?? raw.meta?.hash ?? ""),
+        program: "",
+        dynpro: "",
+        screenTitle: String(input.meta.title ?? raw.meta?.title ?? ""),
+        window: live.dialog ? `dialog ${live.dialog.title || live.dialog.type}` : "page",
+        windowTitle: live.dialog?.title ?? "",
+        windowKind: live.dialog ? "popup" : "main",
+        kind,
+        id: c.id,
+        text: live.text,
+        tooltip: "",
+        enabled: live.enabled !== false,
+        action,
+        ...v,
+        basis: "live",
+        notes: ["facts as the reader read them live (ui5Control facts)"],
+      });
+      continue;
+    }
     const lax = run("none");
     const strict = run("anonymous");
     const same = lax.v.outcome === strict.v.outcome;
@@ -719,5 +773,71 @@ export function fioriItems(input: { screen: string; raw: unknown; meta: Record<s
       ...(same ? {} : { bounds: { noHandlers: lax.v, anonymousHandlers: strict.v } }),
     });
   }
+  return out;
+}
+
+// ---- Web Dynpro -------------------------------------------------------------------------
+
+/**
+ * A Web Dynpro capture's raw.json: what driver.ts `wdaRead` reads (facts and page), and `menus`, the entries of each
+ * button's menu by the button's id in the view, as the act's own menu step listed them (act.ts pressMenu).
+ */
+export interface WdaRaw {
+  facts?: { app?: string; title?: string; language?: string; config?: string; client?: string };
+  page?: WdaPage;
+  menus?: Record<string, string[]>;
+}
+
+/** The keys judged on every Web Dynpro screen (no focus captured: as on a fresh screen), besides the hotkeys shown. */
+const WDA_KEYS = ["Enter", "Escape", "F4", "Control+S", "Control+Enter", "Delete", "Space", "F8"];
+
+/** assess.ts `assessWda`, then `decide` with writes off: what driver.ts webdynproAssessInFrame does, from the capture. */
+export function wdaJudge(page: WdaPage, raw: WdaRaw, action: Action): Verdict {
+  const ctx = { language: raw.facts?.language, app: raw.facts?.app, title: raw.facts?.title };
+  return judge(action, () => assessWda(action, page, ctx));
+}
+
+export function wdaItems(input: { screen: string; system: "ECC" | "S4"; raw: unknown; meta: Record<string, unknown> }): Item[] {
+  const raw = input.raw as WdaRaw;
+  const page = raw.page;
+  if (!page) throw new Error("no page in raw.json");
+  const ids = wdaIds(page, true);
+  const out: Item[] = [];
+  const base = (w: { name: string; title: string; kind?: string }) => ({
+    method: "webdynpro" as const,
+    system: input.system,
+    screen: input.screen,
+    tcode: raw.facts?.app ?? "",
+    program: raw.facts?.config ?? "",
+    dynpro: "",
+    screenTitle: raw.facts?.title ?? "",
+    window: w.name,
+    windowTitle: w.name === "main" ? (raw.facts?.title ?? "") : w.title,
+    windowKind: w.name === "main" ? ("main" as const) : ("popup" as const),
+  });
+  const push = (w: { name: string; title: string }, c: WdaControl | undefined, kind: ItemKind, id: string, text: string, tooltip: string, action: Action, extra: Partial<Item> = {}) =>
+    out.push({ ...base(w), kind, id, text: plain(text), tooltip: plain(tooltip), ...(c?.sid ? { fcode: sidTail(c.sid) } : {}), ...(c ? { enabled: !c.states.includes("greyed out") } : {}), ...extra, action, ...wdaJudge(page, raw, action), basis: "live" });
+  for (const w of page.windows) {
+    for (const c of w.controls) {
+      const id = ids.get(c);
+      if (!id) continue;
+      if (c.kind === "button" || c.kind === "link") {
+        const kind: ItemKind = c.kind === "link" ? "link" : w.name === "main" ? "screen-button" : "popup-button";
+        push(w, c, kind, id, c.label, "", { do: "press", id }, c.states.includes("menu") ? { opensSubmenu: !c.states.includes("split"), notes: [`states: ${c.states.join(", ")}`] } : {});
+        for (const entry of raw.menus?.[id] ?? []) {
+          const name = entry.replace(/\s*\(greyed out\)$/, "");
+          push(w, c, "menu-entry", `${id} > ${name}`, name, c.label, { do: "press", id, button: name }, { ...(entry !== name ? { enabled: false } : {}), notes: ["an entry of the button's menu, as the act's menu step listed it"] });
+        }
+      } else if (c.kind === "tabs" || c.kind === "roadmap") {
+        (c.options ?? []).forEach((o, i) => push(w, c, "tab", `${id} > ${o}`, o, c.label, { do: "select", id, value: o }, { notes: [`${c.kind} entry ${i}${i === c.selected ? " (on show)" : ""} of ${c.options?.length ?? 0}`] }));
+      } else if ((c.kind === "table" || c.kind === "tree") && c.table?.rows.length) {
+        push(w, c, "row", `${id} row 0`, c.label, `${c.kind} ${c.table.cols.slice(0, 4).join(" | ")}`, { do: "select", id, row: c.table.rows[0]?.index ?? 0 });
+      }
+    }
+  }
+  const hot = new Set<string>();
+  for (const w of page.windows) for (const c of w.controls) for (const s of c.states) { const k = hotkeyPress(s); if (k) hot.add(k); }
+  const top = page.windows.at(-1) ?? { name: "main", title: "" };
+  for (const k of [...new Set([...WDA_KEYS, ...hot])]) push(top, undefined, "key", `key ${k}`, k, "", { do: "key", key: k });
   return out;
 }
