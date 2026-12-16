@@ -37,7 +37,7 @@ import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
-import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
+import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
@@ -488,7 +488,10 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       a.do === "press" && before && session.posts !== mark && (await session.frame.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
         ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
         : undefined;
-    let note = [asked ?? done, ...(nothing ? [nothing] : []), ...files].join("\n");
+    // A row of a value help that takes none (its OK greyed out): said now, not after Enter or OK has failed (SAP-158).
+    const hitList = a.do === "grid" ? topPopup(before) : undefined;
+    const only = hitList && String(resolved.id) === `wnd[${hitList.n}]/shell/gridRESULT` ? showOnlyHint(hitList) : "";
+    let note = [asked ?? done, ...(nothing ? [nothing] : []), ...(only ? [only] : []), ...files].join("\n");
     // Said with the note, as a fact and not as its words: a batch reads it (batch.ts stopAfter, SAP-144).
     session.stayedInPage = !!nothing && session.posts === mark && session.allPosts === markAll && session.windowsOpened === windows;
     // SAP answered in another browser window (the Fiori launchpad, a document): the agent is told, this tab is the session still.
@@ -695,6 +698,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const hit = popupButton(view, raw, (await focusOf(session))?.sid);
         const label = (c: { id: string; text: string }) => `${c.id} "${clean(c.text)}"`;
         if (hit?.control) {
+          // A greyed-out button takes no click: the click would wait 10 s and fail (SAP-158, a value help's OK).
+          if (/\(greyed out\b/.test(hit.control.text)) {
+            const p = topPopup(view);
+            throw new ActionError(`key ${k} was not sent: on this popup it presses ${hit.control.id}, which is greyed out. ${(p && showOnlyHint(p)) || "SAP does not offer it now: look at the popup."}`);
+          }
           await clickForRoundtrip(session, hit.control.id);
           return `key ${k} (pressed ${label(hit.control)})`;
         }
@@ -872,7 +880,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
   const { loc, c } = await locate(session, id);
   if (c.type === "GuiHtmlViewer" && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(viewerClick(c.sid, a.do));
   // A greyed-out button or tab takes no click: Playwright would wait for it for its whole timeout.
-  if (c.disabled && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(greyedOut(`${c.sid}`));
+  if (c.disabled && /^(press|click|select|dblclick)$/.test(a.do)) {
+    const p = /\/shell\/gridRESULT\/tbar\/btnCOPY$/.test(c.sid) ? topPopup(await freshView(session).catch(() => "")) : undefined;
+    const only = p ? showOnlyHint(p) : "";
+    throw new ActionError(only ? `${c.sid} is greyed out, so nothing was clicked. ${only}` : greyedOut(`${c.sid}`));
+  }
   switch (a.do) {
     case "set": {
       if (c.type === "GuiCalendar") {

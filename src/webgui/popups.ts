@@ -146,10 +146,24 @@ export function cancelAsked(before: string, after: string, id: string): string |
   return `${id} "${label}" was clicked, and SAP answered with ${popupName(after, now)}, which may be about leaving: read its question before answering.`;
 }
 
+/**
+ * A value help whose hit list takes no row: its OK (btnCOPY) greyed out, as SAP draws it when the field it was opened
+ * for takes no input (WE20's partner type on S/4, SAP-158: Enter and OK each waited 10 s). What to do instead, with
+ * the popup's Cancel; "" for any other popup.
+ */
+export function showOnlyHint(p: Popup): string {
+  const copy = p.lines.find((l) => l.startsWith(`wnd[${p.n}]/shell/gridRESULT/tbar/btnCOPY  button`));
+  if (!copy || !/\(greyed out\b/.test(copy)) return "";
+  const cancel = p.lines.map((l) => /^(\S+) {2}button {2}(.*)$/.exec(l)).find((m) => m && (/\/btnCLOSE$/.test(m[1] ?? "") || /^Cancel\b/.test(m[2] ?? "")))?.[1];
+  return `This value help only shows values: its OK (btnCOPY) is greyed out, so SAP takes no row from it (the field it was opened for takes no input here). Read the values from its list, then close it${cancel ? ` with ${cancel}` : ""}.`;
+}
+
 /** For a value help's hit list: how a row is taken, said after a key that did nothing there. Empty elsewhere. */
 export function hitListHint(p: Popup): string {
   const grid = `wnd[${p.n}]/shell/gridRESULT`;
   if (!p.lines.some((l) => l.startsWith(`${grid}  grid`))) return "";
+  const only = showOnlyHint(p);
+  if (only) return ` ${only}`;
   const copy = p.lines.some((l) => l.startsWith(`${grid}/tbar/btnCOPY  button`));
   return ` To take a row of its hit list, ${copy ? "select it and press btnCOPY, or " : ""}double-click it ({"do":"grid","id":"${grid}","row":N,"how":"double"}).`;
 }

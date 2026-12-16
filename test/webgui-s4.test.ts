@@ -325,6 +325,30 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(await pressed()).toEqual(["OK"]);
   });
 
+  test("SAP-158: a value help whose OK is greyed out (opened on a field that takes no input) says so at once: Enter and OK click nothing, a row says it", async () => {
+    // Field test 2026-12-16, WE20 on S/4: F4 on the read-only partner type, a double-click on a row, then Enter and OK
+    // each answered "The click on the control did not go through within 10 s".
+    const showOnly = VALUE_HELP.replace(
+      `<div id="NSH2_copy" ct="B" role="button"`,
+      `<div id="NSH2_copy" ct="B" role="button" class="lsButton--disabled" aria-disabled="true"`,
+    );
+    await load(showOnly);
+    expect(await fullView()).toContain(`${G}/tbar/btnCOPY  button  OK  (greyed out: SAP does not offer it now)`);
+    const t0 = Date.now();
+    const row = await act({ do: "grid", id: G, row: 1, how: "select" });
+    expect(row).toContain("This value help only shows values: its OK (btnCOPY) is greyed out, so SAP takes no row from it");
+    expect(row).toContain("then close it with wnd[2]/shell/tbar/btnCLOSE.");
+    expect(await refusal(act({ do: "key", key: "Enter" }))).toBe(
+      `key Enter was not sent: on this popup it presses ${G}/tbar/btnCOPY, which is greyed out. This value help only shows values: its OK (btnCOPY) is greyed out, so SAP takes no row from it (the field it was opened for takes no input here). Read the values from its list, then close it with wnd[2]/shell/tbar/btnCLOSE.`,
+    );
+    expect(await refusal(act({ do: "press", id: "btnCOPY" }))).toStartWith(`${G}/tbar/btnCOPY is greyed out, so nothing was clicked. This value help only shows values`);
+    expect(await pressed()).toEqual([]);
+    // Said at once: no click waited for the button.
+    expect(Date.now() - t0).toBeLessThan(2500);
+    expect(await act({ do: "press", id: "btnCLOSE" })).toBe("pressed wnd[2]/shell/tbar/btnCLOSE");
+    expect(await pressed()).toEqual(["Cancel"]);
+  });
+
   test("Enter in a filter of the value help presses Go, never OK; with no row selected, Enter presses nothing", async () => {
     await load(VALUE_HELP);
     expect(await act({ do: "set", id: "crit1806", value: "1000002" })).toBe("set wnd[2]/shell/critcol/crit1806");
