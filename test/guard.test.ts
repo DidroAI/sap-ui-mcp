@@ -315,6 +315,16 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     expect(rule).toContain("where it says stop, ask the user to press the control it names and stay;");
     expect(rule).toContain("where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n)");
   });
+  test("the instructions with writing on: a value the task leaves open is asked, not picked (SAP-166, INV-09)", () => {
+    const ask = "If the task leaves a value open (two entries match its words), ask the user which before you save; do not pick one.";
+    const on = writeRule(policyFromEnv({ SAP_WRITE: "on" }));
+    expect(on).toContain("runs: writing is on");
+    expect(on).toContain(ask);
+    expect(on.length).toBeLessThan(260);
+    // Writing off: the write is refused anyway and the user saves; the rule stays as it was.
+    expect(writeRule(off)).not.toContain(ask);
+    expect(writeRule(off)).toContain("is refused: the user has set writing off");
+  });
 });
 
 describe("an open that may go on to a Web Dynpro application (SAP-139, orApp)", () => {
