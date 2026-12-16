@@ -19,7 +19,7 @@ import type { Recorder } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import { codeOf } from "./sdk/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
-import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
+import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 
 /** What the guard said about an action on a session: the return type of server.ts judge, defined here only. */
 export type Judged =
@@ -187,6 +187,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const lines: string[] = [];
     const codes: string[] = [];
     let ran = 0;
+    /** An action sent the screen to SAP: the status bar is said, even unchanged (answers.ts withStatus). */
+    let submitted = false;
     /** Why the batch ended early (`why`: one word for code); `error` when an action failed or was refused; `next` is the first action after the one it names. */
     let end: { why: string; text: string; error: boolean; next: number } | undefined;
     let note: string | undefined;
@@ -448,6 +450,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const tabMiss = tabReadBack(acting, view);
       const said = tabMiss || okcodePopup(acting, before.text, view) || startScreenNote(acting, before.text, view);
       if (said) lines[lines.length - 1] += ` (${said})`;
+      // A step that sent the screen to SAP: the answer says the status bar, also a message the same as before.
+      if (submits(acting, driver.stayedInPage?.() === true)) submitted = true;
       const stop = stopAfter(acting, before, after, s.expect, driver.stayedInPage?.() === true) ?? (tabMiss && next ? { why: "tab" as const, text: tabMiss } : undefined);
       const readsNext = !!steps[i + 1]?.read;
       const seenView = view;
@@ -499,7 +503,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         const acted = views.acted(id, v, whole);
         // Printed by look steps on this very screen: not again (after-look.ts). Not with full: the agent asked for the screen whole.
         const unchanged = whole ? [] : looks.filter((x) => x.view === v);
-        const shown = withStatus(sinceLooks(acted, unchanged), v);
+        const shown = withStatus(sinceLooks(acted, unchanged), v, submitted);
         const top = statusTop(shown, v);
         screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
         for (const x of extras) {

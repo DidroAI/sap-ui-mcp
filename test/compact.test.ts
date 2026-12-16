@@ -577,7 +577,7 @@ describe("compact: the columns a table control's reader says are on screen (Web 
   });
   test("fixed columns, then the part scrolled to: the ones between are to the left", () => {
     const out = compact(view("0,4-5", [`${T}/btnZ-STATE[0,0]  button  Status`, `${T}/ctxtZ-COST[5,0]  field  Cost object = "C1"  (edit)`]));
-    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 4 Segment, 5 Cost object=ctxtZ-COST; 3 more to the left (columns 1-3; scroll "to":"left"): Account, Text, Amount');
+    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 4 Segment, 5 Cost object=ctxtZ-COST; 3 more to the left (columns 1-3; set and sap_look reach them by "col"/"cols" title; or scroll "to":"left"): Account, Text, Amount');
   });
   test("no cell drawn: the columns on screen still say which are scrolled out", () => {
     expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (columns 2-5; set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Text, Amount, Segment, Cost object');

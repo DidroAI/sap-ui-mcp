@@ -486,11 +486,11 @@ function legend(t: Table, foldEmpty = false): string {
   // The empty columns by title (an agent asked for one sees it is there and blank), without ids: the view of the table names them.
   const out = [`  columns: ${parts.join(", ")}${empty.length ? `; empty and read-only in these rows: ${names(empty)}` : ""}`];
   // Their numbers, as "cols" takes them: a search reads them by number (core/rowsearch.ts), and "cols" names one so.
-  if (left.length) out.push(`; ${left.length} more to the left (columns ${spans(left.map((c) => c.i))}; scroll "to":"left"): ${names(left)}`);
-  // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
-  // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
-  const reach = t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"` : `scroll "to":"right"`;
-  if (right.length) out.push(`; ${right.length} more to the right (columns ${spans(right.map((c) => c.i))}; ${reach}): ${names(right)}`);
+  // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols",
+  // either way (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set; SAP-155).
+  const reach = (to: string) => (t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"${to}"` : `scroll "to":"${to}"`);
+  if (left.length) out.push(`; ${left.length} more to the left (columns ${spans(left.map((c) => c.i))}; ${reach("left")}): ${names(left)}`);
+  if (right.length) out.push(`; ${right.length} more to the right (columns ${spans(right.map((c) => c.i))}; ${reach("right")}): ${names(right)}`);
   if (t.off.size) {
     // Off screen, with their cells read (SAP GUI): one call reads them, no scroll (VA03's items: 88 of 103 columns).
     const off = [...t.off].sort((a, b) => a - b);

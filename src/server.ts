@@ -18,7 +18,7 @@ import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
-import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
+import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
@@ -1043,7 +1043,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const v = await d.look({ compact: true });
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.acted(session, v, whole), v);
+    const shown = withStatus(views.acted(session, v, whole), v, submits(action, d.stayedInPage?.() === true));
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));

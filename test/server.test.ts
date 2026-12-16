@@ -473,6 +473,48 @@ describe("the answer to an action", () => {
     expect(withStatus("NO CHANGE", "x\nsbar  status  S: Order saved")).toBe("NO CHANGE");
   });
 
+  test("after a step sent to SAP, its status message is said even when it is the same as before (SAP-156)", () => {
+    const view = "TRANSACTION SE16  PROGRAM /1BCDWB/DBT030  SCREEN 1000\nsbar  status  S: No table entries found for specified key";
+    expect(withStatus("NO CHANGE on the screen.", view, true)).toBe("NO CHANGE on the screen.\n= sbar  status  S: No table entries found for specified key");
+    expect(withStatus("NO CHANGE on the screen.", view, false)).toBe("NO CHANGE on the screen.");
+    // Said once: a diff that has the line already.
+    expect(withStatus("~ sbar  status  S: No table entries found for specified key", view, true)).toBe("~ sbar  status  S: No table entries found for specified key");
+  });
+
+  /** SE16's selection screen, after an F8 that found nothing (field test 2026-12-16, ecc-gl-140000). */
+  function se16(konts: string, konth: string): string {
+    const fields = Array.from({ length: 20 }, (_, i) => `txtI${i + 10}-LOW  field  F${i} = ""  (edit)`);
+    return ["TRANSACTION SE16  PROGRAM /1BCDWB/DBT030  SCREEN 1000", ...fields, `ctxtI6-LOW  field  KONTS = "${konts}"  (edit)  (f4)`, `ctxtI7-LOW  field  KONTH = "${konth}"  (edit)  (f4)`, "sbar  status  S: No table entries found for specified key"].join("\n");
+  }
+
+  test("F8 that brings the same message again: the answer says it (SAP-156)", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA" }, { view: se16("140000", "") });
+    await call("sap_look");
+    s.onAct = (a, x) => {
+      if (a.do === "set") x.view = se16("", "140000");
+    };
+    const r = await call("sap_act", { actions: [{ do: "set", id: "ctxtI6-LOW", value: "" }, { do: "set", id: "ctxtI7-LOW", value: "140000" }, { do: "key", key: "F8" }] });
+    expect(r.text).toContain("CHANGED 2 of");
+    expect(r.text).toContain("= sbar  status  S: No table entries found for specified key");
+    // One action on its own, likewise.
+    const one = await call("sap_act", { action: { do: "key", key: "F8" } });
+    expect(one.text).toContain("NO CHANGE");
+    expect(one.text).toContain("= sbar  status  S: No table entries found for specified key");
+  });
+
+  test("a set alone sends nothing to SAP: a success message that did not change is left out (SAP-156)", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA" }, { view: se16("140000", "") });
+    await call("sap_look");
+    s.onAct = (_a, x) => {
+      x.view = se16("", "");
+    };
+    const r = await call("sap_act", { action: { do: "set", id: "ctxtI6-LOW", value: "" } });
+    expect(r.text).toContain("CHANGED 1 of");
+    expect(r.text).not.toContain("No table entries");
+  });
+
   test("a second Enter on the same error still names the error", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA" }, { view: "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = \"9\"\nsbar  status  E: SD document 9 is not in the database" });

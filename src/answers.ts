@@ -13,14 +13,23 @@ export function fail(t: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text: t }] };
 }
 
+/** Actions that send the screen to SAP: after one, the status bar is SAP's answer to it. */
+const SUBMITS = new Set(["key", "press", "okcode", "click", "dblclick"]);
+
+/** The action sent the screen to SAP (`inPage`: the driver says it sent nothing, Driver `stayedInPage`). */
+export const submits = (a: { do: string }, inPage = false): boolean => !inPage && SUBMITS.has(a.do);
+
 /**
  * An answer that leaves out the status bar because it did not change still
  * says it when it is an error, a warning or an abort: an agent that reads
  * only the last answer must not take a second Enter on the same error for
- * a step that went through.
+ * a step that went through. After a step that `submitted`, any message is
+ * said: F8 that brought "No table entries found" again showed no message,
+ * and the agent could not tell whether it ran (SAP-156, field test 2026-12-16).
  */
-export function withStatus(shown: string, view: string): string {
-  const status = view.split("\n").find((l) => /^(wnd\[0\]\/)?sbar {2}status {2}[EWA]: /.test(l));
+export function withStatus(shown: string, view: string, submitted = false): string {
+  const kinds = submitted ? /^(wnd\[0\]\/)?sbar {2}status {2}[A-Z]: / : /^(wnd\[0\]\/)?sbar {2}status {2}[EWA]: /;
+  const status = view.split("\n").find((l) => kinds.test(l));
   if (!status || shown.includes(status)) return shown;
   return `${shown}\n= ${status}`;
 }

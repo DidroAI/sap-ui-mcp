@@ -657,7 +657,9 @@ when it applies).
    another route of the same app: `same app, the page changed`) followed
    by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (n lines, exactly as in your last view).`. A
    diff that left out an E, W or A status bar line ends with
-   `= sbar  status  <type>: <message>`.
+   `= sbar  status  <type>: <message>`; after a key, press, okcode or
+   click sent to SAP, any status bar message does, also one the same as
+   before.
 
 A refusal or a failure is an error result (`isError: true`) whose first
 line is `Refused: ...` or the failure; after it, `Next: ...` for a closed
