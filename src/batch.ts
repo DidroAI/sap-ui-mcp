@@ -530,3 +530,59 @@ export class NotRun extends ActionError {
     super(message);
   }
 }
+
+/** Where a table control of a view begins: the first row it shows (numbered in the whole table), how many it shows, that row's text. */
+export interface TableTop {
+  first: number;
+  visible: number;
+  row?: string;
+}
+
+/** The table controls of a compact view, by id, with where each begins (SAP-161). */
+export function tableTops(view: string): Map<string, TableTop> {
+  const out = new Map<string, TableTop>();
+  const lines = view.split("\n");
+  lines.forEach((l, i) => {
+    const m = /^(\S+) {2}table {2}rows \d+ \(visible (\d+)(?:, first (\d+))?\)/.exec(l);
+    if (!m) return;
+    const first = Number(m[3] ?? 0);
+    let row: string | undefined;
+    for (let k = i + 1; k < lines.length && (lines[k] ?? "").startsWith("  "); k++) {
+      const r = /^ {2}row (\d+)(?: \((?:selected|total)\))*: (.*)$/.exec(lines[k] ?? "");
+      if (r && Number(r[1]) === first) {
+        row = r[2];
+        break;
+      }
+    }
+    out.set(m[1] ?? "", { first, visible: Number(m[2]), ...(row !== undefined ? { row } : {}) });
+  });
+  return out;
+}
+
+/** Do two ids name the same table control ("tblX", "wnd[0]/usr/tblX")? */
+export const sameTable = (a: string, b: string): boolean => {
+  const last = (x: string) => x.trim().split("/").pop() ?? "";
+  return !!a.trim() && last(a) === last(b);
+};
+
+/**
+ * Why a step that names a row of a table must not run: an action before it in the batch moved the table (SAP's
+ * Position, an Enter), and the row is not in view now. The agent wrote the row before it saw where the table went:
+ * after Position and Enter, "select row 0" took row 0 of the table, "01", for the row at the top, "OR", and opened its
+ * details (VOV8 and V/08, open-ended set 2026-12-16, SAP-161). Only a row above the rows in view now is stopped.
+ * Undefined when the row may be acted on.
+ */
+export function movedRow(action: { id?: unknown; row?: unknown }, view: string, moved: Map<string, { n: number; top: TableTop }>): string | undefined {
+  if (typeof action.id !== "string" || action.row === undefined || action.row === null || !/^\d+$/.test(String(action.row).trim())) return undefined;
+  const id = action.id;
+  const by = [...moved].find(([k]) => sameTable(k, id));
+  if (!by) return undefined;
+  const now = [...tableTops(view)].find(([k]) => sameTable(k, id))?.[1];
+  if (!now) return undefined;
+  // Only a row above the new top: a number counted from the top of the view (0, 1, ...). A row below it the agent
+  // knows from a read or a search, which number rows in the whole table (Back to a list SAP left scrolled).
+  const row = Number(action.row);
+  if (row >= now.first) return undefined;
+  const [table, m] = by;
+  return `action ${m.n} moved ${table} to row ${now.first}${now.row ? ` (${now.row})` : ""}, and row ${row} is above the rows in view. Rows are numbered from the table's first row: the row at the top is row ${now.first}`;
+}

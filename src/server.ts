@@ -27,7 +27,7 @@ import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
-import { hasRows, searchRows, unquoted } from "./core/rowsearch.js";
+import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -631,7 +631,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
-        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("BUKRS=1000")'),
+        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code loads MCP tools on demand; the two every task needs are there from the start.
@@ -754,7 +754,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (to < from) [from, to] = [to, from];
     }
     const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
-    const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols);
+    // The screen's Position button, read only when rows are left and a term is on the key column (SAP-161).
+    const position = async () => positionButton(await driver.look({ compact: false }));
+    const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols, { position });
     return { text: notes.length ? `${notes.join("\n")}\n${r.text}` : r.text, view };
   }
 

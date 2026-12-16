@@ -25,7 +25,7 @@ import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide,
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
-import { hasRows, searchRows } from "../core/rowsearch.js";
+import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
@@ -316,7 +316,7 @@ export class Sap {
   /**
    * The screen as text: compact by default (what an agent reads), `full` for every id and column; `query`, only
    * the lines that hold it ("a|b": either), with their containers; with `id` of a control with rows, its rows that
-   * hold it among all of them ("BUKRS=1000": that value in that column).
+   * hold it among all of them ("BUKRS=1000": that value in that column; "A=1&B=2": both).
    */
   async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
@@ -327,7 +327,7 @@ export class Sap {
       const id = options.id;
       const one = await d.look({ compact: !options.full, id }).catch(() => undefined);
       const { from = 0, to = Number.MAX_SAFE_INTEGER } = options.rows ?? {};
-      if (one !== undefined && hasRows(one)) return (await searchRows((f, t, c) => d.look({ compact: !options.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols)).text;
+      if (one !== undefined && hasRows(one)) return (await searchRows((f, t, c) => d.look({ compact: !options.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols, { position: async () => positionButton(await d.look({ compact: false })) })).text;
     }
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;

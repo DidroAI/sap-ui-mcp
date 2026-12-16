@@ -147,7 +147,7 @@ See [The screen view](../concepts/screen-view.md).
 | `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
 | `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
-| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view. With `id` of a grid, table control, tree or list: its rows that hold the text, among all its rows (read as `rows` reads them, 1,000 at most per call); `"BUKRS=1000"` (`<column>=<value>`) matches the rows whose cell in that column is the value. With `rows`, those rows only (`"120"`: row 120). At most 200 rows are shown; the answer names the call that shows the others, or that searches on |
+| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view. With `id` of a grid, table control, tree or list: its rows that hold the text, among all its rows (read as `rows` reads them, 1,000 at most per call); `"BUKRS=1000"` (`<column>=<value>`) matches the rows whose cell in that column is the value; `"VKORG=1710&VTWEG=10"`: both (`&` binds before `\|`). With `rows`, those rows only (`"120"`: row 120). At most 200 rows are shown, without a grid's columns empty in all of them (named in its line); the answer names the call that shows the others, or that searches on, and on a maintenance view with a term on its first column, Position |
 
 Returns: text.
 
@@ -326,6 +326,13 @@ other call runs in between. It ends before the next action when:
 - a tab a step selected is not the open tab after it (SAP keeps the tab
   when a field of it is wrong);
 - SAP is still working on the step;
+- a step names a row of a table control (`"row"`) that an earlier step
+  moved and the agent did not (SAP's Position, an Enter), and that row is
+  above the rows in view now. Rows are numbered from the table's first row, not from
+  the top of the view: after Position and Enter, `"row":0` is the table's
+  first row, not the one Position found. The line of the step that moved
+  the table says where it begins now (`2. key 0 (tblX now starts at row
+  164: SaTy=OR; ...)`);
 - an action that may write ran: its line keeps SAP's message from right
   after it (`3. key Control+s (SAP said "S: Document 100000010 was
   posted")`), and no later step runs, even when SAP stays on the same
@@ -685,7 +692,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `read` (a read step failed before more
-actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row above a table an earlier step moved). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

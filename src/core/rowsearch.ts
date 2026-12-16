@@ -10,7 +10,8 @@
  * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or "yes" ticked, "" or "no" not; SAP-151); a
  * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns); when no cell is the value, the cells that
  * hold it as a word or with leading zeros are named (SAP-152). Any other term,
- * or one whose column the control does not have, matches a row that holds its text. "a|b": either.
+ * or one whose column the control does not have, matches a row that holds its text. "a|b": either; "A=1&B=2": both
+ * (SAP-161). A grid's columns empty in every row found are named in its line, not repeated.
  */
 import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
 import { spans } from "./compact.js";
@@ -46,16 +47,38 @@ export function unquoted(t: string): string {
   return t.slice(a, b);
 }
 
-/** The terms of a query: "a|b" is either; "Col=value" is a value in a column. */
-export function termsOf(query: string): Term[] {
+/** One term: "Col=value" is a value in a column, anything else a text. */
+const termOf = (t: string): Term => {
+  const m = /^([^=]*?[^=\s])\s*=\s*(.*)$/.exec(t);
+  return m ? { col: m[1] ?? "", value: unquoted(m[2] ?? ""), text: t } : { text: t };
+};
+
+/** An "&" that joins two terms: one before another "<column>=". A value's own "&" ("R&D") is not followed by one. */
+const AND = /\s*&\s*(?=[^=&|]*[^=\s&|]\s*=)/;
+
+/**
+ * The groups of a query: "a|b" is either, "A=1&B=2" both (a row matches when it matches every term of a group).
+ * Agents asked for AND of several "<column>=<value>" on composite keys (V_T683V's sales org, channel and division;
+ * field tests 2026-12-15 and 2026-12-16, SAP-161).
+ */
+export function groupsOf(query: string): Term[][] {
   return query
     .split("|")
     .map((t) => unquoted(t.trim()).trim())
     .filter(Boolean)
-    .map((t) => {
-      const m = /^([^=]*?[^=\s])\s*=\s*(.*)$/.exec(t);
-      return m ? { col: m[1] ?? "", value: unquoted(m[2] ?? ""), text: t } : { text: t };
-    });
+    .map((part) =>
+      part
+        .split(AND)
+        .map((t) => unquoted(t.trim()).trim())
+        .filter(Boolean)
+        .map(termOf),
+    )
+    .filter((g) => g.length);
+}
+
+/** The terms of a query, all groups together. */
+export function termsOf(query: string): Term[] {
+  return groupsOf(query).flat();
 }
 
 /**
@@ -419,6 +442,62 @@ export function hasRows(view: string): boolean {
   return rowControls(view).some((c) => c.at === own);
 }
 
+/** What a search may ask of the screen beyond the control's rows. */
+export interface SearchMore {
+  /** The id of the screen's Position button (a maintenance view's VIM_POSI_PUSH), asked only when rows are left. */
+  position?: () => Promise<string | undefined>;
+}
+
+/** The id of a maintenance view's Position button in a view of the screen, if it has one. */
+export function positionButton(view: string): string | undefined {
+  return /(?:^|\/)(btnVIM_POSI_PUSH)\b/m.test(view) ? "btnVIM_POSI_PUSH" : undefined;
+}
+
+/** Is `col` the first column of the control a read shows (a table control's legend, a grid's head)? */
+function isFirstColumn(page: Answer, col: string): boolean {
+  const want = col.trim().toLowerCase();
+  if (page.kind === "table") {
+    const legend = legendColumns(page.titles.find((t) => t.startsWith("  columns: ")) ?? "").map((c) => ({ ...c, title: c.title.toLowerCase() }));
+    if (!legend.length) return false;
+    const { picked } = pickColumns(legend, [want]);
+    return picked.some((p) => p.index === Math.min(...legend.map((c) => c.index)));
+  }
+  const names = /; columns: (.*)$/.exec(page.head)?.[1]?.split(" | ");
+  if (!names?.length) return false;
+  return pickColumns(headColumns(names), [want]).picked.some((p) => p.index === 0);
+}
+
+/** The columns a head names ("VBELN=Order | KSCHL"): a grid's are "id=title", another control's a title. */
+const headColumns = (names: string[]) =>
+  names.map((n, index) => {
+    const m = /^([A-Z0-9_/-]+)=(.*)$/.exec(n.trim());
+    return m ? { id: m[1] ?? "", title: m[2] ?? "", index } : { id: "", title: n.trim(), index };
+  });
+
+/**
+ * A grid's head and rows without the columns empty in every row, but those `named` (the terms' columns): the head
+ * names them ("; empty in these rows: A | B"), as a view of the grid does (core/compact.ts). Undefined when none is
+ * empty, or the rows do not have the head's cells.
+ */
+function foldEmpty(head: string, rows: Row[], named: string[]): { head: string; rows: Row[] } | undefined {
+  const at = head.indexOf("; columns: ");
+  if (at < 0 || head.includes("; empty in these rows: ")) return undefined;
+  const cols = head.slice(at + 11).split(" | ");
+  // A column a term names stays, also empty: "Blocked=" finds the rows blank there.
+  const { picked } = pickColumns(headColumns(cols), named.map((n) => n.trim().toLowerCase()));
+  const kept = new Set(picked.map((p) => p.index));
+  const split = rows.map((r) => /^( {2}row \d+(?: \((?:selected|total)\))*: )(.*)$/.exec(r.text));
+  if (split.some((m) => !m || (m[2] ?? "").split(" | ").length !== cols.length)) return undefined;
+  const cells = split.map((m) => (m?.[2] ?? "").split(" | "));
+  const empty = cols.map((_, c) => !kept.has(c) && cells.every((r) => !(r[c] ?? "").trim()));
+  if (!empty.some(Boolean) || empty.every(Boolean)) return undefined;
+  const keep = cols.map((_, c) => c).filter((c) => !empty[c]);
+  return {
+    head: `${head.slice(0, at + 11)}${keep.map((c) => cols[c]).join(" | ")}; empty in these rows: ${cols.filter((_, c) => empty[c]).join(" | ")}`,
+    rows: rows.map((r, i) => ({ ...r, text: `${split[i]?.[1] ?? ""}${keep.map((c) => cells[i]?.[c] ?? "").join(" | ")}` })),
+  };
+}
+
 export interface SearchResult {
   text: string;
   /** Rows that match. */
@@ -521,10 +600,11 @@ const cellsOfRow = (page: Answer, row: Row): string[] => {
  * answer, never "no row matches" alone: on VOV4's 13,498 rows, "no row matches among rows 0 to 999" read as none
  * in 5 runs (field test 2026-12-16, SAP-145).
  */
-export async function searchRows(read: RowReader, id: string, query: string, from: number, to: number, cols?: string[]): Promise<SearchResult> {
-  const terms = termsOf(query);
+export async function searchRows(read: RowReader, id: string, query: string, from: number, to: number, cols?: string[], more: SearchMore = {}): Promise<SearchResult> {
+  const groups = groupsOf(query);
+  const terms = groups.flat();
   const q = JSON.stringify(query.trim());
-  if (!terms.length) return { found: 0, text: `QUERY ${q}: nothing to find. "query" with an id is a text or "<column>=<value>" to find in its rows, e.g. "BUKRS=1000"; "a|b" finds either.` };
+  if (!terms.length) return { found: 0, text: `QUERY ${q}: nothing to find. "query" with an id is a text or "<column>=<value>" to find in its rows, e.g. "BUKRS=1000"; "a|b" finds either, "A=1&B=2" both.` };
   const end = Math.min(to, from + SEARCH_ROWS - 1);
   let first: Answer | undefined;
   let last: Answer | undefined;
@@ -576,6 +656,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // table that shows all its rows does not scroll to ("not read").
   const passTo = readTo;
   // Rows a term's column could not be compared in, by term and why: said with the answer, never "no match" (SAP-151).
+  // Only rows a group could match but for those cells: with "A=1&B=2", a row whose A is 2 says nothing of its B.
   const doubts = new Map<Term, Map<string, Set<number>>>();
   // The terms that matched a row in their column.
   const hits = new Set<Term>();
@@ -594,8 +675,10 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     nears.set(t, by);
     if (!by.has(n)) by.set(n, got[0] ?? "");
   };
-  const byColumn = new Map<string, Map<number, string>>();
-  const byText = new Map<number, string[]>();
+  // A term's column read by its title out of view: its verdict in each row read, and the cell shown with a match.
+  const byColumn = new Map<Term, Map<number, { v: boolean | string; cells: Cell[]; shown?: string }>>();
+  // The cells out of view that hold a text term, by row and term.
+  const byText = new Map<number, Map<Term, string[]>>();
   let unsearched: number[] = [];
   const passCaveats: string[] = [];
   // The last read that moved the table sideways; columns no read could bring into view; the table left sideways.
@@ -619,19 +702,14 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
             const cells = cellsIn(p, row, t.col, undefined);
             if (cells === undefined) continue;
             unknown.delete(t.col);
-            const inCol = byColumn.get(t.col) ?? new Map<number, string>();
-            byColumn.set(t.col, inCol);
+            const inCol = byColumn.get(t) ?? new Map<number, { v: boolean | string; cells: Cell[]; shown?: string }>();
+            byColumn.set(t, inCol);
             const v = judge(cells, t.value);
-            if (v === true) {
-              hits.add(t);
-              inCol.set(row.n, bodyOf(onlyColumns({ ...p, rows: [row] }, [t.col]).rows[0]?.text ?? ""));
-            }
-            else if (typeof v === "string") doubt(t, v, row.n);
-            else nearOf(t, cells, row.n);
+            inCol.set(row.n, { v, cells, ...(v === true ? { shown: bodyOf(onlyColumns({ ...p, rows: [row] }, [t.col]).rows[0]?.text ?? "") } : {}) });
           }
         }
       // Read, the column holds no match in those rows: known all the same.
-      for (const t of terms) if ("col" in t && named.includes(t.col) && !unknown.has(t.col) && !byColumn.has(t.col)) byColumn.set(t.col, new Map());
+      for (const t of terms) if ("col" in t && named.includes(t.col) && !unknown.has(t.col) && !byColumn.has(t)) byColumn.set(t, new Map());
       if (got.short) passCaveats.push(...got.pages.flatMap((p) => p.notes.flatMap(shortOf)));
     }
     // A text (or a column no read has): the columns out of view are read, a screen of them at a time, as far as
@@ -639,7 +717,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     // scrolls to bring the last of them in (webgui/lists.ts columnsIntoView), and the rows hold those it then shows.
     // Columns it could not bring into view (past the end it scrolls to) are said too, and the next read goes on
     // with the others, from right to left.
-    const texts = terms.filter((t) => !("col" in t) || unknown.has(t.col)).map((t) => t.text.toLowerCase());
+    const texts = terms.filter((t) => !("col" in t) || unknown.has(t.col));
     let remaining = texts.length ? hidden.filter((c) => !unreached.has(c)) : [];
     const span = passTo - from + 1;
     let used = 0;
@@ -668,8 +746,13 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       for (const p of got.pages)
         for (const row of p.rows) {
           if (row.n < from || row.n > passTo) continue;
-          const hit = cellsOfRow(p, row).filter((c) => texts.some((t) => c.toLowerCase().includes(t)));
-          if (hit.length) byText.set(row.n, [...new Set([...(byText.get(row.n) ?? []), ...hit])]);
+          for (const t of texts) {
+            const hit = cellsOfRow(p, row).filter((c) => c.toLowerCase().includes(t.text.toLowerCase()));
+            if (!hit.length) continue;
+            const by = byText.get(row.n) ?? new Map<Term, string[]>();
+            byText.set(row.n, by);
+            by.set(t, [...new Set([...(by.get(t) ?? []), ...hit])]);
+          }
         }
       remaining = remaining.filter((c) => !reached.includes(c));
     }
@@ -692,49 +775,51 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const unread = [...unknown].filter((c) => offNames.has(c.toLowerCase()) || !allColumns);
   for (const c of unread) unknown.delete(c);
 
-  // Each row that matched: its row as read, and the cells out of view that matched, shown after it.
-  const matches: { row: Row; add: string[] }[] = [];
-  for (const { page: p, row } of rows) {
-    if (row === heading) continue;
-    const extra: string[] = [];
-    let hit = false;
-    for (const t of terms) {
-      if ("col" in t) {
-        const pass = byColumn.get(t.col);
-        if (pass) {
-          const cell = pass.get(row.n);
-          if (cell !== undefined) {
-            hit = true;
-            extra.push(cell);
-          }
-          continue;
-        }
-        const cells = cellsIn(p, row, t.col, heading);
-        if (cells) {
-          const v = judge(cells, t.value);
-          if (v === true) {
-            hit = true;
-            hits.add(t);
-          } else if (typeof v === "string") doubt(t, v, row.n);
-          else nearOf(t, cells, row.n);
-          continue;
-        }
+  // Each row that matched: its row as read, and the cells out of view that matched, shown after it. A row matches
+  // when every term of one group does; a term is judged in its column (in view, or read by title), else as text.
+  const verdict = (t: Term, p: Answer, row: Row): { v: boolean | string; cells?: Cell[]; add: string[] } => {
+    if ("col" in t) {
+      const pass = byColumn.get(t);
+      if (pass) {
+        const got = pass.get(row.n);
+        return got ? { v: got.v, cells: got.cells, add: got.shown ? [got.shown] : [] } : { v: false, add: [] };
       }
-      hit ||= bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase());
+      const cells = cellsIn(p, row, t.col, heading);
+      if (cells) return { v: judge(cells, t.value), cells, add: [] };
     }
-    const more = byText.get(row.n);
-    if (more) {
-      hit = true;
-      extra.push(...more);
+    const off = byText.get(row.n)?.get(t) ?? [];
+    return { v: off.length > 0 || bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase()), add: off };
+  };
+  const matches: { row: Row; add: string[] }[] = [];
+  const judgeRow = (p: Answer, row: Row) => {
+    const vs = new Map(terms.map((t) => [t, verdict(t, p, row)] as const));
+    const of = (t: Term) => vs.get(t) ?? { v: false, add: [] };
+    for (const t of terms) if (of(t).v === true) hits.add(t);
+    const ok = groups.filter((g) => g.every((t) => of(t).v === true));
+    if (ok.length) {
+      matches.push({ row, add: [...new Set(ok.flat().flatMap((t) => of(t).add))].filter((c) => c && !row.text.includes(c)) });
+      return;
     }
-    if (hit) matches.push({ row, add: [...new Set(extra)].filter((c) => c && !row.text.includes(c)) });
-  }
-  // A row blank in the columns in view (Web GUI writes no line for it) that matched in a column out of view.
+    for (const g of groups) {
+      const no = g.filter((t) => of(t).v === false);
+      // One term of the group false, the others true: its cells may hold the value (a near miss, SAP-152).
+      if (no.length === 1 && no[0] && "col" in no[0]) {
+        const cells = of(no[0]).cells;
+        if (cells && g.every((t) => t === no[0] || of(t).v === true)) nearOf(no[0], cells, row.n);
+      }
+      // No term false: the terms not compared are why the row is not said to match.
+      if (!no.length) for (const t of g) {
+        const v = of(t).v;
+        if (typeof v === "string") doubt(t, v, row.n);
+      }
+    }
+  };
+  for (const { page: p, row } of rows) if (row !== heading) judgeRow(p, row);
+  // A row blank in the columns in view (Web GUI writes no line for it) that matched in a column out of view: judged
+  // as a blank row of the first read.
   const listed = new Set(rows.map((r) => r.row.n));
-  const off = new Map<number, string[]>();
-  for (const [n, cells] of byText) if (!listed.has(n)) off.set(n, [...(off.get(n) ?? []), ...cells]);
-  for (const hits of byColumn.values()) for (const [n, cell] of hits) if (!listed.has(n)) off.set(n, [...(off.get(n) ?? []), cell]);
-  for (const [n, cells] of off) matches.push({ row: { n, text: `  row ${n}: (empty)` }, add: [...new Set(cells)] });
+  const offRows = new Set<number>([...byText.keys(), ...[...byColumn.values()].flatMap((m) => [...m].filter(([, x]) => x.v === true).map(([n]) => n))]);
+  for (const n of [...offRows].filter((x) => !listed.has(x))) judgeRow(page, { n, text: `  row ${n}: (empty)` });
   matches.sort((x, y) => x.row.n - y.row.n);
   // The rows that did not match and that a term could not be compared in. A dropdown's: only when its value is the
   // text of no row, else it is a text, and those rows hold another.
@@ -789,6 +874,13 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       return [{ ...b, text: /: \(empty\)$/.test(b.text) ? b.text.replace(/\(empty\)$/, extra.join(sep)) : `${b.text}${sep}${extra.join(sep)}` }];
     }),
   };
+  // A grid's columns empty in every row found: named in its line, not repeated as empty cells (SAP-161). The rows a
+  // search answers are few of the rows read, and most of an SE16N row's cells were empty. Not with "cols": the
+  // columns asked for stay.
+  if (page.kind === "grid" && !cols?.length && all0.rows.length) {
+    const folded = foldEmpty(all0.head, all0.rows, terms.flatMap((t) => ("col" in t ? [t.col] : [])));
+    if (folded) Object.assign(all0, folded);
+  }
   // At most SHOWN_ROWS rows and VIEW_BUDGET characters: a broad query (a common value, "X=*") matched 1,000 rows,
   // 130,000 characters.
   const head = [...page.frame, all0.head, ...(plainCols !== undefined && page.plainCols === plainCols && page.shownTitles ? page.shownTitles : all0.titles), ...(heading ? [plainCols !== undefined && heading.plain ? heading.plain : heading.text] : [])];
@@ -810,8 +902,13 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // A term searched as text needs the columns out of view: only then are those not read said.
   const needHidden = terms.some((t) => !("col" in t)) || unknown.size > 0 || unread.some((c) => !offNames.has(c.toLowerCase()));
   const byTitle = unread.length ? "" : `, "<column>=<value>" searches one by its title`;
+  // A maintenance view's Position goes to a key at once, where a search reads 1,000 rows in some 30 s (field test
+  // 2026-12-16: V_T184's OR rows start at row 4046 of 13,498). Said when a term is on the first column, the key.
+  const key = rowsLeft && more.position ? terms.find((t): t is Extract<Term, { col: string }> => "col" in t && isFirstColumn(page, t.col) && !t.value.includes("*") && t.value !== "") : undefined;
+  const button = key ? await more.position?.().catch(() => undefined) : undefined;
+  const positionHint = key && button ? `; ${key.col} is the first column: Position... (${button}) goes to a key at once: press it, type ${JSON.stringify(key.value)}, Enter; then this query with "rows" from the row it lands on` : "";
   const gaps = [
-    rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on` : "",
+    rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on${positionHint}` : "",
     !hidden.length && uncounted(page) && needHidden ? `${uncounted(page)} columns are out of view and not searched, sap_look ${JSON.stringify({ id, cols: "<title>" })} reads one by its title` : "",
     unsearched.length ? `columns ${spans(unsearched)} are out of view and not searched${unsearched.some((c) => unreached.has(c)) ? " (the table did not scroll to all of them)" : ""}${byTitle}` : "",
     ...unsure,
