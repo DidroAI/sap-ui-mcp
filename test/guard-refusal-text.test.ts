@@ -532,7 +532,7 @@ describe("every refusal of a write hands it over: ask the user to press the name
     expect(say({ do: "key", key: 34 }, { risk: "commit", reason: 'key 34 presses the button "Save Layout"' })).toContain('press "Save Layout" (Ctrl+F10) in their SAP window');
     // A key the server does not know may be no step of the task: worded as unsure, by its name.
     const unknown = say({ do: "key", key: 74 }, { risk: "commit", reason: "key 74 is not a key the server knows" });
-    expect(unknown).toContain("If it is the step that saves, ask the user to press Ctrl+N in their SAP window");
+    expect(unknown).toContain("If it is the step the task needs, ask the user to press Ctrl+N in their SAP window");
     expect(unknown).not.toContain("left to the user");
     expect(say({ do: "okcode", value: "=SAVE" }, { risk: "commit", reason: "okcode =SAVE" })).toContain('ask the user to enter "=SAVE" in the command field in their SAP window');
     expect(say({ do: "press", id: "txtA-B" }, { risk: "commit", reason: 'button "Post"', resolved: "wnd[0]/usr/btnPOST" })).toContain('press "Post" (wnd[0]/usr/btnPOST)');

@@ -72,13 +72,27 @@ describe('"stop and ask the user" only where a named write meets a screen open f
     const text = (v: ReturnType<typeof decide>) => (v.run ? "" : v.refused);
     const first = text(decide(off, { do: "press", id: "x" }, tab, false, false, "window"));
     expect(first).toContain(UNSURE);
-    expect(first).toContain('If it is the step that saves, ask the user to press "Item Detail" (x) in their SAP window; say what you prepared.');
+    expect(first).toContain('If it is the step the task needs, ask the user to press "Item Detail" (x) in their SAP window; say what you prepared.');
     expect(first.indexOf(UNSURE)).toBeLessThan(first.indexOf("ask the user"));
     // The lock is still said: the screen may be open for change.
     expect(first).toContain("The document stays locked until they save or leave");
     const again = text(decide(off, { do: "press", id: "x" }, tab, true, false, "window"));
     expect(again).toContain(UNSURE);
     expect(again).toContain("Do not retry it");
+  });
+
+  test("a function only not known to be safe on a popup: the way on is the popup's Cancel, on every screen and repeat", () => {
+    // UNSURE's controls (a tab, Back) are not there while a popup is open (bench REP-03, REP-07).
+    const catalog: Assessment = { risk: "commit", reason: 'button "Catalog" is not known to be safe, so it is treated as a write', popup: "Restrict Value Range" };
+    for (const editing of [undefined, true, false])
+      for (const visible of VISIBLE)
+        for (const again of [false, true]) {
+          const a = editing === undefined ? catalog : { ...catalog, editing };
+          const v = decide(off, { do: "press", id: "x" }, a, again, false, visible);
+          expect(v.run).toBe(false);
+          const what = JSON.stringify({ editing, visible, again });
+          expect([what, /(go on without it|To leave it), close the popup "Restrict Value Range"/.test(v.run ? "" : v.refused)]).toEqual([what, true]);
+        }
   });
 
   test("a named write on a screen with nothing open for change: the user's step, and the reads go on", () => {

@@ -30,6 +30,6 @@ If the intended system has no open session, use `sap_systems` and `sap_logon` wh
 
 ## Writes and recovery
 
-Follow the user's configured write mode. Under `off`, actions that may write are refused: the refusal names the control the user presses: stop and ask them to press it, say what you prepared, stay on the screen, and look again after they say it is done. Under `on`, the default, they run: perform only the change the user requested. For a requested save, use `sap_act` with `{"do":"key","key":"Save"}` and report the resulting document number or SAP message.
+Follow the user's configured write mode. Under `off`, actions that may write are refused and the refusal names the control the user presses. Where it says stop, ask them to press it, say what you prepared, stay on the screen, and look again after they say it is done. Otherwise do what it says instead (another tab, Back, Display, close the popup) and go on with the reads of the task. Under `on`, the default, they run: perform only the change the user requested. For a requested save, use `sap_act` with `{"do":"key","key":"Save"}` and report the resulting document number or SAP message.
 
 After a refusal or timeout, inspect the outcome before retrying. A submitted write may still finish. Report any unsaved edits or lock, respect the write setting, and discard only input you own or the user authorized you to discard.

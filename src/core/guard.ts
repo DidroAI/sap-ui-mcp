@@ -500,7 +500,9 @@ export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "wind
   const seen = seenIn ?? (page ? "tab" : "window");
   const after = `The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
   // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so nothing stops the agent here.
-  if (unsure) return `If it is the step that saves, ${handover(step, seen, false)} Do not retry it or discard input on this ${page ? "page" : "screen"}. ${after}`;
+  // With a popup open, UNSURE's controls (a tab, Back) are not there: the way on is the popup's Cancel (bench REP-03).
+  const goOn = closePopup ? ` To go on without it, ${closePopup}.` : "";
+  if (unsure) return `If it is the step the task needs, ${handover(step, seen, false)} Do not retry it or discard input on this ${page ? "page" : "screen"}.${goOn} ${after}`;
   return `It is left for the user: ${handover(step, seen)} Stay on this ${page ? "page" : "screen"}: do not leave, discard, retry or look for another way. ${after}`;
 }
 
@@ -602,7 +604,7 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (visible && again && unsure)
     return {
       run: false,
-      refused: `${head} ${UNSURE} ${mine}${handover(step, visible, false)} Do not retry it. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
+      refused: `${head} ${UNSURE} ${mine}${handover(step, visible, false)} Do not retry it.${popup ? ` To go on without it, ${close}.` : ""} If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
     };
   if (visible && again)
     return {
