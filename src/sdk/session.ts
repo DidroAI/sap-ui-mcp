@@ -389,6 +389,7 @@ export class Sap {
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
+    writes: () => this.policy.write,
   };
 
   /** Reads that branch on the screen (sap.at, popup, exists...): nested count. */

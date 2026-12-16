@@ -302,8 +302,16 @@ On Fiori the same rule reads a control's id (Fiori elements gives its
 standard actions stable ids, such as Save, Create, Delete, Edit, Cancel),
 its text, its press handlers and where it sits. An OData action behind a
 button is a commit. In a draft-enabled app, typing into a field saves the
-draft on the server at once: that is not counted as a commit; activating
-the draft (Save, Create) is. Opening an app is navigation; an intent that
+draft on the server at once: on a draft the session opened that is not
+counted as a commit; activating the draft (Save, Create) is. A draft the
+session did not open (the user's own, on screen when the agent came or
+reached from a list) is the user's work: with `SAP_WRITE=off`, typing,
+ticking or picking a value into it and its Cancel or Discard Draft are
+refused and handed to the user. With writes off the session opens no draft
+itself (Edit and Create are refused); the draft the user opens when the
+agent hands Edit or Create over to them is the session's to fill in, unless
+the agent itself moved on before the user opened it. Opening an app is
+navigation; an intent that
 carries a function code for a transaction (`DYNP_OKCODE`), or that opens
 edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
 does an intent the launchpad starts in edit or create mode by its target
@@ -501,10 +509,13 @@ Each is accepted for now, or open as named:
   reader, Execute on a selection screen runs even where the screen shows
   that the report updates, and a screen in change mode has no `MODE` line.
   Set `SAP_GUI_METHOD=scripting` where this matters.
-- **A Fiori draft the agent did not open.** Typing into a field of a draft
-  that is already open (yours, or another user's) saves that draft on the
-  server at once, as any typing in a draft app does; Discard Draft deletes
-  it. Neither counts as a write. Activating the draft (Save) does.
+- **A Fiori draft the agent did not open, with writes on.** Typing into a
+  field of a draft that is already open (yours, or another user's) saves
+  that draft on the server at once, as any typing in a draft app does;
+  Discard Draft deletes it. With `SAP_WRITE=on` neither counts as a write.
+  With `SAP_WRITE=off` both are refused ([above](#fiori)), on a
+  page known to be a draft: by its address or a visible Discard Draft
+  button. An app that shows neither is not known to be one.
 - **A function of the transaction on a screen that only displays.** On
   a "Display ..." screen with no Save
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the

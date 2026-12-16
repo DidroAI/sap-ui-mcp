@@ -318,8 +318,10 @@ so in a popup, and the answer holds it.
   (also from a tile or a link), the transaction lists check the
   transaction its frame shows as well as the app.
 - In a draft-enabled app, typing into a field saves the draft on the
-  server at once. The guard does not count that as a write; activating the
-  draft (Save, Create) is one.
+  server at once. The guard does not count that as a write on a draft the
+  session opened; activating the draft (Save, Create) is one. With
+  `SAP_WRITE=off`, typing into a draft the session did not open, and its
+  Discard, are refused and left to you.
 
 ### Logon and password pages
 

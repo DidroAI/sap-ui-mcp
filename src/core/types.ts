@@ -185,7 +185,8 @@ export interface LookOptions {
 /** A live connection to one session. */
 /**
  * How an assessment is used. `writes: "on"`: no write is refused, so a surface may skip what only words a refusal
- * (Assessment.editing): Fiori reads every UI5 frame again for it. The verdict never depends on it.
+ * (Assessment.editing): Fiori reads every UI5 frame again for it. The verdict depends on it only where nothing is
+ * refused anyway: Fiori judges whose draft is typed into (SAP-164) with writes off alone.
  */
 export interface AssessOptions {
   writes?: "on" | "off";

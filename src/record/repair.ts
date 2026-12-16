@@ -183,6 +183,8 @@ export async function runRepairActions(
   read: () => Promise<ParsedScreen>,
   /** The recorded step before this one: a write it made may still be waiting for a confirmation. */
   previous?: Step,
+  /** The guard's SAP_WRITE: a surface may judge with it (Fiori, whose draft is typed into). */
+  writes?: "on" | "off",
 ): Promise<RepairRun> {
   const steps: Step[] = [];
   const did: string[] = [];
@@ -203,7 +205,7 @@ export async function runRepairActions(
       if ((action.do === "set" || action.do === "combo") && typeof action[k] === "string" && !valueKnown(action[k], test, vars, screen))
         throw new RepairRefused(`"${action[k]}" is neither in the recording nor on the screen: a repair does not invent data. The test needs this value from a person`);
     }
-    let assessment = await driver.assess(action);
+    let assessment = await driver.assess(action, writes ? { writes } : {});
     // A confirmation of what SAP raised at a write is that write, whatever the surface rates an Enter.
     const pending = assessment.risk === "commit" ? undefined : writeInFlight(step, previous, screen);
     if (pending && confirms(action, screen)) {
