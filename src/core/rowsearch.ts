@@ -7,7 +7,7 @@
  * Before, a query with an id searched the rows in view: in OBA4 the agent read 9 of 260 rows, saw one entry
  * for company code 1000 and answered that it had only that one (bench 2026-12-15, SAP-137). Agents asked for
  * "a row filter on a column value (e.g. VKORG=1710)" in 8 runs: a term `<column>=<value>` matches the rows
- * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or ""); a
+ * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or "yes" ticked, "" or "no" not; SAP-151); a
  * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns). Any other term,
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either.
  */
@@ -92,26 +92,106 @@ export function answerPage(text: string, start = 0): Answer {
 /** The text of a row after its number, without a list cell's column in braces. */
 const bodyOf = (row: string): string => row.replace(/^ {2}row \d+(?: \((?:selected|total)\))*: /, "").replace(/ \{\d+\}(?= \||$)/g, "");
 
-/** A cell value as a term compares it: a checkbox "[x]" is "x", "[ ]" is "". */
+/** A cell value as a term compares it: without quotes around it, any case; a checkbox "[x]" is "x", "[ ]" is "". */
 const plain = (v: string): string => {
   const t = v.trim().replace(/^"(.*)"$/, "$1").trim();
   const box = /^\[([xX ]?)\]$/.exec(t);
   return (box ? (box[1] ?? "").trim() : t).toLowerCase();
 };
 
-/** Does `value` (any case, `*` for any text) equal the cell? */
-function equals(cell: string, value: string): boolean {
-  const want = plain(value);
+/** Does `want` (plain, `*` for any text) equal the text `cell`? */
+function like(cell: string, want: string): boolean {
   if (!want.includes("*")) return plain(cell) === want;
-  const re = new RegExp(`^${want.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  const re = new RegExp(`^${want.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
   return re.test(plain(cell));
 }
 
 /**
- * The values of row `row` in column `col`, or undefined when the page has no such column. A list's columns are
+ * A cell of a row as a term reads it: its text, and what a table control's legend says it is (a checkbox or radio
+ * button, a dropdown). A grid's, list's or Web Dynpro table's cell is its text alone.
+ */
+interface Cell {
+  v: string;
+  kind?: "box" | "dropdown";
+}
+
+/** The words a term on a checkbox takes for ticked, and for not ticked ("Required=" too). */
+const TICKED = ["x", "yes", "ticked", "checked", "selected", "true", "on"];
+const UNTICKED = ["", "no", "unticked", "not ticked", "unchecked", "not checked", "false", "off"];
+
+/** Why a dropdown's cell says nothing of a value: it shows the entry's text, and its key only when two entries share it. */
+const DROPDOWN = "it is a dropdown, which shows its entries' texts and not their keys: search by the text shown";
+
+/**
+ * Does the cell hold `value`: true, false, or why its form says nothing of it. Before, a table control's ticked box
+ * ("Required [x]") was compared whole, and "Required=X" answered "no row matches … (all rows read)" next to two
+ * ticked rows (V/08, release check 2026-12-16, SAP-151). What the search cannot read is said, never "no match".
+ */
+function compare(cell: Cell, value: string): boolean | string {
+  const want = plain(value);
+  const t = cell.v.trim().replace(/^"(.*)"$/, "$1").trim();
+  const box = /^\[([xX ]?)\]$/.exec(t);
+  if (box || cell.kind === "box") {
+    // A box column's cell the view left out is a box not ticked.
+    const on = box ? !!box[1]?.trim() : /^x$/i.test(t);
+    if (want.includes("*")) return like(on ? "x" : "", want);
+    if (TICKED.includes(want)) return on;
+    if (UNTICKED.includes(want)) return !on;
+    return `it is a checkbox, and "${value}" is neither ticked ("X", "yes") nor not ticked ("", "no")`;
+  }
+  if (like(t, want)) return true;
+  // A dropdown's cell: its entry's text, or its key and text when another entry has the same text. Its key is not
+  // always shown: a value that is no text may be a key (searchRows drops this when the value is the text of a row).
+  if (cell.kind === "dropdown") {
+    const sp = t.indexOf(" ");
+    if (sp > 0 && (like(t.slice(0, sp), want) || like(t.slice(sp + 1), want))) return true;
+    return DROPDOWN;
+  }
+  // An icon: its tooltip (Web GUI, a table control's label), or SAP's code with or without its quick info ("@08\QReleased@").
+  const tip = /^icon "(.*)"$/.exec(t)?.[1];
+  if (tip !== undefined) return like(tip, want);
+  const code = /^@[0-9A-Z]{2}(?:\\Q([^@]*))?@$/i.exec(t);
+  if (code) return code[1] ? like(code[1], want) : "it shows an icon by its code, not by its text";
+  // A flag of a grid or list ("X" or blank): what a checkbox's words say of it. A blank is told from an empty text by nothing.
+  if (/^x$/i.test(t) && TICKED.includes(want)) return true;
+  if (!t && want && UNTICKED.includes(want)) return `the cell is blank, a checkbox not ticked or an empty text: "<column>=" finds blank cells`;
+  return false;
+}
+
+/** The verdict of the cells of a row in a term's column: a match in any, else why one says nothing, else none. */
+function judge(cells: Cell[], value: string): boolean | string {
+  const all = cells.map((c) => compare(c, value));
+  return all.includes(true) || (all.find((v) => typeof v === "string") ?? false);
+}
+
+/**
+ * The cells of a table control's row, "Title=value" or "Title [x]", split at "; ": a part with neither (a value that
+ * holds "; ") belongs to the cell before it.
+ */
+function tableCells(body: string): string[] {
+  const out: string[] = [];
+  for (const part of body.split("; ")) {
+    const own = part.includes("=") || / \[[xX ]\]$/.test(part);
+    if (!own && out.length) out[out.length - 1] += `; ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+/** A table control's cell taken apart: its column's title (lower case), its number when titles repeat, its value. */
+function tableCell(c: string): { title: string; index?: number; v: string } {
+  const box = /^([^=]*?) \[([xX ])\]$/.exec(c);
+  const at = c.indexOf("=");
+  const head = box ? (box[1] ?? "") : at < 0 ? c : c.slice(0, at);
+  const n = / \[col (\d+)\]$/.exec(head);
+  return { title: (n ? head.slice(0, n.index) : head).trim().toLowerCase(), ...(n ? { index: Number(n[1]) } : {}), v: box ? `[${box[2]}]` : at < 0 ? "" : c.slice(at + 1) };
+}
+
+/**
+ * The cells of row `row` in column `col`, or undefined when the page has no such column. A list's columns are
  * named by its heading: its title rows, else `heading`, a row of the list that names the column.
  */
-function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined): string[] | undefined {
+function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined): Cell[] | undefined {
   // Columns named in the head ("; columns: A | B"), cells " | " apart: a Web Dynpro table, a tree with columns.
   // Before, a Web Dynpro table's column was not found and the row's whole text was compared to the value.
   if (page.kind === "tree" || (page.kind === "table" && !page.titles.some((t) => t.startsWith("  columns: ")))) {
@@ -127,7 +207,24 @@ function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined):
       .replace(/ {2}\(selected\)$/, "")
       .replace(/ {2}\{node [^}]*\}$/, "")
       .split(" | ");
-    return picked.map((c) => (cells[c.index] ?? "").replace(/^\s*(?:\[[-+]\] )?/, ""));
+    return picked.map((c) => ({ v: (cells[c.index] ?? "").replace(/^\s*(?:\[[-+]\] )?/, "") }));
+  }
+  if (page.kind === "table") {
+    // The legend names each column "N Title=cell id": a checkbox's cells are "chk…", a radio button's "rad…", a
+    // dropdown's "cmb…". A column of the legend with no cell in the row is blank (a box not ticked).
+    const legend = legendColumns(page.titles.find((t) => t.startsWith("  columns: ")) ?? "").map((c) => ({ ...c, title: c.title.toLowerCase() }));
+    const want = col.trim().toLowerCase();
+    const { picked } = pickColumns(legend, [want]);
+    if (legend.length && !picked.length) return undefined;
+    const body = bodyOf(row.text).replace(/ {2}\(selected\)$/, "");
+    const cells = body === "(empty)" ? [] : tableCells(body).map(tableCell);
+    const kindOf = (id: string): Cell["kind"] => (/^(?:chk|rad)/.test(id) ? "box" : /^cmb/.test(id) ? "dropdown" : undefined);
+    if (!picked.length) return cells.filter((c) => c.title === want).map((c) => ({ v: c.v }));
+    return picked.flatMap((p) => {
+      const kind = kindOf(p.id);
+      const own = cells.filter((c) => (c.index !== undefined ? c.index === p.index : c.title === p.title));
+      return (own.length ? own.map((c) => c.v) : [""]).map((v) => ({ v, ...(kind ? { kind } : {}) }));
+    });
   }
   const titles = page.kind === "list" && !page.titles.length && heading ? [heading.text.replace(/^ {2}row (\d+): /, "  title $1: ")] : page.titles;
   const one = onlyColumns({ ...page, titles, rows: [row] }, [col]);
@@ -137,13 +234,12 @@ function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined):
     // A list line with no cell in the column: blank there when it is a line of values (as many cells as half the
     // heading at least), not a line of the list's header ("Table: T001B").
     const heads = Math.max(0, ...titles.map((t) => t.split(" | ").length));
-    return page.kind === "list" && bodyOf(row.text).split(" | ").length * 2 < heads ? [] : [""];
+    return page.kind === "list" && bodyOf(row.text).split(" | ").length * 2 < heads ? [] : [{ v: "" }];
   }
   const body = got.text.replace(/^ {2}row \d+(?: \((?:selected|total)\))*: /, "");
-  if (body === "(empty)") return [""];
-  if (page.kind === "table") return body.split("; ").map((c) => c.slice(c.indexOf("=") + 1));
-  if (page.kind === "list") return body.split(" | ").map((c) => c.replace(/ \{\d+\}$/, ""));
-  return body.split(" | ");
+  if (body === "(empty)") return [{ v: "" }];
+  if (page.kind === "list") return body.split(" | ").map((c) => ({ v: c.replace(/ \{\d+\}$/, "") }));
+  return body.split(" | ").map((v) => ({ v }));
 }
 
 /** The row of a list that names a column of a term: its heading, when the list has no title rows apart. */
@@ -315,6 +411,13 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // The rows the reads of columns out of view read: those the search read. Not the blank lines after them, which a
   // table that shows all its rows does not scroll to ("not read").
   const passTo = readTo;
+  // Rows a term's column could not be compared in, by term and why: said with the answer, never "no match" (SAP-151).
+  const doubts = new Map<Term, Map<string, Set<number>>>();
+  const doubt = (t: Term, why: string, n: number) => {
+    const by = doubts.get(t) ?? new Map<string, Set<number>>();
+    doubts.set(t, by);
+    by.set(why, (by.get(why) ?? new Set<number>()).add(n));
+  };
   const byColumn = new Map<string, Map<number, string>>();
   const byText = new Map<number, string[]>();
   let unsearched: number[] = [];
@@ -342,7 +445,9 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
             unknown.delete(t.col);
             const hits = byColumn.get(t.col) ?? new Map<number, string>();
             byColumn.set(t.col, hits);
-            if (cells.some((c) => equals(c, t.value))) hits.set(row.n, bodyOf(onlyColumns({ ...p, rows: [row] }, [t.col]).rows[0]?.text ?? ""));
+            const v = judge(cells, t.value);
+            if (v === true) hits.set(row.n, bodyOf(onlyColumns({ ...p, rows: [row] }, [t.col]).rows[0]?.text ?? ""));
+            else if (typeof v === "string") doubt(t, v, row.n);
           }
         }
       // Read, the column holds no match in those rows: known all the same.
@@ -426,7 +531,9 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
         }
         const cells = cellsIn(p, row, t.col, heading);
         if (cells) {
-          hit ||= cells.some((c) => equals(c, t.value));
+          const v = judge(cells, t.value);
+          if (v === true) hit = true;
+          else if (typeof v === "string") doubt(t, v, row.n);
           continue;
         }
       }
@@ -446,6 +553,20 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   for (const hits of byColumn.values()) for (const [n, cell] of hits) if (!listed.has(n)) off.set(n, [...(off.get(n) ?? []), cell]);
   for (const [n, cells] of off) matches.push({ row: { n, text: `  row ${n}: (empty)` }, add: [...new Set(cells)] });
   matches.sort((x, y) => x.row.n - y.row.n);
+  // The rows that did not match and that a term could not be compared in. A dropdown's: only when its value is the
+  // text of no row, else it is a text, and those rows hold another.
+  const matched = new Set(matches.map((m) => m.row.n));
+  const hitBy = (t: { col: string; value: string }) =>
+    (byColumn.get(t.col)?.size ?? 0) > 0 || rows.some(({ page: p, row }) => row !== heading && judge(cellsIn(p, row, t.col, heading) ?? [], t.value) === true);
+  const unsure: string[] = [];
+  for (const [t, by] of doubts) {
+    if (!("col" in t)) continue;
+    for (const [why, ns] of by) {
+      if (why === DROPDOWN && hitBy(t)) continue;
+      const left = [...ns].filter((n) => !matched.has(n)).sort((x, y) => x - y);
+      if (left.length) unsure.push(`${left.length === 1 ? "row" : "rows"} ${spans(left)} not compared to ${JSON.stringify(t.text)}: in column ${t.col}, ${why}`);
+    }
+  }
 
   // "cols": the columns in view kept as a read keeps them (core/rows.ts onlyColumns), the cells out of view by title.
   // Before, a column out of view in "cols" was looked for in the first read's legend, which has only those in view:
@@ -500,6 +621,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on` : "",
     !hidden.length && uncounted(page) && needHidden ? `${uncounted(page)} columns are out of view and not searched, sap_look ${JSON.stringify({ id, cols: "<title>" })} reads one by its title` : "",
     unsearched.length ? `columns ${spans(unsearched)} are out of view and not searched${unsearched.some((c) => unreached.has(c)) ? " (the table did not scroll to all of them)" : ""}${byTitle}` : "",
+    ...unsure,
     ...unread.map((c) => (offNames.has(c.toLowerCase()) ? `column ${c} is out of view and could not be read: not searched` : `no column ${c} among the columns read: not searched`)),
     // Not "Column X is not on show" of a read by title: the column's own gap says it.
     ...new Set([...caveats, ...passCaveats.filter((c) => !unread.some((u) => c.toLowerCase() === `column ${u.toLowerCase()} is not on show: not read`))]),

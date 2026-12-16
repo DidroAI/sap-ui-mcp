@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { compact } from "../src/core/compact.js";
+import { searchView } from "../src/core/query.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { readRows, type RowSource } from "../src/core/rows.js";
 import { VIEW_BUDGET } from "../src/core/reads.js";
@@ -702,5 +703,170 @@ describe("a grid whose view says the user's notation (NUMBERS line) is searched 
     expect(text).toContain('(QUERY "OBJEK=S1SH": 1 row matches among rows 0 to 498 (all rows read)');
     expect(text).not.toContain("no line of");
     expect(gui.acts()).toEqual([]);
+  });
+});
+
+describe("a ticked checkbox is found, and a cell the search cannot read is never a \"no match\" (SAP-151)", () => {
+  /** The release check's repro (V/08, procedure ZRVAGM): the read as Web GUI's view writes it. */
+  const V08 = "tblSAPL080MTCTRL_V_T683S";
+  const v08 = async (from: number) =>
+    [
+      "TRANSACTION V/08  PROGRAM SAPL080M  SCREEN 60  SYSTEM ABA (800)",
+      'WINDOW wnd[0]  "Change View "Control": Overview"',
+      `${V08}  table  rows 3 (visible 3) "Reference Step Overview"; rows can be selected  (cell id: <id>[col,row], e.g. txtV_T683S-STUNR[0,0])`,
+      "  columns: 0 Step=txtV_T683S-STUNR (read-only), 1 Counter=txtV_T683S-ZAEHK (read-only), 2 CTyp=ctxtV_T683S-KSCHL, 6 Manual=chkV_T683S-KAUTO, 7 Required=chkV_T683S-KOBLI, 8 Statistics=chkV_T683S-KSTAT",
+      "  row 0: Step=11; Counter=0; CTyp=PR00; Manual [ ]; Required [ ]; Statistics [ ]",
+      "  row 1: Step=909; Counter=0; CTyp=PI02; Manual [ ]; Required [x]; Statistics [x]",
+      "  row 2: Step=919; Counter=0; CTyp=DIFF; Manual [ ]; Required [x]; Statistics [ ]",
+      `  (rows ${from} to 2 of 3)`,
+    ].join("\n");
+  const steps = (text: string) => rowsOf(text).map((l) => /Step=(\d+)/.exec(l)?.[1]);
+
+  test('the repro: "Required=X", "x", "yes", "KOBLI=X" find the ticked rows; "Statistics=X" its one', async () => {
+    for (const q of ["Required=X", "Required=x", "required = yes", "KOBLI=X", "chkV_T683S-KOBLI=ticked", "Required=[x]"]) {
+      const r = await searchRows(v08, V08, q, 0, 2);
+      expect(steps(r.text)).toEqual(["909", "919"]);
+      expect(r.text).toContain("2 rows match among rows 0 to 2 (all rows read)");
+    }
+    expect(steps((await searchRows(v08, V08, "Statistics=X", 0, 2)).text)).toEqual(["909"]);
+  });
+  test('"Required=" and "Required=no" find the boxes not ticked; "Manual=X" none, all rows read', async () => {
+    for (const q of ["Required=", "Required=no", "Required=unticked"]) expect(steps((await searchRows(v08, V08, q, 0, 2)).text)).toEqual(["11"]);
+    expect((await searchRows(v08, V08, "Manual=X", 0, 2)).text).toContain("no row matches among rows 0 to 2 (all rows read)");
+    expect(steps((await searchRows(v08, V08, "Manual=*", 0, 2)).text)).toEqual(["11", "909", "919"]);
+  });
+  test('a word a checkbox cannot hold ("Required=Y"): the rows said not compared, not "no row matches"', async () => {
+    const r = await searchRows(v08, V08, "Required=Y", 0, 2);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).not.toContain("(all rows read)");
+    expect(r.text).toContain('rows 0-2 not compared to "Required=Y": in column Required, it is a checkbox, and "Y" is neither ticked ("X", "yes") nor not ticked ("", "no")');
+  });
+
+  /** A SAP GUI table control read by the server, its cells in every form the view writes: field, dropdown, icon, checkbox. */
+  const T = "wnd[0]/usr/tblSAPLZCTRL_TC";
+  const ROWS = [
+    { step: "11", ctyp: "PR00", key: "A", text: "Alpha", icon: "Released", req: false, twin: false },
+    { step: "909", ctyp: "PI02", key: "B", text: "Beta", icon: "Locked", req: true, twin: false },
+    { step: "919", ctyp: "DIFF; net", key: "A", text: "Alpha", icon: "", req: true, twin: false },
+  ];
+  const screen = (rows = ROWS, options = "2 options: A:Alpha, B:Beta") =>
+    [
+      "TRANSACTION ZTC  PROGRAM SAPLZCTRL  SCREEN 100",
+      'WINDOW wnd[0]  "Control"',
+      `${T}  table  rows ${rows.length} (visible ${rows.length}); columns: Step | CTyp | Type | Status | Required | Required`,
+      ...rows.flatMap((x, r) => [
+        `${T}/txtZTC-STUNR[0,${r}]  field  Step = "${x.step}"  (read-only)`,
+        `${T}/ctxtZTC-KSCHL[1,${r}]  field  CTyp = "${x.ctyp}"  (edit)`,
+        `${T}/cmbZTC-KTYP[2,${r}]  dropdown  Type = "${x.key}" ${x.text}  (edit)  ${options}`,
+        ...(x.icon ? [`${T}/lblZTC-ICON[3,${r}]  label  icon "${x.icon}"`] : []),
+        `${T}/chkZTC-KOBLI[4,${r}]  checkbox  [${x.req ? "x" : " "}] Required`,
+        `${T}/chkZTC-KOBL2[5,${r}]  checkbox  [${x.req ? " " : "x"}] Required  (read-only)`,
+      ]),
+    ].join("\n");
+  const control = (rows = ROWS, options?: string) => {
+    const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block: screen(rows, options), screen: screen(rows, options) }) };
+    return (f: number, t: number, c?: string[]) => readRows(src, T, f, t, c, undefined);
+  };
+  const search = (q: string, rows = ROWS, options?: string) => searchRows(control(rows, options), T, q, 0, Number.MAX_SAFE_INTEGER);
+
+  test("the view writes a checkbox \"Title [x]\", a dropdown its text, an icon its tooltip, two columns of one title by number", async () => {
+    const r = await control()(0, 2);
+    expect(rowsOf(r)[0]).toBe('  row 0: Step=11; CTyp=PR00; Type=Alpha; Status=icon "Released"; Required [col 4] [ ]; Required [col 5] [x]');
+  });
+  test("a checkbox read by the server: ticked by X, unticked by an empty value; two boxes of one title, each by its field", async () => {
+    expect(steps((await search("KOBLI=X")).text)).toEqual(["909", "919"]);
+    expect(steps((await search("KOBL2=X")).text)).toEqual(["11"]);
+    expect(steps((await search("KOBLI=")).text)).toEqual(["11"]);
+    // By the title both share: a row whose either box is ticked.
+    expect(steps((await search("Required=X")).text)).toEqual(["11", "909", "919"]);
+  });
+  test("a value that holds \"; \" is one cell", async () => {
+    expect(steps((await search("CTyp=DIFF; net")).text)).toEqual(["919"]);
+    expect((await search("CTyp=DIFF")).text).toContain("no row matches");
+  });
+  test("an icon by its tooltip; a blank icon cell by an empty value", async () => {
+    expect(steps((await search("Status=Released")).text)).toEqual(["11"]);
+    expect(steps((await search("Status=")).text)).toEqual(["919"]);
+  });
+  test("a dropdown by the text it shows; a value that is no text (maybe a key) is said not compared", async () => {
+    expect(steps((await search("Type=Alpha")).text)).toEqual(["11", "919"]);
+    // "Beta" is a text of a row: the rows with another text hold another entry, no doubt about them.
+    expect((await search("Type=Beta")).text).not.toContain("not compared");
+    const key = await search("Type=A");
+    expect(key.found).toBe(0);
+    expect(key.text).not.toContain("no row matches");
+    expect(key.text).toContain("rows 0-2 not compared to \"Type=A\": in column Type, it is a dropdown, which shows its entries' texts and not their keys: search by the text shown");
+  });
+  test("a dropdown whose entries share a text shows the key with it: found by either", async () => {
+    const twins = ROWS.map((x) => ({ ...x, text: "Same" }));
+    const options = "2 options: A:Same, B:Same";
+    expect(rowsOf((await control(twins, options)(0, 2)))[0]).toContain("Type=A Same");
+    expect(steps((await search("Type=B", twins, options)).text)).toEqual(["909"]);
+    expect(steps((await search("Type=Same", twins, options)).text)).toEqual(["11", "909", "919"]);
+  });
+  test("a term that names a column the control lacks is still searched as text and said so", async () => {
+    expect((await search("Plant=X")).text).toContain(`No column Plant in ${T}`);
+  });
+
+  /** A grid as SAP GUI reads it: an ALV checkbox is "X" or blank; an icon its code, with its quick info or without. */
+  const G = "wnd[0]/usr/cntlGRID/shellcont/shell";
+  const grid = (cells: string[][]) => async (f: number) =>
+    [
+      "TRANSACTION ZG  PROGRAM SAPLZG  SCREEN 100",
+      `${G}  grid  ${cells.length} rows; columns: VBELN=Order | FLAG=Blocked | ICON=Status`,
+      ...cells.map((c, i) => `  row ${i}: ${c.join(" | ")}`),
+      `  (rows ${f} to ${cells.length - 1} of ${cells.length})`,
+    ].join("\n");
+  test("a grid's flag: X by yes or ticked; a blank one by \"no\" is said not compared (a blank text says nothing)", async () => {
+    const read = grid([["1", "X", "@08@"], ["2", "", "@0A@"]]);
+    expect(rowsOf((await searchRows(read, G, "Blocked=yes", 0, 1)).text)).toEqual(["  row 0: 1 | X | @08@"]);
+    expect(rowsOf((await searchRows(read, G, "FLAG=X", 0, 1)).text)).toEqual(["  row 0: 1 | X | @08@"]);
+    expect(rowsOf((await searchRows(read, G, "Blocked=", 0, 1)).text)).toEqual(["  row 1: 2 |  | @0A@"]);
+    const no = await searchRows(read, G, "Blocked=no", 0, 1);
+    expect(no.text).not.toContain("no row matches");
+    expect(no.text).toContain('row 1 not compared to "Blocked=no"');
+  });
+  test("a grid's icon: by its code; by its quick info; a text against a code without one is said not compared", async () => {
+    const read = grid([["1", "", "@08\\QReleased@"], ["2", "", "@0A@"]]);
+    expect(rowsOf((await searchRows(read, G, "Status=@0A@", 0, 1)).text)).toEqual(["  row 1: 2 |  | @0A@"]);
+    expect(rowsOf((await searchRows(read, G, "Status=Released", 0, 1)).text)).toEqual(["  row 0: 1 |  | @08\\QReleased@"]);
+    const r = await searchRows(read, G, "Status=Locked", 0, 1);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).toContain('row 1 not compared to "Status=Locked": in column Status, it shows an icon by its code, not by its text');
+  });
+  test("a Web Dynpro table's checkbox (\"[x]\") and a list's: found by X and by an empty value", async () => {
+    const WD = "tbl_flags";
+    const wd = async (f: number) => [`WEBDYNPRO /ZT/APP  SYSTEM XYZ`, 'WINDOW main  "Flags"', `${WD}  table  "Flags"  rows 2 (visible 2); columns: Code | Active`, "  row 0: A | [x]", "  row 1: B | [ ]", `  (rows ${f} to 1 of 2)`].join("\n");
+    expect(rowsOf((await searchRows(wd, WD, "Active=X", 0, 1)).text)).toEqual(["  row 0: A | [x]"]);
+    expect(rowsOf((await searchRows(wd, WD, "Active=", 0, 1)).text)).toEqual(["  row 1: B | [ ]"]);
+    const L = "wnd[0]/usr";
+    const list = async (f: number) => ["TRANSACTION ZL  PROGRAM ZL  SCREEN 120", `${L}  list  all rows shown`, "  title 0: Code {1} | Sel {5}", "  row 0: A {1} | [x] {5}", "  row 1: B {1} | [ ] {5}", `  (rows ${f} to 1 of 2)`].join("\n");
+    expect(rowsOf((await searchRows(list, L, "Sel=yes", 0, 1)).text)).toEqual(["  row 0: A {1} | [x] {5}"]);
+  });
+  test("a checkbox column out of view (Web GUI): read by its title, its ticked rows found", async () => {
+    const W = "tblSAPLZWTC";
+    const read = async (f: number, _t: number, cols?: string[]) => {
+      const wanted = cols?.some((c) => /required/i.test(c));
+      return [
+        "TRANSACTION ZW  PROGRAM SAPLZW  SCREEN 100",
+        `${W}  table  rows 2 (visible 2)  (cell id: <id>[col,row])`,
+        wanted ? "  columns: 0 Step=txtZW-STUNR (read-only), 9 Required=chkZW-KOBLI" : "  columns: 0 Step=txtZW-STUNR (read-only); 1 more to the right (columns 9; scroll \"to\":\"right\"): Required",
+        `  row 0: Step=11${wanted ? "; Required [ ]" : ""}`,
+        `  row 1: Step=909${wanted ? "; Required [x]" : ""}`,
+        `  (rows ${f} to 1 of 2)`,
+      ].join("\n");
+    };
+    const r = await searchRows(read, W, "Required=X", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(1);
+    expect(rowsOf(r.text)[0]).toStartWith("  row 1: Step=909");
+  });
+  test('a "<column>=<value>" query on a view without rows (a Fiori table): said to be searched as text', () => {
+    const view = ["PAGE Manage Items", "Table #items columns: Item | Blocked", "  row 0 #r0: 10 | [x]"].join("\n");
+    const r = searchView(view, "Blocked=X");
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('A "<column>=<value>" term is searched as text here: it is a row filter only with the id of a grid, table control, tree or list.');
+    expect(searchView(view, "Blocked").text).not.toContain("row filter");
   });
 });
