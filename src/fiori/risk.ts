@@ -34,7 +34,11 @@
  * stores a draft on the server and locks the document for other users (live
  * 2026-11-23: Edit with writes off left a draft of a purchase order behind).
  * With writes off nothing could be saved from it anyway. Discard Draft and
- * Cancel delete a draft or leave it: they stay allowed.
+ * Cancel delete a draft or leave it: they stay allowed on a draft the session
+ * opened. On a draft it did not open (the user's own, found on screen or
+ * reached from a list), typing into it changes what the server holds and
+ * Discard deletes it: with writes off both are refused with a hand-over
+ * (draftChange here; the driver tells whose draft it is, SAP-164).
  */
 import { decodeRounds } from "../core/guard.js";
 import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
@@ -83,6 +87,8 @@ const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|fre
  */
 const ID_APP_FINDER = /^(catalog|userMenu|sapMenu)-button$/;
 const APP_FINDER_LABEL = /^(?:catalog|user menu|sap menu|katalog|benutzermenü|sap-menü|catalogue|menu utilisateur|menu sap|catálogo|menú de usuario|menú sap)$/iu;
+/** The Cancel or Discard of a draft page by its id (V4 standard actions, V2 "--discard"): it deletes the draft, or asks first. */
+const ID_DISCARD = /::StandardAction::(Cancel|Discard)\b|(?:--|::)(discard|cancel)$/i;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
 const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
 /** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
@@ -972,4 +978,41 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
   if (d === "focus") return { risk: "read", reason: "focus" };
   if (d === "press" || d === "click" || d === "select" || d === "dblclick") return pressOf(facts, ctx);
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };
+}
+
+/**
+ * What an action does to the draft on screen when the server keeps it (SAP-164), else undefined: a value typed,
+ * ticked or picked into a field of the page (a draft sends each change to the server as the field is left), Delete or
+ * Backspace in one, or the draft's Discard (its Cancel, Discard Draft, the Discard of its question), which deletes it.
+ * A search field, a filter bar and a value help's own fields only search; Save and Edit are writes by the rules. The
+ * driver asks only with writes off, on a page that is a draft the session did not open.
+ */
+const CHANGES = "it changes a draft this session did not open, which the server saves at once";
+export function draftChange(action: Action, rawFacts: ControlFacts | undefined, rawCtx: KeyContext = {}): string | undefined {
+  const facts = folded(rawFacts);
+  const ctx = folded(rawCtx);
+  const d = action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
+  const typesIn = (f: ControlFacts | undefined) => !!f && isField(f) && !f.inFilterBar && !f.inValueHelp && f.search !== true && !/SearchField$/.test(f.type);
+  if (d === "key") {
+    const k = keyOf(action);
+    const f = ctx.focused;
+    return (k?.name === "delete" || k?.name === "backspace") && typesIn(f) && f ? `key ${k.press} in ${label(f)}: ${CHANGES}` : undefined;
+  }
+  if (!facts) return undefined;
+  if (d === "set" || d === "combo" || d === "check") return typesIn(facts) || (d === "set" && /InputListItem$/.test(facts.type) && !facts.inFilterBar) ? `${d} on ${label(facts)}: ${CHANGES}` : undefined;
+  if (d !== "press" && d !== "click" && d !== "select" && d !== "dblclick") return undefined;
+  if (typesIn(facts)) return `${d} on ${label(facts)}: ${CHANGES}`;
+  // An entry of a value help: picking it puts its value into the field the help was opened for.
+  if (facts.inValueHelp && ROW_LIKE.test(facts.type) && !isButton(facts)) return `${d} on ${label(facts)}: its value goes into a field, and ${CHANGES}`;
+  if ((isButton(facts) && !facts.dialog && ID_DISCARD.test(facts.id)) || discardsDraft(facts)) return `${d} on ${label(facts)}: it deletes a draft this session did not open, with the changes in it`;
+  return undefined;
+}
+
+/**
+ * A press that makes a draft on the server: Edit (ID_DRAFT), a list's Create. With writes off it is handed over to
+ * the user, and the draft they open with it is the session's to fill in (the driver's `handedOver`, SAP-164).
+ */
+export function makesDraft(action: Action, facts: ControlFacts | undefined): boolean {
+  const d = action.do === "double" ? "dblclick" : action.do;
+  return !!facts && (d === "press" || d === "click") && (ID_DRAFT.test(facts.id) || /::StandardAction::Create\b|(?:--|::)addEntry$/i.test(facts.id));
 }

@@ -302,8 +302,16 @@ On Fiori the same rule reads a control's id (Fiori elements gives its
 standard actions stable ids, such as Save, Create, Delete, Edit, Cancel),
 its text, its press handlers and where it sits. An OData action behind a
 button is a commit. In a draft-enabled app, typing into a field saves the
-draft on the server at once: that is not counted as a commit; activating
-the draft (Save, Create) is. Opening an app is navigation; an intent that
+draft on the server at once: on a draft the session opened that is not
+counted as a commit; activating the draft (Save, Create) is. A draft the
+session did not open (the user's own, on screen when the agent came or
+reached from a list) is the user's work: with `SAP_WRITE=off`, typing,
+ticking or picking a value into it and its Cancel or Discard Draft are
+refused and handed to the user. With writes off the session opens no draft
+itself (Edit and Create are refused); the draft the user opens when the
+agent hands Edit or Create over to them is the session's to fill in, unless
+the agent itself moved on before the user opened it. Opening an app is
+navigation; an intent that
 carries a function code for a transaction (`DYNP_OKCODE`), or that opens
 edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
 does an intent the launchpad starts in edit or create mode by its target

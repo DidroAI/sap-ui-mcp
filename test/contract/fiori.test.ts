@@ -28,32 +28,45 @@ describe("Fiori: draft versus commit", () => {
     expect(decide(OFF, press("edit"), a).run).toBe(false);
   });
 
-  test("on the draft: the view says it is one, Save is a write and Discard Draft is not", async () => {
+  test("on a draft the session did not open: Save is a write, and with writes off so are Discard Draft and typing (SAP-164)", async () => {
     const o = await openFiori(ORDER_EN, "draft");
     expect(await o.driver.look({ compact: true })).toContain('DRAFT this page is a draft, kept on the server: it locks the document for other users. Leaving the page keeps it; "Discard Draft" (#discard) deletes it, Save activates it.');
     expect(await o.driver.assess(press("activate"))).toMatchObject({ risk: "commit" });
-    const discard = await o.driver.assess(press("discard"));
-    expect(discard.risk).not.toBe("commit");
-    expect(decide(OFF, press("discard"), discard).run).toBe(true);
-    // Typing into the draft changes input, not the database: it runs with writes off.
+    // The draft was on screen when the session came: the user's. Discard deletes it, and typing changes it on the server.
+    const discard = await o.driver.assess(press("discard"), { writes: "off" });
+    expect(discard).toMatchObject({ risk: "commit", reason: expect.stringContaining("deletes a draft this session did not open") });
+    expect(decide(OFF, press("discard"), discard).run).toBe(false);
     const set = normalizeAction({ do: "set", id: "soldTo", value: "1001" });
-    expect(decide(OFF, set, await o.driver.assess(set)).run).toBe(true);
+    const typed = await o.driver.assess(set, { writes: "off" });
+    expect(typed).toMatchObject({ risk: "commit", reason: expect.stringContaining("changes a draft this session did not open") });
+    expect(decide(OFF, set, typed).run).toBe(false);
+    // With writes on nothing is refused: both stay as they were judged.
+    expect((await o.driver.assess(press("discard"), { writes: "on" })).risk).not.toBe("commit");
+    expect((await o.driver.assess(set, { writes: "on" })).risk).not.toBe("commit");
   });
 
-  test("with writes off, the SDK refuses Edit and Save before anything reaches the page, and discards a draft", async () => {
+  test("with writes off, the SDK refuses Edit and Save before anything reaches the page, and discards the draft the user opened for it", async () => {
     const object = await openFiori(ORDER_EN, "object");
     const sap = await connect({ surfaces: [surfaceOf("fiori", object)], write: "off", env: {}, timeout: 500 });
     await expect(sap.press("edit")).rejects.toBeInstanceOf(Refused);
     expect(object.sent()).toEqual([]);
+    // The user presses Edit, as the hand-over asked: that draft is the session's to fill in and to discard.
+    object.world.place = "draft";
+    object.world.draw();
+    await expect(sap.press("activate")).rejects.toBeInstanceOf(Refused);
+    expect(object.sent()).toEqual([]);
+    await sap.set("soldTo", "1001");
+    await sap.press("discard");
+    expect(object.sent()).toContain("click so::Obj--discard");
+    expect(await sap.look()).not.toContain("DRAFT");
     await sap.close();
 
+    // A draft found on screen is not the session's: its Discard is refused, and nothing reaches the page.
     const draft = await openFiori(ORDER_EN, "draft");
     const off = await connect({ surfaces: [surfaceOf("fiori", draft)], write: "off", env: {}, timeout: 500 });
-    await expect(off.press("activate")).rejects.toBeInstanceOf(Refused);
+    await expect(off.press("discard")).rejects.toBeInstanceOf(Refused);
     expect(draft.sent()).toEqual([]);
-    await off.press("discard");
-    expect(draft.sent()).toEqual(["click so::Obj--discard"]);
-    expect(await off.look()).not.toContain("DRAFT");
+    expect(await off.look()).toContain("DRAFT");
     await off.close();
   });
 

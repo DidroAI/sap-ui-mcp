@@ -26,7 +26,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -82,6 +82,29 @@ export function leftDraftNote(before: { title: string; hash: string } | null, af
   if (!before || (after && after.hash === before.hash)) return "";
   return `\nNOTE the page you left was a draft${before.title ? ` ("${before.title}")` : ""}: it stays on the server and keeps the document locked for other users. To remove it, open the document again and press "Discard Draft".`;
 }
+
+/**
+ * One draft, whatever page of it is shown (SAP-164): the address up to the key that makes it a draft
+ * (IsActiveEntity=false, a DraftUUID that is not all zeros), without the launchpad's state keys; an item's page of the
+ * draft is the same draft. An address with no such key (a draft known by its Discard button): the whole address.
+ */
+export function draftKey(hash: string): string {
+  let h = hash;
+  try {
+    h = decodeURIComponent(hash);
+  } catch {
+    /* as it is */
+  }
+  h = route(h);
+  const m = /\([^()]*(?:IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')[0-9a-f-]{36}')[^()]*\)/i.exec(h);
+  return m ? h.slice(0, m.index + m[0].length) : h;
+}
+
+/** The launchpad app of an address: "#SalesOrder-manage" of "#SalesOrder-manage&/SalesOrder('1')". */
+const appIn = (hash: string) => /#[A-Za-z0-9_]+-[A-Za-z0-9_]+/.exec(hash)?.[0];
+
+/** Actions that type, tick or only look: they do not move the session to another object or draft. */
+const STAYS = new Set(["set", "fill", "check", "combo", "scroll", "focus", "f4"]);
 
 /** The launchpad's home page, as an intent. */
 export const HOME_INTENT = "#Shell-home";
@@ -783,6 +806,16 @@ export class FioriDriver implements Driver {
   private silentFrames = 0;
   /** The last act went to a Web GUI frame and sent SAP nothing (`stayedInPage`). */
   private inPage = false;
+  /**
+   * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
+   * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
+   */
+  private ownDrafts = new Set<string>();
+  /**
+   * The app whose Edit or Create was handed over to the user (refused with writes off): the next draft of that app the
+   * session finds is the one the user opened for it. Cleared by the next action the session runs that may move.
+   */
+  private handedOver: string | undefined;
 
   constructor(
     private tab: ChromeTab,
@@ -1124,6 +1157,33 @@ export class FioriDriver implements Driver {
     return [page, ...notes, headNow, ...got.map((n) => rows.get(n) as string), ...extra].filter(Boolean).join("\n");
   }
 
+  /**
+   * With writes off, an action that changes a draft (risk.ts draftChange) on a page that is a draft this session did
+   * not open: a write, handed over to the user (SAP-164). A draft of the app whose Edit or Create was handed over is
+   * the user's answer to it, and the session's from then on. A frame that does not say whether its page is a draft is
+   * not known to hold none: refused too.
+   */
+  private async foreignDraft(a: Assessment, action: Action, facts: ControlFacts | undefined, ctx: KeyContext, ui5: Frame[], options: AssessOptions): Promise<Assessment> {
+    if (a.risk === "commit" || options.writes === "on") return a;
+    const change = draftChange(action, facts, ctx);
+    if (!change) return a;
+    let draft: { title: string; hash: string } | null = null;
+    for (const f of ui5) {
+      const r = await within(f.evaluate(ui5Draft).catch(() => undefined), 3000, undefined);
+      if (r === undefined) return { ...a, risk: "commit", reason: `${change.replace(/: .*$/, "")}: a frame of the page did not say whether it is a draft (try again when the page is idle)`, editing: true };
+      draft ??= r;
+    }
+    if (!draft) return a;
+    const key = draftKey(draft.hash);
+    if (this.ownDrafts.has(key)) return a;
+    if (this.handedOver && appIn(draft.hash) === this.handedOver) {
+      this.ownDrafts.add(key);
+      this.handedOver = undefined;
+      return a;
+    }
+    return { ...a, risk: "commit", reason: change, editing: true };
+  }
+
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
   private async draft(): Promise<{ title: string; hash: string } | null> {
     return within(this.page.mainFrame().evaluate(ui5Draft), 3000, null);
@@ -1332,7 +1392,7 @@ export class FioriDriver implements Driver {
     // says. Not read where no refusal can follow (writes on), nor where a frame missed focusFacts: it would not answer.
     const editing = async (a: Assessment): Promise<Assessment> =>
       a.risk !== "commit" || options.writes === "on" || ctx.unanswered > 0 || wf.length || wd.length || unread.length ? a : withEditing(a, await this.editing(ui5));
-    if (action.do === "key" || !action.id) return editing(assessAction(action, undefined, ctx));
+    if (action.do === "key" || !action.id) return editing(await this.foreignDraft(assessAction(action, undefined, ctx), action, undefined, ctx, ui5, options));
     // An action on a control: Enter after set lands in the control's frame, on that frame's dialog (the others' too, as
     // which frame has the focus then is not certain).
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
@@ -1340,11 +1400,20 @@ export class FioriDriver implements Driver {
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
     if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
-    const judged = await this.quickViewTarget(assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language }), hit?.result.facts);
+    const judged = await this.foreignDraft(
+      await this.quickViewTarget(assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language }), hit?.result.facts),
+      action,
+      hit?.result.facts,
+      ctx,
+      ui5,
+      options,
+    );
     // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged), a
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;
     const told = await editing(judged);
+    // Edit or Create refused with writes off is the user's to press: the draft they open with it is the session's.
+    if (options.writes !== "on" && told.risk === "commit" && told.editing !== true && makesDraft(action, hit?.result.facts)) this.handedOver = appIn(this.page.url());
     return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
   }
 
@@ -1455,6 +1524,8 @@ export class FioriDriver implements Driver {
 
   async act(action: Action): Promise<string> {
     this.inPage = false;
+    // A step of the session's own may move it to another object or draft: the hand-over of Edit or Create is over.
+    if (!STAYS.has(action.do) && !(action.do === "key" && keyOf(action)?.risk === "read")) this.handedOver = undefined;
     await this.refuseLogon();
     // A tab the action opened is said, with its session: the screen below stays this tab's.
     const tabs = tabsOpenedBy(this.page);
