@@ -390,7 +390,13 @@ export async function ledgerCommand(argv: string[], env: Record<string, string |
     if (writes && e && !mayHaveWritten(e)) continue;
     shown++;
     if (argv.includes("--json")) out(raw);
-    else out(e ? ledgerLine(e) : `(a line that is not a ledger entry: ${raw.slice(0, 80)})`);
+    else {
+      let line: string | undefined;
+      try {
+        if (e) line = ledgerLine(e);
+      } catch {}
+      out(line ?? `(a line that is not a ledger entry: ${raw.slice(0, 80)})`);
+    }
   }
   if (writes && !shown) out(`No action that may have written on ${day}.`);
   return 0;
