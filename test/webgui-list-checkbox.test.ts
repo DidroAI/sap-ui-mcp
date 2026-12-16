@@ -37,8 +37,10 @@ const box = (dom: string, ls: string, on: boolean, ro: boolean, onclick: string)
 /** Web GUI of ECC ticks a box in the page: its image and symbol change. */
 const ECC_TOGGLE =
   "var i=this.querySelector('img'),s=this.querySelector('.lsCBImgSymb'),on=/urCImgOff/.test(i.className);i.className=i.className.replace(on?'urCImgOff':'urCImgOn',on?'urCImgOn':'urCImgOff');s.classList.toggle('lsCBImgSel',on);";
-/** A box that changes in a way this server does not read: the click reached it. */
-const UNREAD_TOGGLE = "this.classList.toggle('lsAbapList__checkbox--on');";
+/** A box whose image changes to a look this server does not read: the click reached it. */
+const UNREAD_TOGGLE = "this.querySelector('.lsCBImgSymb').classList.toggle('lsCBImgSymb--ticked');";
+/** A click that only marks the item (a cursor class), the box image stays as it was: no tick. */
+const CURSOR_ONLY = "this.classList.add('lsAbapList__item--cursor');";
 const text = (dom: string, ls: string, t: string) => `<div ct="ALT" id="${dom}" lsdata="${ls}" style="display:inline-block;min-width:30px" ondblclick="window.chosen='${t}'">${t}</div>`;
 
 const HEAD = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
@@ -120,32 +122,48 @@ describe.skipIf(!exe)("Web GUI: checkboxes of classic lists, in a browser", () =
     expect(await win<number>("boxClicks")).toBeUndefined();
   });
 
-  test("S/4: a box that changed but does not read as ticked gets no second click, and the answer names the line's double-click", async () => {
+  test("a box whose image changed to a look not read gets no second click; in a popup no unverified way is named", async () => {
     const f = await show(FIELDS_S4);
     const said = await act(f, { do: "check", id: "usr/chk[2,17]", value: true });
     // Before: a second click undid the first, and the check failed with "is still unchecked".
     expect(await win<number>("boxClicks")).toBe(1);
-    expect(await page.locator('[id="M1:46:::17:2"]').getAttribute("class")).toContain("lsAbapList__checkbox--on");
-    expect(said).toBe(
-      'wnd[1]/usr/chk[2,17] clicked: the box changed in the page, but it does not read as checked (the view may still show it as before). If the next step does not take the line, double-click its text: {"do":"dblclick","id":"wnd[1]/usr/lbl[4,17]"} (SAP takes it as Choose, F2).',
-    );
+    expect(await page.locator('[id="M1:46:::17:2-imgSymb"]').getAttribute("class")).toContain("lsCBImgSymb--ticked");
+    expect(said).toBe("wnd[1]/usr/chk[2,17] clicked once: its box image changed, but this server does not read the new look as checked. Look at the screen before going on.");
   });
 
-  test("a box that takes no click is said, with the way that works", async () => {
+  test("a click that only marks the item (cursor class) is not taken for a tick: a second click, then the error", async () => {
+    const f = await show(FIELDS_S4.replace(`onclick="window.boxClicks=(window.boxClicks||0)+1;${UNREAD_TOGGLE}"`, `onclick="window.boxClicks=(window.boxClicks||0)+1;${CURSOR_ONLY}"`));
+    const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[2,17]", value: true }));
+    expect(said).toBe("wnd[1]/usr/chk[2,17] cannot be ticked here: Web GUI took neither of 2 clicks on it. Look at the screen.");
+    expect(await win<number>("boxClicks")).toBe(2);
+  });
+
+  test("a box in a popup that takes no click: the error names no unverified way", async () => {
     const f = await show(FIELDS_S4);
     const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[2,18]", value: true }));
+    expect(said).toBe("wnd[1]/usr/chk[2,18] cannot be ticked here: Web GUI took neither of 2 clicks on it. Look at the screen.");
+    expect(await win<number>("boxClicks")).toBe(2);
+  });
+
+  test("a box in the main window's list that takes no click: the error names the line's double-click (seen on SE16's list)", async () => {
+    const f = await show(SE16_ECC.replace(ECC_TOGGLE, ""));
+    const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[1,5]", value: true }));
     expect(said).toBe(
-      'wnd[1]/usr/chk[2,18] cannot be ticked here: Web GUI took neither of 2 clicks on it. To choose the line, double-click its text: {"do":"dblclick","id":"wnd[1]/usr/lbl[4,18]"} (SAP takes it as Choose, F2).',
+      'wnd[0]/usr/chk[1,5] cannot be ticked here: Web GUI took neither of 2 clicks on it. To choose the line, double-click its text: {"do":"dblclick","id":"wnd[0]/usr/lbl[3,5]"} (SAP takes it as Choose, F2).',
     );
     expect(await win<number>("boxClicks")).toBe(2);
   });
 
-  test("SM37: a box SAP only shows is read-only, and nothing is clicked", async () => {
+  test("SM37: a box SAP only shows is read-only, the answer says where it is set, and nothing is clicked", async () => {
     const f = await show(SM37_ECC);
     const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[14,5]", value: false }));
-    expect(said).toBe(
-      'wnd[0]/usr/chk[14,5] is read-only: SAP only shows it (checked) and sets it itself. To choose the line, double-click its text: {"do":"dblclick","id":"wnd[0]/usr/lbl[16,5]"} (SAP takes it as Choose, F2).',
-    );
+    expect(said).toBe("wnd[0]/usr/chk[14,5] is read-only: SAP only shows it (checked) and sets it from the screen this list was made from. To change it, go back (F3) and change it there.");
+    expect(await win<number>("boxClicks")).toBeUndefined();
+  });
+
+  test("SM37: asking a read-only box for the state it already shows is no failure", async () => {
+    const f = await show(SM37_ECC);
+    expect(await act(f, { do: "check", id: "usr/chk[14,5]", value: true })).toBe("wnd[0]/usr/chk[14,5] was already checked: nothing changed");
     expect(await win<number>("boxClicks")).toBeUndefined();
   });
 
@@ -153,7 +171,7 @@ describe.skipIf(!exe)("Web GUI: checkboxes of classic lists, in a browser", () =
     const ro = box("M1:46:::19:2", json({ "1": true, "2": true, "3": { SID: "wnd[1]/usr/chk[2,19]", focusable: "X" } }), true, true, ECC_TOGGLE);
     const f = await show(FIELDS_S4.replace("</td></tr></tbody></table>", `<div>${ro}${text("M1:46:::19:4_l", json({ "2": { SID: "wnd[1]/usr/lbl[4,19]" } }), "BUKRS")}</div></td></tr></tbody></table>`));
     const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[2,19]", value: false }));
-    expect(said).toStartWith("wnd[1]/usr/chk[2,19] is read-only: SAP only shows it (checked) and sets it itself.");
+    expect(said).toStartWith("wnd[1]/usr/chk[2,19] is read-only: SAP only shows it (checked) and sets it from the screen this list was made from.");
     expect(await win<number>("boxClicks")).toBeUndefined();
   });
 

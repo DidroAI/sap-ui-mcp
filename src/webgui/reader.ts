@@ -947,12 +947,16 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
         throw new ActionError(`${c.sid} is ${aTypeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
-      if (c.readonly && c.type === "ABAPLISTCHECKBOX")
-        throw new ActionError(`${c.sid} is read-only: SAP only shows it (${c.checked ? "checked" : "unchecked"}) and sets it itself.${await listLineWay(session, c.sid)}`);
+      if (c.type === "ABAPLISTCHECKBOX") {
+        // A box SAP only shows that already reads as asked is no failure (SM37's status boxes).
+        if (c.checked === on) return `${c.sid} was already ${on ? "checked" : "unchecked"}: nothing changed`;
+        if (c.readonly)
+          throw new ActionError(`${c.sid} is read-only: SAP only shows it (${c.checked ? "checked" : "unchecked"}) and sets it from the screen this list was made from. To change it, go back (F3) and change it there.`);
+        return checkListBox(session, c, loc, on);
+      }
       if (c.readonly) throw new ActionError(await closedText(session, `${c.sid} cannot be changed here: it is greyed out (read-only). It stays ${c.checked ? "checked" : "unchecked"}.`));
       if (c.type === "GuiRadioButton" && !on) throw new ActionError(`${c.sid} is a radio button: it is turned off by selecting another one of its group.`);
       if (c.checked === on) return `${c.sid} was already ${on ? "checked" : "unchecked"}: nothing changed`;
-      if (c.type === "ABAPLISTCHECKBOX") return checkListBox(session, c, loc, on);
       await session.roundtrip(() => loc.click(), 800);
       // A click that was lost (see clickForRoundtrip) left the box as it was: made once more, by the box's own state.
       if ((await checkedNow(session, c.sid)) === !on) {
@@ -1008,11 +1012,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
  * Ticks or unticks a checkbox of a classic list. A click can be lost in a
  * tab Chrome draws slowly (see clickForRoundtrip): a second one is made,
  * but only while the box looks as it did. A box that changed took the
- * click, and one more would undo it. On
- * S/4HANA 2025 the box can change and still not read as ticked (bench
- * 2026-12-16: SE16's list and its field selection, where the second click
- * unticked it again): the answer says so. A box that took no click is said,
- * with the way that works: a double-click on the line's text.
+ * click, and one more would undo it ("changed": the box's images, aria or
+ * input state, not the item's cursor or focus classes). A box whose image
+ * changed to a look this server does not read is said as such: on S/4HANA
+ * 2025 (bench 2026-12-16, SE16's field selection) `check` answered "still
+ * unchecked", and whether the box took no click or two is not captured.
  */
 async function checkListBox(session: WebGuiSession, c: MarkedControl, loc: Locator, on: boolean): Promise<string> {
   const tries: (() => Promise<unknown>)[] = [
@@ -1029,18 +1033,20 @@ async function checkListBox(session: WebGuiSession, c: MarkedControl, loc: Locat
     if (!now) return `${c.sid} clicked; the list was drawn again and the box is gone. Look at the screen.`;
     if (now.checked === on) return `${c.sid} ${state}`;
     if (now.face !== c.face)
-      return `${c.sid} clicked: the box changed in the page, but it does not read as ${state} (the view may still show it as before).${await listLineWay(session, c.sid, "If the next step does not take the line")}`;
+      return `${c.sid} clicked once: its box image changed, but this server does not read the new look as ${state}. Look at the screen before going on.${await listLineWay(session, c.sid, "If the line is not taken")}`;
   }
-  throw new ActionError(`${c.sid} cannot be ${on ? "ticked" : "unticked"} here: Web GUI took neither of 2 clicks on it.${await listLineWay(session, c.sid)}`);
+  throw new ActionError(`${c.sid} cannot be ${on ? "ticked" : "unticked"} here: Web GUI took neither of 2 clicks on it.${(await listLineWay(session, c.sid)) || " Look at the screen."}`);
 }
 
 /**
  * The way to a line of a classic list without its checkbox: a double-click
  * on the line's first text right of the box, which SAP takes as Choose (F2).
- * "" when the line shows no text.
+ * Seen to work on a list in the main window (SE16's result list) only: ""
+ * for a list in a popup (SE16's field selection: unverified), and when the
+ * line shows no text.
  */
 async function listLineWay(session: WebGuiSession, sid: string, lead = "To choose the line"): Promise<string> {
-  const m = /^(wnd\[\d+\]\/usr)\/chk\[(\d+),(\d+)\]$/.exec(sid);
+  const m = /^(wnd\[0\]\/usr)\/chk\[(\d+),(\d+)\]$/.exec(sid);
   if (!m) return "";
   const [, usr, col, row] = m;
   const cells: [number, string][] = [];

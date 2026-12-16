@@ -1617,8 +1617,8 @@ export interface MarkedControl {
   /** A button, tab or menu entry SAP shows greyed out: a click on it does nothing. */
   disabled: boolean;
   /**
-   * A list checkbox's look: the classes, aria state and images of the box and what is inside it (hover and
-   * focus left out); "" for other controls. A click that changed it reached the box, whatever the state reads.
+   * A list checkbox's look: the classes of its images, their sources, aria-checked and an input's checked state
+   * (hover and focus left out); "" for other controls. A click that changed it reached the box, whatever the state reads.
    */
   face: string;
 }
@@ -1781,8 +1781,10 @@ export function markControl(ident: string): MarkedControl | string {
       h.type === "ABAPLISTCHECKBOX"
         ? [h.el, ...Array.from(h.el.querySelectorAll("*"))]
             .map((e) => {
-              const own = clsOf(e).split(/\s+/).filter((k) => k && !/hover|focus|active|Hvr?$|Foc$/i.test(k)).join(".");
-              return `${own}|${e.getAttribute("aria-checked") ?? ""}|${e.getAttribute("src") ?? ""}|${(e as HTMLInputElement).checked ?? ""}`;
+              // Only what draws the tick: the images' classes (not the item's own cursor or selection classes).
+              const img = e.tagName === "IMG" || /CB?Img/.test(clsOf(e));
+              const own = img ? clsOf(e).split(/\s+/).filter((k) => k && !/hover|focus|active|Hvr?$|Foc$/i.test(k)).join(".") : "";
+              return `${own}|${e.getAttribute("aria-checked") ?? ""}|${e.getAttribute("src") ?? ""}|${e.tagName === "INPUT" ? (e as HTMLInputElement).checked : ""}`;
             })
             .join(";")
         : "",
