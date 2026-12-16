@@ -790,7 +790,9 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
     expect(steps((await search("Status=")).text)).toEqual(["919"]);
   });
   test("a dropdown by the text it shows; a value that is no text (maybe a key) is said not compared", async () => {
-    expect(steps((await search("Type=Alpha")).text)).toEqual(["11", "919"]);
+    const alpha = await search("Type=Alpha");
+    expect(steps(alpha.text)).toEqual(["11", "919"]);
+    expect(alpha.text).toContain("2 rows match among rows 0 to 2 (all rows read)");
     // "Beta" is a text of a row: the rows with another text hold another entry, no doubt about them.
     expect((await search("Type=Beta")).text).not.toContain("not compared");
     const key = await search("Type=A");
@@ -798,12 +800,39 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
     expect(key.text).not.toContain("no row matches");
     expect(key.text).toContain("rows 0-2 not compared to \"Type=A\": in column Type, it is a dropdown, which shows its entries' texts and not their keys: search by the text shown");
   });
-  test("a dropdown whose entries share a text shows the key with it: found by either", async () => {
+  test("a dropdown whose entries share a text shows the key with it: found whole, a part of it said not compared", async () => {
     const twins = ROWS.map((x) => ({ ...x, text: "Same" }));
     const options = "2 options: A:Same, B:Same";
     expect(rowsOf((await control(twins, options)(0, 2)))[0]).toContain("Type=A Same");
-    expect(steps((await search("Type=B", twins, options)).text)).toEqual(["909"]);
-    expect(steps((await search("Type=Same", twins, options)).text)).toEqual(["11", "909", "919"]);
+    expect(steps((await search("Type=B Same", twins, options)).text)).toEqual(["909"]);
+    const key = await search("Type=B", twins, options);
+    expect(key.found).toBe(0);
+    expect(key.text).not.toContain("no row matches");
+    expect(key.text).toContain('row 1 not compared to "Type=B": in column Type, the value is a part of its cell, which may be a key and its text ("A Same")');
+  });
+  test("a dropdown's text of several words is not found by one of them; a blank dropdown or a blank row is no doubt", async () => {
+    const rows = [
+      { ...ROWS[0]!, text: "Standard Order" },
+      { ...ROWS[1]!, text: "Rush Order" },
+    ];
+    const options = "2 options: A:Standard Order, B:Rush Order";
+    expect(steps((await search("Type=Standard Order", rows, options)).text)).toEqual(["11"]);
+    for (const q of ["Type=Standard", "Type=Order"]) {
+      const r = await search(q, rows, options);
+      expect(r.found).toBe(0);
+      expect(r.text).toContain("it is a dropdown, which shows its entries' texts and not their keys");
+    }
+    // A blank dropdown holds no entry: "Type=Beta" found, the blank one no doubt.
+    const blank = [ROWS[1]!, { ...ROWS[0]!, text: "" }];
+    const r = await search("Type=Beta", blank, options);
+    expect(steps(r.text)).toEqual(["909"]);
+    expect(r.text).toContain("(all rows read)");
+  });
+  test("two terms on one dropdown column: the one that matched no text is still said not compared", async () => {
+    const r = await search("Type=Beta|Type=K");
+    expect(steps(r.text)).toEqual(["909"]);
+    expect(r.text).toContain('not compared to "Type=K"');
+    expect(r.text).not.toContain("(all rows read)");
   });
   test("a term that names a column the control lacks is still searched as text and said so", async () => {
     expect((await search("Plant=X")).text).toContain(`No column Plant in ${T}`);
@@ -829,7 +858,11 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
   });
   test("a grid's icon: by its code; by its quick info; a text against a code without one is said not compared", async () => {
     const read = grid([["1", "", "@08\\QReleased@"], ["2", "", "@0A@"]]);
-    expect(rowsOf((await searchRows(read, G, "Status=@0A@", 0, 1)).text)).toEqual(["  row 1: 2 |  | @0A@"]);
+    const code = await searchRows(read, G, "Status=@0A@", 0, 1);
+    expect(rowsOf(code.text)).toEqual(["  row 1: 2 |  | @0A@"]);
+    expect(code.text).toContain("1 row matches among rows 0 to 1 (all rows read)");
+    expect(rowsOf((await searchRows(read, G, "Status=@08@", 0, 1)).text)).toEqual(["  row 0: 1 |  | @08\\QReleased@"]);
+    expect((await searchRows(read, G, "Status=@0B@", 0, 1)).text).toContain("no row matches among rows 0 to 1 (all rows read)");
     expect(rowsOf((await searchRows(read, G, "Status=Released", 0, 1)).text)).toEqual(["  row 0: 1 |  | @08\\QReleased@"]);
     const r = await searchRows(read, G, "Status=Locked", 0, 1);
     expect(r.found).toBe(0);
@@ -861,6 +894,42 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
     const r = await searchRows(read, W, "Required=X", 0, Number.MAX_SAFE_INTEGER);
     expect(r.found).toBe(1);
     expect(rowsOf(r.text)[0]).toStartWith("  row 1: Step=909");
+  });
+  test("a checkbox with its label (a classic list's, a Web Dynpro cell's): ticked or not, and by its label", async () => {
+    const L = "wnd[0]/usr";
+    const list = async (f: number) => ["TRANSACTION ZL  PROGRAM ZL  SCREEN 120", `${L}  list  all rows shown`, "  title 0: Code {1} | Sel {5}", "  row 0: A {1} | [x] Select line {5}", "  row 1: B {1} | [ ] Select line {5}", `  (rows ${f} to 1 of 2)`].join("\n");
+    expect(rowsOf((await searchRows(list, L, "Sel=X", 0, 1)).text)).toEqual(["  row 0: A {1} | [x] Select line {5}"]);
+    expect(rowsOf((await searchRows(list, L, "Sel=", 0, 1)).text)).toEqual(["  row 1: B {1} | [ ] Select line {5}"]);
+    expect((await searchRows(list, L, "Sel=Select line", 0, 1)).found).toBe(2);
+  });
+  test("a column the view names without showing its cells (no cell id, or buttons that all say the same): not compared", async () => {
+    const W = "tblSAPLZWTC";
+    const read = async (f: number) =>
+      [
+        "TRANSACTION ZW  PROGRAM SAPLZW  SCREEN 100",
+        `${W}  table  rows 2 (visible 2)  (cell id: <id>[col,row])`,
+        "  columns: 0 Step=txtZW-STUNR (read-only), 1 Status, 2 Action=btnZW-DET",
+        "  row 0: Step=11",
+        "  row 1: Step=909",
+        `  (rows ${f} to 1 of 2)`,
+      ].join("\n");
+    for (const q of ["Status=Released", "Status=", "Action=Details", "Action="]) {
+      const r = await searchRows(read, W, q, 0, 1);
+      expect(r.found).toBe(0);
+      expect(r.text).not.toContain("no row matches");
+      expect(r.text).toContain("the view does not show what its cells hold");
+    }
+    expect(steps((await searchRows(read, W, "Step=909", 0, 1)).text)).toEqual(["909"]);
+  });
+  test('a value that holds "; " and a "=" or a box, not after a title of the table, stays one cell', async () => {
+    const rows = [{ ...ROWS[0]!, ctyp: "net; tax=7" }, { ...ROWS[1]!, ctyp: "a; Flag [x]" }];
+    expect(steps((await search("CTyp=net; tax=7", rows)).text)).toEqual(["11"]);
+    expect(steps((await search("CTyp=a; Flag [x]", rows)).text)).toEqual(["909"]);
+  });
+  test("an icon shown by its tooltip, searched by a code: not compared", async () => {
+    const r = await search("Status=@08@");
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("it shows an icon by its tooltip, not by its code");
   });
   test('a "<column>=<value>" query on a view without rows (a Fiori table): said to be searched as text', () => {
     const view = ["PAGE Manage Items", "Table #items columns: Item | Blocked", "  row 0 #r0: 10 | [x]"].join("\n");
