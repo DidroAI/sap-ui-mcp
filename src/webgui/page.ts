@@ -799,9 +799,13 @@ export function extractLook(limits: {
           .map((td) => Number(td.getAttribute("lsmatrixrowindex")) - 1 + (Number.isNaN(s.first) ? 0 : s.first))
           .sort((a, b) => a - b);
         const how = /[{,]10:'(MULTI|SINGLE)'/.exec(ls)?.[1];
+        // No selector column at all, and rows drawn (SAP-159: the IMG activity popup, OBYC's TKEYS): said up front, as
+        // select on such a table fails (core/compact.ts NO_SELECTOR_MARK).
         const selection = selectors.length
           ? `; rows can be selected${how === "SINGLE" ? " (one at a time)" : ""}${picked.length ? `; selected rows ${picked.join(",")}` : ""}`
-          : "";
+          : !el.querySelector("td[subct='SC'][lsmatrixrowindex]") && el.querySelector("td[data-ls*=\"Type:'SAPTABLECSCELL'\"]")
+            ? "; no row selector"
+            : "";
         out(
           modal,
           `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}${ranges.length ? `; columns on screen: ${ranges.join(",")}` : ""}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,

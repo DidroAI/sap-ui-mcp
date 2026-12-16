@@ -147,7 +147,7 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
   test("a table control: its columns on screen by their headers; button cells in view are listed, scrolled-out ones not", async () => {
     await page.setContent(TABLES);
     const v = await fullView();
-    expect(v.find((l) => l.startsWith(`${T}  table`))).toBe(`${T}  table  rows ? (visible ?); columns on screen: 0-3; columns: Status | G/L acct | Short Text | Amount | Profit.segment | Cost object`);
+    expect(v.find((l) => l.startsWith(`${T}  table`))).toBe(`${T}  table  rows ? (visible ?); no row selector; columns on screen: 0-3; columns: Status | G/L acct | Short Text | Amount | Profit.segment | Cost object`);
     expect(v).toContain(`${T}/btnZI-STATE[0,0]  button  (icon only; column "Status")`);
     expect(v.some((l) => l.startsWith(`${T}/btnZI-EOBJ[4,0]`) || l.startsWith(`${T}/ctxtZI-KSTRG[5,0]`))).toBe(false);
     const c = await compactView();

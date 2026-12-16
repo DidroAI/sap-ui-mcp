@@ -14,6 +14,7 @@
  * code as {<code>}. A password field never shows its content. The Web GUI
  * reader writes the same format, and core/compact.ts shortens both.
  */
+import { NO_SELECTOR_MARK } from "../core/compact.js";
 import { alike } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { lastSegment, parentId } from "../core/ids.js";
@@ -218,7 +219,7 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   if (t === "GuiTableControl")
     return [
       `${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""})${
-        c.rowSelect ? `; rows can be selected${c.rowSelect === 1 ? " (one at a time)" : ""}${c.selectedRows?.length ? `; selected rows ${c.selectedRows.join(",")}` : ""}` : ""
+        c.rowSelect ? `; rows can be selected${c.rowSelect === 1 ? " (one at a time)" : ""}${c.selectedRows?.length ? `; selected rows ${c.selectedRows.join(",")}` : ""}` : c.rowSelect === 0 ? NO_SELECTOR_MARK : ""
       }${offScreen.length ? `; off screen: columns ${ranges(offScreen)}` : ""}; columns: ${(c.columns ?? []).map(esc).join(" | ")}`,
     ];
 
