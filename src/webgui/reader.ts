@@ -1238,7 +1238,7 @@ const hasCol = (a: Action): boolean => a.col !== undefined && a.col !== null && 
  */
 async function rowCellAction(session: WebGuiSession, a: Action): Promise<string | undefined> {
   const id = String(a.id ?? "");
-  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|check|focus|f4|dblclick|grid|select|press)$/.test(a.do)) return undefined;
+  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|check|focus|f4|dblclick|grid|select|press|click)$/.test(a.do)) return undefined;
   const kind = kindIn(await freshView(session), id);
   // "row" on a control that has no rows was dropped without a word (live: focus id usr row 6 on a document
   // screen answered "focus wnd[0]/usr"): the agent took the cursor for being on that line.
@@ -1259,8 +1259,9 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
     const done = await run(session, { ...rest, do: doing, id: cell });
     return `${done} (row ${row}, column ${String(a.col)} of ${id})${at.scrolled}${sideways}`;
   }
-  // A classic list: its lines by number; "col" is a position in braces, else the line's first text.
-  if (!/^(dblclick|focus|check|select|grid)$/.test(a.do)) return undefined;
+  // A classic list: its lines by number; "col" is a position in braces, else the line's first text. A click or a press
+  // on a line is a click on its cell, as "select" (SM37, field test 2026-12-16: "click" on usr with row and col).
+  if (!/^(dblclick|focus|check|select|grid|press|click)$/.test(a.do)) return undefined;
   let view = await freshView(session);
   let r = listScreenRow(view, id, row);
   let scrolled = "";
@@ -1276,9 +1277,10 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
   if (!cell) throw new ActionError(`row ${row} of the list ${id} has ${checkbox ? "no checkbox" : hasCol(a) ? `no cell at column ${String(a.col)}` : "no cell"} on the screen (a blank line?). Look at the list: "col" is the number in braces after a value.`);
   // "select" clicks the line's cell, as a person puts the cursor on a line: SAP takes the cursor from the
   // click, not from the page's focus (S/4 ME2L: select by focus, then F2, stayed on the list, live 2026-11-23).
-  const doing = a.do === "check" ? "check" : a.do === "select" ? "press" : a.do === "focus" || (a.do === "grid" && how === "cell") ? "focus" : "dblclick";
+  const clicks = a.do === "select" || a.do === "press" || a.do === "click";
+  const doing = a.do === "check" ? "check" : clicks ? "press" : a.do === "focus" || (a.do === "grid" && how === "cell") ? "focus" : "dblclick";
   const done = await run(session, { ...rest, do: doing, id: cell });
-  if (a.do === "select") return `${done.replace(/^pressed /, "cursor on ")} (row ${row} of the list: Choose (F2) and the list's functions act on this line)${scrolled}`;
+  if (clicks) return `${done.replace(/^pressed /, "cursor on ")} (row ${row} of the list: Choose (F2) and the list's functions act on this line)${scrolled}`;
   return `${done} (row ${row} of the list)${scrolled}`;
 }
 

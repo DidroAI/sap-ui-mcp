@@ -1465,6 +1465,11 @@ export interface ControlFacts {
   password?: boolean;
   /** A sap.m.SearchField, or a subclass: set ends with Enter there (it searches). */
   search?: boolean;
+  /**
+   * The delete icon of a sap.m.Token whose tokenizer sits in a field (a MultiInput, a MultiComboBox, a filter field):
+   * pressing it takes the token out of the field's value, as the Delete key on the token does.
+   */
+  tokenOfField?: boolean;
   /** A field by its UI5 class (an input, a select, a check box...), whatever the class is named. */
   field?: boolean;
   /** Names of what Enter runs in the field: its submit handlers (Input). "(anonymous)": a handler with no name. */
@@ -1641,6 +1646,15 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (icon) f.icon = String(icon).replace("sap-icon://", "");
     if (isA(c, "sap.m.Button")) f.buttonType = String(prop(c, "type") ?? "");
     if (isA(c, "sap.m.SearchField")) f.search = true;
+    // A token's delete icon: its token, the token's tokenizer, and a field around that (not a token or a tokenizer).
+    if (isA(c, "sap.ui.core.Icon") && isA(c.getParent?.(), "sap.m.Token")) {
+      let x: C = c.getParent().getParent?.();
+      if (isA(x, "sap.m.Tokenizer")) x = x.getParent?.();
+      for (let i = 0; x && i < 3 && !f.tokenOfField; i++, x = x.getParent?.()) {
+        if (isA(x, "sap.m.Token") || isA(x, "sap.m.Tokenizer")) break;
+        if (FIELDS.some((t) => isA(x, t))) f.tokenOfField = true;
+      }
+    }
     // A field by what it inherits from, not by how its class is named ("z.app.ApproveSelect" may be a button).
     if (FIELDS.some((t) => isA(c, t))) f.field = true;
     // A menu button, or a button it renders: in Regular mode a press only opens the menu. In Split mode the main

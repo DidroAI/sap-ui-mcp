@@ -477,11 +477,12 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   {
     // Whole labels only (WHOLE_LABEL): a button that opens a list of records and names nothing else: "Worklist (F6)"
     // (STMS: the requests and proposals waiting for the user), "Saved Lists (Shift+F4)" (SQVI, SQ01: the lists saved
-    // earlier, shown). A noun alone opens what it names; "Generate Worklist", "Save List" are judged by their other word.
+    // earlier, shown), "Own jobs (Shift+F2)" (SM36: the user's jobs in SM37's list; field test 2026-12-16). A noun alone
+    // opens what it names; "Generate Worklist", "Save List" are judged by their other word.
     means: "list of records",
     words: {
-      en: ["worklist", "work list", "saved lists", "saved list"],
-      de: ["arbeitsvorrat", "arbeitsliste", "gesicherte listen", "gesicherte liste"],
+      en: ["worklist", "work list", "saved lists", "saved list", "own jobs", "my jobs"],
+      de: ["arbeitsvorrat", "arbeitsliste", "gesicherte listen", "gesicherte liste", "eigene jobs"],
       fr: ["liste de travail", "listes sauvegardées", "liste sauvegardée"],
       es: ["lista de trabajo", "listas grabadas", "lista grabada"],
     },
@@ -496,6 +497,20 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
       de: ["anzahl einträge", "anzahl der einträge", "anzahl einträge ermitteln"],
       fr: ["nombre d'entrées", "nombre entrées", "nombre d'enregistrements"],
       es: ["número de entradas", "cantidad de entradas", "número de registros"],
+    },
+  },
+  {
+    // Whole labels only (WHOLE_LABEL): a Basis monitor's button that shows the state of the system and changes nothing
+    // (field test 2026-12-16): STMS's "Transport Routes" opens the routes in display mode (changing them is a mode
+    // switch of its own, with a lock), SM66's "Active Work Processes Only" filters the list it shows. With any other
+    // word ("Change Transport Routes") the label is judged by that word. SM59's "Connection Test" stays refused: it
+    // starts the registered program, sends a request or logs on (#179).
+    means: "system monitor display",
+    words: {
+      en: ["transport routes", "active work processes only"],
+      de: ["transportwege"],
+      fr: [],
+      es: [],
     },
   },
   {
@@ -605,7 +620,7 @@ const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join
  * Rows of SAFE_WORDS that make a label safe only as the whole label, but for a closing "..." and punctuation:
  * "Position..." moves the cursor; in "Position Transfer" the other word decides (field test 2026-12-12 F9).
  */
-const WHOLE_LABEL = new Set(["position", "view switch", "list of records", "count entries"]);
+const WHOLE_LABEL = new Set(["position", "view switch", "list of records", "count entries", "system monitor display"]);
 const wholeLabel = (words: string[]) => new RegExp(`^(?:${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})[\\s.!?:,…]*$`, "iu");
 const SAFE_RE = [
   ...SAFE_WORDS.map((row) => {
@@ -894,11 +909,20 @@ const CHANGE_TITLE_RE = wholeWords([
   ..."modificar|actualizar|tratar|entrar".split("|"),
 ]);
 
-/** Does a window title say that the screen displays an object and does not change it? */
+/**
+ * A name in quotes in a title: the object the screen is about, as SM30 names a view ("Display View "Release
+ * Strategies": Details", field test 2026-12-16). Its words name that object, not what the screen does.
+ */
+const QUOTED_NAME_RE = /"[^"]{1,80}"|“[^”]{1,80}”|„[^“”]{1,80}[“”]|«[^»]{1,80}»/gu;
+
+/**
+ * Does a window title say that the screen displays an object and does not change it? A commit word inside a quoted
+ * name ("Display View "Release Strategies"") names the object; a change word anywhere still counts.
+ */
 export function displayTitle(language: string | undefined | null, title: string | undefined): boolean {
   if (!languageCovered(language)) return false;
   const t = clean(title);
-  return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !screenCommitWord(t);
+  return DISPLAY_TITLE_RE.test(t.replace(QUOTED_NAME_RE, " ")) && !CHANGE_TITLE_RE.test(t) && !screenCommitWord(t.replace(QUOTED_NAME_RE, " "));
 }
 
 /** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
@@ -1038,6 +1062,23 @@ export const ITEM_VIEW_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new M
 export function itemViewButton(program: string | undefined, name: string, text: string): boolean {
   const names = ITEM_VIEW_BUTTONS.get((program ?? "").trim().toUpperCase());
   return !!names?.has(name) && !commitWord(text) && !actWord(text);
+}
+
+/**
+ * The data views of the customer and vendor master (XD01-XD03, XK01-XK03, FD0x, FK0x: programs SAPMF02D and SAPMF02K),
+ * by the whole label of their application toolbar's buttons: "General Data", "Company Code Data (Ctrl+F2)", "Sales
+ * Area Data (Ctrl+F3)", "Purchasing Data". Each moves to that view of the same master record in the mode the
+ * transaction is in; nothing is saved but by Save (field test 2026-12-16: XD02's "Company Code Data"). Web GUI takes
+ * them by their twin in the Goto menu; SAP GUI does not read the menus, so by program and label here.
+ */
+const MASTER_VIEW_PROGRAMS: ReadonlySet<string> = new Set(["SAPMF02D", "SAPMF02K"]);
+const MASTER_VIEW_RE =
+  /^(?:general data|company code data|sales area data|purchasing data|allgemeine daten|buchungskreisdaten|vertriebsbereichsdaten|einkaufsdaten|données générales|données société|données zone de vente|données achats|datos generales|datos de sociedad|datos de área de ventas|datos de compras)$/iu;
+/** Is this a data view button of the customer or vendor master (MASTER_VIEW_RE), by its program and its words (no key)? */
+export function masterViewButton(program: string | undefined, ...words: (string | undefined)[]): boolean {
+  if (!MASTER_VIEW_PROGRAMS.has((program ?? "").trim().toUpperCase())) return false;
+  const given = words.map((w) => clean(w)).filter(Boolean);
+  return given.length > 0 && given.every((w) => MASTER_VIEW_RE.test(w));
 }
 
 /**
@@ -1244,12 +1285,13 @@ const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("
 /**
  * "Job" names a scheduled program, an act word ("Schedule Job", "Job Wizard", "Jobs"). In a label that only names a
  * record of jobs shown it is that record's noun: "Job Selection", "Extended Job Selection", "Job Overview: All Jobs",
- * "Job details", "Display Job Log" (SM36, SM37, field test 2026-12-12 F9), "Jobübersicht", "Jobauswahl". Those open a
+ * "Job details", "Display Job Log" (SM36, SM37, field test 2026-12-12 F9), "Jobübersicht", "Jobauswahl", SM36's tooltip
+ * "A list of all your jobs" (field test 2026-12-16). Those open a
  * selection or a list of jobs and run none. Only as the whole label: any other word left beside the record ("Stop job
  * details", "Kill all jobs", "Release Job Selection") keeps "job" as the act word, since English has no other word
  * for what is done to a job.
  */
-const JOB_RECORD_RE = /(?<![\p{L}\p{N}])(?:(?:all|own|my)\s+jobs|jobs?\s+(?:selection|overview|details?|logs?|list|monitor))(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])job(?:übersicht|auswahl|details?|protokoll|liste)(?![\p{L}\p{N}])/giu;
+const JOB_RECORD_RE = /(?<![\p{L}\p{N}])(?:(?:a\s+)?list\s+of\s+(?:all\s+)?(?:your|my|own)\s+jobs|(?:all|own|my)\s+jobs|jobs?\s+(?:selection|overview|details?|logs?|list|monitor))(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])job(?:übersicht|auswahl|details?|protokoll|liste)(?![\p{L}\p{N}])/giu;
 /** What may stand beside a record of jobs in a label that only shows it: a display word, a key and punctuation. */
 const JOB_RECORD_REST = /^(?:extended|erweiterte|simple|einfache|display|show|view|anzeigen|ctrl|strg|shift|umsch|umschalt|alt|f\d{1,2})$/iu;
 const withoutJobRecords = (t: string): string => {
@@ -1259,10 +1301,23 @@ const withoutJobRecords = (t: string): string => {
   return words.every((w) => JOB_RECORD_REST.test(w)) ? rest : t;
 };
 
+/**
+ * A label that is one of the whole labels of SAFE_WORDS (WHOLE_LABEL), a key at its end aside: "Active Work Processes
+ * Only (Shift+F1)". Each was chosen as a whole, so a word in it that acts elsewhere ("processes") names what is shown.
+ */
+const WHOLE_SAFE_LABEL = new RegExp(
+  `^(?:${SAFE_WORDS.filter((r) => WHOLE_LABEL.has(r.means))
+    .flatMap((r) => Object.values(r.words).flat())
+    .map((w) => escapeRe(w).replace(/ /g, "\\s+"))
+    .join("|")})[\\s.!?:,…]*(?:\\(\\s*(?:(?:ctrl|strg|shift|umsch|alt)\\s*\\+\\s*)*f\\d{1,2}\\s*\\))?\\s*$`,
+  "iu",
+);
+
 /** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 export function actWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
     for (const r of readings(text, false, true)) {
+      if (WHOLE_SAFE_LABEL.test(r)) continue;
       const t = withoutJobRecords(r);
       const m = ACT_RE.exec(t);
       if (m) return m[0].toLowerCase();
@@ -1388,6 +1443,36 @@ const LOSS_RE = wholeWords(LOSS_WORDS);
 /** Does a popup's text say that unsaved input will be thrown away? */
 export function discardsInput(...texts: (string | undefined)[]): boolean {
   return texts.some((t) => LOSS_RE.test(clean(t)));
+}
+
+/**
+ * "Exit editing?", "Cancel editing?": the question SAP's view maintenance asks before it leaves an entry it has not
+ * saved (SM30's "Cancel Entry" popup over the work area; field test 2026-12-16, OVA2). Yes leaves without saving;
+ * nothing is written. Editing only: "stop/exit processing" may end a reversal as well as an entry.
+ */
+const QUITS_EDITING_RE = /(?<![\p{L}\p{N}])(?:(?:exit|cancel|stop|quit|leave)\s+editing|bearbeitung\s+(?:abbrechen|beenden|verlassen))(?![\p{L}\p{N}])/giu;
+/** The entry such a popup is titled for: "Cancel Entry" (SM30), "Erfassung abbrechen". */
+const CANCEL_ENTRY_RE = /(?<![\p{L}\p{N}])(?:cancel\s+entry|erfassung\s+abbrechen|eintrag\s+abbrechen)(?![\p{L}\p{N}])/giu;
+
+/**
+ * "Continue/Confirm": the name SAP gives the Enter button (the green tick) of some popups, FB03's "Document Header"
+ * among them (field test 2026-12-16). Bare words (lower case, no key), both of them, nothing else. "Confirm" alone is
+ * a commit word (a confirmation is posted); only with "Continue" is it Enter's name, and the surfaces take it so only
+ * for a popup's Enter over a screen that only displays.
+ */
+export const continuesOrConfirms = (words: string): boolean => /^(?:continue\s*\/\s*confirm|weiter\s*\/\s*bestätigen)$/iu.test(words.trim());
+
+/**
+ * Does a popup's text ask whether to leave editing without saving ("Exit editing?"), and nothing else? Once the
+ * question and "Cancel Entry" are taken out, the rest names no document (a number of 3 digits or more) and no word that
+ * writes or acts: "Cancel document 4711? Exit editing?", "Save the changes and exit editing?" ask more than that.
+ */
+export function quitsEditing(...texts: (string | undefined)[]): boolean {
+  const t = texts.map((x) => clean(x)).join(" ");
+  if (!QUITS_EDITING_RE.test(t)) return false;
+  QUITS_EDITING_RE.lastIndex = 0;
+  const rest = t.replace(QUITS_EDITING_RE, " ").replace(CANCEL_ENTRY_RE, " ");
+  return !/\p{N}{3,}/u.test(rest) && !commitWord(rest) && !actWord(rest);
 }
 
 const LOG_OFF_RE = wholeWords(Object.values(COMMIT_WORDS.find((r) => r.means === "log off")?.words ?? {}).flat(), "giu", COMMIT_SEP);

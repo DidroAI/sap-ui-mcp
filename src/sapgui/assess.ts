@@ -32,7 +32,7 @@ import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, e
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -159,7 +159,7 @@ export function commitQuestion(screen: Screen): string | undefined {
   const asked = own && commitWord(clean(w.title)) ? clean(w.title) : usrButton && commitWord(question) ? question : undefined;
   if (!asked) return undefined;
   // "Cancel Customer / Data will be lost": "cancel" there means "stop editing", and Yes discards input.
-  if (commitWord(asked) === "cancel a document" && commitWord(question) === "cancel a document" && discardsInput(question)) return undefined;
+  if (commitWord(asked) === "cancel a document" && commitWord(question) === "cancel a document" && (discardsInput(question) || quitsEditing(question))) return undefined;
   return asked;
 }
 
@@ -182,7 +182,8 @@ function discardQuestion(screen: Screen): boolean {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
   if (!w || w.id === "wnd[0]" || commitQuestion(screen) || logoffQuestion(screen)) return false;
   if (!w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"))) return false;
-  return discardsInput(w.title, ...w.controls.filter((c) => c.type === "GuiLabel" || c.type === "GuiTextField").map((c) => clean(c.text)));
+  const lines = [w.title, ...w.controls.filter((c) => c.type === "GuiLabel" || c.type === "GuiTextField").map((c) => clean(c.text))];
+  return discardsInput(...lines) || quitsEditing(...lines);
 }
 
 /**
@@ -230,6 +231,37 @@ function isDisplayScreen(screen: Screen): boolean {
     const key = buttonKey(c.id) ?? tooltipKey(c);
     return key !== undefined && SAVE_VKEYS.has(key) && c.changeable !== false;
   });
+}
+
+/**
+ * The Enter button (btn[0]) of the active popup named "Continue/Confirm" (core/words.ts continuesOrConfirms) over a screen
+ * that only displays (isDisplayScreen), as Web GUI's displayPopupEnter: FB03's "Document Header" (field test 2026-12-16).
+ * The popup's title names nothing that writes, acts or changes, and it offers no Save.
+ */
+function displayPopupEnter(screen: Screen, b: Control): boolean {
+  const win = /^(wnd\[[1-9]\d*\])\/tbar\[[01]\]\/btn\[0\]$/.exec(b.id)?.[1];
+  if (!win || win !== screen.activeWindow) return false;
+  const words = [b.text, b.tip].map((t) => withoutShortcut(t).toLowerCase()).filter(Boolean);
+  if (!words.length || !words.every(continuesOrConfirms)) return false;
+  const w = screen.windows.find((x) => x.id === win);
+  if (!w || commitWord(w.title) || actWord(w.title) || changeTitle(screen.language, w.title) || !isDisplayScreen(screen)) return false;
+  // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
+  // header to read on. Only a field's own label ("lblBKPF-UPDDT" "Last update" beside "txtBKPF-UPDDT") names a field.
+  if (commitQuestion(screen) || popupSays(w).some((t) => commitWord(t) || actWord(t))) return false;
+  return !w.controls.some((c) => {
+    if (c.type !== "GuiButton" || c.changeable === false) return false;
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return key !== undefined && SAVE_VKEYS.has(key);
+  });
+}
+
+/** The texts of a popup's body but the labels of its own fields, and its buttons: what it says or asks. */
+function popupSays(w: Screen["windows"][number]): string[] {
+  const fields = new Set(w.controls.filter((c) => c.type !== "GuiLabel").map((c) => sapName(c.id)));
+  return w.controls
+    .filter((c) => c.id !== w.id && c.type !== "GuiButton" && !(c.type === "GuiLabel" && /^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id))))
+    .map((c) => clean(c.text))
+    .filter(Boolean);
 }
 
 /** A button of the transaction on a display screen: its application toolbar or its body, not a shell's, and not named as a function that acts (print, output, execute...). */
@@ -321,6 +353,8 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   // A line edit of a new document that was never saved (delete, add, copy or block an item): in memory only (draftScreen).
   if (bodyButton(screen, b) && draftEdit(clean(b.text) || clean(b.tip)) && (!clean(b.tip) || draftEdit(clean(b.tip))) && draftScreen(screen))
     return { risk: "navigate", reason: `${named} changes only the new document, which is not saved yet` };
+  // FB03's "Document Header" popup: its Enter, "Continue/Confirm", goes on from a popup over a screen that only displays.
+  if (displayPopupEnter(screen, b)) return { risk: "navigate", reason: `${named} goes on from a popup over a screen that only displays` };
   if (commitWord(b.text, b.tip)) return commit(named);
   const question = commitQuestion(screen);
   // "Delete the item?" on the first popup over a new, unsaved document (deletesLines).
@@ -371,6 +405,13 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
   if (displayPopupButton(screen, b)) return { risk: "navigate", reason: `${named} on a popup that only displays` };
+  // The data views of the customer and vendor master ("Company Code Data" in XD02): another view of the same record.
+  if (screen.activeWindow === "wnd[0]" && /^wnd\[0\]\/tbar\[1\]\//.test(b.id) && masterViewButton(screen.program, withoutShortcut(b.text), withoutShortcut(b.tip)))
+    return { risk: "navigate", reason: `${named} moves to another view of the master record` };
+  // A value help's choice of search help ("Selection of Input Help": its buttons G_SELONE_STATE-BUTTON_TEXT[n,0], one per
+  // search help, field test 2026-12-16 CR03): it opens that search help's criteria. Its words name a search help.
+  if (b.id.startsWith(`${screen.activeWindow}/usr/`) && screen.activeWindow !== "wnd[0]" && sapName(b.id) === "G_SELONE_STATE-BUTTON_TEXT" && !actWord(b.text, b.tip))
+    return { risk: "navigate", reason: `${named} chooses the value help's search help` };
   // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
   // the transaction's buttons read (displayButton). The refusal says so, in place of the general way round it (UNSURE).
   // Only where the screen is in change mode and the switch makes it a display screen: Save on offer and a title that
@@ -533,6 +574,13 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   const writes = !b && (n === 8 || (n === 0 && windowId !== "wnd[0]")) ? updateRun(screen, windowId) : undefined;
   if (writes) return commit(`${how}: ${writes}`);
   if (b || (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(screen, windowId)))) return { risk: "navigate", reason: how };
+  // F8 where no button names it (ME13's initial screen, field test 2026-12-16: 5 runs): said what goes on instead.
+  // With a popup open, F8 goes to the popup, not to the screen behind it (MMBE's hit list over its selection screen).
+  if (n === 8 && windowId !== "wnd[0]") {
+    const title = clean(screen.windows.find((x) => x.id === windowId)?.title);
+    return commit(`${how} (F8) goes to the open popup${title ? ` "${title}"` : ""}, which has no button for it, so what it does is unknown: answer or close the popup first (its own buttons, or Cancel F12), then F8 acts on the screen behind it`);
+  }
+  if (n === 8) return commit(`${how} (F8) has no button on this screen, so what it does is unknown (F8 executes only on a selection screen; from an initial screen, Enter goes on)`);
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }
 
