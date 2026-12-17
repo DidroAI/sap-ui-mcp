@@ -94,6 +94,21 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
       expect(now).not.toBe("");
     });
 
+  test("pageWatch: a shadow root attached later to an element already there (a web component upgrading): another token", async () => {
+    await page.evaluate(() => document.body.appendChild(Object.assign(document.createElement("div"), { id: "late" })));
+    const t = await start();
+    await page.evaluate(() => {
+      const r = (document.getElementById("late") as HTMLElement).attachShadow({ mode: "open" });
+      r.innerHTML = "<button>Home</button>";
+    });
+    const now = await check();
+    expect(now).not.toBe(t);
+    // Watched from then on: the same again, until it changes.
+    expect(await check()).toBe(now);
+    await page.evaluate(() => (document.getElementById("late") as HTMLElement).shadowRoot?.append("x"));
+    expect(await check()).not.toBe(now);
+  });
+
   test("pageWatch: the driver's own target mark is not a change", async () => {
     const t = await start();
     await page.evaluate((a) => document.getElementById("t1")?.setAttribute(a, "1"), TARGET_ATTR);

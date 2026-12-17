@@ -143,6 +143,28 @@ describe("idle: the wait after UI5 is idle", () => {
     }
   });
 
+  test("an action that moved the address (an app opening, Back): the fixed 300 ms, for the app's frame to come", async () => {
+    const p = new FakePage();
+    const tab = p.tab();
+    const page = (tab as unknown as { page: { keyboard: { press: () => Promise<void> } } }).page;
+    let url = p.frame.url();
+    p.frame.url = () => url;
+    (page as unknown as { url: () => string }).url = () => url;
+    page.keyboard.press = async () => {
+      url = url.replace("#SalesOrder-display", "#Shell-startGUI?sap-ui2-tcode=VA03");
+    };
+    await new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 }).act({ do: "key", key: "Enter" });
+    expect(p.count("ui5Settle")).toBe(0);
+    expect(p.sleeps).toEqual([300]);
+  });
+
+  test("a look's wait (no action running): the page is asked, no fixed 300 ms", async () => {
+    const p = new FakePage();
+    await driverOn(p).look({ compact: true });
+    expect(p.count("ui5Settle")).toBe(1);
+    expect(p.sleeps).toEqual([]);
+  });
+
   test("the page cannot tell (an older UI5, an error): the fixed 300 ms", async () => {
     for (const settle of [-1, () => {
       throw new Error("Execution context was destroyed");

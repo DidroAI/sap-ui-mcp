@@ -860,6 +860,12 @@ export class FioriDriver implements Driver {
   /** The last plain look of each kind (compact or full), while the page has not changed since. */
   private seen = new Map<string, Seen>();
   /**
+   * The address when the action running began, and whether it went to a Web GUI or Web Dynpro frame: either way
+   * another app's frame may still come after UI5 is idle, and the wait after it stays the fixed one (settle).
+   */
+  private actAt: string | undefined;
+  private actInFrame = false;
+  /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
    */
@@ -1085,14 +1091,17 @@ export class FioriDriver implements Driver {
   }
 
   /**
-   * The wait after UI5 is idle, for animations (a dialog opening, a page sliding in). Once UI5's autowaiter said each
-   * UI5 frame was idle (it waits for timers, promises, requests and navigation), only while something still moves
-   * there (ui5Settle: SETTLE_QUIET_MS with nothing moving, SETTLE_MAX_MS at most). Otherwise, or when a frame cannot
-   * tell, the fixed SETTLE_FIXED_MS as before.
+   * The wait after UI5 is idle, for animations (a dialog opening, a page sliding in) and for the frame of an app the
+   * launchpad starts (idle's frame count). Once UI5's autowaiter said each UI5 frame was idle (it waits for timers,
+   * promises, requests and navigation), and the action running kept its address and its UI5 frames: only while
+   * something still moves there (ui5Settle: SETTLE_QUIET_MS with nothing moving, SETTLE_MAX_MS at most). Otherwise,
+   * or when a frame cannot tell, the fixed SETTLE_FIXED_MS as before.
    */
   private async settle(ui5: Frame[], byAutowaiter: boolean): Promise<void> {
     await this.phases.time("settle", async () => {
-      if (byAutowaiter && ui5.length) {
+      // An action that moved the address (an app opened, Back) or went to an app's frame: a new frame may come later.
+      const moved = this.actInFrame || (this.actAt !== undefined && this.page.url() !== this.actAt);
+      if (byAutowaiter && ui5.length && !moved) {
         let told = true;
         for (const f of ui5) {
           const ms = await within(f.evaluate(ui5Settle, { maxMs: SETTLE_MAX_MS, quietMs: SETTLE_QUIET_MS }).catch(() => -1), SETTLE_MAX_MS + 1000, -1);
@@ -1768,7 +1777,12 @@ export class FioriDriver implements Driver {
   act(action: Action): Promise<string> {
     // What the page showed before is not given again after an action of the session's own, whatever the page says.
     this.seen.clear();
-    return this.phases.time("act", () => this.actNow(action));
+    this.actAt = this.page.url();
+    this.actInFrame = false;
+    return this.phases.time("act", () => this.actNow(action)).finally(() => {
+      this.actAt = undefined;
+      this.actInFrame = false;
+    });
   }
 
   private async actNow(action: Action): Promise<string> {
@@ -1815,6 +1829,7 @@ export class FioriDriver implements Driver {
     const wdf = await this.toWebdynpro(action, wd);
     if (wdf) {
       await this.checkedFrame();
+      this.actInFrame = true;
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
@@ -1822,6 +1837,7 @@ export class FioriDriver implements Driver {
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
       await this.checkedFrame();
+      this.actInFrame = true;
       const note = await webguiActInFrame(frame, action);
       this.inPage = webguiSessionOf(frame).stayedInPage;
       await this.idle();

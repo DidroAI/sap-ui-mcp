@@ -68,20 +68,24 @@ export function pageWatch(o: WatchOptions): string {
       }
       w.__sapMcpWatch = t;
     }
-    // Shadow roots that came since the last start (their host coming was a change already): watched from now on.
-    if (o.op === "start") {
-      const observe = (root: Node) => {
-        if (t.seen.has(root)) return;
-        t.seen.add(root);
-        if (root !== document) t.roots.push(root);
-        t.mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-      };
-      const walk = (root: Document | ShadowRoot) => {
-        observe(root);
-        for (const el of Array.from(root.querySelectorAll("*"))) if ((el as C).shadowRoot) walk((el as C).shadowRoot);
-      };
-      walk(document);
-    }
+    // Open shadow roots not watched yet: watched from now on. One attached to an element already there (a web
+    // component that upgrades, as the shell bar) changes no DOM the observer sees: found here, it is a change.
+    let fresh = false;
+    const observe = (root: Node) => {
+      if (t.seen.has(root)) return;
+      t.seen.add(root);
+      if (root !== document) {
+        t.roots.push(root);
+        fresh = true;
+      }
+      t.mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    };
+    const walk = (root: Document | ShadowRoot) => {
+      observe(root);
+      for (const el of Array.from(root.querySelectorAll("*"))) if ((el as C).shadowRoot) walk((el as C).shadowRoot);
+    };
+    walk(document);
+    if (fresh) t.n++;
     if (t.mo.takeRecords().some((r: MutationRecord) => !(r.type === "attributes" && r.attributeName === o.ignore))) t.n++;
     for (const x of Array.from(t.xhrs) as C[]) if (x.readyState === 4 || x.readyState === 0) t.xhrs.delete(x);
     if (t.xhrs.size || t.open > 0) return "busy";
