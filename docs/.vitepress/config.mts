@@ -128,6 +128,7 @@ export default defineConfig({
           { text: "MCP tools", link: "/reference/tools" },
           { text: "Actions", link: "/reference/actions" },
           { text: "Capabilities by method", link: "/reference/capabilities" },
+          { text: "Coverage by control", link: "/reference/coverage" },
           { text: "SDK API", link: "/reference/sdk" },
           { text: "Test runner", link: "/reference/test-runner" },
           { text: "File formats", link: "/reference/file-formats" },
