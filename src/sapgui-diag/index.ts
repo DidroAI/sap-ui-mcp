@@ -35,6 +35,7 @@ import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing }
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
+import { addressSearch, ValueHelpTrail } from "../core/value-help.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
@@ -159,6 +160,8 @@ export type DiagContext = {
   after?: "menu-leave";
   /** Tab or Shift+Tab was sent since SAP's last screen: SAP GUI's cursor may be on any Tab stop, a push button too. */
   tabbed?: boolean;
+  /** The top popup was opened by a value help (F4): the driver's trail says so (core/value-help.ts ValueHelpTrail). */
+  fromF4?: boolean;
 };
 
 /** A popup with nothing to fill in or choose from: text, answers and at most boxes to tick. */
@@ -276,11 +279,26 @@ function selectionScreen(w: DiagWindow): boolean {
   return w.guiStatusProgram.toUpperCase() === "RSSYSTDB" || w.elements.some((e) => SELECTION_SCREEN_ID.test(e.name ?? ""));
 }
 
-/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a value help's hit list or the choice of a selection option. */
-function enterNamesHold(w: DiagWindow, language: string | undefined): boolean {
+/**
+ * Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a value help's hit list, the
+ * choice of a selection option, or the address search a value help opened (valueHelpAddressSearch).
+ */
+function enterNamesHold(w: DiagWindow, language: string | undefined, ctx: DiagContext = {}): boolean {
   if (!w.modal) return false;
   const hitList = (!!w.list || w.controls.some((c) => c.kind === "grid" && !c.area)) && !w.elements.some((e) => e.kind === "button");
-  return viewDialog(language, w.title) || optionDialog(language, w.title) || hitList;
+  return viewDialog(language, w.title) || optionDialog(language, w.title) || hitList || valueHelpAddressSearch(w, language, ctx);
+}
+
+/**
+ * The address search a value help opened before its hit list (core/value-help.ts, SAP-208): opened by F4 (the driver's
+ * trail, `ctx.fromF4`), a title that searches, only address search fields as its input, and no button, table, list or
+ * control in it. Its Enter runs the search.
+ */
+function valueHelpAddressSearch(w: DiagWindow, language: string | undefined, ctx: DiagContext): boolean {
+  if (!ctx.fromF4 || !w.modal || w.list?.rows.length || w.tables.length || w.controls.length || w.tabstrips.length) return false;
+  const shown = w.elements.filter((e) => !e.hidden);
+  if (shown.some((e) => e.kind === "button" || (e.kind === "other" && !!e.fcode))) return false;
+  return addressSearch(language, w.title, shown.filter((e) => e.input).map((e) => e.name ?? ""));
 }
 
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
@@ -455,7 +473,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     // "Adopt" is no act word, but as Enter's name it is Copy's twin: held back where Copy is.
     const names = n === 0 && k && onlyEnterNames(k.text, k.tooltip);
     const act = n === 0 && k ? (keyActs(k.text, k.tooltip) ?? (names ? clean(k.text || k.tooltip).toLowerCase() : undefined)) : undefined;
-    if (act && !(names && enterNamesHold(w, lang))) return commit(`${named}: "${act}" names a function that acts beyond the screen, so it is treated as a write`);
+    if (act && !(names && enterNamesHold(w, lang, ctx))) return commit(`${named}: "${act}" names a function that acts beyond the screen, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
     // DIAG reads every key the screen's status has active: one not among them runs nothing (SAP says the function
     // cannot be chosen). Only when the function keys were read whole and nothing was lost since: a list cut short by
@@ -1438,9 +1456,17 @@ export class DiagDriver implements Driver {
   /** The step at which an input of the agent put SAP GUI's keyboard focus into a field (`judging`). */
   private cursorMoved: { step: number; mode: number } | undefined;
 
+  /** Which popups a value help (F4) opened: judged in `assess`, told each act (core/value-help.ts). */
+  private readonly valueHelp = new ValueHelpTrail();
+  /** The top popup at the last judgement was opened by a value help (DiagContext fromF4). */
+  private fromF4 = false;
+
   async assess(given: Action): Promise<Assessment> {
     const s = this.judging(this.screen());
     if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
+    // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    const w = active(s);
+    this.fromF4 = this.valueHelp.look(w.modal || w.index > 0 ? { window: w.index, title: w.title } : undefined);
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
@@ -1475,7 +1501,7 @@ export class DiagDriver implements Driver {
     const l = this.left;
     const step = this.conn.steps.get(this.mode) ?? 0;
     const t = this.tabbed;
-    return { ...(l && l.mode === this.mode && l.step === step ? { after: "menu-leave" as const } : {}), ...(t && t.mode === this.mode && t.step === step ? { tabbed: true } : {}) };
+    return { ...(l && l.mode === this.mode && l.step === step ? { after: "menu-leave" as const } : {}), ...(t && t.mode === this.mode && t.step === step ? { tabbed: true } : {}), ...(this.fromF4 ? { fromF4: true } : {}) };
   }
 
   /** The step at which Tab or Shift+Tab was sent: SAP GUI's cursor may be on any Tab stop until SAP's next screen (DiagContext). */
@@ -1733,8 +1759,11 @@ export class DiagDriver implements Driver {
     this.judged = undefined;
     const anyScreen = given.do === "okcode" && okcodeKind(String(given.value ?? "")).kind === "transaction";
     this.tabSent = undefined;
+    let ok = false;
     try {
-      return await this.acting(given, anyScreen ? undefined : judged);
+      const done = await this.acting(given, anyScreen ? undefined : judged);
+      ok = true;
+      return done;
     } catch (e) {
       // Not every input went: nothing of this action is kept as typed, and where the cursor is is not known.
       this.tabCell = undefined;
@@ -1742,6 +1771,8 @@ export class DiagDriver implements Driver {
       if (e instanceof NotInput && (given.do === "set" || given.do === "combo")) throw new ActionError(this.notInputText(given, e));
       throw e;
     } finally {
+      this.valueHelp.ran(given, ok);
+      this.fromF4 = false;
       this.staged = undefined;
       this.expected = undefined;
       // A Tab went (a set reached with Tab, whether it typed or failed): SAP GUI's cursor may be on any Tab stop, a push

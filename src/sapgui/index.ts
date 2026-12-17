@@ -25,6 +25,7 @@ import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
+import { ValueHelpTrail } from "../core/value-help.js";
 import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
@@ -800,9 +801,16 @@ class SapguiDriver implements Driver {
     return above.length ? { ...r.control, above } : r.control;
   }
 
+  /** Which popups a value help (F4) opened: judged in `assess`, told each act (core/value-help.ts). */
+  private readonly valueHelp = new ValueHelpTrail();
+
   async assess(action: Action): Promise<Assessment> {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
-    const screen = await this.screen(true);
+    const read = await this.screen(true);
+    // The active popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    const active = read.activeWindow && read.activeWindow !== "wnd[0]" ? read.activeWindow : undefined;
+    const top = active ? { window: Number(/\[(\d+)\]/.exec(active)?.[1] ?? 0), title: read.windows.find((w) => w.id === active)?.title ?? "" } : undefined;
+    const screen: Screen = { ...read, valueHelpPopup: this.valueHelp.look(top) };
     // SAP dropped the connection, or a box waits over the session: nothing would reach SAP.
     if (this.blocked) throw new ActionError(blockedText(this.blocked));
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError(LOGON_REFUSAL);
@@ -851,6 +859,17 @@ class SapguiDriver implements Driver {
   }
 
   async act(action: Action): Promise<string> {
+    let ok = false;
+    try {
+      const done = await this.acting(action);
+      ok = true;
+      return done;
+    } finally {
+      this.valueHelp.ran(action, ok);
+    }
+  }
+
+  private async acting(action: Action): Promise<string> {
     const doing = action.do === "click" ? "press" : action.do;
     const timeoutMs = actTimeoutMs(action);
     // Never on the logon screen: not a key, not a field, not a button.
@@ -877,7 +896,7 @@ class SapguiDriver implements Driver {
     if (doing === "key") {
       if (localKey(action.key ?? action.value)) {
         const instead = this.keyAction(now, action);
-        return `key ${String(action.key ?? action.value).trim()}: ${await this.act({ ...instead, timeout: action.timeout })}`;
+        return `key ${String(action.key ?? action.value).trim()}: ${await this.acting({ ...instead, timeout: action.timeout })}`;
       }
       const key = vkeyNumber(action.key ?? action.value);
       if (key === undefined)
@@ -898,29 +917,29 @@ class SapguiDriver implements Driver {
     // A column named by one of its cells' ids without the place, with a row: that row's cell, not the first one found.
     if (target && action.row !== undefined && cellParts(target.id) && !/\[\d+,\d+\]$/.test(String(action.id).trim())) {
       const p = cellParts(target.id) as { table: string; field: string };
-      return this.act({ ...action, id: p.table, col: p.field });
+      return this.acting({ ...action, id: p.table, col: p.field });
     }
     if (!target && action.row !== undefined) {
       // A table's column named as the id, with a row: that table's cell.
       const column = tableOfColumn(screen, action.id);
-      if (column) return this.act({ ...action, id: column.table.id, col: column.col });
+      if (column) return this.acting({ ...action, id: column.table.id, col: column.col });
     }
     if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
     // A list's line by "row" (as the view shows it), or a click on a list's cell: the action on the cell (list.ts), as assess judged it.
     const listed = listAction(screen, action, target);
-    if (listed) return `${await this.act(listed.action)}${listed.note}`;
+    if (listed) return `${await this.acting(listed.action)}${listed.note}`;
     const id = target.id;
     switch (doing) {
       case "set":
         if (isPassword(target)) throw new ActionError(`${id} is a password field: this server never types a password. Type it yourself.`);
         if (target.type === "GuiOkCodeField") throw new ActionError('The command field takes {"do":"okcode","value":"..."}, not "set".');
-        if (target.type === "GuiCheckBox" || target.type === "GuiRadioButton") return this.act({ ...action, do: "check" });
-        if (target.type === "GuiComboBox") return this.act({ ...action, do: "combo", key: action.value });
+        if (target.type === "GuiCheckBox" || target.type === "GuiRadioButton") return this.acting({ ...action, do: "check" });
+        if (target.type === "GuiComboBox") return this.acting({ ...action, do: "combo", key: action.value });
         // A text editor has lines (SAP GUI separates them with CR LF); every other field has one.
         // A cell of a table control or of an ALV grid, by row and column.
         if (target.type === "GuiTableControl") return this.tableAct(target, action, (cell) => {
             const { row: _row, col: _col, ...rest } = action;
-            return this.act({ ...rest, id: cell.id });
+            return this.acting({ ...rest, id: cell.id });
           }, timeoutMs);
         if (target.type === "GuiShell" && target.sub === "GridView") {
           if (!isRow(action.row) || action.col === undefined) throw new ActionError(`${id} is an ALV grid: "set" into one of its cells needs "row" (a number from 0, from "row N:") and "col" (column id).`);
@@ -948,10 +967,10 @@ class SapguiDriver implements Driver {
         return this.run({ do: "set", id, value: single.text }, `set ${id} = "${single.text}"${single.had ? ` (${ONE_LINE_NOTE})` : ""}`, timeoutMs);
       case "press":
         // A click on a grid's cell (live: "click" with row and col on FB02's line items) puts the cursor there and selects the row.
-        if (target.type === "GuiShell" && target.sub === "GridView" && action.row !== undefined) return this.act({ ...action, do: action.col === undefined ? "select" : "grid", how: "select" });
-        if (target.type === "GuiTableControl" && action.row !== undefined) return this.act({ ...action, do: "grid", how: action.col === undefined ? "select" : "cell" });
+        if (target.type === "GuiShell" && target.sub === "GridView" && action.row !== undefined) return this.acting({ ...action, do: action.col === undefined ? "select" : "grid", how: "select" });
+        if (target.type === "GuiTableControl" && action.row !== undefined) return this.acting({ ...action, do: "grid", how: action.col === undefined ? "select" : "cell" });
         // A tab is clicked to open it: that is "select" (live, MM02's tabs, 2026-11-25).
-        if (target.type === "GuiTab" || target.type === "GuiTabStrip") return this.act({ ...action, do: "select" });
+        if (target.type === "GuiTab" || target.type === "GuiTabStrip") return this.acting({ ...action, do: "select" });
         {
           const kind = kindRefusal(action, target);
           if (kind) throw new ActionError(kind);
@@ -959,7 +978,7 @@ class SapguiDriver implements Driver {
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "select": {
         // A tab strip with the tab in "value": that tab, found as assess found it (the guard judged that tab).
-        if (target.type === "GuiTabStrip") return this.act({ ...action, do: "select", id: stripTab(screen, target, action.value).id });
+        if (target.type === "GuiTabStrip") return this.acting({ ...action, do: "select", id: stripTab(screen, target, action.value).id });
         // A row of a table control or of an ALV grid, as a click on its row selector does.
         if (action.row !== undefined) {
           const on = action.value === undefined || !(action.value === false || action.value === "false" || action.value === "" || action.value === 0);
@@ -970,8 +989,8 @@ class SapguiDriver implements Driver {
             return this.run({ do: "grid", id, row: action.row, col: "", how: on ? "select" : "unselect" }, on ? `selected row ${action.row} of ${id}` : `cleared the selection of ${id} (all rows)`, timeoutMs);
           }
         }
-        if (target.type === "GuiButton") return this.act({ ...action, do: "press" });
-        if (target.type === "GuiCheckBox") return this.act({ ...action, do: "check" });
+        if (target.type === "GuiButton") return this.acting({ ...action, do: "press" });
+        if (target.type === "GuiCheckBox") return this.acting({ ...action, do: "check" });
         const kind = kindRefusal(action, target);
         if (kind) throw new ActionError(kind);
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
@@ -989,7 +1008,7 @@ class SapguiDriver implements Driver {
         if (target.type === "GuiTableControl")
           return this.tableAct(target, action, (cell) => {
             const { row: _row, col: _col, ...rest } = action;
-            return this.act({ ...rest, id: cell.id });
+            return this.acting({ ...rest, id: cell.id });
           }, timeoutMs);
         if (target.type !== "GuiComboBox") throw new ActionError(`${id} is a ${target.type}, not a dropdown.`);
         const entries = target.entries ?? [];
@@ -1006,8 +1025,8 @@ class SapguiDriver implements Driver {
         return this.run({ do: "combo", id, key: key?.[0] ?? wanted }, `combo ${id} = "${(key?.[0] ?? wanted).trim()}"`, timeoutMs);
       }
       case "dblclick":
-        if (action.node !== undefined) return this.act({ ...action, do: "tree", how: "double" });
-        if (action.row !== undefined) return this.act({ ...action, do: "grid", how: "double" });
+        if (action.node !== undefined) return this.acting({ ...action, do: "tree", how: "double" });
+        if (action.row !== undefined) return this.acting({ ...action, do: "grid", how: "double" });
         return this.run({ do: "dblclick", id }, `double-click ${id}`, timeoutMs);
       case "tree": {
         const how = action.how ?? "double";
@@ -1036,7 +1055,7 @@ class SapguiDriver implements Driver {
         if (target.type !== "GuiShell" || target.sub !== "GridView")
           throw new ActionError(`${id} is a ${target.type}${target.sub ? ` (${target.sub})` : ""}, not an ALV grid or a table control: "grid" works only on those. Use "dblclick" to open it, "focus" to put the cursor on it.`);
         const first = !action.col && isRow(action.row) ? target.grid?.cols[0] : undefined;
-        if (first) return this.act({ ...action, col: first });
+        if (first) return this.acting({ ...action, col: first });
         if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN")');
         const how = action.how ?? "double";
         // "cell": the cursor on the cell, nothing opened or selected (as on a table control).
