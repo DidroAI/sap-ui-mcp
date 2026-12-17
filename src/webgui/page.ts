@@ -150,6 +150,16 @@ export function extractLook(limits: {
     return new DOMRect(left, t.top, Math.max(0, right - left), t.height);
   };
   /**
+   * Whether the cell of table control `tbl` that holds `el` shows: judged on the cell, as its column's header is, so a
+   * column listed on screen has its cells listed too (an input a few px narrower than its column, at the box's edge,
+   * would be left out, and a read of the column say "empty").
+   */
+  const cellShown = (el: Element, tbl: Element) => {
+    const td = el.closest("td[lsmatrixcolindex]");
+    const cell = td && tbl.contains(td) ? td : el;
+    return inView(cell, shownIn(cell, tbl));
+  };
+  /**
    * Checked or not. Web GUI draws the state as a class of the control
    * (lsCheckBox--checked, lsRadioButton--unchecked, ...--checked--disabled);
    * the hidden input inside keeps the state the server drew, so a radio
@@ -492,7 +502,7 @@ export function extractLook(limits: {
         if (/\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid)) {
           // A table-control cell (the input inside the cell).
           const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-          if (tbl && !inView(el, shownIn(el, tbl))) break;
+          if (tbl && !cellShown(el, tbl)) break;
           // S/4HANA 2025 gives a cell no tooltip: it is named by its column's title.
           if (tbl && !tip) {
             const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
@@ -533,7 +543,7 @@ export function extractLook(limits: {
         const forId = unesc(/^\{1:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "");
         // A text in a cell of a table control scrolled out sideways is not on the screen.
         const tblL = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tblL && !inView(el, shownIn(el, tblL))) break;
+        if (tblL && !cellShown(el, tblL)) break;
         // A blank text with S/4HANA's placeholder in it ("Empty") shows nothing.
         if (h.matches(PLACEHOLDER)) break;
         const t = shownText(h) || prop(ls, 3);
@@ -565,7 +575,7 @@ export function extractLook(limits: {
       case "GuiRadioButton": {
         if (el.tagName === "INPUT") break;
         const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tbl && !inView(el, shownIn(el, tbl))) break;
+        if (tbl && !cellShown(el, tbl)) break;
         const t = prop(ls, 4) || norm(h.innerText) || prop(ls, 5) || tip;
         out(
           modal,
@@ -580,7 +590,7 @@ export function extractLook(limits: {
         if (el.tagName !== "INPUT" && !spanCombo) break;
         // A dropdown cell of a table control scrolled out sideways is not on the screen.
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tblC && !inView(el, shownIn(el, tblC))) break;
+        if (tblC && !cellShown(el, tblC)) break;
         const lab = nameOf(el, sid) || rowNamed(el, sid, tip, fieldLocked(el)) || tip;
         if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
@@ -670,7 +680,7 @@ export function extractLook(limits: {
         // is marked with its column's title: the title says what the column holds, not what the button does,
         // so the guard judges such a button as unknown (assess.ts, ICON_CELL).
         const tblB = /\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
-        if (tblB && !inView(el, shownIn(el, tblB))) break;
+        if (tblB && !cellShown(el, tblB)) break;
         let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
         if (!t && !tip && tblB) {
           const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");

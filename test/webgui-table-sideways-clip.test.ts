@@ -18,7 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import type { BrowserContext, Page } from "playwright-core";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action } from "../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiView } from "../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -131,6 +131,19 @@ describe.skipIf(!exe)("a table control's cell cut off by its sideways scroll (SA
     expect(answer).toContain("scrolled sideways to the column");
     expect(await position()).toBe(300);
     expect(await value("c1_7")).toBe("5300000001");
+  });
+
+  test("a column whose header shows a few px at the left edge has its cells listed too: a read of it is not empty", async () => {
+    await p.evaluate(() => {
+      document.getElementById("c0_2")!.textContent = "RM14";
+    });
+    // Short Text spans 100 to 200 px: scrolled 196 px, its header and its cell show 4 px, its 96 px text box none.
+    await at(196);
+    expect(await tableLine()).toContain("; columns on screen: 0,2-6;");
+    expect((await webguiLookInFrame(frame(), false)) ?? "").toContain(`${T}/${field(2)}[2,0]`);
+    const read = await webguiView(webguiSessionOf(frame()), { id: "tblSAPLZPOTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Short Text"], compact: true });
+    expect(read).toContain("row 0: Short Text=RM14");
+    expect(read).not.toContain("rows 0 to 1: (empty)");
   });
 
   test("a cell in full view: nothing moves, and the answer says nothing of it", async () => {
