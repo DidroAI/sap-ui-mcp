@@ -308,8 +308,9 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   {
     // Menu entries that only show information (System > Status, Environment > Document flow). "Document list": FB03's
     // "Document List (Create Document List/Find Documents)" opens the document list report (field test 2026-12-17).
-    // "Incompletion log" (Edit > Incompletion log, Ctrl+F8, of a sales document or a delivery: VA01/VA02, VA21/VA22,
-    // VA11, VL01N/VL02N) lists the fields still missing and saves nothing (SAP-209, GitHub #236, live ECC 2026-12-17).
+    // "Incompletion log" (Edit > Incompletion log, Ctrl+F8, of a sales document: VA01/VA02, VA21/VA22, VA11) lists the
+    // fields still missing and saves nothing (SAP-209, GitHub #236, live ECC 2026-12-17). A delivery's "Incompleteness"
+    // (VL01N/VL02N, Shift+F9) is another name and is not covered.
     // "Change status" and the like are commit words, which are checked first.
     means: "show information",
     words: {

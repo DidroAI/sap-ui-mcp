@@ -3,7 +3,8 @@
  * document was refused with writes off. It lists the fields still missing and lets the user jump to them; it saves
  * nothing (live, ECC 800, VA21 create mode, 2026-12-17: on a complete quotation SAP only says "Der Beleg ist
  * vollständig"). The rule is the function's name, as for "Document flow": the same entry in VA01/VA02/VA21/VA22,
- * VA11, VA41 or a delivery's VL01N/VL02N, on every surface. Synthetic screens built like the live VA21 overview, which
+ * VA11 or VA41, on every surface. A delivery's "Incompleteness" (VL01N/VL02N) is another name and is not covered; a
+ * test below keeps it refused. Synthetic screens built like the live VA21 overview, which
  * offers Save, so the rule for a screen that only displays does not carry it. Each read is tested both ways: it runs,
  * and a write next to it (Save, a commit word, an unknown entry of the same menu) is still refused.
  */
@@ -55,6 +56,9 @@ describe("words: the incompletion log is a named display function", () => {
   });
   test("a word that writes or acts beside it still wins", () => {
     for (const t of ["Delete incompletion log", "Print incompletion log", "Unvollständigkeitsprotokoll drucken", "Unvollständigkeitsprotokoll löschen"]) expect([t, safeWord("EN", t)]).toEqual([t, undefined]);
+  });
+  test("a delivery's Incompleteness (VL01N/VL02N) is another name and is not covered", () => {
+    for (const [l, t] of [["EN", "Incompleteness"], ["DE", "Unvollständigkeit"]] as const) expect([l, t, safeWord(l, t)]).toEqual([l, t, undefined]);
   });
   test("in a language the words do not cover, the name proves nothing", () => {
     expect(safeWord("JA", "Incompletion log")).toBeUndefined();
