@@ -14,7 +14,7 @@
  */
 import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
 import { spans } from "./compact.js";
-import { listCells, listColumnOf, listHeading, onlyColumns, type Page, type Row } from "./rows.js";
+import { listCells, listColumnOf, listHeading, onlyColumns, type Page, type Row, selectionBox } from "./rows.js";
 
 /** The most rows one search reads. A longer control is searched in parts: the answer names the call that goes on. */
 export const SEARCH_ROWS = 1000;
@@ -173,8 +173,16 @@ function compare(cell: Cell, value: string): boolean | string {
   const t = cell.v.trim().replace(/^"(.*)"$/, "$1").trim();
   // A list cell the column may own or not: the value in it is a doubt, never a match nor "no match" (SAP-198).
   if (cell.kind === "across") return like(t, want) ? (cell.why ?? true) : false;
-  // A cell that may be cut: the value it starts, or a pattern, is a doubt.
-  if (cell.kind === "cut") return like(t, want) || (!!t && (want.includes("*") || want.startsWith(plain(t))) ? (cell.why ?? false) : false);
+  // A cell that may be cut ("16.12.20" for 16.12.2026): a match only when every text it may start matches too
+  // ("16.*"), a doubt when one may ("16.12.2026", "*20", even "16.12.20"), else no match ("17.*"). Before, a cut cell
+  // equal to the value, or to a pattern ("*20"), matched: "N rows match (all rows read)" with no date ending in 20.
+  if (cell.kind === "cut") {
+    if (want.endsWith("*") && like(t, want)) return true;
+    const head = plain(t);
+    const first = want.split("*")[0] ?? "";
+    const may = !!head && (want.includes("*") ? head.startsWith(first) || first.startsWith(head) : want.startsWith(head));
+    return may ? (cell.why ?? false) : false;
+  }
   // A box, bare or with its label ("[x] Select line": a classic list's, a Web Dynpro cell's checkbox and text).
   const box = /^\[([xX ]?)\](?: (.*))?$/.exec(t);
   if (box || cell.kind === "box") {
@@ -366,7 +374,7 @@ function acrossCells(titles: string[], row: Row, col: string, kept: string): Cel
   if (!mine.length) return [];
   const own = new Set(kept.split(" | "));
   return rowCells(row).flatMap((cell) => {
-    if (own.has(`${cell.text} {${cell.c}}`)) return [];
+    if (own.has(`${cell.text} {${cell.c}}`) || selectionBox(cell, all)) return [];
     const end = cell.c + Math.max(1, cell.text.length);
     const under = mine.find((s) => Math.min(end, s.to) - Math.max(cell.c, s.from) > 0);
     if (!under) return [];

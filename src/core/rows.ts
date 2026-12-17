@@ -418,8 +418,18 @@ export function listHeading(titles: string[], want: string[]): { heads: { text: 
   return { heads, spans: heads.map((h, i) => ({ title: h.text, from: h.c, to: heads[i + 1]?.c ?? Number.MAX_SAFE_INTEGER })) };
 }
 
-/** The column of `spans` a list cell overlaps most (amounts are aligned right). */
+/**
+ * Is a list cell the row's selection box ("[ ] {1}") left of the heading's first title: it is in no column. Before, it
+ * overlapped SE16's "MANDT {3}" and was taken for it: "MANDT=" matched every row of T024, a `cols MANDT` read showed
+ * "[ ] {1}", and "MANDT=900" was "not compared … it is a checkbox" (SAP-198).
+ */
+export function selectionBox(cell: { text: string; c: number }, spans: { from: number }[]): boolean {
+  return spans.length > 0 && /^\[[xX ]?\]$/.test(cell.text.trim()) && cell.c < Math.min(...spans.map((s) => s.from));
+}
+
+/** The column of `spans` a list cell overlaps most (amounts are aligned right); none for the row's selection box. */
 export function listColumnOf<S extends { from: number; to: number }>(cell: { text: string; c: number }, spans: S[]): S | undefined {
+  if (selectionBox(cell, spans)) return undefined;
   const end = cell.c + Math.max(1, cell.text.length);
   let best: S | undefined;
   let most = 0;

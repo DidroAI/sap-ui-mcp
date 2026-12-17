@@ -65,6 +65,27 @@ describe("SE16: header lines above the heading take no column", () => {
     expect(r.text).not.toContain("not compared");
   });
 
+  test("the row's selection box left of the first title is in no column", async () => {
+    // "[ ] {1}" overlaps "MANDT {3}": it was MANDT's cell, so "MANDT=" matched every row and "MANDT=900" was a doubt.
+    for (const q of ["MANDT=", "MANDT=900", "MANDT=X"]) {
+      const r = await search(SE16, q);
+      expect(r.found, q).toBe(0);
+      expect(r.text, q).toContain("no row matches among rows 0 to 3 (all rows read)");
+    }
+    expect((await search(SE16, "MANDT=100")).found).toBe(4);
+    const selected = SE16.replace("  row 1: [ ] |", "  row 1: [x] |");
+    expect((await search(selected, "MANDT=X")).found).toBe(0);
+    expect((await search(selected, "MANDT=100")).found).toBe(4);
+    expect(onlyColumns(answerPage(SE16) as Page, ["MANDT"]).rows.map((r) => r.text)).toEqual(["  row 0: 100 {3}", "  row 1: 100 {3}", "  row 2: 100 {3}", "  row 3: 100 {3}"]);
+  });
+
+  test("a box under the heading's first title is still its cell", async () => {
+    // A list whose first column is a box column ("Sel {1}"): its boxes are its cells.
+    const view = SE16.replace("  title 3:  | MANDT |", "  title 3: Sel | MANDT |");
+    expect((await search(view, "Sel=")).found).toBe(4);
+    expect((await search(view.replace("  row 2: [ ] |", "  row 2: [x] |"), "Sel=X")).found).toBe(1);
+  });
+
   test("a read with cols keeps the heading's column, not the header's", () => {
     const page = answerPage(SE16);
     const only = onlyColumns(page as Page, ["NAME"]);
@@ -98,8 +119,31 @@ describe("SM37: the selection lines take no column", () => {
     expect(r.text).toContain("no row matches");
   });
 
-  test("a cut cell that is the whole value matches", async () => {
-    expect((await search(SM37, "Start date=02.02.20")).found).toBe(1);
+  test("a cut cell is a sure match only for a pattern every text it starts matches", async () => {
+    // "02.02.20" may be 02.02.2030: "02.02.*" holds for any of them, "02.*" too; "01.*" for none.
+    expect((await search(SM37, "Start date=02.02.*")).found).toBe(1);
+    const r = await search(SM37, "Start date=0*");
+    expect(r.found).toBe(3);
+    expect(r.text).toContain("all rows read");
+    const none = await search(SM37, "Start date=03.*");
+    expect(none.found).toBe(0);
+    expect(none.text).toContain("no row matches");
+  });
+
+  test("a cut cell equal to the value, or matching a pattern it may not end with, is a doubt, not a match", async () => {
+    // The cells show "01.02.20" and "02.02.20"; the dates are 01.02.2030 and 02.02.2030. None ends in "20" nor is "02.02.20".
+    for (const [q, rows] of [
+      ["Start date=02.02.20", "row 9"],
+      ["Start date=*20", "rows 8-10"],
+      ["Start date=*.20", "rows 8-10"],
+      ["Start date=*2030", "rows 8-10"],
+      ["Start date=01.*30", "rows 8,10"],
+    ] as const) {
+      const r = await search(SM37, q);
+      expect(r.found, q).toBe(0);
+      expect(r.text, q).not.toContain("all rows read");
+      expect(r.text, q).toContain(`${rows} not compared to "${q}": in column Start date, its heading "Start da" is cut`);
+    }
   });
 
   test("a whole title that the column only starts is no such column, as before", async () => {
