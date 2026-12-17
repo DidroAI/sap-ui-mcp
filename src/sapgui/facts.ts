@@ -11,6 +11,8 @@ export interface Control {
   type: string;
   /** SAP field name, e.g. "VBAK-AUART". */
   name: string;
+  /** A menu entry as the driver described it (menu entries are not in the screen read): the texts of the menus above it, nearest first. */
+  above?: string[];
   text?: string;
   tip?: string;
   /** A field with no text that shows an icon: the icon's name (IconName), e.g. "S_TL_Y". */

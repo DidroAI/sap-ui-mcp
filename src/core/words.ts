@@ -1621,6 +1621,23 @@ export function layoutMenu(language: string | undefined | null, ...parents: (str
 }
 
 /**
+ * SD's "Extras > Output > Header > Edit" and "... > Item > Edit" ("Zusätze > Nachrichten > Kopf/Position > Bearbeiten",
+ * VA01, VA21, VA22...: SAP-210, #236): they open the output list (SAPDV70A), which writes nothing. A change there is saved
+ * only with the document's own Save, which stays a write, as do the list's Repeat Output and every send. Only Edit right
+ * below Header or Item right below Output, by whole texts in the session's language. `parents`: nearest first.
+ */
+const OUTPUT_EDIT: Partial<Record<string, readonly [RegExp, RegExp, RegExp]>> = {
+  en: [/^edit$/i, /^(?:header|item)$/i, /^output$/i],
+  de: [/^bearbeiten$/i, /^(?:kopf|position)$/i, /^nachrichten$/i],
+};
+export function outputListEdit(language: string | undefined | null, entry: string | undefined, ...parents: (string | undefined)[]): boolean {
+  const res = OUTPUT_EDIT[languageCode(language) ?? ""];
+  if (!res) return false;
+  const bare = (t: string | undefined) => clean(t).replace(/\.\.\.|…/g, "").trim();
+  return [entry, parents[0], parents[1]].every((t, i) => res[i]?.test(bare(t)));
+}
+
+/**
  * A button of a screen's body named, in its SAP field name, as the start of a search: BP's locator
  * "Start" (btnBUS_LOCA_SRCH01-GO), "...-SEARCH", "..._FIND". The name is the same in every logon language.
  * The surfaces still check the text first: a commit word or a word that acts (run, execute...) wins.

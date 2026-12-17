@@ -405,7 +405,10 @@ export function sapguiJudge(screen: Screen, menus: Control[], action: Action): V
     if (typeof action.id === "string" && action.id.trim()) {
       const r = resolveStrict(screen, action.id);
       if ("several" in r) throw new ActionError(`"${action.id}" names several controls: ${r.several.join(", ")}`);
-      target = "control" in r ? r.control : action.id.startsWith("wnd[") ? menus.find((m) => m.id === action.id) : undefined;
+      const entry = action.id.startsWith("wnd[") ? menus.find((m) => m.id === action.id) : undefined;
+      // As the driver describes a menu entry: with the menus above it, nearest first (sapgui/index.ts target).
+      const above = entry ? menus.filter((m) => entry.id.startsWith(`${m.id}/`)).sort((a, b) => b.id.length - a.id.length).map((m) => m.text ?? "") : [];
+      target = "control" in r ? r.control : entry ? { ...entry, ...(above.length ? { above } : {}) } : undefined;
     }
     return sapguiAssess(screen, action, target);
   });
