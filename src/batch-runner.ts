@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, samePlace, sameTable, shortNote, shownAfter, stopAfter, type TableTop, tableTops, trimNote, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -462,8 +462,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       // A table this action moved and the agent did not (SAP's Position, an Enter): where it begins now, on the step's
       // line, as later steps that name its rows are checked against it (movedRow).
       for (const [t, top] of tableTops(view)) {
-        const prev = [...tops].find(([k]) => sameTable(k, t))?.[1];
-        const own = typeof acting.id === "string" && sameTable(acting.id, t) && (acting.do === "scroll" || acting.row !== undefined);
+        const prev = tops.get(t);
+        const own = typeof acting.id === "string" && tableKey(acting.id) === t && (acting.do === "scroll" || acting.row !== undefined);
         if (own) moved.delete(t);
         else if (prev ? prev.first !== top.first : top.first > 0) {
           moved.set(t, { n, top });

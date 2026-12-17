@@ -90,7 +90,7 @@ refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
 met; when SAP is still working; when a step names a row of a table
 control that an earlier step moved (SAP's Position, an Enter) and that
-row is above the rows in view now (rows are numbered from the table's first row; the
+row may count from the top of the view or lies above it (rows are numbered from the table's first row; the
 moving step's line says where the table begins now); and after an action that may write ran
 (its line keeps SAP's message from right after it), unless it is a write
 only because nothing says it is safe, SAP showed no message and no new

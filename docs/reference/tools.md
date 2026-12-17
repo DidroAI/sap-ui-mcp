@@ -327,8 +327,9 @@ other call runs in between. It ends before the next action when:
   when a field of it is wrong);
 - SAP is still working on the step;
 - a step names a row of a table control (`"row"`) that an earlier step
-  moved and the agent did not (SAP's Position, an Enter), and that row is
-  above the rows in view now. Rows are numbered from the table's first row, not from
+  moved and the agent did not (SAP's Position, an Enter), and the row's
+  number is below the new top row or below the number of rows in view (a
+  number that may count from the top of the view). Rows are numbered from the table's first row, not from
   the top of the view: after Position and Enter, `"row":0` is the table's
   first row, not the one Position found. The line of the step that moved
   the table says where it begins now (`2. key 0 (tblX now starts at row
@@ -692,7 +693,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `read` (a read step failed before more
-actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row above a table an earlier step moved). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

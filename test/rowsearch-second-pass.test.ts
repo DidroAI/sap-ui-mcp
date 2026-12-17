@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { movedRow, tableTops } from "../src/batch.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { readRows, type RowSource } from "../src/core/rows.js";
 import { groupsOf, positionButton, searchRows, termsOf } from "../src/core/rowsearch.js";
@@ -262,7 +263,7 @@ describe("a batch: a row a step names is not taken from where SAP moved the tabl
       const text = await send(position(0));
       expect(text).toContain(`2. did key (${TV} now starts at row 164: SaTy=OR; Description=Type OR)`);
       expect(text).toContain(
-        `Ran 2 of 4 actions. Stopped: action 3 ({"do":"select","id":"${TV}","row":0}) did not run: action 2 moved ${TV} to row 164 (SaTy=OR; Description=Type OR), and row 0 is above the rows in view. Rows are numbered from the table's first row: the row at the top is row 164. Actions 3 to 4 did not run.`,
+        `Ran 2 of 4 actions. Stopped: action 3 ({"do":"select","id":"${TV}","row":0}) did not run: action 2 moved ${TV} to row 164 (SaTy=OR; Description=Type OR) after row 0 was written. Rows are numbered from the table's first row, not from the top of the view: the row at the top is row 164. Actions 3 to 4 did not run.`,
       );
       // The details of "01" were never opened.
       expect(surface.acts().map((x) => x.do)).toEqual(["set", "key"]);
@@ -336,4 +337,59 @@ describe("sap_look: the server finds the Position button on the screen for a sea
       if (button) expect(text).toContain('SaTy is the first column: Position... (btnVIM_POSI_PUSH) goes to a key at once: press it, type "OR", Enter');
       else expect(text).not.toContain("Position");
     });
+});
+
+describe("second-pass review cases (SAP-161)", () => {
+  const tc = (id: string, titles: string[], rows: string[][]): RowSource => {
+    const block = [
+      "TRANSACTION ZT  PROGRAM SAPLZT  SCREEN 100",
+      'WINDOW wnd[0]  "T"',
+      `${id}  table  rows ${rows.length} (visible ${rows.length}); columns: ${titles.join(" | ")}`,
+      ...rows.flatMap((r, i) => r.map((v, k) => `${id}/txtZ-C${k}[${k},${i}]  field   = "${v}"  (read-only)`)),
+    ].join("\n");
+    return { scrollTo: async () => {}, block: async () => ({ block, screen: block }) };
+  };
+  test("AND: a near miss (leading zeros) is said even when the term is true in a row whose other term fails", async () => {
+    const id = "wnd[0]/usr/tblZT";
+    const src = tc(id, ["A", "B"], [
+      ["2", "100"],
+      ["1", "0000000100"],
+    ]);
+    const r = await searchRows(reader(src, id), id, "A=1&B=100", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain('row 1 holds "100" in column B, not as the whole cell ("0000000100")');
+  });
+  test("a row blank in view whose dropdown out of view cannot be compared is said not compared (Web GUI)", async () => {
+    const W = "tblZSTATUS";
+    // Row 1 is blank in the columns in view: Web GUI writes no line for it.
+    const read = async (from: number, to: number, cols?: string[]) => {
+      const out = !!cols?.length;
+      const head = out
+        ? `${W}  table  rows 3 (visible 3)\n  columns: 0 Text=txtA, 2 Status=cmbSTATUS; 1 more to the left (columns 1; set and read)`
+        : `${W}  table  rows 3 (visible 3)\n  columns: 0 Text=txtA, 1 Material=txtMAT; 1 more to the right (columns 2; set and read): Status`;
+      const body = out ? ["  row 0: Text=X; Status=Closed", "  row 1: Status=Open", "  row 2: Text=Y; Status=Closed"] : ["  row 0: Text=X; Material=M1", "  row 2: Text=Y; Material=M2"];
+      const n = (l: string) => Number(/row (\d+)/.exec(l)?.[1]);
+      return ["TRANSACTION ZS  PROGRAM SAPLZS  SCREEN 1", 'WINDOW wnd[0]  "S"', head, ...body.filter((l) => n(l) >= from && n(l) <= to), `  (rows ${from} to ${Math.min(to, 2)} of 3)`].join("\n");
+    };
+    const r = await searchRows(read, W, "Status=A", 0, Number.MAX_SAFE_INTEGER);
+    expect(r.found).toBe(0);
+    expect(r.text).not.toContain("no row matches");
+    expect(r.text).toContain('rows 0-2 not compared to "Status=A"');
+  });
+});
+
+describe("movedRow and tableTops (SAP-161)", () => {
+  test("a table is keyed by its id's last part, in a full view and a compact one", () => {
+    expect([...tableTops("wnd[0]/usr/tblX  table  rows 90 (visible 3, first 2)\n  row 2: A=1").entries()]).toEqual([["tblX", { first: 2, visible: 3, row: "A=1" }]]);
+    expect(tableTops("tblX  table  rows 90 (visible 3)").get("tblX")).toEqual({ first: 0, visible: 3 });
+  });
+  test("a small move: a row that may count from the top of the view is stopped; one further down runs", () => {
+    const view = "tblX  table  rows 90 (visible 12, first 5)\n  row 5: A=5";
+    const moved = new Map([["tblX", { n: 2, top: { first: 5, visible: 12 } }]]);
+    expect(movedRow({ id: "wnd[0]/usr/tblX", row: 7 }, view, moved)).toContain("the row at the top is row 5");
+    expect(movedRow({ id: "tblX", row: 2 }, view, moved)).toContain("action 2 moved tblX to row 5 (A=5)");
+    expect(movedRow({ id: "tblX", row: 12 }, view, moved)).toBeUndefined();
+    expect(movedRow({ id: "tblY", row: 0 }, view, moved)).toBeUndefined();
+    expect(movedRow({ id: "tblX" }, view, moved)).toBeUndefined();
+  });
 });

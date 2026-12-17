@@ -791,11 +791,14 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     return { v: off.length > 0 || bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase()), add: off };
   };
   const matches: { row: Row; add: string[] }[] = [];
+  // The terms of a group that matched a row: a term true only in rows whose group failed still has its near misses said.
+  const grouped = new Set<Term>();
   const judgeRow = (p: Answer, row: Row) => {
     const vs = new Map(terms.map((t) => [t, verdict(t, p, row)] as const));
     const of = (t: Term) => vs.get(t) ?? { v: false, add: [] };
     for (const t of terms) if (of(t).v === true) hits.add(t);
     const ok = groups.filter((g) => g.every((t) => of(t).v === true));
+    for (const t of ok.flat()) grouped.add(t);
     if (ok.length) {
       matches.push({ row, add: [...new Set(ok.flat().flatMap((t) => of(t).add))].filter((c) => c && !row.text.includes(c)) });
       return;
@@ -818,7 +821,8 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // A row blank in the columns in view (Web GUI writes no line for it) that matched in a column out of view: judged
   // as a blank row of the first read.
   const listed = new Set(rows.map((r) => r.row.n));
-  const offRows = new Set<number>([...byText.keys(), ...[...byColumn.values()].flatMap((m) => [...m].filter(([, x]) => x.v === true).map(([n]) => n))]);
+  // Every row the column pass read, matched or not: its doubts and near misses are said too.
+  const offRows = new Set<number>([...byText.keys(), ...[...byColumn.values()].flatMap((m) => [...m.keys()])]);
   for (const n of [...offRows].filter((x) => !listed.has(x))) judgeRow(page, { n, text: `  row ${n}: (empty)` });
   matches.sort((x, y) => x.row.n - y.row.n);
   // The rows that did not match and that a term could not be compared in. A dropdown's: only when its value is the
@@ -835,7 +839,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   }
 
   // A term that matched no row, whose value some cells hold: those cells, and the term that finds them.
-  const near = [...nears].filter(([t]) => "col" in t && !hits.has(t)).map(([t, by]) => nearLine(t as { col: string; value: string }, by));
+  const near = [...nears].filter(([t]) => "col" in t && !grouped.has(t)).map(([t, by]) => nearLine(t as { col: string; value: string }, by));
   const nearText = near.length ? `${near.join("; ")}.` : "";
   const cap = (x: string) => `${x.charAt(0).toUpperCase()}${x.slice(1)}`;
 
