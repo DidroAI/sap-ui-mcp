@@ -4,11 +4,12 @@
  *
  * Now run:
  * - Web GUI, SE16's "Select Fields for Selection" (a regression of #222): its Enter ran in 0.7.5 and was refused when a field
- *   description in the popup's list held a word that writes (T691F, Opus). The rows of a list of table fields to
- *   choose (a checkbox, the field's SAP name, its description) name fields; any other line of the popup still counts.
+ *   description in the popup's list held a word that writes (T691F, Opus: CRCRE, STSET). On SE16's popup (SAPLSETB)
+ *   only, the rows of the list of table fields to choose (a checkbox, the field's SAP name, its description) name
+ *   fields; any other line still counts, and on any other program's popup such rows count too.
  * - STMS "Display Import Queue (F8)": the queue shown. "Import Queue" alone stays a commit.
  * - ST05's popup "Trace may be incomplete": "trace may not be complete" says what is missing, and the only question asks
- *   to display the records: Yes runs over a screen that only displays.
+ *   to display the records: Yes runs over a screen that only displays, in ST05 only.
  * - FB03/FBU3 "Document List (Create Document List/Find Documents)": the document list report's selection.
  * - SM66 "All Work Processes" (the same button as "Active Work Processes Only", pressed once) and ST22 "Statistics":
  *   whole labels.
@@ -58,18 +59,35 @@ const enter: Action = { do: "key", key: "Enter" };
 
 // ---- SE16: the field choice popup over T691F -------------------------------------------------------------------
 
-/** T691F's fields as SE16 lists them: [SAP name, description]. Descriptions that hold a commit or act word. */
+/**
+ * T691F's fields as SE16 listed them in the field test (Opus ecc-credit-col001, rows 7-21): [SAP name, description].
+ * On 43062241 two of them alone make Enter refused: CRCRE ("Accept. of sales order...": approve or reject) and STSET
+ * ("Set status": change a status).
+ */
 const T691F: [string, string][] = [
   ["KKBER", "Credit control area"],
-  ["CTLPC", "Credit management: Risk category"],
-  ["STATB", "Credit check: Status / block"],
-  ["REACT", "Credit check: Reaction"],
-  ["UPDAT", "Update of credit values"],
-  ["/ABC/PRC", "Process indicator"],
+  ["CTLPC", "Risk category"],
+  ["CRMGR", "Document credit grp"],
+  ["CRDBI", "Vendor balance"],
+  ["CRPRC", "Deviation in %"],
+  ["CRCRE", "Accept. of sales order from new customer"],
+  ["DKLIM", "Credit management"],
+  ["SEAAF", "Seasonal factor in %"],
+  ["TAGEF", "Number of days"],
+  ["CMPAA", "Static"],
+  ["STVAW", "Open order value"],
+  ["STVLW", "Open delivery value"],
+  ["STREA", "System reaction"],
+  ["STSET", "Set status"],
+  ["CMPAB", "Dynamic"],
 ];
+/** The rows that trigger the refusal on 43062241, alone. */
+const TRIGGERS = T691F.filter(([n]) => n === "CRCRE" || n === "STSET");
 
 interface Se16Options {
   rows?: [string, string][];
+  /** The scene's program: SAPLSETB (SE16's field choice) unless given. */
+  program?: string;
   /** Lines of the popup's list without a checkbox (a header line, a question). */
   lines?: string[];
   /** A row whose checkbox stands before a text that is no SAP field name. */
@@ -81,7 +99,7 @@ interface Se16Options {
 function se16Web(o: Se16Options = {}): string[] {
   const rows = o.rows ?? T691F;
   return [
-    "TRANSACTION SE16  PROGRAM SAPLSETB  SCREEN 230  SYSTEM ABA (800)  USER U",
+    `TRANSACTION SE16  PROGRAM ${o.program ?? "SAPLSETB"}  SCREEN 230  SYSTEM ABA (800)  USER U`,
     'WINDOW wnd[0]  "Data Browser: Initial Screen"',
     "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
     "wnd[0]/tbar[0]/btn[15]  button  Exit (Shift+F3)",
@@ -134,8 +152,9 @@ describe("SE16: the field choice popup's Enter, whatever the table's fields are 
   test("Web GUI: Enter and Execute (Enter) run over T691F's fields (refused on 43062241)", () => {
     expect(web(se16Web(), enter)).toEqual(RUNS);
     expect(web(se16Web(), execute)).toEqual(RUNS);
-    // Each description alone, as the one that wrote.
-    for (const row of T691F) expect([row[1], ...web(se16Web({ rows: [row] }), execute)]).toEqual([row[1], ...RUNS]);
+    // Each description alone, the two that wrote on 43062241 (CRCRE, STSET) among them, and a namespace name.
+    expect(TRIGGERS.length).toBe(2);
+    for (const row of [...T691F, ["/ABC/PRC", "Process indicator"] as [string, string]]) expect([row[1], ...web(se16Web({ rows: [row] }), execute)]).toEqual([row[1], ...RUNS]);
   });
   test("SAP GUI: the same (it ran before too: SAP GUI runs a popup's Enter where its words do not act)", () => {
     expect(com(se16Com(), { do: "key", key: 0 })).toEqual(RUNS);
@@ -150,6 +169,31 @@ describe("SE16: the field choice popup's Enter, whatever the table's fields are 
     // A title that writes, Save behind the popup: refused, field rows or not.
     expect(web(se16Web({ title: "Delete Entries" }), execute)).toEqual(REFUSED);
     expect(web(se16Web({ save: true }), execute)).toEqual(REFUSED);
+  });
+  test("Web GUI: the same rows on another program's popup are read: a code before a write stays refused", () => {
+    // The field rows count where the program is not SE16's field choice (SAPLSETB).
+    for (const row of TRIGGERS) expect([row[0], ...web(se16Web({ rows: [row], program: "SAPMV45A" }), execute)]).toEqual([row[0], ...REFUSED]);
+    // Checklists of functions keyed by codes, over a screen that only displays: Enter and Execute (Enter) refused.
+    const disp = (program: string, title: string, rows: [string, string][]): string[] => [
+      `TRANSACTION VA03  PROGRAM ${program}  SCREEN 4001  SYSTEM ABA (800)  USER U`,
+      'WINDOW wnd[0]  "Display Standard Order 12345: Overview"',
+      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+      `WINDOW wnd[1]  "${title}"`,
+      ...rows.flatMap(([n, d], i) => [`wnd[1]/usr/chk[2,${3 + i}]  checkbox  [x]`, `wnd[1]/usr/lbl[4,${3 + i}]  label  ${n}`, `wnd[1]/usr/lbl[20,${3 + i}]  label  ${d}`]),
+      "wnd[1]/tbar[0]/btn[0]  button  Execute (Enter)",
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ];
+    const lists: [string, [string, string][]][] = [
+      ["Choose Function", [["DELETE", "Delete the selected orders"], ["POST", "Post the selected orders"]]],
+      ["Select Functions", [["REL", "Release order"], ["DEL", "Delete blocked items"]]],
+      ["Choose", [["X", "Post all open items"]]],
+      ["Follow-On Functions", [["VF11", "Cancel billing document"]]],
+    ];
+    for (const program of ["SAPMV45A", "ZX"])
+      for (const [title, rows] of lists)
+        for (const a of [execute, enter]) expect([program, title, ...web(disp(program, title, rows), a)]).toEqual([program, title, ...REFUSED]);
+    // A list of plain descriptions there (no write) runs, as before: the refusal comes from the rows' words.
+    for (const a of [execute, enter]) expect(web(disp("SAPMV45A", "Choose Fields", [["KUNNR", "Customer"], ["VKORG", "Sales organization"]]), a)).toEqual(RUNS);
   });
 });
 
@@ -209,6 +253,21 @@ describe("ST05: Yes displays the trace records", () => {
     expect(web(saving, press("wnd[1]/usr/btnBUTTON_1"))).toEqual(REFUSED);
     const changing = st05(TRACE).map((l) => l.replace("Performance Analysis: Trace Display (Main Records)", "Change Trace Settings"));
     expect(web(changing, press("wnd[1]/usr/btnBUTTON_1"))).toEqual(REFUSED);
+  });
+  test("still refused: a display question outside ST05, where the popup's other sentences may say Yes writes", () => {
+    const other = (tx: string, title: string, lines: string[]) => st05(lines).map((l) => l.replace(/^TRANSACTION ST05 {2}PROGRAM R_ST05_TRACE_FILTER/, `TRANSACTION ${tx}  PROGRAM SAPMX`).replace("Performance Analysis: Trace Display (Main Records)", title));
+    const cases: [string, string, string[], string][] = [
+      ["FB03", "Display Document: Data Entry View", ["Do you want to display the log?", "The documents are then posted."], "EN"],
+      ["VA03", "Display Standard Order 1: Overview", ["Do you want to display the changes", "before they are saved?"], "EN"],
+      ["FBL5N", "Display Customer Line Items", ["Do you want to display the open items and clear them?"], "EN"],
+      ["FBL5N", "Display Customer Line Items", ["Do you want to display the variance and adjust the stock?"], "EN"],
+      ["MB03", "Materialbeleg anzeigen", ["Möchten Sie das Protokoll anzeigen?", "Die Daten werden verbucht."], "DE"],
+      ["MB03", "Materialbeleg anzeigen", ["Möchten Sie die Daten übernehmen und anzeigen?"], "DE"],
+      ["SM37", "Display Job Overview", ["Do you want to display the log?", "Yes: the run starts in the background."], "EN"],
+      // ST05's own words, in another transaction: Yes there is not known to only display.
+      ["SE16", "Data Browser: Initial Screen", TRACE, "EN"],
+    ];
+    for (const [tx, title, lines, lang] of cases) expect([tx, lines.join(" "), ...web(other(tx, title, lines), press("wnd[1]/usr/btnBUTTON_1"), lang)]).toEqual([tx, lines.join(" "), ...REFUSED]);
   });
   test("German: the same question runs; a language the words do not cover stays refused", () => {
     expect(web(st05(["Ältere Trace-Sätze fehlen.", "Möchten Sie die vorhandenen Trace-Sätze anzeigen?"]).map((l) => l.replace("Performance Analysis: Trace Display (Main Records)", "Performanceanalyse: Trace anzeigen").replace("button  Yes", "button  Ja")), press("wnd[1]/usr/btnBUTTON_1"), "DE")).toEqual(RUNS);

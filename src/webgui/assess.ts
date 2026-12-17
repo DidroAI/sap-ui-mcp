@@ -429,10 +429,16 @@ function viewerElementNamed(view: string, action: Action): string {
 }
 
 /**
- * Yes in the body of the top popup, when the popup's only question asks to display something (asksToDisplay), the screen
- * behind it only displays (isDisplayScreen) and the popup offers no Save.
+ * Yes in the body of the top popup in ST05 (DISPLAY_QUESTION_TRANSACTIONS), when the popup's only question asks to
+ * display something (asksToDisplay), the screen behind it only displays (isDisplayScreen) and the popup offers no Save.
+ * Only there: a popup's other sentences may say that Yes writes in words the lists do not hold ("The documents are then
+ * posted."), so elsewhere Yes stays refused.
  */
+const DISPLAY_QUESTION_TRANSACTIONS: ReadonlySet<string> = new Set(["ST05"]);
+/** Programs whose popup lists table fields to choose (SE16's "Select Fields for Selection", SAPLSETB): see popupSays. */
+const FIELD_CHOICE_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSETB"]);
 function displayQuestionYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
+  if (!DISPLAY_QUESTION_TRANSACTIONS.has(scene.transaction.trim().toUpperCase())) return false;
   const top = topOf(scene.windows);
   if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button" || !control.id.includes("/usr/")) return false;
   if (!yesText().test(bareText(text).trim())) return false;
@@ -592,11 +598,17 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
   return control.window === 0 && control.kind === "button" && own && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
 }
 
-/** The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks. */
-function popupSays(w: ViewWindow): string[] {
+/**
+ * The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks.
+ * `program`: the scene's program; on SE16's field choice (FIELD_CHOICE_PROGRAMS) the rows that offer a table field are
+ * left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
+ */
+function popupSays(w: ViewWindow, program: string): string[] {
   const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
-  // The rows of a list of table fields to choose name fields, not what the popup does (fieldChoiceRows).
-  const choice = fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })));
+  // The rows of SE16's list of table fields to choose name fields, not what the popup does (fieldChoiceRows).
+  const choice = FIELD_CHOICE_PROGRAMS.has(program.trim().toUpperCase())
+    ? fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })))
+    : new Set<string>();
   const chosen = (c: ViewControl) => choice.has(listRow(c.id) ?? "");
   return [
     ...w.controls.filter((c) => c.kind === "label" && !chosen(c) && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
@@ -622,7 +634,7 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!isDisplayScreen(scene, ctx)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on, whatever its Enter is called. A field's label names the field; its value and the rest count.
-  if (commitQuestion(scene.windows, ctx.language) || popupSays(top).some((t) => commitWord(t) || actWord(t))) return false;
+  if (commitQuestion(scene.windows, ctx.language) || popupSays(top, scene.program).some((t) => commitWord(t) || actWord(t))) return false;
   return !top.controls.some((c) => {
     if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
     const key = buttonKey(c.id);
