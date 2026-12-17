@@ -563,6 +563,49 @@ export function tableTops(view: string): Map<string, TableTop> {
 /** A table control's id as tableTops keys it: its last part ("tblX" of "wnd[0]/usr/tblX"). */
 export const tableKey = (id: string): string => id.trim().split("/").pop() ?? "";
 
+/** A cell's kind before its field: "txt" of "txtV_TVAK-AUART". */
+const CELL_KIND = /^(?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%/])/;
+
+/**
+ * The table control (tableKey) an action's id names with a "row", in a view: the table's id, a path through it
+ * ("wnd[0]/usr/tblX/txtV_TVAK-AUART"), or one of its columns ("txtV_TVAK-AUART", "V_TVAK-AUART"), which SAP GUI's
+ * driver sends to that table's row (sapgui/index.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
+ * the view, not a table's row: undefined, as for an id no table of the view holds or more than one does.
+ */
+export function rowTable(id: string, view: string): string | undefined {
+  const tops = tableTops(view);
+  const parts = id.trim().split("/");
+  const last = parts[parts.length - 1] ?? "";
+  if (tops.has(last)) return last;
+  if (/\[\d+,\d+\]$/.test(last)) return undefined;
+  const through = parts.slice(0, -1).find((p) => tops.has(p));
+  if (through) return through;
+  const field = last.replace(CELL_KIND, "");
+  if (!field) return undefined;
+  // The columns of each table: from a compact view's legend ("columns: 0 SaTy=txtV_TVAK-AUART (read-only), ...") and
+  // a full view's cell ids ("wnd[0]/usr/tblX/txtV_TVAK-AUART[0,5]  field ...").
+  const holds = new Set<string>();
+  let cur: string | undefined;
+  for (const l of view.split("\n")) {
+    const t = /^(\S+) {2}table {2}rows /.exec(l);
+    if (t) {
+      cur = tableKey(t[1] ?? "");
+      continue;
+    }
+    if (cur && l.startsWith("  ")) {
+      for (const m of l.matchAll(/=((?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)[A-Z0-9_%/-]+)/g)) if ((m[1] ?? "").replace(CELL_KIND, "") === field) holds.add(cur);
+      continue;
+    }
+    cur = undefined;
+    const c = /^(\S+)\[\d+,\d+\] /.exec(l);
+    if (!c) continue;
+    const cp = (c[1] ?? "").split("/");
+    const table = cp.slice(0, -1).find((p) => tops.has(p));
+    if (table && (cp[cp.length - 1] ?? "").replace(CELL_KIND, "") === field) holds.add(table);
+  }
+  return holds.size === 1 ? [...holds][0] : undefined;
+}
+
 /**
  * Why a step that names a row of a table must not run: an action before it in the batch moved the table (SAP's
  * Position, an Enter), and the row is not in view now. The agent wrote the row before it saw where the table went:
@@ -572,10 +615,11 @@ export const tableKey = (id: string): string => id.trim().split("/").pop() ?? ""
  */
 export function movedRow(action: { id?: unknown; row?: unknown }, view: string, moved: Map<string, { n: number; top: TableTop }>): string | undefined {
   if (typeof action.id !== "string" || action.row === undefined || action.row === null || !/^\d+$/.test(String(action.row).trim())) return undefined;
-  const table = tableKey(action.id);
-  const m = moved.get(table);
-  const now = tableTops(view).get(table);
-  if (!m || !now) return undefined;
+  const table = rowTable(action.id, view);
+  const m = table === undefined ? undefined : moved.get(table);
+  const now = table === undefined ? undefined : tableTops(view).get(table);
+  // Back at its first row, the table numbers its rows from the top of the view: nothing to mistake.
+  if (!m || !now || now.first === 0) return undefined;
   // A number that may count from the top of the view (0 to visible - 1), or one above the new top. A row further down
   // the agent knows from a read or a search, which number rows in the whole table (Back to a list SAP left scrolled).
   const row = Number(action.row);

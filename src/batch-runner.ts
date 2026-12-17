@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -463,7 +463,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       // line, as later steps that name its rows are checked against it (movedRow).
       for (const [t, top] of tableTops(view)) {
         const prev = tops.get(t);
-        const own = typeof acting.id === "string" && tableKey(acting.id) === t && (acting.do === "scroll" || acting.row !== undefined);
+        const own = typeof acting.id === "string" && (acting.do === "scroll" || acting.row !== undefined) && (tableKey(acting.id) === t || (before !== undefined && rowTable(acting.id, before.text) === t));
         if (own) moved.delete(t);
         else if (prev ? prev.first !== top.first : top.first > 0) {
           moved.set(t, { n, top });
