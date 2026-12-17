@@ -795,7 +795,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   function timed(note: string, d: Driver, wanted: boolean, t0: number, phases: [string, number][]): string {
     if (!wanted) return note;
     const total = Date.now() - t0;
-    const driver = d.timing?.();
+    const driver = d.timing?.(t0);
     return `${note}\n(timing: ${total} ms in the server: ${phases.map(([k, v]) => `${k} ${v}`).join(", ")}${driver ? `; the action ${driver}` : ""})`;
   }
 
@@ -1234,7 +1234,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext) => runBatchIn(batch, ref, input, whole, call);
 

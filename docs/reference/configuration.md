@@ -76,7 +76,7 @@ each user their own `SAP_DIAG_PORT`.
 | `SAP_FIORI_WAIT` | full waits | `busy` | faster Fiori waits: busy indicators only, without UI5's RecordReplay |
 | `SAP_CODE` | while recording | `on`, `off` (also `true`, `1`, `false`, `0`) | the `code:` line in `sap_act` answers: the SDK call that repeats the action. Unset, it is there only while a recording is on. `on`: always. `off`: never, also while recording |
 | `SAP_STRUCTURED` | `off` | `on` (also `true`, `1`) | answers that code reads (`sap_sessions`, `sap_act`, `sap_replay`, `sap_record`, `sap_workflow_run`) also carry `structuredContent`, and these tools declare output schemas. The text is the same. See [MCP tools](tools.md#structured-content) |
-| `SAP_TIMINGS` | off | `on`, `true`, `1` | every `sap_act` answer adds a line that says where the time went. One action can ask with `"timing": true` |
+| `SAP_TIMINGS` | off | `on`, `true`, `1` | every `sap_act` answer adds a line that says where the time went: each step of a batch, and on Fiori each phase (idle waits, reads, the action). A long Fiori wait also says what UI5 waited on. One action can ask with `"timing": true` |
 
 ## Recording and files
 

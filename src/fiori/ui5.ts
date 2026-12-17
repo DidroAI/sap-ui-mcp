@@ -2737,6 +2737,16 @@ export interface IdleOptions {
   timeoutMs: number;
   /** Use sap/ui/test/RecordReplay.waitForUI5 (loads the module into the page once). */
   recordReplay: boolean;
+  /**
+   * One look and no wait: "idle" when nothing is pending or busy (the busy state, the requests, and the autowaiter if
+   * it is in the page already and `recordReplay`), else "busy". Loads nothing into the page.
+   */
+  quick?: boolean;
+  /**
+   * When the autowaiter is still waiting after half a second: what on (SAP_TIMINGS), the timers too with their delay
+   * and where they were set (read from the autowaiter's own debug log). Added to the note as " [waited on ...]".
+   */
+  diagnose?: boolean;
 }
 
 /** Resolves when UI5 is idle, with how it knew; "busy: ..." when the time ran out. */
@@ -2830,6 +2840,23 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let sameIds = "";
   let how = "busy state";
   let settled = false;
+  if (o.quick) {
+    if (busyNow()) return "busy";
+    try {
+      const AW: C = o.recordReplay ? sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter") : null;
+      if (typeof AW?.hasToWait === "function" && AW.hasToWait()) return "busy";
+      const t: C = (window as C).__sapMcpXhr;
+      if (typeof t?.sweep === "function") {
+        t.sweep();
+        if (t.sent.size) return "busy";
+      }
+    } catch {
+      return "busy";
+    }
+    return "idle";
+  }
+  /** What the autowaiter waited on after half a second (`diagnose`): said after the note. */
+  let why = "";
   if (o.recordReplay) {
     // The requests this page sent, ended or not by their readyState, not by their events: the launchpad's XHR logon
     // wrapper (it patches XMLHttpRequest's addEventListener) swallows the readyState 4 event of some $batch requests,
@@ -2916,6 +2943,47 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
       return "work";
     };
+    /**
+     * What the autowaiter waits on now, in words; its timers with their delay and the first place outside the
+     * autowaiter that set them, from the timeout waiter's debug log (turned on for this one question, then back).
+     */
+    const waitedOn = (): string => {
+      const out = pending();
+      const timers: string[] = [];
+      try {
+        const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+        const tw: C = ws.find((m) => m?.name === "timeoutWaiter")?.waiter;
+        const Log: C = sap.ui.require?.("sap/base/Log");
+        const lg: C = tw?._oHasPendingLogger;
+        if (tw && Log?.addLogListener && typeof lg?.setLevel === "function") {
+          const got: string[] = [];
+          const listener = { onLogEntry: (e: C) => void got.push(`${e?.message ?? ""}\n${e?.details ?? ""}`) };
+          const was = lg.getLevel?.();
+          Log.addLogListener(listener);
+          lg.setLevel(Log.Level.DEBUG);
+          try {
+            tw.hasPending();
+          } finally {
+            lg.setLevel(was);
+            Log.removeLogListener(listener);
+          }
+          for (const block of got.join("\n").split(/\nTimeout: /).slice(1)) {
+            const head = /^ID: (\d+) Type: BLOCKING Status: \w+ Delay: (\d+)/.exec(block);
+            if (!head) continue;
+            const frame = (/\nStack: ([\s\S]*)$/.exec(block)?.[1] ?? "")
+              .split("\n")
+              .map((l) => l.trim())
+              .find((l) => /^at /.test(l) && !/autowaiter|wrappedSetTimeout/i.test(l));
+            const where = frame ? frame.replace(/^at /, "").replace(/\(?(?:https?:\/\/[^)\s]*\/)([^/)\s]+?)(?:\?[^:)\s]*)?:(\d+):\d+\)?/, "($1:$2)") : "unknown";
+            timers.push(`${head[2]} ms timer set at ${where.slice(0, 120)}`);
+            if (timers.length >= 3) break;
+          }
+        }
+      } catch {
+        /* the words alone */
+      }
+      return timers.length ? `${out}; ${timers.join("; ")}` : out;
+    };
     const RR: C = await new Promise((res) => {
       const have = sap.ui.require?.("sap/ui/test/RecordReplay");
       if (have) return res(have);
@@ -2945,6 +3013,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         } catch {
           break;
         }
+        if (o.diagnose && !why && Date.now() - start >= 500) why = waitedOn();
         // Requests the autowaiter lost: twice in a row nothing else pending, nothing busy, every request ended.
         lost = lostOnly() ? lost + 1 : 0;
         if (lost >= 2) {
@@ -2976,7 +3045,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   for (;;) {
     last = busyNow();
     quiet = last ? 0 : quiet + 1;
-    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)`;
+    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)${why ? ` [waited on ${why}]` : ""}`;
     if (last === "busy control") {
       if (busyIds !== sameIds || !sameSince) {
         sameIds = busyIds;
