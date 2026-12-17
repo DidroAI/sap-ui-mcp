@@ -133,6 +133,7 @@ describe("sapgui assess", () => {
       // "Display document header details" is safe by its text only.
       expect(assess(s, { do: "press", id: "btnBT_HEAD" }, resolve(s, "btnBT_HEAD")).risk).toBe("commit");
       expect(assess(s, { do: "select", id: "x" }, menu("Exit")).risk).toBe("commit");
+      expect(assess(s, { do: "select", id: "x" }, menu("Incompletion log")).risk).toBe("commit");
       // Back, Enter, tabs, typing, value help: by id, key and type.
       expect(assess(s, { do: "press", id: "wnd[0]/tbar[0]/btn[3]" }, resolve(s, "wnd[0]/tbar[0]/btn[3]")).risk).toBe("navigate");
       expect(assess(s, { do: "key", key: 0 }).risk).toBe("navigate");
@@ -143,7 +144,8 @@ describe("sapgui assess", () => {
     }
     const en = screen("va03");
     expect(assess(en, { do: "press", id: "btnBT_HEAD" }, resolve(en, "btnBT_HEAD")).risk).toBe("navigate");
-    expect(assess(en, { do: "select", id: "x" }, menu("Incompletion log")).risk).toBe("commit");
+    expect(assess(en, { do: "select", id: "x" }, menu("Incompletion log")).risk).toBe("navigate"); // a named display function (SAP-209)
+    expect(assess(en, { do: "select", id: "x" }, menu("New Pricing")).risk).toBe("commit");
     expect(assess(en, { do: "select", id: "x" }, menu("Status")).risk).toBe("navigate"); // System > Status only shows
     expect(assess(en, { do: "select", id: "x" }, menu("Change Status")).risk).toBe("commit");
   });
