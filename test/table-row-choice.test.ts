@@ -57,10 +57,22 @@ describe("SAP GUI: a table control with no row selector says how a row is chosen
     expect(unknown).not.toContain("row selector");
     expect(unknown).not.toContain("double-click");
   });
-  test("a checkbox column that takes input: select ticks it, so no double-click is advised", () => {
+  test("a column that takes input (a checkbox select ticks, an entry field where a double-click is F2): the fact only", () => {
     const head = headOf(compact(fullView(forAgent(activities(0, true)))));
+    expect(head).toContain("rows 3 (visible 3); no row selector  (cell id:");
     expect(head).not.toContain("double-click");
-    expect(head).not.toContain("no row selector");
+    const entry = activities(0);
+    for (const c of entry.windows[1]?.controls ?? []) if (c.id.includes("TTEXT")) c.changeable = true;
+    expect(headOf(compact(fullView(forAgent(entry))))).not.toContain("double-click");
+  });
+  test("columns off screen, whose cells are not known: the fact only", () => {
+    const t = [
+      "wnd[0]/usr/tblT  table  rows 3 (visible 3); no row selector; off screen: columns 2; columns: Name | Text | Flag",
+      'wnd[0]/usr/tblT/txtZ-NAME[0,0]  field  Name = "A"  (read-only)',
+    ].join("\n");
+    const head = compact(t, { emptyColumns: true }).split("\n")[0] ?? "";
+    expect(head).toContain("no row selector");
+    expect(head).not.toContain("double-click");
   });
   test("the host says RowSelectMode 0 as such (live SAP GUI checks the rest)", async () => {
     const lib = await Bun.file(new URL("../src/sapgui/ps/host-lib.ps1", import.meta.url)).text();

@@ -438,8 +438,8 @@ const rowText = (cells: Cell[]): string =>
 /** A table control: what its own line says, and what its cells say about its columns. */
 /**
  * What a reader writes on a table control's line when its rows have no selector (SAP GUI RowSelectMode 0, Web GUI no
- * selector column). The compact view says there how a row is chosen, unless a checkbox column takes input (select
- * ticks it). SAP-159: select failed first, then the hint came (3 runs of the field test of 2026-12-16).
+ * selector column). The compact view says there how a row is chosen when no cell takes input. SAP-159: select failed
+ * first, then the hint came (3 runs of the field test of 2026-12-16).
  */
 export const NO_SELECTOR_MARK = "; no row selector";
 const NO_SELECTOR_HINT = "; no row selector: choose a row by double-clicking one of its cells";
@@ -1318,9 +1318,11 @@ export function compact(full: string, options: CompactOptions = {}): string {
       const firstCol = [...t.columns.entries()].sort((a, b) => a[0] - b[0])[0];
       const example = firstCol ? `${firstCol[1].id}[${firstCol[0]},0]` : `${short(t.id)}/<id>[0,0]`;
       // Scrolled, its rows are numbered in the whole table, as actions and "rows" take them; its cell ids count on the screen.
-      // No row selector: how a row is chosen, unless a checkbox column takes input (select ticks it then).
-      const ticks = [...t.columns.values()].some((c) => /^chk/.test(c.id) && c.edit.size > 0);
-      const own = t.head.includes(NO_SELECTOR_MARK) ? t.head.replace(NO_SELECTOR_MARK, ticks ? "" : NO_SELECTOR_HINT) : t.head;
+      // No row selector: how a row is chosen where every cell is read-only (a list to choose from). A table that takes
+      // input (a checkbox select ticks on SAP GUI, an entry table where a double-click is F2), or whose columns off
+      // screen are not known, says the fact only.
+      const entry = t.off.size > 0 || [...t.columns.values()].some((c) => c.edit.size > 0);
+      const own = t.head.includes(NO_SELECTOR_MARK) && !entry ? t.head.replace(NO_SELECTOR_MARK, NO_SELECTOR_HINT) : t.head;
       const head =
         t.first && !opt.screenRows
           ? `${own}  (rows numbered in the whole table: "row" in actions takes these numbers; a cell id counts rows on the screen: ${example} is row ${t.first})`
