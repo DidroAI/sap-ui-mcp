@@ -2874,7 +2874,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
    * question, then put back): each timer it waits on with its delay, its callback and where it was set; each promise
    * with where it was made. "" when it cannot be asked.
    */
-  const debugLog = (name: string): string => {
+  const debugLog = (name: string, level: "DEBUG" | "TRACE" = "DEBUG"): string => {
     try {
       const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
       const wt: C = ws.find((m) => m?.name === name)?.waiter;
@@ -2885,7 +2885,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       const listener = { onLogEntry: (e: C) => void got.push(`${e?.message ?? ""}\n${e?.details ?? ""}`) };
       const was = lg.getLevel?.();
       Log.addLogListener(listener);
-      lg.setLevel(Log.Level.DEBUG);
+      lg.setLevel(Log.Level[level]);
       try {
         wt.hasPending();
       } finally {
@@ -2898,11 +2898,11 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
   };
   /** The timers the autowaiter waits on now (debugLog): delay, the callback's source, the stack where it was set. */
-  const timersWaited = (): { delay: number; func: string; stack: string }[] => {
-    const out: { delay: number; func: string; stack: string }[] = [];
+  const timersWaited = (): { id: number; delay: number; func: string; stack: string }[] => {
+    const out: { id: number; delay: number; func: string; stack: string }[] = [];
     for (const block of debugLog("timeoutWaiter").split(/\nTimeout: /).slice(1)) {
       const head = /^ID: (\d+) Type: BLOCKING Status: \w+ Delay: (\d+)/.exec(block);
-      if (head) out.push({ delay: Number(head[2]), func: /\nFunction: ([\s\S]*?)\nStack: /.exec(block)?.[1] ?? "", stack: /\nStack: ([\s\S]*)$/.exec(block)?.[1] ?? "" });
+      if (head) out.push({ id: Number(head[1]), delay: Number(head[2]), func: /\nFunction: ([\s\S]*?)\nStack: /.exec(block)?.[1] ?? "", stack: /\nStack: ([\s\S]*)$/.exec(block)?.[1] ?? "" });
     }
     return out;
   };
@@ -2934,7 +2934,28 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
     return last > 0 && Math.abs(Date.now() - last) < 30_000;
   };
-  /** The autowaiter waits on the launchpad's activity timer and on nothing else; nothing is busy. */
+  /**
+   * How long the page has been quiet, in ms (-1: not known, or work to come): no DOM change, no request sent, and no
+   * timer or interval that this action's own work set (`quietWork`) due in that time. The autowaiter does not count
+   * every timer: a timer set by a timer of the same delay is a poll to it (a poll until ready, sap/ui/core/
+   * IntervalTrigger, on which ResizeHandler re-lays tables and toolbars), and setInterval not at all. The activity
+   * timer's second used to cover them; without it, they are waited for here. A timer counts as this action's when
+   * the timer chain it belongs to began after the last wait (`mark`); the launchpad's own polls began before.
+   */
+  const quietFor = (skip: Set<number>): number => {
+    const q: C = w.__sapMcpQuiet;
+    if (!q?.mark) return -1;
+    let last = Math.max(q.at, w.__sapMcpXhr?.lastSend ?? 0);
+    for (const [id, t] of q.timers as Map<number, C>) {
+      if (skip.has(id) || t.root <= q.mark || t.cleared) continue;
+      if (t.every) return -1;
+      last = Math.max(last, t.due);
+    }
+    return Date.now() - last;
+  };
+  /** A page quiet this long has no change to come that the activity timer's second covered: one IntervalTrigger period (200 ms) and a margin. */
+  const QUIET_MS = 350;
+  /** The autowaiter waits on the launchpad's activity timer and on nothing else; nothing is busy; the page is quiet (quietFor). */
   const activityOnly = (): boolean => {
     try {
       const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
@@ -2947,7 +2968,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       if (!timer) return false;
       const ts = timersWaited();
       if (!ts.length || !ts.every((t) => t.delay <= 1000 && ACTIVITY.test(t.func.trim()) && /userActivityHandler/.test(t.stack))) return false;
-      return activityRecent() && !busyNow();
+      return activityRecent() && !busyNow() && quietFor(new Set(ts.map((t) => t.id))) >= QUIET_MS;
     } catch {
       return false;
     }
@@ -3001,6 +3022,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       X.prototype.send = function (this: C, ...args: unknown[]) {
         t.sweep();
         t.sent.add(this);
+        t.lastSend = Date.now();
         return send.apply(this, args);
       };
       w.__sapMcpXhr = t;
@@ -3040,7 +3062,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         const frame = stack
           .split("\n")
           .map((l) => l.trim())
-          .find((l) => /^at /.test(l) && !/autowaiter|wrappedSetTimeout|resolveStackTrace|_trackPromise|fnWrappedExecutor|WrappedPromise|new Promise \(<anonymous>\)/i.test(l));
+          .find((l) => /^at /.test(l) && !/autowaiter|wrappedSetTimeout|sapMcpSet(?:Timeout|Interval)|resolveStackTrace|_trackPromise|fnWrappedExecutor|WrappedPromise|new Promise \(<anonymous>\)/i.test(l));
         return frame ? frame.replace(/^at /, "").replace(/\(?(?:https?:\/\/[^)\s]*\/)([^/)\s]+?)(?:\?[^:)\s]*)?:(\d+):\d+\)?/, "($1:$2)").slice(0, 120) : "unknown";
       };
       const named: string[] = [];
@@ -3065,6 +3087,61 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     });
     const cap = Math.min(o.timeoutMs, 15000);
     const AW: C = RR ? sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter") : null;
+    // What quietFor reads: the last DOM change, and the timers and intervals set since, with the chain each belongs to
+    // (the timer whose callback set it, as the autowaiter knows it). Put in over the autowaiter's own setTimeout, so
+    // that it sees the same callbacks; no mark until a wait has ended with it in: what came before is not known.
+    if (!w.__sapMcpQuiet && AW && typeof MutationObserver === "function" && document?.documentElement) {
+      const q: C = { at: Date.now(), mark: 0, timers: new Map<number, C>() };
+      q.mo = new MutationObserver(() => void (q.at = Date.now()));
+      q.mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      let tw: C = null;
+      try {
+        tw = (AW.getWaiters?.() ?? []).find((m: C) => m?.name === "timeoutWaiter")?.waiter ?? null;
+      } catch {
+        /* no chains: every timer is a chain of its own */
+      }
+      const add = (id: unknown, delay: number, every: boolean) => {
+        if (typeof id !== "number" || !(delay <= 1000)) return;
+        const now = Date.now();
+        for (const [k, t] of q.timers as Map<number, C>) if (!t.every && t.due < now - 5000) q.timers.delete(k);
+        let from: unknown;
+        try {
+          from = tw?._getInitiatorId?.();
+        } catch {
+          /* none */
+        }
+        const root = from === undefined || from === null ? id : (q.timers.get(Number(from))?.root ?? Number(from));
+        q.timers.set(id, { due: now + delay, root, every });
+      };
+      const st = w.setTimeout;
+      const si = w.setInterval;
+      const ct = w.clearTimeout;
+      const ci = w.clearInterval;
+      const clear = (id: unknown) => {
+        const t = q.timers.get(Number(id));
+        if (t?.every) q.timers.delete(Number(id));
+        else if (t) t.cleared = true;
+      };
+      w.setTimeout = function sapMcpSetTimeout(...a: unknown[]) {
+        const id = Reflect.apply(st, w, a);
+        if (a[2] !== "TIMEOUT_WAITER_IGNORE") add(id, Number(a[1]) || 0, false);
+        return id;
+      };
+      w.setInterval = function sapMcpSetInterval(...a: unknown[]) {
+        const id = Reflect.apply(si, w, a);
+        add(id, Number(a[1]) || 0, true);
+        return id;
+      };
+      w.clearTimeout = function sapMcpClearTimeout(id: unknown) {
+        clear(id);
+        return Reflect.apply(ct, w, [id]);
+      };
+      w.clearInterval = function sapMcpClearInterval(id: unknown) {
+        clear(id);
+        return Reflect.apply(ci, w, [id]);
+      };
+      w.__sapMcpQuiet = q;
+    }
     let done = "";
     if (typeof AW?.hasToWait === "function") {
       // The autowaiter polled here as waitForUI5 polls it, not through waitForUI5: a waitForUI5 left running runs on to
@@ -3072,7 +3149,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       const start = Date.now();
       let lost = 0;
       for (;;) {
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
         try {
           if (!AW.hasToWait()) {
             if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
@@ -3110,6 +3187,13 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
     }
     settled = done === "ok" || done === "lost";
+    // Timer chains begun from now on are the next action's work (quietFor); a fresh id is higher than all before it.
+    const q: C = w.__sapMcpQuiet;
+    if (q) {
+      const id = w.setTimeout(() => {}, 0, "TIMEOUT_WAITER_IGNORE");
+      w.clearTimeout(id);
+      if (typeof id === "number") q.mark = id;
+    }
     if (done) how = done === "ok" ? "waitForUI5" : done === "lost" ? "requests and busy state" : `busy state; UI5 still waits on ${pending()}`;
   }
   let quiet = 0;
@@ -3129,7 +3213,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       } else if (Date.now() - sameSince >= SAME_BUSY_MS) return `idle (${how}, ${Date.now() - t0} ms; still shown as busy and not waited for: ${busyIds || "a busy indicator"})`;
     } else sameSince = 0;
     if (Date.now() > deadline) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 150, "TIMEOUT_WAITER_IGNORE"));
   }
 }
 

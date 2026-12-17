@@ -49,12 +49,18 @@ const AUTOWAITER = `
   // timeoutWaiter
   const timeouts = {};
   const origSet = window.setTimeout, origClear = window.clearTimeout;
-  const tw = { _oHasPendingLogger: logger(), _mConfig: { maxDelay: 1000, minDelay: 10 }, isEnabled: () => true,
+  // As _timeoutWaiter: a timer set by a timer of the same delay (over minDelay) is a poll, not waited for (maxDepth 1);
+  // finished timers stay known, so a poll is always found.
+  let running;
+  const flow = (id) => { const t = timeouts[id], from = t.initiator && timeouts[t.initiator]; return !(from && from.delay == t.delay); };
+  const blocking = (id) => { const t = timeouts[id]; return t.status === "TRACKED" && t.delay <= 1000 && (t.delay <= 10 || flow(id)); };
+  const tw = { _oHasPendingLogger: logger(), _mConfig: { maxDelay: 1000, minDelay: 10, maxDepth: 1 }, isEnabled: () => true,
+    _getInitiatorId: () => running,
     hasPending() {
-      const ids = Object.keys(timeouts).filter((id) => timeouts[id].status === "TRACKED" && timeouts[id].delay <= 1000);
+      const ids = Object.keys(timeouts).filter(blocking);
       if (this._oHasPendingLogger.isLoggable(Level.DEBUG)) {
         let m = "Found " + ids.length + " blocking out of " + Object.keys(timeouts).length + " tracked timeouts";
-        for (const id of ids) { const t = timeouts[id]; m += "\\nTimeout: ID: " + id + " Type: BLOCKING Status: " + t.status + " Delay: " + t.delay + " Initiator: undefined" + "\\nFunction: " + t.func + "\\nStack: " + t.stack; }
+        for (const id of ids) { const t = timeouts[id]; m += "\\nTimeout: ID: " + id + " Type: BLOCKING Status: " + t.status + " Delay: " + t.delay + " Initiator: " + t.initiator + "\\nFunction: " + t.func + "\\nStack: " + t.stack; }
         this._oHasPendingLogger.debug(m);
       }
       return ids.length > 0;
@@ -62,8 +68,8 @@ const AUTOWAITER = `
   window.setTimeout = function wrappedSetTimeout(fn, delay, tracking, ...rest) {
     delay = delay || 0;
     if (tracking === "TIMEOUT_WAITER_IGNORE") return origSet(fn, delay, ...rest);
-    const t = { delay, func: fnToString(fn), stack: resolveStackTrace(), status: "TRACKED" };
-    const id = origSet(function wrappedCallback() { t.status = "STARTED"; try { fn.apply(window, [tracking, ...rest]); } finally { t.status = "FINISHED"; } }, delay);
+    const t = { delay, initiator: running, func: fnToString(fn), stack: resolveStackTrace(), status: "TRACKED" };
+    const id = origSet(function wrappedCallback() { running = id; t.status = "STARTED"; try { fn.apply(window, [tracking, ...rest]); } finally { running = undefined; t.status = "FINISHED"; } }, delay);
     timeouts[id] = t;
     return id;
   };
@@ -194,12 +200,23 @@ const APP = `
   const Element = { registry: { all: () => all }, getElementById: (id) => all[id] };
   const req = window.sap.ui.require;
   window.sap.ui.require = (n, ok) => (n === "sap/ushell/Container" ? Container : n === "sap/ui/core/Element" ? Element : req(n, ok));
+  // sap/ui/core/IntervalTrigger as UI5 1.120 runs it for ResizeHandler: a chain of 200 ms timers from the start, each
+  // set by the one before (a poll to the autowaiter); ResizeHandler calls back on the next tick after a size changed.
+  const watched = [];
+  window.ResizeHandler = { register: (el, fn) => watched.push({ el, fn, w: el.offsetWidth }) };
+  let tick = null;
+  const trigger = () => {
+    if (tick) { clearTimeout(tick); tick = null; }
+    for (const x of watched) if (x.el.offsetWidth !== x.w) { x.w = x.el.offsetWidth; x.fn({ size: { width: x.w } }); }
+    tick = setTimeout(trigger, 200);
+  };
+  trigger();
 })();
 `;
 
 const page = (handler: string) => `<!doctype html><title>Customer</title>
 <body><div id="t1" data-sap-ui="t1">Status: open</div><button id="go" style="width:120px;height:40px">Go</button>
-<div id="busy" class="sapUiLocalBusyIndicator" data-sap-ui="busy" style="display:none;width:20px;height:20px"></div>
+<div id="box" style="width:100px;height:10px"></div><div id="busy" class="sapUiLocalBusyIndicator" data-sap-ui="busy" style="display:none;width:20px;height:20px"></div>
 <script>${AUTOWAITER}</script><script>${handler}</script><script>${APP}</script></body>`;
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activity timer and the driver's own promises (SAP-205)", () => {
@@ -224,6 +241,9 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await p.goto("about:blank");
     await p.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Customer-manage");
     await p.waitForTimeout(1100);
+    // The driver's wait before the action (each look and each act waits): what began before it is not the action's.
+    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await p.waitForTimeout(400);
   }
   /** Presses Go (a mouse click: mousemove, mousedown, click), then waits for UI5 as the driver does; the note and the ms. */
   async function pressAndWait(onPress: string, o: { diagnose?: boolean } = {}) {
@@ -279,6 +299,38 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.text).toBe("Status: two");
   });
 
+  test("a poll until ready (a timer of 100 ms set again by itself, 5 times): waited for, though UI5 counts it as a poll", async () => {
+    await open();
+    const r = await pressAndWait(`let n = 0; (function check() { if (++n < 6) setTimeout(check, 100); else document.getElementById("t1").textContent = "Status: polled"; })();`);
+    expect(r.text).toBe("Status: polled");
+  });
+
+  test("a size change that ResizeHandler calls back on, on IntervalTrigger's next tick: waited for", async () => {
+    await open();
+    await p.evaluate(() =>
+      (window as unknown as { ResizeHandler: { register: (e: Element, f: (e: { size: { width: number } }) => void) => void } }).ResizeHandler.register(document.getElementById("box") as Element, (e) => {
+        if (e.size.width > 150) (document.getElementById("t1") as HTMLElement).textContent = "Status: wide";
+      }),
+    );
+    const r = await pressAndWait(`document.getElementById("box").style.width = "300px";`);
+    expect(r.text).toBe("Status: wide");
+  });
+
+  test("an interval (UI5 does not count intervals) whose third tick changes the page: waited for", async () => {
+    await open();
+    const r = await pressAndWait(`let k = 0; const h = setInterval(() => { if (++k === 3) { clearInterval(h); document.getElementById("t1").textContent = "Status: ticked"; } }, 150);`);
+    expect(r.text).toBe("Status: ticked");
+  });
+
+  test("no wait on this page before the press (what runs there is not known): the activity timer is waited for", async () => {
+    html = page(SESSION_HANDLER);
+    await p.goto("about:blank");
+    await p.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Customer-manage");
+    await p.waitForTimeout(1100);
+    const r = await pressAndWait("");
+    expect(r.ms).toBeGreaterThanOrEqual(900);
+  });
+
   test("a timer named like the activity timer that also changes the page: waited for", async () => {
     await open(SESSION_HANDLER_MORE);
     const r = await pressAndWait("");
@@ -328,6 +380,13 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await p.evaluate(() => setTimeout(() => {}, 800));
     await p.click("#go");
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    // A page that changed a moment ago: a change may still come (a ResizeHandler call back), so no read is given again.
+    await p.waitForTimeout(1100);
+    await p.evaluate(() => ((window as unknown as { onPress: () => void }).onPress = () => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: pressed")));
+    await p.click("#go");
+    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    await p.waitForTimeout(400);
+    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 
   test("the driver's own read of the launchpad (ui5Info) leaves nothing for UI5 to wait on", async () => {
