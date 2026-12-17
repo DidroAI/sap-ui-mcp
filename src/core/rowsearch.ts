@@ -777,6 +777,8 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
 
   // Each row that matched: its row as read, and the cells out of view that matched, shown after it. A row matches
   // when every term of one group does; a term is judged in its column (in view, or read by title), else as text.
+  // Rows blank in view, judged on the cells read out of view only: their "(empty)" is no text of theirs.
+  const blank = new Set<number>();
   const verdict = (t: Term, p: Answer, row: Row): { v: boolean | string; cells?: Cell[]; add: string[] } => {
     if ("col" in t) {
       const pass = byColumn.get(t);
@@ -788,7 +790,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
       if (cells) return { v: judge(cells, t.value), cells, add: [] };
     }
     const off = byText.get(row.n)?.get(t) ?? [];
-    return { v: off.length > 0 || bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase()), add: off };
+    return { v: off.length > 0 || (!blank.has(row.n) && bodyOf(row.text).toLowerCase().includes(t.text.toLowerCase())), add: off };
   };
   const matches: { row: Row; add: string[] }[] = [];
   // The terms of a group that matched a row: a term true only in rows whose group failed still has its near misses said.
@@ -805,10 +807,11 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     }
     for (const g of groups) {
       const no = g.filter((t) => of(t).v === false);
-      // One term of the group false, the others true: its cells may hold the value (a near miss, SAP-152).
+      // One term of the group false, the others true or not compared: its cells may hold the value (a near miss,
+      // SAP-152).
       if (no.length === 1 && no[0] && "col" in no[0]) {
         const cells = of(no[0]).cells;
-        if (cells && g.every((t) => t === no[0] || of(t).v === true)) nearOf(no[0], cells, row.n);
+        if (cells) nearOf(no[0], cells, row.n);
       }
       // No term false: the terms not compared are why the row is not said to match.
       if (!no.length) for (const t of g) {
@@ -823,7 +826,10 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const listed = new Set(rows.map((r) => r.row.n));
   // Every row the column pass read, matched or not: its doubts and near misses are said too.
   const offRows = new Set<number>([...byText.keys(), ...[...byColumn.values()].flatMap((m) => [...m.keys()])]);
-  for (const n of [...offRows].filter((x) => !listed.has(x))) judgeRow(page, { n, text: `  row ${n}: (empty)` });
+  for (const n of [...offRows].filter((x) => !listed.has(x))) {
+    blank.add(n);
+    judgeRow(page, { n, text: `  row ${n}: (empty)` });
+  }
   matches.sort((x, y) => x.row.n - y.row.n);
   // The rows that did not match and that a term could not be compared in. A dropdown's: only when its value is the
   // text of no row, else it is a text, and those rows hold another.
@@ -908,7 +914,8 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const byTitle = unread.length ? "" : `, "<column>=<value>" searches one by its title`;
   // A maintenance view's Position goes to a key at once, where a search reads 1,000 rows in some 30 s (field test
   // 2026-12-16: V_T184's OR rows start at row 4046 of 13,498). Said when a term is on the first column, the key.
-  const key = rowsLeft && more.position ? terms.find((t): t is Extract<Term, { col: string }> => "col" in t && isFirstColumn(page, t.col) && !t.value.includes("*") && t.value !== "") : undefined;
+  // One group only: with "a|b", a row before the key could match the other group, and Position would skip it.
+  const key = rowsLeft && more.position && groups.length === 1 ? terms.find((t): t is Extract<Term, { col: string }> => "col" in t && isFirstColumn(page, t.col) && !t.value.includes("*") && t.value !== "") : undefined;
   const button = key ? await more.position?.().catch(() => undefined) : undefined;
   const positionHint = key && button ? `; ${key.col} is the first column: Position... (${button}) goes to a key at once: press it, type ${JSON.stringify(key.value)}, Enter; then this query with "rows" from the row it lands on` : "";
   const gaps = [

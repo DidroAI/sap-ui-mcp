@@ -202,6 +202,18 @@ describe("a search that stops at 1,000 rows of a maintenance view names Position
     expect(r.text).not.toContain("Position");
     expect(asked).toBe(0);
   });
+  test("an OR with a group off the key column: no word of Position (it would skip rows the other group may match)", async () => {
+    let asked = 0;
+    const r = await searchRows(reader(t184(), V), V, "AUART=OR|PSTYV=TAS", 0, Number.MAX_SAFE_INTEGER, undefined, {
+      position: async () => {
+        asked++;
+        return "btnVIM_POSI_PUSH";
+      },
+    });
+    expect(r.text).toContain("not searched yet");
+    expect(r.text).not.toContain("Position");
+    expect(asked).toBe(0);
+  });
   test("all rows searched: no word of Position", async () => {
     const r = await searchRows(reader(t184(), V), V, "AUART=OR", 4000, 4100, undefined, { position: async () => "btnVIM_POSI_PUSH" });
     expect(r.text).not.toContain("Position");
@@ -411,6 +423,41 @@ describe("second-pass review cases (SAP-161)", () => {
     expect(r.found).toBe(0);
     expect(r.text).not.toContain("no row matches");
     expect(r.text).toContain('rows 0-2 not compared to "Status=A"');
+  });
+  test('a row blank in view is not matched by a text that "(empty)" holds (review)', async () => {
+    const W = "tblZSTATUS";
+    const read = async (from: number, to: number, cols?: string[]) => {
+      const out = !!cols?.length;
+      const head = out
+        ? `${W}  table  rows 3 (visible 3)\n  columns: 0 Text=txtA, 2 Status=cmbSTATUS; 1 more to the left (columns 1; set and read)`
+        : `${W}  table  rows 3 (visible 3)\n  columns: 0 Text=txtA, 1 Material=txtMAT; 1 more to the right (columns 2; set and read): Status`;
+      const body = out ? ["  row 0: Text=X; Status=Closed", "  row 1: Status=Open", "  row 2: Text=Y; Status=Closed"] : ["  row 0: Text=X; Material=M1", "  row 2: Text=Y; Material=M2"];
+      const n = (l: string) => Number(/row (\d+)/.exec(l)?.[1]);
+      return ["TRANSACTION ZS  PROGRAM SAPLZS  SCREEN 1", 'WINDOW wnd[0]  "S"', head, ...body.filter((l) => n(l) >= from && n(l) <= to), `  (rows ${from} to ${Math.min(to, 2)} of 3)`].join("\n");
+    };
+    for (const q of ["Status=Zzz|empty", "Status=Zzz|pt"]) {
+      const r = await searchRows(read, W, q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found).toBe(0);
+      expect(r.text).not.toContain("row 1: (empty)");
+      expect(r.text).toContain('rows 0-2 not compared to "Status=Zzz"');
+    }
+    const open = await searchRows(read, W, "Open", 0, Number.MAX_SAFE_INTEGER);
+    expect(open.found).toBe(1);
+  });
+  test("AND: a near miss is said when the other term is not compared (a list's cut column)", async () => {
+    const view = [
+      "TRANSACTION SM37  PROGRAM SAPMSSY0  SCREEN 120",
+      'WINDOW wnd[0]  "Job Overview"',
+      "usr  list  4 lines below 8 title rows: rows 0 to 11 (visible 7)  (cell ids: usr/lbl[col,row], col in braces; a checkbox is chk[col,row])",
+      "  title 0: Job overview from: {0} | 01.02.2030 {20}",
+      "  title 7: JobName {4} | Job CreatedB {51} | Status {64} | Start da {80}",
+      "  row 8: ZJOB_A {4} | USER_A {51} | Finished {64} | 01.02.20 {80}",
+      "  row 9: ZJOB_B {4} | USER_B {51} | Finished {64} | 02.02.20 {80}",
+      "  (rows 0 to 9 of 10; the list is scrolled back to its top, as it was.)",
+    ].join("\n");
+    const r = await searchRows(async () => view, "usr", "Job CreatedB=USER&Start date=01.02.2030", 0, 199);
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("USER_A");
   });
 });
 
