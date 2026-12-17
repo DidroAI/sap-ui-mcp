@@ -1243,7 +1243,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
         let missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
         // Columns the table has but does not display (SAP-173, field test 2026-12-16: "Item Payment Block" of a smart
         // table was dropped with no word): said, with the settings that show them. Their cells are not read: the
-        // table asks SAP only for the columns it displays.
+        // table asks SAP only for the columns it displays. A smart table builds only some of the columns its settings
+        // offer (review of #228): a name none of its built columns has may still be there, so the settings are named.
         const settings = settingsOf(t);
         const hidden = missing.length ? hiddenColumns(t) : [];
         const off: string[] = [];
@@ -1255,7 +1256,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         });
         const show = settings ? `show them in the table's settings ({"do":"press","id":"${settings}"}: tick them under Columns, then OK), then read again` : "show them with the table's settings, then read again";
         if (off.length) notes.push(`NOTE not displayed: ${off.map((m) => `"${m}"`).join(", ")}: columns the table hides, so their cells are not read; ${show}.`);
-        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}${settings && !hidden.length ? `; columns it hides are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
+        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}${settings ? `; other columns it can show are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
         const picked = found.filter((i): i is number => i >= 0);
         if (picked.length) keep = picked;
       }

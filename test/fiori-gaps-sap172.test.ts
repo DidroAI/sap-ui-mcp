@@ -197,12 +197,27 @@ describe("SAP-173: cols naming a column the table hides", () => {
     expect(out).toContain("AnalyticalTable #TableItems columns: Supplier | Journal Entry (3 rows");
     expect(out).toContain("-rows-row0: 17300001 | 5100000100");
   });
-  test("a name no column has, displayed or hidden: still 'no column', with the columns there are", () => {
+  test("a name no built column has, displayed or hidden: 'no column', with the columns there are and the settings", () => {
     const g = smartGrid();
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Supplier", "Dunning Level"] });
-    expect(out).toContain('NOTE no column "dunning level"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy).');
+    expect(out).toContain('NOTE no column "dunning level"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
     expect(out).not.toContain("not displayed");
+  });
+  test("review of #228: some hidden columns built, not the one asked for: the settings are still named", () => {
+    const g = smartGrid();
+    const all = (g.table as unknown as { getColumns: () => { getId: () => string }[] }).getColumns();
+    const other = { ...all[2], getId: () => `${SMART}-OtherHidden`, getLabel: () => ({ getText: () => "Other Hidden" }), getSortProperty: () => "OtherHidden", data: () => undefined };
+    (g.table as unknown as { getColumns: () => unknown[] }).getColumns = () => [all[0], all[1], other, all[3]];
+    installPage([g.smart, g.settings, g.table]);
+    const out = ui5Look({ compact: true, id: "TableItems", cols: ["Supplier", "Item Payment Block"] });
+    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
+  });
+  test("a table with no settings button: 'no column' with the columns there are, nothing more", () => {
+    const g = smartGrid();
+    installPage([g.smart, g.table]);
+    const out = ui5Look({ compact: true, id: "TableItems", cols: ["Dunning Level"] });
+    expect(out).toContain('NOTE no column "dunning level"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy).');
   });
   test("a smart table whose hidden columns are not built yet: the settings are named for them", () => {
     const g = smartGrid();
@@ -210,7 +225,7 @@ describe("SAP-173: cols naming a column the table hides", () => {
     (g.table as unknown as { getColumns: () => unknown[] }).getColumns = () => shown;
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Item Payment Block"] });
-    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); columns it hides are in its settings ({"do":"press","id":"btnPersonalisation"}).');
+    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
   });
   test("the driver: rows past the drawn ones are scrolled to and read, and the note on the hidden column stays", async () => {
     const o = await openFiori(ORDER_EN, "display");
@@ -252,9 +267,19 @@ describe("a table says the order of its rows", () => {
 // ---- growing lists: 20 rows at a time
 
 /** A growing responsive table of `n` rows that has loaded `loaded`, and loads `page` more when asked (its "More"). */
-function growing(n: number, loaded: number, sorters: { sPath: string; bDescending: boolean }[] = [], page = 20, delegate = true) {
+function growing(n: number, loaded: number, sorters: { sPath: string; bDescending: boolean }[] = [], page = 20, delegate = true, late = 0) {
   let count = loaded;
   const asked: number[] = [];
+  // A page that comes `late` ticks after it is asked for (a V4 model: idle does not see the request).
+  let due: { at: number; to: number } | null = null;
+  let ticks = 0;
+  const tick = () => {
+    ticks++;
+    if (due && ticks >= due.at) {
+      count = due.to;
+      due = null;
+    }
+  };
   const col = (key: string, title: string) => ({ getId: () => `app--${key}`, getVisible: () => true, getHeader: () => ({ getText: () => title }), data: (k: string) => (k === "p13nData" ? { columnKey: key } : undefined) });
   const columns = [col("MaterialDocument", "Material Document"), col("PostingDate", "Posting Date")];
   const cache: FakeControl[] = [];
@@ -273,7 +298,8 @@ function growing(n: number, loaded: number, sorters: { sPath: string; bDescendin
     table._oGrowingDelegate = {
       requestNewPage: () => {
         asked.push(count);
-        count = Math.min(n, count + page);
+        if (late) due = { at: ticks + late, to: Math.min(n, count + page) };
+        else count = Math.min(n, count + page);
       },
     };
   const itemsNow = (): FakeControl[] => {
@@ -285,7 +311,7 @@ function growing(n: number, loaded: number, sorters: { sPath: string; bDescendin
     }
     return cache.slice(0, count);
   };
-  return { table, items: itemsNow, asked };
+  return { table, items: itemsNow, asked, tick };
 }
 
 async function openGrowing(g: ReturnType<typeof growing>) {
@@ -336,6 +362,29 @@ describe("a growing list: a read past its loaded rows loads them", () => {
     const out = await o.driver.look({ compact: true, id: "responsiveTable", rows: { from: 0, to: 60 } });
     expect(out).toContain("NOTE rows 0-60: the page has loaded rows 0-19 of 74; to load more, scroll to the end of the list");
     expect(rowNumbers(out)).toHaveLength(20);
+  });
+  test("review of #228: a page that comes after idle (a V4 model) is waited for, and read", async () => {
+    const g = growing(74, 20, [], 20, true, 3);
+    const o = await openGrowing(g);
+    (o.driver as unknown as { page: { waitForTimeout: () => Promise<void> } }).page.waitForTimeout = async () => g.tick();
+    const out = await o.driver.look({ compact: true, id: "responsiveTable", rows: { from: 0, to: 60 } });
+    expect(rowNumbers(out)).toEqual(Array.from({ length: 61 }, (_, i) => i));
+    expect(out).not.toContain("to load more");
+    expect(g.asked).toEqual([20, 40, 60]);
+  });
+  test("review of #228: a page that never comes: the wait ends, and the note to load more stays", async () => {
+    const g = growing(74, 20, [], 20, true, 1000);
+    const o = await openGrowing(g);
+    let waits = 0;
+    (o.driver as unknown as { page: { waitForTimeout: () => Promise<void> } }).page.waitForTimeout = async () => {
+      waits++;
+      g.tick();
+    };
+    const out = await o.driver.look({ compact: true, id: "responsiveTable", rows: { from: 0, to: 60 } });
+    expect(rowNumbers(out)).toHaveLength(20);
+    expect(out).toContain("NOTE rows 0-60: the page has loaded rows 0-19 of 74; to load more");
+    expect(g.asked).toEqual([20]);
+    expect(waits).toBeLessThanOrEqual(20);
   });
   test("a read within the loaded rows asks for nothing", async () => {
     const g = growing(74, 20);

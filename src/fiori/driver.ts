@@ -30,6 +30,8 @@ import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyCo
 import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
+/** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
+const GROW_POLLS = 12;
 /** The note of a look whose range is past the rows a growing list has loaded: the last loaded, and how many there are. */
 const LOADED_SHORT = /^NOTE rows \d+-\d+: the page has loaded rows 0-(-?\d+) of (\d+); to load more/m;
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -1124,10 +1126,18 @@ export class FioriDriver implements Driver {
       const g = await f.evaluate(ui5Control, { handle: options.id, op: "grow" } as ControlRequest).catch((): null => null);
       if (g?.status !== "DONE") break;
       await this.idle(5000);
-      const again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
+      // Idle does not see every load: a V4 model has no pending-request state, and a busy indicator shows only after a
+      // delay (review of #228). The rows are read again until they have come, GROW_POLLS times 250 ms at most.
+      let again = "";
+      let now: RegExpExecArray | null = null;
+      for (let p = 0; ; p++) {
+        again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
+        now = again ? LOADED_SHORT.exec(again) : null;
+        if (!now || Number(now[1]) > last || p >= GROW_POLLS) break;
+        await this.page.waitForTimeout(250);
+      }
       if (!again) break;
       r = again;
-      const now = LOADED_SHORT.exec(again);
       if (now && Number(now[1]) <= last) break;
     }
     // More than ROW_CAP rows asked for: ROW_CAP of them, read again when the first read held more; the rows past them
