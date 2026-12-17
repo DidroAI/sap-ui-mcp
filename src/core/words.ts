@@ -1710,6 +1710,30 @@ export function safeCode(code: string | undefined): boolean {
 /** Screens where a plain word in the command field is a transaction code, not a function code: SAP Easy Access and the older start menus. */
 export const MENU_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSMTR_NAVIGATION", "MENUSYST", "SAPMSYST"]);
 
+/**
+ * A code alone in the command field ("UER1") on a screen of `program`: SAP runs it as a function code of the screen,
+ * not as a transaction, unless the screen is SAP Easy Access or an older start menu (MENU_PROGRAMS). False when the
+ * program is not known: the transaction lists then judge it as a transaction (SAP-211).
+ */
+export function screenFunctionCode(code: string, program: string | undefined): boolean {
+  const p = (program ?? "").trim().toUpperCase();
+  return !!p && !MENU_PROGRAMS.has(p) && bareTcode(code);
+}
+
+/**
+ * Function codes of menu entries, by program, with the entry's name in each logon language: an okcode of one, sent on
+ * a screen of that program, is judged as that menu entry (SAP-211). UER1: Edit > Incompletion log of a sales document
+ * (SAPMV45A: VA01, VA02, VA21, VA22, VA11, VA41...).
+ */
+const MENU_CODES: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
+  SAPMV45A: { UER1: { en: "Incompletion log", de: "Unvollständigkeitsprotokoll" } },
+};
+
+/** The name of the menu entry a function code stands for on a screen of `program`, in the logon language; else undefined. */
+export function menuCodeEntry(program: string | undefined, code: string, language: string | undefined | null): string | undefined {
+  return MENU_CODES[(program ?? "").trim().toUpperCase()]?.[bare(code)]?.[languageCode(language) ?? ""];
+}
+
 /** The program of SAP's logon screen. This server never acts there. */
 export const LOGON_PROGRAM = "SAPMSYST";
 

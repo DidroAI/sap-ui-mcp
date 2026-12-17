@@ -150,6 +150,13 @@ export interface Assessment {
    * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
    */
   refusal?: string;
+  /**
+   * An okcode of a code alone ("UER1") sent inside a transaction: SAP runs it as a function code of the screen,
+   * not as a transaction (that is only on SAP Easy Access and the older start menus, MENU_PROGRAMS). Set by the
+   * surface that read the screen's program; SAP_ALLOW_TCODES then does not judge it, SAP_BLOCK_TCODES still does
+   * (core/guard.ts `decide`, SAP-211).
+   */
+  functionCode?: boolean;
 }
 
 export interface LookOptions {
