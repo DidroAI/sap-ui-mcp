@@ -132,7 +132,15 @@ export async function ui5DeepLink(req: { intent: string; key: string | Record<st
   };
   // Reads (GET, never more): one object by its path, or up to two of the entity set by a filter. A V2 read and a V4
   // binding alike; every answer within 15 s.
-  const timed = <T,>(p: Promise<T>, late: T) => Promise.race([p, new Promise<T>((done) => setTimeout(() => done(late), 15000))]);
+  // The timeout ends with the answer: a promise left pending holds UI5's autowaiter for 1,000 ms (SAP-205).
+  const timed = <T,>(p: Promise<T>, late: T) =>
+    new Promise<T>((done, fail) => {
+      const t = setTimeout(() => done(late), 15000);
+      p.then(
+        (v) => (clearTimeout(t), done(v)),
+        (e) => (clearTimeout(t), fail(e)),
+      );
+    });
   const get = (path: string, query: Record<string, string>): Promise<{ data?: C; status?: number | undefined; late?: true }> =>
     timed(
       new Promise((done) => {

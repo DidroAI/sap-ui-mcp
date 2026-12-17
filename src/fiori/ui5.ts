@@ -2869,6 +2869,89 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       return false;
     }
   };
+  /**
+   * What the autowaiter's waiter `name` logs at DEBUG when asked whether it waits (its logger turned up for this one
+   * question, then put back): each timer it waits on with its delay, its callback and where it was set; each promise
+   * with where it was made. "" when it cannot be asked.
+   */
+  const debugLog = (name: string): string => {
+    try {
+      const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+      const wt: C = ws.find((m) => m?.name === name)?.waiter;
+      const Log: C = sap.ui.require?.("sap/base/Log");
+      const lg: C = wt?._oHasPendingLogger;
+      if (!wt || !Log?.addLogListener || typeof lg?.setLevel !== "function") return "";
+      const got: string[] = [];
+      const listener = { onLogEntry: (e: C) => void got.push(`${e?.message ?? ""}\n${e?.details ?? ""}`) };
+      const was = lg.getLevel?.();
+      Log.addLogListener(listener);
+      lg.setLevel(Log.Level.DEBUG);
+      try {
+        wt.hasPending();
+      } finally {
+        lg.setLevel(was);
+        Log.removeLogListener(listener);
+      }
+      return got.join("\n");
+    } catch {
+      return "";
+    }
+  };
+  /** The timers the autowaiter waits on now (debugLog): delay, the callback's source, the stack where it was set. */
+  const timersWaited = (): { delay: number; func: string; stack: string }[] => {
+    const out: { delay: number; func: string; stack: string }[] = [];
+    for (const block of debugLog("timeoutWaiter").split(/\nTimeout: /).slice(1)) {
+      const head = /^ID: (\d+) Type: BLOCKING Status: \w+ Delay: (\d+)/.exec(block);
+      if (head) out.push({ delay: Number(head[2]), func: /\nFunction: ([\s\S]*?)\nStack: /.exec(block)?.[1] ?? "", stack: /\nStack: ([\s\S]*)$/.exec(block)?.[1] ?? "" });
+    }
+    return out;
+  };
+  /**
+   * The launchpad's user-activity timer (sap.ushell SessionHandler.userActivityHandler, UI5 1.96 to 1.154): every
+   * mousedown, mousemove, keyup and touchstart starts it, for 1,000 ms, and its callback only writes the time of the
+   * last activity to the browser's storage, for the session timeout. The autowaiter waits on it (it waits on every
+   * timer of 1,000 ms or less): every click held the wait for a second (SAP-205). Known by its callback's source, that
+   * one and nothing more, and by where it was set.
+   */
+  const ACTIVITY =
+    /^'?(?:function\s*\w*\s*\(\s*\)|\(\s*\)\s*=>)\s*\{\s*(?:[\w$.]+\.debug\((?:'[^']*'|[\w$.]+)(?:\s*,\s*(?:'[^']*'|[\w$.]+))*\)\s*[;,]\s*)?[\w$]+\.putTimestampInStorage\(\s*[\w$]+\._getCurrentDate\(\)\s*\)\s*[;,]\s*[\w$]+\.oUserActivityTimer\s*=\s*(?:undefined|void 0)\s*;?\s*\}'?$/;
+  /**
+   * The last activity the launchpad stored is recent (30 s). Its callback does one more thing: when the launchpad had
+   * stopped its requests for the session timeout (no activity for minutes), it turns them back on.
+   */
+  const activityRecent = (): boolean => {
+    let last = 0;
+    for (const s of [w.localStorage, w.sessionStorage] as Storage[])
+      try {
+        for (let i = 0; i < s.length; i++) {
+          const k = s.key(i) ?? "";
+          if (!/lastActivityTime$/.test(k)) continue;
+          const t = Date.parse(JSON.parse(s.getItem(k) ?? "null"));
+          if (t > last) last = t;
+        }
+      } catch {
+        /* the other storage */
+      }
+    return last > 0 && Math.abs(Date.now() - last) < 30_000;
+  };
+  /** The autowaiter waits on the launchpad's activity timer and on nothing else; nothing is busy. */
+  const activityOnly = (): boolean => {
+    try {
+      const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+      let timer = false;
+      for (const m of ws) {
+        if (!m?.waiter?.isEnabled?.() || !m.waiter.hasPending?.()) continue;
+        if (m.name !== "timeoutWaiter") return false;
+        timer = true;
+      }
+      if (!timer) return false;
+      const ts = timersWaited();
+      if (!ts.length || !ts.every((t) => t.delay <= 1000 && ACTIVITY.test(t.func.trim()) && /userActivityHandler/.test(t.stack))) return false;
+      return activityRecent() && !busyNow();
+    } catch {
+      return false;
+    }
+  };
   if (o.quick) {
     if (busyNow()) return "busy";
     try {
@@ -2877,7 +2960,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       const AW: C = o.recordReplay ? sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter") : null;
       // Requests the autowaiter lost (F14: it counts them open for the page's life) are not a wait here either, as in
       // the full wait: else no read was ever reused on that page again.
-      if (typeof AW?.hasToWait === "function" && AW.hasToWait() && !lostOnly(true)) return "busy";
+      if (typeof AW?.hasToWait === "function" && AW.hasToWait() && !lostOnly(true) && !activityOnly()) return "busy";
     } catch {
       return "busy";
     }
@@ -2949,44 +3032,26 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     };
     /**
      * What the autowaiter waits on now, in words; its timers with their delay and the first place outside the
-     * autowaiter that set them, from the timeout waiter's debug log (turned on for this one question, then back).
+     * autowaiter that set them, and the promises it waits on with the place that made them (debugLog).
      */
     const waitedOn = (): string => {
       const out = pending();
-      const timers: string[] = [];
+      const where = (stack: string): string => {
+        const frame = stack
+          .split("\n")
+          .map((l) => l.trim())
+          .find((l) => /^at /.test(l) && !/autowaiter|wrappedSetTimeout|resolveStackTrace|_trackPromise|fnWrappedExecutor|WrappedPromise|new Promise \(<anonymous>\)/i.test(l));
+        return frame ? frame.replace(/^at /, "").replace(/\(?(?:https?:\/\/[^)\s]*\/)([^/)\s]+?)(?:\?[^:)\s]*)?:(\d+):\d+\)?/, "($1:$2)").slice(0, 120) : "unknown";
+      };
+      const named: string[] = [];
       try {
-        const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
-        const tw: C = ws.find((m) => m?.name === "timeoutWaiter")?.waiter;
-        const Log: C = sap.ui.require?.("sap/base/Log");
-        const lg: C = tw?._oHasPendingLogger;
-        if (tw && Log?.addLogListener && typeof lg?.setLevel === "function") {
-          const got: string[] = [];
-          const listener = { onLogEntry: (e: C) => void got.push(`${e?.message ?? ""}\n${e?.details ?? ""}`) };
-          const was = lg.getLevel?.();
-          Log.addLogListener(listener);
-          lg.setLevel(Log.Level.DEBUG);
-          try {
-            tw.hasPending();
-          } finally {
-            lg.setLevel(was);
-            Log.removeLogListener(listener);
-          }
-          for (const block of got.join("\n").split(/\nTimeout: /).slice(1)) {
-            const head = /^ID: (\d+) Type: BLOCKING Status: \w+ Delay: (\d+)/.exec(block);
-            if (!head) continue;
-            const frame = (/\nStack: ([\s\S]*)$/.exec(block)?.[1] ?? "")
-              .split("\n")
-              .map((l) => l.trim())
-              .find((l) => /^at /.test(l) && !/autowaiter|wrappedSetTimeout/i.test(l));
-            const where = frame ? frame.replace(/^at /, "").replace(/\(?(?:https?:\/\/[^)\s]*\/)([^/)\s]+?)(?:\?[^:)\s]*)?:(\d+):\d+\)?/, "($1:$2)") : "unknown";
-            timers.push(`${head[2]} ms timer set at ${where.slice(0, 120)}`);
-            if (timers.length >= 3) break;
-          }
-        }
+        for (const t of timersWaited().slice(0, 3)) named.push(`${t.delay} ms timer set at ${where(t.stack)}`);
+        if (out.includes("a promise"))
+          for (const block of debugLog("promiseWaiter").split(/\nPromise: Args: /).slice(1, 3)) named.push(`promise made at ${where(/\n ?Stack: ([\s\S]*)$/.exec(block)?.[1] ?? "")}`);
       } catch {
         /* the words alone */
       }
-      return timers.length ? `${out}; ${timers.join("; ")}` : out;
+      return named.length ? `${out}; ${named.join("; ")}` : out;
     };
     const RR: C = await new Promise((res) => {
       const have = sap.ui.require?.("sap/ui/test/RecordReplay");
@@ -3011,6 +3076,13 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         try {
           if (!AW.hasToWait()) {
             if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
+            done = "ok";
+            break;
+          }
+          // Only the launchpad's activity timer (the click's own): it changes nothing on the page and sends nothing.
+          if (activityOnly()) {
+            if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
+            if (o.diagnose) why = `${why ? `${why}; ` : ""}then the launchpad's activity timer alone, not waited for`;
             done = "ok";
             break;
           }
@@ -3190,7 +3262,14 @@ export async function ui5Back(attr: string): Promise<"BUTTON" | "HISTORY" | "HOM
   if (leaves === undefined) {
     // No list of entries: the launchpad says whether this app is the first one it opened in this tab.
     try {
-      const nav: C = await Promise.race([container.getServiceAsync?.("CrossApplicationNavigation"), new Promise((r) => setTimeout(() => r(null), 2000))]);
+      // The timeout ends with the answer: a promise left pending holds UI5's autowaiter (ui5Info).
+      const nav: C = await new Promise((done, fail) => {
+        const t = setTimeout(() => done(null), 2000);
+        Promise.resolve(container.getServiceAsync?.("CrossApplicationNavigation")).then(
+          (v) => (clearTimeout(t), done(v)),
+          (e) => (clearTimeout(t), fail(e)),
+        );
+      });
       leaves = ((await nav?.isInitialNavigationAsync?.()) ?? nav?.isInitialNavigation?.() ?? false) && !button;
     } catch {
       leaves = false;
@@ -3236,7 +3315,16 @@ export async function ui5Info(): Promise<Ui5Info> {
       out.sources[k] = src;
     }
   };
-  const within = <T>(p: Promise<T> | T, ms: number): Promise<T | undefined> => Promise.race([Promise.resolve(p), new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))]);
+  // Its timeout ends with the answer: a promise left pending holds UI5's autowaiter (it waits on every pending promise
+  // for up to 1,000 ms), and with it the next wait for UI5 (SAP-205).
+  const within = <T>(p: Promise<T> | T, ms: number): Promise<T | undefined> =>
+    new Promise<T | undefined>((done, fail) => {
+      const t = setTimeout(() => done(undefined), ms);
+      Promise.resolve(p).then(
+        (v) => (clearTimeout(t), done(v)),
+        (e) => (clearTimeout(t), fail(e)),
+      );
+    });
   const intent = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(location.hash)?.[1];
   if (intent) out.intent = intent;
   if (!out.ui5) {
