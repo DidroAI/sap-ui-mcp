@@ -3,6 +3,7 @@
  * selecting rows, and the entries of a dropdown.
  */
 import type { Locator } from "playwright-core";
+import { isTableCell, parentId } from "../core/ids.js";
 import { lookCall, ROW_CAP } from "../core/reads.js";
 import { NO_ROW_SELECTOR } from "../core/action.js";
 import type { Sideways } from "../core/rows.js";
@@ -25,10 +26,10 @@ export class NoScrollbar extends ActionError {}
 export class UnreadScrollbar extends NoScrollbar {}
 
 /** Moves a grid, table control, tree or list to a row and waits for the rows. */
-export async function scrollTo(session: WebGuiSession, sid: string, to: number | string): Promise<Scrolled | string> {
+export async function scrollTo(session: WebGuiSession, sid: string, to: number | string, px?: number): Promise<Scrolled | string> {
   let r: Scrolled | string = "";
   await session.roundtrip(async () => {
-    r = await evalLs(session, scrollControl, { sid, to });
+    r = await evalLs(session, scrollControl, px === undefined ? { sid, to } : { sid, to, px });
     if (typeof r !== "string" && !r.moved) {
       // No access to the scrollbar object in this Web GUI: its page areas still take a click.
       if (to !== "next" && to !== "prev") throw new NoScrollbar(`This Web GUI does not let the server move ${sid} to a row: scroll with "to":"next" or "prev".`);
@@ -48,6 +49,56 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
   // Where it is now: the end of the list stops a scroll short of the row asked for.
   const now = await evalLs(session, scrollControl, { sid, to: "here" }).catch(() => "");
   return typeof now === "string" ? done : { ...done, aimed: done.aimed ?? done.first, first: now.from };
+}
+
+/**
+ * Runs in the page, on a cell of a table control: how far, in pixels, the table must move sideways for the whole
+ * cell to show (below 0: to the left), else 0. Web GUI scrolls a table control's columns sideways by pixels in a box
+ * that hides what overflows it: a cell cut off at its left edge lies under the fixed columns and takes no click,
+ * and no scrolling of the page brings it out (ME21N's Purchase Req. on S/4HANA, SAP-202).
+ */
+export function cellShift(el: Element): number {
+  const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
+  const cell = el.closest("td") ?? el;
+  if (!tbl || !tbl.contains(cell)) return 0;
+  let left = -Infinity;
+  let right = Infinity;
+  for (let p = cell.parentElement; p && p !== tbl; p = p.parentElement) {
+    const x = getComputedStyle(p).overflowX;
+    if (x !== "hidden" && x !== "clip") continue;
+    const r = p.getBoundingClientRect();
+    left = Math.max(left, r.left);
+    right = Math.min(right, r.right);
+  }
+  const r = cell.getBoundingClientRect();
+  if (!(r.width > 0) || left === -Infinity || right - left < 1) return 0;
+  if (r.left < left - 1) return Math.floor(r.left - left);
+  if (r.right > right + 1) return Math.ceil(Math.min(r.right - right, r.left - left));
+  return 0;
+}
+
+/** What an answer adds when a cell's table was moved sideways to show it (cellIntoView). */
+export const SIDEWAYS_NOTE = " (scrolled sideways to the column)";
+
+/**
+ * Moves the table of cell `id` sideways until the whole cell shows (cellShift), as a person drags the scrollbar
+ * before typing into a cell cut off at the edge; nothing is clicked. SIDEWAYS_NOTE when it moved, else "" (not a
+ * cell of a table control, already in view, or the table does not move).
+ */
+export async function cellIntoView(session: WebGuiSession, id: string): Promise<string> {
+  // Only a cell's id ends in [col,row]: other controls are not looked up.
+  if (!/\[\d+,\d+\]$/.test(id.trim())) return "";
+  let moved = false;
+  for (let i = 0; i < 4; i++) {
+    const found = await locate(session, id).catch(() => undefined);
+    if (!found || !isTableCell(found.c.sid)) break;
+    const dx = await found.loc.evaluate(cellShift).catch(() => 0);
+    if (!dx) break;
+    const r = await scrollTo(session, parentId(found.c.sid), dx < 0 ? "left" : "right", Math.abs(dx)).catch(() => "");
+    if (typeof r === "string" || r.first === r.from) break;
+    moved = true;
+  }
+  return moved ? SIDEWAYS_NOTE : "";
 }
 
 /**

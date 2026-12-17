@@ -36,7 +36,7 @@ import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { cellIntoView, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -83,13 +83,21 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // A toolbar's button by its function code without "btn&" (DETAIL) or by its text: the button act presses (toolbarButton).
     resolved = asToolbarButton(view, resolved);
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
-    // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
-    // judged on the view with those rows read too, as the look read them.
-    const cell = tab ? null : cellIn(String(action.id ?? "").trim());
+    // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved),
+    // or cut off at the edge of the table's sideways scroll (SAP-202): judged on the view with that cell read too.
+    const unseen = verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read");
+    let cell = tab ? null : cellIn(String(action.id ?? "").trim());
+    // A cell named by its own id alone (ctxtMEPO1211-BANFN[31,0]): its table is the one the page holds it in.
+    if (unseen && !tab && !cell && /\[\d+,\d+\]$/.test(String(action.id ?? "").trim())) {
+      const found = await session.frame.evaluate(markControl, String(action.id).trim()).catch(() => "");
+      if (typeof found !== "string" && isTableCell(found.sid)) cell = cellIn(found.sid);
+    }
     const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
-    if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
-      // The row is brought into the page's view and the table's cells read again, added to the ones read before.
-      const wider = (await tableIntoView(session, table, Number(cell?.[2]))) ? mergeTable(view, await look(session), table) : view;
+    if (unseen && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
+      // The row is brought into the page's view, the column into the table's, and the table's cells read again, added to the ones read before.
+      const paged = await tableIntoView(session, table, Number(cell?.[2]));
+      const sideways = await cellIntoView(session, `${table}/${lastSegment(String(action.id))}`);
+      const wider = paged || sideways ? mergeTable(view, await look(session), table) : view;
       if (wider !== view) {
         view = wider;
         resolved = asToolbarButton(view, { ...action, id: resolveIn(view, String(action.id)) });
@@ -432,8 +440,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   try {
     // The id as the screen holds it now: a handle becomes its full id, one that names several controls is refused.
     const named = a.id !== undefined && String(a.id).trim() && !isMenuPath(String(a.id));
-    const mark = session.posts;
-    const markAll = session.allPosts;
+    let mark = session.posts;
+    let markAll = session.allPosts;
     await watchFiles(session).catch(() => {});
     const before = named ? await freshView(session) : await freshView(session).catch(() => "");
     // A tab strip: the tab the value names, as assess judged it (asJudged passes that tab's id).
@@ -451,7 +459,15 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
         `The command field is behind a popup, so okcode ${String(a.value ?? "")} was not run: ${popupName(before, inFront)} is open, and SAP takes no command while a popup is open (not /n either). Answer or close the popup first, then send the command again.`,
       );
     const windows = session.windowsOpened;
-    const done = await run(session, resolved).catch((e: unknown) => {
+    // A cell of a table control cut off at the edge of the table's sideways scroll takes no click: the table is moved
+    // to show it first (SAP-202). The row and column form finds its cell later and does the same (rowCellAction).
+    const sideways = named && CELL_ACTS.test(a.do) && (a.row === undefined || a.row === null) ? await cellIntoView(session, String(resolved.id)) : "";
+    // What the scroll sent SAP is not the action's: "nothing was sent" is judged on the action alone.
+    if (sideways) {
+      mark = session.posts;
+      markAll = session.allPosts;
+    }
+    const done = await run(session, resolved).then((d) => (sideways ? appendNote(d, sideways) : d)).catch((e: unknown) => {
       // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
       if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
         const close = closestIds(viewIds(before), String(a.id ?? ""), 3, false, idLabels(before), 0.5);
@@ -576,6 +592,15 @@ function isEscape(a: Action): boolean {
     return false;
   }
 }
+
+/** Actions on one cell: a table control's cell cut off at the edge of its sideways scroll is moved into view first. */
+const CELL_ACTS = /^(set|check|focus|f4|press|click|dblclick|select)$/;
+
+/** A note added to an action's answer: on its first line, before what follows (a refusal note, the files). */
+const appendNote = (done: string, note: string): string => {
+  const at = done.indexOf("\n");
+  return at < 0 ? `${done}${note}` : `${done.slice(0, at)}${note}${done.slice(at)}`;
+};
 
 /** The end of a note that already says that SAP got nothing. */
 const NOTHING_TO_SAP = "nothing was sent to SAP)";
@@ -1255,9 +1280,11 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
     if (!hasCol(a)) throw new ActionError(`${id} is a table control: "${a.do}" on one of its cells needs "row" (as the view numbers it) and "col" (column number, title or field name), or the cell's own id from the view, e.g. ${id}/ctxt<FIELD>[col,<row on screen>].`);
     const at = await tableScreenRow(session, id, row);
     const { cell, sideways } = await tableCellScrolled(session, at.view, id, at.vrow, a.col, row);
+    // A cell still cut off at the table's edge (the scroll moves by pages of pixels): moved to show it whole (SAP-202).
+    const whole = await cellIntoView(session, cell);
     const doing = a.do === "grid" ? (how === "cell" ? "focus" : "dblclick") : a.do;
     const done = await run(session, { ...rest, do: doing, id: cell });
-    return `${done} (row ${row}, column ${String(a.col)} of ${id})${at.scrolled}${sideways}`;
+    return `${done} (row ${row}, column ${String(a.col)} of ${id})${at.scrolled}${sideways || whole}`;
   }
   // A classic list: its lines by number; "col" is a position in braces, else the line's first text. A click or a press
   // on a line is a click on its cell, as "select" (SM37, field test 2026-12-16: "click" on usr with row and col).
