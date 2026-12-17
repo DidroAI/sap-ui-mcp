@@ -97,6 +97,39 @@ describe("toolbarPress: the press as the toolbar action it means", () => {
     expect(toolbarPress<Action>({ do: "press", id: "tbar[0]", button: "Back" }, compact(TREE))).toEqual({ do: "press", id: "btn[3]" });
   });
 
+  test("the action's other fields go with the button: a timeout for a button that starts a report", () => {
+    const v = compact(TREE);
+    expect(normalizeAction({ do: "press", id: BAR, button: "Search", timeout: 600 })).toMatchObject({ timeout: 600 });
+    expect(toolbarPress(normalizeAction({ do: "press", id: BAR, button: "Search", timeout: 600 }), v)).toEqual({ do: "toolbar", id: BAR, button: "btnSEARCH", timeout: 600 });
+    expect(toolbarPress<Record<string, unknown> & { do: string }>({ do: "click", id: BAR, value: "Search", timeout: 600 }, v)).toEqual({ do: "toolbar", id: BAR, button: "btnSEARCH", timeout: 600 });
+    expect(toolbarPress<Action>({ do: "press", id: "tbar[0]", button: "Back", timeout: 300 }, v)).toEqual({ do: "press", id: "btn[3]", timeout: 300 });
+  });
+
+  test("a grid and its toolbar under one id: a cell, a row, a value or a key stays on the grid; only \"button\" names a toolbar button", () => {
+    const grid = ["TRANSACTION ZT03  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "G"', "shell  grid  1 rows; columns: A=A", "  row 0: x", "shell  toolbar  Details {&DETAIL}, Execute {&EXEC}"].join("\n");
+    for (const a of [
+      { do: "click", id: "shell", row: 0, col: "A", value: "Details" },
+      { do: "press", id: "shell", row: 0, value: "Details" },
+      { do: "press", id: "shell", row: 0, button: "Details" },
+      { do: "click", id: "shell", value: "Details" },
+      { do: "press", id: "shell", key: "Execute" },
+    ])
+      expect(toolbarPress(a, grid)).toBe(a);
+    expect(toolbarPress({ do: "press", id: "shell", button: "Execute", timeout: 600 }, grid)).toEqual({ do: "toolbar", id: "shell", button: "&EXEC", timeout: 600 });
+    // A tree node is the tree's, too.
+    const tree = ["TRANSACTION ZT03  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "G"', "shell  tree  1 nodes shown", "shell  toolbar  Find {btnFIND}"].join("\n");
+    const node = { do: "press", id: "shell", node: "N1", value: "Find" };
+    expect(toolbarPress(node, tree)).toBe(node);
+  });
+
+  test("the network reader's toolbars (no button ids, read only): the press is left as it is, no wrong answer", async () => {
+    const diag = ["TRANSACTION ZT03  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "G"', "cntlA/shell  toolbar  Find | Cancel  (read only)"].join("\n");
+    expect(toolbarLines(diag)).toEqual([{ id: "cntlA/shell", window: 0, buttons: [], shared: false }]);
+    for (const a of [{ do: "press", id: "cntlA/shell", button: "Find" }, { do: "press", id: "shell", value: "Cancel" }, { do: "press", id: "cntlA/shell" }]) expect(toolbarPress(a, diag)).toBe(a);
+    const a = { do: "press", id: "cntlA/shell", button: "Find" };
+    expect(await namedToolbarButton(a, { look: async () => diag }, "sapgui")).toBe(a);
+  });
+
   test("left as it is: other verbs, a button's own id, a control that is no toolbar, a grid with its toolbar", () => {
     const v = compact(TREE);
     for (const a of [

@@ -108,17 +108,25 @@ const listed = (t: ToolbarLine) => t.buttons.map((b) => `${b.text} {${b.id}}`).j
  */
 export function toolbarPress<A extends { do: string; id?: unknown; button?: unknown; value?: unknown; key?: unknown }>(action: A, view: string): A {
   if ((action.do !== "press" && action.do !== "click") || typeof action.id !== "string") return action;
+  // A cell, a row or a node: the press is on that grid, table or tree, not on a toolbar.
+  const fields = action as Record<string, unknown>;
+  if (fields.row !== undefined || fields.col !== undefined || fields.node !== undefined) return action;
   const t = toolbarOf(view, action.id);
-  if (!t) return action;
+  // No button in braces (the network reader's toolbars, `Find | Cancel  (read only)`): nothing to name, as it is.
+  if (!t || !t.buttons.length) return action;
   // Where the agent wrote the button: "button" first (a menu entry may then be in "value"), else "value", else "key".
   const from = (["button", "value", "key"] as const).find((k) => (typeof action[k] === "string" && String(action[k]).trim()) || typeof action[k] === "number");
+  // A grid's or a tree's own id: only "button" names its toolbar's button; a "value" or a "key" is the control's.
+  if (t.shared && from !== "button") return action;
   const want = from ? String(action[from]) : "";
   const hits = from ? named(t, want) : [];
   if (hits.length === 1) {
     const b = hits[0] as ToolbarEntry;
-    if (windowToolbar(t.id)) return Object.freeze({ do: "press", id: b.id }) as unknown as A;
+    // The action's other fields go with it ("timeout": a button that starts a report).
+    const { button: _b, value: _v, key: _k, ...rest } = fields;
+    if (windowToolbar(t.id)) return Object.freeze({ ...rest, do: "press", id: b.id }) as unknown as A;
     const entry = from === "button" && (typeof action.value === "string" || typeof action.value === "number") ? { value: action.value } : {};
-    return Object.freeze({ do: "toolbar", id: action.id.trim(), button: b.id, ...entry }) as unknown as A;
+    return Object.freeze({ ...rest, do: "toolbar", id: action.id.trim(), button: b.id, ...entry }) as unknown as A;
   }
   // A grid's or a tree's own id: the press is on that control, judged as it is.
   if (t.shared) return action;
