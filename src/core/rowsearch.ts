@@ -14,7 +14,7 @@
  */
 import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
 import { spans } from "./compact.js";
-import { onlyColumns, type Page, type Row } from "./rows.js";
+import { listCells, listColumnOf, listHeading, onlyColumns, type Page, type Row, selectionBox } from "./rows.js";
 
 /** The most rows one search reads. A longer control is searched in parts: the answer names the call that goes on. */
 export const SEARCH_ROWS = 1000;
@@ -142,8 +142,13 @@ function like(cell: string, want: string): boolean {
  */
 interface Cell {
   v: string;
-  /** "unknown": a column the view names with no cell in the row, whose content it does not show. */
-  kind?: "box" | "dropdown" | "unknown";
+  /**
+   * "unknown": a column the view names with no cell in the row, whose content it does not show. "across": a list's
+   * cell that lies across this column and the one it was given to. "cut": a list's cell under a heading cut at the
+   * screen's right edge, which may be cut too. `why` says the doubt of the last two.
+   */
+  kind?: "box" | "dropdown" | "unknown" | "across" | "cut";
+  why?: string;
 }
 
 /** The words a term on a checkbox takes for ticked, and for not ticked ("Required=" too). */
@@ -166,6 +171,18 @@ function compare(cell: Cell, value: string): boolean | string {
   if (cell.kind === "unknown") return UNSHOWN;
   const want = plain(value);
   const t = cell.v.trim().replace(/^"(.*)"$/, "$1").trim();
+  // A list cell the column may own or not: the value in it is a doubt, never a match nor "no match" (SAP-198).
+  if (cell.kind === "across") return like(t, want) ? (cell.why ?? true) : false;
+  // A cell that may be cut ("16.12.20" for 16.12.2026): a match only when every text it may start matches too
+  // ("16.*"), a doubt when one may ("16.12.2026", "*20", even "16.12.20"), else no match ("17.*"). Before, a cut cell
+  // equal to the value, or to a pattern ("*20"), matched: "N rows match (all rows read)" with no date ending in 20.
+  if (cell.kind === "cut") {
+    if (want.endsWith("*") && like(t, want)) return true;
+    const head = plain(t);
+    const first = want.split("*")[0] ?? "";
+    const may = !!head && (want.includes("*") ? head.startsWith(first) || first.startsWith(head) : want.startsWith(head));
+    return may ? (cell.why ?? false) : false;
+  }
   // A box, bare or with its label ("[x] Select line": a classic list's, a Web Dynpro cell's checkbox and text).
   const box = /^\[([xX ]?)\](?: (.*))?$/.exec(t);
   if (box || cell.kind === "box") {
@@ -325,18 +342,68 @@ function cellsIn(page: Answer, row: Row, col: string, heading: Row | undefined):
   }
   const titles = page.kind === "list" && !page.titles.length && heading ? [heading.text.replace(/^ {2}row (\d+): /, "  title $1: ")] : page.titles;
   const one = onlyColumns({ ...page, titles, rows: [row] }, [col]);
-  if (one.said?.startsWith("no column ")) return undefined;
+  if (one.said?.startsWith("no column ")) return page.kind === "list" ? cutCells(titles, row, col) : undefined;
   const got = one.rows[0];
   if (!got) {
     // A list line with no cell in the column: blank there when it is a line of values (as many cells as half the
     // heading at least), not a line of the list's header ("Table: T001B").
     const heads = Math.max(0, ...titles.map((t) => t.split(" | ").length));
-    return page.kind === "list" && bodyOf(row.text).split(" | ").length * 2 < heads ? [] : [{ v: "" }];
+    if (page.kind !== "list") return [{ v: "" }];
+    return [...(bodyOf(row.text).split(" | ").length * 2 < heads ? [] : [{ v: "" }]), ...acrossCells(titles, row, col, "")];
   }
   const body = got.text.replace(/^ {2}row \d+(?: \((?:selected|total)\))*: /, "");
   if (body === "(empty)") return [{ v: "" }];
-  if (page.kind === "list") return body.split(" | ").map((c) => ({ v: c.replace(/ \{\d+\}$/, "") }));
+  if (page.kind === "list") return [...body.split(" | ").map((c) => ({ v: c.replace(/ \{\d+\}$/, "") })), ...acrossCells(titles, row, col, body)];
   return body.split(" | ").map((v) => ({ v }));
+}
+
+/** A list row's cells with their columns ("Chef,H. {15}"); none when its cells have no columns. */
+const rowCells = (row: Row) => listCells(row.text.replace(/^ {2}row \d+(?: \((?:selected|total)\))*: /, ""));
+
+/**
+ * The cells of a list row given to another column that also lie under column `col` (by title): each a doubt, said
+ * when it holds the value. A heading's columns are cut where the next title starts, and a cell longer than its
+ * title's span (a name under "EKNAM", an amount aligned right) can belong to either. Before, such a cell was the
+ * other column's alone, and the term answered "no row matches (all rows read)" with the value under its title
+ * (SAP-198). `kept`: the row's cells in the column, as onlyColumns kept them.
+ */
+function acrossCells(titles: string[], row: Row, col: string, kept: string): Cell[] {
+  const name = col.trim().toLowerCase();
+  const { spans: all } = listHeading(titles, [name]);
+  const mine = all.filter((s) => s.title.trim().toLowerCase() === name);
+  if (!mine.length) return [];
+  const own = new Set(kept.split(" | "));
+  return rowCells(row).flatMap((cell) => {
+    if (own.has(`${cell.text} {${cell.c}}`) || selectionBox(cell, all)) return [];
+    const end = cell.c + Math.max(1, cell.text.length);
+    const under = mine.find((s) => Math.min(end, s.to) - Math.max(cell.c, s.from) > 0);
+    if (!under) return [];
+    const other = listColumnOf(cell, all);
+    const why = `its cell ${JSON.stringify(cell.text)} {${cell.c}} lies across columns ${under.title}${other && other !== under ? ` and ${other.title}` : ""}, and the heading does not tell which holds it`;
+    return [{ v: cell.text, kind: "across" as const, why }];
+  });
+}
+
+/**
+ * The cells of a list row under a heading's last title when `col` starts with it: a heading cut at the screen's
+ * right edge ("Start da" for "Start date", SM37 on SAP GUI), whose cells may be cut too ("17.12.20"). Undefined
+ * when `col` is no such column. Before, the column was not found, the value was searched as text, and the cut cells
+ * answered "no row matches (all rows read)" (SAP-198). Not a whole title that `col` only starts ("Status" for
+ * "Status code"): its cells go further than it.
+ */
+function cutCells(titles: string[], row: Row, col: string): Cell[] | undefined {
+  const name = col.trim().toLowerCase();
+  const { spans: all } = listHeading(titles, [name]);
+  const last = all.at(-1);
+  const t = last?.title.trim().toLowerCase() ?? "";
+  if (!last || t.length < 2 || name.length <= t.length || !name.startsWith(t)) return undefined;
+  // Cut at the edge: no cell under it goes further than its title. A cell that ends with it may be cut; one that
+  // ends before it is whole. A cell that goes further: the title is whole, and another column than `col`.
+  const edge = last.from + last.title.length;
+  const under = rowCells(row).filter((cell) => listColumnOf(cell, all) === last);
+  if (under.some((cell) => cell.c + cell.text.length > edge)) return undefined;
+  const why = `its heading ${JSON.stringify(last.title)} is cut at the screen's right edge, and its cells may be cut too`;
+  return under.map((cell) => (cell.c + cell.text.length === edge ? { v: cell.text, kind: "cut" as const, why } : { v: cell.text }));
 }
 
 /** The row of a list that names a column of a term: its heading, when the list has no title rows apart. */
