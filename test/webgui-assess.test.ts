@@ -345,7 +345,9 @@ describe("assess: keys and okcodes", () => {
   });
   test("a function key without a button is what its menu entry does", () => {
     expect(risk({ do: "key", key: 33 })).toBe("commit"); // Ctrl+F9: Reverse document
-    expect(risk({ do: "key", key: 32 })).toBe("commit"); // Ctrl+F8: Incompletion log, not known to be safe
+    // Ctrl+F8: Incompletion log, a named display function (SAP-209); an entry not known to be safe is still a write.
+    expect(risk({ do: "key", key: 32 })).toBe("navigate");
+    expect(risk({ do: "key", key: 34 }, EDIT, [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[3]", text: "New Pricing", key: "CTRL_F10" }])).toBe("commit");
     expect(risk({ do: "key", key: 31 }, EDIT, [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text: "Display log", key: "CTRL_F7" }])).toBe("navigate");
   });
   test("standard keys navigate; a key nothing on screen explains cannot be ruled out", () => {
@@ -478,7 +480,7 @@ describe("assess: menus", () => {
     expect(risk({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[1]" })).toBe("commit");
     expect(risk({ do: "select", id: "menu[0]/menu[2]" })).toBe("commit");
     expect(risk({ do: "select", id: "menu[0]/menu[0]" })).toBe("navigate"); // Display
-    expect(risk({ do: "select", id: "menu[1]/menu[1]" })).toBe("commit"); // Incompletion log: not known to be safe
+    expect(risk({ do: "select", id: "menu[1]/menu[1]" })).toBe("navigate"); // Incompletion log: a named display function (SAP-209)
   });
   test("an entry with entries below it only opens its submenu", () => {
     const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[0]", text: "Order", key: "" }, { sid: "wnd[0]/mbar/menu[1]", text: "Edit", key: "" }];

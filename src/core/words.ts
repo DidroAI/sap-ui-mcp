@@ -308,11 +308,13 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   {
     // Menu entries that only show information (System > Status, Environment > Document flow). "Document list": FB03's
     // "Document List (Create Document List/Find Documents)" opens the document list report (field test 2026-12-17).
+    // "Incompletion log" (Edit > Incompletion log, Ctrl+F8, of a sales document or a delivery: VA01/VA02, VA21/VA22,
+    // VA11, VL01N/VL02N) lists the fields still missing and saves nothing (SAP-209, GitHub #236, live ECC 2026-12-17).
     // "Change status" and the like are commit words, which are checked first.
     means: "show information",
     words: {
-      en: ["status", "overview", "information", "info", "technical information", "document flow", "history", "where-used list", "documentation", "document list"],
-      de: ["status", "übersicht", "information", "informationen", "technische information", "belegfluss", "historie", "verwendungsnachweis", "dokumentation", "belegliste"],
+      en: ["status", "overview", "information", "info", "technical information", "document flow", "history", "where-used list", "documentation", "document list", "incompletion log"],
+      de: ["status", "übersicht", "information", "informationen", "technische information", "belegfluss", "historie", "verwendungsnachweis", "dokumentation", "belegliste", "unvollständigkeitsprotokoll"],
       fr: ["statut", "aperçu", "vue d'ensemble", "information", "informations", "flux de documents", "historique", "cas d'emploi", "documentation"],
       es: ["status", "estado", "resumen", "información", "flujo de documentos", "historial", "lista de utilización", "documentación"],
     },
