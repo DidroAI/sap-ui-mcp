@@ -2840,16 +2840,44 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let sameIds = "";
   let how = "busy state";
   let settled = false;
+  const w = window as C;
+  /** The requests sent and not ended (-1: not known). */
+  const openRequests = (): number => {
+    const t: C = w.__sapMcpXhr;
+    if (typeof t?.sweep !== "function") return -1;
+    t.sweep();
+    return t.sent.size;
+  };
+  /**
+   * The autowaiter waits only on requests that have ended (by their readyState), and nothing else is pending or busy.
+   * `look`: without sweeping (the quick look): a request that ended since the last sweep is not known yet to be no
+   * logon challenge, so it counts as open; the next wait sweeps it, and sees the challenge.
+   */
+  const lostOnly = (look = false): boolean => {
+    try {
+      const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+      const xhr = ws.find((m) => m?.name === "xhrWaiter")?.waiter;
+      if (!xhr?.isEnabled?.()) return false;
+      if (!xhr.hasPending()) {
+        if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
+        return false;
+      }
+      const n = look ? (w.__sapMcpXhr?.sent?.size ?? -1) : openRequests();
+      if (!w.__sapMcpXhr?.clean || n !== 0 || (w.__sapMcpXhr?.authAt ?? 0) >= t0 || busyNow()) return false;
+      return !ws.some((m) => m?.name !== "xhrWaiter" && m?.waiter?.isEnabled?.() && m.waiter.hasPending?.());
+    } catch {
+      return false;
+    }
+  };
   if (o.quick) {
     if (busyNow()) return "busy";
     try {
+      // Nothing swept here: a request that ended as a logon challenge stays for the next wait to see (authAt).
+      if ((w.__sapMcpXhr?.sent?.size ?? 0) > 0) return "busy";
       const AW: C = o.recordReplay ? sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter") : null;
-      if (typeof AW?.hasToWait === "function" && AW.hasToWait()) return "busy";
-      const t: C = (window as C).__sapMcpXhr;
-      if (typeof t?.sweep === "function") {
-        t.sweep();
-        if (t.sent.size) return "busy";
-      }
+      // Requests the autowaiter lost (F14: it counts them open for the page's life) are not a wait here either, as in
+      // the full wait: else no read was ever reused on that page again.
+      if (typeof AW?.hasToWait === "function" && AW.hasToWait() && !lostOnly(true)) return "busy";
     } catch {
       return "busy";
     }
@@ -2865,7 +2893,6 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     // before RecordReplay, so that it sees every request the autowaiter sees. Put in only now on a page where
     // RecordReplay already was, it does not know what was sent before: not trusted until the autowaiter has once
     // waited on no request (`clean`).
-    const w = window as C;
     const X = w.XMLHttpRequest;
     if (!w.__sapMcpXhr && typeof X?.prototype?.send === "function") {
       const t: C = { sent: new Set<C>(), authAt: 0, clean: !sap.ui.require?.("sap/ui/test/RecordReplay") };
@@ -2897,29 +2924,6 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
     // What ended before this wait is dropped now; a logon challenge among it puts this wait on the long way (authAt >= t0).
     w.__sapMcpXhr?.sweep?.();
-    /** The requests sent and not ended (-1: not known). */
-    const openRequests = (): number => {
-      const t: C = w.__sapMcpXhr;
-      if (typeof t?.sweep !== "function") return -1;
-      t.sweep();
-      return t.sent.size;
-    };
-    /** The autowaiter waits only on requests that have ended (by their readyState), and nothing else is pending or busy. */
-    const lostOnly = (): boolean => {
-      try {
-        const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
-        const xhr = ws.find((m) => m?.name === "xhrWaiter")?.waiter;
-        if (!xhr?.isEnabled?.()) return false;
-        if (!xhr.hasPending()) {
-          if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
-          return false;
-        }
-        if (!w.__sapMcpXhr?.clean || openRequests() !== 0 || (w.__sapMcpXhr?.authAt ?? 0) >= t0 || busyNow()) return false;
-        return !ws.some((m) => m?.name !== "xhrWaiter" && m?.waiter?.isEnabled?.() && m.waiter.hasPending?.());
-      } catch {
-        return false;
-      }
-    };
     /** What the autowaiter still waits on, in words. */
     const pending = (): string => {
       const words: Record<string, string> = {

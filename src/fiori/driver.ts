@@ -865,6 +865,8 @@ export class FioriDriver implements Driver {
    */
   private actAt: string | undefined;
   private actInFrame = false;
+  /** The last settle left the fixed SETTLE_FIXED_MS out (the autowaiter said idle and nothing moved). */
+  private settledFast = false;
   /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
@@ -1107,8 +1109,12 @@ export class FioriDriver implements Driver {
           const ms = await within(f.evaluate(ui5Settle, { maxMs: SETTLE_MAX_MS, quietMs: SETTLE_QUIET_MS }).catch(() => -1), SETTLE_MAX_MS + 1000, -1);
           if (typeof ms !== "number" || ms < 0) told = false;
         }
-        if (told) return;
+        if (told) {
+          this.settledFast = true;
+          return;
+        }
       }
+      this.settledFast = false;
       await this.page.waitForTimeout(SETTLE_FIXED_MS);
     });
   }
@@ -1996,7 +2002,12 @@ export class FioriDriver implements Driver {
       await unmark();
     }
     let idle = await this.idle();
-    if (op === "click" || op === "dblclick") idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle));
+    // A press's route may begin after the autowaiter said idle (a timer it does not count, the launchpad resolving an
+    // intent): its address is watched as long as the fixed wait it left out lasted.
+    if (op === "click" || op === "dblclick") {
+      const grace = this.settledFast ? SETTLE_FIXED_MS : 0;
+      idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle, grace));
+    }
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
     return `${action.do} ${r.note}${said}; ${idle}`;
@@ -2007,16 +2018,17 @@ export class FioriDriver implements Driver {
    * as the draft gets its keys): until the address has stayed the same for ROUTE_QUIET_MS, then idle again; at most
    * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
-   * the next Enter was refused as "the screen changed after it was judged" (that refusal stays).
+   * the next Enter was refused as "the screen changed after it was judged" (that refusal stays). Any press is
+   * watched `graceMs` for its route to begin.
    */
-  private async routeSettled(before: string, creates: boolean, idle: string): Promise<string> {
+  private async routeSettled(before: string, creates: boolean, idle: string, graceMs = 0): Promise<string> {
     const t0 = Date.now();
     let last = route(this.page.url());
     let since = last === before ? 0 : t0;
     for (;;) {
       const now = Date.now();
       if (since && now - since >= ROUTE_QUIET_MS) break;
-      if (!since && (!creates || now - t0 >= ROUTE_START_MS)) return idle;
+      if (!since && (creates ? now - t0 >= ROUTE_START_MS : now - t0 >= graceMs)) return idle;
       if (now - t0 >= ROUTE_MAX_MS) break;
       if (!since && creates) {
         const { ui5 } = await this.frames();

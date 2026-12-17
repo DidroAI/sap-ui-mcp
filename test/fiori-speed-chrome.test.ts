@@ -31,6 +31,9 @@ const sh = document.getElementById("host").attachShadow({ mode: "open" });
 sh.innerHTML = "<span id='inner'>shadow</span>";
 </script></body>`;
 
+/** A 1x1 PNG. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () => {
   let context: BrowserContext;
   let page: Page;
@@ -39,6 +42,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
     await page.route("**/*", (r) => {
       const u = new URL(r.request().url());
       if (u.pathname === "/slow") return new Promise<void>((done) => setTimeout(() => void r.fulfill({ body: "ok" }).then(done, done), 400));
+      // A stylesheet and an image that come after the read (their DOM was there before).
+      if (u.pathname === "/late.css") return new Promise<void>((done) => setTimeout(() => void r.fulfill({ contentType: "text/css", body: "#t1 { display: none }" }).then(done, done), 300));
+      if (u.pathname === "/late.png")
+        return new Promise<void>((done) => setTimeout(() => void r.fulfill({ contentType: "image/png", body: Buffer.from(PNG, "base64") }).then(done, done), 300));
       return r.fulfill({ contentType: "text/html", body: PAGE });
     });
   });
@@ -108,6 +115,23 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
     await page.evaluate(() => (document.getElementById("late") as HTMLElement).shadowRoot?.append("x"));
     expect(await check()).not.toBe(now);
   });
+
+  for (const [what, put] of [
+    ["a stylesheet that hides a control", () => void document.head.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/late.css" }))],
+    ["an image", () => void document.body.appendChild(Object.assign(document.createElement("img"), { src: "/late.png" }))],
+  ] as [string, () => void][])
+    test(`pageWatch: ${what}, loaded after the read with no DOM change then: another token`, async () => {
+      await page.evaluate(put);
+      const t = await start();
+      const h = () => page.evaluate(() => (document.getElementById("t1") as HTMLElement).offsetHeight);
+      const before = await h();
+      expect(await check()).toBe(t);
+      await page.waitForTimeout(500);
+      const now = await check();
+      expect(now).not.toBe(t);
+      expect(now).not.toBe("");
+      if (what.startsWith("a stylesheet")) expect([before, await h()]).toEqual([before, 0]);
+    });
 
   test("pageWatch: the driver's own target mark is not a change", async () => {
     const t = await start();

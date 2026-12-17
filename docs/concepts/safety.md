@@ -410,7 +410,10 @@ screen.
 Right before any action runs (`sap_act`, each step of a batch, the SDK),
 the server reads the screen once more without waiting and compares it whole
 with the screen the action was judged on: title, toolbar, controls and
-popups. Any change, a relock or one popup in place of another, refuses the
+popups. On Fiori, that read may be the one the action was judged on when
+nothing on the page has changed since: no change to the page, its fields,
+frames or address, no request sent, nothing busy or pending in UI5. Any
+change, a relock or one popup in place of another, refuses the
 action: "Not run: the screen changed after it was judged". Only toast
 messages are left out of the comparison. The same rule holds for the first write of a batch; the later
 writes of a batch follow the batch's own rule ([Several actions in one

@@ -44,6 +44,21 @@ describe("Phases: each phase's own time", () => {
     for (let i = 0; i < 3; i++) await p.time("read", async () => {});
     expect(p.text()).toMatch(/read 3× \d+/);
   });
+
+  test("a full batch on a launchpad of several frames is counted whole; a line whose first phases were dropped says so", async () => {
+    const p = new Phases();
+    const since = Date.now();
+    // 20 steps of a batch, 5 frames: about 30 phases a step.
+    for (let i = 0; i < 20 * 30; i++) await p.time(i % 30 === 0 ? "act" : "read", async () => {});
+    expect(p.text(since)).toMatch(/act 20× /);
+    expect(p.text(since)).not.toContain("not whole");
+    for (let i = 0; i < 5000; i++) await p.time("read", async () => {});
+    expect(p.text(since)).toEndWith(" (not whole: the first phases were dropped)");
+    const later = Date.now() + 1;
+    await new Promise((r) => setTimeout(r, 2));
+    await p.time("act", async () => {});
+    expect(p.text(later)).toMatch(/^\d+ ms: act \d+$/);
+  });
 });
 
 /** A UI5 page in a fake tab: each in-page function the driver runs is answered by name, and counted. */
@@ -156,6 +171,57 @@ describe("idle: the wait after UI5 is idle", () => {
     await new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 }).act({ do: "key", key: "Enter" });
     expect(p.count("ui5Settle")).toBe(0);
     expect(p.sleeps).toEqual([300]);
+  });
+
+  /** A press whose route begins `lateMs` after the press, past the autowaiter's idle (-1: none); real sleeps. */
+  const press = async (lateMs: number, settle: number | (() => number) = 3) => {
+    const p = new FakePage();
+    p.settle = settle;
+    const tab = p.tab();
+    const page = (tab as unknown as { page: Record<string, unknown> }).page;
+    let url = p.frame.url();
+    p.frame.url = () => url;
+    page.url = () => url;
+    page.waitForTimeout = (ms: number) => {
+      p.sleeps.push(ms);
+      return new Promise((r) => setTimeout(r, ms));
+    };
+    p.frame.locator = () => ({
+      first: () => ({
+        click: async () => {
+          if (lateMs >= 0) setTimeout(() => (url = url.replace("#SalesOrder-display", "#SalesOrder-change")), lateMs);
+          return p.ran.push("click");
+        },
+        evaluate: async () => false,
+      }),
+    });
+    const t0 = Date.now();
+    await new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 }).act({ do: "click", id: "b" });
+    return { p, ms: Date.now() - t0, url };
+  };
+
+  test("a press whose route begins after the autowaiter said idle: still seen, the page waited for again", async () => {
+    const { p, url } = await press(150);
+    expect(url).toEndWith("#SalesOrder-change");
+    // The press's idle, then the route's: two waits, the second for the new route.
+    expect(p.count("idle")).toBe(2);
+    expect(p.sleeps.filter((ms) => ms === 150).length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a press whose route does not change: its address watched as long as the fixed wait left out, then done", async () => {
+    const { p, ms } = await press(-1);
+    expect(p.count("idle")).toBe(1);
+    expect(ms).toBeGreaterThanOrEqual(290);
+    expect(ms).toBeLessThan(1000);
+    // The fixed wait already ran (the page could not tell): no watch on top of it.
+    const fixed = await press(-1, -1);
+    expect(fixed.p.sleeps).toEqual([300]);
+  });
+
+  test("a key (not a press): no watch of the address", async () => {
+    const p = new FakePage();
+    await driverOn(p).act({ do: "key", key: "Enter" });
+    expect(p.sleeps).toEqual([]);
   });
 
   test("a look's wait (no action running): the page is asked, no fixed 300 ms", async () => {

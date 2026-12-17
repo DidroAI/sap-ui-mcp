@@ -22,7 +22,7 @@ export interface WatchOptions {
 
 /**
  * The page's change token: this document, how many changes it saw (DOM mutations, also in open shadow roots; input,
- * keys, clicks, focus, scrolling, resizing, address changes, loads; requests sent), the values of its fields (a value
+ * keys, clicks, focus, scrolling, resizing, address changes; loads of the page, its stylesheets, images, frames and fonts; requests sent), the values of its fields (a value
  * set by script fires no event and changes no attribute), its address and size. "" when nothing watches this
  * document (a new one, or no MutationObserver); "busy" when a request is still open or an animation still runs: the
  * page is about to change.
@@ -42,6 +42,15 @@ export function pageWatch(o: WatchOptions): string {
       });
       for (const e of ["input", "change", "keydown", "keyup", "mousedown", "mouseup", "click", "focusin", "focusout", "scroll", "resize", "hashchange", "popstate", "load", "error", "transitionrun", "animationstart", "toggle"])
         w.addEventListener(e, bump, { capture: true, passive: true });
+      // The load or error of an element (a stylesheet, an image, a frame) never reaches the window, not even in
+      // capture (the DOM's event path stops at the document for "load"); a stylesheet that comes after a read can
+      // hide or move controls with no DOM change. A web font that comes changes sizes the same way.
+      for (const e of ["load", "error"]) document.addEventListener(e, bump, { capture: true, passive: true });
+      try {
+        (document as C).fonts?.addEventListener?.("loadingdone", bump);
+      } catch {
+        /* no font events */
+      }
       const X = w.XMLHttpRequest;
       if (typeof X?.prototype?.send === "function") {
         const send = X.prototype.send;

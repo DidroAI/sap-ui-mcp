@@ -20,12 +20,14 @@ interface Open {
   inner: number;
 }
 
-/** The phases kept, at most: older ones are dropped. */
-const KEEP = 400;
+/** The phases kept, at most: older ones are dropped (a batch of 20 steps on a launchpad of several frames keeps all its own). */
+const KEEP = 5000;
 
 export class Phases {
   private done: Done[] = [];
   private open: Open[] = [];
+  /** When the newest phase dropped began: a line from then on says it is not whole. */
+  private droppedAt = -1;
 
   /** Runs `fn` as the phase `name`; `note` says a word on its result. */
   async time<T>(name: string, fn: () => Promise<T>, note?: (r: T) => string | undefined): Promise<T> {
@@ -50,7 +52,7 @@ export class Phases {
         said = undefined;
       }
       this.done.push({ name, start: me.start, self: Math.max(0, total - me.inner), ...(said ? { note: said } : {}) });
-      if (this.done.length > KEEP) this.done.splice(0, this.done.length - KEEP);
+      if (this.done.length > KEEP) for (const d of this.done.splice(0, this.done.length - KEEP)) this.droppedAt = Math.max(this.droppedAt, d.start);
     }
   }
 
@@ -70,6 +72,6 @@ export class Phases {
     const parts = [...by.entries()]
       .sort((a, b) => b[1].ms - a[1].ms)
       .map(([k, s]) => `${k} ${s.n > 1 ? `${s.n}× ` : ""}${s.ms}${s.notes.length ? ` (${s.notes.slice(0, 4).join("; ")}${s.notes.length > 4 ? "; …" : ""})` : ""}`);
-    return `${total} ms: ${parts.join(", ")}`;
+    return `${total} ms: ${parts.join(", ")}${this.droppedAt >= since ? " (not whole: the first phases were dropped)" : ""}`;
   }
 }

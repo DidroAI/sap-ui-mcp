@@ -321,3 +321,54 @@ test("driver: two waits that ran out turn RecordReplay off", async () => {
   for (let i = 0; i < 3; i++) await d.act({ do: "press", id: "r1" });
   expect(seen.recordReplay.at(-1)).toBe(false);
 });
+
+// The quick look (no wait) that lets a look give its last read again (SAP-178): a lost request is no wait there either,
+// else no read was reused on that page again. Anything the full wait still waits for keeps it busy.
+test("quick look: a request whose end the autowaiter missed is not busy; one still open, a 401 or other work is", async () => {
+  const p = page();
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(p.open).toHaveLength(1);
+  // Ended since the last wait: not known yet to be no logon challenge.
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (requests and busy state, ");
+  expect(p.open).toHaveLength(1); // the autowaiter counts it open for good
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
+  // still open
+  FakeXhr.ms = 900;
+  p.request();
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+});
+
+test("quick look: a lost request answered 401 is busy (the full wait asks SAP)", async () => {
+  const p = page();
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  FakeXhr.status = 401;
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+  // The quick looks left the challenge for the wait to see: it is not taken for a lost request.
+  expect(await ui5Idle({ timeoutMs: 600, recordReplay: true })).toContain("UI5 still waits on");
+});
+
+test("quick look: a lost request with a timer pending is busy", async () => {
+  let timer = false;
+  const p = page({ others: { timeoutWaiter: () => timer } });
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (requests and busy state, ");
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
+  timer = true;
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+});
+
+test("quick look: on a page where RecordReplay already was, a lost request is busy until the autowaiter once waits on none", async () => {
+  const p = page({ loaded: true });
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await ui5Idle({ timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+});

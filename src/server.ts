@@ -1077,7 +1077,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record.
    * With `settle`, the action is judged once SAP is done with a step sent before it, on the screen it will act on (`screen`,
    * the compact view): a screen read while SAP works is the one from before that step, and judged on it a key could pass as
-   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act: `actAsJudged` reads the screen again right before it.
+   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act: `actAsJudged` reads the screen again right before it (on Fiori,
+   * the read it was judged on when nothing on the page changed since: FioriDriver.look).
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
    */
