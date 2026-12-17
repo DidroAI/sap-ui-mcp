@@ -8,6 +8,7 @@
 import type { Frame, Page, Request } from "playwright-core";
 import { Unsaved } from "./unsaved.js";
 import { ActionError } from "../core/types.js";
+import { ValueHelpTrail } from "../core/value-help.js";
 import { isWebguiUrl } from "../browser/classify.js";
 import { keepFocused, within } from "../browser/tab.js";
 
@@ -467,6 +468,8 @@ export class WebGuiSession {
   timingText: string | undefined;
   /** The last action sent SAP nothing, and its answer said so (reader.ts `act`, Driver `stayedInPage`). */
   stayedInPage = false;
+  /** Which popups a value help (F4) opened: judged in reader.ts `assess`, told each act (core/value-help.ts). */
+  readonly valueHelp = new ValueHelpTrail();
 
   constructor(readonly frame: Frame) {
     this.page = frame.page();

@@ -30,7 +30,7 @@ import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
-import { assessAction, popupButton, questionRefusal, toolbarButtonIn } from "./assess.js";
+import { assessAction, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
@@ -82,7 +82,9 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
     // A toolbar's button by its function code without "btn&" (DETAIL) or by its text: the button act presses (toolbarButton).
     resolved = asToolbarButton(view, resolved);
-    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+    // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    const fromF4 = session.valueHelp.look(topPopupIn(view));
+    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4 });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved),
     // or cut off at the edge of the table's sideways scroll (SAP-202): judged on the view with that cell read too.
     const unseen = verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read");
@@ -101,7 +103,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
       if (wider !== view) {
         view = wider;
         resolved = asToolbarButton(view, { ...action, id: resolveIn(view, String(action.id)) });
-        verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+        verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4 });
       }
     }
     // A control the view does not list may still exist in the page (markControl looks wider).
@@ -397,15 +399,19 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   session.timing = noTiming();
   session.timingText = undefined;
   session.stayedInPage = false;
+  let ok = false;
   try {
     // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
-    return await actTimed(session, a).catch((e: unknown) => {
+    const done = await actTimed(session, a).catch((e: unknown) => {
       if (!(e instanceof WindowRestored)) throw e;
       return actTimed(session, a).catch((again: unknown) => {
         throw again instanceof WindowRestored ? new ActionError(RESTORED_LOOK) : again;
       });
     });
+    ok = true;
+    return done;
   } finally {
+    session.valueHelp.ran(a, ok);
     session.timingText = timingText(session.timing, Date.now() - t0);
   }
 }

@@ -33,6 +33,7 @@ import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
+import { addressSearch, type Popup } from "../core/value-help.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 
@@ -82,6 +83,8 @@ export interface AssessContext {
   language?: string | undefined;
   /** The control that has the keyboard focus, when there is one. */
   focus?: FocusFacts | undefined;
+  /** The top popup was opened by a value help (F4): the session's trail says so (core/value-help.ts ValueHelpTrail). */
+  fromF4?: boolean | undefined;
 }
 
 export interface FocusFacts {
@@ -363,6 +366,12 @@ interface Scene {
 }
 
 const topOf = (windows: ViewWindow[]) => windows.reduce<ViewWindow | undefined>((a, w) => (!a || w.number > a.number ? w : a), undefined);
+
+/** The top popup of a view, for the session's value-help trail (core/value-help.ts); undefined with no popup open. */
+export function topPopupIn(view: string): Popup | undefined {
+  const top = topOf(parseView(visible(view)));
+  return top && top.number > 0 ? { window: top.number, title: top.title } : undefined;
+}
 const windowOf = (scene: Scene, c: ViewControl) => scene.windows.find((w) => w.number === c.window);
 /**
  * A button's text without its shortcut and without the "..." that announces a dialog: "Data (F7)" -> "data".
@@ -707,12 +716,28 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 /**
  * Where Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are only Enter: a popup that
  * is a list's view dialog (Change Layout, Filter, Sort: viewDialog), a value help's hit list or the choice of a
- * selection option (optionDialog). Anywhere else Enter
+ * selection option (optionDialog), or the address search a value help opened (valueHelpAddressSearch). Anywhere else Enter
  * does what its words say: in SE38's "Copy Program" popup, "Copy (Enter)" copies the program.
  */
-function enterNamesHold(win: ViewWindow | undefined, ctx: AssessContext): boolean {
+function enterNamesHold(win: ViewWindow | undefined, scene: Scene, ctx: AssessContext): boolean {
   if (!win || win.number === 0) return false;
-  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win) || displayPopupTitle(ctx.language, win.title);
+  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win) || displayPopupTitle(ctx.language, win.title) || valueHelpAddressSearch(win, scene, ctx);
+}
+
+/**
+ * The address search a value help opens before its hit list (core/value-help.ts, SAP-208): the top popup, a title that
+ * searches and only address search fields as its input, no button in its body; opened by F4 (the session's trail,
+ * `ctx.fromF4`) or over Web GUI's value help (the window under it is one). Its Enter runs the search.
+ */
+function valueHelpAddressSearch(win: ViewWindow, scene: Scene, ctx: AssessContext): boolean {
+  if (win.number !== topOf(scene.windows)?.number) return false;
+  const below = scene.windows.find((w) => w.number === win.number - 1);
+  if (!ctx.fromF4 && !isValueHelp(below)) return false;
+  const body = win.controls.filter((c) => c.id.includes("/usr/"));
+  if (body.some((c) => c.kind === "button" || c.kind === "link" || c.kind === "menu" || c.id.includes("/shell"))) return false;
+  // Every input of the body: a field that takes input, and any other kind that may (a dropdown, a checkbox, a table).
+  const inputs = body.filter((c) => INPUT_KINDS.has(c.kind) && !(c.kind === "field" && /\(read-only\)/.test(c.text)));
+  return addressSearch(ctx.language, win.title, inputs.map((c) => sapName(c.id)));
 }
 
 /**
@@ -868,7 +893,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const byId = key !== undefined && SAFE_VKEYS.has(key) ? keyNameOf(key) : undefined;
   const systemBar = !!control && /^wnd\[\d+\]\/tbar\[0\]\//.test(control.id);
   const selection = !!control && selectionMarked(scene, win);
-  const names = enterNamesHold(win, ctx);
+  const names = enterNamesHold(win, scene, ctx);
   if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection, names)) || (sc && keyDecides(sc, text, safe, ctx, false, selection, names))) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.

@@ -31,6 +31,7 @@
 import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
+import { addressSearch } from "../core/value-help.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
@@ -94,12 +95,25 @@ function hitList(w: Screen["windows"][number]): boolean {
 
 /**
  * Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list, the choice of a
- * selection option, or a popup whose title says it displays (SE09's "Display..." takes the request to display: core/words.ts
- * displayPopupTitle).
+ * selection option, a popup whose title says it displays (SE09's "Display..." takes the request to display: core/words.ts
+ * displayPopupTitle), or the address search a value help opened (valueHelpAddressSearch).
  */
 function enterNamesHold(screen: Screen, win: string): boolean {
   const w = screen.windows.find((x) => x.id === win);
-  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w) || displayPopupTitle(screen.language, w.title));
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w) || displayPopupTitle(screen.language, w.title) || valueHelpAddressSearch(screen, w));
+}
+
+/**
+ * The address search a value help opened before its hit list (core/value-help.ts, SAP-208): the active popup, opened by
+ * F4 (the driver's trail: `valueHelpPopup`), a title that searches, only address search fields as its input (a text field
+ * that takes no input is a label) and no button in its body. Its Enter runs the search.
+ */
+function valueHelpAddressSearch(screen: Screen, w: Screen["windows"][number]): boolean {
+  if (!screen.valueHelpPopup || w.id !== screen.activeWindow) return false;
+  const body = w.controls.filter((c) => c.id.startsWith(`${w.id}/usr/`));
+  if (body.some((c) => c.type === "GuiButton" || c.type === "GuiShell" || c.type === "GuiTableControl" || c.type === "GuiCustomControl" || c.type === "GuiContainerShell" || c.type === "GuiTextedit")) return false;
+  const inputs = body.filter((c) => INPUT_TYPES.has(c.type) && !((c.type === "GuiTextField" || c.type === "GuiCTextField") && c.changeable === false));
+  return addressSearch(screen.language, w.title, inputs.map((c) => c.name));
 }
 
 /**

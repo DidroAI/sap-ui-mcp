@@ -114,6 +114,8 @@ export interface Screen {
   boxes?: BoxFacts[];
   /** The connection's string (/H/host/S/port...), sent with boxes: a box names the partner it lost. */
   connectionString?: string;
+  /** The active popup was opened by a value help (F4): not read from SAP GUI, set by the driver from its trail (core/value-help.ts). */
+  valueHelpPopup?: boolean;
 }
 
 /** A Windows dialog box (class #32770) of SAP GUI's process, as ps/host-lib.ps1 Box-Facts reads it. */
