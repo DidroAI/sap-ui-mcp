@@ -19,6 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
+import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
@@ -457,6 +458,9 @@ export class Sap {
     action = homeOkcode(action, info, judged);
     // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
     action = await namedTree(action, driver, judged);
+    // A press on a control's toolbar with the button named in another field: that button, as in sap_act.
+    const pressed = action;
+    action = await namedToolbarButton(action, driver, info.surface, judged);
     const stay = (assessed?: Assessment) => {
       const here = stayRefusal(this.policy, info, action, assessed);
       if (!here) return;
@@ -467,7 +471,8 @@ export class Sap {
     stay();
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro" && !(info.surface === "webgui" && opensWdaInWebgui(action))) throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
-    const assessment = rated ?? (await driver.assess(action, { writes: this.policy.write }));
+    // A repair's rating was of the press: a press made a toolbar action is rated again (ratedAgain).
+    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: this.policy.write }) : (rated ?? (await driver.assess(action, { writes: this.policy.write })));
     stay(assessment);
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {

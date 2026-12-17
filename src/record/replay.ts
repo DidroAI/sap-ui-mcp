@@ -19,6 +19,7 @@
  * and a proposed test. No model is called here.
  */
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
+import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
@@ -144,10 +145,14 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   action = homeOkcode(action, info);
   // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
   action = await namedTree(action, driver);
+  // A press on a control's toolbar with the button named in another field: that button, as in sap_act.
+  const pressed = action;
+  action = await namedToolbarButton(action, driver, info.surface);
   const here = stayRefusal(policy, info, action);
   if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).
-  const assessment = rated ?? (await driver.assess(action, { writes: policy.write }));
+  // A repair's rating was of the press: a press made a toolbar action is rated again (ratedAgain).
+  const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: policy.write }) : (rated ?? (await driver.assess(action, { writes: policy.write })));
   const stays = stayRefusal(policy, info, action, assessment);
   if (stays) throw refuse(stays);
   const verdict = decide(policy, action, assessment);

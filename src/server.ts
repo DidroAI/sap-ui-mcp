@@ -14,6 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
@@ -1119,6 +1120,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (screen !== undefined) action = homeOkcode(asked, info, screen);
     // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
     action = await namedTree(action, driver, screen);
+    // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
+    action = await namedToolbarButton(action, driver, info.surface, screen);
     const assessment = await driver.assess(action, { writes: policy.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };
