@@ -317,8 +317,10 @@ describe("a table control's row selector, as Web GUI says it (bench 2026-12-09: 
     t.rowSelect = 1;
     t.selectedRows = [];
     expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); rows can be selected (one at a time); columns: View");
-    // No selector: nothing said, as before.
+    // No selector (RowSelectMode 0): said, so select is not tried first (SAP-159); not known: nothing said.
     t.rowSelect = 0;
+    expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); no row selector; columns: View");
+    delete t.rowSelect;
     expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); columns: View");
   });
   test("the host reads the selector and the rows selected (live SAP GUI checks the rest)", async () => {

@@ -278,6 +278,12 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
 An agent should not conclude from the rows on screen that an entry is
 missing.
 
+A table control's line says how its rows are chosen: `rows can be selected`
+where it has row selectors (`select` ticks one), and `no row selector:
+choose a row by double-clicking one of its cells` where it has none, the
+view holds cells of every column, and none of them takes input, as in the
+IMG's "Select Activity" popup. Otherwise it says `no row selector` only.
+
 Limits of long lists:
 
 - Lists scroll down and up, not sideways: a grid wider than the screen

@@ -1168,6 +1168,8 @@ function Walk($o, $list) {
       } catch { }
       $n.selectedRows = $picked
     }
+    # No row selector (SAP-159): said up front, as select on such a table fails (the IMG activity popup, OBYC's TKEYS).
+    if ($null -ne $mode -and [int]$mode -eq 0) { $n.rowSelect = 0 }
   }
   else {
     $n.text = [string](T $o 'Text')
