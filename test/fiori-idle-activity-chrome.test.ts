@@ -8,13 +8,12 @@
  * - the driver's own reads: ui5Info raced the launchpad's services against a 2 s timeout, and the timeout's promise
  *   stayed pending after the race. The autowaiter waits on every pending promise for up to 1,000 ms.
  *
- * The wait now ends when only that timer is left (its callback is that one and nothing else, and the last activity
- * is recent: the timer then turns nothing back on), the page has shown a reaction since the wait began and been quiet
- * for 350 ms after it, and the driver leaves no promise pending. A page that showed nothing since the action may not
- * have reacted yet (FIN-08: the dialog Reverse opens came after a 305 ms wait): the activity timer is waited for, as
- * before. Every other wait stays:
- * a timer of the app that changes the page after 1 s, a timer like the activity timer that does more, a busy
- * indicator, an app promise, an activity timer after a long pause.
+ * The driver now leaves no promise pending. The activity timer is waited for: a wait cut short on it (#237, #242) read
+ * pages before they had reacted (FIN-08: the dialog Reverse opens came after a 305 ms wait). Work on IntervalTrigger's
+ * running chain (a listener that opens a dialog some ticks after the press) is seen by nothing the wait can ask, and
+ * any event before it (a request answered, a DOM change anywhere) looked like the page's reaction. The timer's second
+ * is the only bound on that work. Every other wait stays: a timer of the app that changes the page after 1 s, a busy
+ * indicator, an app promise.
  *
  * The page: a stand-in for UI5's autowaiter that keeps its rules (timers of 1,000 ms or less block, a pending
  * promise blocks for 1,000 ms, TIMEOUT_WAITER_IGNORE, the debug log's format), and the launchpad's SessionHandler
@@ -165,28 +164,6 @@ const SESSION_HANDLER_MIN = `
 })();
 `;
 
-/** A handler that looks like it, named the same, but whose timer also changes the page. */
-const SESSION_HANDLER_MORE = `
-(() => {
-  function SessionHandler() {
-    var that = this;
-    this.putTimestampInStorage = function (t) { localStorage.setItem("state.key_-lastActivityTime", JSON.stringify(t)); };
-    this._getCurrentDate = function () { return new Date(); };
-    this.userActivityHandler = function () {
-      if (this.oUserActivityTimer !== undefined) return;
-      this.oUserActivityTimer = setTimeout(function () {
-        that.putTimestampInStorage(that._getCurrentDate());
-        that.oUserActivityTimer = undefined;
-        document.getElementById("t1").textContent = "Status: changed by the timer";
-      }, 1000);
-    };
-  }
-  const sh = new SessionHandler();
-  sh.putTimestampInStorage(sh._getCurrentDate());
-  for (const e of ["mousedown", "mousemove", "keyup"]) document.addEventListener(e, sh.userActivityHandler.bind(sh));
-})();
-`;
-
 /** The app: a button whose press does what window.onPress says; a launchpad Container with services. */
 const APP = `
 (() => {
@@ -274,24 +251,24 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   /** A press that draws a popup at once, and its opening animation ends 50 ms later: what a dialog does. */
   const OPENS = `document.getElementById("t1").textContent = "Status: dialog"; setTimeout(() => { document.getElementById("t1").textContent = "Status: dialog open"; }, 50);`;
 
-  test("a press that draws a popup and is done: idle well before the activity timer's 1,000 ms", async () => {
+  test("a press that draws a popup and is done: the activity timer is waited for (its second bounds work the wait cannot see)", async () => {
     await open();
     const r = await pressAndWait(OPENS);
     expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(r.ms).toBeLessThan(800);
+    expect(r.ms).toBeGreaterThanOrEqual(900);
     expect(r.text).toBe("Status: dialog open");
+    expect(await autowaiterWaits()).toBe(false);
   });
 
   test("the same, the handler as a minifier writes it", async () => {
     await open(SESSION_HANDLER_MIN);
     const r = await pressAndWait(OPENS);
-    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(r.ms).toBeLessThan(800);
+    expect(r.ms).toBeGreaterThanOrEqual(900);
   });
 
-  test("a press after which the page shows nothing: the activity timer is waited for (the page may not have reacted yet)", async () => {
+  test("a press that draws at once and does nothing after: the activity timer is waited for", async () => {
     await open();
-    const r = await pressAndWait("");
+    const r = await pressAndWait(`document.getElementById("t1").textContent = "Status: pressed";`);
     expect(r.ms).toBeGreaterThanOrEqual(900);
     expect(await autowaiterWaits()).toBe(false);
   });
@@ -311,37 +288,37 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.text).toBe("Status: dialog open");
   });
 
-  /**
-   * FIN-08's steps: the press opens a dialog (its wait ends early, the activity timer still runs), then a combo through
-   * the control's API (no mouse, no key: as the driver chooses an entry) whose change handler does `onCombo`; waited for.
-   */
-  async function pressThenCombo(onCombo: string) {
-    const first = await pressAndWait(OPENS);
-    expect(first.ms).toBeLessThan(800);
-    expect(await autowaiterWaits()).toBe(true);
-    await p.evaluate((src) => new Function(src)(), onCombo);
-    const t0 = Date.now();
-    const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
-    return { note, ms: Date.now() - t0, text: await p.evaluate(() => document.getElementById("t1")?.textContent) };
-  }
+  /** A press whose dialog opens on IntervalTrigger's n-th tick; `before` runs first. */
+  const onTick = (n: number, before = "") =>
+    `${before} let n = 0; const f = () => { if (++n === ${n}) { IntervalTrigger.removeListener(f); document.getElementById("t1").textContent = "Status: dialog open"; } }; IntervalTrigger.addListener(f);`;
 
-  test("FIN-08: a combo after the press that changes nothing on the page: its wait does not end on the activity timer alone", async () => {
+  test("FIN-08: a press that sends a request, then opens its dialog on IntervalTrigger's third tick after the answer: the dialog is read", async () => {
     await open();
-    const r = await pressThenCombo("");
-    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(await autowaiterWaits()).toBe(false);
+    const r = await pressAndWait(`const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=100"); x.onload = () => { ${onTick(3)} }; x.send();`);
+    expect(r.text).toBe("Status: dialog open");
   });
 
-  test("FIN-08: a combo after the press whose handler enables OK after a request the autowaiter does not see (fetch): OK is read enabled", async () => {
+  test("FIN-08: a press that draws an interim change 60 ms later and opens its dialog on the fourth tick: the dialog is read", async () => {
     await open();
-    const r = await pressThenCombo(`fetch("/slow?ms=300").then(() => { document.getElementById("t1").textContent = "Status: OK enabled"; });`);
-    expect(r.text).toBe("Status: OK enabled");
+    const r = await pressAndWait(onTick(4, `setTimeout(() => { document.getElementById("box").title = "checking"; }, 60);`));
+    expect(r.text).toBe("Status: dialog open");
   });
 
-  test("FIN-08: a combo after the press whose handler enables OK on IntervalTrigger's second tick (a timer UI5 counts as a poll): OK is read enabled", async () => {
+  test("FIN-08: a request of the page, not the press's, answered just after it; the dialog on the fourth tick: the dialog is read", async () => {
     await open();
-    const r = await pressThenCombo(`let n = 0; const f = () => { if (++n === 2) { IntervalTrigger.removeListener(f); document.getElementById("t1").textContent = "Status: OK enabled"; } }; IntervalTrigger.addListener(f);`);
-    expect(r.text).toBe("Status: OK enabled");
+    await p.evaluate(() => {
+      const x = new XMLHttpRequest();
+      x.open("GET", "/slow?ms=120");
+      x.send();
+    });
+    const r = await pressAndWait(onTick(4));
+    expect(r.text).toBe("Status: dialog open");
+  });
+
+  test("FIN-08: a change elsewhere on the page on the next tick; the dialog on the fourth tick: the dialog is read", async () => {
+    await open();
+    const r = await pressAndWait(onTick(4, `IntervalTrigger.addListener(function g() { IntervalTrigger.removeListener(g); document.getElementById("box").setAttribute("data-x", "1"); });`));
+    expect(r.text).toBe("Status: dialog open");
   });
 
   test("a press that begins a timer of 1,200 ms (longer than UI5 waits for): the wait does not end before the activity timer's second", async () => {
@@ -394,35 +371,9 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.text).toBe("Status: ticked");
   });
 
-  test("no wait on this page before the press (what runs there is not known): the activity timer is waited for", async () => {
-    html = page(SESSION_HANDLER);
-    await p.goto("about:blank");
-    await p.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Customer-manage");
-    await p.waitForTimeout(1100);
-    const r = await pressAndWait("");
-    expect(r.ms).toBeGreaterThanOrEqual(900);
-  });
 
-  test("a timer named like the activity timer that also changes the page: waited for", async () => {
-    await open(SESSION_HANDLER_MORE);
-    const r = await pressAndWait("");
-    expect(r.ms).toBeGreaterThanOrEqual(900);
-    expect(r.text).toBe("Status: changed by the timer");
-  });
 
-  test("the last activity long ago (the launchpad may have stopped its requests; the timer turns them on): waited for", async () => {
-    await open();
-    await p.evaluate(() => localStorage.setItem("state.key_-lastActivityTime", JSON.stringify(new Date(Date.now() - 5 * 60_000))));
-    const r = await pressAndWait("");
-    expect(r.ms).toBeGreaterThanOrEqual(900);
-  });
 
-  test("no last activity stored: waited for", async () => {
-    await open();
-    await p.evaluate(() => localStorage.removeItem("state.key_-lastActivityTime"));
-    const r = await pressAndWait("");
-    expect(r.ms).toBeGreaterThanOrEqual(900);
-  });
 
   test("a busy indicator shown after the press (by a timer the autowaiter does not count): waited for", async () => {
     await open();
@@ -444,20 +395,11 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.ms).toBeGreaterThanOrEqual(900);
   });
 
-  test("the quick look: the activity timer alone is no change to come; an app timer is", async () => {
+  test("the quick look: the activity timer still running is a wait (the page may not have reacted yet); after it, idle", async () => {
     await open();
     await p.click("#go");
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
-    await p.waitForTimeout(1100);
-    await p.evaluate(() => setTimeout(() => {}, 800));
-    await p.click("#go");
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    // A page that changed a moment ago: a change may still come (a ResizeHandler call back), so no read is given again.
     await p.waitForTimeout(1100);
-    await p.evaluate(() => ((window as unknown as { onPress: () => void }).onPress = () => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: pressed")));
-    await p.click("#go");
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    await p.waitForTimeout(400);
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 
