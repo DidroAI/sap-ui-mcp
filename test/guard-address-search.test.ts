@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
@@ -11,6 +12,10 @@ import { HostError } from "../src/sapgui/host.js";
 import { sapguiSurface } from "../src/sapgui/index.js";
 import { resolve } from "../src/sapgui/resolve.js";
 import { assessAction } from "../src/webgui/assess.js";
+import { act as webAct, assess as webAssess } from "../src/webgui/reader.js";
+import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiSession, openTestPage } from "./shared-chrome.js";
+import { type Fake, fakeDriver, sent } from "./sapgui-diag/fake-driver.js";
 
 // SAP-208 (GitHub #236): F4 on VA21's sold-to or ship-to party, with the search help "Customers by Address Attributes",
 // opens a plain popup before the hit list: "Kunden nach Adreßattributen suchen" / "Cust. search using addr. attrib.",
@@ -307,4 +312,107 @@ describe("ValueHelpTrail", () => {
     expect(addressSearch("JA", TITLE.EN, FIELDS)).toBe(false);
     expect(addressSearch("EN", TITLE.EN, [...FIELDS, "ADDR1_DATA-TEL_NUMBER"])).toBe(false);
   });
+});
+
+// ---- the Web GUI driver: F4, the popup it opened, its fields, its Enter (a synthetic page, in a browser) ----------------
+
+const exe = process.env.SAP_TEST_CHROME;
+const wsid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
+const F4_EVENTS = "{Change:[{ClientAction:'none'},{rgv:[{1:'value',3:true}]}],FieldHelpPress:[{ClientAction:'none'},{rgv:[{1:'vkey/4',2:true,5:true}]}]}";
+const esc = (t: string) => t.replace(/ /g, "\\x20");
+/** The address search popup as Web GUI draws it: a layer over the main window, the popup, its fields and toolbar. */
+const popupHtml = (lang: Lang) =>
+  [
+    '<div id="urPopupWindowBlockLayer" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:5"></div>',
+    `<div ct="PW" id="P1" style="position:absolute;z-index:6;top:100px;left:20px;width:600px;background:#fff" lsdata="{0:'x',5:${wsid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText" id="P1-ttltxt">${TITLE[lang]}</span>`,
+    ...["NAME1", "CITY1"].flatMap((f) => [
+      `<label id="L${f}" lsdata="{1:'I${f}',3:'${f}',19:${wsid(`wnd[1]/usr/lblADDR1_DATA-${f}`, "GuiLabel", 1)}}">${f}</label>`,
+      `<input id="I${f}" value="" lsdata="{0:'x',20:${wsid(`wnd[1]/usr/txtADDR1_DATA-${f}`, "GuiTextField", 1)}}">`,
+    ]),
+    `<div tabindex="0" style="display:inline-block;width:20px;height:20px" title="${ENTER[lang]}" lsdata="{0:'',28:${wsid("wnd[1]/tbar[0]/btn[0]", "GuiButton", 1)}}"></div>`,
+    `<div tabindex="0" style="display:inline-block;width:20px;height:20px" title="${CANCEL[lang]}" lsdata="{0:'',28:${wsid("wnd[1]/tbar[0]/btn[12]", "GuiButton", 1)}}"></div>`,
+    "</div>",
+  ].join("");
+const va21Html = (lang: Lang) => `<!doctype html><html><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'${esc(MAIN[lang])}'}">${MAIN[lang]}</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'VA21'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'SAPMV45A/4001'}"></div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${wsid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Save (Ctrl+S)" onclick="window.saved=1" lsdata="{0:'Save',28:${wsid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<label id="LK" lsdata="{1:'FK',3:'Sold-To\\x20Party',19:${wsid("wnd[0]/usr/lblKUAGV-KUNNR", "GuiLabel")}}">Sold-To Party</label>
+<input id="FK" value="" lsevents="${F4_EVENTS}" lsdata="{0:'x',20:${wsid("wnd[0]/usr/ctxtKUAGV-KUNNR", "GuiCTextField")}}">
+<template id="POPUP">${popupHtml(lang)}</template>
+<script>document.getElementById("FK").addEventListener("keydown", (e) => { if (e.key === "F4") document.body.append(document.getElementById("POPUP").content.cloneNode(true)); });</script>
+</body></html>`;
+
+describe.skipIf(!exe)("Web GUI driver: the popup F4 opened, through its fields, to its Enter", () => {
+  let context: BrowserContext;
+  let page: Page;
+  beforeAll(async () => {
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
+  }, 60_000);
+  afterAll(async () => {
+    await context?.close();
+  });
+  for (const lang of LANGS) {
+    test(`${lang}: after F4 on the sold-to party the address search's Enter runs; on a fresh session the same popup stays a write`, async () => {
+      await page.unroute("**/*");
+      await page.route("**/*", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: va21Html(lang) }));
+      await page.goto(`http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=800&sap-language=${lang}`);
+      const session = fastWebGuiSession(new WebGuiSession(page.mainFrame()));
+      const step = async (a: Action) => {
+        expect([a, decide(off, normalizeAction(a), await webAssess(session, normalizeAction(a))).run]).toEqual([a, true]);
+        await webAct(session, normalizeAction(a));
+      };
+      // Before F4 there is no popup; F4 opens it.
+      await step({ do: "f4", id: "wnd[0]/usr/ctxtKUAGV-KUNNR" });
+      expect(await page.locator("#P1").count()).toBe(1);
+      await step({ do: "set", id: "wnd[1]/usr/txtADDR1_DATA-NAME1", value: "Becker*" });
+      for (const a of ENTERS(1)) expect([a, decide(off, normalizeAction(a), await webAssess(session, normalizeAction(a))).run]).toEqual([a, true]);
+      // Save behind the popup is still refused.
+      expect((await webAssess(session, normalizeAction({ do: "key", key: 11 }))).risk).toBe("commit");
+      // A fresh session on the same popup, no F4 before it: Enter and its button stay writes.
+      const fresh = fastWebGuiSession(new WebGuiSession(page.mainFrame()));
+      for (const a of ENTERS(1)) expect([a, (await webAssess(fresh, normalizeAction(a))).risk]).toEqual([a, "commit"]);
+    });
+  }
+});
+
+// ---- the DIAG driver: F4, the popup it opened, its fields, its Enter -------------------------------------------------
+
+describe("DIAG driver: the popup F4 opened, through its fields, to its Enter", () => {
+  const el = (name: string, row: number, input: boolean, kind = "field") => ({ kind, ...(input ? { name } : {}), text: input ? "" : name, row, col: input ? 25 : 1, width: 10, input, hidden: false, path: [], etype: 130 });
+  /** The screen as SAP sends it: the popup's elements in full (width, path), the main window with the sold-to party. */
+  const full = (lang: Lang, popup: boolean): DiagScreen => {
+    const s = diagPopup(lang);
+    const [w0, w1] = s.windows as [DiagWindow, DiagWindow];
+    const main = { ...w0, elements: [el("KUAGV-KUNNR", 3, false, "text"), el("KUAGV-KUNNR", 3, true)] } as unknown as DiagWindow;
+    const pop = { ...w1, elements: FIELDS.flatMap((f, i) => [el(f, i + 1, false, "text"), el(f, i + 1, true)]) } as unknown as DiagWindow;
+    return { ...s, windows: popup ? [main, pop] : [main] } as DiagScreen;
+  };
+  for (const lang of LANGS) {
+    test(`${lang}: after F4 the address search's Enter runs; on a fresh driver the same popup stays a write`, async () => {
+      const f: Fake = fakeDriver(full(lang, false), [], undefined, {
+        act: (a) => {
+          // SAP answers F4 with the address search popup: its next screen.
+          if (a.do === "f4") {
+            f.show(full(lang, true));
+            f.steps.set(0, (f.steps.get(0) ?? 0) + 1);
+          }
+        },
+      });
+      const step = async (a: Action) => {
+        expect([a, decide(off, normalizeAction(a), await f.d.assess(normalizeAction(a))).run]).toEqual([a, true]);
+        await f.d.act(normalizeAction(a));
+      };
+      await step({ do: "f4", id: "KUAGV-KUNNR" });
+      expect(sent(f)).toContain("f4");
+      await step({ do: "set", id: "ADDR1_DATA-NAME1", value: "Becker*" });
+      for (const a of [{ do: "key", key: 0 }, { do: "key", key: "Enter" }] as Action[]) expect([a, decide(off, normalizeAction(a), await f.d.assess(normalizeAction(a))).run]).toEqual([a, true]);
+      expect((await f.d.assess(normalizeAction({ do: "key", key: 11 }))).risk).toBe("commit");
+      // A fresh driver on the same popup, no F4 before it: Enter stays a write.
+      const fresh = fakeDriver(full(lang, true));
+      expect((await fresh.d.assess(normalizeAction({ do: "key", key: 0 }))).risk).toBe("commit");
+    });
+  }
 });
