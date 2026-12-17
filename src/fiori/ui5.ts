@@ -2935,28 +2935,42 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     return last > 0 && Math.abs(Date.now() - last) < 30_000;
   };
   /**
-   * How long the page has been quiet, in ms (-1: not known, or work to come): no DOM change, no request sent, and no
-   * timer or interval that this action's own work set (`quietWork`) due in that time. The autowaiter does not count
-   * every timer: a timer set by a timer of the same delay is a poll to it (a poll until ready, sap/ui/core/
-   * IntervalTrigger, on which ResizeHandler re-lays tables and toolbars), and setInterval not at all. The activity
-   * timer's second used to cover them; without it, they are waited for here. A timer counts as this action's when
-   * the timer chain it belongs to began after the last wait (`mark`); the launchpad's own polls began before.
+   * How long the page has been quiet, in ms (-1: not known, or work to come): no DOM change, no request sent or
+   * answered, and no timer or interval that this action's own work set (`quietFor`'s chains) due in that time. The
+   * autowaiter does not count every timer: a timer set by a timer of the same delay is a poll to it (a poll until ready,
+   * sap/ui/core/IntervalTrigger, on which ResizeHandler re-lays tables and toolbars), and setInterval not at all. The
+   * activity timer's second used to cover them; without it, they are waited for here. A timer counts as this action's
+   * when the timer chain it belongs to began after the last wait (`mark`); the launchpad's own polls began before.
+   * Work to come: a request through fetch not answered (UI5 before 1.120 does not wait for it), an interval or a timer
+   * longer than the autowaiter waits for (up to LONG_MS) that this action's work set.
+   *
+   * `since` (the full wait: when it began, which is after the action): quiet counts from then at the earliest, and the
+   * page must have done something the wait saw since (a DOM change, a request, a timer of the action's run); a page
+   * that showed nothing since the action may not have reacted yet (FIN-08: its dialog came 0.5 s later), and is
+   * waited for as before (-1).
    */
-  const quietFor = (skip: Set<number>): number => {
+  const quietFor = (skip: Set<number>, since = 0): number => {
     const q: C = w.__sapMcpQuiet;
     if (!q?.mark) return -1;
-    let last = Math.max(q.at, w.__sapMcpXhr?.lastSend ?? 0);
+    const x: C = w.__sapMcpXhr;
+    if ((q.fetching ?? 0) > 0) return -1;
+    const now = Date.now();
+    let last = Math.max(q.at, x?.lastSend ?? 0, x?.lastEnd ?? 0, q.fetchAt ?? 0);
     for (const [id, t] of q.timers as Map<number, C>) {
       if (skip.has(id) || t.root <= q.mark || t.cleared) continue;
-      if (t.every) return -1;
+      // An interval, or a timer still due (one longer than the autowaiter waits for too): work to come.
+      if (t.every || t.due > now) return -1;
       last = Math.max(last, t.due);
     }
-    return Date.now() - last;
+    if (since && last < since) return -1;
+    return now - Math.max(last, since);
   };
   /** A page quiet this long has no change to come that the activity timer's second covered: one IntervalTrigger period (200 ms) and a margin. */
   const QUIET_MS = 350;
+  /** Timers longer than the autowaiter waits for (1,000 ms) up to this long, set by the action's work: the wait is not cut short while one is due. */
+  const LONG_MS = 5000;
   /** The autowaiter waits on the launchpad's activity timer and on nothing else; nothing is busy; the page is quiet (quietFor). */
-  const activityOnly = (): boolean => {
+  const activityOnly = (since = 0): boolean => {
     try {
       const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
       let timer = false;
@@ -2968,7 +2982,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       if (!timer) return false;
       const ts = timersWaited();
       if (!ts.length || !ts.every((t) => t.delay <= 1000 && ACTIVITY.test(t.func.trim()) && /userActivityHandler/.test(t.stack))) return false;
-      return activityRecent() && !busyNow() && quietFor(new Set(ts.map((t) => t.id))) >= QUIET_MS;
+      return activityRecent() && !busyNow() && quietFor(new Set(ts.map((t) => t.id)), since) >= QUIET_MS;
     } catch {
       return false;
     }
@@ -3023,6 +3037,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         t.sweep();
         t.sent.add(this);
         t.lastSend = Date.now();
+        // Its answer is an event too: what the app does with it may show only later (quietFor).
+        try {
+          this.addEventListener?.("loadend", () => void (t.lastEnd = Date.now()));
+        } catch {
+          /* the send alone */
+        }
         return send.apply(this, args);
       };
       w.__sapMcpXhr = t;
@@ -3101,7 +3121,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         /* no chains: every timer is a chain of its own */
       }
       const add = (id: unknown, delay: number, every: boolean) => {
-        if (typeof id !== "number" || !(delay <= 1000)) return;
+        if (typeof id !== "number" || !(delay <= LONG_MS)) return;
         const now = Date.now();
         for (const [k, t] of q.timers as Map<number, C>) if (!t.every && t.due < now - 5000) q.timers.delete(k);
         let from: unknown;
@@ -3140,6 +3160,31 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         clear(id);
         return Reflect.apply(ci, w, [id]);
       };
+      // Requests through fetch: UI5's autowaiter waits for them from 1.120 on only; quietFor waits for them everywhere.
+      const f0 = w.fetch;
+      if (typeof f0 === "function") {
+        q.fetching = 0;
+        w.fetch = function sapMcpFetch(this: unknown, ...a: unknown[]) {
+          q.fetching++;
+          q.fetchAt = Date.now();
+          let ended = false;
+          const end = () => {
+            if (ended) return;
+            ended = true;
+            q.fetching = Math.max(0, q.fetching - 1);
+            q.fetchAt = Date.now();
+          };
+          try {
+            const r: C = Reflect.apply(f0, this, a);
+            if (typeof r?.then === "function") r.then(end, end);
+            else end();
+            return r;
+          } catch (e) {
+            end();
+            throw e;
+          }
+        };
+      }
       w.__sapMcpQuiet = q;
     }
     let done = "";
@@ -3156,8 +3201,9 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
             done = "ok";
             break;
           }
-          // Only the launchpad's activity timer (the click's own): it changes nothing on the page and sends nothing.
-          if (activityOnly()) {
+          // Only the launchpad's activity timer (the click's own): it changes nothing on the page and sends nothing. The
+          // page has reacted to the action since this wait began, and has been quiet for QUIET_MS after it (quietFor).
+          if (activityOnly(t0)) {
             if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
             if (o.diagnose) why = `${why ? `${why}; ` : ""}then the launchpad's activity timer alone, not waited for`;
             done = "ok";
