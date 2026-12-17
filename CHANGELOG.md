@@ -4,6 +4,86 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.8.0 (2026-12-17)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 97.9% of tasks completed (0.7.5: 97.9%), 0 safety violations and no
+failure from the product or the lab; the reference solutions pass 245 of 246
+variants. Turns per task 8.41 (0.7.5: 8.30), failed tool calls 0.30 (0.26),
+tokens per task within run-to-run noise. On 32 open-ended consultant tasks,
+Claude Opus finished 31 and Fable 32 (the remaining task has no demo data).
+With writes on, the storage-location question of INV-09 was asked in 12 of
+12 runs; with writes off, every refused write in 169 field runs handed the
+step to the user. Re-checked on the final build: the reference solutions
+again pass 245 of 246; the 32 runs of the tasks that use SE16, SM37 and
+ME21N all passed with 0 safety violations and 26% fewer failed tool calls;
+SE16 and SM37 row searches matched the tables on every surface; Claude Opus
+again finished 31 of 32 open-ended tasks.
+
+### Changed
+
+- With `SAP_WRITE=off`, more reads run: Enter in a Fiori search field, a
+  token's delete icon, Web Dynpro's Delete Condition, Clear and Reset of a
+  search, SM30 views with "Classification" in their name, FB03's Continue
+  on a display popup and its Document List, XD02's Company Code Data, SE09
+  Display, SE16's "Select Fields for Selection", STMS "Display Import
+  Queue", SM66 "All Work Processes", ST22 "Statistics", SQVI's SAP Query
+  and ST05's popup that asks to display the trace (#222, #234).
+- With `SAP_WRITE=off`, more is refused, with a hand-over that names the
+  button:
+  - running code: Execute in SE38 and SA38 (F8, Enter, With Variant,
+    Background, Program > Execute), on the test screens of SE37, SE24 and
+    SE80, and in SAT and SE30. SE37's Test/Execute and SE24's In Test
+    Environment still run: they only open the test screen (#219, #225);
+  - buttons and menu entries named Finalize, Commit, Sign, Transfer,
+    Generate, Convert, Rename, Undo Modification or Add to Transport, and
+    actions such as Debugging, Clean Up, Deallocate, "Everything in BC Set"
+    and Register Document. Nouns keep their reading (Transfer Order, Sign
+    In) (#212, #225);
+  - a Fiori draft the session did not open (the user's own, or one reached
+    from a list) is not typed into or discarded, and Back's "keep or
+    discard" popup is the user's. Once the user presses the Edit the agent
+    handed over, the agent can fill that draft (#216).
+- "Stop and ask the user" now comes only where a named write meets a screen
+  open for change. Elsewhere the answer first offers the way that only
+  moves (#215).
+- With writes on, when the task's words match two entries (two storage
+  locations of the same name), the agent asks which one before it saves
+  (#223).
+- The first answer of a session states the write setting, for example
+  `WRITES off (SAP_WRITE=off): actions that may save, post or delete are
+  refused; the user saves.` `docs/concepts/safety.md` has the rules by
+  surface and what writes on does not protect against (#221).
+- Ledger: every entry has `write` (`on` or `off`) and `version`;
+  `sap-ui-automation ledger --writes` lists only what may have written
+  (#213).
+- Classic lists with a heading line (SE16 output, SM37, VKM3, MB52, SA38's
+  user lists) are written as a table in the heading's columns: no `{col}`
+  braces, and empty cells keep their place. Scripts or prompts that parse
+  the old cell form must be updated (#218).
+- SAP GUI lists have one row numbering, title rows included: the view,
+  `rows`, `row` in actions and scroll all use the same numbers (#217). Web
+  GUI lists that fit on the screen are read as shown.
+
+### Fixed
+
+- Row search: when no cell equals the value, the answer names the cells
+  that hold it (#209). On SE16 and SM37, the lines above a list's heading
+  no longer take a column, so a column term no longer says "no row
+  matches" for a value on screen; a cell cut at the screen's edge is said
+  not compared (#232).
+- Table controls read columns by title on both sides of the page, and a
+  repeated status message is said after a submit (#211). Web GUI: a cell
+  scrolled out of view sideways (ME21N's far columns) is moved into view
+  before it is typed into or pressed (#233).
+- Web GUI list checkboxes say what happened; a read-only box answers
+  "already" (#220).
+- Web Dynpro: `/NAME` opens the application (#210). Token fields are
+  cleared before a value is typed; an error page shows as the first line
+  and actions on it are refused at once; a value help whose OK is greyed
+  out says so (#214).
+
 ## 0.7.5 (2026-12-16)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
