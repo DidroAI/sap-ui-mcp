@@ -125,6 +125,31 @@ export function extractLook(limits: {
     return true;
   };
   /**
+   * The part of table control `tbl` that shows `el`: the table's box, cut at the sides by each box between them that
+   * hides what overflows it sideways. Web GUI draws every column of a table control and scrolls them sideways in such
+   * a box, by pixels: a column scrolled out to the left lies under the fixed columns, inside the table's box, and
+   * takes no click (ME21N's Purchase Req., SAP-202). A box that scrolls (overflow auto) hides nothing for good.
+   */
+  const clipsX = new Map<Element, boolean>();
+  const shownIn = (el: Element, tbl: Element): DOMRect => {
+    const t = tbl.getBoundingClientRect();
+    let left = t.left;
+    let right = t.right;
+    for (let p = el.parentElement; p && p !== tbl; p = p.parentElement) {
+      let clips = clipsX.get(p);
+      if (clips === undefined) {
+        const x = getComputedStyle(p).overflowX;
+        clips = x === "hidden" || x === "clip";
+        clipsX.set(p, clips);
+      }
+      if (!clips) continue;
+      const r = p.getBoundingClientRect();
+      left = Math.max(left, r.left);
+      right = Math.min(right, r.right);
+    }
+    return new DOMRect(left, t.top, Math.max(0, right - left), t.height);
+  };
+  /**
    * Checked or not. Web GUI draws the state as a class of the control
    * (lsCheckBox--checked, lsRadioButton--unchecked, ...--checked--disabled);
    * the hidden input inside keeps the state the server drew, so a radio
@@ -467,7 +492,7 @@ export function extractLook(limits: {
         if (/\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid)) {
           // A table-control cell (the input inside the cell).
           const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-          if (tbl && !inView(el, tbl.getBoundingClientRect())) break;
+          if (tbl && !inView(el, shownIn(el, tbl))) break;
           // S/4HANA 2025 gives a cell no tooltip: it is named by its column's title.
           if (tbl && !tip) {
             const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
@@ -508,7 +533,7 @@ export function extractLook(limits: {
         const forId = unesc(/^\{1:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "");
         // A text in a cell of a table control scrolled out sideways is not on the screen.
         const tblL = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tblL && !inView(el, tblL.getBoundingClientRect())) break;
+        if (tblL && !inView(el, shownIn(el, tblL))) break;
         // A blank text with S/4HANA's placeholder in it ("Empty") shows nothing.
         if (h.matches(PLACEHOLDER)) break;
         const t = shownText(h) || prop(ls, 3);
@@ -540,7 +565,7 @@ export function extractLook(limits: {
       case "GuiRadioButton": {
         if (el.tagName === "INPUT") break;
         const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tbl && !inView(el, tbl.getBoundingClientRect())) break;
+        if (tbl && !inView(el, shownIn(el, tbl))) break;
         const t = prop(ls, 4) || norm(h.innerText) || prop(ls, 5) || tip;
         out(
           modal,
@@ -555,7 +580,7 @@ export function extractLook(limits: {
         if (el.tagName !== "INPUT" && !spanCombo) break;
         // A dropdown cell of a table control scrolled out sideways is not on the screen.
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
-        if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
+        if (tblC && !inView(el, shownIn(el, tblC))) break;
         const lab = nameOf(el, sid) || rowNamed(el, sid, tip, fieldLocked(el)) || tip;
         if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
@@ -645,7 +670,7 @@ export function extractLook(limits: {
         // is marked with its column's title: the title says what the column holds, not what the button does,
         // so the guard judges such a button as unknown (assess.ts, ICON_CELL).
         const tblB = /\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
-        if (tblB && !inView(el, tblB.getBoundingClientRect())) break;
+        if (tblB && !inView(el, shownIn(el, tblB))) break;
         let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
         if (!t && !tip && tblB) {
           const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
@@ -724,7 +749,6 @@ export function extractLook(limits: {
         const byName = new Map<string, string>();
         // The columns whose header is in the table's box: on the screen, whether their cells show a value or
         // not (a column of blank texts, of icon buttons). The others are scrolled out sideways.
-        const tbox0 = el.getBoundingClientRect();
         const onScreen: number[] = [];
         for (const th of Array.from(
           el.querySelectorAll("th[data-ls*='GuiTableColumn']"),
@@ -736,7 +760,7 @@ export function extractLook(limits: {
               headTitle(th) || prop(th.getAttribute("data-ls") ?? "", 7),
             );
           const at = name ? cols.indexOf(name) : -1;
-          if (at >= 0 && visible(th) && inView(th, tbox0) && !onScreen.includes(at)) onScreen.push(at);
+          if (at >= 0 && visible(th) && inView(th, shownIn(th, el)) && !onScreen.includes(at)) onScreen.push(at);
         }
         onScreen.sort((a, b) => a - b);
         // "0-12" or "0-2,20-30" (fixed columns, then the part scrolled to).
@@ -773,7 +797,6 @@ export function extractLook(limits: {
           `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}${ranges.length ? `; columns on screen: ${ranges.join(",")}` : ""}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,
         );
         // Cells come after, as their own controls (inputs, checkboxes; display cells here).
-        const box = el.getBoundingClientRect();
         for (const td of Array.from(
           el.querySelectorAll("td[data-ls*=\"Type:'SAPTABLECSCELL'\"]"),
         )) {
@@ -781,7 +804,7 @@ export function extractLook(limits: {
           // A cell that holds a control of its own (an input, a checkbox, the text box of S/4HANA 2025) is listed as that control.
           if (
             td.querySelector("input,[data-ls*='GuiCheckBox'],[role='textbox'][data-ls*='SID:']") ||
-            !inView(td, box)
+            !inView(td, shownIn(td, el))
           )
             continue;
           const t = shownText(td);
@@ -2369,9 +2392,11 @@ export interface Scrolled {
  *
  * `to`: a row counted from 0, or "next", "prev", "first", "last"; "here"
  * moves nothing and says where the control is.
+ * `px`: a sideways step in pixels instead of a page, on a table control
+ * whose scrollbar counts pixels (a cell brought wholly into view, SAP-202).
  * Answers a text when there is nothing to scroll.
  */
-export function scrollControl(a: { sid: string; to: number | string }): Scrolled | string {
+export function scrollControl(a: { sid: string; to: number | string; px?: number }): Scrolled | string {
   const sidOf = (el: Element) => {
     const ls = el.getAttribute("data-ls") ?? "";
     return (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
@@ -2443,7 +2468,8 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const at = live.iScrollPos;
     const page = Number(live.iLargeChange) > 0 ? Number(live.iLargeChange) : Number(live.iScrollClipping);
     if (Number.isNaN(end) || !(page > 0)) return `the scrollbar of ${a.sid} could not be read, so it was not scrolled`;
-    const to = a.to === "right" ? at + page : a.to === "left" ? at - page : a.to === "leftmost" ? 0 : end;
+    const step = typeof a.px === "number" && a.px > 0 ? Math.ceil(a.px) : page;
+    const to = a.to === "right" ? at + step : a.to === "left" ? at - step : a.to === "leftmost" ? 0 : end;
     const next = Math.min(Math.max(0, to), Math.max(0, end));
     const moved: Scrolled = { sid: a.sid, from: at, first: next, visible: page, total: Number(live.iScrollRange) || end + page, moved: true, bar: bar.id };
     if (next !== at) live.scrollToPosition(next);
