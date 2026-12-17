@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { vkey, vkeyNumber } from "./keys.js";
@@ -943,6 +943,9 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
+  // Extras > Output > Header/Item > Edit opens the output list; what changes there is saved with the document (SAP-210).
+  const nearest = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).sort((a, b) => b.sid.length - a.sid.length).map((m) => m.text);
+  if (!safe && outputListEdit(ctx.language, entry.text, ...nearest)) return navigate(`menu entry ${quote(entry.text)} opens the output list`);
   // SAP's Goto menu moves between the screens of an object (isGotoMenu); an entry named as a function that acts,
   // or whose safe word was outweighed (safeText), is held back.
   if (!safe && !webActsIn(entry.text) && isGotoMenu(ctx.language, topMenuOf(entry, menus)?.text)) return navigate(`menu entry ${quote(entry.text)} is in the Goto menu`);

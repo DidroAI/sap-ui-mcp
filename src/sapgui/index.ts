@@ -788,7 +788,16 @@ class SapguiDriver implements Driver {
     const id = relativeId(action.id);
     if (!id.startsWith("wnd[")) return undefined;
     const r = await this.ask<{ found: boolean; control?: Control }>("describe", { control: id });
-    return r.found ? r.control : undefined;
+    if (!r.found || !r.control) return undefined;
+    // A menu entry: the menus above it too, which some rules read ("Output > Header > Edit", assess.ts assessMenu).
+    if (r.control.type !== "GuiMenu") return r.control;
+    const above: string[] = [];
+    for (let up = id.replace(/\/menu\[\d+\]$/, ""); /\/mbar\/menu\[\d+\]/.test(up); up = up.replace(/\/menu\[\d+\]$/, "")) {
+      const p = await this.ask<{ found: boolean; control?: Control }>("describe", { control: up });
+      if (!p.found || !p.control) break;
+      above.push(p.control.text ?? "");
+    }
+    return above.length ? { ...r.control, above } : r.control;
   }
 
   async assess(action: Action): Promise<Assessment> {

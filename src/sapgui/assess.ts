@@ -32,7 +32,7 @@ import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, e
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, outputListEdit, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -456,8 +456,12 @@ function assessMenu(screen: Screen, m: Control | undefined): Assessment {
   const safe = safeTexts(screen.language, m.text, m.tip);
   if (safe === true) return { risk: "navigate", reason: named };
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
-  const parents = allControls(screen).filter((c) => c.type === "GuiMenu" && m.id.startsWith(`${c.id}/`)).map((c) => c.text);
+  const menus = allControls(screen).filter((c) => c.type === "GuiMenu" && m.id.startsWith(`${c.id}/`));
+  const parents = menus.map((c) => c.text);
   if (!safe && layoutMenu(screen.language, ...parents) && !actWord(m.text, m.tip)) return { risk: "navigate", reason: `${named} is in the layout menu` };
+  // Extras > Output > Header/Item > Edit opens the output list; what changes there is saved with the document (SAP-210).
+  const nearest = m.above ?? [...menus].sort((a, b) => b.id.length - a.id.length).map((c) => c.text);
+  if (!safe && outputListEdit(screen.language, m.text, ...nearest)) return { risk: "navigate", reason: `${named} opens the output list` };
   return safe ? outweighed(named, safe) : notSafe(named);
 }
 
