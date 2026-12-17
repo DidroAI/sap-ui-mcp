@@ -1319,9 +1319,10 @@ export function compact(full: string, options: CompactOptions = {}): string {
       const example = firstCol ? `${firstCol[1].id}[${firstCol[0]},0]` : `${short(t.id)}/<id>[0,0]`;
       // Scrolled, its rows are numbered in the whole table, as actions and "rows" take them; its cell ids count on the screen.
       // No row selector: how a row is chosen where every cell is read-only (a list to choose from). A table that takes
-      // input (a checkbox select ticks on SAP GUI, an entry table where a double-click is F2), or whose columns off
-      // screen are not known, says the fact only.
-      const entry = t.off.size > 0 || [...t.columns.values()].some((c) => c.edit.size > 0);
+      // input (a checkbox select ticks on SAP GUI, an entry table where a double-click is F2), or one with a column the
+      // view holds no cell of (off screen, scrolled out to the side, or Web GUI drawing none of it), says the fact only.
+      const known = t.titles.length > 0 && t.titles.every((_, i) => t.columns.has(i)) && !t.off.size && !/; off screen: columns /.test(t.head);
+      const entry = !known || [...t.columns.values()].some((c) => c.edit.size > 0);
       const own = t.head.includes(NO_SELECTOR_MARK) && !entry ? t.head.replace(NO_SELECTOR_MARK, NO_SELECTOR_HINT) : t.head;
       const head =
         t.first && !opt.screenRows

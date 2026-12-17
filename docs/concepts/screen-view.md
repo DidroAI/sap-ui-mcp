@@ -280,8 +280,9 @@ missing.
 
 A table control's line says how its rows are chosen: `rows can be selected`
 where it has row selectors (`select` ticks one), and `no row selector:
-choose a row by double-clicking one of its cells` where it has none and no
-checkbox column takes input, as in the IMG's "Select Activity" popup.
+choose a row by double-clicking one of its cells` where it has none, the
+view holds cells of every column, and none of them takes input, as in the
+IMG's "Select Activity" popup. Otherwise it says `no row selector` only.
 
 Limits of long lists:
 

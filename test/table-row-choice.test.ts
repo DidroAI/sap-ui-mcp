@@ -74,6 +74,34 @@ describe("SAP GUI: a table control with no row selector says how a row is chosen
     expect(head).toContain("no row selector");
     expect(head).not.toContain("double-click");
   });
+  test("review of #229: a read of rows (emptyColumns off) with a column off screen: the fact only, whatever its cells", () => {
+    const head = (cells: string[]) =>
+      compact(["wnd[0]/usr/tblT  table  rows 3 (visible 3); no row selector; off screen: columns 2; columns: Name | Text | Flag", ...cells].join("\n"), { emptyColumns: false }).split("\n")[0] ?? "";
+    const ro = ['wnd[0]/usr/tblT/txtZ-NAME[0,0]  field  Name = "A"  (read-only)', 'wnd[0]/usr/tblT/txtZ-TEXT[1,0]  field  Text = "B"  (read-only)'];
+    expect(head(ro)).toContain("no row selector; off screen: columns 2");
+    expect(head(ro)).not.toContain("double-click");
+    expect(head([...ro, 'wnd[0]/usr/tblT/txtZ-FLAG[2,0]  field  Flag = ""  (edit)'])).not.toContain("double-click");
+  });
+  test("review of #229: a column with no cell in the view (not drawn, or scrolled out to the side): the fact only", () => {
+    const line = "wnd[0]/usr/tblT  table  rows 3 (visible 3); no row selector; columns on screen: 0-1; columns: Name | Text | Amount";
+    const ro = ['wnd[0]/usr/tblT/txtZ-NAME[0,0]  field  Name = "A"  (read-only)', 'wnd[0]/usr/tblT/txtZ-TEXT[1,0]  field  Text = "B"  (read-only)'];
+    for (const emptyColumns of [true, false]) {
+      const head = compact([line, ...ro].join("\n"), { emptyColumns }).split("\n")[0] ?? "";
+      expect(head).toContain("no row selector");
+      expect(head).not.toContain("double-click");
+    }
+    // Every column on screen and read-only: the hint.
+    const all = compact([line.replace("0-1", "0-2"), ...ro, 'wnd[0]/usr/tblT/txtZ-AMT[2,0]  field  Amount = "3"  (read-only)'].join("\n")).split("\n")[0] ?? "";
+    expect(all).toContain(HINT);
+  });
+  test("review of #229: a Web GUI table none of whose cells is in the view (MIGO's item overview): the fact only", () => {
+    const t = "wnd[0]/usr/tblSAPLMIGOTV_GOITEM  table  rows ? (visible ?); no row selector; columns on screen: 0-12; columns: Line | Mat. Short Text | OK | Qty in UnE";
+    for (const emptyColumns of [true, false]) {
+      const head = compact(t, { emptyColumns }).split("\n")[0] ?? "";
+      expect(head).toContain("no row selector");
+      expect(head).not.toContain("double-click");
+    }
+  });
   test("the host says RowSelectMode 0 as such (live SAP GUI checks the rest)", async () => {
     const lib = await Bun.file(new URL("../src/sapgui/ps/host-lib.ps1", import.meta.url)).text();
     expect(lib).toContain("if ($null -ne $mode -and [int]$mode -eq 0) { $n.rowSelect = 0 }");
