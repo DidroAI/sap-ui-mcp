@@ -104,6 +104,27 @@ describe("SAP-174: a wrong intent guess names the apps closest to its words", ()
       back();
     }
   });
+  test("a code is not the start of a longer code: VL06 still opens with Shell-startGUI beside an app of VL06O", async () => {
+    const back = launchpad([...SALES, app("Outbound Delivery Monitor (VL06O)", "OutboundDelivery", "monitor"), app("Shell", "Shell", "startGUI")]);
+    try {
+      expect((await ui5Apps({ title: "VL06", tcode: "VL06" })).pick).toBe("#Shell-startGUI?sap-ui2-tcode=VL06");
+    } finally {
+      back();
+    }
+  });
+  test("the driver: words of apps the launchpad cannot start are not said to match nothing", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      if (fn.name === "ui5Apps") return { apps: [], unstartable: [{ title: "List of Incomplete Documents", intent: "#SalesDocument-listIncompleteDocuments" }], searched: true };
+      return run(fn, arg);
+    };
+    const said = await o.driver.assess(normalizeAction({ do: "open", app: "incomplete documents" })).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(said).toBe('No app the launchpad can open has most of the words "incomplete documents"; nothing was opened. The catalogs\' apps with those words cannot be started from an address: "List of Incomplete Documents". Ask the user to press their tile, or try other words of the app\'s title.');
+  });
   test("the driver: words no app has, and an intent with no app of its words, say how to search by title words", async () => {
     const o = await openFiori(ORDER_EN, "display");
     const run = o.world.run.bind(o.world);
@@ -300,6 +321,14 @@ describe("a growing list: a read past its loaded rows loads them", () => {
     expect(rowNumbers(out)).toHaveLength(120);
     expect(out).toContain('NOTE 120 rows at most per read: {"id":"responsiveTable","rows":"120-239"} loads and reads on.');
     expect(g.asked.length).toBe(5);
+  });
+  test("a list that loads 100 at a time: a read of 300 rows answers 120, never more", async () => {
+    const g = growing(300, 100, [], 100);
+    const o = await openGrowing(g);
+    const out = await o.driver.look({ compact: true, id: "responsiveTable", rows: { from: 0, to: 299 } });
+    expect(rowNumbers(out)).toEqual(Array.from({ length: 120 }, (_, i) => i));
+    expect(out).toContain('NOTE 120 rows at most per read: {"id":"responsiveTable","rows":"120-239"} loads and reads on.');
+    expect(g.asked).toEqual([100]);
   });
   test("a list that does not say how to load more keeps the note to scroll", async () => {
     const g = growing(74, 20, [], 20, false);

@@ -560,7 +560,8 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     entries.push({ app, have: [...new Set([...words(title), ...words(bare)])], bare, title });
   }
   // A word asked for matches a word of the app, or the start of one ("Docs" of "Documents"), 3 letters at least.
-  const matches = (w: string, have: string[]) => have.some((x) => x === w || (w.length >= 3 && x.length >= 3 && (x.startsWith(w) || w.startsWith(x))));
+  // Words of letters only: a code ("VL06") is not the start of another ("VL06O").
+  const matches = (w: string, have: string[]) => have.some((x) => x === w || (w.length >= 3 && x.length >= 3 && /^[a-z]+$/.test(w) && /^[a-z]+$/.test(x) && (x.startsWith(w) || w.startsWith(x))));
   // A word few apps have says more than one most have (SAP-174: "#SalesDocument-displayIncompleteDocs" named no app:
   // 3 of its 5 words matched "List of Incomplete Documents", short of 4; "incomplete" is the word that tells).
   const weight = new Map(asked.map((w) => [w, Math.log((entries.length + 1) / (entries.filter((e) => matches(w, e.have)).length + 1)) + 0.1]));
@@ -575,7 +576,8 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     const same = a.hash && base(a.hash).toLowerCase() === bare.toLowerCase() ? 2000 : 0;
     // Then the same title; then every word; then most of them, the words few apps have counting most.
     const score = same || (want && norm(title) === want ? 1000 : got.length === asked.length && got.length > 0 ? 100 + got.length + share + bonus : got.length >= Math.max(2, asked.length - 1) || (got.length > 0 && share >= 0.5) ? 10 * share + bonus : 0);
-    if (score > 0) scored.push({ app, score, every: score >= 100 });
+    // For a transaction code, an app has every word only when it has each one as it is written.
+    if (score > 0) scored.push({ app, score, every: score >= 100 && (!a.tcode || same > 0 || asked.every((w) => have.includes(w))) });
   }
   scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
   const objects = [...byObject.keys()];
@@ -1122,15 +1124,21 @@ export class FioriDriver implements Driver {
       const g = await f.evaluate(ui5Control, { handle: options.id, op: "grow" } as ControlRequest).catch((): null => null);
       if (g?.status !== "DONE") break;
       await this.idle(5000);
-      const again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: options.rows, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
+      const again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
       if (!again) break;
       r = again;
       const now = LOADED_SHORT.exec(again);
       if (now && Number(now[1]) <= last) break;
     }
-    // More than ROW_CAP rows asked for: the rows past them are loaded by the next read.
+    // More than ROW_CAP rows asked for: ROW_CAP of them, read again when the first read held more; the rows past them
+    // are loaded by the next read.
+    if (options.rows.to > to && r === first) r = (await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "")) || r;
     const m = LOADED_SHORT.exec(r);
-    if (options.rows.to > to && m && Number(m[1]) >= to) r = r.replace(LOADED_SHORT, (l) => `NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} loads and reads on.\n${l}`);
+    if (options.rows.to > to && (!m || Number(m[1]) >= to)) {
+      const lines = r.split("\n");
+      lines.splice(lines[0]?.startsWith("PAGE ") ? 1 : 0, 0, `NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} loads and reads on.`);
+      r = lines.join("\n");
+    }
     return r;
   }
 
@@ -1411,7 +1419,9 @@ export class FioriDriver implements Driver {
           found?.apps.length
             ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.`
             : // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
-              found?.searched && ask && "title" in ask
+              found?.searched && ask && "title" in ask && found.unstartable?.length
+              ? `No app the launchpad can open has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. The catalogs' apps with those words cannot be started from an address: ${found.unstartable.map((x) => `"${x.title}"`).join(", ")}. Ask the user to press their tile, or try other words of the app's title.`
+              : found?.searched && ask && "title" in ask
               ? `No app of the user's launchpad has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. Try other words of the app's title (a word such as "incomplete" or "overdue" finds more than "display" or "manage"), or ${OPEN_HELP.charAt(0).toLowerCase()}${OPEN_HELP.slice(1)}`
               : OPEN_HELP,
         );
