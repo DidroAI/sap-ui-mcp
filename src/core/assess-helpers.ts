@@ -17,6 +17,11 @@ export const notSafe = (what: string) => commit(`${what} is not known to be safe
  * no hand-over (field test 2026-12-15: "/nV/08" was refused as a write that holds "the document" locked).
  */
 export const UNCLASSIFIED = (how: string) => `${how} is a command or function code the server cannot classify, so what it does is unknown (a transaction: /n and its code alone, as /nVA03)`;
+/**
+ * A code alone sent inside a transaction (Assessment.functionCode): SAP runs it as a function code of the screen, and
+ * the server cannot classify it (SAP-211).
+ */
+export const SCREEN_CODE = (how: string) => `${how} is a function code of this screen the server cannot classify, so what it does is unknown (inside a transaction SAP runs a code sent without /n as a function of the screen; to open a transaction: /n and its code, as /nVA03)`;
 /** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
 export const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 

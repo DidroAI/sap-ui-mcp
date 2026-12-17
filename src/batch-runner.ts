@@ -7,7 +7,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
-import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import type { Attached } from "./core/registry.js";
@@ -155,7 +155,8 @@ export async function batchRefusal(ctx: BatchContext, ref: string | undefined, i
     if (s.read) continue;
     const no =
       commandFieldRefusal(s.action) ??
-      listRefusal(policy, s.action) ??
+      // A code alone ("UER1") is a transaction only on SAP Easy Access: SAP_ALLOW_TCODES judges it on its screen (SAP-211).
+      unseenListRefusal(policy, s.action) ??
       (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
     if (no) {
       void refusedBefore(ref, s.action, no).catch(() => {});

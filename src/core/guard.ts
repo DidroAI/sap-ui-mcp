@@ -9,7 +9,7 @@
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
-import { okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
+import { bareTcode, okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
 
 /**
  * on (default): commits run; the client's own tool approval is the only question. off: read-only, every
@@ -340,6 +340,32 @@ export function listRefusal(policy: Policy, action: Action): string | undefined 
   return undefined;
 }
 
+/**
+ * An okcode of a code alone ("UER1", "SE38"), no start and no parameter: on SAP Easy Access SAP starts that
+ * transaction, inside a transaction it runs it as a function code of the screen. Only the screen tells which.
+ */
+export function codeAlone(action: Action): boolean {
+  return action.do === "okcode" && typeof action.value === "string" && bareTcode(action.value);
+}
+
+/**
+ * listRefusal for an action judged with what the surface read on its screen: a code alone that the surface read as a
+ * function code of the screen (Assessment.functionCode, SAP-211) meets SAP_BLOCK_TCODES only. An action with a start
+ * or a parameter is a transaction whatever the surface said.
+ */
+export function judgedListRefusal(policy: Policy, action: Action, assessment: Pick<Assessment, "functionCode">): string | undefined {
+  if (assessment.functionCode && codeAlone(action)) return policy.blockTcodes.length ? tcodeRefusal({ ...policy, allowTcodes: [] }, tcodeOf(action)) : undefined;
+  return listRefusal(policy, action);
+}
+
+/**
+ * listRefusal for an action judged before its screen is known (a batch's steps, before any runs): a code alone meets
+ * SAP_BLOCK_TCODES only; SAP_ALLOW_TCODES judges it on its screen when its turn comes (`decide`).
+ */
+export function unseenListRefusal(policy: Policy, action: Action): string | undefined {
+  return judgedListRefusal(policy, action, { functionCode: codeAlone(action) });
+}
+
 export { isCommandField };
 
 /**
@@ -553,7 +579,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (field) return { run: false, refused: field };
   // An app opened by its title: the lists judge the intent it stands for (asJudged), as the act opens that one.
   // An open that may go on to a Web Dynpro application of that name (`orApp`): the lists judge that one too.
-  const refusal = listRefusal(policy, asJudged(action, assessment)) ?? (assessment.orApp && action.do === "open" ? listRefusal(policy, { ...action, app: assessment.orApp }) : undefined);
+  // A code alone the surface read as a function code of the screen (SAP-211): SAP_BLOCK_TCODES only (judgedListRefusal).
+  const refusal = judgedListRefusal(policy, asJudged(action, assessment), assessment) ?? (assessment.orApp && action.do === "open" ? listRefusal(policy, { ...action, app: assessment.orApp }) : undefined);
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.

@@ -28,11 +28,11 @@
  *
  * The tables are in core/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, outputListEdit, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -624,7 +624,7 @@ function assessOkcode(screen: Screen, value: unknown): Assessment {
   const active = screen.activeWindow;
   if (k.kind === "empty" || k.kind === "key" || !active || active === "wnd[0]" || own.risk === "commit") return own;
   const enter = assessKey(screen, active, 0, `${how} (sent with Enter) with the popup ${active} open`);
-  return enter.risk === "commit" ? enter : own;
+  return enter.risk === "commit" ? (own.functionCode ? { ...enter, functionCode: true } : enter) : own;
 }
 
 function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string): Assessment {
@@ -639,15 +639,28 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
     case "closes":
       return closes(`${how} ${CLOSES_SESSIONS}`);
     case "commit":
-      return commit(`${how} (a function code that saves, posts or deletes)`);
+      return screenCode(screen, how, commit(`${how} (a function code that saves, posts or deletes)`));
     case "safe":
-      return { risk: "navigate", reason: how };
-    default:
+      return screenCode(screen, how, { risk: "navigate", reason: how });
+    default: {
       // On SAP Easy Access a plain word is a transaction code.
       if (bareTcode(k.code) && MENU_PROGRAMS.has(screen.program.toUpperCase())) return { risk: "navigate", reason: how };
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-      return commit(UNCLASSIFIED(how));
+      const code = how.slice("okcode ".length);
+      if (!screenFunctionCode(code, screen.program)) return commit(UNCLASSIFIED(how));
+      // A function code of a menu entry this program has (UER1: a sales document's incompletion log): judged as that
+      // entry, by its name in the logon language (the menu bar is read only for the entry an action names).
+      const name = menuCodeEntry(screen.program, code, screen.language);
+      if (!name) return { ...commit(SCREEN_CODE(how)), functionCode: true };
+      const a = assessMenu(screen, { id: "", type: "GuiMenu", name: "", text: name, tip: "" } as Control);
+      return { ...a, reason: `${a.reason} (${how} is its function code)`, functionCode: true };
+    }
   }
+}
+
+/** A code alone inside a transaction (screenFunctionCode): a function code of the screen, which the lists do not judge as a transaction (SAP-211). */
+function screenCode(screen: Screen, how: string, a: Assessment): Assessment {
+  return screenFunctionCode(how.slice("okcode ".length), screen.program) ? { ...a, functionCode: true } : a;
 }
 
 /** What "select" acts on (index.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */

@@ -263,6 +263,10 @@ Runs a command in the command field. The only way to use the command field.
   For a second workspace, use `sap_act {"newSession":"VA03"}` and keep
   both session IDs. See [Working with several sessions](./tools.md#sap-sessions).
 - `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` are checked against the command.
+- A code without `/n` (`UER1`) starts a transaction only on SAP Easy
+  Access. Inside a transaction SAP runs it as a function code of the
+  screen: `SAP_ALLOW_TCODES` does not apply, `SAP_BLOCK_TCODES` does. With
+  writes off, a function code the server cannot classify is refused.
 - `/nex`, `/nend` and `/i` end sessions or the logon: refused unless
   `SAP_ALLOW_LOGOFF=on`.
 

@@ -27,10 +27,10 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
-import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { vkey, vkeyNumber } from "./keys.js";
@@ -1185,15 +1185,28 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
     case "closes":
       return closes(`${how} ${CLOSES_SESSIONS}`);
     case "commit":
-      return commit(`${how} (a function code that saves, posts or deletes)`);
+      return screenCode(v, scene, commit(`${how} (a function code that saves, posts or deletes)`));
     case "safe":
-      return NAVIGATE;
-    default:
+      return screenCode(v, scene, NAVIGATE);
+    default: {
       // On SAP Easy Access a plain word is a transaction code.
       if (bareTcode(k.code) && MENU_PROGRAMS.has(programOf(view).toUpperCase())) return NAVIGATE;
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-      return commit(UNCLASSIFIED(how));
+      if (!screenFunctionCode(v, scene.program)) return commit(UNCLASSIFIED(how));
+      // A function code of a menu entry this program has (UER1: a sales document's incompletion log): judged as that entry.
+      const name = menuCodeEntry(scene.program, v, ctx.language);
+      if (!name) return { ...commit(SCREEN_CODE(how)), functionCode: true };
+      const named = (t: string) => withoutShortcuts(t).trim().toLowerCase();
+      const entry = scene.menus.find((m) => named(m.text) === named(name)) ?? { sid: "", text: name, key: "" };
+      const a = assessMenu(entry, scene.menus, ctx, scene);
+      return { ...a, reason: `${a.reason} (${how} is its function code)`, functionCode: true };
+    }
   }
+}
+
+/** A code alone inside a transaction (screenFunctionCode): a function code of the screen, which the lists do not judge as a transaction (SAP-211). */
+function screenCode(value: string, scene: Scene, a: Assessment): Assessment {
+  return screenFunctionCode(value, scene.program) ? { ...a, functionCode: true } : a;
 }
 
 /**

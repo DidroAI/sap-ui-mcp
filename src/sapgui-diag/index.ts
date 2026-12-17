@@ -31,10 +31,10 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
-import { commit, editingScreen, ending, namesExecute, withEditing } from "../core/assess-helpers.js";
+import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
@@ -551,6 +551,8 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
       const v = String(action.value ?? "").trim();
       const how = `okcode ${v}`;
       const k = okcodeKind(v);
+      // A code alone inside a transaction (screenFunctionCode): a function code of the screen, which the lists do not judge as a transaction (SAP-211).
+      const screenCode = (a: Assessment): Assessment => (screenFunctionCode(v, w.program) ? { ...a, functionCode: true } : a);
       // An okcode is sent from the command field (ps/input-lib.ps1): its Enter presses no button SAP put the cursor on.
       switch (k.kind) {
         case "empty":
@@ -558,17 +560,20 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
         case "key":
           return assessKey(k.key, how, false);
         case "transaction":
-        case "safe":
           return { risk: "navigate", reason: how };
+        case "safe":
+          return screenCode({ risk: "navigate", reason: how });
         case "closes":
           // Ending the logon: the guard refuses it on its own rule (SAP_ALLOW_LOGOFF).
           return { risk: "commit", reason: `${how} ${CLOSES_SESSIONS}`, closes: true };
         case "commit":
-          return commit(`${how} (a function code that saves, posts or deletes)`);
+          return screenCode(commit(`${how} (a function code that saves, posts or deletes)`));
         default:
           if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(w.program.toUpperCase())) return { risk: "navigate", reason: how };
           if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-      return commit(`${how} (a command or function code that the server cannot classify)`);
+          // A code alone inside a transaction: a function code of the screen (SAP-211).
+          if (screenFunctionCode(v, w.program)) return { ...commit(SCREEN_CODE(how)), functionCode: true };
+          return commit(`${how} (a command or function code that the server cannot classify)`);
       }
     }
     case "key": {
