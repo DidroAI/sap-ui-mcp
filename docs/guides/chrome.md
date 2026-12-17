@@ -291,7 +291,9 @@ the keys and their types come from the app itself, so it works in any app
 built with Fiori elements, with no setup. When it cannot (another kind of
 app, no such object, an object with a draft), the app's list is filtered
 by the key. `"app"` may also be the app's title or a business object
-(`"Customer"`), looked up in the user's launchpad catalogs.
+(`"Customer"`), looked up in the user's launchpad catalogs. Words of a title
+(`"incomplete sales documents"`), or an intent the launchpad does not have,
+name the apps with most of those words; a word few apps have counts most.
 
 Opening an app is navigation for the guard, and `SAP_ALLOW_TCODES` and
 `SAP_BLOCK_TCODES` are checked against the intent before it is opened. An
@@ -308,7 +310,7 @@ so in a popup, and the answer holds it.
 - `key` `Back` presses the launchpad's back button and never leaves the
   launchpad.
 - `sap_look` with an `id` reads that one control whole, also the part of a
-  table below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
+  table below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 - `scroll` scrolls a table or the page when the view ends with `SCROLL`.
 - SAP's messages appear as toasts and popovers, not in a status bar.
 - A Web GUI app opened inside the launchpad is read and driven like Web
