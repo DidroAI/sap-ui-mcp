@@ -795,7 +795,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   function timed(note: string, d: Driver, wanted: boolean, t0: number, phases: [string, number][]): string {
     if (!wanted) return note;
     const total = Date.now() - t0;
-    const driver = d.timing?.();
+    const driver = d.timing?.(t0);
     return `${note}\n(timing: ${total} ms in the server: ${phases.map(([k, v]) => `${k} ${v}`).join(", ")}${driver ? `; the action ${driver}` : ""})`;
   }
 
@@ -1077,7 +1077,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record.
    * With `settle`, the action is judged once SAP is done with a step sent before it, on the screen it will act on (`screen`,
    * the compact view): a screen read while SAP works is the one from before that step, and judged on it a key could pass as
-   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act: `actAsJudged` reads the screen again right before it.
+   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act: `actAsJudged` reads the screen again right before it (on Fiori,
+   * the read it was judged on when nothing on the page changed since: FioriDriver.look).
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
    */
@@ -1234,7 +1235,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext) => runBatchIn(batch, ref, input, whole, call);
 

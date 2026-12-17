@@ -56,6 +56,8 @@ export interface BatchContext {
   /** The screen each session's last sap_act answer ended on, as a fingerprint (session-state.ts). */
   actShown: Map<string, string>;
   fingerprint(view: string): string;
+  /** SAP_TIMINGS=on: the answer adds where the time went, step by step, and the driver's phases. */
+  timings?: boolean;
 }
 
 /** Actions that only type into the screen: a batch goes on into them after an error SAP shows on that screen (runBatch). */
@@ -184,6 +186,9 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
   const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
   const at = await laneOf(ref);
   return queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult> => {
+    const t0 = Date.now();
+    /** When each step began (SAP_TIMINGS), by its number. */
+    const began: [number, number][] = [];
     const lines: string[] = [];
     const codes: string[] = [];
     let ran = 0;
@@ -221,6 +226,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     };
     for (const [i, s] of steps.entries()) {
       const n = s.n;
+      began.push([n, Date.now()]);
       const what = `action ${n} (${actionText(s.action)})`;
       // The client cancelled the call (the user pressed Esc): the actions after the one running end here.
       if (call?.signal.aborted) {
@@ -520,6 +526,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       ? `Ran ${ran} of ${total} actions. Stopped: ${end.text.replace(/[.\s]+$/, "")}.${rest(end.next)}`
       : `Ran ${steps.length} action${steps.length === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
     const stopped = end ? { why: end.why, text: end.text } : undefined;
+    const answering = Date.now();
     let screen = "";
     let seen: string | undefined;
     if (driver && id && !driver.closed?.()) {
@@ -541,9 +548,20 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         screen = `\n\n(the screen could not be read: ${messageOf(e).split("\n")[0]})`;
       }
     }
-    const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
+    const timing = ctx.timings ? batchTiming(t0, began, answering, driver?.timing?.(t0)) : undefined;
+    const body = [head, ...(note ? [note] : []), ...lines, ...(timing ? [timing] : []), ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
     const out = data((): ActOutput => ({ ran, total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
     const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
     return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);
   });
+}
+
+/**
+ * Where the time of a batch went (SAP_TIMINGS=on): each step from its start to the next one's (its judgement, act and
+ * the read after it), the answer's read, and the driver's phases over the whole call when it times them (Fiori).
+ */
+export function batchTiming(t0: number, began: [number, number][], answering: number, driver: string | undefined): string {
+  const total = Date.now() - t0;
+  const steps = began.map(([n, at], i) => `step ${n} ${(began[i + 1]?.[1] ?? answering) - at}`);
+  return `(timing: ${total} ms in the server: ${[...steps, `answer ${Date.now() - answering}`].join(", ")}${driver ? `; the actions ${driver}` : ""})`;
 }

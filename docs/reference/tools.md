@@ -213,8 +213,9 @@ a known `key`) and says what is missing. Sending `do` and `actions` in the
 same call is refused.
 
 With `"timing": true` (or `SAP_TIMINGS=on`) the answer adds a line that
-says where the time went. `timing` is not in the schema: the input accepts
-other keys and passes them on.
+says where the time went; a batch says it with `SAP_TIMINGS=on`, step by
+step. `timing` is not in the schema: the input accepts other keys and
+passes them on.
 
 Returns: text, in this order:
 

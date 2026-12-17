@@ -213,8 +213,11 @@ export interface Driver {
   assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
   act(action: Action): Promise<string>;
-  /** Where the time of the last `act` went, as one line ("1306 ms: sap 812, start 40, ..."); surfaces that do not measure have none. */
-  timing?(): string | undefined;
+  /**
+   * Where the time of the last `act` went, as one line ("1306 ms: sap 812, start 40, ..."); surfaces that do not
+   * measure have none. `since`: the start of the server's call, for a surface that times each phase of it (Fiori).
+   */
+  timing?(since?: number): string | undefined;
   /**
    * The last `act` sent SAP nothing: what it did stayed in the page (Web GUI: no request left, its answer says so).
    * The status bar after it is the one from before. False or absent when that is not known.

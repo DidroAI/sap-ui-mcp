@@ -95,7 +95,8 @@ async function pendingTabs(env: Env, options: DiscoverOptions = {}) {
 }
 
 export function fioriSurface(env: Env): Surface {
-  const options = { recordReplay: (env.SAP_FIORI_WAIT ?? "").toLowerCase() !== "busy", idleTimeoutMs: 30_000 };
+  // SAP_TIMINGS: the timing line also says what UI5's autowaiter waited on when a wait was long.
+  const options = { recordReplay: (env.SAP_FIORI_WAIT ?? "").toLowerCase() !== "busy", idleTimeoutMs: 30_000, diagnose: /^(on|true|1)$/i.test(env.SAP_TIMINGS ?? "") };
   return {
     name: "fiori",
     discover: async (options): Promise<SessionInfo[]> => {

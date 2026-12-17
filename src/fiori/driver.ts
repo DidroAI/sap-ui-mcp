@@ -10,7 +10,10 @@
  *   real input events on its DOM element; only dropdown entries and scrolling
  *   go through the control's API. An id that no UI5 frame knows goes to the
  *   Web GUI frame.
- * - idle: UI5's own state (see ui5Idle), after every action and before a look.
+ * - idle: UI5's own state (see ui5Idle), after every action and before a look; then, once UI5's autowaiter said so,
+ *   only as long as an animation still moves the page (ui5Settle), else a fixed 300 ms.
+ * - a look on a page that has not changed since the last read gives that read again, without waiting or reading the
+ *   page anew (pageWatch: its DOM, fields, address, size and requests; checked right before it is given).
  */
 import type { Dialog, Frame, Page } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
@@ -21,12 +24,14 @@ import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writte
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
+import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { pageWatch, ui5Settle } from "./watch.js";
 import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -39,6 +44,11 @@ const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
+/** After UI5 is idle by its autowaiter: how long nothing may move on the page (ui5Settle), and the longest such wait. */
+const SETTLE_QUIET_MS = 40;
+const SETTLE_MAX_MS = 1000;
+/** The fixed wait after UI5 is idle when the autowaiter did not say so (its busy state alone), or the page cannot tell. */
+const SETTLE_FIXED_MS = 300;
 /** Actions that may name a table and a row of it ("row"): they act on the row (`onRow`). */
 /** How long a look waits for tables on screen that are still loading or not bound yet (ui5TablesLoading), at most. */
 const TABLE_WAIT_MS = 3000;
@@ -78,6 +88,9 @@ const ROUTE_QUIET_MS = 700;
 const ROUTE_START_MS = 3000;
 /** The longest wait for a route to settle. */
 const ROUTE_MAX_MS = 10_000;
+/** A change token of a frame that can be compared (pageWatch): not "" (nothing watches there) nor "busy". */
+const isMark = (m: string) => m !== "" && m !== "busy";
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 /** The address a route is told by: the launchpad's state keys change on filter edits and say nothing (as ui5Look's PAGE line). */
 const route = (url: string) => url.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
 
@@ -762,6 +775,20 @@ export interface FioriOptions {
   /** Use RecordReplay.waitForUI5 to know when the page is idle (default), or only UI5's busy state. */
   recordReplay: boolean;
   idleTimeoutMs: number;
+  /** Say what UI5's autowaiter waited on when a wait was long (SAP_TIMINGS=on): in the timing line, not the answer. */
+  diagnose?: boolean;
+}
+
+/**
+ * A look given again (FioriDriver.look): the view, the page's change token in each frame when it was read, and the
+ * frames and address it was read on.
+ */
+interface Seen {
+  view: string;
+  marks: string[];
+  frames: Frame[];
+  urls: string[];
+  url: string;
 }
 
 /** Said when the server's own window was restored but the action is not tried again (or failed again). */
@@ -828,6 +855,18 @@ export class FioriDriver implements Driver {
   private silentFrames = 0;
   /** The last act went to a Web GUI frame and sent SAP nothing (`stayedInPage`). */
   private inPage = false;
+  /** Where the time went (SAP-6): `timing`. */
+  private phases = new Phases();
+  /** The last plain look of each kind (compact or full), while the page has not changed since. */
+  private seen = new Map<string, Seen>();
+  /**
+   * The address when the action running began, and whether it went to a Web GUI or Web Dynpro frame: either way
+   * another app's frame may still come after UI5 is idle, and the wait after it stays the fixed one (settle).
+   */
+  private actAt: string | undefined;
+  private actInFrame = false;
+  /** The last settle left the fixed SETTLE_FIXED_MS out (the autowaiter said idle and nothing moved). */
+  private settledFast = false;
   /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
@@ -851,7 +890,11 @@ export class FioriDriver implements Driver {
     this.recordReplay = options.recordReplay;
   }
 
-  async refresh(): Promise<SessionInfo> {
+  refresh(): Promise<SessionInfo> {
+    return this.phases.time("info", () => this.refreshNow());
+  }
+
+  private async refreshNow(): Promise<SessionInfo> {
     const i = await pageInfo(this.page);
     // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
     const inner = i.system ? undefined : await this.innerSystems();
@@ -946,7 +989,11 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
-  private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+  private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+    return this.phases.time("frames", () => this.framesNow());
+  }
+
+  private async framesNow(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
     /** Drawn frames of a Web Dynpro app in the launchpad: read and judged by the Web Dynpro driver. */
@@ -992,20 +1039,42 @@ export class FioriDriver implements Driver {
 
   /** Waits until every UI5 frame is idle and frames that are loading have loaded. */
   private async idle(timeoutMs = this.options.idleTimeoutMs): Promise<string> {
+    let why = "";
+    const note = await this.phases.time(
+      "idle",
+      async () => {
+        const r = await this.idleNow(timeoutMs);
+        // What the autowaiter waited on (diagnose) goes to the timing line, not to the answer.
+        const at = r.indexOf(" [waited on ");
+        if (at < 0) return r;
+        why = r.slice(at + 1);
+        return r.slice(0, at);
+      },
+      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${why ? ` ${why}` : ""}`,
+    );
+    return note;
+  }
+
+  private async idleNow(timeoutMs: number): Promise<string> {
     const t0 = Date.now();
     let note = "";
     for (let round = 0; round < 3; round++) {
       // A click may have started a page load (logon, a reload): let the new document come up.
       await this.page.waitForLoadState("domcontentloaded", { timeout: Math.max(1000, timeoutMs - (Date.now() - t0)) }).catch(() => {});
       const before = this.page.frames().length;
+      /** The UI5 frames, and whether UI5's autowaiter said each was idle (then animations alone are waited for). */
+      const ui5: Frame[] = [];
+      let byAutowaiter = true;
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         const left = Math.max(1500, timeoutMs - (Date.now() - t0));
-        const r = await f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        const r = await f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
         if (r === "no UI5") {
           if (f !== this.page.mainFrame()) await f.waitForLoadState("load", { timeout: Math.min(left, 20_000) }).catch(() => {});
           continue;
         }
+        ui5.push(f);
+        if (!/^idle \((?:waitForUI5|requests and busy state), /.test(r)) byAutowaiter = false;
         note = r;
         if (r.includes("UI5 still waits on") && r.startsWith("idle")) {
           // The autowaiter saw work the page never finishes (a poll, a socket): after two such waits, trust the busy state alone.
@@ -1013,7 +1082,7 @@ export class FioriDriver implements Driver {
         } else if (r.startsWith("idle")) this.rrMisses = 0;
       }
       // Animations (a dialog opening, a page sliding in) end a moment after the model settles.
-      await this.page.waitForTimeout(300);
+      await this.settle(ui5, byAutowaiter);
       if (!note.startsWith("frame changed") && this.page.frames().length === before) break;
     }
     this.idleAt = Date.now();
@@ -1023,14 +1092,108 @@ export class FioriDriver implements Driver {
     return note || "no UI5";
   }
 
+  /**
+   * The wait after UI5 is idle, for animations (a dialog opening, a page sliding in) and for the frame of an app the
+   * launchpad starts (idle's frame count). Once UI5's autowaiter said each UI5 frame was idle (it waits for timers,
+   * promises, requests and navigation), and the action running kept its address and its UI5 frames: only while
+   * something still moves there (ui5Settle: SETTLE_QUIET_MS with nothing moving, SETTLE_MAX_MS at most). Otherwise,
+   * or when a frame cannot tell, the fixed SETTLE_FIXED_MS as before.
+   */
+  private async settle(ui5: Frame[], byAutowaiter: boolean): Promise<void> {
+    await this.phases.time("settle", async () => {
+      // An action that moved the address (an app opened, Back) or went to an app's frame: a new frame may come later.
+      const moved = this.actInFrame || (this.actAt !== undefined && this.page.url() !== this.actAt);
+      if (byAutowaiter && ui5.length && !moved) {
+        let told = true;
+        for (const f of ui5) {
+          const ms = await within(f.evaluate(ui5Settle, { maxMs: SETTLE_MAX_MS, quietMs: SETTLE_QUIET_MS }).catch(() => -1), SETTLE_MAX_MS + 1000, -1);
+          if (typeof ms !== "number" || ms < 0) told = false;
+        }
+        if (told) {
+          this.settledFast = true;
+          return;
+        }
+      }
+      this.settledFast = false;
+      await this.page.waitForTimeout(SETTLE_FIXED_MS);
+    });
+  }
+
   // ---- look
 
-  async look(options: LookOptions): Promise<string> {
-    // Right after an action the page was already waited for.
-    if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
+  look(options: LookOptions): Promise<string> {
+    return this.phases.time(
+      "look",
+      async () => {
+        // A plain look (the screen, compact or full) on a page that has not changed since it was read: that read.
+        const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? "compact" : "full";
+        const seen = kind ? this.seen.get(kind) : undefined;
+        if (seen && (await this.unchanged(seen))) return { view: seen.view, again: true };
+        if (kind) this.seen.delete(kind);
+        // Right after an action the page was already waited for.
+        if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
+        // The page's token before the read and after it: the same, the read is of that page and can be given again.
+        const frames = this.liveFrames();
+        const url = this.page.url();
+        const marks = kind ? await this.marks("start") : undefined;
+        const view = await this.lookNow(options);
+        if (kind && marks?.length && marks.every(isMark)) {
+          const after = await this.marks("check");
+          const now = this.liveFrames();
+          if (after && same(after, marks) && now.length === frames.length && now.every((f, i) => f === frames[i]) && this.page.url() === url)
+            this.seen.set(kind, { view, marks, frames, urls: frames.map((f) => f.url()), url });
+        }
+        return { view, again: false };
+      },
+      (r) => (r.again ? "unchanged" : undefined),
+    ).then((r) => r.view);
+  }
+
+  /** The frames of the tab now, in order. */
+  private liveFrames(): Frame[] {
+    return this.page.frames().filter((f) => !f.isDetached());
+  }
+
+  /**
+   * The page's change token in each frame (pageWatch), in the order of liveFrames; undefined when the frames changed
+   * meanwhile. "start" puts the watch in where it is not yet.
+   */
+  private async marks(op: "start" | "check"): Promise<string[] | undefined> {
+    return this.phases.time("watch", async () => {
+      const frames = this.liveFrames();
+      const out: string[] = [];
+      for (const f of frames) out.push(String((await within(f.evaluate(pageWatch, { op, ignore: TARGET_ATTR }).catch(() => ""), 2000, "")) ?? ""));
+      const now = this.liveFrames();
+      return now.length === frames.length && now.every((f, i) => f === frames[i]) ? out : undefined;
+    });
+  }
+
+  /**
+   * Is the page as it was when `seen` was read? Its address, its frames (the same ones, at the same addresses), each
+   * frame's change token, and nothing pending or busy in a UI5 frame (ui5Idle's quick look). Anything that cannot
+   * tell: no.
+   */
+  private async unchanged(seen: Seen): Promise<boolean> {
+    try {
+      if (this.page.url() !== seen.url) return false;
+      const frames = this.liveFrames();
+      if (frames.length !== seen.frames.length || frames.some((f, i) => f !== seen.frames[i] || f.url() !== seen.urls[i])) return false;
+      const marks = await this.marks("check");
+      if (!marks || !same(marks, seen.marks)) return false;
+      for (const f of frames) {
+        const r = await within(f.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: this.recordReplay, quick: true }).catch(() => "busy"), 2000, "busy");
+        if (r !== "idle" && r !== "no UI5") return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async lookNow(options: LookOptions): Promise<string> {
     const info = await this.refresh();
     const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
-    await this.tablesLoaded(ui5);
+    await this.phases.time("tables", () => this.tablesLoaded(ui5));
     const head = [
       "FIORI",
       info.transaction ?? "",
@@ -1041,9 +1204,9 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      let r = await f
+      let r = await this.phases.time("read", () => f
         .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
-        .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`);
+        .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`));
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172).
@@ -1079,11 +1242,11 @@ export class FioriDriver implements Driver {
       parts.push("[SAPUI5 is not running in this tab: a logon page, or the app is still loading]");
     }
     for (const f of wf) {
-      const r = await webguiLookInFrame(f, options.compact).catch((e: Error) => `[Web GUI frame error] ${e.message.split("\n")[0]}`);
+      const r = await this.phases.time("read", () => webguiLookInFrame(f, options.compact).catch((e: Error) => `[Web GUI frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBGUI_MARK} (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)\n${r.replace(/\s+$/, "")}`);
     }
     for (const f of wd) {
-      const r = await webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`);
+      const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
@@ -1355,7 +1518,11 @@ export class FioriDriver implements Driver {
     if (await this.onLogon()) throw new ActionError(LOGON_REFUSAL);
   }
 
-  async assess(action: Action, options: AssessOptions = {}): Promise<Assessment> {
+  assess(action: Action, options: AssessOptions = {}): Promise<Assessment> {
+    return this.phases.time("assess", () => this.assessNow(action, options));
+  }
+
+  private async assessNow(action: Action, options: AssessOptions): Promise<Assessment> {
     await this.refuseLogon();
     const a = await this.assessHere(action, options);
     return action.do === "open" ? a : this.refuseUnsureStart(a);
@@ -1613,7 +1780,18 @@ export class FioriDriver implements Driver {
     return this.inPage;
   }
 
-  async act(action: Action): Promise<string> {
+  act(action: Action): Promise<string> {
+    // What the page showed before is not given again after an action of the session's own, whatever the page says.
+    this.seen.clear();
+    this.actAt = this.page.url();
+    this.actInFrame = false;
+    return this.phases.time("act", () => this.actNow(action)).finally(() => {
+      this.actAt = undefined;
+      this.actInFrame = false;
+    });
+  }
+
+  private async actNow(action: Action): Promise<string> {
     this.inPage = false;
     // A step of the session's own may move it to another object or draft: the hand-over of Edit or Create is over. A
     // draft of that app on screen before the step is the one the user opened for it: claimed first.
@@ -1657,6 +1835,7 @@ export class FioriDriver implements Driver {
     const wdf = await this.toWebdynpro(action, wd);
     if (wdf) {
       await this.checkedFrame();
+      this.actInFrame = true;
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
@@ -1664,6 +1843,7 @@ export class FioriDriver implements Driver {
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
       await this.checkedFrame();
+      this.actInFrame = true;
       const note = await webguiActInFrame(frame, action);
       this.inPage = webguiSessionOf(frame).stayedInPage;
       await this.idle();
@@ -1822,7 +2002,12 @@ export class FioriDriver implements Driver {
       await unmark();
     }
     let idle = await this.idle();
-    if (op === "click" || op === "dblclick") idle = await this.routeSettled(addressBefore, creates, idle);
+    // A press's route may begin after the autowaiter said idle (a timer it does not count, the launchpad resolving an
+    // intent): its address is watched as long as the fixed wait it left out lasted.
+    if (op === "click" || op === "dblclick") {
+      const grace = this.settledFast ? SETTLE_FIXED_MS : 0;
+      idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle, grace));
+    }
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
     return `${action.do} ${r.note}${said}; ${idle}`;
@@ -1833,16 +2018,17 @@ export class FioriDriver implements Driver {
    * as the draft gets its keys): until the address has stayed the same for ROUTE_QUIET_MS, then idle again; at most
    * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
-   * the next Enter was refused as "the screen changed after it was judged" (that refusal stays).
+   * the next Enter was refused as "the screen changed after it was judged" (that refusal stays). Any press is
+   * watched `graceMs` for its route to begin.
    */
-  private async routeSettled(before: string, creates: boolean, idle: string): Promise<string> {
+  private async routeSettled(before: string, creates: boolean, idle: string, graceMs = 0): Promise<string> {
     const t0 = Date.now();
     let last = route(this.page.url());
     let since = last === before ? 0 : t0;
     for (;;) {
       const now = Date.now();
       if (since && now - since >= ROUTE_QUIET_MS) break;
-      if (!since && (!creates || now - t0 >= ROUTE_START_MS)) return idle;
+      if (!since && (creates ? now - t0 >= ROUTE_START_MS : now - t0 >= graceMs)) return idle;
       if (now - t0 >= ROUTE_MAX_MS) break;
       if (!since && creates) {
         const { ui5 } = await this.frames();
@@ -2086,6 +2272,11 @@ export class FioriDriver implements Driver {
       { num: null as string | null, date: null as string | null },
     );
     return notationOfCodes(r.num, r.date);
+  }
+
+  /** Where the time of the calls since `since` went, by phase (SAP_TIMINGS=on, or "timing":true). */
+  timing(since?: number): string | undefined {
+    return this.phases.text(since);
   }
 
   screenshot(): Promise<Buffer> {
