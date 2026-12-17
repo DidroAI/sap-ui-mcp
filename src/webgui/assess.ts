@@ -1199,7 +1199,7 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
       const named = (t: string) => withoutShortcuts(t).trim().toLowerCase();
       const entry = scene.menus.find((m) => named(m.text) === named(name)) ?? { sid: "", text: name, key: "" };
       const a = assessMenu(entry, scene.menus, ctx, scene);
-      return { ...a, reason: `${a.reason} (${how} is its function code)`, functionCode: true };
+      return { ...a, reason: `${a.reason || `menu entry "${name}"`} (${how} is its function code)`, functionCode: true };
     }
   }
 }

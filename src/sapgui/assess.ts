@@ -653,7 +653,7 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
       const name = menuCodeEntry(screen.program, code, screen.language);
       if (!name) return { ...commit(SCREEN_CODE(how)), functionCode: true };
       const a = assessMenu(screen, { id: "", type: "GuiMenu", name: "", text: name, tip: "" } as Control);
-      return { ...a, reason: `${a.reason} (${how} is its function code)`, functionCode: true };
+      return { ...a, reason: `${a.reason || `menu entry "${name}"`} (${how} is its function code)`, functionCode: true };
     }
   }
 }
