@@ -32,7 +32,7 @@ import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, e
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -398,6 +398,9 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (bodyButton(screen, b) && selectButton(screen.program, sapName(b.id), b.text, b.tip)) return { risk: "navigate", reason: `${named} loads or selects what the screen shows` };
   // A monitor's button that opens its selection screen for one kind of list (MONITOR_BUTTONS: VL06O's).
   if (bodyButton(screen, b) && monitorButton(screen.program, sapName(b.id), b.text, b.tip)) return { risk: "navigate", reason: `${named} opens the monitor's selection screen for a list` };
+  // A button of an initial screen that goes to another transaction (TRANSACTION_BUTTONS: SQVI's "SAP Query"), judged there again.
+  const goes = bodyButton(screen, b) ? transactionButton(screen.program, sapName(b.id), b.text, b.tip) : undefined;
+  if (goes) return { risk: "navigate", reason: `${named} goes to transaction ${goes}, where each action is judged again` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (searchButton(b.id) && !actWord(...[b.text, b.tip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
   if (b.id.startsWith(`${screen.activeWindow}/`) && discardQuestion(screen)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };

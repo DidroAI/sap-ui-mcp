@@ -27,10 +27,10 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
-import { buttonKey, closes, commit, editingScreen, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, opensObject, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { vkey, vkeyNumber } from "./keys.js";
@@ -417,6 +417,41 @@ function commitQuestion(windows: ViewWindow[], language?: string): string | unde
   return asked;
 }
 
+/** The html[n] element of a viewer that the action names by its text ("button": "Input Help"), as a hint: `, such as {"do":"press","id":"html[3]"} ("Input Help")`. */
+function viewerElementNamed(view: string, action: Action): string {
+  const wanted = [action.button, action.value].filter((v): v is string => typeof v === "string" && !!v.trim()).map((v) => v.trim().toLowerCase());
+  if (!wanted.length) return "";
+  for (const line of view.split("\n")) {
+    const m = /^\s*(html\[\d+\])\s{2}(?:button|link)\s{2}(.+?)\s*$/.exec(line);
+    if (m && wanted.includes(m[2]!.toLowerCase())) return `, such as {"do":"press","id":"${m[1]}"} (${quote(m[2]!)})`;
+  }
+  return "";
+}
+
+/**
+ * Yes in the body of the top popup in ST05 (DISPLAY_QUESTION_TRANSACTIONS), when the popup's only question asks to
+ * display something (asksToDisplay), the screen behind it only displays (isDisplayScreen) and the popup offers no Save.
+ * Only there: a popup's other sentences may say that Yes writes in words the lists do not hold ("The documents are then
+ * posted."), so elsewhere Yes stays refused.
+ */
+const DISPLAY_QUESTION_TRANSACTIONS: ReadonlySet<string> = new Set(["ST05"]);
+/** Programs whose popup lists table fields to choose (SE16's "Select Fields for Selection", SAPLSETB): see popupSays. */
+const FIELD_CHOICE_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSETB"]);
+function displayQuestionYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
+  if (!DISPLAY_QUESTION_TRANSACTIONS.has(scene.transaction.trim().toUpperCase())) return false;
+  const top = topOf(scene.windows);
+  if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button" || !control.id.includes("/usr/")) return false;
+  if (!yesText().test(bareText(text).trim())) return false;
+  const says = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
+  if (!asksToDisplay(ctx.language, says) || !isDisplayScreen(scene, ctx)) return false;
+  return !top.controls.some((c) => {
+    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
+    const key = buttonKey(c.id);
+    const sc = shortcutOf(c.text);
+    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
+  });
+}
+
 /** The text an HTML viewer of a popup shows (POPUP_TO_CONFIRM writes its question there), as one text. */
 const viewerText = (w: ViewWindow): string[] => w.controls.filter((c) => c.kind === "html-viewer").flatMap((c) => c.lines ?? []);
 
@@ -563,11 +598,20 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
   return control.window === 0 && control.kind === "button" && own && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
 }
 
-/** The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks. */
-function popupSays(w: ViewWindow): string[] {
+/**
+ * The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks.
+ * `program`: the scene's program; on SE16's field choice (FIELD_CHOICE_PROGRAMS) the rows that offer a table field are
+ * left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
+ */
+function popupSays(w: ViewWindow, program: string): string[] {
   const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
+  // The rows of SE16's list of table fields to choose name fields, not what the popup does (fieldChoiceRows).
+  const choice = FIELD_CHOICE_PROGRAMS.has(program.trim().toUpperCase())
+    ? fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })))
+    : new Set<string>();
+  const chosen = (c: ViewControl) => choice.has(listRow(c.id) ?? "");
   return [
-    ...w.controls.filter((c) => c.kind === "label" && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
+    ...w.controls.filter((c) => c.kind === "label" && !chosen(c) && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
     ...w.controls.filter((c) => c.kind === "field").map((c) => /= "(.*?)"/.exec(c.text)?.[1] ?? ""),
     ...viewerText(w),
   ].filter((t) => t.trim());
@@ -590,7 +634,7 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!isDisplayScreen(scene, ctx)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on, whatever its Enter is called. A field's label names the field; its value and the rest count.
-  if (commitQuestion(scene.windows, ctx.language) || popupSays(top).some((t) => commitWord(t) || actWord(t))) return false;
+  if (commitQuestion(scene.windows, ctx.language) || popupSays(top, scene.program).some((t) => commitWord(t) || actWord(t))) return false;
   return !top.controls.some((c) => {
     if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
     const key = buttonKey(c.id);
@@ -778,6 +822,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // FB03's "Document Header" popup: its Enter, "Continue/Confirm (Enter)", goes on from a popup over a screen that only
   // displays (field test 2026-12-16): "Confirm" there is the name of Enter, as on a message popup.
   if (control && continuesOrConfirms(bareText(text)) && displayPopupEnter(control, text, scene, ctx)) return navigate(`${named} goes on from a popup over a screen that only displays`);
+  // Yes on a popup whose only question asks to display something, over a screen that only displays (asksToDisplay:
+  // ST05's "Do you want to display the available trace records?").
+  if (control && displayQuestionYes(control, text, scene, ctx)) return navigate(`${named} answers a question that only asks to display, over a screen that only displays`);
   if (commitWord(text)) return commit(named);
   if (control && control.window > 0 && control.kind === "button") {
     const asked = commitQuestion(scene.windows, ctx.language);
@@ -830,6 +877,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (control && bodyButton(control) && selectButton(scene.program, sapName(control.id), text)) return navigate(`${named} loads or selects what the screen shows`);
   // A monitor's button that opens its selection screen for one kind of list (MONITOR_BUTTONS: VL06O's).
   if (control && bodyButton(control) && monitorButton(scene.program, sapName(control.id), text)) return navigate(`${named} opens the monitor's selection screen for a list`);
+  // A button of an initial screen that goes to another transaction (TRANSACTION_BUTTONS: SQVI's "SAP Query"), judged there again.
+  const goes = control && bodyButton(control) ? transactionButton(scene.program, sapName(control.id), text) : undefined;
+  if (goes) return navigate(`${named} goes to transaction ${goes}, where each action is judged again`);
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (control && control.kind === "button" && searchButton(control.id) && !actWord(withoutShortcuts(text).trim().replace(/^start$/i, ""))) return navigate(`${named} starts a search`);
   // An answer to "Data will be lost..." (discardQuestion) discards the input or keeps it.
@@ -1363,7 +1413,12 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       }
       // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.
       // The reader refuses it (reader.ts `viewerClick`); the viewer's elements are pressed by their own ids.
-      if (acts && control.kind === "html-viewer") return commit(`${action.do} on the HTML viewer ${control.id} would click whatever its page shows in the middle: press one of its elements by its html[n] id`);
+      // No write is meant there and none can be handed over (field test 2026-12-17: SE80's viewer pressed with
+      // "button": "Input Help"): the refusal names the element to press instead of asking the user to press the viewer.
+      if (acts && control.kind === "html-viewer") {
+        const reason = `${action.do} on the HTML viewer ${control.id} would click whatever its page shows in the middle: press one of its elements by its html[n] id`;
+        return { ...commit(reason), refusal: `Nothing was sent: ${reason}${viewerElementNamed(view, action)}.` };
+      }
       // A double-click is F2 to SAP (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
       const f2 = doubleClick(action, control, scene, ctx);
       if (f2) return f2;
