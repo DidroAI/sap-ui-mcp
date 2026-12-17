@@ -375,11 +375,63 @@ export function onlyColumns(page: Page, cols: string[]): Page {
 }
 
 /** The cells of a list line as pageOf writes them: "AA {3} | 1.000,00 {53}". */
-const listCells = (body: string): { text: string; c: number }[] =>
+export const listCells = (body: string): { text: string; c: number }[] =>
   body.split(" | ").flatMap((cell) => {
     const m = /^(.*) \{(\d+)\}$/.exec(cell);
     return m ? [{ text: m[1] ?? "", c: Number(m[2]) }] : [];
   });
+
+/** A list's column: a title of its heading, from its position to the next title's. */
+export interface ListSpan {
+  title: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * The heading of a list among its title lines, and its columns. The heading is a run of title lines one under the
+ * other: the last run that names a column of `want`, else the last run (the one right above the rows). The lines
+ * above it, apart from it by a blank line, are the list's header ("Table: T024", "Displayed Fields: 8 of 9", SM37's
+ * selection), and they name no column. Before, each of their cells was a column too: "T024 {16}" cut SE16's EKNAM
+ * {15} to one character, "Chef,H. {15}" went to "T024", and "EKNAM=Chef,H." answered "no row matches (all rows
+ * read)" on T024's row 0 (release check 0.8.0, SAP-198).
+ */
+export function listHeading(titles: string[], want: string[]): { heads: { text: string; c: number }[]; spans: ListSpan[] } {
+  const TITLE = /^ {2}title (\d+): (.*)$/;
+  const lines = titles.map((t) => {
+    const m = TITLE.exec(t);
+    return { n: m ? Number(m[1]) : Number.NaN, cells: listCells(m ? (m[2] ?? "") : t.replace(/^ {2}title \d+: /, "")) };
+  });
+  let use = lines;
+  if (lines.length > 1 && lines.every((l) => !Number.isNaN(l.n))) {
+    const runs: (typeof lines)[] = [];
+    for (const l of [...lines].sort((a, b) => a.n - b.n)) {
+      const run = runs.at(-1);
+      if (run && l.n === (run.at(-1)?.n ?? Number.NaN) + 1) run.push(l);
+      else runs.push([l]);
+    }
+    const names = (run: typeof lines) => run.some((l) => l.cells.some((c) => want.includes(c.text.trim().toLowerCase())));
+    const withCells = runs.filter((run) => run.some((l) => l.cells.length));
+    use = withCells.filter(names).at(-1) ?? withCells.at(-1) ?? lines;
+  }
+  const heads = use.flatMap((l) => l.cells).sort((a, b) => a.c - b.c);
+  return { heads, spans: heads.map((h, i) => ({ title: h.text, from: h.c, to: heads[i + 1]?.c ?? Number.MAX_SAFE_INTEGER })) };
+}
+
+/** The column of `spans` a list cell overlaps most (amounts are aligned right). */
+export function listColumnOf<S extends { from: number; to: number }>(cell: { text: string; c: number }, spans: S[]): S | undefined {
+  const end = cell.c + Math.max(1, cell.text.length);
+  let best: S | undefined;
+  let most = 0;
+  for (const s of spans) {
+    const overlap = Math.min(end, s.to) - Math.max(cell.c, s.from);
+    if (overlap > most) {
+      most = overlap;
+      best = s;
+    }
+  }
+  return best;
+}
 
 /**
  * Keeps only some columns of a list (FBL5N "Type,DocumentNo"; before, `cols`
@@ -390,10 +442,7 @@ const listCells = (body: string): { text: string; c: number }[] =>
  * that hold none of the columns (totals, the item lines of ME2L) are left out.
  */
 function listOnly(page: Page, cols: string[], want: string[]): Page {
-  const heads = page.titles
-    .flatMap((t) => listCells(t.replace(/^ {2}title \d+: /, "")))
-    .sort((a, b) => a.c - b.c);
-  const spans = heads.map((h, i) => ({ title: h.text, from: h.c, to: heads[i + 1]?.c ?? Number.MAX_SAFE_INTEGER }));
+  const { heads, spans } = listHeading(page.titles, want);
   const picked: { from: number; to: number }[] = [];
   for (const w of want) {
     const byTitle = spans.filter((s) => s.title.toLowerCase() === w);
@@ -405,19 +454,7 @@ function listOnly(page: Page, cols: string[], want: string[]): Page {
       ...page,
       said: `no column ${cols.map((c) => c.trim()).join(", ")} in this list, so every column is here: name a column by a title of the list's heading${heads.length ? ` (${heads.map((h) => `${h.text} {${h.c}}`).join(", ")})` : ""} or by its position, the number in braces after a value`,
     };
-  const columnOf = (cell: { text: string; c: number }) => {
-    const end = cell.c + Math.max(1, cell.text.length);
-    let best: { from: number; to: number } | undefined;
-    let most = 0;
-    for (const s of spans.length ? spans : picked) {
-      const overlap = Math.min(end, s.to) - Math.max(cell.c, s.from);
-      if (overlap > most) {
-        most = overlap;
-        best = s;
-      }
-    }
-    return best;
-  };
+  const columnOf = (cell: { text: string; c: number }) => listColumnOf(cell, spans.length ? spans : picked);
   const keep = (cell: { text: string; c: number }) => picked.some((p) => (spans.includes(p as (typeof spans)[number]) ? columnOf(cell) === p : cell.c === p.from));
   let dropped = 0;
   const rows = page.rows.flatMap((r) => {
