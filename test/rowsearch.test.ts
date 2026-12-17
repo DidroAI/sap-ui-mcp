@@ -859,11 +859,13 @@ describe("a ticked checkbox is found, and a cell the search cannot read is never
   test("a grid's icon: by its code; by its quick info; a text against a code without one is said not compared", async () => {
     const read = grid([["1", "", "@08\\QReleased@"], ["2", "", "@0A@"]]);
     const code = await searchRows(read, G, "Status=@0A@", 0, 1);
-    expect(rowsOf(code.text)).toEqual(["  row 1: 2 |  | @0A@"]);
+    // Blocked is empty in every row found: named in the head, not repeated (SAP-161).
+    expect(rowsOf(code.text)).toEqual(["  row 1: 2 | @0A@"]);
+    expect(code.text).toContain("columns: VBELN=Order | ICON=Status; empty in these rows: FLAG=Blocked");
     expect(code.text).toContain("1 row matches among rows 0 to 1 (all rows read)");
-    expect(rowsOf((await searchRows(read, G, "Status=@08@", 0, 1)).text)).toEqual(["  row 0: 1 |  | @08\\QReleased@"]);
+    expect(rowsOf((await searchRows(read, G, "Status=@08@", 0, 1)).text)).toEqual(["  row 0: 1 | @08\\QReleased@"]);
     expect((await searchRows(read, G, "Status=@0B@", 0, 1)).text).toContain("no row matches among rows 0 to 1 (all rows read)");
-    expect(rowsOf((await searchRows(read, G, "Status=Released", 0, 1)).text)).toEqual(["  row 0: 1 |  | @08\\QReleased@"]);
+    expect(rowsOf((await searchRows(read, G, "Status=Released", 0, 1)).text)).toEqual(["  row 0: 1 | @08\\QReleased@"]);
     const r = await searchRows(read, G, "Status=Locked", 0, 1);
     expect(r.found).toBe(0);
     expect(r.text).not.toContain("no row matches");

@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -213,6 +213,12 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const extras: { line: number; add: (shown: string) => string }[] = [];
     /** The look steps that ran after an action, with the screen right after each: the answer's screen leaves out what they printed when it is that screen still (sinceLooks). */
     const looks: (LookStep & { view: string })[] = [];
+    /** Where each table control began in the last view that showed it; the tables an action moved (not the agent's scroll or row), by that action (SAP-161). */
+    const tops = new Map<string, TableTop>();
+    const moved = new Map<string, { n: number; top: TableTop }>();
+    const seenTops = (v: string) => {
+      for (const [t, top] of tableTops(v)) tops.set(t, top);
+    };
     for (const [i, s] of steps.entries()) {
       const n = s.n;
       const what = `action ${n} (${actionText(s.action)})`;
@@ -239,6 +245,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           // that changed more (a popup, another screen, a status) ends the batch before the next action.
           if (before) {
             view = await settled(d);
+            seenTops(view);
             const now = parseScreen(view);
             const changed = readChanged(before, now);
             const next = steps.slice(i + 1).find((x) => !x.read);
@@ -265,6 +272,12 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       }
       if (inError !== undefined && !TYPES_IN.has(s.action.do) && !isEnter(s.action)) {
         end = { why: "status", text: `${what} did not run: SAP shows "E: ${inError}" and it does more than type into that screen. Read the screen below, then send it again`, error: false, next: n };
+        break;
+      }
+      // A row of a table an action of this batch moved, out of view now: the agent named it before it saw the table move.
+      const away = before ? movedRow(s.action, before.text, moved) : undefined;
+      if (away) {
+        end = { why: "moved", text: `${what} did not run: ${away}`, error: false, next: n };
         break;
       }
       let j: Awaited<ReturnType<typeof judge>>;
@@ -306,6 +319,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       if (!start) {
         const seen = views.last(id);
         start = seen === undefined ? before : parseScreen(seen);
+        seenTops(start.text);
+        seenTops(before.text);
       }
       const blind =
         j.assessment.risk === "commit"
@@ -444,6 +459,18 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         }
       }
       const after = parseScreen(view);
+      // A table this action moved and the agent did not (SAP's Position, an Enter): where it begins now, on the step's
+      // line, as later steps that name its rows are checked against it (movedRow).
+      for (const [t, top] of tableTops(view)) {
+        const prev = tops.get(t);
+        const own = typeof acting.id === "string" && (acting.do === "scroll" || acting.row !== undefined) && (tableKey(acting.id) === t || (before !== undefined && rowTable(acting.id, before.text) === t));
+        if (own) moved.delete(t);
+        else if (prev ? prev.first !== top.first : top.first > 0) {
+          moved.set(t, { n, top });
+          lines[lines.length - 1] += ` (${t} now starts at row ${top.first}${top.row ? `: ${top.row}` : ""})`;
+        }
+        tops.set(t, top);
+      }
       // The next action, past any read steps: reads do not count as what follows (they act on nothing).
       const next = steps.slice(i + 1).find((x) => !x.read);
       // A tab SAP did not open, what a popup an okcode raised says: on the step's line. Steps meant for that tab wait.

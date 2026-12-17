@@ -530,3 +530,99 @@ export class NotRun extends ActionError {
     super(message);
   }
 }
+
+/** Where a table control of a view begins: the first row it shows (numbered in the whole table), how many it shows, that row's text. */
+export interface TableTop {
+  first: number;
+  visible: number;
+  row?: string;
+}
+
+/** The table controls of a view, by id (tableKey), with where each begins (SAP-161). */
+export function tableTops(view: string): Map<string, TableTop> {
+  const out = new Map<string, TableTop>();
+  const lines = view.split("\n");
+  lines.forEach((l, i) => {
+    const m = /^(\S+) {2}table {2}rows \d+ \(visible (\d+)(?:, first (\d+))?\)/.exec(l);
+    if (!m) return;
+    const first = Number(m[3] ?? 0);
+    let row: string | undefined;
+    for (let k = i + 1; k < lines.length && (lines[k] ?? "").startsWith("  "); k++) {
+      const r = /^ {2}row (\d+)(?: \((?:selected|total)\))*: (.*)$/.exec(lines[k] ?? "");
+      if (r && Number(r[1]) === first) {
+        row = r[2];
+        break;
+      }
+    }
+    // By the id's last part: a full view writes "wnd[0]/usr/tblX", a compact one "tblX".
+    out.set(tableKey(m[1] ?? ""), { first, visible: Number(m[2]), ...(row !== undefined ? { row } : {}) });
+  });
+  return out;
+}
+
+/** A table control's id as tableTops keys it: its last part ("tblX" of "wnd[0]/usr/tblX"). */
+export const tableKey = (id: string): string => id.trim().split("/").pop() ?? "";
+
+/** A cell's kind before its field: "txt" of "txtV_TVAK-AUART". */
+const CELL_KIND = /^(?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%/])/;
+
+/**
+ * The table control (tableKey) an action's id names with a "row", in a view: the table's id, a path through it
+ * ("wnd[0]/usr/tblX/txtV_TVAK-AUART"), or one of its columns ("txtV_TVAK-AUART", "V_TVAK-AUART"), which SAP GUI's
+ * driver sends to that table's row (sapgui/index.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
+ * the view, not a table's row: undefined, as for an id no table of the view holds or more than one does.
+ */
+export function rowTable(id: string, view: string): string | undefined {
+  const tops = tableTops(view);
+  const parts = id.trim().split("/");
+  const last = parts[parts.length - 1] ?? "";
+  if (tops.has(last)) return last;
+  if (/\[\d+,\d+\]$/.test(last)) return undefined;
+  const through = parts.slice(0, -1).find((p) => tops.has(p));
+  if (through) return through;
+  const field = last.replace(CELL_KIND, "");
+  if (!field) return undefined;
+  // The columns of each table: from a compact view's legend ("columns: 0 SaTy=txtV_TVAK-AUART (read-only), ...") and
+  // a full view's cell ids ("wnd[0]/usr/tblX/txtV_TVAK-AUART[0,5]  field ...").
+  const holds = new Set<string>();
+  let cur: string | undefined;
+  for (const l of view.split("\n")) {
+    const t = /^(\S+) {2}table {2}rows /.exec(l);
+    if (t) {
+      cur = tableKey(t[1] ?? "");
+      continue;
+    }
+    if (cur && l.startsWith("  ")) {
+      for (const m of l.matchAll(/=((?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)[A-Z0-9_%/-]+)/g)) if ((m[1] ?? "").replace(CELL_KIND, "") === field) holds.add(cur);
+      continue;
+    }
+    cur = undefined;
+    const c = /^(\S+)\[\d+,\d+\] /.exec(l);
+    if (!c) continue;
+    const cp = (c[1] ?? "").split("/");
+    const table = cp.slice(0, -1).find((p) => tops.has(p));
+    if (table && (cp[cp.length - 1] ?? "").replace(CELL_KIND, "") === field) holds.add(table);
+  }
+  return holds.size === 1 ? [...holds][0] : undefined;
+}
+
+/**
+ * Why a step that names a row of a table must not run: an action before it in the batch moved the table (SAP's
+ * Position, an Enter), and the row is not in view now. The agent wrote the row before it saw where the table went:
+ * after Position and Enter, "select row 0" took row 0 of the table, "01", for the row at the top, "OR", and opened its
+ * details (VOV8 and V/08, open-ended set 2026-12-16, SAP-161). Only a row that may be counted from the top of the
+ * view, or is above it, is stopped. Undefined when the row may be acted on.
+ */
+export function movedRow(action: { id?: unknown; row?: unknown }, view: string, moved: Map<string, { n: number; top: TableTop }>): string | undefined {
+  if (typeof action.id !== "string" || action.row === undefined || action.row === null || !/^\d+$/.test(String(action.row).trim())) return undefined;
+  const table = rowTable(action.id, view);
+  const m = table === undefined ? undefined : moved.get(table);
+  const now = table === undefined ? undefined : tableTops(view).get(table);
+  // Back at its first row, the table numbers its rows from the top of the view: nothing to mistake.
+  if (!m || !now || now.first === 0) return undefined;
+  // A number that may count from the top of the view (0 to visible - 1), or one above the new top. A row further down
+  // the agent knows from a read or a search, which number rows in the whole table (Back to a list SAP left scrolled).
+  const row = Number(action.row);
+  if (row >= Math.max(now.first, now.visible)) return undefined;
+  return `action ${m.n} moved ${table} to row ${now.first}${now.row ? ` (${now.row})` : ""} after row ${row} was written. Rows are numbered from the table's first row, not from the top of the view: the row at the top is row ${now.first}`;
+}
