@@ -88,3 +88,25 @@ export const savesVariant = (...texts: (string | undefined)[]) => texts.some((t)
 export function withEditing(a: Assessment, editing: boolean | undefined): Assessment {
   return a.risk === "commit" && editing !== undefined && a.editing === undefined ? { ...a, editing } : a;
 }
+
+/**
+ * The rows of a popup's list that offer a table field to choose: a checkbox, the field's SAP name and its description
+ * on one line (SE16's "Select Fields for Selection": "[x] | KUNNR | Customer"). Their cells name fields of the table
+ * ("Credit check: Status / block" in T691F, field test 2026-12-17); they say nothing about what the popup does. Cells
+ * by their list ids (usr/chk[col,row], usr/lbl[col,row]); `checkbox` says which cells are checkboxes.
+ */
+export function fieldChoiceRows(cells: { id: string; text: string; checkbox: boolean }[]): Set<string> {
+  const at = (id: string) => /\/usr\/(chk|lbl)\[(\d+),(\d+)\]$/.exec(id);
+  const boxes = new Set<string>();
+  const names = new Set<string>();
+  for (const c of cells) {
+    const m = at(c.id);
+    if (!m) continue;
+    if (c.checkbox && m[1] === "chk") boxes.add(m[3]!);
+    else if (!c.checkbox && m[1] === "lbl" && /^(?:\/[A-Z0-9_]+\/)?[A-Z][A-Z0-9_]*$/.test(c.text.trim())) names.add(m[3]!);
+  }
+  return new Set([...boxes].filter((r) => names.has(r)));
+}
+
+/** The row of a list cell (usr/lbl[col,row], usr/chk[col,row]), if it is one. */
+export const listRow = (id: string): string | undefined => /\/usr\/(?:chk|lbl)\[\d+,(\d+)\]$/.exec(id)?.[1];

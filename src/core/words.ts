@@ -306,12 +306,13 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   { means: "find", words: { en: ["find", "search"], de: ["suchen", "weitersuchen", "finden"], fr: ["rechercher", "chercher"], es: ["buscar"] } },
   { means: "help", words: { en: ["help"], de: ["hilfe"], fr: ["aide"], es: ["ayuda"] } },
   {
-    // Menu entries that only show information (System > Status, Environment > Document flow).
+    // Menu entries that only show information (System > Status, Environment > Document flow). "Document list": FB03's
+    // "Document List (Create Document List/Find Documents)" opens the document list report (field test 2026-12-17).
     // "Change status" and the like are commit words, which are checked first.
     means: "show information",
     words: {
-      en: ["status", "overview", "information", "info", "technical information", "document flow", "history", "where-used list", "documentation"],
-      de: ["status", "übersicht", "information", "informationen", "technische information", "belegfluss", "historie", "verwendungsnachweis", "dokumentation"],
+      en: ["status", "overview", "information", "info", "technical information", "document flow", "history", "where-used list", "documentation", "document list"],
+      de: ["status", "übersicht", "information", "informationen", "technische information", "belegfluss", "historie", "verwendungsnachweis", "dokumentation", "belegliste"],
       fr: ["statut", "aperçu", "vue d'ensemble", "information", "informations", "flux de documents", "historique", "cas d'emploi", "documentation"],
       es: ["status", "estado", "resumen", "información", "flujo de documentos", "historial", "lista de utilización", "documentación"],
     },
@@ -509,15 +510,17 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   {
     // Whole labels only (WHOLE_LABEL): a Basis monitor's button that shows the state of the system and changes nothing
     // (field test 2026-12-16): STMS's "Transport Routes" opens the routes in display mode (changing them is a mode
-    // switch of its own, with a lock), SM66's "Active Work Processes Only" filters the list it shows. With any other
-    // word ("Change Transport Routes") the label is judged by that word. SM59's "Connection Test" stays refused: it
-    // starts the registered program, sends a request or logs on (#179).
+    // switch of its own, with a lock), SM66's "Active Work Processes Only" filters the list it shows and, pressed, the
+    // same button reads "All Work Processes" and shows them all again (field test 2026-12-17). ST22's "Statistics (F6)"
+    // shows the counts of the runtime errors. With any other word ("Change Transport Routes", "Reset Statistics") the
+    // label is judged by that word. SM59's "Connection Test" stays refused: it starts the registered program, sends a
+    // request or logs on (#179).
     means: "system monitor display",
     words: {
-      en: ["transport routes", "active work processes only"],
-      de: ["transportwege"],
-      fr: [],
-      es: [],
+      en: ["transport routes", "active work processes only", "all work processes", "statistics"],
+      de: ["transportwege", "statistik"],
+      fr: ["statistiques"],
+      es: ["estadísticas"],
     },
   },
   {
@@ -779,7 +782,30 @@ const namesSign = (t: string, m: RegExpExecArray) => /^sign$/i.test(m[0]) && (SI
  * Requests", "Import Queue" stay commits.
  */
 const IMPORT_RECORD = /^\s+(?:overview|history|logs?)(?![\p{L}\p{N}])/iu;
-const namesImportRecord = (t: string, m: RegExpExecArray) => /^import$/i.test(m[0]) && IMPORT_RECORD.test(t.slice(m.index + m[0].length));
+/**
+ * "Display Import Queue (F8)" (STMS's import overview, field test 2026-12-17): the queue of a system, shown. Only after a
+ * display word: "Import Queue" alone stays a commit.
+ */
+const IMPORT_QUEUE_AFTER = /^\s+queues?(?![\p{L}\p{N}])/iu;
+const IMPORT_QUEUE_BEFORE = /(?<![\p{L}\p{N}])(?:display|show)\s+$/iu;
+const namesImportRecord = (t: string, m: RegExpExecArray) =>
+  /^import$/i.test(m[0]) && (IMPORT_RECORD.test(t.slice(m.index + m[0].length)) || (IMPORT_QUEUE_AFTER.test(t.slice(m.index + m[0].length)) && IMPORT_QUEUE_BEFORE.test(t.slice(0, m.index))));
+
+/**
+ * "Complete" after "not be": "trace may not be complete" (ST05's popup "Trace may be incomplete", field test
+ * 2026-12-17) says what is missing, as "not complete" does (NEGATION). "Complete the task?", "Is the count complete?",
+ * "The count is complete" stay commits: a Yes there may complete it.
+ */
+const NOT_BE_BEFORE = /(?<![\p{L}\p{N}])not\s+be\s+$/iu;
+const namesState = (t: string, m: RegExpExecArray) => /^complete$/i.test(m[0]) && NOT_BE_BEFORE.test(t.slice(0, m.index));
+
+/**
+ * "Create Document List" (FB03's "Document List (Create Document List/Find Documents)", Shift+F8; field test
+ * 2026-12-17): it opens the selection of the document list report (RFBUEB00), which lists documents and writes
+ * nothing. Only that phrase: "Create" before any other noun stays a commit.
+ */
+const DOCUMENT_LIST_AFTER = /^\s+document\s+list(?![\p{L}\p{N}])/iu;
+const namesDocumentList = (t: string, m: RegExpExecArray) => /^create$/i.test(m[0]) && DOCUMENT_LIST_AFTER.test(t.slice(m.index + m[0].length));
 
 /**
  * SAP-97's meanings: on a button, a menu entry or a key they name what it does ("Transfer", "Sign", "Generate"). In a
@@ -813,7 +839,7 @@ function commitIn(screen: boolean, texts: (string | undefined)[]): string | unde
       for (const { means, re } of COMMIT_RE) {
         if (screen && CONTROL_ONLY.has(means)) continue;
         re.lastIndex = 0;
-        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m) && !namesTransfer(t, m) && !namesSign(t, m)) return means;
+        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m) && !namesState(t, m) && !namesDocumentList(t, m) && !namesTransfer(t, m) && !namesSign(t, m)) return means;
       }
       if (cancelsDocument(t)) return "cancel a document";
     }
@@ -930,6 +956,21 @@ export function displayTitle(language: string | undefined | null, title: string 
   if (!languageCovered(language)) return false;
   const t = clean(title);
   return DISPLAY_TITLE_RE.test(t.replace(QUOTED_NAME_RE, " ")) && !CHANGE_TITLE_RE.test(t) && !screenCommitWord(t.replace(QUOTED_NAME_RE, " "));
+}
+
+/**
+ * A popup's text whose only question asks whether to display something: "Do you want to display the available trace
+ * records?" (ST05's "Trace may be incomplete", field test 2026-12-17), "Möchten Sie die Sätze anzeigen?". Yes shows it.
+ * No commit word anywhere in the text (a reason given beside it, "trace may not be complete", is read too), no word that
+ * acts in the question, and no other question. English and German only.
+ */
+const DISPLAY_QUESTION_RE = /(?<![\p{L}\p{N}])(?:(?:do|would)\s+you\s+(?:want|like)\s+to\s+(?:display|show|view)(?![\p{L}\p{N}])[^?]*\?|(?:möchten|wollen)\s+sie(?![\p{L}\p{N}])[^?]*(?<![\p{L}\p{N}])(?:anzeigen|ansehen)\s*\?)/giu;
+export function asksToDisplay(language: string | undefined | null, text: string | undefined): boolean {
+  if (!["EN", "DE"].includes((language ?? "").trim().toUpperCase())) return false;
+  const t = clean(text).replace(/\s+/g, " ");
+  const questions = [...t.matchAll(DISPLAY_QUESTION_RE)].map((m) => m[0]);
+  if (!questions.length || questions.length !== (t.match(/\?/g) ?? []).length) return false;
+  return !commitWord(t) && !questions.some((q) => actWord(q));
 }
 
 /** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
@@ -1121,6 +1162,18 @@ export const MONITOR_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map
 /** Is this button (its program and SAP name) one of MONITOR_BUTTONS, with no text that writes? */
 export function monitorButton(program: string | undefined, name: string, ...texts: (string | undefined)[]): boolean {
   return !!MONITOR_BUTTONS.get((program ?? "").trim().toUpperCase())?.has(name) && !commitWord(...texts);
+}
+
+/**
+ * Buttons of SAP's own initial screens that go to another transaction, by program and SAP name, with that transaction:
+ * SQVI's "SAP Query" (SAPMS38R SQ01) opens SQ01's initial screen (field test 2026-12-17). That screen is judged again,
+ * as after "/nSQ01". Their texts are read for a commit word or a word that acts.
+ */
+export const TRANSACTION_BUTTONS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([["SAPMS38R", new Map([["SQ01", "SQ01"]])]]);
+/** The transaction this button (its program and SAP name) goes to, if it is one of TRANSACTION_BUTTONS and its texts say nothing that writes or acts. */
+export function transactionButton(program: string | undefined, name: string, ...texts: (string | undefined)[]): string | undefined {
+  const tcode = TRANSACTION_BUTTONS.get((program ?? "").trim().toUpperCase())?.get(name);
+  return tcode && !commitWord(...texts) && !actWord(...texts) ? tcode : undefined;
 }
 
 /**
