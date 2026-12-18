@@ -122,6 +122,15 @@ function ledgerOfScript(env: Record<string, string | undefined> | undefined): Le
   ledger?.hideEnv(process.env);
   return ledger;
 }
+/**
+ * Where a Fiori view is: its app and page (the header's app, the PAGE line) and its popups (each POPUP line, with its
+ * id and title). A field redrawn or a value come in leaves it; another page, a popup opened or closed does not.
+ */
+export function fioriPlace(view: string): string {
+  const lines = view.split("\n");
+  return [lines[0]?.split(/ {2}/)[1] ?? "", ...lines.filter((l) => l.startsWith("PAGE ") || l.startsWith("POPUP "))].join("\n");
+}
+
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
 export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
   pollOverrides.set(options, pollMs);
@@ -482,12 +491,44 @@ export class Sap {
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);
     const t0 = Date.now();
+    /**
+     * A Fiori page that changed after the judgement on the same page (the same app page, the same popups): the late
+     * answer to the step before (SAP-207: MD-01's Create Organization dialog redrew a field from an OData request the
+     * app sent after the wait had ended). The action is judged again, once, on a read that holds still, and runs only
+     * if the guard lets it run there too, on the same control, with no more risk. The new view, or undefined: refused
+     * as before. Not on the other surfaces: there the same dynpro can come back with F8 as Post.
+     */
+    const judgeAgain = async (now: string): Promise<string | undefined> => {
+      if (rated || info.surface !== "fiori" || fioriPlace(judged) !== fioriPlace(now)) return undefined;
+      let view = now;
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, this.pollMs ?? 250));
+        const next = await driver.look({ compact: true });
+        if (next === view) break;
+        view = next;
+        if (i === 7) return undefined;
+      }
+      if (stillWorking(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
+      const again = await driver.assess(action, { writes: this.policy.write });
+      const rank = { read: 0, navigate: 1, commit: 2 } as const;
+      if (rank[again.risk] > rank[assessment.risk] || !decide(this.policy, action, again).run) return undefined;
+      if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
+      return view;
+    };
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
     const run = async () => {
       this.options.signal?.throwIfAborted();
-      const now = await driver.look({ compact: true });
-      const moved = sinceJudged(judged, now)?.why;
+      let now = await driver.look({ compact: true });
+      let moved = sinceJudged(judged, now)?.why;
+      if (moved === "screen") {
+        const view = await judgeAgain(now);
+        if (view !== undefined) {
+          judged = view;
+          now = await driver.look({ compact: true });
+          moved = sinceJudged(judged, now)?.why;
+        }
+      }
       const what = actionText(action);
       if (moved === "screen") throw new ActionError(`The screen changed after ${what} was judged, so nothing was done: it is now ${where(parseScreen(now))}. Look at the screen (sap.look()) before going on.`);
       if (moved === "lost") throw new ActionError(`SAP's answer to the step before ${what} was lost on the connection after it was judged, so nothing was done: look at the screen (sap.look()) before going on.`);
