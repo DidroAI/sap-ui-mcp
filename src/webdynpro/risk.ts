@@ -27,7 +27,8 @@
  *   collapse all, help, settings, export (their menus' entries by their text:
  *   an export to a file reads), the wizard's Previous; its Next (also
  *   a "Next" by text by a roadmap) and the initial screen's Continue only where
- *   they do not finish or edit;
+ *   they do not finish or edit; the Web Dynpro ALV's (SALV_WD_TABLE) Open
+ *   Settings and Export menu, by their stable id too;
  * - an emphasized, accept or reject button: commit;
  * - a link that shows a value ("4711000050") opens it; a button that opens
  *   its menu only opens it (its entries are judged when pressed), but not a
@@ -93,6 +94,8 @@ const ACTIVATION = /^(?:fpm_ca_toolbar_activation_.*|.*_cfg_activation_functions
  */
 const READ_IDS = /^(?:fiori_go|btn_fpm_search|tb_header_fpm_search_\w*_exposed_btn_fpm_search_[0-9a-f]+|fpm_expand_all|fpm_collapse_all|bt_call_help|btnc_fpm_export_new|fpm_ca_header_toolbar_standard_function_help)$/;
 const NAVIGATE_IDS = /^(?:fpm_perso|fiori_hide|fiori_max_nr_results|fiori_lnk_saved_searches|page_header_expand_collapse|fpm_ca_header_toolbar_standard_function_personalize|previous_step_cp)$/;
+/** The Web Dynpro ALV's (SALV_WD_TABLE) Open Settings: it opens ALV's settings dialog, whose Save and OK are judged there. */
+const ALV_SETTINGS = /^salv_wd_settings$/;
 /** The wizard's Next (GAF), and the initial screen's Continue (OVP, OIF): judged with the page. */
 const NEXT_STEP = /^next_step_cp$/;
 const LEAVE_INITIAL = /^fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_\d+$/;
@@ -119,8 +122,11 @@ const PLANNING = words(
     "frachtführerauswahl|optimier\\p{L}*|terminier\\p{L}*|planung|planen|fixier\\p{L}*|\\p{L}*zuordn\\p{L}*|berechn\\p{L}*|ausschreib\\p{L}*|abrechn\\p{L}*|aufteilen|zusammenführen",
   ].join("|"),
 );
-/** FPM's export menu of a list, and its entries that export the list to a file: by their text, not by the menu's id. */
-const EXPORT_MENU = /^btnc_fpm_export_new$/;
+/**
+ * The export menu of a list, FPM's and the Web Dynpro ALV's (SALV_WD_TABLE), and its entries that export the list to a
+ * file: by their text, not by the menu's id.
+ */
+const EXPORT_MENU = /^(?:btnc_fpm_export_new|salv_wd_export)$/;
 const EXPORT_ENTRY = words("export|exportieren|exporter|exportar|spreadsheet|excel|tabellenkalkulation|pdf|csv");
 /** "Yes", in the languages of the word table (core/assess-helpers.ts yesText): it agrees to what a popup asks. */
 const YES = yesText();
@@ -268,6 +274,7 @@ export const RULES: WdaRule[] = [
   // The id says what opening its menu does, not what the menu's entries do: an entry is judged by its text.
   { name: "FPM function that only reads (id)", risk: "read", when: (p) => !p.entry && READ_IDS.test(tail(p)) },
   { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => !p.entry && NAVIGATE_IDS.test(tail(p)) },
+  { name: "opens the settings dialog of the list (id)", risk: "navigate", when: (p) => !p.entry && ALV_SETTINGS.test(tail(p)) },
   { name: "the wizard's step into its last step, where FPM saves", risk: "commit", when: (p) => !p.entry && (NEXT_STEP.test(tail(p)) || nextByText(p)) && finishes(p) },
   { name: "the wizard's next step (id)", risk: "navigate", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) },
   {

@@ -427,3 +427,64 @@ document.addEventListener("keydown", (ev) => {
 </script>
 </body></html>`;
 }
+
+const ALV = "salv_wd_table.ztest_orders.alv:view_table";
+
+/**
+ * A Web Dynpro ALV (SALV_WD_TABLE, S/4HANA shape), as a POWL or a report app draws it: its toolbar (the View dropdown,
+ * Export with its menu, Open Settings), two functions of the app (Refresh, Delete), and its table of 30 orders that
+ * shows 5 at a time. The stable ids of the View dropdown, Open Settings, the table and the app's functions
+ * (`<usage>:view_table.salv_wd_*`, `f_<name>`) are those a live POWL inbox showed (S/4, 2026-12-16); Export's
+ * (`salv_wd_export`) and the settings dialog's are not from a capture. Names and values are made up. With `settings`,
+ * ALV's settings dialog is open on top (its tabs, Save, OK, Cancel).
+ */
+export function wdaAlvPage(options: { settings?: boolean } = {}): string {
+  const rows = Array.from(
+    { length: 30 },
+    (_, i) =>
+      `<tr data-row="${i}"><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="0" subct="SC"><div class="urSTSCOuterDiv urSTRowUnSelIcon" role="gridcell" style="display:inline-block;width:20px;height:18px"></div></td>`
+      + `<td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="1" subct="STC"><span id="WDA${i}" ct="TV" lsdata='{"0":"${4711000 + i}"}'>${4711000 + i}</span></td>`
+      + `<td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="2" subct="STC"><span id="WDB${i}" ct="TV" lsdata='{"0":"Customer ${i}"}'>Customer ${i}</span></td>`
+      + `<td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="3" subct="STC"><span id="WDC${i}" ct="TV" lsdata='{"0":"${i % 2 ? "Open" : "Done"}"}'>${i % 2 ? "Open" : "Done"}</span></td></tr>`,
+  ).join("");
+  const settings = options.settings
+    ? `<div id="WDS1" ct="PW_standards" role="dialog" aria-labelledby="WDS1-header-title-txt" style="position:absolute;top:20px;left:20px;width:600px;height:300px;background:#fff">
+  <span id="WDS1-header-title-txt">Settings</span>
+  <label id="WDS2" ct="L" lsdata='{"1":"WDS3","3":"View"}' for="WDS3">View</label>
+  <span class="lsField"><input ${sidAttr("salv_wd_table.ztest_orders.alv:view_settings.view_name")} id="WDS3" ct="I" lsdata='{}' type="text" value="My Orders" role="textbox"></span>
+  <div id="WDS4" ct="PST" ${sidAttr("salv_wd_table.ztest_orders.alv:view_settings.tabstrip")} lsdata='{"11":"Column Selection"}' role="presentation">
+    <div role="tablist">
+      <div role="tab" data-sap-ls-panel-title="Column Selection" aria-selected="true">Column Selection</div>
+      <div role="tab" data-sap-ls-panel-title="Sort" aria-selected="false">Sort</div>
+      <div role="tab" data-sap-ls-panel-title="Filter" aria-selected="false">Filter</div>
+      <div role="tab" data-sap-ls-panel-title="Display" aria-selected="false">Display</div>
+    </div>
+  </div>
+  <div ${sidAttr("salv_wd_table.ztest_orders.alv:view_settings.btn_save")} id="WDS5" ct="B" lsdata='{"0":"Save"}' role="button">Save</div>
+  <div id="WDS6" ct="B" lsdata='{"0":"OK","2":"EMPHASIZED"}' role="button">OK</div>
+  <div id="WDS7" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
+</div>`
+    : "";
+  return `<!doctype html><html lang="en"><head><title>My Orders</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="ZTEST_ORDERS~ZTEST_ORDERS">
+<div id="WD01" ct="PHM" lsdata='{"1":"My Orders"}'>My Orders</div>
+<div id="WD02" ct="T" role="toolbar">
+  <label id="WD03" ct="L" lsdata='{"1":"WD04","3":"View"}' for="WD04">View</label>
+  <span class="lsField"><input ${sidAttr(`${ALV}.salv_wd_view_list`)} id="WD04" ct="CB" lsdata='{"3":"WD05","5":"[Standard View]"}' type="text" readonly aria-readonly="false" value="[Standard View]" role="combobox"></span>
+  <div ct="LIB_P" id="WD05" role="listbox" style="display:none"><div ct="LIB_I" id="WD06" data-itemkey="0" data-itemvalue1="[Standard View]" role="option">[Standard View]</div><div ct="LIB_I" id="WD07" data-itemkey="1" data-itemvalue1="Open Orders" role="option">Open Orders</div></div>
+  <div ${sidAttr(`${ALV}.salv_wd_export`)} id="WD08" ct="B" lsdata='{"0":"Export","13":true,"14":"WD09"}' role="button">Export</div>
+  <div ${sidAttr(`${ALV}.f_refresh`)} id="WD0A" ct="B" lsdata='{"0":"Refresh"}' role="button">Refresh</div>
+  <div ${sidAttr(`${ALV}.f_delete`)} id="WD0B" ct="B" lsdata='{"0":"Delete"}' role="button">Delete</div>
+  <div ${sidAttr(`${ALV}.f_complete`)} id="WD0C" ct="B" lsdata='{"0":"Complete"}' role="button">Complete</div>
+  <div ${sidAttr(`${ALV}.salv_wd_settings`)} id="WD0D" ct="B" lsdata='{"0":"Open Settings","4":"Open Settings"}' role="button" style="width:20px;height:20px"><span class="icon"></span></div>
+</div>
+<div id="WD09" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff"><div ct="POMNI" id="WD0E" lsdata='{"0":"Export to Microsoft Excel"}' role="menuitem">Export to Microsoft Excel</div></div>
+<table id="WD10" ct="STCS" lsdata='{"10":"MULTI"}' ${sidAttr(`${ALV}.salv_wd_uie_table`)} crc="30" vcrc="5" fvcri="0" mtxhrc="1" data-fake-scroll><tbody>
+<tr><td><div id="WD11" ct="HAR" lsdata='{"1":"Orders (30)"}'>Orders (30)</div></td></tr>
+<tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"2":"SELECTIONCOLUMN"}'></th><th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Order"}'>Order</th><th lsmatrixrowindex="0" lsmatrixcolindex="2" subct="HC" lsdata='{"7":"Customer"}'>Customer</th><th lsmatrixrowindex="0" lsmatrixcolindex="3" subct="HC" lsdata='{"7":"Status"}'>Status</th></tr>
+${rows}</tbody></table>
+${settings}
+<div id="ur-loading" ct="LA" style="display:none"></div>
+${FAKE_LS}
+</body></html>`;
+}
