@@ -32,7 +32,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
 import { asJudged, isCommandField, originOf, type WriteMode } from "./core/guard.js";
-import { type Action, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
+import { type Action, type Assessment, type AssessOptions, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
 /** "person": a step a person did while a person recording ran (record/recorder.ts `watch`). */
@@ -59,6 +59,8 @@ export interface LedgerEntry {
   action: Record<string, unknown>;
   /** The guard's rating, when it rated this action: "commit" may write. */
   risk?: string;
+  /** It changed or deleted a draft on the server, which the guard ran as no write (Assessment `changesDraft`): it may write. */
+  draft?: true;
   /** What the driver said it did, why it failed, or why the guard refused. */
   note?: string;
   /** SAP's status bar after the action. */
@@ -252,7 +254,7 @@ export class Ledger {
     const close = d.close.bind(d);
     const inside = new AsyncLocalStorage<true>();
     // The rated action as sent and as the server acts on it (asJudged: a near id resolved, an app title's intent).
-    let rated: { keys: string[]; risk: string } | undefined;
+    let rated: { keys: string[]; risk: string; draft: boolean } | undefined;
     let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; timer: ReturnType<typeof setTimeout> } | undefined;
     const flush = (status?: LedgerEntry["status"]) => {
       if (!pending) return;
@@ -261,18 +263,20 @@ export class Ledger {
       pending = undefined;
       this.write(status ? { ...entry, status } : entry);
     };
-    d.assess = async (action: Action): Promise<Assessment> => {
-      const a = await assess(action);
-      rated = { keys: [JSON.stringify(action), JSON.stringify(asJudged(action, a))], risk: a.risk };
+    // The options go on: the driver judges for the write setting the caller asked (none: as off).
+    d.assess = async (action: Action, options?: AssessOptions): Promise<Assessment> => {
+      const a = await assess(action, options);
+      rated = { keys: [JSON.stringify(action), JSON.stringify(asJudged(action, a))], risk: a.risk, draft: a.changesDraft === true };
       return a;
     };
     d.act = async (action: Action): Promise<string> => {
       if (inside.getStore()) return act(action);
       flush();
-      const risk = rated?.keys.includes(JSON.stringify(action)) ? rated.risk : undefined;
+      const judged = rated?.keys.includes(JSON.stringify(action)) ? rated : undefined;
+      const risk = judged?.risk;
       rated = undefined;
       const t0 = Date.now();
-      const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}) };
+      const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
       try {
         const note = await inside.run(true, () => act(action));
         pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
@@ -338,10 +342,11 @@ export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--wri
 
 /**
  * An action that may have written: it ran or failed (a failure may come after SAP saved) and the guard rated it
- * "commit", or nobody rated it (a step the server sent itself, a person's step), so the ledger cannot tell.
+ * "commit", or it changed a draft on the server (`draft`), or nobody rated it (a step the server sent itself, a
+ * person's step), so the ledger cannot tell.
  */
-export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk">): boolean {
-  return e.outcome !== "refused" && (e.risk === "commit" || e.risk === undefined);
+export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft">): boolean {
+  return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.risk === undefined);
 }
 
 /** One entry as a line a person reads. */
@@ -355,7 +360,7 @@ export function ledgerLine(e: LedgerEntry): string {
     .join(" ");
   const where = [e.system ? `${e.system}${e.client ? `/${e.client}` : ""}` : e.origin, e.transaction].filter(Boolean).join(" ");
   const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : "") : `→ ${e.note ?? ""}`;
-  const rating = e.risk === "commit" ? " (may write)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
+  const rating = e.risk === "commit" || e.draft === true ? " (may write)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
   return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${rating}`, tail, `· ${e.agent ?? e.via}${e.write ? `, writes ${e.write}` : ""}`].filter(Boolean).join("  ");
 }
 
