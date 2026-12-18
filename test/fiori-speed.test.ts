@@ -23,17 +23,18 @@ describe("Phases: each phase's own time", () => {
     const p = new Phases();
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     await p.time("look", async () => {
-      await wait(20);
+      await wait(10);
       await p.time("idle", () => wait(60), () => "waitForUI5 60 ms");
     });
     const mid = Date.now();
-    await p.time("act", () => wait(30));
+    // Far apart from the look's 10 ms: a CI runner's timers came 12 ms late, and the two swapped places.
+    await p.time("act", () => wait(45));
     const all = p.text(0) as string;
     expect(all).toMatch(/^\d+ ms: idle \d+ \(waitForUI5 60 ms\), act \d+, look \d+$/);
     const idle = Number(/idle (\d+)/.exec(all)?.[1]);
     const look = Number(/look (\d+)/.exec(all)?.[1]);
     expect(idle).toBeGreaterThanOrEqual(55);
-    // The look's own time: its 20 ms, not the idle inside it.
+    // The look's own time: its 10 ms, not the idle inside it.
     expect(look).toBeLessThan(idle);
     expect(p.text(mid)).toMatch(/^\d+ ms: act \d+$/);
     expect(p.text(Date.now() + 1000)).toBeUndefined();
