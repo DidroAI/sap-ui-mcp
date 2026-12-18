@@ -146,6 +146,12 @@ export interface Assessment {
    */
   editing?: boolean;
   /**
+   * The action changes or deletes a draft on the server (a Fiori draft keeps each change at once), and the guard runs
+   * it as no write: the session's own draft with writes off, any draft with writes on (fiori/driver.ts foreignDraft).
+   * Ledger only: the ledger marks it "may write" (SAP-199); no verdict depends on it.
+   */
+  changesDraft?: boolean;
+  /**
    * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
    * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
    */

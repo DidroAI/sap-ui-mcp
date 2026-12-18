@@ -478,7 +478,10 @@ npx sap-ui-automation ledger --day 2026-12-05 --json
 `--writes` keeps the actions that ran or failed and that the guard rated
 "may write", and those nobody rated (a step a person did while recording,
 a step the server sent itself): the ledger cannot tell those apart, so it
-shows them, marked `(not rated)`. Refusals are left out: they never
+shows them, marked `(not rated)`. A change to a Fiori draft, or its
+Discard, is also marked "may write": the server keeps the draft change at
+once, even where the guard lets it run with writes off (a draft you opened
+when the agent handed Edit over to you). Refusals are left out: they never
 reached SAP.
 
 It is one file per day (`2026-12-05.jsonl`) in your local state folder
