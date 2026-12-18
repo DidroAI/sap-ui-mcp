@@ -2076,8 +2076,17 @@ export function ui5Control(a: ControlRequest): ControlResult {
     ] as const) {
       try {
         read(c, [...events]);
-        // A radio button's group fires select as one of its buttons is chosen (SAP-193).
-        if (key === "changeHandlers" && isA(c, "sap.m.RadioButton") && isA(c.getParent?.(), "sap.m.RadioButtonGroup")) read(c.getParent(), ["select"]);
+        // Choosing a radio button fires select on its group and on every button of the group: the one chosen, the one
+        // it deselects (UI5 _deselectOthersInGroup), and the one an arrow, Home or End chooses next (SAP-193). Buttons
+        // share a group by their RadioButtonGroup or by groupName (UI5 sets a group's buttons' groupName to its id).
+        if (key === "changeHandlers" && isA(c, "sap.m.RadioButton")) {
+          const parent = c.getParent?.();
+          const inGroup = isA(parent, "sap.m.RadioButtonGroup");
+          if (inGroup) read(parent, ["select"]);
+          const g = prop(c, "groupName");
+          for (const x of all)
+            if (x !== c && isA(x, "sap.m.RadioButton") && ((inGroup && x.getParent?.() === parent) || (g !== undefined && prop(x, "groupName") === g))) read(x, ["select"]);
+        }
       } catch {
         /* handlers are optional */
       }

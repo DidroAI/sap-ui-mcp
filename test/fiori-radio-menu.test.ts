@@ -70,8 +70,9 @@ describe("Fiori: a radio button", () => {
         const a = assessAction(action, f, EN);
         expect([action.do, a.risk, decide(off, action, a).run, decide(on, action, a).run]).toEqual([action.do, "commit", false, true]);
       }
-    // Space on it, and an arrow that chooses the next button of its group, run that handler too; without one they run.
-    for (const key of ["Space", "ArrowDown"]) {
+    // Space on it, and an arrow, Home, End, PageUp or PageDown that chooses another button of its group, run that
+    // handler too; without one they run.
+    for (const key of ["Space", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown"]) {
       expect(assessAction({ do: "key", key }, undefined, { ...EN, focused: writes }).risk).toBe("commit");
       expect(assessAction({ do: "key", key }, undefined, { ...EN, focused: facts }).risk).not.toBe("commit");
     }
@@ -81,6 +82,46 @@ describe("Fiori: a radio button", () => {
     expect(assessAction({ do: "press", id: "blocked" }, { ...box, changeHandlers: ["onToggleDetails"] }, EN).risk).toBe("navigate");
     // A press handler of its own makes it a control pressed, not known to be safe.
     expect(assessAction({ do: "select", id: "Basis-Net" }, { ...facts, handlers: ["onApprove"] }, EN).risk).toBe("commit");
+  });
+
+  // UI5 fires select on every button of the group: the one deselected (_deselectOthersInGroup) and the one an arrow,
+  // Home or End chooses next, not only the one chosen or focused.
+  test("the guard both ways: a write-named select handler of another button of the group refuses choosing one", () => {
+    const action = { do: "select", id: "Basis-Net" } as const;
+    const judge = (f: ControlFacts) => {
+      const a = assessAction(action, f, EN);
+      return [a.risk, decide(off, action, a).run, decide(on, action, a).run];
+    };
+    expect(judge(ui5Control({ handle: "Basis-Net", op: "facts" }).facts as ControlFacts)).toEqual(["navigate", true, true]);
+    // In a RadioButtonGroup: the chosen button's handler deselects Gross, whose select handler posts.
+    gross.mEventRegistry.select = [{ fFunction: { name: "onSaveBasis" } }];
+    const inGroup = ui5Control({ handle: "Basis-Net", op: "facts" }).facts as ControlFacts;
+    expect(inGroup.changeHandlers).toEqual(["onSaveBasis"]);
+    expect(judge(inGroup)).toEqual(["commit", false, true]);
+    // An arrow, Home or End on Net chooses Gross: its handler runs, not Net's own.
+    for (const key of ["ArrowUp", "Home", "End"]) expect(assessAction({ do: "key", key }, undefined, { ...EN, focused: inGroup }).risk).toBe("commit");
+    // A handler with no name of writing does not refuse.
+    gross.mEventRegistry.select = [{ fFunction: { name: "onBasisToggled" } }];
+    expect(judge(ui5Control({ handle: "Basis-Net", op: "facts" }).facts as ControlFacts)).toEqual(["navigate", true, true]);
+  });
+
+  test("the guard both ways: radio buttons that share a groupName without a RadioButtonGroup", () => {
+    const box = new FakeControl({ type: "sap.m.VBox", id: `${V}Box` });
+    const a = new FakeControl({ type: "sap.m.RadioButton", id: `${V}Ship-Air`, props: { text: "Air", selected: true, enabled: true, editable: true, groupName: "ship" }, parent: box });
+    const b = new FakeControl({ type: "sap.m.RadioButton", id: `${V}Ship-Sea`, props: { text: "Sea", selected: false, enabled: true, editable: true, groupName: "ship" }, parent: box });
+    // Another group on the same page: its handlers are not read.
+    const other = new FakeControl({ type: "sap.m.RadioButton", id: `${V}Pay-Card`, props: { text: "Card", selected: true, enabled: true, editable: true, groupName: "pay" }, parent: box });
+    other.mEventRegistry.select = [{ fFunction: { name: "onPostPayment" } }];
+    installPage([box, a, b, other], { title: "Demo Object", hash: "#Demo-display" });
+    const action = { do: "select", id: "Ship-Sea" } as const;
+    const judge = () => {
+      const f = ui5Control({ handle: "Ship-Sea", op: "facts" }).facts as ControlFacts;
+      const r = assessAction(action, f, EN);
+      return [r.risk, decide(off, action, r).run, decide(on, action, r).run, assessAction({ do: "key", key: "ArrowUp" }, undefined, { ...EN, focused: f }).risk];
+    };
+    expect(judge()).toEqual(["navigate", true, true, "read"]);
+    a.mEventRegistry.select = [{ fFunction: { name: "onSaveShipping" } }];
+    expect(judge()).toEqual(["commit", false, true, "commit"]);
   });
 
   test("in a draft the session did not open, choosing a radio button changes the draft (SAP-164)", () => {

@@ -997,9 +997,10 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
         if (f && runs) return { risk: "commit", reason: `${k.press} in ${label(f)} runs its handler ${runs}, not known to only search or move` };
       }
     }
-    // Space ticks the focused checkbox or switch and chooses the focused radio button; an arrow chooses the next radio
-    // button of the group: its change or select handler runs (SAP-193).
-    if (k.name === "space" || (/^arrow/.test(k.name) && focused.some((f) => !!f && /RadioButton$/.test(f.type)))) {
+    // Space ticks the focused checkbox or switch and chooses the focused radio button; an arrow, Home, End, PageUp or
+    // PageDown chooses another radio button of the group: the select handlers of the group and its buttons run
+    // (SAP-193; the facts of a radio button hold them all).
+    if (k.name === "space" || (/^(?:arrow|home$|end$|page)/.test(k.name) && focused.some((f) => !!f && /RadioButton$/.test(f.type)))) {
       for (const f of focused) {
         const runs = f && isField(f) && TOGGLE.test(f.type) ? fieldRuns(f, false) : undefined;
         if (f && runs) return { risk: "commit", reason: `${k.press} on ${label(f)} runs its handler ${runs}, which says it writes` };
