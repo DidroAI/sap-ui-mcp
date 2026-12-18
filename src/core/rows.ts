@@ -414,7 +414,12 @@ export function listHeading(titles: string[], want: string[]): { heads: { text: 
     const withCells = runs.filter((run) => run.some((l) => l.cells.length));
     use = withCells.filter(names).at(-1) ?? withCells.at(-1) ?? lines;
   }
-  const heads = use.flatMap((l) => l.cells).sort((a, b) => a.c - b.c);
+  // "[sel]" is the reads' name of the checkbox column left of the titles (SAP-204), not a column: as a title from the
+  // box's offset it took the box out of selectionBox, and "MANDT=" answered rows "not compared" (review of #246).
+  const heads = use
+    .flatMap((l) => l.cells)
+    .filter((h) => h.text.trim() !== "[sel]")
+    .sort((a, b) => a.c - b.c);
   return { heads, spans: heads.map((h, i) => ({ title: h.text, from: h.c, to: heads[i + 1]?.c ?? Number.MAX_SAFE_INTEGER })) };
 }
 

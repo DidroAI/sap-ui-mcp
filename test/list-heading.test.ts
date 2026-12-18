@@ -40,10 +40,11 @@ describe("SAP-147: an SE16 list is written in its heading's columns", () => {
       const out = compact(se16("T682I", T682I, T682I_ROWS, { webgui })).split("\n");
       expect(out.find((l) => l.includes("usr  list"))).toContain("rows without braces have their cells in columns 1,3,9,15,22,28,36,42,48,54,60,66");
       const heading = cellsOf(out.find((l) => l.startsWith("  row 3: ")));
-      expect(heading).toEqual(["", ...T682I.map(([, t]) => t)]);
+      expect(heading).toEqual(["[sel]", ...T682I.map(([, t]) => t)]);
       const under = (r: number, title: string) => cellsOf(out.find((l) => l.startsWith(`  row ${r}: `)))[heading.indexOf(title)];
-      // Before: "[ ] {1} | C {3} | ... | 1 {36} | H {48} | 000 {54}": H to line up with KKMOD by its offset.
-      expect(out).toContain("  row 5: [ ] | C | V | ZF01 | 10 | 001 | 1 |  | H | 000");
+      // Before: "[ ] {1} | C {3} | ... | 1 {36} | H {48} | 000 {54}": H to line up with KKMOD by its offset. A blank KKOPF
+      // is kept: another row has a value there (SAP-204).
+      expect(out).toContain("  row 5: [ ] | C | V | ZF01 | 10 | 001 | 1 |  | H | 000 | ");
       expect(out).toContain("  row 9: [ ] | C | V | ZF01 | 50 | 007 | 5 |  |  | 000 | X");
       expect(under(9, "KZEXL")).toBe("");
       expect(under(9, "KKMOD")).toBe("");
@@ -59,7 +60,7 @@ describe("SAP-147: an SE16 list is written in its heading's columns", () => {
   test("one line of values (T014): written in the heading's columns too", () => {
     const titles: [number, string][] = [[3, "MANDT"], [9, "KKBER"], [16, "WAERS"], [24, "STAFO"], [31, "PERIV"], [37, "CTLPC"], [43, "KLIMK"], [64, "SBGRP"], [70, "ALLCC"], [76, "KKBTX"]];
     const out = compact(se16("T014", titles, [[[3, "100"], [9, "1000"], [16, "EUR"], [24, "000012"], [31, "K4"], [43, "25.000,00"], [76, "Credit control area"]]])).split("\n");
-    expect(out).toContain("  row 3:  | MANDT | KKBER | WAERS | STAFO | PERIV | CTLPC | KLIMK | SBGRP | ALLCC | KKBTX");
+    expect(out).toContain("  row 3: [sel] | MANDT | KKBER | WAERS | STAFO | PERIV | CTLPC | KLIMK | SBGRP | ALLCC | KKBTX");
     expect(out).toContain("  row 5: [ ] | 100 | 1000 | EUR | 000012 | K4 |  | 25.000,00 |  |  | Credit control area");
   });
 
@@ -72,7 +73,7 @@ describe("SAP-147: an SE16 list is written in its heading's columns", () => {
     const rows = Array.from({ length: 8 }, (_, i) => row(i, i < 5 ? "01" : ""));
     const out = compact(se16("KNB1", titles, rows, { header: "21 rows (visible 8, below 5 title rows; scroll for the others)" })).split("\n");
     const heading = cellsOf(out.find((l) => l.startsWith("  title 3: ")));
-    expect(heading).toEqual(["", ...titles.map(([, t]) => t)]);
+    expect(heading).toEqual(["[sel]", ...titles.map(([, t]) => t)]);
     for (const [r, busab] of [[0, "01"], [6, ""]] as const) {
       const cells = cellsOf(out.find((l) => l.startsWith(`  row ${r}: `)));
       expect(cells[heading.indexOf("ERDAT")]).toBe("10/05/2017");
@@ -114,7 +115,7 @@ describe("SAP-147: a read of rows and a row search write the list in its heading
   const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block: view, screen: view }) };
   test("sap_look with rows: the heading and the rows without braces, the note names the columns", async () => {
     const out = (await readRows(src, "usr", 0, 20)).split("\n");
-    expect(out).toContain("  row 3:  | KVEWE | KAPPL | KOZGF | KOLNR | KOTABNR | KKIDX | KZEXL | KKMOD | KOBED | KKOPF | GZUGR");
+    expect(out).toContain("  row 3: [sel] | KVEWE | KAPPL | KOZGF | KOLNR | KOTABNR | KKIDX | KZEXL | KKMOD | KOBED | KKOPF | GZUGR");
     expect(out).toContain("  row 9: [ ] | C | V | ZF01 | 50 | 007 | 5 |  |  | 000 | X");
     expect(out.at(-1)).toContain("Rows without braces have their cells in columns 1,3,9,15,22,28,36,42,48,54,60,66.");
   });
@@ -125,7 +126,7 @@ describe("SAP-147: a read of rows and a row search write the list in its heading
     expect(blank.text).toContain("  row 9: [ ] | C | V | ZF01 | 50 | 007 | 5 |  |  | 000 | X");
     const h = await searchRows(read, "usr", "KKOPF=X", 0, Number.MAX_SAFE_INTEGER);
     expect(h.found).toBe(3);
-    expect(h.text).toContain("  row 3:  | KVEWE | KAPPL");
+    expect(h.text).toContain("  row 3: [sel] | KVEWE | KAPPL");
     expect(h.text).not.toContain("{48}");
   });
   test("a read of some columns keeps each cell's column", async () => {
@@ -172,7 +173,7 @@ describe("SAP-147 review: lists longer than one read, and reads from past the he
   test("a read past line 0 keeps the field heading, not the longer 'Displayed Fields' line: a search by title compares every row", async () => {
     const { read } = scrolled(300);
     const out = (await read(198, 202)).split("\n");
-    expect(out).toContain("  title 3:  | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
+    expect(out).toContain("  title 3: [sel] | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
     expect(out).toContain("  row 198: [ ] | 800 |  | A198 | Text 198");
     expect(out.some((l) => l.includes("Displayed Fields"))).toBe(false);
     // Before: 1 and 67, the rows past the first read not compared.
@@ -188,7 +189,7 @@ describe("SAP-147 review: lists longer than one read, and reads from past the he
     const lines = got.text.split("\n");
     expect(lines).toContain("  row 20: [ ] | 800 | E | A20 | Inquiry");
     expect(lines).toContain("  row 250: [ ] | 800 | E | A250 | Inquiry");
-    expect(lines).toContain("  title 3:  | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
+    expect(lines).toContain("  title 3: [sel] | MANDT | SPRAS | AUART | BEZEI | TXT_BUTTON");
     expect(lines.at(-1)).toContain("Rows without braces have their cells in columns 1,3,9,15,22,43.");
     expect(lines.at(-1)?.match(/Rows without braces/g)?.length).toBe(1);
   });
@@ -243,5 +244,108 @@ describe("SAP-147 review: lists longer than one read, and reads from past the he
     const out = got.text.split("\n");
     expect(out.filter((l) => /^ {2}row \d+: /.test(l) && !l.includes("{")).length).toBe(0);
     expect(got.text).not.toContain("Rows without braces");
+  });
+});
+
+/**
+ * SAP-204: the 0.8.0 check read heading-column lists right, and models still put a value under the wrong title.
+ * - SM37 (Haiku): "title 1:  | JobName | Spool" over "row 0: [ ] | ARFC:..." - the empty first heading cell was
+ *   missed, "JobName" read over the checkboxes and "Spool" over the job names.
+ * - SE16 V_T683V (Fable): a row ending "ERL |  | X" while two blank columns followed; which one held X was guessed.
+ * The checkbox column is named "[sel]" in the heading; a row keeps its trailing blank cells up to the last column
+ * any row shown has a value in.
+ */
+describe("SAP-204: a list in its heading's columns names the checkbox column and keeps trailing blanks", () => {
+  /** An SM37 job overview: a title line, the heading on line 1, the jobs from line 3, a checkbox at column 0. */
+  function sm37(webgui: boolean, lead: "checkbox" | "label" = "checkbox"): string {
+    const W = "wnd[0]/usr";
+    const titles: [number, string][] = [[2, "JobName"], [36, "Spool"], [42, "Job doc"], [50, "Job CreatedBy"], [64, "Status"], [74, "Start date"]];
+    const jobs: [number, string][][] = [
+      [[2, "ARFC:0AA4F1C2"], [50, "DIDRO_BENCH"], [64, "Finished"], [74, "17.12.2026"]],
+      [[2, "SAP_REORG_SPOOL"], [36, "X"], [50, "DDIC"], [64, "Finished"], [74, "17.12.2026"]],
+      [[2, "DIDRO_TEST"], [50, "DIDRO_BENCH"], [64, "Scheduled"]],
+    ];
+    return [
+      "TRANSACTION SM37  PROGRAM SAPLBTCH  SCREEN 2170",
+      'WINDOW wnd[0]  "Job Overview"',
+      ...(webgui ? [`${W}  list  all rows shown`] : []),
+      `${W}/lbl[0,0]  label  Job Overview from: 17.12.2026`,
+      ...titles.map(([c, t]) => `${W}/lbl[${c},1]  label  ${t}`),
+      ...jobs.flatMap((cells, i) => [lead === "checkbox" ? `${W}/chk[0,${3 + i}]  checkbox  [ ] ` : `${W}/lbl[0,${3 + i}]  label  ${i + 1}`, ...cells.map(([c, t]) => `${W}/lbl[${c},${3 + i}]  label  ${t}`)]),
+    ].join("\n");
+  }
+
+  for (const webgui of [true, false]) {
+    test(`${webgui ? "Web GUI" : "SAP GUI scripting"} SM37: the heading names the checkbox column, each title stays over its values`, () => {
+      const out = compact(sm37(webgui)).split("\n");
+      // Before: "  row 1:  | JobName | Spool | Job doc | Job CreatedBy | Status | Start date".
+      expect(out).toContain("  row 1: [sel] | JobName | Spool | Job doc | Job CreatedBy | Status | Start date");
+      expect(out).toContain("  row 3: [ ] | ARFC:0AA4F1C2 |  |  | DIDRO_BENCH | Finished | 17.12.2026");
+      // Before: "  row 5: [ ] | DIDRO_TEST |  |  | DIDRO_BENCH | Scheduled": its blank start date was dropped.
+      expect(out).toContain("  row 5: [ ] | DIDRO_TEST |  |  | DIDRO_BENCH | Scheduled | ");
+      const heading = cellsOf(out.find((l) => l.startsWith("  row 1: ")));
+      for (const r of [3, 4, 5]) expect(cellsOf(out.find((l) => l.startsWith(`  row ${r}: `)))).toHaveLength(heading.length);
+    });
+  }
+
+  test("a column left of the titles that is not all checkboxes keeps an empty heading cell", () => {
+    const out = compact(sm37(true, "label")).split("\n");
+    expect(out).toContain("  row 1:  | JobName | Spool | Job doc | Job CreatedBy | Status | Start date");
+    expect(out).toContain("  row 3: 1 | ARFC:0AA4F1C2 |  |  | DIDRO_BENCH | Finished | 17.12.2026");
+  });
+
+  // V_T683V as Fable read it: KOBLI and DRUKZ blank at the end of most rows; one row with DRUKZ only.
+  const T683V: [number, string][] = [[3, "KALSM"], [10, "STUNR"], [16, "KSCHL"], [22, "KOBLI"], [28, "DRUKZ"], [34, "KOFRA"]];
+  const T683V_ROWS: [number, string][][] = [
+    [[3, "RVAA01"], [10, "100"], [16, "PR00"], [22, "X"]],
+    [[3, "RVAA01"], [10, "200"], [16, "K004"]],
+    [[3, "RVAA01"], [10, "300"], [16, "ERL"], [28, "X"]],
+  ];
+
+  test("SE16 V_T683V: a row's blank cells are kept up to the last column a row shown has a value in", () => {
+    const out = compact(se16("V_T683V", T683V, T683V_ROWS)).split("\n");
+    expect(out).toContain("  row 3: [sel] | KALSM | STUNR | KSCHL | KOBLI | DRUKZ | KOFRA");
+    // Before: "  row 6: [ ] | RVAA01 | 200 | K004" and "  row 5: [ ] | RVAA01 | 100 | PR00 | X".
+    expect(out).toContain("  row 5: [ ] | RVAA01 | 100 | PR00 | X | ");
+    expect(out).toContain("  row 6: [ ] | RVAA01 | 200 | K004 |  | ");
+    expect(out).toContain("  row 7: [ ] | RVAA01 | 300 | ERL |  | X");
+    // KOFRA is blank in every row shown: no row is written up to it.
+    expect(out.filter((l) => /^ {2}row [567]: /.test(l)).every((l) => cellsOf(l).length === 6)).toBe(true);
+  });
+
+  test("a read of rows and a row search write the same lines, and a search by a blank trailing column finds them", async () => {
+    const view = se16("V_T683V", T683V, T683V_ROWS);
+    const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block: view, screen: view }) };
+    const out = (await readRows(src, "usr", 0, 20)).split("\n");
+    expect(out).toContain("  row 3: [sel] | KALSM | STUNR | KSCHL | KOBLI | DRUKZ | KOFRA");
+    expect(out).toContain("  row 6: [ ] | RVAA01 | 200 | K004 |  | ");
+    const read = (f: number, t: number) => readRows(src, "usr", f, t);
+    const drukz = await searchRows(read, "usr", "DRUKZ=X", 0, Number.MAX_SAFE_INTEGER);
+    expect(drukz.found).toBe(1);
+    expect(drukz.text).toContain("  row 7: [ ] | RVAA01 | 300 | ERL |  | X");
+    expect(drukz.text).toContain("  row 3: [sel] | KALSM");
+    const blank = await searchRows(read, "usr", "KOBLI=", 0, Number.MAX_SAFE_INTEGER);
+    expect(blank.found).toBe(2);
+    expect(blank.text).toContain("  row 6: [ ] | RVAA01 | 200 | K004 |  | ");
+  });
+
+  test("the first column's search still sets the row's selection box apart: [sel] names no column (SAP-198)", async () => {
+    // Review of #246: "[sel] {1}" became a title from column 1 to 3, the box at 1 was no longer left of every title,
+    // and "MANDT=" answered rows "not compared ... lies across columns MANDT and [sel]" instead of no row matches.
+    const ZBUY: [number, string][] = [[3, "MANDT"], [9, "GROUP"], [15, "NAME"]];
+    const rows = Array.from({ length: 8 }, (_, i): [number, string][] => [[3, "100"], [9, `00${i}`], [15, `Name ${i}`]]);
+    const view = se16("ZBUY", ZBUY, rows);
+    expect(compact(view)).toContain("  row 3: [sel] | MANDT | GROUP | NAME");
+    const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block: view, screen: view }) };
+    const read = (f: number, t: number) => readRows(src, "usr", f, t);
+    for (const q of ["MANDT=", "MANDT=900", "MANDT=X"]) {
+      const r = await searchRows(read, "usr", q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found, q).toBe(0);
+      expect(r.text, q).toContain("(all rows read)");
+      expect(r.text, q).not.toContain("not compared");
+      expect(r.text, q).not.toContain("lies across");
+    }
+    expect((await searchRows(read, "usr", "MANDT=100", 0, Number.MAX_SAFE_INTEGER)).found).toBe(8);
+    expect((await searchRows(read, "usr", "GROUP=003", 0, Number.MAX_SAFE_INTEGER)).found).toBe(1);
   });
 });

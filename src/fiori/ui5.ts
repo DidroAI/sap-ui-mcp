@@ -755,12 +755,44 @@ export function ui5Look(opts: Ui5LookOptions): string {
           return null;
         }
       };
+      // A V4 table (sap.ui.mdc.Table) draws an inner table whose columns ("<id>-innerColumn") say no property: its
+      // own column says it, by a key ("DataField::SalesOrder") its property helper turns into paths (SAP-206).
+      let mdc: C = null;
+      for (let p = t.getParent?.(), i = 0; p && i < 3 && !mdc; p = p.getParent?.(), i++) if (isA(p, "sap.ui.mdc.Table")) mdc = p;
+      const helper: C = (() => {
+        try {
+          return mdc?.getPropertyHelper?.() ?? null;
+        } catch {
+          return null;
+        }
+      })();
+      const tail = (v: unknown) => (typeof v === "string" ? v.slice(v.lastIndexOf("::") + (v.includes("::") ? 2 : 0)) : undefined);
+      // The properties a column is sorted by: its own, then (`also`) those of a column of several properties.
+      const keysOf = (x: C, also: boolean): unknown[] => {
+        const d = p13n(x);
+        const id = String(x.getId?.() ?? "");
+        const outer: C = mdc && /-innerColumn$/.test(id) ? (byId(id.replace(/-innerColumn$/, "")) ?? (mdc.getColumns?.() ?? []).find((m: C) => m.getInnerColumn?.() === x)) : null;
+        const key = outer?.getPropertyKey?.() ?? outer?.getDataProperty?.();
+        let prop: C = null;
+        try {
+          prop = key ? helper?.getProperty?.(key) : null;
+        } catch {
+          /* no helper: the key alone */
+        }
+        if (also) return (prop?.propertyInfos ?? prop?.getSimpleProperties?.()?.map((q: C) => q?.name) ?? []).map((k: C) => helper?.getProperty?.(k)?.path ?? tail(k));
+        return [x.getSortProperty?.(), d?.sortProperty, d?.columnKey, d?.leadingProperty, key, tail(key), prop?.path, prop?.sortKey, tail(outer?.getId?.())];
+      };
       const named = (path: string): string => {
         const k = path.toLowerCase();
-        const col = cols.find((x) => {
-          const d = p13n(x);
-          return [x.getSortProperty?.(), d?.sortProperty, d?.columnKey, d?.leadingProperty].some((v) => typeof v === "string" && v.toLowerCase() === k) || String(x.getId?.() ?? "").toLowerCase().endsWith(`-${k}`);
-        });
+        const is = (v: unknown) => typeof v === "string" && v.toLowerCase() === k;
+        const has = (x: C, also: boolean) => {
+          try {
+            return keysOf(x, also).some(is);
+          } catch {
+            return false;
+          }
+        };
+        const col = cols.find((x) => has(x, false) || String(x.getId?.() ?? "").toLowerCase().endsWith(`-${k}`)) ?? cols.find((x) => has(x, true));
         return (col && titleOf(col)) || path;
       };
       const raw: C[] = [...(Array.isArray(b?.aSorters) ? b.aSorters : []), ...(Array.isArray(b?.aSorter) ? b.aSorter : [])];
