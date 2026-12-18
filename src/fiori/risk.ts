@@ -742,14 +742,19 @@ function runsFunction(app: string): string | undefined {
  * which the server proposes for ME23N) may start it so (field test 2026-12-15). Screen fields may follow, with no
  * function code: "Display Purchase Order - Advanced" starts "*ME23N UITYPE=advancedNoPar;" (SAP-190, SAP-200), which
  * fills a field and displays. Taken out before FUNCTION_CODE is matched, its fields kept; a function code after it
- * ("*ME23N DYNP_OKCODE=...", "*ME23N X=1;BDC_OKCODE=..."), a value that is not a plain word or number, any other
+ * ("*ME23N DYNP_OKCODE=...", "*ME23N X=1;BDC_OKCODE=..."), a field not on START_FIELD's allow-list ("OK_CODE=", "FCODE=",
+ * "SY-UCOMM="), a value that is not a plain word or number, any other
  * transaction ("*VA02 VBAK-VBELN=1"), or an escaped "&" after it keeps the address a function code.
  */
 const SP = "(?:[ +]|%(?:25)*20)";
 const EQ = "(?:=|%(?:25)*3d)";
 const SC = "(?:;|%(?:25)*3b)";
-/** One screen field and its value: not DYNP_..., nothing with OKCODE in its name; the value a plain word or number. */
-const START_FIELD = `(?!DYNP_|[A-Z0-9_-]*OKCODE)[A-Z][A-Z0-9_-]*${EQ}[A-Z0-9_.-]*`;
+/**
+ * One screen field and its value, by an allow-list of names: UITYPE, or a document key of a screen structure
+ * ("MEPO_TOPLINE-EBELN"), never a system field (SY-, SYST-). Any other name may be the screen's OK-code field (OK_CODE,
+ * FCODE, SY-UCOMM, DYNP_OKCODE, BDC_OKCODE) and keeps the address a function code (SAP-200). The value a plain word or number.
+ */
+const START_FIELD = `(?:UITYPE|(?!SYST?-)[A-Z][A-Z0-9_]*-(?:${["EBELN", "VBELN", "BELNR", "BUKRS", "GJAHR", "MATNR", "WERKS", "KUNNR", "LIFNR", "AUFNR", "QMNUM", "EQUNR", "BANFN", "MBLNR", "MJAHR"].join("|")}))${EQ}[A-Z0-9_.-]*`;
 const DISPLAY_START = new RegExp(`((?:sap-ui2-tcode|~?transaction)=)(?:\\*|%2a)([A-Z0-9_]+)((?:${SP}+${START_FIELD}(?:${SC}${SP}*${START_FIELD})*${SC}?)?${SP}*)(?=&|#|$)`, "gi");
 const withoutDisplayStart = (t: string) => t.replace(DISPLAY_START, (m: string, key: string, code: string, fields: string) => (displayTransaction(code) ? `${key}${code}${fields}` : m));
 

@@ -541,15 +541,23 @@ const EDITS_RE = /(?<![\p{L}\p{N}])(?:overwrite|assign|forward|substitut\p{L}*|c
 /** Words that name a query, a variant or a list: an entry naming one with a word that acts handles queries ("Copy Query", "Print List"). */
 const QUERY_NOUN_RE = /(?<![\p{L}\p{N}])(?:quer(?:y|ies)|variants?|selections?|lists?|abfragen?|varianten?|auswahl|listen?|requêtes?|sélections?|listes?|consultas?|variantes?|selecci(?:ón|ones)|listas?)(?![\p{L}\p{N}])/iu;
 /**
- * An entry of the query menu that names a stored query: no word that edits (EDITS_RE), and a word that acts only in a
- * name of more than one word that names no query or list ("Orders to Clean Up", "Debugging Cases": SAP-192). The name
- * is data: choosing it shows its list. A bare verb ("Copy", "Print") or one on a query or list ("Copy Query", "Print
- * List") stays held back, as do commit words (judged before).
+ * Words that act in a function's label but only name data in a query's ("Orders to Clean Up", "Debugging Cases"). An
+ * allow-list: a word that runs something (execute, run, start, schedule, job, background, print, output, issue,
+ * workflow, archive, assign, distribute, mass...) is never taken for data (SAP-192).
+ */
+const DATA_ACT_RE = /(?<![\p{L}\p{N}])(?:clean(?:ing)?[\s-]*up|cleanup|debug(?:ging)?)(?![\p{L}\p{N}])/giu;
+/**
+ * An entry of the query menu that names a stored query: no word that edits (EDITS_RE), and a word that acts only when
+ * every such word is on DATA_ACT_RE, in a name of more than one word that names no query or list ("Orders to Clean Up",
+ * "Debugging Cases": SAP-192). The name is data: choosing it shows its list. A bare verb ("Copy", "Print"), one on a
+ * query or list ("Copy Query", "Print List") or any other word that acts ("Execute in Background", "Schedule Job")
+ * stays held back, as do commit words (judged before).
  */
 const storedQuery = (entry: string): boolean => {
   const t = clean(entry);
   if (EDITS_RE.test(t)) return false;
   if (!actWord(t)) return true;
+  if (actWord(t.replace(DATA_ACT_RE, " "))) return false;
   return t.split(/\s+/).length > 1 && !QUERY_NOUN_RE.test(t);
 };
 function queryMenu(target: Control | undefined, b: { id: string; text: string; tip: string; type?: string } | undefined): boolean {

@@ -49,9 +49,20 @@ describe("SAP-200: a display transaction started with * and screen fields, no fu
       "#Shell-startGUI?sap-ui2-tcode=*ME23N%20UITYPE=a*b;",
       "#Shell-startGUI?sap-ui2-tcode=*ME22N%20UITYPE=advancedNoPar;",
       "#Shell-startGUI?sap-ui2-tcode=*VA02%20VBAK-VBELN=1",
+      // An OK-code field by another name than *OKCODE (review of #248): not on the allow-list.
+      "#Shell-startGUI?sap-ui2-tcode=*ME23N%20OK_CODE=SAVE;",
+      "#Shell-startGUI?sap-ui2-tcode=*VA03%20FCODE=SICH;",
+      "#Shell-startGUI?sap-ui2-tcode=*VA03%20SY-UCOMM=SICH;",
+      "#Shell-startGUI?sap-ui2-tcode=*VA03%20SYST-UCOMM=SICH;",
+      "#Shell-startGUI?sap-ui2-tcode=*VA03%20UITYPE=x;GV_OKCODE=SICH;",
+      "#Shell-startGUI?sap-ui2-tcode=*VA03%20VBAK-VBELN=1;FUNCT=SICH;",
     ])
       expect([app, ...open(app)]).toEqual([app, "commit", false]);
     expect(targetWrites("/sap/bc/gui/sap/its/webgui?~transaction=*ME23N UITYPE=x;DYNP_OKCODE=SICH")).toContain("function code");
+    for (const url of ["/x?~transaction=*ME23N OK_CODE=SAVE;", "/x?~transaction=*VA03 FCODE=SICH;", "/x?~transaction=*VA03 SY-UCOMM=SICH;"])
+      expect([url, targetWrites(url)]).toEqual([url, expect.stringContaining("function code")]);
+    // The allow-list both ways: a document key of a screen structure runs.
+    expect(open("#Shell-startGUI?sap-ui2-tcode=*VA03%20VBAK-VBELN=1;")).toEqual(["navigate", true]);
   });
   test("a long refused address says the part that decided, decoded", () => {
     const pad = "&sap-client=300&sap-language=EN&sap-theme=sap_horizon&sap-ie=edge&sap-ui2-flp-version=1.120&sap-shell=FLP";
@@ -136,6 +147,9 @@ describe("SAP-192: a stored query's name on SAP GUI's query menu is data", () =>
   });
   test("still refused: a bare act word, one on a query or list, a word that edits or writes, another menu", () => {
     for (const q of ["Copy", "Print", "Copy Query", "Print List", "Change Query", "Orders to Release", "Delete Query"]) expect([q, ...pick(bar("Selection variant"), q)]).toEqual([q, "commit", false]);
+    // Any word that acts besides the data-safe ones (clean up, debug) keeps a name of several words refused (review of #248).
+    for (const q of ["Execute in Background", "Schedule Job", "Run Payment Program", "Start Workflow", "Print Orders", "Issue Output", "Archive Old Orders", "Reassign Orders", "Distribute Orders", "Mass Processing", "Im Hintergrund ausführen", "Clean Up and Print Orders", "Debug and Run"])
+      expect([q, ...pick(bar("Selection variant"), q)]).toEqual([q, "commit", false]);
     expect(pick(bar("Actions"), "Orders to Clean Up")).toEqual(["commit", false]);
     expect(assess(s, { do: "toolbar", id: TB, button: "SELECT", value: "Copy Query" }, bar("Selection variant")).reason).toContain('"copy"');
   });
