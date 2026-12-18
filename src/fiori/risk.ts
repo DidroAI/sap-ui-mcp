@@ -95,7 +95,8 @@ const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf 
 const FE_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b/;
 const HANDLER_COMMIT = /save|create|post|delet|submit|approv|reject|release|activat|commit|send/i;
 
-const BUTTON_LIKE = /Button$|MenuItem$|ActionListItem$|ActionSelect$|sap\.m\.Link$/;
+/** A button by its class; a radio button is a field (it is chosen as a checkbox is ticked, SAP-193). */
+const BUTTON_LIKE = /(?<!Radio)Button$|MenuItem$|ActionListItem$|ActionSelect$|sap\.m\.Link$/;
 const ROW_LIKE = /ColumnListItem$|sap\.ui\.table\.Row$|ListItem$|Tile$|TileContent$|IconTabFilter$|SegmentedButtonItem$|ObjectPageSection$|ObjectPageSubSection$|VizInstance|^sap\.ushell\..*\.AppBox(Internal)?$/;
 const FIELD_LIKE = /Input$|Field$|TextArea$|Picker$|ComboBox$|Select$|CheckBox$|Switch$|RadioButton$|DynamicDateRange$|DateRangeSelection$|Token$|Tokenizer$|Slider$/;
 const STRONG_TYPE = /^(Emphasized|Accept|Reject)$/;
@@ -573,7 +574,11 @@ export const RULES: Rule[] = [
   { name: "control with a press handler that is not known to be safe", risk: "commit", when: (f) => isPressable(f) },
 ];
 
-const label = (f: ControlFacts) => `${f.type.replace(/^.*\./, "").toLowerCase()} "${f.text || f.icon || f.id.split(/--|::/).pop()}"`;
+/**
+ * A control as the user knows it: its short class and its text, else its label as the view shows it (a field's label,
+ * a list entry's shown text: SAP-201), else its icon, else the end of its id.
+ */
+const label = (f: ControlFacts) => `${f.type.replace(/^.*\./, "").toLowerCase()} "${f.text || f.label || f.icon || f.id.split(/--|::/).pop()}"`;
 
 /** Pressing, clicking or selecting one control. */
 export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessment & { rule: string } {
@@ -950,6 +955,13 @@ export function closestFioriIds(handles: { id: string; type: string }[], want: s
     .map((x) => `${x.h.id}${x.h.type ? ` (${x.h.type})` : ""}`);
 }
 
+/** "expand" or "collapse" of a tree action on a Fiori tab (a UI5 tree's node, SAP-194), else undefined. */
+export function fioriTreeHow(action: Action): "expand" | "collapse" | undefined {
+  if (action.do !== "tree") return undefined;
+  const how = String(action.how ?? "").toLowerCase();
+  return how === "expand" || how === "open" ? "expand" : how === "collapse" || how === "close" ? "collapse" : undefined;
+}
+
 /**
  * One action, from the facts of its control (undefined when the id is not on
  * the screen: the action fails here with "No control", before any risk is judged).
@@ -985,6 +997,14 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
         if (f && runs) return { risk: "commit", reason: `${k.press} in ${label(f)} runs its handler ${runs}, not known to only search or move` };
       }
     }
+    // Space ticks the focused checkbox or switch and chooses the focused radio button; an arrow chooses the next radio
+    // button of the group: its change or select handler runs (SAP-193).
+    if (k.name === "space" || (/^arrow/.test(k.name) && focused.some((f) => !!f && /RadioButton$/.test(f.type)))) {
+      for (const f of focused) {
+        const runs = f && isField(f) && TOGGLE.test(f.type) ? fieldRuns(f, false) : undefined;
+        if (f && runs) return { risk: "commit", reason: `${k.press} on ${label(f)} runs its handler ${runs}, which says it writes` };
+      }
+    }
     if (k.name === "enter" || k.name === "space") {
       // Enter and Space press the focused button or list entry (a SelectDialog's entry confirms it); Enter also presses the default button of an open dialog.
       for (const f of k.name === "enter" ? [...focused, ctx.dialogDefault, ...(ctx.alsoDefaults ?? [])] : focused) {
@@ -1005,6 +1025,14 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     const edits = opensEditMode(app);
     if (edits) return { risk: "commit", reason: `open ${app.slice(0, 80)}: ${edits}`, refusal: `open ${app.slice(0, 80)} was not run: ${edits}. Open the app in display mode: its intent without preferredMode, and "key" for one object.` };
     return { risk: "navigate", reason: `open ${app.slice(0, 80)}${action.key !== undefined ? ` with key ${keyText(action.key)}` : ""}` };
+  }
+  // A node of a UI5 tree opened or closed (SAP-194): it shows or hides the nodes under it. What the tree runs then
+  // (toggleOpenState) is a write only when its name says so, as a field's change handler.
+  if (d === "tree" && facts && fioriTreeHow(action)) {
+    const how = fioriTreeHow(action) === "expand" ? "open" : "close";
+    const runs = (facts.toggleHandlers ?? []).find(namedWrites);
+    if (runs) return { risk: "commit", reason: `${how} the node ${label(facts)}: its tree runs ${runs}, which says it writes` };
+    return { risk: "read", reason: `${how} the node ${label(facts)}` };
   }
   if (d === "okcode" || d === "tree" || d === "grid" || d === "toolbar") return { risk: "read", reason: `"${d}" needs a Web GUI screen` };
   // An id the screen does not have: said as such, before any risk is judged. Nothing runs, so nothing can be written.
@@ -1031,7 +1059,13 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     return typed;
   }
   if (d === "focus") return { risk: "read", reason: "focus" };
-  if (d === "press" || d === "click" || d === "select" || d === "dblclick") return pressOf(facts, ctx);
+  if (d === "press" || d === "click" || d === "select" || d === "dblclick") {
+    // A press ticks a checkbox, flips a switch or chooses a radio button; select picks in a field: its change or select
+    // handler runs then, as for check (SAP-193).
+    const changes = isField(facts) && (TOGGLE.test(facts.type) || d === "select") ? fieldRuns(facts, false) : undefined;
+    if (changes) return { risk: "commit", reason: `${d} on ${label(facts)} runs its handler ${changes}, which says it writes` };
+    return pressOf(facts, ctx);
+  }
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };
 }
 

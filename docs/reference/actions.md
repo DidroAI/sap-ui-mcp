@@ -344,6 +344,15 @@ button or key, as a row's selection does. After an `expand` whose new nodes
 run past the bottom of the tree, Web GUI scrolls the tree so that the answer
 lists them.
 
+On Fiori, `tree` opens or closes a node of a UI5 tree (a TreeTable's row,
+an item of a `sap.m.Tree`), by the node's id or by the tree's id and `row`;
+`how` is `expand` or `collapse`. The view says `(open)` or `(closed)` on
+each node, with its level.
+
+```json
+{"do": "tree", "id": "tree", "row": 2, "how": "expand"}
+```
+
 ### grid
 
 Acts on a cell, a row or a column of an ALV grid.
@@ -473,7 +482,7 @@ part of the app's address after `#`, with parameters if needed.
 | `f4` | yes | fields | fields, dropdowns | yes | fields |
 | `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
-| `tree` | yes | yes | yes | in a Web GUI app inside the launchpad | by `row`: expand, collapse, select |
+| `tree` | yes | yes | yes | a UI5 tree's node: expand, collapse; in a Web GUI app inside the launchpad, all | by `row`: expand, collapse, select |
 | `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
@@ -485,8 +494,8 @@ Fiori hands `okcode`, `tree`, `grid` and `toolbar` to the Web GUI screen
 when a Web GUI app is open inside the launchpad. Without one, an `okcode`
 that names an app (`/nPurchaseOrder-manage`) opens it, `/n` opens the
 launchpad's home page, and a `grid` action on a row selects or presses
-that row of the table; anything else is refused with the verbs Fiori
-takes.
+that row of the table, and a `tree` action opens or closes a node of a
+UI5 tree; anything else is refused with the verbs Fiori takes.
 
 ### What the network reader refuses
 
