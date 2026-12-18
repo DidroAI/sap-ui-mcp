@@ -538,7 +538,9 @@ export async function columnsIntoView(
     const target = Math.max(...out);
     const next = target > Math.max(...shown) ? "right" : "left";
     // A page past it each way (wide columns: MIGO's pages jump from 45-56 to 64-76 and back): no page shows it, and
-    // more scrolls only go back and forth (5 s, live 2026-12-15).
+    // more scrolls only go back and forth (5 s, live 2026-12-15). Columns on both sides of the page turn it back too:
+    // the other side is read in a pass of its own (columnsTowards). Without this stop, VL03N's read went back and
+    // forth for 9 s and missed Plnt and SLoc (SAP-183).
     if (way && next !== way) break;
     way = next;
     // Nothing to scroll sideways, or no way to: the read goes on with the columns it has.
@@ -553,8 +555,9 @@ export async function columnsIntoView(
 /**
  * One sideways pass of a read with "cols" (core/rows.ts readRows, SAP-155): scrolls table control `sid` toward
  * the columns `cols` names that are out of view, one side at a time (right, then left), and stops at the first
- * page that shows one of them. A side the table does not scroll to is given up for the other: the field case
- * (VL03N, 2026-12-16) moved right one page and no further, while the columns to the left were one scroll away.
+ * page that shows one of them. A side the table does not scroll to is given up for the other. The field case
+ * (VL03N, 2026-12-16, SAP-183 on the lab): a loop for both sides turned back at each page, right for Plnt, left for
+ * Deliv. Qty, until its 12 scrolls ran out, and the read showed the page it ended on.
  * `moved` when one came into view; `shifted` when the table moved at all; `left`
  * and `right`, the names that are columns of the table still out of view, by side. Names that are no column are in neither.
  */

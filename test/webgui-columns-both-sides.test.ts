@@ -69,7 +69,7 @@ function vl03n(o: Fake = {}) {
     if (!o.stuck) await columnsIntoView(session, screen(), SID, cols, io);
     return readRows(src, SID, 0, rows.length - 1, cols, before);
   };
-  return { read, scrolls, screen, start: () => start };
+  return { read, scrolls, screen, io, start: () => start };
 }
 
 const rowLine = (out: string) => out.split("\n").find((l) => l.startsWith("  row 0"));
@@ -120,11 +120,34 @@ describe("cols on both sides of a page sideways: every column asked for is read 
   });
 });
 
+// SAP-183, lab 2026-12-18: the field's stop, reproduced with the 2026-12-16 build on the same delivery. The table scrolled
+// right 698 px a page (0, 698, 1396, 2094) as asked: no stale scroll position. One loop for both sides aimed at the
+// rightmost column out of view, so on the page with Plnt and SLoc it turned back left for Deliv. Qty, and back right:
+// 12 scrolls back and forth in 9 s, and the read showed the page it ended on, without Plnt and SLoc. Since #207 the
+// loop stops at the first turn, and since #211 the other side is read in a pass of its own.
+describe("SAP-183: a read with cols on both sides never scrolls back and forth", () => {
+  const FIELD = ["Itm", "Material", "Deliv. Qty", "Un", "ItCa", "Open Qty", "Picked Qty", "Plnt", "SLoc"];
+  for (const start of [2, 13, 24])
+    test(`from the page at column ${start}: the scroll before the read goes one way, and the read has every column with few turns`, async () => {
+      const before = vl03n({ start });
+      await columnsIntoView(session, before.screen(), SID, FIELD, before.io);
+      expect(new Set(before.scrolls).size).toBeLessThanOrEqual(1);
+      const t = vl03n({ start });
+      const out = await t.read(FIELD);
+      expect(rowLine(out)).toBe("  row 0: Itm=20; Material=TG11; Deliv. Qty=1; Un=PC; ItCa=TAN; Open Qty=1; Picked Qty=0; Plnt=1710; SLoc=171A");
+      // The 2026-12-16 build turned at every page, 12 scrolls (11 turns). Now each side is gone to at most once more:
+      // from the last page, the scroll before the read goes left a page, the passes go right, then left (4 scrolls).
+      const turns = t.scrolls.filter((x, i) => i > 0 && x !== t.scrolls[i - 1]).length;
+      expect(turns, t.scrolls.join(" ")).toBeLessThanOrEqual(2);
+      expect(t.scrolls.length).toBeLessThanOrEqual(6);
+    });
+});
+
 describe("columns the read cannot reach or finds blank (SAP-155 review)", () => {
   const wide = Array.from({ length: 80 }, (_, c) => `C${c}`);
   const item80 = Object.fromEntries(wide.map((_, c) => [c, `v${c}`]));
 
-  test("the field case: a right scroll stops after one page; the columns to the left are read, those to the right said not read", async () => {
+  test("a right scroll that stops after one page (SAP scrolls no further): the columns to the left are read, those to the right said not read", async () => {
     const t = vl03n({ start: 2, maxStart: 11 });
     const out = await t.read(["Itm", "Material", "Deliv. Qty", "Un", "ItCa", "Open Qty", "Picked Qty", "Plnt", "SLoc"]);
     expect(rowLine(out)).toBe("  row 0: Itm=20; Material=TG11; Deliv. Qty=1; Un=PC; ItCa=TAN; Open Qty=1; Picked Qty=0");
