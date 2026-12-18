@@ -161,4 +161,41 @@ describe("SAP-207: a late change on the same Fiori page is judged again, once", 
     expect(tab.assessed).toBe(1);
     await sap.close();
   });
+
+  test("a Web GUI app in the launchpad (Shell-startGUI): a change after the judgement in its frame is still refused, not judged again", async () => {
+    // The PAGE line stays while the frame's dynpro changes: VA02 0102 -> 4001, and a popup in the frame (WINDOW wnd[1]).
+    const tab = new LateTab();
+    const frame = (rest: string[]) =>
+      [
+        "FIORI  Shell-startGUI  system S4H/300  user TESTER",
+        "PAGE Change Sales Order (#Shell-startGUI)",
+        "WEBGUI FRAME (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)",
+        ...rest,
+      ].join("\n");
+    const s0102 = ["TRANSACTION VA02  PROGRAM SAPMV45A  SCREEN 102  SYSTEM S4H (300)", 'WINDOW wnd[0]  "Change Sales Order"', "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)"];
+    const s4001 = ["TRANSACTION VA02  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM S4H (300)", 'WINDOW wnd[0]  "Change Standard Order: Overview"', "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"];
+    for (const after of [frame(s4001), frame([...s0102, 'WINDOW wnd[1]  "Save Document"', "wnd[1]/usr/btnSPOP-OPTION1  button  Yes"])]) {
+      tab.view = frame(s0102);
+      tab.reads = 0;
+      tab.assessed = 0;
+      tab.changes = [[2, after]];
+      const sap = await sapOn(tab);
+      await expect(sap.key(8)).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged');
+      expect(tab.acted).toEqual([]);
+      expect(tab.assessed).toBe(1);
+      await sap.close();
+    }
+  });
+
+  test("a Web Dynpro app in the launchpad: a change in its frame is still refused, not judged again", async () => {
+    const tab = new LateTab();
+    const wda = (field: string) => [HEAD, "PAGE Change Order (#Order-change)", "WEBDYNPRO FRAME (Web Dynpro inside the launchpad)", field].join("\n");
+    tab.view = wda('  Input #WD12 "Order": "1"');
+    tab.changes = [[2, wda('  Input #WD12 "Order": "2"')]];
+    const sap = await sapOn(tab);
+    await expect(sap.set("WD12", "3")).rejects.toThrow("The screen changed after");
+    expect(tab.acted).toEqual([]);
+    expect(tab.assessed).toBe(1);
+    await sap.close();
+  });
 });
