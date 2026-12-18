@@ -144,6 +144,39 @@ describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori idle on UI5's real 
       expect(await dialogOpen()).toBe(true);
     }, 90_000);
 
+  // FIN-08 live, 2026-12-18 (UI5 1.136 launchpad): the press started no activity timer (one set by an earlier move was
+  // running, so the SessionHandler set none), and Reverse re-read the attachment count 0.7 to 1.1 s after the press,
+  // through work the autowaiter does not see, then redrew the page behind its dialog.
+  test("FIN-08 live: a press that starts no activity timer, its dialog at once, a request on IntervalTrigger's 4th tick whose answer redraws the page: the wait ends after it", async () => {
+    await p.goto("about:blank");
+    await p.goto("https://flp.test/x");
+    await p.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true, null, { timeout: 60_000 });
+    await p.waitForTimeout(1200);
+    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await p.evaluate(() => {
+      (window as unknown as { onPress: () => void }).onPress = () => {
+        (window as unknown as { openDialog: () => void }).openDialog();
+        (window as unknown as { later: unknown }).later = {
+          n: 4,
+          fn: () => {
+            const x = new XMLHttpRequest();
+            x.open("GET", "/slow?ms=100");
+            x.onload = () => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: attachments 0");
+            x.send();
+          },
+        };
+      };
+    });
+    await p.mouse.move(400, 300);
+    await p.mouse.move(410, 310);
+    await p.waitForTimeout(700);
+    await p.click("#go");
+    const r = await wait();
+    expect(r.ms).toBeGreaterThanOrEqual(850);
+    expect(await dialogOpen()).toBe(true);
+    expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: attachments 0");
+  }, 90_000);
+
   /** FIN-08's steps: Reverse drew something and was done, then a combo through the Select's API whose change handler does `onCombo`; waited for. */
   async function pressThenCombo(onCombo: string, key: string) {
     const first = await run(`document.getElementById("t1").textContent = "Status: dialog"; setTimeout(() => { document.getElementById("t1").textContent = "Status: dialog open"; }, 50);`);
