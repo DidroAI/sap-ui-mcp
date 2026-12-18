@@ -479,6 +479,41 @@ export function ui5Look(opts: Ui5LookOptions): string {
     return false;
   };
 
+  /**
+   * A node of a UI5 tree (SAP-194): a row of a TreeTable or an item of a sap.m.Tree, with its tree, its index there,
+   * whether it is open, whether it has nodes under it (false: a leaf; undefined: not known) and its level from 1.
+   * Null for any other control.
+   */
+  const treeNode = (c: C): { tree: C; grid: boolean; i: number; open: boolean; parent?: boolean | undefined; level?: number } | null => {
+    try {
+      const t: C = c?.getParent?.();
+      if (isA(c, "sap.ui.table.Row") && isA(t, "sap.ui.table.TreeTable")) {
+        const i = Number(c.getIndex?.());
+        const b: C = t.getBinding?.("rows");
+        const node: C = b?.getNodeByIndex?.(i);
+        const parent = node && typeof b.nodeHasChildren === "function" ? !!b.nodeHasChildren(node) : undefined;
+        const level = Number(node?.level);
+        return { tree: t, grid: true, i, open: !!t.isExpanded?.(i), ...(parent !== undefined ? { parent } : {}), ...(Number.isInteger(level) && level >= 0 ? { level: level + 1 } : {}) };
+      }
+      if (isA(c, "sap.m.TreeItemBase") && isA(t, "sap.m.Tree")) {
+        const i = typeof t.indexOfItem === "function" ? Number(t.indexOfItem(c)) : (t.getItems?.() ?? []).indexOf(c);
+        const level = Number(c.getLevel?.());
+        return { tree: t, grid: false, i, open: !!c.getExpanded?.(), parent: typeof c.isLeaf === "function" ? !c.isLeaf() : undefined, ...(Number.isInteger(level) && level >= 0 ? { level: level + 1 } : {}) };
+      }
+    } catch {
+      /* no node */
+    }
+    return null;
+  };
+  /** A tree node's state as the view says it: "(open, level 2)", "(closed, level 1)"; a leaf by its level alone. */
+  const nodeWords = (c: C): string => {
+    const n = treeNode(c);
+    if (!n) return "";
+    const lv = n.level ? `level ${n.level}` : "";
+    const st = n.open ? "open" : n.parent === false ? "" : n.parent || n.level ? "closed" : "";
+    const w = [st, lv].filter(Boolean).join(", ");
+    return w ? `(${w})` : "";
+  };
   // ---- state of a control as words the model reads
   const state = (c: C): string[] => {
     const s: string[] = [];
@@ -497,6 +532,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       const it = c.getSelectedItem?.();
       if (it) s.push(`= "${norm(it.getText())}"`);
     }
+    const node = nodeWords(c);
+    if (node) s.push(node);
     if (isA(c, "sap.m.IconTabFilter")) {
       const bar = c.getParent?.()?.getParent?.();
       const key = bar?.getSelectedKey?.() ?? c.getParent?.()?.getSelectedKey?.();
@@ -1351,7 +1388,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
       const dom: Element | null = r.c.getDomRef?.() ?? null;
       return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
     };
-    for (const r of inRange) out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${line(r)}`);
+    for (const r of inRange) {
+      const node = nodeWords(r.c);
+      out.push(`  row ${r.n} #${handleOf(r.c.getId())}${node ? ` ${node}` : ""}: ${line(r)}`);
+    }
     if (!inRange.length) out.push("  (no row of these is loaded)");
     for (const r of bottom) out.push(sums ? `  total #${handleOf(r.c.getId())}: ${line(r)}` : `  row ${r.n} (fixed at the bottom) #${handleOf(r.c.getId())}: ${line(r)}`);
     const title = norm(document.title);
@@ -1546,6 +1586,11 @@ export interface ControlFacts {
   id: string;
   /** Text, title or, failing those, the tooltip. */
   text: string;
+  /**
+   * What the view names it by where it has no text: a field's label, a list entry's first line on screen (SAP-201:
+   * refusals named "Field-input" and "__item122"). Only for naming it: no rule of risk.ts reads it.
+   */
+  label?: string;
   icon?: string;
   /** sap.m.ButtonType of a button: Emphasized, Accept, Reject, Default, Transparent, ... */
   buttonType?: string;
@@ -1598,6 +1643,10 @@ export interface ControlFacts {
   searchHandlers?: string[];
   /** Names of a field's change, select, selectionChange and selectionFinish handlers: they run as the value is left, picked or ticked. */
   changeHandlers?: string[];
+  /** A node of a tree (a TreeTable's row, a sap.m.Tree's item): the tree verb opens and closes it. */
+  node?: boolean;
+  /** Names of its tree's toggleOpenState handlers: they run as a node is opened or closed. */
+  toggleHandlers?: string[];
   /**
    * A link that UI5 made in a quick view (sap.m.QuickView, QuickViewCard) or in a smart link's popover of navigation
    * targets (sap.ui.comp.navpopover), not one the app put there: the class of that container, and `handlers`, the
@@ -1609,7 +1658,7 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow";
+  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
   value?: unknown;
   how?: string;
 }
@@ -1704,6 +1753,32 @@ export function ui5Control(a: ControlRequest): ControlResult {
       }
     }
   };
+  /**
+   * A node of a UI5 tree (SAP-194): a row of a TreeTable or an item of a sap.m.Tree, with its tree, its index there,
+   * whether it is open, whether it has nodes under it (false: a leaf; undefined: not known) and its level from 1.
+   * Null for any other control.
+   */
+  const treeNode = (c: C): { tree: C; grid: boolean; i: number; open: boolean; parent?: boolean | undefined; level?: number } | null => {
+    try {
+      const t: C = c?.getParent?.();
+      if (isA(c, "sap.ui.table.Row") && isA(t, "sap.ui.table.TreeTable")) {
+        const i = Number(c.getIndex?.());
+        const b: C = t.getBinding?.("rows");
+        const node: C = b?.getNodeByIndex?.(i);
+        const parent = node && typeof b.nodeHasChildren === "function" ? !!b.nodeHasChildren(node) : undefined;
+        const level = Number(node?.level);
+        return { tree: t, grid: true, i, open: !!t.isExpanded?.(i), ...(parent !== undefined ? { parent } : {}), ...(Number.isInteger(level) && level >= 0 ? { level: level + 1 } : {}) };
+      }
+      if (isA(c, "sap.m.TreeItemBase") && isA(t, "sap.m.Tree")) {
+        const i = typeof t.indexOfItem === "function" ? Number(t.indexOfItem(c)) : (t.getItems?.() ?? []).indexOf(c);
+        const level = Number(c.getLevel?.());
+        return { tree: t, grid: false, i, open: !!c.getExpanded?.(), parent: typeof c.isLeaf === "function" ? !c.isLeaf() : undefined, ...(Number.isInteger(level) && level >= 0 ? { level: level + 1 } : {}) };
+      }
+    } catch {
+      /* no node */
+    }
+    return null;
+  };
   /** The classes of fields: what set types into, combo picks in, check ticks. */
   const FIELDS = [
     "sap.m.InputBase",
@@ -1749,6 +1824,50 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     return null;
   };
+  /**
+   * The name of a control with no text, as the view gives it (ui5Look's labelFor): the label that points at it or at
+   * its wrapper (a smart field's), its form element's label, its aria label; a list entry's first line on screen.
+   * "" when none.
+   */
+  const shownName = (c: C): string => {
+    try {
+      const chain: string[] = [];
+      for (let p = c, i = 0; p && i < 4; p = p.getParent?.(), i++) chain.push(String(p.getId?.() ?? ""));
+      let best = "";
+      let at = chain.length;
+      for (const x of all) {
+        let l = "";
+        let k = -1;
+        if (isA(x, "sap.m.Label") || isA(x, "sap.ui.comp.smartfield.SmartLabel")) {
+          k = chain.indexOf(String(x.getLabelFor?.() ?? ""));
+          if (k >= 0) l = text(x.getText?.());
+        } else if (isA(x, "sap.ui.layout.form.FormElement") || isA(x, "sap.ui.comp.smartform.GroupElement")) {
+          const fields: C[] = x.getFields?.() ?? x.getElements?.() ?? [];
+          k = Math.min(...fields.map((y) => chain.indexOf(String(y?.getId?.() ?? ""))).filter((n) => n >= 0), chain.length);
+          if (k < chain.length) l = text(x.getLabelText?.() ?? x.getLabelControl?.()?.getText?.() ?? "");
+        }
+        if (l && k >= 0 && k < at) {
+          best = l;
+          at = k;
+        }
+      }
+      if (best) return best.replace(/:$/, "");
+      const aria: unknown = c.getAriaLabelledBy?.();
+      const ids: string[] = Array.isArray(aria) ? aria : typeof aria === "string" ? aria.split(/\s+/).filter(Boolean) : [];
+      const t = text(ids.map((id) => byId(id)?.getText?.() ?? "").join(" "));
+      if (t) return t;
+      if (isA(c, "sap.m.ListItemBase") && !isPassword(c)) {
+        const line = String((c.getDomRef?.() as HTMLElement | null)?.innerText ?? "")
+          .split("\n")
+          .map(text)
+          .find(Boolean);
+        if (line) return line.length > 60 ? `${line.slice(0, 57)}...` : line;
+      }
+    } catch {
+      /* no name */
+    }
+    return "";
+  };
   const factsOf = (c: C): ControlFacts => {
     const row = rowOf(c);
     if (row) {
@@ -1768,6 +1887,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
       id: c.getId(),
       text: text(prop(c, "text") ?? prop(c, "title") ?? prop(c, "header") ?? "") || text(c.getTooltip_AsString?.()),
     };
+    if (!f.text) {
+      const l = shownName(c);
+      if (l) f.label = l;
+    }
     const icon = prop(c, "icon");
     if (icon) f.icon = String(icon).replace("sap-icon://", "");
     if (isA(c, "sap.m.Button")) f.buttonType = String(prop(c, "type") ?? "");
@@ -1953,10 +2076,34 @@ export function ui5Control(a: ControlRequest): ControlResult {
     ] as const) {
       try {
         read(c, [...events]);
+        // Choosing a radio button fires select on its group and on every button of the group: the one chosen, the one
+        // it deselects (UI5 _deselectOthersInGroup), and the one an arrow, Home or End chooses next (SAP-193). Buttons
+        // share a group by their RadioButtonGroup or by groupName (UI5 sets a group's buttons' groupName to its id).
+        if (key === "changeHandlers" && isA(c, "sap.m.RadioButton")) {
+          const parent = c.getParent?.();
+          const inGroup = isA(parent, "sap.m.RadioButtonGroup");
+          if (inGroup) read(parent, ["select"]);
+          const g = prop(c, "groupName");
+          for (const x of all)
+            if (x !== c && isA(x, "sap.m.RadioButton") && ((inGroup && x.getParent?.() === parent) || (g !== undefined && prop(x, "groupName") === g))) read(x, ["select"]);
+        }
       } catch {
         /* handlers are optional */
       }
       if (names.length) f[key] = names.splice(0);
+    }
+    // A node of a tree, or a control in one (as "tree" finds the node it opens): what its tree runs as a node is
+    // opened or closed.
+    let node = treeNode(c);
+    for (let x: C = c, i = 0; !node && x && i < 6; i++) node = treeNode((x = x.getParent?.()));
+    if (node) {
+      f.node = true;
+      try {
+        read(node.tree, ["toggleOpenState"]);
+      } catch {
+        /* handlers are optional */
+      }
+      if (names.length) f.toggleHandlers = names.splice(0);
     }
     if (isPassword(c)) f.password = true;
     return f;
@@ -2434,6 +2581,24 @@ export function ui5Control(a: ControlRequest): ControlResult {
   })();
   const what = `${name(c).split(".").pop()} #${shortId(c)}${rowTag ? ` (${rowTag})` : ""}`;
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
+
+  // ---- a tree's node opened or closed (SAP-194): the row or item named, or the one the control sits in
+  if (a.op === "expand" || a.op === "collapse") {
+    const open = a.op === "expand";
+    let x: C = c;
+    let n = treeNode(x);
+    for (let i = 0; !n && x && i < 6; i++) n = treeNode((x = x.getParent?.()));
+    if (!n) return { status: "NOTFIT", note: `${what} is no node of a tree (a TreeTable's row, a sap.m.Tree's item): "tree" opens and closes those. Take the row's id from sap_look` };
+    const node = `${name(x).split(".").pop()} #${shortId(x)}${x === c ? (rowTag ? ` (${rowTag})` : "") : ""}`;
+    if (n.parent === false) return { status: "NOTFIT", note: `${node} has no nodes under it: nothing to ${open ? "open" : "close"}` };
+    if (n.open === open) return { status: "DONE", note: `${node} is already ${open ? "open" : "closed"}` };
+    // The expander a user clicks: UI5 and the app hear it as from the user (a tree that loads its nodes on toggleOpenState).
+    const icon: Element | null = x.getDomRef?.(n.grid ? "treeicon" : "expander") ?? null;
+    if (icon) return mark(icon, `${open ? "open" : "close"} ${node}`);
+    if (n.i < 0 || typeof n.tree[a.op] !== "function") return { status: "NODOM", note: `${node} is not on screen` };
+    n.tree[a.op](n.i);
+    return acted({ status: "DONE", note: `${open ? "opened" : "closed"} ${node}` });
+  }
 
   // ---- dropdown entry through the control's API
   const pick = a.value == null ? "" : String(a.value);

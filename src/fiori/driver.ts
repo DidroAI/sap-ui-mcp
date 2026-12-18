@@ -30,7 +30,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
@@ -52,7 +52,7 @@ const SETTLE_FIXED_MS = 300;
 /** Actions that may name a table and a row of it ("row"): they act on the row (`onRow`). */
 /** How long a look waits for tables on screen that are still loading or not bound yet (ui5TablesLoading), at most. */
 const TABLE_WAIT_MS = 3000;
-const ROW_VERBS = new Set(["select", "press", "click", "dblclick", "check"]);
+const ROW_VERBS = new Set(["select", "press", "click", "dblclick", "check", "tree"]);
 /** Shared action names -> what the UI5 reader does with the control. */
 const OPS: Record<string, ControlRequest["op"]> = {
   set: "fill",
@@ -1668,7 +1668,7 @@ export class FioriDriver implements Driver {
       const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action, options);
       return onRow.table && onRow.table !== action.id ? { ...judged, resolved: onRow.table, named: true } : judged;
     }
-    if (WEBGUI_ONLY.has(action.do)) {
+    if (WEBGUI_ONLY.has(action.do) && !fioriTreeHow(action)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
       if (as) return this.assessHere(as.action, options);
@@ -1886,9 +1886,10 @@ export class FioriDriver implements Driver {
       await this.idle();
       return note;
     }
-    if (WEBGUI_ONLY.has(action.do)) {
+    if (WEBGUI_ONLY.has(action.do) && !fioriTreeHow(action)) {
       const as = await this.inFiori(action, ui5);
       if (as) return `${as.said}; ${await this.act0(as.action)}`;
+      if (action.do === "tree") throw new ActionError(`"tree" on a Fiori tab opens or closes a node of a tree: {"do":"tree","id":"<row id>","how":"expand"} (or "collapse"); select or press the row for anything else.`);
       throw new ActionError(
         `"${action.do}" works on SAP GUI screens only; this Fiori tab shows none. Use ids from sap_look with set, press, select, check, combo, key, f4 or scroll; open an app with {"do":"open","app":"#Object-action"}.`,
       );
@@ -1909,7 +1910,7 @@ export class FioriDriver implements Driver {
     const onRow = await this.onRow(action, ui5);
     if (onRow) return this.act1(onRow.action);
 
-    const op = OPS[action.do];
+    const op = fioriTreeHow(action) ?? OPS[action.do];
     if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.`);
     const id = action.id ?? "";
     if (!id && op !== "scroll") throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
