@@ -11,14 +11,14 @@ import { answerPage, searchRows } from "../src/core/rowsearch.js";
 
 const search = (view: string, query: string) => searchRows(async () => view, "usr", query, 0, 199);
 
-/** SE16's data browser on Web GUI: header lines, a blank line, the heading, rows written in the heading's columns. */
+/** SE16's data browser on Web GUI: header lines, a blank line, the heading ("[sel]" over the boxes, SAP-204), rows written in the heading's columns. */
 const SE16 = [
   "TRANSACTION SE16  PROGRAM SAPMSSY0  SCREEN 120",
   'WINDOW wnd[0]  "Data Browser: Table ZBUY Select Entries        4"',
   "usr  list  5 rows (visible 25, below 5 title rows; scroll for the others)  (cell ids: usr/lbl[col,row], col in braces; a checkbox is chk[col,row])",
   "  title 0: Table: {0} | ZBUY {16}",
   '  title 1: Displayed Fields: {0} | 5 {19} | of {22} | 5 {26} | Fixed Columns: {36} | "2" {66}',
-  "  title 3:  | MANDT | GROUP | NAME | PHONE | PRINTER",
+  "  title 3: [sel] | MANDT | GROUP | NAME | PHONE | PRINTER",
   "  row 0: [ ] | 100 | 000 | Baker,A. | 011/4400 | PR01",
   "  row 1: [ ] | 100 | 001 | Clark, B. | 011/4401 | PR01",
   "  row 2: [ ] | 100 | 002 | Doyle,C. | 022/5500 | PR02",
@@ -81,7 +81,7 @@ describe("SE16: header lines above the heading take no column", () => {
 
   test("a box under the heading's first title is still its cell", async () => {
     // A list whose first column is a box column ("Sel {1}"): its boxes are its cells.
-    const view = SE16.replace("  title 3:  | MANDT |", "  title 3: Sel | MANDT |");
+    const view = SE16.replace("  title 3: [sel] | MANDT |", "  title 3: Sel | MANDT |");
     expect((await search(view, "Sel=")).found).toBe(4);
     expect((await search(view.replace("  row 2: [ ] |", "  row 2: [x] |"), "Sel=X")).found).toBe(1);
   });

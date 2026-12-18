@@ -328,4 +328,24 @@ describe("SAP-204: a list in its heading's columns names the checkbox column and
     expect(blank.found).toBe(2);
     expect(blank.text).toContain("  row 6: [ ] | RVAA01 | 200 | K004 |  | ");
   });
+
+  test("the first column's search still sets the row's selection box apart: [sel] names no column (SAP-198)", async () => {
+    // Review of #246: "[sel] {1}" became a title from column 1 to 3, the box at 1 was no longer left of every title,
+    // and "MANDT=" answered rows "not compared ... lies across columns MANDT and [sel]" instead of no row matches.
+    const ZBUY: [number, string][] = [[3, "MANDT"], [9, "GROUP"], [15, "NAME"]];
+    const rows = Array.from({ length: 8 }, (_, i): [number, string][] => [[3, "100"], [9, `00${i}`], [15, `Name ${i}`]]);
+    const view = se16("ZBUY", ZBUY, rows);
+    expect(compact(view)).toContain("  row 3: [sel] | MANDT | GROUP | NAME");
+    const src: RowSource = { scrollTo: async () => {}, block: async () => ({ block: view, screen: view }) };
+    const read = (f: number, t: number) => readRows(src, "usr", f, t);
+    for (const q of ["MANDT=", "MANDT=900", "MANDT=X"]) {
+      const r = await searchRows(read, "usr", q, 0, Number.MAX_SAFE_INTEGER);
+      expect(r.found, q).toBe(0);
+      expect(r.text, q).toContain("(all rows read)");
+      expect(r.text, q).not.toContain("not compared");
+      expect(r.text, q).not.toContain("lies across");
+    }
+    expect((await searchRows(read, "usr", "MANDT=100", 0, Number.MAX_SAFE_INTEGER)).found).toBe(8);
+    expect((await searchRows(read, "usr", "GROUP=003", 0, Number.MAX_SAFE_INTEGER)).found).toBe(1);
+  });
 });
