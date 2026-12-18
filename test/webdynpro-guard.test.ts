@@ -220,6 +220,75 @@ describe("Web Dynpro guard: menus", () => {
   });
 });
 
+describe("Web Dynpro guard: the ALV (SALV_WD_TABLE), its toolbar and its settings dialog (SAP-195)", () => {
+  const ALV = "salv_wd_table.ztest_orders.alv:view_table";
+  const settings = btn(`${ALV}.salv_wd_settings`, "Open Settings");
+  const alvExport = btn(`${ALV}.salv_wd_export`, "Export", "menu");
+  const del = btn(`${ALV}.f_delete`, "Delete");
+  const complete = btn(`${ALV}.f_complete`, "Complete");
+  const forward = btn(`${ALV}.f_forward`, "Forward");
+  const views = ctl("dropdown", `${ALV}.salv_wd_view_list`, "View", ["edit"], { options: ["[Standard View]", "Open Orders"], value: "[Standard View]" });
+  const list = ctl("table", `${ALV}.salv_wd_uie_table`, "Orders (30)", [], { table: { cols: ["Order"], rows: [{ index: 0, cells: ["4711000"] }], total: 30, first: 0, visible: 5, tree: false } });
+  const alv = pageOf(win("main", "My Orders", views, alvExport, del, complete, forward, settings, list));
+
+  test("Open Settings opens the dialog, Export its menu, an export to a file reads: they run with writes off", () => {
+    expect(judge(alv, { do: "press", id: settings.sid })).toMatchObject({ risk: "navigate", reason: 'button "Open Settings": opens the settings dialog of the list (id)' });
+    expect(judge(alv, { do: "press", id: "salv_wd_settings" }).risk).toBe("navigate");
+    expect(runsOff(alv, { do: "press", id: "salv_wd_settings" })).toBe(true);
+    expect(runsOff(alv, { do: "press", id: "salv_wd_export" })).toBe(true);
+    expect(judge(alv, { do: "press", id: "salv_wd_export", button: "Export to Microsoft Excel" })).toMatchObject({ risk: "read", reason: 'menu entry "Export to Microsoft Excel": exports the list to a file' });
+    expect(runsOff(alv, { do: "press", id: "salv_wd_export", button: "Export to Microsoft Excel" })).toBe(true);
+    // The rows, and the View dropdown (unsaved input: which view the list shows).
+    expect(runsOff(alv, { do: "scroll", id: "salv_wd_uie_table", to: 20 })).toBe(true);
+    expect(runsOff(alv, { do: "select", id: "salv_wd_uie_table", row: 3 })).toBe(true);
+    expect(runsOff(alv, { do: "combo", id: "salv_wd_view_list", key: "Open Orders" })).toBe(true);
+  });
+
+  test("the app's own functions in the ALV's toolbar, and an export entry that is no export: refused with writes off", () => {
+    for (const c of [del, complete, forward]) expect([c.label, runsOff(alv, { do: "press", id: c.sid })]).toEqual([c.label, false]);
+    expect(judge(alv, { do: "press", id: "salv_wd_export", button: "Send by Email" }).risk).toBe("commit");
+    expect(runsOff(alv, { do: "press", id: "salv_wd_export", button: "Send by Email" })).toBe(false);
+    // An entry no rule knows is not read with the menu's word "Export" ("Export Forward"): refused, as under FPM's menu.
+    for (const button of ["Forward", "Weiterleiten", "Mark as Exported", "Microsoft Word", "Add to Favorites"]) {
+      expect([button, judge(alv, { do: "press", id: "salv_wd_export", button }).risk]).toEqual([button, "commit"]);
+      expect([button, runsOff(alv, { do: "press", id: "salv_wd_export", button })]).toEqual([button, false]);
+      expect([button, runsOff(ovp, { do: "press", id: exportBtn.sid, button })]).toEqual([button, false]);
+    }
+    // The other way: an export to a file still reads, under both menus.
+    for (const button of ["Export to Microsoft Excel", "Nach Excel exportieren", "Export as PDF"]) {
+      expect([button, runsOff(alv, { do: "press", id: "salv_wd_export", button })]).toEqual([button, true]);
+      expect([button, runsOff(ovp, { do: "press", id: exportBtn.sid, button })]).toEqual([button, true]);
+    }
+  });
+
+  test("the settings id with words that write, and lookalike ids: judged by their text, unknown is a commit", () => {
+    expect(runsOff(pageOf(win("main", "", btn(`${ALV}.salv_wd_settings`, "Save Settings"))), { do: "press", id: "salv_wd_settings" })).toBe(false);
+    for (const sid of [`${ALV}.salv_wd_settings_apply`, `${ALV}.my_salv_wd_settings`, `${ALV}.salv_wd_export_x`]) {
+      const c = btn(sid, "Apply");
+      expect([sid, judge(pageOf(win("main", "", c)), { do: "press", id: sid }).risk]).toEqual([sid, "commit"]);
+    }
+    // An entry of a lookalike export menu is not an export of the list.
+    const lookalike = btn(`${ALV}.salv_wd_export_x`, "Export", "menu");
+    expect(judge(pageOf(win("main", "", lookalike)), { do: "press", id: lookalike.sid, button: "Export to Microsoft Excel" }).risk).toBe("commit");
+  });
+
+  test("the settings dialog: tabs and the view's name are input, Cancel declines; Save and OK are refused with writes off", () => {
+    const S = "salv_wd_table.ztest_orders.alv:view_settings";
+    const tabs = ctl("tabs", `${S}.tabstrip`, "", [], { options: ["Column Selection", "Sort", "Filter", "Display"], selected: 0 });
+    const viewName = ctl("field", `${S}.view_name`, "View", ["edit"], { value: "My Orders" });
+    const save = btn(`${S}.btn_save`, "Save");
+    const ok = btn("", "OK", "emphasized");
+    const cancel = btn("", "Cancel");
+    const dialog = pageOf(win("main", "My Orders", views, settings, list), win("popup1", "Settings", viewName, tabs, save, ok, cancel));
+    expect(runsOff(dialog, { do: "select", id: tabs.sid, value: "Sort" })).toBe(true);
+    expect(runsOff(dialog, { do: "set", id: viewName.sid, value: "Mine" })).toBe(true);
+    expect(runsOff(dialog, { do: "press", id: "popup1/btn[1]" })).toBe(true);
+    expect(runsOff(dialog, { do: "press", id: save.sid })).toBe(false);
+    // OK agrees to what the dialog holds, which the judge does not read: as on any popup, not known to be safe.
+    expect(runsOff(dialog, { do: "press", id: "popup1/btn[0]" })).toBe(false);
+  });
+});
+
 describe("Web Dynpro guard: popups", () => {
   const descr = ctl("field", "ztest_order.main:v_main.inp_descr", "Description", ["edit"], { value: "Rush" });
   const question = (...buttons: WdaControl[]) => pageOf(win("main", "", descr), win("popup1", "Save Changes", ctl("text", "", "", [], { value: "Do you want to save your changes?" }), ...buttons));
