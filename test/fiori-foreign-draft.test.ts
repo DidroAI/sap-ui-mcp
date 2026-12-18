@@ -321,7 +321,7 @@ describe("writes off: a draft the page shows no sign of (no draft key in the add
     const r = await act(TYPE);
     expect(r.error).toBe(true);
     expect(r.text).toContain("a draft this session did not open");
-    expect(r.text).toContain('ask the user to fill in "reference" with "PO-1" in their SAP tab');
+    expect(r.text).toContain('ask the user to fill in "Cust. Reference" (reference) with "PO-1" in their SAP tab');
     expect(o.sent()).toEqual([]);
   });
   test("reading and moving on it still run; with writes on, typing runs (two-way)", async () => {
