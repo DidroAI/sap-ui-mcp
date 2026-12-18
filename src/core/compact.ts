@@ -27,8 +27,10 @@
  * - **Lists.** The cells of a classic list (`lbl[col,row]`) become one line
  *   per row of the list, each cell with its column in braces. A list with a
  *   heading line (SE16) is written in the heading's columns, without braces,
- *   an empty cell where a row has no value; else rows that share their
- *   columns (a table drawn as a list) are written without them.
+ *   an empty cell where a row has no value, up to the last column any row
+ *   shown has a value in; its column of checkboxes is "[sel]" in the
+ *   heading (SAP-204). Else rows that share their columns (a table drawn
+ *   as a list) are written without them.
  * - **Numbers.** A `NUMBERS 1.234,56` line under the header says the user's
  *   decimal notation, from the user's setting when the surface knows it,
  *   else from the amounts on the screen ("1.000" is a thousand with a
@@ -606,7 +608,14 @@ interface ListColumns {
   rows?: Set<number>;
   /** The heading line's key. */
   head?: number;
+  /** The heading's name of a column it has no title for: a column of checkboxes left of the titles is "[sel]". */
+  names?: Map<number, string>;
+  /** The lines under the heading end at this column (its index in `cols`): the last one any of them has a value in. */
+  width?: number;
 }
+
+/** The heading's name of the column of checkboxes left of its titles (SE16, SM37): an empty one was read as the first title's (SAP-204). */
+const SEL = "[sel]";
 
 /**
  * The columns of a table drawn as a list, from its heading line (SE16: one title per field, at the field's
@@ -647,15 +656,27 @@ function headingColumns(list: List, heads?: Set<number>): ListColumns | undefine
   }
   if (!best) return undefined;
   const head = list.lines.get(best.h) ?? [];
-  return { cols: [...new Set([...best.lead, ...head.map((x) => x.c)])].sort((a, b) => a - b), rows: new Set([best.h, ...best.fits]), head: best.h };
+  const cols = [...new Set([...best.lead, ...head.map((x) => x.c)])].sort((a, b) => a - b);
+  const under = best.fits.map((r) => list.lines.get(r) ?? []);
+  // A column left of the titles whose cells are all checkboxes is named in the heading: an empty first heading cell
+  // was missed, and a model read every title one column to the left (SM37: "JobName" over the checkboxes).
+  const names = new Map(best.lead.filter((c) => under.every((cells) => cells.every((x) => x.c !== c || x.box))).map((c) => [c, SEL]));
+  // The lines under the heading are written up to the last column any of them has a value in: trailing blank cells
+  // dropped made "ERL |  | X" unclear, X under KOBLI or DRUKZ (SAP-204).
+  const width = Math.max(-1, ...under.map((cells) => Math.max(-1, ...cells.filter((x) => x.text.trim()).map((x) => cols.indexOf(x.c)))));
+  return { cols, rows: new Set([best.h, ...best.fits]), head: best.h, names, width };
 }
 
-/** A line in the columns of a list: its cells in order, an empty one where it has none, up to its last value. */
-const plainBody = (cells: { c: number; text: string; id?: string }[], columns: number[]): string => {
-  const upTo = Math.max(...cells.map((c) => columns.indexOf(c.c)));
+/**
+ * A line in the columns of a list: its cells in order, an empty one where it has none, up to its last value or
+ * the plan's `width`, whichever is further; the heading line with the names of the columns it has no title for.
+ */
+const plainBody = (cells: { c: number; text: string; id?: string }[], columns: number[], plan?: ListColumns, r?: number): string => {
+  const upTo = Math.max(plan?.width ?? -1, ...cells.map((c) => columns.indexOf(c.c)));
+  const named = r !== undefined && r === plan?.head ? plan.names : undefined;
   // A cell that takes input keeps its id in braces, also in a line written without them.
-  const inPlain = (c: { text: string; id?: string } | undefined) => (c?.id ? `${c.text} {${c.id}}` : (c?.text ?? ""));
-  return columns.slice(0, upTo + 1).map((at) => inPlain(cells.find((c) => c.c === at))).join(" | ");
+  const inPlain = (c: { text: string; id?: string } | undefined, at: number) => (c?.id ? `${c.text} {${c.id}}` : (c?.text ?? named?.get(at) ?? ""));
+  return columns.slice(0, upTo + 1).map((at) => inPlain(cells.find((c) => c.c === at), at)).join(" | ");
 };
 
 /**
@@ -669,7 +690,7 @@ export function inHeadingColumns(lines: { key: number; cells: { c: number; text:
   const plan = headingColumns(list, heads);
   if (!plan?.rows || plan.head === undefined) return undefined;
   const plain = new Map<number, string>();
-  for (const r of plan.rows) plain.set(r, plainBody(list.lines.get(r) ?? [], plan.cols));
+  for (const r of plan.rows) plain.set(r, plainBody(list.lines.get(r) ?? [], plan.cols, plan, r));
   return { cols: plan.cols, plain, head: plan.head };
 }
 
@@ -1391,7 +1412,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const most = !title && cells.length > 1 && cells.length * 2 >= columns.length && cells.every((c) => columns.includes(c.c)) && new Set(cells.map((c) => c.c)).size === cells.length;
     // From a heading line: that line and the lines under it whose cells are all in its columns.
     const plain = plan?.rows ? plan.rows.has(x.r) : exact || most;
-    const body = plain ? plainBody(cells, columns) : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
+    const body = plain ? plainBody(cells, columns, plan?.rows ? plan : undefined, x.r) : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
     if (fixed === undefined) return [`  row ${x.r}: ${body}`];
     if (x.r < fixed) return [`  title ${x.r}: ${body}`];
     return [`  row ${first + x.r - fixed}: ${body}`];
