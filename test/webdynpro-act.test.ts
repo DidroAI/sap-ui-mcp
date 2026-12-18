@@ -281,7 +281,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("a hotkey goes to the page, and the judge took it for a press of its button", async () => {
-      expect(await assess({ do: "key", key: "Ctrl+C" })).toMatchObject({ risk: "commit", reason: 'key Control+c presses button "Copy": names a function that acts' });
+      expect(await assess({ do: "key", key: "Ctrl+C" })).toMatchObject({ risk: "commit", reason: 'key Control+c presses button "Copy": names a function that acts ("copy")' });
       expect(await act({ do: "key", key: "Ctrl+C" })).toBe("key Control+c; idle");
       expect(await events()).toEqual([{ type: "hotkey", key: "Ctrl+C" } as Ev]);
     });
