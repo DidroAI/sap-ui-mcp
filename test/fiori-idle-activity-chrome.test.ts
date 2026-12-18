@@ -337,9 +337,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
     return { note, ms: Date.now() - t0, text: await p.evaluate(() => document.getElementById("t1")?.textContent) };
   }
-  /** Reverse: its dialog at once; 800 ms later, on a tick UI5 does not count, a request whose answer redraws the page. */
-  const REVERSE = `document.getElementById("t1").textContent = "Status: dialog";
-    const h = setInterval(() => { clearInterval(h); const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=100"); x.onload = () => { document.getElementById("t1").textContent = "Status: dialog; attachments 0"; }; x.send(); }, 800);`;
+  /** Reverse: its dialog at once; `ms` later, on a tick UI5 does not count, a request whose answer redraws the page. */
+  const reverse = (ms: number) => `document.getElementById("t1").textContent = "Status: dialog";
+    const h = setInterval(() => { clearInterval(h); const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=100"); x.onload = () => { document.getElementById("t1").textContent = "Status: dialog; attachments 0"; }; x.send(); }, ${ms});`;
+  const REVERSE = reverse(800);
 
   test("FIN-08 live: a press that starts no activity timer (one from an earlier move ends 300 ms later); the page re-read 800 ms after the press: the wait ends after it", async () => {
     await open();
@@ -349,20 +350,29 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.text).toBe("Status: dialog; attachments 0");
   });
 
+  // The lab's slowest re-reads (recorder, 32 runs): 1,062 to 1,097 ms after the press. A hold of 1,000 ms from the press
+  // ended before them (review of #243).
+  for (const ms of [1050, 1100, 1250])
+    test(`FIN-08 live: the page re-read ${ms} ms after the press: the wait ends after it`, async () => {
+      await open();
+      const r = await pressAfterMove(reverse(ms));
+      expect(r.text).toBe("Status: dialog; attachments 0");
+    });
+
   test("FIN-08 live: the same, the handler as a minifier writes it", async () => {
     await open(SESSION_HANDLER_MIN);
     const r = await pressAfterMove(REVERSE);
     expect(r.text).toBe("Status: dialog; attachments 0");
   });
 
-  test("FIN-08 live: no SessionHandler at all (a stand-alone app): the press is still waited on for its second", async () => {
+  test("FIN-08 live: no SessionHandler at all (a stand-alone app): the press is still held", async () => {
     await open("");
     const r = await pressAfterMove(REVERSE);
     expect(r.ms).toBeGreaterThanOrEqual(850);
     expect(r.text).toBe("Status: dialog; attachments 0");
   });
 
-  test("a key: waited on for its second as a press is", async () => {
+  test("a key: held as a press is", async () => {
     await open();
     await p.focus("#go");
     await p.keyboard.press("Shift");
@@ -371,15 +381,30 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(Date.now() - t0).toBeGreaterThanOrEqual(850);
   });
 
-  test("a choice made through a control's API (a combo: no mouse, no key) is not held for a second", async () => {
+  // A choice made through a control's API (combo, a row's navigation, a token) sends no mouse or key: ui5Control marks
+  // it as the listeners mark a press (test/fiori-act-hold.test.ts), and the wait after it holds the same.
+  test("a choice made through a control's API (marked by ui5Control, no mouse, no key): held as a press; the page's request 1,100 ms later is waited for", async () => {
     await open();
-    await p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: chosen"));
+    await p.evaluate((src) => {
+      const w = window as unknown as { __sapMcpInput?: { at: number } };
+      (w.__sapMcpInput ??= { at: 0 }).at = Date.now();
+      new Function(src)();
+    }, reverse(1100));
+    const t0 = Date.now();
+    expect(await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1150);
+    expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: dialog; attachments 0");
+  });
+
+  test("a look with no action before it is not held", async () => {
+    await open();
+    await p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: changed"));
     const t0 = Date.now();
     expect(await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
     expect(Date.now() - t0).toBeLessThan(600);
   });
 
-  test("the quick look: within a press's second the page is not taken as unchanged, though no activity timer runs; after it, idle", async () => {
+  test("the quick look: within a press's hold the page is not taken as unchanged, though no activity timer runs; after it, idle", async () => {
     await open();
     await p.mouse.move(400, 300);
     await p.waitForTimeout(700);
@@ -387,14 +412,17 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await p.waitForTimeout(350);
     expect(await autowaiterWaits()).toBe(false);
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    // 1,150 ms after the press: still in its hold (ACT_HOLD_MS, 1,500).
     await p.waitForTimeout(800);
+    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    await p.waitForTimeout(500);
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 
-  test("diagnose: a wait held only by the press's second says so", async () => {
+  test("diagnose: a wait held only by the hold after the press says so", async () => {
     await open("");
     const r = await pressAndWait(`document.getElementById("t1").textContent = "Status: pressed";`, { diagnose: true });
-    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\) \[waited on the second after a press or a key\]$/);
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\) \[waited on the hold after an action\]$/);
   });
 
   test("a press that begins a timer of 1,200 ms (longer than UI5 waits for): the wait does not end before the activity timer's second", async () => {
@@ -475,7 +503,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await open();
     await p.click("#go");
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    await p.waitForTimeout(1100);
+    await p.waitForTimeout(1600);
     expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 

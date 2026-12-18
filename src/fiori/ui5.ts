@@ -1614,6 +1614,12 @@ export interface ControlResult {
 export function ui5Control(a: ControlRequest): ControlResult {
   const sap = (window as C).sap;
   if (!sap?.ui?.getCore) return { status: "NOUI5", note: "no UI5 in this frame" };
+  /** An action done through a control's API (no mouse, no key): the wait after it holds as after a press (ui5Idle). */
+  const acted = (r: ControlResult): ControlResult => {
+    const w = window as C;
+    (w.__sapMcpInput ??= { at: 0 }).at = Date.now();
+    return r;
+  };
   const ATTR = "data-sap-mcp-target";
   const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
   const byId = (id: string): C => (El?.getElementById ? El.getElementById(id) : sap.ui.getCore().byId(id));
@@ -2460,7 +2466,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       c.fireChange?.({ selectedItem: it, value: it.getText(), itemPressed: true });
       c.fireSelectionChange?.({ selectedItem: it });
     }
-    return { status: "DONE", note: `chose "${text(it.getText())}" in ${what}` };
+    return acted({ status: "DONE", note: `chose "${text(it.getText())}" in ${what}` });
   }
 
   // ---- an object-page section: through the layout's API, by the section, its tab or its title. A click on
@@ -2478,7 +2484,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     opl.scrollToSection(section.getId(), 0);
     const title = text(section.getTitle?.()) || text(top.getTitle?.());
-    return { status: "DONE", note: `section "${title}" of the object page`, section: section.getId() };
+    return acted({ status: "DONE", note: `section "${title}" of the object page`, section: section.getId() });
   }
 
   if (a.op === "fill") {
@@ -2493,7 +2499,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         c.removeAllTokens();
         c.fireTokenUpdate?.({ type: "removed", addedTokens: [], removedTokens: tokens });
         c.fireChange?.({ value: "" });
-        return { status: "DONE", note: `${what}: removed ${tokens.length} value${tokens.length > 1 ? "s" : ""} (${tokens.map((t) => `"${text(t.getText?.())}"`).slice(0, 10).join(", ")})` };
+        return acted({ status: "DONE", note: `${what}: removed ${tokens.length} value${tokens.length > 1 ? "s" : ""} (${tokens.map((t) => `"${text(t.getText?.())}"`).slice(0, 10).join(", ")})` });
       }
     }
     // A filter of a smart filter bar that is not in the bar (only in "Adapt Filters"): put in the bar, then typed into
@@ -2515,7 +2521,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         else c.setSelectedItems?.([]);
         for (const x of had) c.fireSelectionChange?.({ changedItem: x, selected: false });
         c.fireSelectionFinish?.({ selectedItems: [] });
-        return { status: "DONE", note: `${what}: cleared ${had.map((x) => `"${text(x.getText?.())}"`).join(", ")}` };
+        return acted({ status: "DONE", note: `${what}: cleared ${had.map((x) => `"${text(x.getText?.())}"`).join(", ")}` });
       }
       const whole = entryOf(items, pick, true);
       const parts = whole ? [pick] : pick.split(/\s*[,;]\s*/).filter(Boolean);
@@ -2541,7 +2547,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       }
       c.fireSelectionFinish?.({ selectedItems: c.getSelectedItems?.() ?? [] });
       const names = (xs: C[]) => xs.map((x) => `"${text(x.getText?.())}"`).join(", ");
-      return { status: "DONE", note: `chose ${names([...new Set(chosen)])} in ${what}${drop.length ? ` (removed ${names(drop)})` : ""}` };
+      return acted({ status: "DONE", note: `chose ${names([...new Set(chosen)])} in ${what}${drop.length ? ` (removed ${names(drop)})` : ""}` });
     }
     // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
     // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").
@@ -2562,7 +2568,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (!tok?.getText) continue;
         c.addToken(tok);
         c.fireTokenUpdate?.({ type: "added", addedTokens: [tok], removedTokens: [] });
-        return { status: "DONE", note: `${what}: added "${text(tok.getText())}"${typed ? " (a range)" : ""}` };
+        return acted({ status: "DONE", note: `${what}: added "${text(tok.getText())}"${typed ? " (a range)" : ""}` });
       }
       return { status: "NOTFIT", note: `${what} takes values from its value help only, and it did not take "${want}": open it with f4` };
     }
@@ -2688,7 +2694,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (nav) {
       // The arrow is not drawn (its column is scrolled away): the row action's own event, as its press fires it.
       nav.firePress?.({ item: nav, row: c });
-      return { status: "DONE", note: `${what}: its navigation ("${text(nav.getText?.() ?? "") || "Details"}")` };
+      return acted({ status: "DONE", note: `${what}: its navigation ("${text(nav.getText?.() ?? "") || "Details"}")` });
     }
   }
   // Pressing a table row: a place in it that is the row's own. Without one, Enter on the row presses it.
@@ -2842,22 +2848,22 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let settled = false;
   const w = window as C;
   /**
-   * The launchpad's activity second: a press or a key is waited on for 1,000 ms at least, from when the page got it.
-   * The launchpad's activity timer stands for that second in UI5's autowaiter, but it is set only when none runs, so
-   * most presses start none (live, SAP-205). On 0.8.0 the driver's own pending promises held every wait for a second
-   * instead. Work the autowaiter does not see came in that second: in Manage Journal Entries, Reverse re-reads the
-   * attachment count 0.7 to 1.1 s after the press and redraws the page behind its dialog (FIN-08). A choice made
-   * through a control's API (combo, set) sends no input event and is not held.
+   * The hold after an action: a press, a key, or a choice made through a control's API is waited on for ACT_HOLD_MS
+   * at least, from when the page got it. The launchpad's activity timer (1,000 ms) stood for this in UI5's autowaiter,
+   * but it is set only when none runs, so most presses start none (live, SAP-205). On 0.8.0 the driver's own pending
+   * promises held every wait for about a second instead. Work the autowaiter does not see comes in that time: in Manage
+   * Journal Entries, Reverse re-reads the attachment count 0.7 to 1.1 s after the press (32 runs, 1,097 ms at most) and
+   * redraws the page behind its dialog (FIN-08). 1,500 ms covers that with room. Looks are not held.
    */
-  const INPUT_SECOND_MS = 1000;
-  if (!w.__sapMcpInput && typeof w.addEventListener === "function") {
-    const rec = { at: 0 };
+  const ACT_HOLD_MS = 1500;
+  if (!w.__sapMcpInput?.on && typeof w.addEventListener === "function") {
+    const rec = (w.__sapMcpInput ??= { at: 0 });
     const mark = () => void (rec.at = Date.now());
     for (const ev of ["pointerdown", "mousedown", "mouseup", "click", "keydown", "keyup", "touchstart"]) w.addEventListener(ev, mark, { capture: true, passive: true });
-    w.__sapMcpInput = rec;
+    rec.on = true;
   }
-  /** The page got a press or a key less than INPUT_SECOND_MS ago. */
-  const inInputSecond = (): boolean => Date.now() - (w.__sapMcpInput?.at ?? 0) < INPUT_SECOND_MS;
+  /** The page got a press, a key or an API choice less than ACT_HOLD_MS ago (ui5Control and ui5Open set `at` for those). */
+  const inActHold = (): boolean => Date.now() - (w.__sapMcpInput?.at ?? 0) < ACT_HOLD_MS;
   /** The requests sent and not ended (-1: not known). */
   const openRequests = (): number => {
     const t: C = w.__sapMcpXhr;
@@ -2924,7 +2930,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     return out;
   };
   if (o.quick) {
-    if (busyNow() || inInputSecond()) return "busy";
+    if (busyNow() || inActHold()) return "busy";
     try {
       // Nothing swept here: a request that ended as a logon challenge stays for the next wait to see (authAt).
       if ((w.__sapMcpXhr?.sent?.size ?? 0) > 0) return "busy";
@@ -3050,15 +3056,15 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         } catch {
           break;
         }
-        // The autowaiter is asked again until the activity second is over: work that starts in it (a request, a timer)
-        // is then waited for as any (INPUT_SECOND_MS).
-        const held = inInputSecond();
+        // The autowaiter is asked again until the hold after the action is over: work that starts in it (a request, a
+        // timer) is then waited for as any (ACT_HOLD_MS).
+        const held = inActHold();
         if (free && !held) {
           if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
           done = "ok";
           break;
         }
-        if (o.diagnose && !why && Date.now() - start >= 500) why = free ? "the second after a press or a key" : waitedOn();
+        if (o.diagnose && !why && Date.now() - start >= 500) why = free ? "the hold after an action" : waitedOn();
         // Requests the autowaiter lost: twice in a row nothing else pending, nothing busy, every request ended.
         lost = !free && lostOnly() ? lost + 1 : 0;
         if (lost >= 2 && !held) {
@@ -3187,6 +3193,8 @@ export function ui5Open(hash: string): "OK" | "SAME" | "NOSHELL" {
     }
   };
   if (decoded(location.hash) === decoded(hash)) return "SAME";
+  // Held as an action (ui5Idle's ACT_HOLD_MS).
+  ((window as C).__sapMcpInput ??= { at: 0 }).at = Date.now();
   location.hash = hash;
   return "OK";
 }
