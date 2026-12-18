@@ -228,11 +228,30 @@ const changesConditions = (p: WdaPress) => {
   return (removesViewCriterion(p.ctx.language, t) && REMOVES_CONDITION.test(t)) || (languageCovered(p.ctx.language) && CLEARS.test(t));
 };
 
+/**
+ * A value of a value help's list (a key column's link, "Z_RENAME_USERS", "4711", "/SCMTMS/X"): one token of upper-case
+ * letters, digits and "_", "/", "-", "." with a digit, "_" or "/" in it. It picks that value into the field: data, not a
+ * function, whatever words its parts spell (SAP-192). A word alone ("RELEASE") or text with spaces is judged by its words.
+ */
+const VALUE_TOKEN = /^(?=[^\s]*[\p{N}_/])[\p{Lu}\p{N}_/.-]+$/u;
+const valueHelpValue = (p: WdaPress) => !p.entry && p.c.kind === "link" && isValueHelp(p.win) && VALUE_TOKEN.test(plain(p.text));
+
+/** What a word rule matched, said in the reason as Web GUI says it: the write meant ("approve or reject"), the word that acts ("copy"). */
+const wordOf = (rule: string, p: WdaPress): string | undefined => {
+  if (rule === "text says it writes") return commitWord(plain(p.text));
+  const act = rule === "names a function that acts" ? actsIn(plain(p.text)) : undefined;
+  return act ? `"${act}"` : undefined;
+};
+
 /** The rules that say a text writes or acts: a menu's own text counts for its entries too. */
 const WORD_RULES = new Set(["text says it writes", "opens the object for editing", "function of transport planning or charges", "names a function that acts"]);
 
 export const RULES: WdaRule[] = [
   { name: "changes the search's conditions", risk: "navigate", when: changesConditions },
+  // Before the word rules: a value's parts are no words. On an initial screen not for display the pick may open the
+  // object for editing: judged by the value help's rules below.
+  { name: "value of a value help", risk: "read", when: (p) => valueHelpValue(p) && !initialScreenNotForDisplay(p.page, p.ctx) },
+  { name: "picks in a value help of an initial screen not for display, which may open the object for editing", risk: "commit", when: valueHelpValue },
   { name: "text says it writes", risk: "commit", when: (p) => !!commitWord(plain(p.text)) },
   { name: "opens the object for editing", risk: "commit", when: (p) => EDIT.test(plain(p.text)) },
   { name: "function of transport planning or charges", risk: "commit", when: (p) => PLANNING.test(plain(p.text)) },
@@ -276,7 +295,11 @@ export function logoffAsked(w: WdaWindow): string | undefined {
 const label = (p: WdaPress) => `${p.entry ? "menu entry" : p.c.kind} "${p.text}"`;
 
 function firstRule(p: WdaPress): { rule: string; risk: Risk; reason: string } {
-  for (const r of RULES) if (r.when(p)) return { rule: r.name, risk: r.risk, reason: `${label(p)}: ${r.name}${r.hint ? ` (${r.hint})` : ""}` };
+  for (const r of RULES)
+    if (r.when(p)) {
+      const w = wordOf(r.name, p);
+      return { rule: r.name, risk: r.risk, reason: `${label(p)}: ${r.name}${w ? ` (${w})` : ""}${r.hint ? ` (${r.hint})` : ""}` };
+    }
   return { rule: "default", risk: "commit", reason: `${label(p)} is not known to be safe` };
 }
 

@@ -736,15 +736,27 @@ function runsFunction(app: string): string | undefined {
 }
 
 /**
- * A transaction that only displays (core/words.ts DISPLAY_TCODES: ME23N, VA03...) started with "*" and nothing after
- * its code, as the command "/*ME23N" starts it: its first screen is skipped with Enter, which opens the object for
- * display. The okcode surfaces run "/*ME23N" with writes off; the launchpad's "Display Purchase Order Advanced"
- * (#PurchaseOrder-display?uitype=advanced, which the server proposes for ME23N) may start it so (field test
- * 2026-12-15). Taken out before FUNCTION_CODE is matched; a code or a field after it ("*ME23N DYNP_OKCODE=...",
- * "*VA02 VBAK-VBELN=1"), any other transaction, or an escaped "&" after it keeps the address a function code.
+ * A transaction that only displays (core/words.ts DISPLAY_TCODES: ME23N, VA03...) started with "*", as the command
+ * "/*ME23N" starts it: its first screen is skipped with Enter, which opens the object for display. The okcode surfaces
+ * run "/*ME23N" with writes off; the launchpad's "Display Purchase Order Advanced" (#PurchaseOrder-display?uitype=advanced,
+ * which the server proposes for ME23N) may start it so (field test 2026-12-15). Screen fields may follow, with no
+ * function code: "Display Purchase Order - Advanced" starts "*ME23N UITYPE=advancedNoPar;" (SAP-190, SAP-200), which
+ * fills a field and displays. Taken out before FUNCTION_CODE is matched, its fields kept; a function code after it
+ * ("*ME23N DYNP_OKCODE=...", "*ME23N X=1;BDC_OKCODE=..."), a field not on START_FIELD's allow-list ("OK_CODE=", "FCODE=",
+ * "SY-UCOMM="), a value that is not a plain word or number, any other
+ * transaction ("*VA02 VBAK-VBELN=1"), or an escaped "&" after it keeps the address a function code.
  */
-const DISPLAY_START = /((?:sap-ui2-tcode|~?transaction)=)(?:\*|%2a)([A-Z0-9_]+)(?=&|#|$)/gi;
-const withoutDisplayStart = (t: string) => t.replace(DISPLAY_START, (m: string, key: string, code: string) => (displayTransaction(code) ? `${key}${code}` : m));
+const SP = "(?:[ +]|%(?:25)*20)";
+const EQ = "(?:=|%(?:25)*3d)";
+const SC = "(?:;|%(?:25)*3b)";
+/**
+ * One screen field and its value, by an allow-list of names: UITYPE, or a document key of a screen structure
+ * ("MEPO_TOPLINE-EBELN"), never a system field (SY-, SYST-). Any other name may be the screen's OK-code field (OK_CODE,
+ * FCODE, SY-UCOMM, DYNP_OKCODE, BDC_OKCODE) and keeps the address a function code (SAP-200). The value a plain word or number.
+ */
+const START_FIELD = `(?:UITYPE|(?!SYST?-)[A-Z][A-Z0-9_]*-(?:${["EBELN", "VBELN", "BELNR", "BUKRS", "GJAHR", "MATNR", "WERKS", "KUNNR", "LIFNR", "AUFNR", "QMNUM", "EQUNR", "BANFN", "MBLNR", "MJAHR"].join("|")}))${EQ}[A-Z0-9_.-]*`;
+const DISPLAY_START = new RegExp(`((?:sap-ui2-tcode|~?transaction)=)(?:\\*|%2a)([A-Z0-9_]+)((?:${SP}+${START_FIELD}(?:${SC}${SP}*${START_FIELD})*${SC}?)?${SP}*)(?=&|#|$)`, "gi");
+const withoutDisplayStart = (t: string) => t.replace(DISPLAY_START, (m: string, key: string, code: string, fields: string) => (displayTransaction(code) ? `${key}${code}${fields}` : m));
 
 /**
  * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a
@@ -764,10 +776,34 @@ export function opensEditMode(app: string): string | undefined {
  */
 export function targetWrites(url: string): string | undefined {
   const why = runsFunction(url) ?? opensEditMode(url);
-  // The address itself is said, cut short: what the launchpad resolved the intent to is a fact the agent and a field
-  // test can check (ME23N's "Display Purchase Order Advanced", field test 2026-12-15, never showed it).
-  const shown = url.length > 160 ? `${url.slice(0, 159)}…` : url;
+  // The address itself is said: what the launchpad resolved the intent to is a fact the agent and a field test can
+  // check (ME23N's "Display Purchase Order Advanced", field test 2026-12-15, never showed it). A long one is said by
+  // the part that decided, decoded ("~transaction=*MMPURPAMEPO DYNP_NO1ST=1;DYNP_OKCODE=ONLI", SAP-200): cut at 160
+  // characters, the escaped address hid it.
+  const shown = url.length > 160 ? (decisivePart(url) ?? `${url.slice(0, 159)}…`) : url;
   return why ? `the launchpad starts it with ${why.replace(/^the address /, "an address that ")}: ${shown}` : undefined;
+}
+
+/**
+ * The part of an address that makes it run a function or open edit mode, in the last round of its escapes undone
+ * that shows it, with up to 50 characters on each side: "…~transaction=*MMPURPAMEPO DYNP_NO1ST=1;DYNP_OKCODE=ONLI;…".
+ * Undefined when no round shows one.
+ */
+function decisivePart(url: string): string | undefined {
+  const rounds = [url, ...(decodeRounds(url) ?? [])].reverse();
+  for (const t of rounds) {
+    const fn = FUNCTION_CODE.exec(withoutDisplayStart(t))?.[0];
+    // Found again in the round as written: taking out a display start drops its "*".
+    const at = fn !== undefined ? t.toLowerCase().indexOf(fn.toLowerCase()) : -1;
+    const edit = at < 0 ? EDIT_MODE.exec(t) : null;
+    const from = at >= 0 ? at : (edit?.index ?? -1);
+    if (from < 0) continue;
+    const to = from + (at >= 0 ? (fn as string).length : (edit as RegExpExecArray)[0].length);
+    const a = Math.max(0, from - 50);
+    const b = Math.min(t.length, to + 50);
+    return `${a > 0 ? "…" : ""}${t.slice(a, b)}${b < t.length ? "…" : ""}`;
+  }
+  return undefined;
 }
 
 /**

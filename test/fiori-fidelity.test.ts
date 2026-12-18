@@ -282,7 +282,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     focusOn = ["WD01-inner", "WD01"];
     try {
       const a = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
-      expect(a).toEqual({ risk: "commit", reason: 'key Enter presses button "Approve": text says it writes' });
+      expect(a).toEqual({ risk: "commit", reason: 'key Enter presses button "Approve": text says it writes (approve or reject)' });
       for (const [key, risk] of [["Escape", "navigate"], [12, "navigate"], ["F4", "read"], ["PageDown", "read"], ["Tab", "read"], ["Shift+Tab", "read"], ["ArrowDown", "read"], ["ArrowUp", "read"], ["ArrowLeft", "read"], ["ArrowRight", "read"]] as const) {
         const action = normalizeAction({ do: "key", key });
         const b = await drive(true).assess(action);
@@ -297,7 +297,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     for (const focused of [true, false]) {
       const action = normalizeAction({ do: "press", id: "btn_approve" });
       const a = await drive(focused).assess(action);
-      expect(a).toEqual({ risk: "commit", reason: 'button "Approve": text says it writes', resolved: "z_inbox.main:v_main.btn_approve" });
+      expect(a).toEqual({ risk: "commit", reason: 'button "Approve": text says it writes (approve or reject)', resolved: "z_inbox.main:v_main.btn_approve" });
       expect(decide(off, action, a).run).toBe(false);
     }
   });

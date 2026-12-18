@@ -33,7 +33,7 @@ import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -175,6 +175,28 @@ export function commitQuestion(screen: Screen): string | undefined {
   // "Cancel Customer / Data will be lost": "cancel" there means "stop editing", and Yes discards input.
   if (commitWord(asked) === "cancel a document" && commitWord(question) === "cancel a document" && (discardsInput(question) || quitsEditing(question))) return undefined;
   return asked;
+}
+
+/**
+ * SAP GUI's "Cancel Entry" popup (POPUP_TO_CONFIRM over SM30's work area, OVA2) whose question sits in an HTML viewer
+ * that SAP GUI scripting does not read (SAP-191): on Web GUI it reads "Exit editing?", and Yes leaves the entry without
+ * saving (quitsEditing). Here what Yes answers is not known, so it stays refused, but the refusal says the way out
+ * that does the same without Yes. Only with the viewer empty and nothing else in the popup that names a document, a
+ * write or an act.
+ */
+function unreadCancelEntry(screen: Screen): boolean {
+  const w = screen.windows.find((x) => x.id === screen.activeWindow);
+  if (!w || w.id === "wnd[0]" || !cancelEntryTitle(w.title)) return false;
+  const viewers = w.controls.filter((c) => c.type === "GuiShell" && c.sub === "HTMLViewer");
+  if (!viewers.length || viewers.some((c) => clean(c.text))) return false;
+  const rest = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiShell" && c.id !== w.id).map((c) => clean(c.text)).join(" ");
+  return !/\p{N}{3,}/u.test(rest) && !commitWord(rest) && !actWord(rest);
+}
+
+/** The refusal of Yes (or Enter) on an unread "Cancel Entry" popup: what it is known to ask, and the way out without it. */
+function cancelEntryRefusal(screen: Screen, what: string): string {
+  const leave = `/n${screen.transaction ?? ""}`;
+  return `${what} was not sent: the popup's question is in an HTML viewer that SAP GUI scripting cannot read, so what it answers is not known. In view maintenance (SM30) this popup asks "Exit editing?", and Yes leaves the entry without saving. To leave without saving: press No (or F12) to close the popup, then {"do":"okcode","value":"${leave}"}. To keep editing: press No.`;
 }
 
 /**
@@ -374,8 +396,11 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   // "Delete the item?" on the first popup over a new, unsaved document (deletesLines).
   if (question && screen.activeWindow === "wnd[1]" && b.id.startsWith("wnd[1]/") && !declines(screen, b) && deletesLines(screen.language, popupText(screen, "wnd[1]")) && draftScreen(screen))
     return { risk: "navigate", reason: `"${shown(b)}" on the popup "${short(question)}" deletes a line of the new document, which is not saved yet` };
-  if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b))
-    return endsLogon(question) ? closes(`"${shown(b)}" on the popup "${short(question)}"`) : commit(`"${shown(b)}" on the popup "${short(question)}"`);
+  if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b)) {
+    if (endsLogon(question)) return closes(`"${shown(b)}" on the popup "${short(question)}"`);
+    const a = commit(`"${shown(b)}" on the popup "${short(question)}"`);
+    return unreadCancelEntry(screen) ? { ...a, refusal: cancelEntryRefusal(screen, `"${shown(b)}" on the popup "${short(question)}"`) } : a;
+  }
   // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
   // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
   if (screen.activeWindow === "wnd[0]" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !b.id.includes("/shell") && switchesMode(b.text, b.tip))
@@ -513,6 +538,28 @@ export const entryCode = (v: string) => /^[A-Z0-9&%_+\-=./*]+$/.test(v);
 const QUERY_TIP_RE = /^(?:selection variant|query|queries|auswahlvariante|abfrage|abfragen|variante de sélection|requête|variante de selección|consulta)$/iu;
 /** An entry that names an edit, not a query: held back even on the query menu. */
 const EDITS_RE = /(?<![\p{L}\p{N}])(?:overwrite|assign|forward|substitut\p{L}*|change|edit|create|define|set|manage|maintain|personali[sz]e|rename|replace|adapt|überschreib\p{L}*|zuordn\p{L}*|ändern|anlegen|definieren|pflegen|umbenennen|ersetzen|écras\p{L}*|affect\p{L}*|modifier|créer|définir|gérer|sobrescrib\p{L}*|asignar|modificar|crear|definir|gestionar)(?![\p{L}\p{N}])/iu;
+/** Words that name a query, a variant or a list: an entry naming one with a word that acts handles queries ("Copy Query", "Print List"). */
+const QUERY_NOUN_RE = /(?<![\p{L}\p{N}])(?:quer(?:y|ies)|variants?|selections?|lists?|abfragen?|varianten?|auswahl|listen?|requêtes?|sélections?|listes?|consultas?|variantes?|selecci(?:ón|ones)|listas?)(?![\p{L}\p{N}])/iu;
+/**
+ * Words that act in a function's label but only name data in a query's ("Orders to Clean Up", "Debugging Cases"). An
+ * allow-list: a word that runs something (execute, run, start, schedule, job, background, print, output, issue,
+ * workflow, archive, assign, distribute, mass...) is never taken for data (SAP-192).
+ */
+const DATA_ACT_RE = /(?<![\p{L}\p{N}])(?:clean(?:ing)?[\s-]*up|cleanup|debug(?:ging)?)(?![\p{L}\p{N}])/giu;
+/**
+ * An entry of the query menu that names a stored query: no word that edits (EDITS_RE), and a word that acts only when
+ * every such word is on DATA_ACT_RE, in a name of more than one word that names no query or list ("Orders to Clean Up",
+ * "Debugging Cases": SAP-192). The name is data: choosing it shows its list. A bare verb ("Copy", "Print"), one on a
+ * query or list ("Copy Query", "Print List") or any other word that acts ("Execute in Background", "Schedule Job")
+ * stays held back, as do commit words (judged before).
+ */
+const storedQuery = (entry: string): boolean => {
+  const t = clean(entry);
+  if (EDITS_RE.test(t)) return false;
+  if (!actWord(t)) return true;
+  if (actWord(t.replace(DATA_ACT_RE, " "))) return false;
+  return t.split(/\s+/).length > 1 && !QUERY_NOUN_RE.test(t);
+};
 function queryMenu(target: Control | undefined, b: { id: string; text: string; tip: string; type?: string } | undefined): boolean {
   return !!b && b.id === "SELECT" && b.type === "Menu" && target?.type === "GuiShell" && target.sub === "Toolbar" && [b.text, b.tip].some((t) => QUERY_TIP_RE.test(clean(t)));
 }
@@ -536,8 +583,9 @@ function assessEntry(screen: Screen, entry: string, id: string, label: string, q
   if (safe === true) return { risk: "navigate", reason: named };
   if (safe) return outweighed(named, safe);
   if (ALV_VIEW_ENTRIES[id]?.test(entry)) return { risk: "navigate", reason: `${named} changes only what the list shows` };
-  if (query && !actWord(entry) && !EDITS_RE.test(clean(entry))) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
-  return notSafe(`${named} {${id}}`);
+  if (query && storedQuery(entry)) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
+  const act = actWord(entry);
+  return notSafe(`${named} {${id}}${act ? ` ("${act}" names a function that acts)` : ""}`);
 }
 
 /** ALV's filter menu (&MB_FILTER): its entry that takes the filter off, and only that one. */
@@ -588,6 +636,7 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   const off = windowId === screen.activeWindow && !b ? logoffQuestion(screen) : undefined;
   if (off && n !== 12 && n !== 3 && n !== 15 && n !== 1 && n !== 4) return ending(`${how} on the popup "${short(off.text)}"`, off.also);
   const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
+  if (question && !endsLogon(question) && unreadCancelEntry(screen)) return { ...commit(`Enter on the popup "${short(question)}"`), refusal: cancelEntryRefusal(screen, `Enter on the popup "${short(question)}"`) };
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
   // F8 with no button is Execute only on a selection screen: elsewhere the program may bind anything to it unseen.

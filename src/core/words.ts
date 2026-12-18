@@ -1517,6 +1517,9 @@ const QUITS_EDITING_RE = /(?<![\p{L}\p{N}])(?:(?:exit|cancel|stop|quit|leave)\s+
 /** The entry such a popup is titled for: "Cancel Entry" (SM30), "Erfassung abbrechen". */
 const CANCEL_ENTRY_RE = /(?<![\p{L}\p{N}])(?:cancel\s+entry|erfassung\s+abbrechen|eintrag\s+abbrechen)(?![\p{L}\p{N}])/giu;
 
+/** Is a popup titled "Cancel Entry" (SM30's view maintenance), and nothing else? */
+export const cancelEntryTitle = (title: string | undefined): boolean => /^(?:cancel\s+entry|erfassung\s+abbrechen|eintrag\s+abbrechen)$/iu.test(clean(title));
+
 /**
  * "Continue/Confirm": the name SAP gives the Enter button (the green tick) of some popups, FB03's "Document Header"
  * among them (field test 2026-12-16). Bare words (lower case, no key), both of them, nothing else. "Confirm" alone is
