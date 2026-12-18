@@ -2841,6 +2841,23 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let how = "busy state";
   let settled = false;
   const w = window as C;
+  /**
+   * The launchpad's activity second: a press or a key is waited on for 1,000 ms at least, from when the page got it.
+   * The launchpad's activity timer stands for that second in UI5's autowaiter, but it is set only when none runs, so
+   * most presses start none (live, SAP-205). On 0.8.0 the driver's own pending promises held every wait for a second
+   * instead. Work the autowaiter does not see came in that second: in Manage Journal Entries, Reverse re-reads the
+   * attachment count 0.7 to 1.1 s after the press and redraws the page behind its dialog (FIN-08). A choice made
+   * through a control's API (combo, set) sends no input event and is not held.
+   */
+  const INPUT_SECOND_MS = 1000;
+  if (!w.__sapMcpInput && typeof w.addEventListener === "function") {
+    const rec = { at: 0 };
+    const mark = () => void (rec.at = Date.now());
+    for (const ev of ["pointerdown", "mousedown", "mouseup", "click", "keydown", "keyup", "touchstart"]) w.addEventListener(ev, mark, { capture: true, passive: true });
+    w.__sapMcpInput = rec;
+  }
+  /** The page got a press or a key less than INPUT_SECOND_MS ago. */
+  const inInputSecond = (): boolean => Date.now() - (w.__sapMcpInput?.at ?? 0) < INPUT_SECOND_MS;
   /** The requests sent and not ended (-1: not known). */
   const openRequests = (): number => {
     const t: C = w.__sapMcpXhr;
@@ -2907,7 +2924,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     return out;
   };
   if (o.quick) {
-    if (busyNow()) return "busy";
+    if (busyNow() || inInputSecond()) return "busy";
     try {
       // Nothing swept here: a request that ended as a logon challenge stays for the next wait to see (authAt).
       if ((w.__sapMcpXhr?.sent?.size ?? 0) > 0) return "busy";
@@ -3027,22 +3044,24 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       let lost = 0;
       for (;;) {
         await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
+        let free = false;
         try {
-          // The launchpad's activity timer (the click's own, 1,000 ms) is waited for as any timer: its second is the only
-          // bound on work the wait cannot see, such as a listener of IntervalTrigger's running chain that opens a dialog
-          // ticks after the press (FIN-08). A wait cut short on it read pages before they had reacted (SAP-205).
-          if (!AW.hasToWait()) {
-            if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
-            done = "ok";
-            break;
-          }
+          free = !AW.hasToWait();
         } catch {
           break;
         }
-        if (o.diagnose && !why && Date.now() - start >= 500) why = waitedOn();
+        // The autowaiter is asked again until the activity second is over: work that starts in it (a request, a timer)
+        // is then waited for as any (INPUT_SECOND_MS).
+        const held = inInputSecond();
+        if (free && !held) {
+          if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
+          done = "ok";
+          break;
+        }
+        if (o.diagnose && !why && Date.now() - start >= 500) why = free ? "the second after a press or a key" : waitedOn();
         // Requests the autowaiter lost: twice in a row nothing else pending, nothing busy, every request ended.
-        lost = lostOnly() ? lost + 1 : 0;
-        if (lost >= 2) {
+        lost = !free && lostOnly() ? lost + 1 : 0;
+        if (lost >= 2 && !held) {
           done = "lost";
           break;
         }
