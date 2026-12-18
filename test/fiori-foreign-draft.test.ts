@@ -8,14 +8,14 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
-import { appAt, draftKey } from "../src/fiori/driver.js";
+import { appAt, draftKey, draftParts, leftDraftNote } from "../src/fiori/driver.js";
 import { draftChange } from "../src/fiori/risk.js";
-import type { ControlFacts } from "../src/fiori/ui5.js";
+import { type ControlFacts, ui5Draft } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { surfaceOf } from "./contract/contract.js";
 import { type FioriPlace, openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
-import { FakeControl } from "./fiori-fixtures.js";
+import { FakeControl, installPage, removePage } from "./fiori-fixtures.js";
 
 const input = (more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Input", id: "so::Obj--reference", text: "Cust. Reference", field: true, ...more });
 const button = (id: string, text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id, text, handlers: ["onPress"], ...more });
@@ -115,8 +115,12 @@ describe("draftKey: one draft, whatever page of it", () => {
 });
 
 /** sap_act and sap_look on the fake Fiori order (test/contract/methods/fiori.ts), through the guard. */
-async function on(at: FioriPlace, write: "on" | "off") {
+async function on(at: FioriPlace, write: "on" | "off", quiet = false) {
   const o = await openFiori(ORDER_EN, at);
+  if (quiet) {
+    o.world.quiet = true;
+    o.world.draw();
+  }
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [surfaceOf("fiori", o)] });
   const client = new Client({ name: "t", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -258,6 +262,175 @@ describe("writes off: the hand-over is not ended by moving on a draft the user o
     expect(r.error).toBe(true);
     expect(r.text).toContain("a draft this session did not open");
     expect(o.sent()).not.toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+describe("ui5Draft: a draft the page shows no sign of, known by its fields' binding (SAP-189)", () => {
+  const field = (path: string | undefined, editable = true, active?: boolean) =>
+    new FakeControl({
+      type: "sap.m.Input",
+      id: "app--ref",
+      isA: ["sap.m.InputBase"],
+      props: { value: "", editable },
+      methods: path === undefined ? {} : { getBindingContext: (() => ({ getPath: () => path, getProperty: (p: string) => (p === "IsActiveEntity" ? active : undefined) })) as never },
+    });
+  const read = (c: FakeControl) => {
+    installPage([c], { hash: "#Order-manage&/Order('1')" });
+    try {
+      return ui5Draft();
+    } finally {
+      removePage();
+    }
+  };
+  test("a field open for input bound to a draft: by its path's draft key, or by IsActiveEntity false (V4, a new draft)", () => {
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)"))?.bound).toEqual([{ path: "/C_Order(Order='1',IsActiveEntity=false)", ids: [], own: false }]);
+    expect(read(field("/C_Order(Order='1',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)/to_Item('10')"))).not.toBeNull();
+    expect(read(field("/Order($uid=id-1)", true, false))?.bound?.[0]?.path).toBe("/Order($uid=id-1)");
+  });
+  test("not a draft (two-way): an active entity, a field closed for input, a field with no binding", () => {
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=true)", true, true))).toBeNull();
+    expect(read(field("/C_Order(Order='1',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=true)"))).toBeNull();
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)", false))).toBeNull();
+    expect(read(field(undefined))).toBeNull();
+    // A list's selection box on its row of a draft (the list report's "Draft" row): the list is no draft.
+    const box = new FakeControl({
+      type: "sap.m.CheckBox",
+      id: "app--list-row-0-selectMulti",
+      props: { editable: true },
+      methods: { getBindingContext: (() => ({ getPath: () => "/C_Order(Order='1',IsActiveEntity=false)" })) as never },
+    });
+    expect(read(box)).toBeNull();
+  });
+  test("a V4 field (sap.ui.mdc) open for input by its edit mode", () => {
+    const mdc = new FakeControl({
+      type: "sap.ui.mdc.Field",
+      id: "app--ref",
+      methods: { getEditMode: (() => "Editable") as never, getBindingContext: (() => ({ getPath: () => "/Order(Order='1',IsActiveEntity=false)" })) as never },
+    });
+    expect(read(mdc)).not.toBeNull();
+    mdc.getEditMode = () => "Display";
+    expect(read(mdc)).toBeNull();
+  });
+});
+
+describe("writes off: a draft the page shows no sign of (no draft key in the address, no Discard Draft) (SAP-189)", () => {
+  test("typing into it is refused with a hand-over; nothing is typed", async () => {
+    const { o, act } = await on("draft", "off", true);
+    expect(o.world.hash).not.toContain("IsActiveEntity");
+    const r = await act(TYPE);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("a draft this session did not open");
+    expect(r.text).toContain('ask the user to fill in "reference" with "PO-1" in their SAP tab');
+    expect(o.sent()).toEqual([]);
+  });
+  test("reading and moving on it still run; with writes on, typing runs (two-way)", async () => {
+    const off = await on("draft", "off", true);
+    expect((await off.look()).error).toBe(false);
+    expect((await off.act({ do: "key", key: "Tab" })).error).toBe(false);
+    const w = await on("draft", "on", true);
+    expect((await w.act(TYPE)).error).toBe(false);
+    expect(w.o.sent()).toContain("fill so::Obj--reference PO-1");
+  });
+  test("the draft the user opened at the session's hand-over of Edit is the session's: typing runs, on the next step too", async () => {
+    const { o, act, userEdits } = await on("object", "off", true);
+    expect((await act({ do: "press", id: "edit" })).error).toBe(true);
+    userEdits();
+    expect((await act(TYPE)).error).toBe(false);
+    expect((await act({ do: "set", id: "soldTo", value: "1001" })).error).toBe(false);
+    expect(o.sent()).toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+/** A field binding context as UI5 gives it: its path (which may change, as a V4 new draft's does) and its entity. */
+function context(path: string, object: Record<string, unknown> = {}) {
+  const c = { path, getPath: () => c.path, getObject: () => ({ IsActiveEntity: !/IsActiveEntity=false|\$uid=/.test(c.path), ...object }), getProperty: (p: string) => c.getObject()[p as "IsActiveEntity"] };
+  return c;
+}
+const HEAD = "/C_Order(Order='4711',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)";
+const ITEM = "/C_OrderItem(Order='4711',Item='10',DraftUUID=guid'0a1b2c3d-0000-0000-0000-0000000000aa',IsActiveEntity=false)";
+const OTHER = "/C_Order(Order='4712',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000002',IsActiveEntity=false)";
+
+describe("writes off: the session's own draft known by its fields' binding stays its own, whatever field shows it (SAP-189)", () => {
+  /** The quiet draft's open fields, bound to these contexts in turn (one per field, the last one again for the rest). */
+  const bind = (o: Awaited<ReturnType<typeof openFiori>>, ...ctx: unknown[]) => {
+    let i = 0;
+    for (const c of o.world.controls)
+      if (typeof c.getBindingContext === "function") {
+        const mine = ctx[Math.min(i++, ctx.length - 1)];
+        c.getBindingContext = (() => mine) as never;
+      }
+  };
+  async function claimed(first: unknown[]) {
+    const s = await on("object", "off", true);
+    expect((await s.act({ do: "press", id: "edit" })).error).toBe(true);
+    s.userEdits();
+    bind(s.o, ...first);
+    expect((await s.act(TYPE)).error).toBe(false);
+    return s;
+  }
+  test("an item page of it (header fields hidden): by the item's parent draft id; another draft's item is refused (two-way)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(ITEM, { DraftUUID: "0a1b2c3d-0000-0000-0000-0000000000aa", ParentDraftUUID: "0A1B2C3D-0000-0000-0000-000000000001" }));
+    expect((await act(TYPE)).error).toBe(false);
+    bind(o, context(ITEM.replace("4711", "4712").replace("aa'", "bb'"), { ParentDraftUUID: "0a1b2c3d-0000-0000-0000-000000000002" }));
+    const r = await act(TYPE);
+    expect([r.error, r.text]).toEqual([true, expect.stringContaining("a draft this session did not open")]);
+  });
+  test("an item page of it, its items shown open on the page it was claimed on: by the item's path", async () => {
+    const { o, act } = await claimed([context(HEAD), context(ITEM)]);
+    bind(o, context(ITEM));
+    expect((await act(TYPE)).error).toBe(false);
+  });
+  test("an item with no parent id, never shown with its header, is refused (it is not known to be the same draft)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(ITEM));
+    expect((await act(TYPE)).error).toBe(true);
+  });
+  test("a V4 new draft whose path changes once saved ($uid to its key): the page's mark on its context keeps it", async () => {
+    const ctx = context("/Order($uid=id-1-42)");
+    const { o, act } = await claimed([ctx]);
+    ctx.path = "/Order(ID=7,IsActiveEntity=false)";
+    expect((await act(TYPE)).error).toBe(false);
+    // Another new draft, not marked and with a path never claimed (two-way): refused.
+    bind(o, context("/Order(ID=8,IsActiveEntity=false)"));
+    expect((await act(TYPE)).error).toBe(true);
+  });
+  test("a page with the session's draft and another draft open for input is refused (two-way)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(HEAD), context(OTHER));
+    expect((await act(TYPE)).error).toBe(true);
+    bind(o, context(HEAD));
+    expect((await act(TYPE)).error).toBe(false);
+  });
+});
+
+describe("draftParts: the keys a draft on screen is known by", () => {
+  test("by its address; else by each binding's path cut at its draft key, and the draft ids it names", () => {
+    expect(draftParts("#A-b", { hash: "#A-b&/X(IsActiveEntity=false)/to_I('1')" })).toEqual([{ keys: ["#A-b #A-b&/X(IsActiveEntity=false)"], own: false }]);
+    const p = draftParts("#A-b", { hash: "#A-b&/X('1')", bound: [{ path: `${HEAD}/to_Item('10')`, ids: ["0a1b2c3d-0000-0000-0000-000000000001"], own: true }] });
+    expect(p).toEqual([{ keys: [`#A-b ${HEAD}`, "#A-b draft 0a1b2c3d-0000-0000-0000-000000000001"], own: true, path: `${HEAD}/to_Item('10')` }]);
+  });
+});
+
+describe("leaving a draft known only by its fields' binding: the note names no Discard Draft (SAP-189)", () => {
+  test("the app's own draft: it may stay, and the user knows how the app removes it", () => {
+    const n = leftDraftNote({ title: "Order", hash: "#A-b&/X('1')", bound: [{}] }, null);
+    expect(n).toContain("it may stay on the server");
+    expect(n).toContain("ask the user how it removes a draft");
+    expect(n).not.toContain('press "Discard Draft"');
+    expect(n).not.toContain("locked");
+  });
+  test("a draft the page shows as one: the note as before (two-way)", () => {
+    expect(leftDraftNote({ title: "Order", hash: "#A-b&/X(IsActiveEntity=false)" }, null)).toContain('press "Discard Draft"');
+  });
+  test("what ui5Draft says of a page known only by its fields' binding gives that note", () => {
+    const f = new FakeControl({ type: "sap.m.Input", id: "app--ref", isA: ["sap.m.InputBase"], props: { value: "", editable: true }, methods: { getBindingContext: (() => context(HEAD)) as never } });
+    installPage([f], { title: "Order", hash: "#Order-manage&/Order('1')" });
+    try {
+      expect(leftDraftNote(ui5Draft(), null)).toContain("ask the user how it removes a draft");
+    } finally {
+      removePage();
+    }
   });
 });
 

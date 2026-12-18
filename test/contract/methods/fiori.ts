@@ -22,10 +22,13 @@ import { type Field, type Items, ORDER_DE, ORDER_EN, type Place, type Scenario }
 const APP = "so::Obj--";
 
 /** A label and the field it names; `editable` false for a field on a display page. */
-function labelled(f: Field, editable: boolean, parent?: FakeControl): FakeControl[] {
+function labelled(f: Field, editable: boolean, parent?: FakeControl, path?: string): FakeControl[] {
   const id = `${APP}${f.key}`;
   const label = new FakeControl({ type: "sap.m.Label", id: `${id}-label`, isA: ["sap.m.Label"], props: { text: f.label }, methods: { getLabelFor: () => id }, ...(parent ? { parent } : {}) });
-  const input = new FakeControl({ type: "sap.m.Input", id, isA: ["sap.m.InputBase"], props: { value: f.value, editable }, ...(parent ? { parent } : {}) });
+  // The field's binding context (the object page's entity), as UI5 gives it: its path, and IsActiveEntity read from it.
+  const ctx = path ? { getPath: () => path, getProperty: (p: string) => (p === "IsActiveEntity" ? !/IsActiveEntity=false/.test(path) : undefined) } : undefined;
+  const methods = ctx ? { getBindingContext: (() => ctx) as never } : undefined;
+  const input = new FakeControl({ type: "sap.m.Input", id, isA: ["sap.m.InputBase"], props: { value: f.value, editable }, ...(parent ? { parent } : {}), ...(methods ? { methods } : {}) });
   return [label, input];
 }
 
@@ -63,6 +66,11 @@ export class FioriWorld {
   controls: FakeControl[] = [];
   title = "";
   toast = "";
+  /**
+   * The draft shows no sign of one on the page (SAP-189: a freestyle app with its own draft handling): no draft key in
+   * the address, no Discard Draft button; only its fields' binding says so (draw again after setting it).
+   */
+  quiet = false;
   /** The items table's binding gives no length (draw again after setting it). */
   unbound = false;
   /** What Playwright and the keyboard did, in order. */
@@ -86,12 +94,14 @@ export class FioriWorld {
       // A Fiori elements object page (OData V2 ids): Edit on the active document; Save and Discard Draft on its draft.
       const draft = this.place === "draft";
       this.title = s.display.title;
-      if (draft) this.hash = "#SalesOrder-display&/SalesOrder(SalesOrder='4711',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=false)";
+      const entity = `/SalesOrder(SalesOrder='4711',DraftUUID=guid'${draft ? "0a1b2c3d-0000-0000-0000-000000000001" : "00000000-0000-0000-0000-000000000000"}',IsActiveEntity=${draft ? "false" : "true"})`;
+      if (draft) this.hash = this.quiet ? "#SalesOrder-display&/SalesOrder('4711')" : "#SalesOrder-display&/SalesOrder(SalesOrder='4711',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=false)";
       const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id: `${APP}${id}`, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
       // The object page's layout, whose "ui" model says whether it is in edit mode (fiori/ui5.ts ui5Editing).
       const ui = { getProperty: (p: string) => (p === "/editable" ? draft : undefined) };
       const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
-      this.controls = [layout, ...s.display.header.flatMap((f) => labelled(f, draft && f.key !== "order")), ...(draft ? [button("activate", "Save"), button("discard", "Discard Draft")] : [button("edit", "Edit")])];
+      const own = draft ? [button("activate", "Save"), ...(this.quiet ? [] : [button("discard", "Discard Draft")])] : [button("edit", "Edit")];
+      this.controls = [layout, ...s.display.header.flatMap((f) => labelled(f, draft && f.key !== "order", undefined, entity)), ...own];
       return;
     }
     if (this.place === "entry" || this.place === "after") {

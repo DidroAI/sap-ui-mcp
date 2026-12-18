@@ -2744,31 +2744,110 @@ export function ui5Control(a: ControlRequest): ControlResult {
   return r;
 }
 
+/** A field's binding context that is a draft (ui5Draft, SAP-189): its path, the draft ids it names, and whether the session owns it. */
+export interface BoundDraft {
+  path: string;
+  /** Draft ids (lower case) of the path (DraftUUID) and of its entity (DraftUUID, ParentDraftUUID, RootDraftUUID): one draft, whatever entity of it. */
+  ids: string[];
+  /** The session marked this context as its draft (ui5Draft's `own`): a new draft's context keeps it when its path changes. */
+  own: boolean;
+}
+
 /**
- * Is the page on screen a draft, kept on the server (its address says so, or it shows a "Discard Draft"
- * button)? Its title and address when it is, else null. Runs in the page: self-contained.
+ * Is the page on screen a draft, kept on the server? Its address says so, or it shows a "Discard Draft" button, or
+ * (SAP-189: an app that shows neither, such as a freestyle app with its own draft handling) a field open for input on
+ * it is bound to a draft: its binding context's path has a draft key, or its entity says IsActiveEntity false. Its
+ * title and address when it is, with each such context (`bound`) when only the binding said so; else null. `own`:
+ * the paths of contexts the session owns, marked in the page (a context keeps its mark when its path changes, as a V4
+ * new draft's does). Runs in the page: self-contained.
  */
-export function ui5Draft(): { title: string; hash: string } | null {
+export function ui5Draft(own?: string[]): { title: string; hash: string; bound?: BoundDraft[] } | null {
   const w = window as C;
   let decoded = location.hash;
   try {
-    decoded = decodeURIComponent(location.hash);
+    decoded = decodeURIComponent(decoded);
   } catch {
     /* as it is */
   }
-  let draft = /IsActiveEntity=false/i.test(decoded) || /DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')[0-9a-f-]{36}'/i.test(decoded);
+  const ZERO = /^0{8}-0{4}-0{4}-0{4}-0{12}$/;
+  const KEY = /IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')[0-9a-f-]{36}'/i;
+  let draft = KEY.test(decoded);
+  const bound: BoundDraft[] = [];
   const sap = w.sap;
   if (!draft && sap?.ui?.getCore) {
+    let all: C[] = [];
     try {
       const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
       const reg = El?.registry ?? sap.ui.getCore().mElements;
-      const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
-      draft = all.some((x) => /(?:--|::)discard$|::StandardAction::Discard$/i.test(String(x.getId?.() ?? "")) && x.getVisible?.() !== false && x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+      all = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
     } catch {
       /* no answer: not known to be a draft */
     }
+    const shown = (x: C): boolean => {
+      try {
+        return x.getVisible?.() !== false && x.getDomRef?.()?.getBoundingClientRect?.().width > 0;
+      } catch {
+        return false;
+      }
+    };
+    draft = all.some((x) => {
+      try {
+        return /(?:--|::)discard$|::StandardAction::Discard$/i.test(String(x.getId?.() ?? "")) && shown(x);
+      } catch {
+        return false;
+      }
+    });
+    // Each field open for input, bound to a draft (default model, or a model of its own or its parents'). Not a list
+    // row's own selection box: a list's row of a draft (its "Draft" row) gives it the draft's binding, on a page that is none.
+    const open = (x: C): boolean => x.getEditable?.() === true || /^Editable/.test(String(x.getEditMode?.() ?? ""));
+    const marks: WeakSet<object> = (w.__sapMcpOwnDrafts ??= new WeakSet());
+    const seen = new Set<unknown>();
+    if (!draft)
+      for (const x of all) {
+        try {
+          if (!open(x) || x.getEnabled?.() === false || /-select(?:Multi|Single)$/.test(String(x.getId?.() ?? "")) || !shown(x)) continue;
+          const names = new Set<string | undefined>([undefined, ...Object.keys(x.oModels ?? {}), ...Object.keys(x.oPropagatedProperties?.oModels ?? {})]);
+          for (const n of names) {
+            const ctx: C = n === undefined ? x.getBindingContext?.() : x.getBindingContext?.(n);
+            if (!ctx || seen.has(ctx)) continue;
+            seen.add(ctx);
+            let path = "";
+            try {
+              path = decodeURIComponent(String(ctx.getPath?.() ?? ""));
+            } catch {
+              path = String(ctx.getPath?.() ?? "");
+            }
+            let obj: C = undefined;
+            try {
+              obj = ctx.getObject?.();
+            } catch {
+              /* the path decides */
+            }
+            let inactive = false;
+            try {
+              inactive = ctx.getProperty?.("IsActiveEntity") === false || obj?.IsActiveEntity === false;
+            } catch {
+              /* the path decides */
+            }
+            if (!KEY.test(path) && !inactive) continue;
+            const ids = new Set<string>();
+            for (const m of path.matchAll(/DraftUUID=guid'([0-9a-f-]{36})'/gi)) ids.add(String(m[1]).toLowerCase());
+            for (const k of ["DraftUUID", "ParentDraftUUID", "RootDraftUUID"]) {
+              const v = obj?.[k];
+              if (typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v)) ids.add(v.toLowerCase());
+            }
+            for (const id of ids) if (ZERO.test(id)) ids.delete(id);
+            if (own?.includes(path)) marks.add(ctx);
+            bound.push({ path: path || "(draft)", ids: [...ids], own: marks.has(ctx) });
+          }
+        } catch {
+          /* this control says nothing */
+        }
+      }
+    if (bound.length) draft = true;
   }
-  return draft ? { title: String(document.title ?? ""), hash: location.hash } : null;
+  if (!draft) return null;
+  return bound.length ? { title: String(document.title ?? ""), hash: location.hash, bound } : { title: String(document.title ?? ""), hash: location.hash };
 }
 
 export interface IdleOptions {
