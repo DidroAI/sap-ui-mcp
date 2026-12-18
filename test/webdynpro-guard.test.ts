@@ -248,6 +248,17 @@ describe("Web Dynpro guard: the ALV (SALV_WD_TABLE), its toolbar and its setting
     for (const c of [del, complete, forward]) expect([c.label, runsOff(alv, { do: "press", id: c.sid })]).toEqual([c.label, false]);
     expect(judge(alv, { do: "press", id: "salv_wd_export", button: "Send by Email" }).risk).toBe("commit");
     expect(runsOff(alv, { do: "press", id: "salv_wd_export", button: "Send by Email" })).toBe(false);
+    // An entry no rule knows is not read with the menu's word "Export" ("Export Forward"): refused, as under FPM's menu.
+    for (const button of ["Forward", "Weiterleiten", "Mark as Exported", "Microsoft Word", "Add to Favorites"]) {
+      expect([button, judge(alv, { do: "press", id: "salv_wd_export", button }).risk]).toEqual([button, "commit"]);
+      expect([button, runsOff(alv, { do: "press", id: "salv_wd_export", button })]).toEqual([button, false]);
+      expect([button, runsOff(ovp, { do: "press", id: exportBtn.sid, button })]).toEqual([button, false]);
+    }
+    // The other way: an export to a file still reads, under both menus.
+    for (const button of ["Export to Microsoft Excel", "Nach Excel exportieren", "Export as PDF"]) {
+      expect([button, runsOff(alv, { do: "press", id: "salv_wd_export", button })]).toEqual([button, true]);
+      expect([button, runsOff(ovp, { do: "press", id: exportBtn.sid, button })]).toEqual([button, true]);
+    }
   });
 
   test("the settings id with words that write, and lookalike ids: judged by their text, unknown is a commit", () => {
