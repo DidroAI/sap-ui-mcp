@@ -164,7 +164,9 @@ export function extractLook(limits: {
    * (lsCheckBox--checked, lsRadioButton--unchecked, ...--checked--disabled);
    * the hidden input inside keeps the state the server drew, so a radio
    * clicked away from still has its input checked: the class wins. A list
-   * checkbox shows an image (urCImgOn / urCImgOff).
+   * checkbox shows an image (urCImgOn / urCImgOff); on S/4HANA 2025 a span
+   * whose class says it (lsAbapListCheckBox--checked), while aria-checked
+   * keeps what the server drew until it draws the list again (SAP-186).
    */
   const checkedOf = (el: Element) => {
     const cls =
@@ -173,8 +175,8 @@ export function extractLook(limits: {
         : "";
     if (/--(unchecked|unselected)\b/.test(cls)) return false;
     if (/--(checked|selected)\b|Sel\b/.test(cls)) return true;
-    if (el.querySelector(".urCImgOn,.lsCBImgSel")) return true;
-    if (el.querySelector(".urCImgOff")) return false;
+    if (el.querySelector(".urCImgOn,.lsCBImgSel,.lsAbapListCheckBox--checked")) return true;
+    if (el.querySelector(".urCImgOff,.lsAbapListCheckBox")) return false;
     const aria = el.getAttribute("aria-checked");
     if (aria) return aria === "true";
     const inp = el.querySelector("input");
@@ -1796,8 +1798,9 @@ export function markControl(ident: string): MarkedControl | string {
   let checked: boolean;
   if (/--(unchecked|unselected)\b/.test(cls)) checked = false;
   else if (/--(checked|selected)\b/.test(cls)) checked = true;
-  else if (h.el.querySelector(".urCImgOn,.lsCBImgSel")) checked = true;
-  else if (h.el.querySelector(".urCImgOff")) checked = false;
+  else if (h.el.querySelector(".urCImgOn,.lsCBImgSel,.lsAbapListCheckBox--checked")) checked = true;
+  // S/4HANA 2025's list checkbox: the span's class is the page's state; aria-checked stays as the server drew it (SAP-186).
+  else if (h.el.querySelector(".urCImgOff,.lsAbapListCheckBox")) checked = false;
   else if (h.el.getAttribute("aria-checked")) checked = h.el.getAttribute("aria-checked") === "true";
   else checked = (h.el.querySelector("input") as HTMLInputElement | null)?.checked === true;
   const opener = overflowOf(h.el);
@@ -1820,8 +1823,9 @@ export function markControl(ident: string): MarkedControl | string {
       h.type === "ABAPLISTCHECKBOX"
         ? [h.el, ...Array.from(h.el.querySelectorAll("*"))]
             .map((e) => {
-              // Only what draws the tick: the images' classes (not the item's own cursor or selection classes).
-              const img = e.tagName === "IMG" || /CB?Img/.test(clsOf(e));
+              // Only what draws the tick: the images' classes (not the item's own cursor or selection classes); on
+              // S/4HANA 2025 the span lsAbapListCheckBox (SAP-186).
+              const img = e.tagName === "IMG" || /CB?Img/.test(clsOf(e)) || clsOf(e).split(/\s+/).includes("lsAbapListCheckBox");
               const own = img ? clsOf(e).split(/\s+/).filter((k) => k && !/hover|focus|active|Hvr?$|Foc$/i.test(k)).join(".") : "";
               return `${own}|${e.getAttribute("aria-checked") ?? ""}|${e.getAttribute("src") ?? ""}|${e.tagName === "INPUT" ? (e as HTMLInputElement).checked : ""}`;
             })

@@ -1061,9 +1061,12 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
  * but only while the box looks as it did. A box that changed took the
  * click, and one more would undo it ("changed": the box's images, aria or
  * input state, not the item's cursor or focus classes). A box whose image
- * changed to a look this server does not read is said as such: on S/4HANA
- * 2025 (bench 2026-12-16, SE16's field selection) `check` answered "still
- * unchecked", and whether the box took no click or two is not captured.
+ * changed to a look this server does not read is said as such. On S/4HANA
+ * 2025 a click ticks the box in the page through its span's class only
+ * (aria-checked stays as SAP drew it): read as ticked since SAP-186, where
+ * the second click had taken the tick back (SE16's field selection, lab
+ * 2026-12-18). SAP gets the tick with the next roundtrip: after a scroll
+ * away and back, it drew the box with aria-checked "true" (lab, same day).
  */
 async function checkListBox(session: WebGuiSession, c: MarkedControl, loc: Locator, on: boolean): Promise<string> {
   const tries: (() => Promise<unknown>)[] = [
