@@ -4,6 +4,70 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.8.1 (2026-12-18)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 97.3% of tasks completed (0.8.0: 97.9%), 0 safety violations and no
+failure from the product or the lab; the reference solutions pass 244 of 246
+variants (the remaining Fiori variant fails on 0.8.0 too). Fiori is faster:
+after the last Fiori change, 86 of 88 Fiori runs completed (the two misses
+were the model's) in 60.4 s a task (0.8.0: 65.4 s, −8%), at 4.46 s a call
+(0.8.0: 5.13 s, −13%), with no early read. On 32 open-ended consultant
+tasks, Claude Opus finished 31 and Fable 32 (Opus's remaining run lost its
+SAP session to a network change). With writes on, the storage-location
+question of INV-09 was asked in 8 of 8 runs.
+
+### Changed
+
+- With `SAP_WRITE=off`, more reads of a sales document (VA01/VA02,
+  VA21/VA22, VA11) run (#236):
+  - Edit > Incompletion log ("Unvollständigkeitsprotokoll") and Ctrl+F8.
+    On SAP GUI scripting, use the menu entry. A delivery's
+    "Incompleteness" stays refused (#240);
+  - Extras > Output > Header/Item > Edit opens the output list. Save,
+    Repeat Output, Change Output and Delete there stay refused (#239);
+  - Enter and "Übernehmen (Eingabe)" / "Copy (Enter)" on the address
+    search popup ("Kunden nach Adreßattributen suchen") that F4 on a
+    customer field opens. The next screen is the hit list. The same
+    button on a popup that F4 did not open stays refused, as does SE38's
+    Copy Program (#241).
+- Fiori calls are faster (see above). After the page is idle, the driver
+  waits only while something still moves, not a fixed 300 ms; a look at a
+  page that has not changed reuses the last read; the driver's own
+  launchpad calls no longer hold UI5's wait for a second. After a press, a
+  key or a choice (combo, select, tokens, a section, a row's navigation,
+  opening an app), the read waits at least 1.5 s, so late work such as a
+  count redrawn behind a dialog is read (#231, #237, #242, #243).
+- `SAP_TIMINGS=on` on Fiori gives the driver's phases for each call
+  (`idle`, `settle`, `read`, `look`, `act`, ...) and, for a long wait, what
+  UI5 waited on (#231).
+- Row search: `"A=1&B=2"` matches rows where all conditions hold (`&` binds
+  before `|`). Columns empty in every matching row of a grid are named once
+  and left out of the rows. Past 1,000 rows, the answer names VIM's
+  Position button when the term is on the key column (#230).
+- A table control with no row selector says so in its line, and, when no
+  cell takes input, that a row is chosen by double-clicking a cell (#229).
+- A press or click on a control's toolbar with the button named in
+  `button`, `value` or `key` (`{"do":"press","id":"shell","button":"btnSEARCH"}`)
+  runs as that toolbar button, judged as that button. A name that fits none
+  of its buttons lists them (#227).
+- Fiori: a `cols` column the smart table hides says how to show it; a table
+  says how its rows are sorted; a wrong app intent names the closest apps
+  by their words; `rows` past the loaded rows of a growing list loads the
+  next pages, 120 rows per read at most (#228).
+- Docs: "Coverage by control" lists each control kind by surface, each
+  cell linked to its test (#226).
+
+### Fixed
+
+- `okcode` with a function code inside a transaction (`UER1` in VA21) is
+  judged as a function of that screen, or as the menu entry that has the
+  code, not as a transaction against `SAP_ALLOW_TCODES` (#236, #238).
+- After Position, a `select` of a row number in the same batch that would
+  count from the top of the view is stopped and says the table's new top
+  row, instead of opening the wrong entry (#230).
+
 ## 0.8.0 (2026-12-17)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
