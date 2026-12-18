@@ -8,16 +8,24 @@
  * The boxes are built from Web GUI's markup of ECC (SE16 and SM37 lists,
  * captured 2026-12-16; values made up, no SAP data): a div ct="ALC" with an
  * image whose class says the state (urCImgOn / urCImgOff, "Ro" when SAP only
- * shows it, and lsdata key 2 true). S/4HANA 2025's look of a box ticked in the
- * page is not captured: a box whose ticked look this server does not know
- * stands in for it. The page's scripts stand in for Web GUI's.
+ * shows it, and lsdata key 2 true). A box whose ticked look this server does
+ * not know stands in for an unknown look.
+ *
+ * S/4HANA 2025 (SAP-186, lab 2026-12-18, SE16 KNB1 "Select Fields for
+ * Selection"): the box is a div ct="ALC" role="checkbox" with a span
+ * "-selector" in it. A box SAP ticked has aria-checked="true" and the span's
+ * class lsAbapListCheckBox--checked. A click (or Space) ticks the box in the
+ * page: only the span's class changes, aria-checked stays "false" until SAP
+ * draws the list again. The reader read aria-checked, so it saw no tick,
+ * clicked again, and the second click took the tick back. The page's scripts
+ * stand in for Web GUI's.
  *
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { verbFor } from "../src/webgui/controls.js";
-import { webguiActInFrame, webguiAssessInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -77,6 +85,15 @@ const FIELDS_S4 = `${HEAD}
   </section>
 </div></div></body></html>`;
 
+/** A list checkbox as S/4HANA 2025 draws it (markup as on the lab, SAP-186); a click toggles the span's class only. */
+const s4Box = (r: number, on: boolean) =>
+  `<div ct="ALC" id="M1:46:::${r}:2" data-ls="{${on ? "1:true," : ""}3:{SID:'wnd[1]/usr/chk[2,${r}]',Type:'ABAPLISTCHECKBOX',focusable:'X'},x:0}" class="lsAbapList__checkbox lsAbapListCheckBox--item lsAbapList__item  lsSemanticColor--text urColorTxtStandard" tabindex="0" role="checkbox" aria-checked="${on}" aria-disabled="false" style="display:inline-block;width:16px;height:27px" ` +
+  `onclick="window.boxClicks=(window.boxClicks||0)+1;this.classList.add('lsAbapList__item-inselection','lsAbapList--lastfocused');this.firstChild.classList.toggle('lsAbapListCheckBox--checked')">` +
+  `<span id="M1:46:::${r}:2-selector" class="lsAbapListCheckBox${on ? " lsAbapListCheckBox--checked" : ""} lsAbapListCheckBox--hoverable" aria-hidden="true" style="display:inline-block;width:16px;height:16px"></span></div>`;
+const s4Line = (r: number, on: boolean, field: string) =>
+  `<div>${s4Box(r, on)}<div ct="ALT" id="M1:46:::${r}:4_l" data-ls="{2:{SID:'wnd[1]/usr/lbl[4,${r}]',Type:'ABAPLISTTEXT',focusable:'X'},x:0}" style="display:inline-block;min-width:30px">${field}</div></div>`;
+const FIELDS_S4_LAB = FIELDS_S4.replace(/<table id="userarealist1"[\s\S]*?<\/table>/, `<table id="userarealist1" ct="AL" data-ls="{4:97,5:0,6:18,10:{SID:'wnd[1]/usr',Type:'ABAPLIST'}}"><tbody><tr><td>${s4Line(5, true, "KUNNR")}${s4Line(15, false, "AKONT")}</td></tr></tbody></table>`);
+
 describe("the answers name check for a list checkbox", () => {
   test("verbFor: a list checkbox is ticked with check (set and click named press before)", () => {
     expect(verbFor("ABAPLISTCHECKBOX", "wnd[0]/usr/chk[1,13]")).toBe('{"do":"check","id":"chk[1,13]","value":true}');
@@ -129,6 +146,40 @@ describe.skipIf(!exe)("Web GUI: checkboxes of classic lists, in a browser", () =
     expect(await win<number>("boxClicks")).toBe(1);
     expect(await page.locator('[id="M1:46:::17:2-imgSymb"]').getAttribute("class")).toContain("lsCBImgSymb--ticked");
     expect(said).toBe("wnd[1]/usr/chk[2,17] clicked once: its box image changed, but this server does not read the new look as checked. Look at the screen before going on.");
+  });
+
+  test("S/4 as on the lab (SAP-186): check ticks the box with one click, and the view reads it ticked", async () => {
+    const f = await show(FIELDS_S4_LAB);
+    expect(await webguiLookInFrame(f, false)).toContain("wnd[1]/usr/chk[2,15]  checkbox  [ ]");
+    // Before: "cannot be ticked here: Web GUI took neither of 2 clicks on it" (the second click took the tick back).
+    expect(await act(f, { do: "check", id: "usr/chk[2,15]", value: true })).toBe("wnd[1]/usr/chk[2,15] checked");
+    expect(await win<number>("boxClicks")).toBe(1);
+    expect(await page.locator('[id="M1:46:::15:2"]').getAttribute("aria-checked")).toBe("false");
+    expect(await webguiLookInFrame(f, false)).toContain("wnd[1]/usr/chk[2,15]  checkbox  [x]");
+    expect(await act(f, { do: "check", id: "usr/chk[2,15]", value: true })).toBe("wnd[1]/usr/chk[2,15] was already checked: nothing changed");
+    expect(await win<number>("boxClicks")).toBe(1);
+  });
+
+  test("S/4 as on the lab: a box SAP ticked reads ticked, and unticks with one click", async () => {
+    const f = await show(FIELDS_S4_LAB);
+    expect(await webguiLookInFrame(f, false)).toContain("wnd[1]/usr/chk[2,5]  checkbox  [x]");
+    expect(await act(f, { do: "check", id: "usr/chk[2,5]", value: false })).toBe("wnd[1]/usr/chk[2,5] unchecked");
+    expect(await win<number>("boxClicks")).toBe(1);
+    expect(await webguiLookInFrame(f, false)).toContain("wnd[1]/usr/chk[2,5]  checkbox  [ ]");
+  });
+
+  test("S/4 as on the lab: a click that only marks the item (no tick in the span) is still no tick", async () => {
+    const f = await show(FIELDS_S4_LAB.replace(/this\.firstChild\.classList\.toggle\('lsAbapListCheckBox--checked'\)/g, ""));
+    const said = await rejected(webguiActInFrame(f, { do: "check", id: "usr/chk[2,15]", value: true }));
+    expect(said).toBe("wnd[1]/usr/chk[2,15] cannot be ticked here: Web GUI took neither of 2 clicks on it. Look at the screen.");
+    expect(await win<number>("boxClicks")).toBe(2);
+  });
+
+  test("S/4 as on the lab, guard both ways: ticking is no write; the popup's Execute still is one", async () => {
+    const f = await show(FIELDS_S4_LAB);
+    expect((await webguiAssessInFrame(f, { do: "check", id: "usr/chk[2,15]", value: true })).risk).toBe("navigate");
+    expect((await webguiAssessInFrame(f, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).risk).toBe("commit");
+    expect(await win<number>("executed")).toBeUndefined();
   });
 
   test("a click that only marks the item (cursor class) is not taken for a tick: a second click, then the error", async () => {
