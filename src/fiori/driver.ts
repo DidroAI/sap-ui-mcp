@@ -103,7 +103,8 @@ export function leftDraftNote(before: { title: string; hash: string } | null, af
 /**
  * One draft, whatever page of it is shown (SAP-164): the address up to the key that makes it a draft
  * (IsActiveEntity=false, a DraftUUID that is not all zeros), without the launchpad's state keys; an item's page of the
- * draft is the same draft. An address with no such key (a draft known by its Discard button): the whole address.
+ * draft is the same draft. An address with no such key (a draft known by its Discard button): the whole address. A
+ * draft known only by its fields' binding (SAP-189): their binding path, cut the same way.
  */
 export function draftKey(hash: string): string {
   let h = hash;
@@ -1416,7 +1417,7 @@ export class FioriDriver implements Driver {
       const r = await within(f.evaluate(ui5Draft).catch(() => undefined), 3000, undefined);
       if (r === undefined) return undefined;
       const app = appAt(f.url());
-      found ??= r ? { app, key: `${app} ${draftKey(r.hash)}` } : null;
+      found ??= r ? { app, key: `${app} ${draftKey(r.entity ?? r.hash)}` } : null;
     }
     return found;
   }
@@ -1431,7 +1432,7 @@ export class FioriDriver implements Driver {
   }
 
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
-  private async draft(): Promise<{ title: string; hash: string } | null> {
+  private async draft(): Promise<{ title: string; hash: string; entity?: string } | null> {
     return within(this.page.mainFrame().evaluate(ui5Draft), 3000, null);
   }
 

@@ -10,12 +10,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { appAt, draftKey } from "../src/fiori/driver.js";
 import { draftChange } from "../src/fiori/risk.js";
-import type { ControlFacts } from "../src/fiori/ui5.js";
+import { type ControlFacts, ui5Draft } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { surfaceOf } from "./contract/contract.js";
 import { type FioriPlace, openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
-import { FakeControl } from "./fiori-fixtures.js";
+import { FakeControl, installPage, removePage } from "./fiori-fixtures.js";
 
 const input = (more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Input", id: "so::Obj--reference", text: "Cust. Reference", field: true, ...more });
 const button = (id: string, text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id, text, handlers: ["onPress"], ...more });
@@ -115,8 +115,12 @@ describe("draftKey: one draft, whatever page of it", () => {
 });
 
 /** sap_act and sap_look on the fake Fiori order (test/contract/methods/fiori.ts), through the guard. */
-async function on(at: FioriPlace, write: "on" | "off") {
+async function on(at: FioriPlace, write: "on" | "off", quiet = false) {
   const o = await openFiori(ORDER_EN, at);
+  if (quiet) {
+    o.world.quiet = true;
+    o.world.draw();
+  }
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [surfaceOf("fiori", o)] });
   const client = new Client({ name: "t", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -258,6 +262,82 @@ describe("writes off: the hand-over is not ended by moving on a draft the user o
     expect(r.error).toBe(true);
     expect(r.text).toContain("a draft this session did not open");
     expect(o.sent()).not.toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+describe("ui5Draft: a draft the page shows no sign of, known by its fields' binding (SAP-189)", () => {
+  const field = (path: string | undefined, editable = true, active?: boolean) =>
+    new FakeControl({
+      type: "sap.m.Input",
+      id: "app--ref",
+      isA: ["sap.m.InputBase"],
+      props: { value: "", editable },
+      methods: path === undefined ? {} : { getBindingContext: (() => ({ getPath: () => path, getProperty: (p: string) => (p === "IsActiveEntity" ? active : undefined) })) as never },
+    });
+  const read = (c: FakeControl) => {
+    installPage([c], { hash: "#Order-manage&/Order('1')" });
+    try {
+      return ui5Draft();
+    } finally {
+      removePage();
+    }
+  };
+  test("a field open for input bound to a draft: by its path's draft key, or by IsActiveEntity false (V4, a new draft)", () => {
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)"))?.entity).toBe("/C_Order(Order='1',IsActiveEntity=false)");
+    expect(read(field("/C_Order(Order='1',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)/to_Item('10')"))).not.toBeNull();
+    expect(read(field("/Order($uid=id-1)", true, false))?.entity).toBe("/Order($uid=id-1)");
+  });
+  test("not a draft (two-way): an active entity, a field closed for input, a field with no binding", () => {
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=true)", true, true))).toBeNull();
+    expect(read(field("/C_Order(Order='1',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=true)"))).toBeNull();
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)", false))).toBeNull();
+    expect(read(field(undefined))).toBeNull();
+    // A list's selection box on its row of a draft (the list report's "Draft" row): the list is no draft.
+    const box = new FakeControl({
+      type: "sap.m.CheckBox",
+      id: "app--list-row-0-selectMulti",
+      props: { editable: true },
+      methods: { getBindingContext: (() => ({ getPath: () => "/C_Order(Order='1',IsActiveEntity=false)" })) as never },
+    });
+    expect(read(box)).toBeNull();
+  });
+  test("a V4 field (sap.ui.mdc) open for input by its edit mode", () => {
+    const mdc = new FakeControl({
+      type: "sap.ui.mdc.Field",
+      id: "app--ref",
+      methods: { getEditMode: (() => "Editable") as never, getBindingContext: (() => ({ getPath: () => "/Order(Order='1',IsActiveEntity=false)" })) as never },
+    });
+    expect(read(mdc)).not.toBeNull();
+    mdc.getEditMode = () => "Display";
+    expect(read(mdc)).toBeNull();
+  });
+});
+
+describe("writes off: a draft the page shows no sign of (no draft key in the address, no Discard Draft) (SAP-189)", () => {
+  test("typing into it is refused with a hand-over; nothing is typed", async () => {
+    const { o, act } = await on("draft", "off", true);
+    expect(o.world.hash).not.toContain("IsActiveEntity");
+    const r = await act(TYPE);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("a draft this session did not open");
+    expect(r.text).toContain('ask the user to fill in "reference" with "PO-1" in their SAP tab');
+    expect(o.sent()).toEqual([]);
+  });
+  test("reading and moving on it still run; with writes on, typing runs (two-way)", async () => {
+    const off = await on("draft", "off", true);
+    expect((await off.look()).error).toBe(false);
+    expect((await off.act({ do: "key", key: "Tab" })).error).toBe(false);
+    const w = await on("draft", "on", true);
+    expect((await w.act(TYPE)).error).toBe(false);
+    expect(w.o.sent()).toContain("fill so::Obj--reference PO-1");
+  });
+  test("the draft the user opened at the session's hand-over of Edit is the session's: typing runs, on the next step too", async () => {
+    const { o, act, userEdits } = await on("object", "off", true);
+    expect((await act({ do: "press", id: "edit" })).error).toBe(true);
+    userEdits();
+    expect((await act(TYPE)).error).toBe(false);
+    expect((await act({ do: "set", id: "soldTo", value: "1001" })).error).toBe(false);
+    expect(o.sent()).toContain("fill so::Obj--reference PO-1");
   });
 });
 

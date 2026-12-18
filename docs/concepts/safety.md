@@ -522,8 +522,10 @@ Each is accepted for now, or open as named:
   that draft on the server at once, as any typing in a draft app does;
   Discard Draft deletes it. With `SAP_WRITE=on` neither counts as a write.
   With `SAP_WRITE=off` both are refused ([above](#fiori)), on a
-  page known to be a draft: by its address or a visible Discard Draft
-  button. An app that shows neither is not known to be one.
+  page known to be a draft: by its address, a visible Discard Draft
+  button, or a field open for input bound to a draft entity
+  (`IsActiveEntity` false). An app that keeps drafts in its own way,
+  with none of these, is not known to be one.
 - **A function of the transaction on a screen that only displays.** On
   a "Display ..." screen with no Save
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the
