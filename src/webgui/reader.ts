@@ -1065,7 +1065,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
  * 2025 a click ticks the box in the page through its span's class only
  * (aria-checked stays as SAP drew it): read as ticked since SAP-186, where
  * the second click had taken the tick back (SE16's field selection, lab
- * 2026-12-18).
+ * 2026-12-18). SAP gets the tick with the next roundtrip: after a scroll
+ * away and back, it drew the box with aria-checked "true" (lab, same day).
  */
 async function checkListBox(session: WebGuiSession, c: MarkedControl, loc: Locator, on: boolean): Promise<string> {
   const tries: (() => Promise<unknown>)[] = [
