@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
-import { appAt, draftKey } from "../src/fiori/driver.js";
+import { appAt, draftKey, draftParts, leftDraftNote } from "../src/fiori/driver.js";
 import { draftChange } from "../src/fiori/risk.js";
 import { type ControlFacts, ui5Draft } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
@@ -283,9 +283,9 @@ describe("ui5Draft: a draft the page shows no sign of, known by its fields' bind
     }
   };
   test("a field open for input bound to a draft: by its path's draft key, or by IsActiveEntity false (V4, a new draft)", () => {
-    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)"))?.entity).toBe("/C_Order(Order='1',IsActiveEntity=false)");
+    expect(read(field("/C_Order(Order='1',IsActiveEntity=false)"))?.bound).toEqual([{ path: "/C_Order(Order='1',IsActiveEntity=false)", ids: [], own: false }]);
     expect(read(field("/C_Order(Order='1',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)/to_Item('10')"))).not.toBeNull();
-    expect(read(field("/Order($uid=id-1)", true, false))?.entity).toBe("/Order($uid=id-1)");
+    expect(read(field("/Order($uid=id-1)", true, false))?.bound?.[0]?.path).toBe("/Order($uid=id-1)");
   });
   test("not a draft (two-way): an active entity, a field closed for input, a field with no binding", () => {
     expect(read(field("/C_Order(Order='1',IsActiveEntity=true)", true, true))).toBeNull();
@@ -338,6 +338,99 @@ describe("writes off: a draft the page shows no sign of (no draft key in the add
     expect((await act(TYPE)).error).toBe(false);
     expect((await act({ do: "set", id: "soldTo", value: "1001" })).error).toBe(false);
     expect(o.sent()).toContain("fill so::Obj--reference PO-1");
+  });
+});
+
+/** A field binding context as UI5 gives it: its path (which may change, as a V4 new draft's does) and its entity. */
+function context(path: string, object: Record<string, unknown> = {}) {
+  const c = { path, getPath: () => c.path, getObject: () => ({ IsActiveEntity: !/IsActiveEntity=false|\$uid=/.test(c.path), ...object }), getProperty: (p: string) => c.getObject()[p as "IsActiveEntity"] };
+  return c;
+}
+const HEAD = "/C_Order(Order='4711',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)";
+const ITEM = "/C_OrderItem(Order='4711',Item='10',DraftUUID=guid'0a1b2c3d-0000-0000-0000-0000000000aa',IsActiveEntity=false)";
+const OTHER = "/C_Order(Order='4712',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000002',IsActiveEntity=false)";
+
+describe("writes off: the session's own draft known by its fields' binding stays its own, whatever field shows it (SAP-189)", () => {
+  /** The quiet draft's open fields, bound to these contexts in turn (one per field, the last one again for the rest). */
+  const bind = (o: Awaited<ReturnType<typeof openFiori>>, ...ctx: unknown[]) => {
+    let i = 0;
+    for (const c of o.world.controls)
+      if (typeof c.getBindingContext === "function") {
+        const mine = ctx[Math.min(i++, ctx.length - 1)];
+        c.getBindingContext = (() => mine) as never;
+      }
+  };
+  async function claimed(first: unknown[]) {
+    const s = await on("object", "off", true);
+    expect((await s.act({ do: "press", id: "edit" })).error).toBe(true);
+    s.userEdits();
+    bind(s.o, ...first);
+    expect((await s.act(TYPE)).error).toBe(false);
+    return s;
+  }
+  test("an item page of it (header fields hidden): by the item's parent draft id; another draft's item is refused (two-way)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(ITEM, { DraftUUID: "0a1b2c3d-0000-0000-0000-0000000000aa", ParentDraftUUID: "0A1B2C3D-0000-0000-0000-000000000001" }));
+    expect((await act(TYPE)).error).toBe(false);
+    bind(o, context(ITEM.replace("4711", "4712").replace("aa'", "bb'"), { ParentDraftUUID: "0a1b2c3d-0000-0000-0000-000000000002" }));
+    const r = await act(TYPE);
+    expect([r.error, r.text]).toEqual([true, expect.stringContaining("a draft this session did not open")]);
+  });
+  test("an item page of it, its items shown open on the page it was claimed on: by the item's path", async () => {
+    const { o, act } = await claimed([context(HEAD), context(ITEM)]);
+    bind(o, context(ITEM));
+    expect((await act(TYPE)).error).toBe(false);
+  });
+  test("an item with no parent id, never shown with its header, is refused (it is not known to be the same draft)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(ITEM));
+    expect((await act(TYPE)).error).toBe(true);
+  });
+  test("a V4 new draft whose path changes once saved ($uid to its key): the page's mark on its context keeps it", async () => {
+    const ctx = context("/Order($uid=id-1-42)");
+    const { o, act } = await claimed([ctx]);
+    ctx.path = "/Order(ID=7,IsActiveEntity=false)";
+    expect((await act(TYPE)).error).toBe(false);
+    // Another new draft, not marked and with a path never claimed (two-way): refused.
+    bind(o, context("/Order(ID=8,IsActiveEntity=false)"));
+    expect((await act(TYPE)).error).toBe(true);
+  });
+  test("a page with the session's draft and another draft open for input is refused (two-way)", async () => {
+    const { o, act } = await claimed([context(HEAD)]);
+    bind(o, context(HEAD), context(OTHER));
+    expect((await act(TYPE)).error).toBe(true);
+    bind(o, context(HEAD));
+    expect((await act(TYPE)).error).toBe(false);
+  });
+});
+
+describe("draftParts: the keys a draft on screen is known by", () => {
+  test("by its address; else by each binding's path cut at its draft key, and the draft ids it names", () => {
+    expect(draftParts("#A-b", { hash: "#A-b&/X(IsActiveEntity=false)/to_I('1')" })).toEqual([{ keys: ["#A-b #A-b&/X(IsActiveEntity=false)"], own: false }]);
+    const p = draftParts("#A-b", { hash: "#A-b&/X('1')", bound: [{ path: `${HEAD}/to_Item('10')`, ids: ["0a1b2c3d-0000-0000-0000-000000000001"], own: true }] });
+    expect(p).toEqual([{ keys: [`#A-b ${HEAD}`, "#A-b draft 0a1b2c3d-0000-0000-0000-000000000001"], own: true, path: `${HEAD}/to_Item('10')` }]);
+  });
+});
+
+describe("leaving a draft known only by its fields' binding: the note names no Discard Draft (SAP-189)", () => {
+  test("the app's own draft: it may stay, and the user knows how the app removes it", () => {
+    const n = leftDraftNote({ title: "Order", hash: "#A-b&/X('1')", bound: [{}] }, null);
+    expect(n).toContain("it may stay on the server");
+    expect(n).toContain("ask the user how it removes a draft");
+    expect(n).not.toContain('press "Discard Draft"');
+    expect(n).not.toContain("locked");
+  });
+  test("a draft the page shows as one: the note as before (two-way)", () => {
+    expect(leftDraftNote({ title: "Order", hash: "#A-b&/X(IsActiveEntity=false)" }, null)).toContain('press "Discard Draft"');
+  });
+  test("what ui5Draft says of a page known only by its fields' binding gives that note", () => {
+    const f = new FakeControl({ type: "sap.m.Input", id: "app--ref", isA: ["sap.m.InputBase"], props: { value: "", editable: true }, methods: { getBindingContext: (() => context(HEAD)) as never } });
+    installPage([f], { title: "Order", hash: "#Order-manage&/Order('1')" });
+    try {
+      expect(leftDraftNote(ui5Draft(), null)).toContain("ask the user how it removes a draft");
+    } finally {
+      removePage();
+    }
   });
 });
 

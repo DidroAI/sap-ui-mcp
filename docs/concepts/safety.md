@@ -525,7 +525,11 @@ Each is accepted for now, or open as named:
   page known to be a draft: by its address, a visible Discard Draft
   button, or a field open for input bound to a draft entity
   (`IsActiveEntity` false). An app that keeps drafts in its own way,
-  with none of these, is not known to be one.
+  with none of these, is not known to be one. In such an app, the
+  session's own draft is known by its fields' binding paths and draft
+  ids: an item page whose entity names no parent draft id, and whose
+  items were not open on the page where the draft was opened, is not
+  known to be the session's, and typing there is refused.
 - **A function of the transaction on a screen that only displays.** On
   a "Display ..." screen with no Save
   ([above](#a-screen-that-only-displays-sap-gui-web-gui-diag)), the

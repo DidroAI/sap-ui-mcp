@@ -32,7 +32,7 @@ import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdy
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -94,10 +94,32 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, 
 /** The address a route is told by: the launchpad's state keys change on filter edits and say nothing (as ui5Look's PAGE line). */
 const route = (url: string) => url.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
 
-/** What an answer says after the agent left a draft (see ui5Draft): the draft stays, and so does its lock. */
-export function leftDraftNote(before: { title: string; hash: string } | null, after: { title: string; hash: string } | null): string {
+/**
+ * What an answer says after the agent left a draft (see ui5Draft): the draft stays, and so does its lock. A draft known
+ * only by its fields' binding (`bound`, SAP-189) is an app's own: it shows no Discard Draft, and how it keeps the draft is its own.
+ */
+export function leftDraftNote(before: { title: string; hash: string; bound?: unknown[] } | null, after: { title: string; hash: string } | null): string {
   if (!before || (after && after.hash === before.hash)) return "";
-  return `\nNOTE the page you left was a draft${before.title ? ` ("${before.title}")` : ""}: it stays on the server and keeps the document locked for other users. To remove it, open the document again and press "Discard Draft".`;
+  const title = before.title ? ` ("${before.title}")` : "";
+  if (before.bound?.length) return `\nNOTE the page you left had fields open in a draft${title}: it may stay on the server. The app shows no "Discard Draft": ask the user how it removes a draft.`;
+  return `\nNOTE the page you left was a draft${title}: it stays on the server and keeps the document locked for other users. To remove it, open the document again and press "Discard Draft".`;
+}
+
+/** A draft on screen (draftOn): the app and frame it is in, and its parts, each with the keys it is known by. */
+interface OnScreenDraft {
+  app: string;
+  frame: Frame;
+  parts: { keys: string[]; own: boolean; path?: string }[];
+}
+
+/**
+ * The parts of a draft ui5Draft found, with the keys of each (prefixed with its app): one, by its address (draftKey),
+ * when the page shows it as a draft; else one per field binding context, by its path cut at the draft key and by each
+ * draft id it names (an item's parent draft is the same draft).
+ */
+export function draftParts(app: string, r: { hash: string; bound?: BoundDraft[] }): OnScreenDraft["parts"] {
+  if (!r.bound?.length) return [{ keys: [`${app} ${draftKey(r.hash)}`], own: false }];
+  return r.bound.map((b) => ({ keys: [`${app} ${draftKey(b.path)}`, ...b.ids.map((i) => `${app} draft ${i}`)], own: b.own, path: b.path }));
 }
 
 /**
@@ -1406,34 +1428,44 @@ export class FioriDriver implements Driver {
     if (options.writes === "on") return draft === null ? a : { ...a, changesDraft: true };
     if (draft === undefined) throw new ActionError(`"${action.do}" was not run: a frame of the page did not say whether the page is a draft (it may be busy). Look, then send the step again.`);
     if (!draft) return a;
-    if (this.claim(draft)) return { ...a, changesDraft: true };
+    if (await this.claim(draft)) return { ...a, changesDraft: true };
     return { ...a, risk: "commit", reason: change, editing: true };
   }
 
   /** The draft on screen, with the app of its frame: null when no frame shows one, undefined when a frame did not say. */
-  private async draftOn(ui5: Frame[]): Promise<{ app: string; key: string } | null | undefined> {
-    let found: { app: string; key: string } | null = null;
+  private async draftOn(ui5: Frame[]): Promise<OnScreenDraft | null | undefined> {
+    let found: OnScreenDraft | null = null;
     for (const f of ui5) {
-      const r = await within(f.evaluate(ui5Draft).catch(() => undefined), 3000, undefined);
+      const r = await within(f.evaluate(ui5Draft, [] as string[]).catch(() => undefined), 3000, undefined);
       if (r === undefined) return undefined;
+      if (found || !r) continue;
       const app = appAt(f.url());
-      found ??= r ? { app, key: `${app} ${draftKey(r.entity ?? r.hash)}` } : null;
+      found = { app, frame: f, parts: draftParts(app, r) };
     }
     return found;
   }
 
-  /** Is this draft the session's: one it claimed, or the first of the app whose Edit or Create it handed over (claimed now)? */
-  private claim(draft: { app: string; key: string }): boolean {
-    if (this.ownDrafts.has(draft.key)) return true;
-    if (!this.handedOver?.has(draft.app)) return false;
-    this.ownDrafts.add(draft.key);
-    this.handedOver = undefined;
+  /**
+   * Is this draft the session's? Each of its parts (a draft known by its fields' binding may show several) is one it
+   * claimed, by any of its keys or the page's mark; else it is the first draft of the app whose Edit or Create it handed
+   * over (claimed now). A draft that is the session's adds the keys it shows now (an item's, a new draft's saved path),
+   * and its contexts are marked in the page.
+   */
+  private async claim(draft: OnScreenDraft): Promise<boolean> {
+    const mine = draft.parts.every((p) => p.own || p.keys.some((k) => this.ownDrafts.has(k)));
+    if (!mine) {
+      if (!this.handedOver?.has(draft.app)) return false;
+      this.handedOver = undefined;
+    }
+    for (const p of draft.parts) for (const k of p.keys) this.ownDrafts.add(k);
+    const paths = draft.parts.flatMap((p) => (p.path ? [p.path] : []));
+    if (paths.length) await within(draft.frame.evaluate(ui5Draft, paths).catch(() => undefined), 3000, undefined);
     return true;
   }
 
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
-  private async draft(): Promise<{ title: string; hash: string; entity?: string } | null> {
-    return within(this.page.mainFrame().evaluate(ui5Draft), 3000, null);
+  private async draft(): Promise<{ title: string; hash: string; bound?: BoundDraft[] } | null> {
+    return within(this.page.mainFrame().evaluate(ui5Draft, [] as string[]), 3000, null);
   }
 
   // ---- routing
@@ -1802,7 +1834,7 @@ export class FioriDriver implements Driver {
     // draft of that app on screen before the step is the one the user opened for it: claimed first.
     if (this.handedOver && !STAYS.has(action.do) && !(action.do === "key" && keyOf(action)?.risk === "read")) {
       const draft = await this.draftOn((await this.frames()).ui5).catch(() => undefined);
-      if (draft) this.claim(draft);
+      if (draft) await this.claim(draft);
       this.handedOver = undefined;
     }
     await this.refuseLogon();
