@@ -62,7 +62,7 @@ const LIST_SCREEN = `<!doctype html><html lang="en"><head><title>Synthetic</titl
 <div id="userarealist0-scrollV" ct="SCB" style="width:16px;height:60px" lsdata="{0:1,1:199,2:1,3:3,6:'userarealist0',8:'ROW',10:201}">&nbsp;</div>
 <script>
   function draw(first) {
-    var rows = '<tr><td>${cell(3, 0, "Item").replace(/'/g, "\\'")}${cell(12, 0, "Amount").replace(/'/g, "\\'")}</td></tr>';
+    var rows = '<tr><td>' + ${JSON.stringify(cell(3, 0, "Item") + cell(12, 0, "Amount"))} + '</td></tr>';
     for (var i = 0; i < 3; i++) {
       var n = first + i;
       rows += '<tr><td><span ct="ALC" class="lsCheckBox" lsdata="{2:{ModalNo:0,SID:\\'wnd[0]/usr/chk[1,' + (i + 1) + ']\\',Type:\\'ABAPLISTCHECKBOX\\'}}">&nbsp;</span>'
