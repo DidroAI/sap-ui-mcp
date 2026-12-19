@@ -297,7 +297,9 @@ class WebGuiDriver implements Driver {
     const session = sessionOf(this.frame);
     const page = this.page;
     // The logon language: the guard's words count only in a language it covers.
-    const language = (await facts(this.frame))?.language;
+    const pageFacts = await facts(this.frame);
+    const language = pageFacts?.language;
+    const mac = pageFacts?.mac;
     const watch = new PersonWatch(
       {
         look: () => webguiView(sessionOf(this.frame), { compact: false }),
@@ -315,7 +317,7 @@ class WebGuiDriver implements Driver {
           page.on("request", seen);
           return () => void page.off("request", seen);
         },
-        rate: (action, view) => assessAction(action, view, [], { language }),
+        rate: (action, view) => assessAction(action, view, [], { language, mac }),
       },
       busy,
       on,

@@ -33,7 +33,7 @@ import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -768,12 +768,9 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
       const code = how.slice("okcode ".length);
       if (!screenFunctionCode(code, screen.program)) return commit(UNCLASSIFIED(how));
-      // A function code of a menu entry this program has (UER1: a sales document's incompletion log): judged as that
-      // entry, by its name in the logon language (the menu bar is read only for the entry an action names).
-      const name = menuCodeEntry(screen.program, code, screen.language);
-      if (!name) return { ...commit(SCREEN_CODE(how)), functionCode: true };
-      const a = assessMenu(screen, { id: "", type: "GuiMenu", name: "", text: name, tip: "" } as Control);
-      return { ...a, reason: `${a.reason || `menu entry "${name}"`} (${how} is its function code)`, functionCode: true };
+      // SAP GUI scripting gives no function code of a button, tab or menu entry, so the code is tied to none of them: what
+      // it does is unknown (GitHub #236: UER1, once taken for VA21's incompletion log, is its tab "Sales").
+      return { ...commit(SCREEN_CODE(how)), functionCode: true };
     }
   }
 }

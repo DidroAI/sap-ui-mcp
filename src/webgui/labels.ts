@@ -26,11 +26,13 @@ const HINTS = [/Press Enter to trigger an action and Arrow Down to open the menu
 /**
  * A shortcut as SAP writes it in a tooltip: "F3", "Shift+F5", "Ctrl+Shift+F1",
  * "Ctrl+S", "Escape", "Enter" (de "Eingabe", fr "Entrée", es "Intro", as core/safe-text.ts reads them), "Strg+S",
- * "Umsch+F8". A letter or digit alone
+ * "Umsch+F8"; on macOS "Cmd S", "Cmd Shift F9", "Shift F3" (Cmd is SAP's Ctrl there). A letter or digit alone
  * is no shortcut ("Type (A)"): it needs a modifier.
  */
-const MOD = "(?:Ctrl|Control|Strg|Shift|Umschalt|Umsch|Maj|Mayús|Mayus|Alt)";
-const KEY = `(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Eingabe|Entrée|Intro|Escape|Esc|Page\\s?Up|Page\\s?Down|Bild\\s?auf|Bild\\s?ab|Tab|Space)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])`;
+const MOD = "(?:Ctrl|Control|Strg|Shift|Umschalt|Umsch|Maj|Mayús|Mayus|Alt|Cmd|Command)";
+/** Between a modifier and the next part: "+", or on macOS a space ("Cmd Shift F9", "Shift F3"). */
+const AFTER_MOD = `${MOD}(?:\\s*\\+\\s*|\\s+)`;
+const KEY = `(?:(?:${AFTER_MOD})*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Eingabe|Entrée|Intro|Escape|Esc|Page\\s?Up|Page\\s?Down|Bild\\s?auf|Bild\\s?ab|Tab|Space)|(?:${AFTER_MOD})+[A-Z0-9])`;
 const KEY_ONLY = new RegExp(`^${KEY}$`, "i");
 const KEY_IN_PARENS = new RegExp(`\\(\\s*(${KEY})\\s*\\)`, "gi");
 /** A combination after a space at the end of a name, as ME2xN's item area writes it: "Expand Items Ctrl+F3", "Anzeigen Strg+S". */
@@ -58,7 +60,10 @@ export function shortcutText(text: string): string | undefined {
     const k = KEY_AFTER_SPACE.exec(name)?.[1];
     if (k && KEY_ONLY.test(k)) last = k;
   }
-  return last?.replace(/\s+/g, "");
+  // "Cmd Shift F9" -> "Cmd+Shift+F9"; "Page Up" -> "PageUp".
+  return last
+    ?.replace(/\b(Page|Bild)\s+(Up|Down|auf|ab)\b/gi, "$1$2")
+    .replace(/\s*\+\s*|\s+/g, "+");
 }
 
 /**

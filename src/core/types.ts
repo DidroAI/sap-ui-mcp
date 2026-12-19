@@ -163,6 +163,11 @@ export interface Assessment {
    * (core/guard.ts `decide`, SAP-211).
    */
   functionCode?: boolean;
+  /**
+   * The screen runs as on macOS (Web GUI, webgui/keys.ts macPage): SAP's Ctrl is the Cmd key there. Text only: a
+   * refusal names a key with Cmd ("Cmd+S"), as the user presses it (core/guard.ts stepOf); no verdict depends on it.
+   */
+  mac?: boolean;
 }
 
 export interface LookOptions {

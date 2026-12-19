@@ -30,11 +30,11 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
-import { vkey, vkeyNumber } from "./keys.js";
+import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 
 /**
@@ -85,6 +85,8 @@ export interface AssessContext {
   focus?: FocusFacts | undefined;
   /** The top popup was opened by a value help (F4): the session's trail says so (core/value-help.ts ValueHelpTrail). */
   fromF4?: boolean | undefined;
+  /** Web GUI runs as on macOS (page.ts PageFacts.mac): Meta (Cmd) is SAP's Ctrl, and a Meta key is judged as that Ctrl key. */
+  mac?: boolean | undefined;
 }
 
 export interface FocusFacts {
@@ -179,13 +181,14 @@ function sameName(hits: ViewControl[]): ViewControl | undefined {
 
 // ---- the rules ----------------------------------------------------------------
 
-/** "Shift+F3", "Control+s", "SHIFT_F3", "Ctrl+S" -> "SHIFT_F3", "CTRL_S". */
+/** "Shift+F3", "Control+s", "SHIFT_F3", "Ctrl+S", "Cmd+S" -> "SHIFT_F3", "CTRL_S". */
 export function keyName(k: string): string {
   return k
     .toUpperCase()
     .replace(/\s+/g, "")
     .replace(/[+-]/g, "_")
-    .replace(/CONTROL|STRG/g, "CTRL")
+    // "Cmd": Web GUI on macOS names SAP's Ctrl so ("Status overview (Cmd F12)").
+    .replace(/CONTROL|STRG|COMMAND|CMD|⌘/g, "CTRL")
     .replace(/UMSCHALT|UMSCH|MAYÚS|MAYUS|MAJ/g, "SHIFT")
     .replace(/^ESC$/, "ESCAPE")
     .replace(/^(?:RETURN|EINGABE|ENTRÉE|INTRO)$/, "ENTER");
@@ -1134,8 +1137,9 @@ export function questionRefusal(hit: PopupKey): string {
  * window's toolbar (the reader clicks btn[12]), and Enter or Space on a button or a link itself, judged by
  * its text (assessFocus). Any other key there is a write. Undefined when the key is judged as elsewhere.
  */
-function viewerKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext): Assessment | undefined {
+function viewerKey(asked: unknown, scene: Scene, what: string, ctx: AssessContext): Assessment | undefined {
   const f = ctx.focus;
+  const raw = ctx.mac ? controlOfMac(asked) : asked;
   if (f?.type !== "html") return undefined;
   let name: string;
   try {
@@ -1158,8 +1162,10 @@ function viewerKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
   return commit(`${what} goes to the element of the HTML viewer that has the focus, and its page may act on any key: ${instead}press the viewer's buttons and links by id, or focus a field of the SAP screen first`);
 }
 
-function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext): Assessment {
+function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContext): Assessment {
   const { windows, menus } = scene;
+  // On macOS Meta (Cmd) is SAP's Ctrl: Meta+F8 is judged as the Ctrl+F8 it is there (keys.ts controlOfMac).
+  const raw = ctx.mac ? controlOfMac(asked) : asked;
   let name: string;
   try {
     name = keyName(vkey(raw));
@@ -1259,13 +1265,9 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
       if (bareTcode(k.code) && MENU_PROGRAMS.has(programOf(view).toUpperCase())) return NAVIGATE;
       if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
       if (!screenFunctionCode(v, scene.program)) return commit(UNCLASSIFIED(how));
-      // A function code of a menu entry this program has (UER1: a sales document's incompletion log): judged as that entry.
-      const name = menuCodeEntry(scene.program, v, ctx.language);
-      if (!name) return { ...commit(SCREEN_CODE(how)), functionCode: true };
-      const named = (t: string) => withoutShortcuts(t).trim().toLowerCase();
-      const entry = scene.menus.find((m) => named(m.text) === named(name)) ?? { sid: "", text: name, key: "" };
-      const a = assessMenu(entry, scene.menus, ctx, scene);
-      return { ...a, reason: `${a.reason || `menu entry "${name}"`} (${how} is its function code)`, functionCode: true };
+      // Web GUI's page gives no function code of a button, tab or menu entry, so the code is tied to none of them: what
+      // it does is unknown (GitHub #236: UER1, once taken for VA21's incompletion log, is its tab "Sales").
+      return { ...commit(SCREEN_CODE(how)), functionCode: true };
     }
   }
 }
@@ -1327,8 +1329,14 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  const a = assessOn(action, rawView, rawMenus, ctx);
+  // On macOS a refusal names the key as the user presses it there, with Cmd (core/guard.ts stepOf).
+  return ctx.mac ? { ...a, mac: true } : a;
+}
+
+function assessOn(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {
   // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
-  const inv = invoked(action, visible(rawView), rawMenus);
+  const inv = invoked(action, visible(rawView), rawMenus, ctx.mac);
   const run = codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)), popupProgram: (topOf(parseView(visible(rawView)))?.number ?? 0) > 0 }, action, inv);
   if (run) return run;
   const judged = judgeAction(action, rawView, rawMenus, ctx);
@@ -1343,11 +1351,12 @@ export function assessAction(action: Action, rawView: string, rawMenus: MenuEntr
 }
 
 /** What an action invokes, for core/code-runner.ts: a key and the button or menu entry that carries it, a button, a menu entry. */
-function invoked(action: Action, view: string, menus: MenuEntry[]): Invoked | undefined {
+function invoked(action: Action, view: string, menus: MenuEntry[], mac?: boolean): Invoked | undefined {
   const windows = parseView(view);
   const top = topOf(windows)?.number ?? 0;
   const id = String(action.id ?? "");
-  const key = (raw: unknown): Invoked | undefined => {
+  const key = (asked: unknown): Invoked | undefined => {
+    const raw = mac ? controlOfMac(asked) : asked;
     const n = vkeyNumber(raw);
     if (n === undefined) return undefined;
     let name = "";

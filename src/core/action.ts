@@ -285,6 +285,13 @@ export function normalizeKey(raw: unknown): number | string | undefined {
   if (printed?.[1] && /[a-z]/i.test(raw.slice(0, raw.indexOf("(")))) return normalizeKey(printed[1]);
   const s = raw.replace(/\s+/g, "");
   if (/^\d{1,2}$/.test(s)) return Number(s);
+  const joined = keyOf(s);
+  // As Web GUI on macOS writes a key, with spaces: "Cmd Shift F9", "Shift F3".
+  return joined ?? (/\S\s+\S/.test(raw.trim()) ? keyOf(raw.trim().replace(/\s*\+\s*|\s+/g, "+")) : undefined);
+}
+
+/** A key name without spaces ("Control+S", "shift+f3", "pagedown") in one spelling; undefined when it is none. */
+function keyOf(s: string): number | string | undefined {
   const parts = s.toLowerCase().split("+");
   const base = parts.pop() ?? "";
   const mods = new Set<string>();

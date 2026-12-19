@@ -2232,6 +2232,8 @@ export interface PageFacts {
   language: string;
   /** The page is SAP's logon page, or the logon screen inside Web GUI. */
   logon: boolean;
+  /** Web GUI runs as on macOS (keys.ts macPage): SAP's Ctrl is the Cmd key there. */
+  mac?: boolean;
 }
 
 /**
@@ -2320,6 +2322,8 @@ export function extractFacts(): PageFacts {
     program,
     language,
     logon,
+    // As keys.ts macPage, inline: this function runs in the page.
+    ...(/mac/i.test(document.documentElement.getAttribute("data-sap-ls-system-platform") ?? navigator.platform) ? { mac: true } : {}),
   };
 }
 

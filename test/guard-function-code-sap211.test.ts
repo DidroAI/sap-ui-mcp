@@ -7,8 +7,8 @@
  * SAP_BLOCK_TCODES still judges a code alone everywhere, and anything with a start (/n, /o, *) or a parameter is
  * judged as a transaction as before.
  *
- * UER1 is Edit > Incompletion log of a sales document (SAPMV45A): sent there, it is judged as that menu entry, in
- * the logon language (SAP-209 decides that entry).
+ * What UER1 is in a sales document is no longer assumed (GitHub #236: it is the tab "Sales" of VA21's overview, not
+ * its incompletion log): test/okcode-function-code-236.test.ts.
  */
 import { describe, expect, test } from "bun:test";
 import { type BatchContext, batchRefusal } from "../src/batch-runner.js";
@@ -16,7 +16,7 @@ import { normalizeAction } from "../src/core/action.js";
 import { decide, listRefusal, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import type { DiagScreen, DiagWindow } from "../src/diag/index.js";
-import type { Control, Screen } from "../src/sapgui/facts.js";
+import type { Screen } from "../src/sapgui/facts.js";
 import { assess } from "../src/sapgui/assess.js";
 import { assessDiag } from "../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../src/webgui/assess.js";
@@ -40,7 +40,6 @@ const webMenus = (lang: Lang): MenuEntry[] => [
 ];
 
 const guiScreen = (program: string, tcode: string, lang: Lang): Screen => ({ ...screen("va03"), program, transaction: tcode, language: lang });
-const guiMenu = (lang: Lang): Control => ({ id: MENU_SID, type: "GuiMenu", name: "menu[12]", text: LOG[lang], tip: "" }) as Control;
 
 const diag = (program: string, lang: Lang): DiagScreen =>
   ({
@@ -142,42 +141,5 @@ describe("SAP-211: a code alone inside a transaction is a function code of the s
     expect(await batchRefusal(ctx(blockOn), undefined, [{ do: "okcode", value: "SE38" }])).toStartWith("Refused: action 1 of 1: transaction SE38 is blocked");
     // listRefusal itself, with no screen, still reads a code alone as a transaction.
     expect(listRefusal(allowOn, okcode("UER1"))).toBe("transaction UER1 is not in SAP_ALLOW_TCODES");
-  });
-});
-
-describe("SAP-211: UER1 in a sales document is Edit > Incompletion log", () => {
-  for (const lang of ["EN", "DE"] as const) {
-    test(`Web GUI: judged as the menu entry "${LOG[lang]}", with the lists or without`, () => {
-      const view = webView("SAPMV45A", "VA21", TITLE[lang], SAVE[lang]);
-      const code = webAssess(okcode("UER1"), view, webMenus(lang), { language: lang });
-      const entry = webAssess(normalizeAction({ do: "select", id: MENU_SID }), view, webMenus(lang), { language: lang });
-      expect(code.reason).toContain(LOG[lang]);
-      expect(code.risk).toBe(entry.risk);
-      for (const policy of [off, allowOff, allowOn]) {
-        const v = decide(policy, okcode("UER1"), code);
-        expect(v.run).toBe(decide(policy, normalizeAction({ do: "select", id: MENU_SID }), entry).run);
-        expect("refused" in v ? v.refused : "").not.toContain("SAP_ALLOW_TCODES");
-      }
-    });
-
-    test(`SAP GUI: judged as the menu entry "${LOG[lang]}"`, () => {
-      const s = guiScreen("SAPMV45A", "VA21", lang);
-      const code = assess(s, okcode("UER1"));
-      const entry = assess(s, normalizeAction({ do: "select", id: MENU_SID }), guiMenu(lang));
-      expect(code.reason).toContain(LOG[lang]);
-      expect(code.risk).toBe(entry.risk);
-      expect(decide(allowOn, okcode("UER1"), code)).toEqual({ run: true });
-    });
-  }
-
-  test("the same code in another program is not that entry: unknown, refused with writes off", () => {
-    for (const [surface, r] of inTransaction("UER1", "ZPROG", "DE")) {
-      expect([surface, r.reason]).toEqual([surface, expect.not.stringContaining(LOG.DE)]);
-      expect([surface, decide(off, okcode("UER1"), r).run]).toEqual([surface, false]);
-    }
-  });
-
-  test("on SAP Easy Access UER1 stays a transaction", () => {
-    for (const [surface, r] of onEasyAccess("UER1")) expect([surface, decide(allowOff, okcode("UER1"), r)]).toEqual([surface, { run: false, refused: "transaction UER1 is not in SAP_ALLOW_TCODES" }]);
   });
 });

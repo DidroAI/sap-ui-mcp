@@ -24,7 +24,8 @@ import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
+import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
+import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
@@ -891,7 +892,14 @@ class SapguiDriver implements Driver {
         throw new ActionError(
           `The command field is behind a popup, so okcode ${action.value} was not run: ${popupName(now, front)} is open, and SAP takes no command while a popup is open (not /n either). Answer or close the popup first, then send the command again.`,
         );
-      return this.run({ do: "okcode", value: action.value }, `okcode ${action.value}`, timeoutMs);
+      const sent = await this.run({ do: "okcode", value: action.value }, `okcode ${action.value}`, timeoutMs);
+      // A function code alone inside a transaction: what it did, from the screen, since what a code means differs between
+      // screens and systems (GitHub #236).
+      const code = action.value.trim();
+      if (!screenFunctionCode(code, now.program)) return sent;
+      const after = await this.screen(true).catch(() => undefined);
+      const outcome = after ? codeOutcome(`okcode ${code}`, fullView(now), fullView(after)) : "";
+      return outcome ? `${sent}\n${outcome}` : sent;
     }
     if (doing === "key") {
       if (localKey(action.key ?? action.value)) {
