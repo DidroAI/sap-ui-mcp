@@ -560,6 +560,9 @@ Some reads make SAP store a setting of your user in its own tables. The
 server sends no write, so `SAP_WRITE=off` cannot stop them. Business data
 does not change. Known cases:
 
+- The Fiori launchpad keeps the apps you opened (its recent activity)
+  and the state of its Web Assistant in your personalisation (table
+  `/UI2/CONTAINER`).
 - Object value help (F4) in the ABAP Workbench (SE24, SE38, SE80) adds
   what you pick to its "Last Object Selected" list.
 - The Object Navigator (SE80) remembers the last object it showed.
