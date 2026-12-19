@@ -35,6 +35,19 @@ scripts by default. The server is never started.
 Prompt (`cmd`). The entries `setup` writes start `cmd /c npx`, which this
 does not affect.
 
+### Node.js is too old
+
+**Symptom.** `✗ Node.js: 20.19.5 is too old: this package needs Node.js 22
+or later` from `doctor`. npm itself only warns (`EBADENGINE`) and runs the
+package anyway.
+
+**Cause.** The package needs Node.js 22 or later. TypeScript tests and
+workflows (`*.sap.ts`, `sap_workflow_run`) want 22.18 or later: doctor notes
+it after the version when it is older.
+
+**Fix.** Install Node.js 22 LTS or later from
+[nodejs.org](https://nodejs.org), open a new terminal, and run `node -v`.
+
 ### The agent cannot connect: the server timed out
 
 **Symptom.** The agent shows the server as failed: `connection timed out
@@ -278,17 +291,33 @@ already runs instead, set `SAP_BROWSER=attach` or `SAP_BROWSER=extension`.
 
 **Symptom.** `Google Chrome ended at once ... and opened no window` (or
 `Microsoft Edge ended at once ...`) from `browser`, `sessions` or the agent.
+After it, the message quotes what the browser said when it stopped.
 
-**Cause.** Chrome could not start: most often there is no screen (a server
-or a container), or the Chrome binary cannot run there (on Ubuntu 23.10 and
-later, a Chromium that is not installed as a package may refuse to start
-without a sandbox profile).
+**Cause.** Chrome could not start. The usual reasons:
 
-**Fix.** Run the command it prints to see Chrome's own error. On a machine
-without a desktop (a server or container), set `SAP_CHROME_HEADLESS=on` and
-`SAP_CHROME_INSPECT` so Chromium runs headless and you can log on through
-`chrome://inspect` ([Docker](guides/docker.md#log-on)), or use a Chrome
-installed from Google's package on a desktop.
+- `No usable sandbox!`: Ubuntu 23.10 and later (AppArmor) do not let
+  Chrome for Testing, and some Chromium builds, start their sandbox.
+- `Running as root without --no-sandbox`: the server runs as root.
+- `error while loading shared libraries`: a browser that was only
+  unpacked (Chrome for Testing, a copied Chromium) lacks a system library.
+- No screen: a server or a container without a desktop.
+
+**Fix.**
+
+- **No usable sandbox:** install Google Chrome from
+  [google.com/chrome](https://www.google.com/chrome/). Its `.deb` package
+  brings the AppArmor profile it needs. Then unset `SAP_CHROME_PATH`.
+- **Root:** run the server as a normal user.
+- For the sandbox or root, in a container only (or a CI machine you throw
+  away): set `SAP_CHROME_ARGS=--no-sandbox`.
+- **Missing library:** install Google Chrome's package, which brings what
+  it needs, or the browser's own dependencies. In a container, use the
+  image `ghcr.io/didroai/sap-ui-mcp` ([Docker](guides/docker.md)).
+- **No screen:** set `SAP_CHROME_HEADLESS=on` and `SAP_CHROME_INSPECT`.
+  Chromium then runs headless, and you log on through `chrome://inspect`
+  ([Docker](guides/docker.md#log-on)).
+- If the message quotes nothing, run the command it prints to see the
+  browser's own error.
 
 ### Chrome extension: no extension connected
 

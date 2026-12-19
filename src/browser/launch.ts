@@ -32,10 +32,10 @@
  * endpoint. chrome.ts connects.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, posix, win32 } from "node:path";
 import { NotOpenYet } from "../core/types.js";
 import { type Brand, BRAND_NAMES, brandOfPath } from "./brand.js";
 import { originOf } from "./classify.js";
@@ -279,19 +279,63 @@ export function chromeArgs(env: Env, profileDir: string, url: string): string[] 
 export interface Started {
   /** Resolves with the exit code when the process ends, and rejects when it could not be started. */
   exited: Promise<number | null>;
+  /** What the browser wrote to stderr, once it has ended: the reason it gave. */
+  output?: () => string;
 }
 export type Starter = (exe: string, args: string[]) => Started;
 
-/** Starts Chrome detached, with no pipes to this process: it lives on when the server ends. */
+/**
+ * Starts Chrome detached, with no pipes to this process: it lives on when the server ends. Its stderr goes
+ * to a file (a pipe would break when the server ends), read only when it ends at once.
+ */
 export const startDetached: Starter = (exe, args) => {
-  const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: false });
+  const log = join(tmpdir(), `sap-ui-automation-browser-${process.pid}.log`);
+  let fd: number | "ignore" = "ignore";
+  try {
+    fd = openSync(log, "w");
+  } catch {
+    // No temporary folder to write to: the browser's reason is lost, the start is not.
+  }
+  const child = spawn(exe, args, { detached: true, stdio: ["ignore", "ignore", fd], windowsHide: false });
+  if (typeof fd === "number") closeSync(fd);
   const exited = new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code));
   });
   child.unref();
-  return { exited };
+  const output = () => {
+    try {
+      return readFileSync(log, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  return { exited, output };
 };
+
+/**
+ * Why a browser that ended at once ended, from its stderr, as the step to take. Chromium's usual
+ * reasons on Linux (sandbox, root, a missing library, no screen) get their fix; anything else is its last line, quoted. Undefined when it said nothing.
+ */
+export function whyBrowserEnded(output: string): string | undefined {
+  if (/No usable sandbox/i.test(output))
+    return "It said \"No usable sandbox!\": this Linux (Ubuntu 23.10 or later, through AppArmor) does not let it start its sandbox, as with Chrome for Testing and some Chromium builds. Install Google Chrome from https://www.google.com/chrome/ (its .deb brings the AppArmor profile it needs) and unset SAP_CHROME_PATH. In a container only, set SAP_CHROME_ARGS=--no-sandbox.";
+  if (/Running as root without --no-sandbox/i.test(output))
+    return "It said \"Running as root without --no-sandbox\": run the server as a normal user. In a container only, set SAP_CHROME_ARGS=--no-sandbox.";
+  const lib = /error while loading shared libraries: (\S+?):/.exec(output);
+  if (lib)
+    return `It lacks the system library ${lib[1]}. Install Google Chrome from https://www.google.com/chrome/ (its package brings what it needs), or install the browser's dependencies (for Chrome for Testing: npx @puppeteer/browsers install chrome@stable --install-deps, as root). In a container, the image ghcr.io/didroai/sap-ui-mcp has them.`;
+  if (/Missing X server or \$DISPLAY|cannot open display/i.test(output)) return "It found no screen (no X server or $DISPLAY): set SAP_CHROME_HEADLESS=on on a machine without a screen.";
+  const lines = output
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^#\d+ 0x|^\[end of stack trace\]|^Received signal|^(r\w{1,2}|trp|cr2|msk|err|eflags|gs|fs|ss|cs):/i.test(l));
+  const last = lines.findLast((l) => /:FATAL:/.test(l)) ?? lines.at(-1);
+  if (!last) return undefined;
+  // Chromium's log prefix: [pid:tid:date/time:LEVEL:file.cc(line)]
+  const text = last.replace(/^\[\d+:\d+:[^\]]*\]\s*/, "");
+  return `It said: "${text.length > 300 ? `${text.slice(0, 300)}…` : text}"`;
+}
 
 export interface LaunchOptions {
   platform?: NodeJS.Platform;
@@ -336,7 +380,8 @@ export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Pr
   const url = await startUrl(env, profileDir);
   let ended: { code: number | null; at: number } | undefined;
   let failed: Error | undefined;
-  (options.start ?? startDetached)(exe, chromeArgs(env, profileDir, url)).exited.then(
+  const started = (options.start ?? startDetached)(exe, chromeArgs(env, profileDir, url));
+  started.exited.then(
     (code) => {
       ended = { code, at: Date.now() };
     },
@@ -357,8 +402,9 @@ export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Pr
         throw new Error(
           `${browserOfPath(exe)} started and ended at once without opening the SAP window's port. Another window of that browser, which this server cannot reach, may already use the profile ${profileDir}: close that window, then try again.`,
         );
+      const why = whyBrowserEnded(started.output?.() ?? "");
       throw new Error(
-        `${browserOfPath(exe)} ended at once (exit code ${ended.code ?? "none"}) and opened no window. Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}".${chromeHeadless(env) ? "" : " On a machine without a screen the browser cannot open a window: set SAP_CHROME_HEADLESS=on there."}`,
+        `${browserOfPath(exe)} ended at once (exit code ${ended.code ?? "none"}) and opened no window. ${why ?? `Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}".${chromeHeadless(env) ? "" : " On a machine without a screen the browser cannot open a window: set SAP_CHROME_HEADLESS=on there."}`}`,
       );
     }
     if (Date.now() > deadline) throw new Error(`${browserOfPath(exe)} was started (${exe}) but did not open the SAP window within ${Math.round(timeoutMs / 1000)} s. Look for a browser window that waits for an answer, then try again.`);

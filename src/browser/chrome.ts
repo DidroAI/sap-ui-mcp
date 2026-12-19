@@ -45,7 +45,7 @@ const foundAt = (exe: string): string => {
 };
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
-import { browserMode, chromeHeadless, ensureSapWindow, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
+import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import type { DoctorCheck } from "../core/types.js";
 
@@ -616,11 +616,25 @@ function firstSentence(text: string): string {
 /** Doctor gives an asleep extension worker one wake-up (Chrome's alarms fire every 30 s at most). */
 const EXTENSION_DOCTOR_WAIT_MS = 35_000;
 
+/** The check that fails when no Chrome or Edge (or SAP_CHROME_PATH) is on this machine; undefined when one is. */
+export function noBrowser(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): DoctorCheck | undefined {
+  try {
+    findChrome(platform, env, undefined, exists);
+    return undefined;
+  } catch (e) {
+    const [detail, ...fix] = (e as Error).message.split(/(?<=\.) /);
+    return { ok: false, check: "Browser", detail: (detail ?? "").replace(/\.$/, ""), fix: `${fix.join(" ").replace(/ To use a browser that already runs.*$/, "") || INSTALL_BROWSER} Then add the extension to it.` };
+  }
+}
+
 /** Setup checks: is there a Chrome we can attach to, which version, how many tabs; when not, the one step to take. */
 export async function chromeDoctor(env: Record<string, string | undefined>): Promise<DoctorCheck[]> {
   const check = "Browser";
   // >>> SAP_BROWSER=extension: is the extension installed, paired and connected; then the same checks as below.
   if (extensionMode(env)) {
+    // No browser to hold the extension: said now, not after waiting for one.
+    const none = noBrowser(env);
+    if (none) return [none];
     const { extensionDoctor } = await import("./extension/index.js");
     relayStarted = true;
     const checks = await extensionDoctor(env, EXTENSION_DOCTOR_WAIT_MS);

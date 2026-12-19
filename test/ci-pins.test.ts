@@ -12,7 +12,7 @@ const read = (rel: string) => readFileSync(join(root, rel), "utf8");
 describe("CI pins", () => {
   test("one bun version in CI, the release, the Docker image and @types/bun", () => {
     const pins: { where: string; version: string }[] = [];
-    for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml"]) {
+    for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/install-smoke.yml"]) {
       for (const m of read(file).matchAll(/^\s*bun-version:\s*["']?([^"'\s#]+)/gm)) pins.push({ where: file, version: m[1]! });
     }
     for (const m of read("Dockerfile").matchAll(/oven\/bun:(\d+\.\d+\.\d+)/g)) pins.push({ where: "Dockerfile", version: m[1]! });
@@ -22,6 +22,7 @@ describe("CI pins", () => {
     const count = (where: string) => pins.filter((p) => p.where === where).length;
     expect(count(".github/workflows/ci.yml"), "ci.yml: expected 3 bun-version pins (check, docs, mcpb)").toBe(3);
     expect(count(".github/workflows/release.yml"), "release.yml: expected 1 bun-version pin").toBe(1);
+    expect(count(".github/workflows/install-smoke.yml"), "install-smoke.yml: expected 2 bun-version pins (package, bunx)").toBe(2);
     expect(count("Dockerfile"), "Dockerfile: expected 1 oven/bun:<version> image").toBe(1);
 
     const want = pins.find((p) => p.where === ".github/workflows/ci.yml")!.version;

@@ -53,14 +53,21 @@ function onPath(cmd: string, platform: NodeJS.Platform): boolean {
 }
 
 /**
+ * Where npx (`_npx`), pnpm dlx (`pnpm/dlx`, `pnpm-cache/dlx`), bunx (`.bunx-<uid>` in Bun's cache, or
+ * `bunx-<uid>-<package>` in the temporary folder) and yarn dlx (`dlx-<pid>`) keep the package they run.
+ */
+const TEMPORARY_COPY = /[\\/](?:_npx|\.?bunx-[^\\/]+|dlx-\d+)[\\/]|[\\/]pnpm[^\\/]*[\\/](?:[^\\/]+[\\/])*dlx[\\/]/i;
+
+/**
  * How MCP clients should start this server, as it is installed here. Through npx: with
  * --prefer-offline, so a start takes the cached package and does not wait on the registry (npm waits
  * about 70 s for one it cannot reach, longer than clients wait for a server). `npx -y sap-ui-automation
  * setup` asks the registry, and updates that cached package.
  */
 export function launchCommand(argv1: string, platform: NodeJS.Platform, installedOnPath: boolean, execPath: string): string[] {
-  const viaNpx = /[\\/]_npx[\\/]/.test(argv1);
-  if (viaNpx) return platform === "win32" ? ["cmd", "/c", ...NPX] : [...NPX];
+  // npx, and the runners that put a temporary bin folder on PATH while they run (pnpm dlx, bunx, yarn dlx):
+  // that folder and its command are gone in the client's shell, so the entry starts the server through npx.
+  if (TEMPORARY_COPY.test(argv1)) return platform === "win32" ? ["cmd", "/c", ...NPX] : [...NPX];
   if (installedOnPath) return platform === "win32" ? ["cmd", "/c", PACKAGE] : [PACKAGE];
   return [execPath, argv1];
 }
