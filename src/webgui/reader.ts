@@ -22,6 +22,7 @@
  */
 import type { Locator } from "playwright-core";
 import { windowCheck, windowNote } from "../browser/window.js";
+import { cellRowFailed, cellRowNote, CELL_ROW_VERBS } from "../core/action.js";
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
@@ -36,7 +37,7 @@ import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { cellIntoView, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -667,6 +668,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     await session.page.waitForTimeout(300);
     return `pressed ${id} "${text}" (a button of Web GUI's own dialog${/reload|neu laden|aktualis/i.test(text) ? ": the page is loaded again, and shows the logon page when the SAP session has ended" : ""})`;
   }
+  const placed = await cellRowAction(session, a);
+  if (placed !== undefined) return placed;
   const onRow = await rowCellAction(session, a);
   if (onRow !== undefined) return onRow;
   switch (a.do) {
@@ -1262,6 +1265,38 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
 
 /** "col" given: a string or a number that is not "". */
 const hasCol = (a: Action): boolean => a.col !== undefined && a.col !== null && String(a.col) !== "";
+
+/**
+ * A table control's cell named by its own id with a "row" (lists.ts cellRowIn, #236): the cell itself when "row" is
+ * its own row; else the table is scrolled to that row and the same column's cell there is acted on, which must be
+ * of the field and the kind the id named (the guard judged that kind). Undefined for any other action.
+ */
+async function cellRowAction(session: WebGuiSession, a: Action): Promise<string | undefined> {
+  const id = String(a.id ?? "");
+  if (a.row === undefined || a.row === null || !isTableCell(id) || a.node !== undefined || !CELL_ROW_VERBS.test(a.do)) return undefined;
+  const placed = cellRowIn(await freshView(session), id, a);
+  if (!placed) return undefined;
+  const { row: _r, col: _c, ...rest } = a;
+  // The cell cut off at the table's edge is moved into view, as for a cell id without a row (SAP-202).
+  if ("same" in placed) {
+    const moved = await cellIntoView(session, id);
+    return appendNote(await run(session, { ...rest, id }), moved);
+  }
+  const at = await tableScreenRow(session, placed.table, placed.row);
+  const { cell, view, sideways } = await tableCellScrolled(session, at.view, placed.table, at.vrow, placed.col, placed.row);
+  if (kindIn(view, cell) !== placed.kind || !lastSegment(cell).startsWith(`${placed.field}[`))
+    throw new ActionError(`row ${placed.row} of ${placed.table} has ${cell} (${kindIn(view, cell) || "unknown"}) in column ${placed.col}, another kind of cell than the id named${at.scrolled}. Nothing was done to it: look at the table and use the cell id the view shows.`);
+  let done: string;
+  let whole: string;
+  try {
+    whole = await cellIntoView(session, cell);
+    done = await run(session, { ...rest, id: cell });
+  } catch (e) {
+    // A refusal after the scroll says so: the agent's cell ids now name other rows.
+    throw cellRowFailed(e, placed.row, placed.table, placed.at, at.scrolled);
+  }
+  return `${done}${cellRowNote(placed.row, placed.table, placed.at, at.scrolled)}${sideways || whole}`;
+}
 
 /**
  * An action on a cell of a table control or a line of a classic list,

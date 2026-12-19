@@ -22,7 +22,7 @@ import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
-import { NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { ValueHelpTrail } from "../core/value-help.js";
@@ -34,7 +34,7 @@ import { listAction } from "./list.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
-import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
+import { type CellRow, cellParts, cellRow, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 
@@ -925,6 +925,12 @@ class SapguiDriver implements Driver {
       if (column) return this.acting({ ...action, id: column.table.id, col: column.col });
     }
     if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
+    // A table cell named by its own id with a "row": that row's cell of the same column (#236), or the cell itself.
+    const placed = /\[\d+,\d+\]$/.test(String(action.id).trim()) ? cellRow(screen, target, action) : undefined;
+    if (placed) {
+      const { row: _row, col: _col, ...rest } = action;
+      return "same" in placed ? this.acting({ ...rest, id: target.id }) : this.cellInRow(placed, rest, timeoutMs);
+    }
     // A list's line by "row" (as the view shows it), or a click on a list's cell: the action on the cell (list.ts), as assess judged it.
     const listed = listAction(screen, action, target);
     if (listed) return `${await this.acting(listed.action)}${listed.note}`;
@@ -1114,6 +1120,36 @@ class SapguiDriver implements Driver {
       if ("scroll" in found) throw new ActionError(`row ${row} of ${table.id} could not be scrolled into view.`);
     }
     return then(found.cell);
+  }
+
+  /**
+   * The action on the cell of row `m.row` in column `m.col` (cellRow): the row is scrolled into view first when
+   * needed. The cell found must be of the field and the kind the id named: the guard judged that kind.
+   */
+  private async cellInRow(m: Exclude<CellRow, { same: true }>, rest: Action, timeoutMs: number): Promise<string> {
+    let screen = await this.screen(true);
+    this.coveredCheck(screen, m.table.id, String(rest.do));
+    let table = this.strict(screen, m.table.id) ?? m.table;
+    let found = tableCell(screen, table, m.row, m.col);
+    let scrolled = "";
+    if ("scroll" in found) {
+      await this.scroll(table, m.row, timeoutMs);
+      screen = await this.screen();
+      table = this.strict(screen, m.table.id) ?? table;
+      found = tableCell(screen, table, m.row, m.col);
+      if ("scroll" in found) throw new ActionError(`row ${m.row} of ${table.id} could not be scrolled into view. Nothing was done to the cell.`);
+      scrolled = " (scrolled to it)";
+    }
+    if (found.cell.type !== m.type || cellParts(found.cell.id)?.field !== m.field)
+      throw new ActionError(`row ${m.row} of ${table.id} has ${found.cell.id} in column ${m.col}, another kind of cell than the id named${scrolled}. Nothing was done to it: look at the table and use the cell id the view shows.`);
+    let done: string;
+    try {
+      done = await this.acting({ ...rest, id: found.cell.id });
+    } catch (e) {
+      // A refusal after the scroll says so: the agent's cell ids now name other rows.
+      throw cellRowFailed(e, m.row, table.id, m.at, scrolled);
+    }
+    return `${done}${cellRowNote(m.row, table.id, m.at, scrolled)}`;
   }
 
   /**

@@ -221,6 +221,12 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
 {"do": "select", "id": "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", "row": 2}
 ```
 
+- On a cell id of a table control (`radRCTMS-SEL01[0,0]`, its row counted
+  on the screen), `row` counts in the whole table: the table is scrolled
+  to that row, and the same column's cell there is acted on (SAP GUI for
+  Windows and Web GUI, for `set`, `check` and the other verbs too). A
+  button's cell with another row is refused: scroll, then use that row's
+  cell id.
 - On a Fiori object page, a section by its title (`"Plants"`, from the
   `SECTIONS` line). The page stays on it until what loads above it is
   drawn, and the view starts at the section, so a `look` or a `set` on

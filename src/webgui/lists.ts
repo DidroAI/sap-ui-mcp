@@ -5,9 +5,9 @@
 import type { Locator } from "playwright-core";
 import { isTableCell, parentId } from "../core/ids.js";
 import { lookCall, ROW_CAP } from "../core/reads.js";
-import { NO_ROW_SELECTOR } from "../core/action.js";
+import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../core/action.js";
 import type { Sideways } from "../core/rows.js";
-import { ActionError } from "../core/types.js";
+import { type Action, ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markRow, markSelector, nodeLine, type Scrolled, scrollControl } from "./page.js";
 import { freshView, kindIn, look } from "./screen.js";
@@ -433,6 +433,39 @@ export function tableColumn(view: string, sid: string, col: unknown): number {
   const fields = new Map(cells.map((x) => [x.c, `${x.ctl}${x.name}`]));
   const known = titles.length ? titles.map((t, i) => `${i} ${t || "?"}${fields.has(i) ? `=${fields.get(i)}` : ""}`) : [...fields].sort((a, b) => a[0] - b[0]).map(([i, f]) => `${i}=${f}`);
   throw new ActionError(`${sid} has no column "${raw}". "col" is a column number, title or field name: ${known.join(", ")}.`);
+}
+
+/** A cell named by its own id with a "row": acted on as it is ("same"), or the cell of that row in its column. */
+export type CellRowIn = { same: true } | { table: string; col: number; row: number; at: number; field: string; kind: string };
+
+/**
+ * A table control's cell named by its full id (its row counted on the screen) with a "row" (counted in the whole
+ * table, as the view numbers rows), as SAP GUI's cellRow (sapgui/table.ts): "same" when "row" is the cell's own row;
+ * else its column and the row to act on once scrolled to (#236). Refused when "col" names another column, or when
+ * the cell is a button and "row" another row. Undefined when the id names no cell of a table control of the view, or
+ * the verb acts on no cell (CELL_ROW_VERBS: a key or an okcode with a cell id and a row is not scrolled first).
+ */
+export function cellRowIn(view: string, id: string, a: Action): CellRowIn | undefined {
+  if (a.row === undefined || a.row === null || !CELL_ROW_VERBS.test(String(a.do))) return undefined;
+  const line = view.split("\n").find((l) => l.startsWith(`${id}  `));
+  const m = line ? TABLE_CELL.exec(line) : null;
+  if (!m) return undefined;
+  const table = m[1] ?? "";
+  const at = tableAt(view, table);
+  if (!at) return undefined;
+  const row = Number(a.row);
+  if (!Number.isInteger(row) || row < 0) throw new ActionError(`"row" is a row number from 0, as the view numbers the rows of ${table} (in the whole table).`);
+  const col = Number(m[4]);
+  if (a.col !== undefined && a.col !== null && String(a.col) !== "") {
+    const n = tableColumn(view, table, a.col);
+    if (n !== col) throw new ActionError(cellColRefusal(id, a.col, n, col));
+  }
+  const own = at.first + Number(m[5]);
+  if (row === own) return { same: true };
+  if (at.total !== undefined && row >= at.total) throw new ActionError(`row ${row}: ${table} has ${at.total} rows (0 to ${at.total - 1}).`);
+  const kind = m[6] ?? "";
+  if (!CELL_ROW_KINDS.has(kind)) throw new ActionError(cellRowRefusal(id, kind, table, own, row));
+  return { table, col, row, at: own, field: `${m[2] ?? ""}${m[3] ?? ""}`, kind };
 }
 
 /**
