@@ -126,6 +126,33 @@ describe("#236 (1): keys in Web GUI on macOS", () => {
     expect(controlOfMac(8)).toBe(8);
     expect(controlOfMac("Shift+F3")).toBe("Shift+F3");
   });
+
+  test("a refused write names the key as the user presses it: Cmd on macOS, Ctrl elsewhere", () => {
+    const step = (v: ReturnType<typeof decide>) => ("refused" in v ? v.refused : "");
+    // Before: '"Save" (Ctrl+S)' on macOS too, where the Ctrl key does something else (Ctrl+F8 opened MM03).
+    for (const k of [11, "Meta+S", "Cmd+S", "Control+S"]) {
+      const v = step(decide(off, key(k), onMac(key(k))));
+      expect([k, v]).toEqual([k, expect.stringContaining('press "Save" (Cmd+S)')]);
+      expect([k, v]).toEqual([k, expect.not.stringContaining("Ctrl")]);
+    }
+    // The button's label holds its key already, as macOS writes it: said once, with no Ctrl.
+    for (const k of [43, "Meta+Shift+F7", "Control+Shift+F7"]) {
+      const v = step(decide(off, key(k), onMac(key(k))));
+      expect([k, v]).toEqual([k, expect.stringContaining('in their own SAP and press "Post goods issue (Cmd Shift F7)".')]);
+      expect([k, v]).toEqual([k, expect.not.stringContaining("Ctrl")]);
+    }
+    expect(step(decide(off, key(11), onLinux(key(11))))).toContain('press "Save" (Ctrl+S)');
+    expect(step(decide(off, key("Control+S"), onLinux(key("Control+S"))))).toContain('press "Save" (Ctrl+S)');
+    expect(step(decide(off, key(43), onLinux(key(43))))).toContain('press "Post goods issue (Ctrl+Shift+F7)"');
+    // Text only: the verdicts are those of the same keys without the mark.
+    for (const k of [11, "Meta+S", 43, "Meta+F8", "Meta+F12"]) {
+      const a = onMac(key(k));
+      expect(a.mac).toBe(true);
+      const { mac: _mac, ...unmarked } = a;
+      expect([k, decide(off, key(k), unmarked).run]).toEqual([k, decide(off, key(k), a).run]);
+    }
+    expect(onLinux(key(11)).mac).toBeUndefined();
+  });
 });
 
 // ---- (2) okcode with a function code ----------------------------------------------------------------------------

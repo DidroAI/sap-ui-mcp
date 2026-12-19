@@ -467,10 +467,25 @@ export const LEAVE_UNSAVED =
 export const LEAVE_UNSAVED_FIORI =
   'Preserve pre-existing drafts and edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use "Discard Draft" only for a draft you created whose contents are entirely your own disposable input. For a non-draft page, use Back or {"do":"open","app":"#Shell-home"} only if any input lost is your own and disposable.';
 
-/** The name a user knows a virtual key by: "Ctrl+S" for Save (F11 in SAP GUI too), "F8", "Ctrl+N"; else "key N". */
-function keyName(key: unknown): string {
+/**
+ * The name a user knows a key by: "Ctrl+S" for Save (F11 in SAP GUI too), "F8", "Ctrl+N", a key the agent wrote by
+ * its name as SAP names it ("Control+s" -> "Ctrl+S"); else "key N". On macOS (`mac`, Web GUI) SAP's Ctrl is the Cmd
+ * key, and Meta stands for it: "Cmd+S", "Cmd+Shift+F7" (#236: there the Ctrl key does something else).
+ */
+function keyName(key: unknown, mac = false): string {
   const n = Number(key);
-  return SAVE_VKEYS.has(n) ? "Ctrl+S" : (vkeyName(n) ?? `key ${String(key ?? "")}`);
+  let name = Number.isInteger(n) && String(key ?? "").trim() !== "" ? (SAVE_VKEYS.has(n) ? "Ctrl+S" : vkeyName(n)) : undefined;
+  if (name === undefined && typeof key === "string" && key.trim() && !/^\d+$/.test(key.trim())) {
+    const parts = key.split("+").map((p) => p.trim());
+    const base = parts.pop() ?? "";
+    const ctrl = mac ? /^(ctrl|control|meta|cmd|command)$/i : /^(ctrl|control)$/i;
+    const mods = parts.map((p) => (ctrl.test(p) ? "Ctrl" : /^shift$/i.test(p) ? "Shift" : /^alt$/i.test(p) ? "Alt" : /^(meta|cmd|command)$/i.test(p) ? "Meta" : p));
+    const order = ["Ctrl", "Alt", "Shift", "Meta"];
+    const sorted = [...new Set(mods)].sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9));
+    name = [...sorted, base.length === 1 || /^f\d{1,2}$/i.test(base) ? base.toUpperCase() : base].join("+");
+  }
+  if (name === undefined) return `key ${String(key ?? "")}`;
+  return mac ? name.replace(/^Ctrl\+/, "Cmd+") : name;
 }
 
 /**
@@ -481,7 +496,7 @@ function keyName(key: unknown): string {
  */
 export function stepOf(action: Action, assessment: Assessment, at = true): string {
   if (action.do === "okcode") return `enter ${JSON.stringify(String(action.value ?? ""))} in the command field`;
-  const key = action.do === "key" ? keyName(action.key) : "";
+  const key = action.do === "key" ? keyName(action.key, !!assessment.mac) : "";
   // The reader's note on a toolbar button behind ">>" or "More" is no part of its name.
   const reason = String(assessment.reason ?? "").replace(/ ?\(behind "[^"]*"\)/g, "");
   // A key on a popup quotes the popup's title or question, not a control: the key is pressed on that popup.
@@ -497,7 +512,9 @@ export function stepOf(action: Action, assessment: Assessment, at = true): strin
   const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (action.value === false ? "untick" : "tick") : "press";
   const value = action.do === "set" ? ` with ${JSON.stringify(String(action.value ?? "").slice(0, 40))}` : "";
   // A key's label may hold its name already ("Execute (F8)"): said once.
-  if (quoted && id && label && (action.do === "key" ? !label.includes(id) : label !== id)) return `${verb} ${quoted} (${id})${value}`;
+  // On macOS the label writes the key with spaces ("Post goods issue (Cmd Shift F7)"): compared without them.
+  const bare = (t: string) => t.replace(/[\s+]/g, "").toLowerCase();
+  if (quoted && id && label && (action.do === "key" ? !bare(label).includes(bare(id)) : label !== id)) return `${verb} ${quoted} (${id})${value}`;
   return `${verb} ${quoted || id || "it"}${value}`;
 }
 

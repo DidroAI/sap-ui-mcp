@@ -1329,6 +1329,12 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  const a = assessOn(action, rawView, rawMenus, ctx);
+  // On macOS a refusal names the key as the user presses it there, with Cmd (core/guard.ts stepOf).
+  return ctx.mac ? { ...a, mac: true } : a;
+}
+
+function assessOn(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {
   // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
   const inv = invoked(action, visible(rawView), rawMenus, ctx.mac);
   const run = codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)), popupProgram: (topOf(parseView(visible(rawView)))?.number ?? 0) > 0 }, action, inv);
