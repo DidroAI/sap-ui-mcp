@@ -11,6 +11,7 @@ import { chromeDoctor, noBrowser } from "../src/browser/chrome.js";
 import { installNativeHost } from "../src/browser/extension/native.js";
 import { doctorReport, nodeCheck } from "../src/cli/doctor.js";
 import { launchCommand, setup } from "../src/cli/setup.js";
+import type { DoctorCheck, Surface } from "../src/core/types.js";
 import { FakeSurface } from "./fakes.js";
 
 let root: string;
@@ -81,6 +82,21 @@ describe("SAP-96: doctor names the Node.js version", () => {
     expect(r24.text).toContain("  ✓ Node.js: 24.1.0");
     expect(r24.text.indexOf("Node.js")).toBeLessThan(r24.text.indexOf("Browser: Web GUI"));
     expect((await doctorReport(surfaces, "0.0.0", "linux", { env: {}, node: undefined })).text).not.toContain("Node.js");
+  });
+});
+
+describe("SAP-96: doctor's exit code agrees with its last line", () => {
+  test("Ready on a Windows machine without SAP GUI running: ok, though SAP GUI shows ✗", async () => {
+    const webgui = new FakeSurface("webgui");
+    webgui.add({ id: "chrome:T1", system: "ABA", client: "800" }, { view: 'TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101\nWINDOW wnd[0]  "SAP Easy Access"' });
+    const gui = new FakeSurface("sapgui");
+    (gui as Surface).doctor = async (): Promise<DoctorCheck[]> => [{ ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon." }];
+    const r = await doctorReport([gui, webgui], "0.0.0", "win32", { env: {}, node: "22.18.0" });
+    expect(r.text).toContain("✗");
+    expect(r.text.split("\n").at(-1)).toStartWith("Ready.");
+    expect(r.ok).toBe(true);
+    // A Node.js that is too old fails it even then.
+    expect((await doctorReport([gui, webgui], "0.0.0", "win32", { env: {}, node: "20.1.0" })).ok).toBe(false);
   });
 });
 

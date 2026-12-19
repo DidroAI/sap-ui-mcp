@@ -10,7 +10,8 @@
 // with its own npm cache, so nothing of this machine's own setup is used.
 // 1. version: `<runner> <spec> --version` prints the version.
 // 2. doctor:  with no browser (SAP_CHROME_PATH naming no file) it exits 1, names the problem and the
-//    step, and ends "Not ready yet"; its exit code is 1 exactly when it shows a ✗; it names Node.js.
+//    step, and ends "Not ready yet"; its exit code is 1 exactly when it shows a ✗ and is not Ready;
+//    it names Node.js.
 // 3. setup:   `setup --yes` for Claude Code (when the claude command is on PATH), Claude Desktop (macOS,
 //    Windows) and Cursor writes an entry that starts the server through npx, the skills, no secret, and
 //    a second run changes nothing.
@@ -135,7 +136,7 @@ async function stepDoctor() {
   check("doctor with no browser exits 1", r.code === 1, `exit ${r.code}\n${r.all}`);
   check("doctor with no browser names it and the step", r.all.includes("SAP_CHROME_PATH names") && r.all.includes("→"), r.all);
   check('doctor with no browser ends "Not ready yet"', /Not ready yet/.test(r.all), r.all);
-  check("doctor's exit code is 1 exactly when it shows a ✗", (r.code === 1) === r.all.includes("✗"), `exit ${r.code}\n${r.all}`);
+  check("doctor's exit code is 1 exactly when it shows a ✗ and is not Ready", (r.code === 1) === (r.all.includes("✗") && !/^Ready\./m.test(r.all)), `exit ${r.code}\n${r.all}`);
   if (process.platform !== "win32") check("doctor says SAP GUI for Windows is not checked here", r.all.includes("SAP GUI for Windows") && r.all.includes("only on Windows"), r.all);
   if (hasNew()) {
     const v = process.versions.node.replace(/\./g, "\\.");

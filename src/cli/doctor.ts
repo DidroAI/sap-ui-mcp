@@ -148,5 +148,8 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   if (routes.some((r) => r.stage === 4)) out.push(READY);
   else if (waiting) out.push(`Not ready yet: do ${waiting > 1 ? "one of the → steps" : "the → step"} above, then run doctor again.`);
   else out.push(ok ? READY : "Not ready yet: fix the ✗ above, then run doctor again.");
-  return { text: out.join("\n"), ok, routes };
+  // Ready: a route read the screen, so the alternatives that did not (SAP GUI on a Web GUI machine) do not fail
+  // doctor. A Node.js that is too old still does.
+  const nodeOk = (areas.get("Node.js") ?? []).every((c) => c.ok);
+  return { text: out.join("\n"), ok: nodeOk && (ok || routes.some((r) => r.stage === 4)), routes };
 }
