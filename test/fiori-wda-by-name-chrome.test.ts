@@ -69,7 +69,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application o
       const u = new URL(r.request().url());
       if (u.pathname.startsWith("/sap/bc/webdynpro/") || u.pathname.includes("/its/webgui")) served.push(`${u.pathname}${u.pathname.includes("/its/") ? `?${u.searchParams.get("~transaction")}` : ""}`);
       if (u.pathname.includes("/its/webgui")) return r.fulfill({ contentType: "text/html", body: GUI(u.searchParams.get("~transaction") ?? "") });
-      return r.fulfill({ contentType: "text/html", body: u.pathname === "/sap/bc/webdynpro/ztest/order" ? (wdaPopup ? WDA_POPUP : WDA) : SHELL });
+      return r.fulfill({ contentType: "text/html", body: u.pathname.startsWith("/sap/bc/webdynpro/ztest/") ? (wdaPopup ? WDA_POPUP : WDA) : SHELL });
     });
     await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
     const tab = { id: "T1", title: "Home", url: page.url(), page } as unknown as ChromeTab;
@@ -128,8 +128,15 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application o
     expect(b.app).toBe("#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER");
     expect(await driver.act(asJudged(sent, b))).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER; ");
     expect(served).toEqual(["/sap/bc/webdynpro/ztest/order"]);
-    // Its key is refused as for any Web Dynpro app: it opens at its first screen.
-    expect(await driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER", key: "4711" })).then(() => "", (e: Error) => e.message)).toContain("a Web Dynpro app opens at its first screen");
+    // With a key: the application, at its first screen; the answer says the key was not used (SAP-176).
+    await home();
+    const keyed = normalizeAction({ do: "open", app: "/ZTEST/ORDER", key: "4711" });
+    const k = await driver.assess(keyed);
+    expect(k).toMatchObject({ risk: "navigate", app: "#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER" });
+    expect(await driver.act(asJudged(keyed, k))).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER (key 4711 not used: a Web Dynpro app opens at its first screen; enter the key in its field); ");
+    expect(served).toEqual(["/sap/bc/webdynpro/ztest/order"]);
+    // Its address with a key is still refused: it names a Web Dynpro app, so the key can only be wrong.
+    expect(await driver.assess(normalizeAction({ do: "open", app: "/sap/bc/webdynpro/ztest/order", key: "4711" })).then(() => "", (e: Error) => e.message)).toContain("a Web Dynpro app opens at its first screen");
   }, 40_000);
 
   // Review of #256: started again, the app loses what it holds. Only when nothing can be lost: else it stays, and the
@@ -226,6 +233,30 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application o
     expect(await page.evaluate(() => (window as unknown as { stuck?: boolean }).stuck)).toBeUndefined();
     await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.getElementById("WD02"), undefined, { timeout: 5000 });
     expect(await driver.look({ compact: true })).toContain("Display Test Order 4711");
+  }, 60_000);
+
+  // 0.8.2 release check, round 2 (Opus, OE-wda-tm-fo-compare): {"open":"/SCMTMS/FRE_ORDER","key":"6100000050"} answered
+  // that the transaction start failed, and pointed to Shell-startWDA: with a key there was no fallback, a call more.
+  test("a name with a key, never opened before: Shell-startGUI, then the application; the key is said as not used", async () => {
+    await page.reload();
+    await home();
+    const sent = normalizeAction({ do: "open", app: "/ZTEST/FRE_ORDER", key: "6100000050" });
+    const a = await driver.assess(sent);
+    expect(a).toMatchObject({ risk: "navigate", app: "#Shell-startGUI?sap-ui2-tcode=%2FZTEST%2FFRE_ORDER", orApp: "#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/FRE_ORDER" });
+    // Judged both ways, as without a key.
+    expect(decide(policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "/ZTEST/FRE_ORDER" }), sent, a).run).toBe(false);
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), sent, a).run).toBe(true);
+    const said = await driver.act(asJudged(sent, a));
+    expect(said).toStartWith('/ZTEST/FRE_ORDER is no transaction of this system (SAP: "Invalid transaction code /ZTEST/FRE_ORDER Start of transaction failed (rc=1)."), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/FRE_ORDER (key 6100000050 not used: a Web Dynpro app opens at its first screen; enter the key in its field); ');
+    expect(served).toEqual(["/sap/bc/gui/sap/its/webgui?/ZTEST/FRE_ORDER", "/sap/bc/webdynpro/ztest/fre_order"]);
+    await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.getElementById("WD02"), undefined, { timeout: 5000 });
+    // A transaction with a key opens the transaction; the key is not used there either (openObject: a framed app).
+    await home();
+    const tx = normalizeAction({ do: "open", app: "Z_TCODE", key: "1" });
+    const t = await driver.assess(tx);
+    expect(t.app).toBe("#Shell-startGUI?sap-ui2-tcode=Z_TCODE");
+    expect(await driver.act(asJudged(tx, t))).toContain("key 1 not used");
+    expect(served).toEqual(["/sap/bc/gui/sap/its/webgui?Z_TCODE"]);
   }, 60_000);
 
   test("one that holds unsaved input is not reloaded: the answer names the way out", async () => {

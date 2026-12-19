@@ -704,6 +704,42 @@ export function notOpened(app: string, before: CurrentApp, after: CurrentApp): b
 const STUCK = (app: string): string =>
   `When the launchpad opens no app at all (an open answers "has not opened"), only a reload of the tab ends it: ask the user to reload the tab, then open ${app.slice(0, 120)} again. Unsaved input in the tab is lost by a reload.`;
 
+/**
+ * A page that shows nothing: every part of the view is a bare "PAGE <title> (<address>)" line (0.8.2 release check,
+ * FIN-04: "PAGE  (#Supplier-manageLineItems)" while the app stayed blank for 90 s). Not the launchpad's own pages,
+ * nor its home page at an app's address, which the PAGE line already names.
+ */
+export function blankPageNote(parts: string[]): string | undefined {
+  if (!parts.length) return undefined;
+  for (const p of parts) {
+    const t = p.replace(/\s+$/, "");
+    if (t.includes("\n") || !/^PAGE /.test(t)) return undefined;
+    if (/\((#Shell-home|#Shell-appfinder|#Launchpad-|#Shell-home, the launchpad home: )/i.test(t) || /\(\)$/.test(t)) return undefined;
+  }
+  return "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
+}
+
+/** The open without its key: a Web Dynpro application opened by its name opens at its first screen (wdaKeyNote). */
+const withoutKey = (action: Action): Action => {
+  const { key: _k, ...rest } = action;
+  return rest as Action;
+};
+
+/** What an answer says of a key given with the name of a Web Dynpro application, which opens at its first screen. */
+const wdaKeyNote = (action: Action): string =>
+  action.key === undefined ? "" : ` (key ${keyText(action.key as string | Record<string, string>)} not used: a Web Dynpro app opens at its first screen; enter the key in its field)`;
+
+/**
+ * The answer to Back (or the launchpad's back or home button) on an app with unsaved input: nothing was left, and the
+ * user decides. `dialogs`: the launchpad's question, which came and was answered Cancel.
+ */
+export function leaveText(what: string, dialogs: string[] = []): string {
+  const asked = dialogs.length
+    ? `the launchpad asked ${dialogs.map((d) => `"${d.slice(0, 160)}"`).join(", ")}; the server answered Cancel, so the app stays as it was and nothing was lost`
+    : "the launchpad says the app holds unsaved input, and leaving it would ask whether to lose it";
+  return `${what} was not done: ${asked}. Whether that input is kept or lost is the user's decision: work on in the app, or ask the user to save or discard the input, then go back.`;
+}
+
 /** How long after an open's address changed a dialog SAP raises for it is still the open's (0.6 s in the lab). */
 const DIALOG_GRACE_MS = 2500;
 
@@ -1322,6 +1358,8 @@ export class FioriDriver implements Driver {
       const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
+    const blank = blankPageNote(parts.slice(1));
+    if (blank) parts.splice(1, parts.length - 1, ...parts.slice(1).map((p) => p.replace(/\s+$/, "")), blank);
     return parts.join("\n");
   }
 
@@ -1652,7 +1690,7 @@ export class FioriDriver implements Driver {
       const wdaName = !app && typeof action.app === "string" ? writtenWdaNameOf(action.app) : undefined;
       if (wdaName && action.config !== undefined) return this.assessWda(action, { app: wdaName }, options);
       // A name SAP already said is no transaction, here: its application, never Shell-startGUI again (NO_TCODE).
-      if (wdaName && this.noTcode().has(wdaName.toUpperCase())) return this.assessWda(action, { app: wdaName }, options);
+      if (wdaName && this.noTcode().has(wdaName.toUpperCase())) return this.assessWda(withoutKey(action), { app: wdaName }, options);
       if (action.config !== undefined) throw new ActionError(CONFIG_HELP);
       const code = tcode ? { tcode } : wdaName ? { tcode: wdaName, wdaOnly: true } : {};
       const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...code } : undefined;
@@ -1672,12 +1710,14 @@ export class FioriDriver implements Driver {
         const base: Assessment = { ...judged(assessAction({ ...action, app: picked }, undefined), picked), app: picked };
         // No tile starts the name, and it may be a transaction or a Web Dynpro application: Shell-startGUI first, and
         // when SAP answers that it is no transaction, the application of that name (open), judged here with it.
-        if (!wdaName || !/^#Shell-startGUI\?/i.test(picked) || action.key !== undefined || base.risk === "commit") return base;
-        const alt = await this.assessWda(action, { app: wdaName }, options).catch(() => undefined);
+        // A key goes with neither: a transaction in a frame takes none (openObject), and a Web Dynpro app opens at its
+        // first screen; the answer says it was not used (0.8.2 round 2: with a key, no fallback cost a call).
+        if (!wdaName || !/^#Shell-startGUI\?/i.test(picked) || base.risk === "commit") return base;
+        const alt = await this.assessWda(withoutKey(action), { app: wdaName }, options).catch(() => undefined);
         return alt?.app && alt.risk !== "commit" ? { ...base, risk: alt.risk === "navigate" ? "navigate" : base.risk, orApp: alt.app } : base;
       }
       // A Web Dynpro application's name no transaction can have, and no tile starts: opened as that application.
-      if (wdaName && !tcode && action.key === undefined) return this.assessWda(action, { app: wdaName }, options);
+      if (wdaName && !tcode) return this.assessWda(withoutKey(action), { app: wdaName }, options);
       if (!app && tcode && found?.gui === false && !found.apps.length)
         throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
       if (!app)
@@ -1969,10 +2009,53 @@ export class FioriDriver implements Driver {
     const leaves = action.do === "open" || (action.do === "key" && keyOf(action)?.name === "back") || ((action.do === "press" || action.do === "click") && LEAVES_PAGE.test(String(action.id ?? "")));
     if (leaves) {
       const before = await this.draft();
-      const said = await this.act1(action);
+      // Back is guarded where it goes to the launchpad (act1): in a Web GUI frame it is SAP's own F3.
+      const said = action.do === "press" || action.do === "click" ? await this.leaving(action, () => this.act1(action)) : await this.act1(action);
       return before ? `${said}${leftDraftNote(before, await this.draft())}` : said;
     }
     return this.act1(action);
+  }
+
+  /**
+   * Back, or the launchpad's back or home button: leaving an app with unsaved input the launchpad knows of raises its
+   * browser question ("This page contains unsaved data ..."), which blocks the tab until it is answered (live S/4
+   * 2026-12-19: Back hung more than 90 s, then every call said the tab does not answer). Whether that input is lost is
+   * the user's to decide: with the launchpad's dirty flag on, nothing is pressed; a question that comes anyway is
+   * answered Cancel (the app stays, nothing is lost), and said.
+   */
+  private async leaving(action: Action, run: () => Promise<string>): Promise<string> {
+    const what = action.do === "key" ? "key Back" : `${action.do} ${String(action.id ?? "").slice(0, 80)}`;
+    if (await this.launchpadDirty()) throw new ActionError(leaveText(what));
+    const dialogs: string[] = [];
+    const onDialog = (d: Dialog) => {
+      dialogs.push(d.message().replace(/\s+/g, " ").trim());
+      void d.dismiss().catch(() => {});
+    };
+    const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
+    if (listens) this.page.on("dialog", onDialog);
+    try {
+      const said = await run();
+      if (dialogs.length) throw new ActionError(leaveText(what, dialogs));
+      return said;
+    } catch (e) {
+      if (dialogs.length) throw new ActionError(leaveText(what, dialogs));
+      throw e;
+    } finally {
+      if (listens) this.page.off("dialog", onDialog);
+    }
+  }
+
+  /** Does the launchpad's dirty flag say the app holds unsaved input? Only a flag that answers true counts. */
+  private async launchpadDirty(): Promise<boolean> {
+    const ask = () => {
+      try {
+        const c = (window as unknown as { sap?: { ushell?: { Container?: { getDirtyFlag?: () => unknown } } } }).sap?.ushell?.Container;
+        return typeof c?.getDirtyFlag === "function" && c.getDirtyFlag() === true;
+      } catch {
+        return false;
+      }
+    };
+    return within(this.page.mainFrame().evaluate(ask).catch(() => false), 3000, false);
   }
 
   private async act1(action: Action): Promise<string> {
@@ -2009,7 +2092,7 @@ export class FioriDriver implements Driver {
     if (action.do === "key") {
       const k = keyOf(action);
       if (!k) throw unknownKey(action);
-      if (k.name === "back") return `key Back: ${await this.back()}; ${await this.idle()}`;
+      if (k.name === "back") return await this.leaving(action, async () => `key Back: ${await this.back()}; ${await this.idle()}`);
       const popupBefore = await this.popupOpen(ui5);
       await this.page.keyboard.press(k.press);
       const idle = await this.idle();
@@ -2332,7 +2415,7 @@ export class FioriDriver implements Driver {
           const said = await this.reloadAt(or);
           if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
           this.wdaInput = false;
-          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}; ${said}`;
+          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}${wdaKeyNote(action)}; ${said}`;
         }
         throw new ActionError(openDialogText(app, dialogs));
       }
@@ -2358,11 +2441,13 @@ export class FioriDriver implements Driver {
       }
       // The app on screen was left: the session's input in it went with it.
       if (r === "OK" || again || reloaded !== undefined) this.wdaInput = false;
-      if (action.key !== undefined) return await this.openObject(app, action.key as string | Record<string, string>);
-      if (reloaded !== undefined) return `open ${app}: the launchpad did not open it and stayed where it was (it opens no app after a failed start), so the tab was reloaded at its address; ${reloaded}`;
-      if (again) return `open ${app}: the app was already on screen, so it was started again at its first screen (by way of the launchpad home); ${note}`;
-      if (kept !== undefined && r === "SAME") return `open ${app}: this app is already on screen, and was not started again: ${kept}; ${note}`;
-      return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
+      // A Web Dynpro app opens at its first screen: a key the agent gave with its name is said as not used (SAP-176).
+      const at = /^#?Shell-startWDA\?/i.test(app) ? `${app}${wdaKeyNote(action)}` : app;
+      if (action.key !== undefined && at === app) return await this.openObject(app, action.key as string | Record<string, string>);
+      if (reloaded !== undefined) return `open ${at}: the launchpad did not open it and stayed where it was (it opens no app after a failed start), so the tab was reloaded at its address; ${reloaded}`;
+      if (again) return `open ${at}: the app was already on screen, so it was started again at its first screen (by way of the launchpad home); ${note}`;
+      if (kept !== undefined && r === "SAME") return `open ${at}: this app is already on screen, and was not started again: ${kept}; ${note}`;
+      return r === "SAME" ? `open ${at}: this app is already on screen; ${note}` : `open ${at}; ${note}`;
     } finally {
       if (listens) this.page.off("dialog", onDialog);
     }
