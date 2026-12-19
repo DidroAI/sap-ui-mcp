@@ -356,7 +356,8 @@ async function stepBrowser() {
       used = { ...base, SAP_CHROME_ARGS: "--no-sandbox" };
       r = await run(["browser"], used, 180_000);
     }
-    if (r.code !== 0 && process.platform === "darwin" && /connectOverCDP: Timeout/.test(r.all)) {
+    // From the fix on, headless on macOS passes the mock keychain itself: only older versions get the retry.
+    if (!hasNew() && r.code !== 0 && process.platform === "darwin" && /connectOverCDP: Timeout/.test(r.all)) {
       // Seen on macOS runners: Chrome for Testing, headless, opens its port but never answers CDP. Its first
       // start may wait on the keychain ("Chrome Safe Storage"), which nobody can answer there: try a fresh
       // profile with Chrome's mock keychain, and say which one worked.

@@ -338,6 +338,12 @@ describe("the window that runs is used again; else Chrome is started", () => {
     expect(quiet).toContain("Start it by hand to see why");
   });
 
+  test("headless on macOS: Chrome's mock keychain, so a first start does not wait for a prompt nobody sees", () => {
+    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on" }, "/p", "u", "darwin")).toContain("--use-mock-keychain");
+    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on" }, "/p", "u", "linux")).not.toContain("--use-mock-keychain");
+    expect(chromeArgs({}, "/p", "u", "darwin")).not.toContain("--use-mock-keychain");
+  });
+
   test("whyBrowserEnded: the FATAL line, else the last line, without Chromium's prefix or a stack trace", () => {
     expect(whyBrowserEnded("")).toBeUndefined();
     expect(whyBrowserEnded("[9:9:1219/1.2:ERROR:bus.cc(407)] Failed to connect to the bus\n[9:9:1219/1.2:FATAL:gpu.cc(1)] GPU process isn't usable. Goodbye.\n#0 0x1 (/c+0x1)\nr8: 0000 r9: 0000\n")).toBe('It said: "GPU process isn\'t usable. Goodbye."');

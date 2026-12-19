@@ -289,7 +289,7 @@ describe("SAP_CHROME_HEADLESS", () => {
     for (const v of ["on", "true", "1", "ON"]) expect(chromeHeadless({ SAP_CHROME_HEADLESS: v })).toBe(true);
     for (const v of ["off", "false", "0", ""]) expect(chromeHeadless({ SAP_CHROME_HEADLESS: v })).toBe(false);
     expect(() => chromeHeadless({ SAP_CHROME_HEADLESS: "yes" })).toThrow('SAP_CHROME_HEADLESS must be on or off (got "yes")');
-    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_ARGS: "--lang=de" }, "/p", "u")).toEqual(["--user-data-dir=/p", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--headless", "--window-size=1440,900", "--lang=de", "u"]);
+    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_ARGS: "--lang=de" }, "/p", "u", "linux")).toEqual(["--user-data-dir=/p", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--headless", "--window-size=1440,900", "--lang=de", "u"]);
     expect(chromeArgs({}, "/p", "u")).not.toContain("--headless");
   });
 

@@ -268,10 +268,12 @@ export function chromeHeadless(env: Env): boolean {
 }
 
 /** The switches Chrome is started with. No --enable-automation: the window shows no "controlled by automated test software" bar. */
-export function chromeArgs(env: Env, profileDir: string, url: string): string[] {
+export function chromeArgs(env: Env, profileDir: string, url: string, platform: NodeJS.Platform = process.platform): string[] {
   const extra = (env.SAP_CHROME_ARGS ?? "").split(/\s+/).filter(Boolean);
   // Headless, the window is 800x600 unless told: Web GUI then draws fewer rows of a list or a tree. SAP_CHROME_ARGS comes after, and wins.
-  const headless = chromeHeadless(env) ? ["--headless", "--window-size=1440,900"] : [];
+  // On macOS a headless Chrome's first start can wait for a keychain prompt ("Chrome Safe Storage") that nobody
+  // sees: it opens its port but never answers (macOS CI runners, Chrome for Testing). Chrome's mock keychain then.
+  const headless = chromeHeadless(env) ? ["--headless", "--window-size=1440,900", ...(platform === "darwin" ? ["--use-mock-keychain"] : [])] : [];
   return [`--user-data-dir=${profileDir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...headless, ...extra, url];
 }
 
@@ -380,7 +382,7 @@ export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Pr
   const url = await startUrl(env, profileDir);
   let ended: { code: number | null; at: number } | undefined;
   let failed: Error | undefined;
-  const started = (options.start ?? startDetached)(exe, chromeArgs(env, profileDir, url));
+  const started = (options.start ?? startDetached)(exe, chromeArgs(env, profileDir, url, platform));
   started.exited.then(
     (code) => {
       ended = { code, at: Date.now() };
