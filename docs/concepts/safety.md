@@ -228,8 +228,9 @@ popup whose text the server does not know as safe): with `SAP_WRITE=off`
 they are refused. The agent is told why, and can tell you. Examples:
 "Job Overview", "Display Output", "Display Background Jobs", "Close Detail
 Area", ALV's export entries (they write a local file), a Fiori link on a
-name whose press handler has no telling name, the Select button of a Fiori
-SelectDialog, and on DIAG a "data will be lost" popup over a transaction
+name (not a number or a technical name) whose press handler has no telling
+name, the Apply of a POWL worklist's quick criteria (it keeps them in the
+user's query), and on DIAG a "data will be lost" popup over a transaction
 that names no editing, back or cancel (taken as the Log Off popup).
 
 ### A screen that only displays (SAP GUI, Web GUI, DIAG)
@@ -330,7 +331,15 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   decode, is a write;
 - a link whose press handler is not named for navigation (`onPress`,
   `onItemPress`), or has no name, is a write, unless the link shows a value
-  (a number or an amount);
+  (a number, an amount, or a technical name such as `C_SalesOrderQry`), or
+  the handler names only the link's own text and that text only shows
+  ("Manage Queries", `onManageQueriesPress`);
+- a page's own message button (a count with a message icon, its handler
+  named for the messages) only shows the messages;
+- the Select or OK of a SelectDialog runs the dialog's confirm: it is a
+  write when the dialog, a button of it or its confirm handler names a write
+  or an act ("Assign Processor", `onAssignEmployee`), and only picks values
+  otherwise;
 - `set`, `combo` and `check` on a field whose change or select handler is
   named for a write (`onApprove`) are writes;
 - in a dialog or popover not known to be safe, every button of its own but

@@ -294,6 +294,22 @@ describe("ui5Control facts: review round 3, verifier", () => {
     expect(ui5Control({ handle: "app--vsd-resetbutton", op: "facts" }).facts?.dialog?.kind).toBe("sap.m.ViewSettingsDialog");
     expect(ui5Control({ handle: "app--sd-item1", op: "facts" }).facts?.dialog?.kind).toBe("sap.m.SelectDialog");
   });
+  test("a SelectDialog's buttons carry its confirm handlers, an empty list where it has none; a plain dialog's do not", () => {
+    const sd = new FakeControl({ type: "sap.m.SelectDialog", id: "app--sd", hidden: true, handlers: { confirm: ["catalogSelectConfirm"] } });
+    const sdInner = new FakeControl({ type: "sap.m.Dialog", id: "app--sd-dialog", isA: ["sap.m.Dialog"], props: { title: "Select Packages" }, parent: sd });
+    const ok = new FakeControl({ type: "sap.m.Button", id: "app--sd-ok", isA: ["sap.m.Button"], props: { text: "Select", enabled: true }, parent: sdInner, handlers: { press: ["press"] } });
+    const bare = new FakeControl({ type: "sap.m.SelectDialog", id: "app--sd2", hidden: true });
+    const bareInner = new FakeControl({ type: "sap.m.Dialog", id: "app--sd2-dialog", isA: ["sap.m.Dialog"], props: { title: "Tags" }, parent: bare });
+    const ok2 = new FakeControl({ type: "sap.m.Button", id: "app--sd2-ok", isA: ["sap.m.Button"], props: { text: "OK", enabled: true }, parent: bareInner });
+    const plain = new FakeControl({ type: "sap.m.Dialog", id: "app--plain", isA: ["sap.m.Dialog"], props: { title: "Plain" } });
+    const ok3 = new FakeControl({ type: "sap.m.Button", id: "app--plain-ok", isA: ["sap.m.Button"], props: { text: "OK", enabled: true }, parent: plain });
+    installPage([sd, sdInner, ok, bare, bareInner, ok2, plain, ok3]);
+    const f = ui5Control({ handle: "app--sd-ok", op: "facts" }).facts;
+    expect(f?.dialog?.confirms).toEqual(["catalogSelectConfirm"]);
+    expect(f?.handlers).toEqual(["press"]);
+    expect(ui5Control({ handle: "app--sd2-ok", op: "facts" }).facts?.dialog?.confirms).toEqual([]);
+    expect(ui5Control({ handle: "app--plain-ok", op: "facts" }).facts?.dialog?.confirms).toBeUndefined();
+  });
 });
 
 describe("ui5Look: a Web Dynpro app in the launchpad is said in one line", () => {

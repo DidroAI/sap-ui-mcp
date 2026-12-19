@@ -1607,7 +1607,7 @@ export interface ControlFacts {
    * "error"; a dialog's state as its icon). `buttons`: the texts of its buttons, in order. `asks`: its whole text
    * holds a question mark, also where `text` (its start and its end) cuts it out; `semicolon`: a ";" there, which
    * Greek writes for one. `kind`: the popup around it, where that is another control (a ViewSettingsDialog, a
-   * SelectDialog around their sap.m.Dialog). `confirms`: for an entry of a SelectDialog, its confirm handlers.
+   * SelectDialog around their sap.m.Dialog). `confirms`: for an entry or a button of a SelectDialog, its confirm handlers.
    * `buttonCount`: a popover with no footer buttons, the buttons in its content.
    */
   dialog?: {
@@ -1999,6 +1999,14 @@ export function ui5Control(a: ControlRequest): ControlResult {
         const own = names.splice(0);
         read(popup, ["confirm"]);
         if (names.length) f.dialog.confirms = names.splice(0);
+        names.push(...own);
+      }
+      // Its buttons too: the confirm button ("Select" of a multi-select one) runs the same confirm. Named even when
+      // there is none, so that "not read" stays apart from "no handler".
+      if (f.dialog && isA(c, "sap.m.Button") && /SelectDialog$/.test(name(popup))) {
+        const own = names.splice(0);
+        read(popup, ["confirm"]);
+        f.dialog.confirms = names.splice(0);
         names.push(...own);
       }
       if (isA(owner, "sap.ui.table.Table")) {

@@ -21,9 +21,11 @@
  * asks or says. "Close" is safe only with what names a part of the screen
  * ("Close Dialog", not "Close Previous Period"); a link's press handler only
  * moves when its name says so word for word ("onNavToDetail", not "onReopen",
- * "onPayLinkPress" or a handler with no name), or names nothing on a link that
- * shows a value ("4711"). A field's submit handler (Enter) is a commit unless
- * named for searching or moving.
+ * "onPayLinkPress" or a handler with no name), names only the link's own text
+ * where that text only shows ("Manage Queries", onManageQueriesPress), or names
+ * nothing (no name, a minified one) on a link that shows a value ("4711") or a
+ * technical name ("C_SalesOrderQry"). A field's submit handler (Enter) is a
+ * commit unless named for searching or moving.
  *
  * set, combo and check on what is not a field land on the control itself
  * (combo opens a dropdown with a click): they are judged as its press.
@@ -73,6 +75,30 @@ const ID_READ =
 /** The button that opens the list of messages (errors, warnings) of a page, and an entry of that list. */
 const MESSAGES = /\.MessageButton$|\.MessageListItem$|\.MessageItem$/;
 const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
+/** The icons of a page's message button, one per severity of its messages (SAP's message popover pattern). */
+const MESSAGE_ICON = /^message-(popup|error|warning|information|success)$/;
+/** What a message button's press handler may be named: "onMessagesButtonPress", "handleMessagePopoverPress", "toggleMessages". */
+const MESSAGE_HANDLER_WORDS = new Set("message|messages|msg|msgs|button|btn|popover|indicator|list|log|press|pressed|click|clicked|tap|open|show|display|toggle|view".split("|"));
+/**
+ * A page's own message button, where its id is the app's ("idMessageIndicator", not "--showMessages"): its text a count
+ * or none, a message icon, and press handlers all named for showing the messages (Transfer Stock's button "1",
+ * onMessagesButtonPress, which only toggles the message popover; field test 0.8.2). Not in a dialog.
+ */
+const messagesButton = (f: ControlFacts) => {
+  const hs = f.handlers ?? [];
+  return (
+    BUTTON_LIKE.test(f.type) &&
+    !/Link$/.test(f.type) &&
+    !f.dialog &&
+    (f.text.trim() === "" || /^\p{N}+$/u.test(f.text.trim())) &&
+    MESSAGE_ICON.test(f.icon ?? "") &&
+    hs.length > 0 &&
+    hs.every((h) => {
+      const w = handlerWords(h);
+      return h !== ANONYMOUS && w.some((x) => /^(message|messages|msg|msgs)$/.test(x)) && w.every((x) => MESSAGE_HANDLER_WORDS.has(x));
+    })
+  );
+};
 /**
  * The launchpad's own entries that only open something: the user menu's
  * (App Finder, Settings, About, Recent Activities, Frequently Used, Edit
@@ -94,6 +120,8 @@ const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf 
 /** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
 const FE_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b/;
 const HANDLER_COMMIT = /save|create|post|delet|submit|approv|reject|release|activat|commit|send/i;
+/** The same stems at the start of a word. */
+const COMMIT_STEM = /^(save|create|post|delet|submit|approv|reject|release|activat|commit|send)/i;
 
 /** A button by its class; a radio button is a field (it is chosen as a checkbox is ticked, SAP-193). */
 const BUTTON_LIKE = /(?<!Radio)Button$|MenuItem$|ActionListItem$|ActionSelect$|sap\.m\.Link$/;
@@ -190,6 +218,22 @@ const handlerWords = (handler: string) => {
 };
 /** A handler named for a write: HANDLER_COMMIT ("onApprove"), or a commit word in its name read as words ("onCancelInvoice"). */
 const handlerWrites = (h: string) => HANDLER_COMMIT.test(h) || !!commitWord(handlerWords(h).join(" "));
+/** Verbs of a handler that sets how buttons look, and the words of that state. */
+const STATE_VERBS = new Set(["toggle", "set", "update", "adjust", "refresh", "reset", "enable", "disable"]);
+const STATE_WORDS = new Set(["enabled", "enable", "enablement", "disabled", "disable", "visible", "visibility", "state", "status", "states"]);
+/**
+ * A handler named for setting which buttons are enabled or shown: a verb of STATE_VERBS first, a word of the state, and
+ * "button(s)" ("_toggleEnabledStatusOfEditDeleteButton", "setButtonsEnabled"; which Manage Date Functions runs when a row is selected:
+ * it only calls setEnabled on Edit and Delete; field test 0.8.2). The buttons it names are what it enables, not what it
+ * does: they are judged when pressed. A second step ("…ButtonAndDelete", "…ButtonThenPost") is not this.
+ */
+const setsButtonState = (h: string) => {
+  const w = handlerWords(h);
+  return (
+    w.length >= 3 && STATE_VERBS.has(w[0] ?? "") && w.some((x) => /^(button|buttons|btn|btns)$/.test(x)) && w.some((x) => STATE_WORDS.has(x)) && !w.some((x) => ALSO_WORD.has(x))
+  );
+};
+const ALSO_WORD = new Set(["and", "then", "also", "plus", "after", "before", "with"]);
 /**
  * The same, without the words of the event the handler answers: a SelectDialog's "onConfirm" or "handleValueHelpConfirm"
  * names its confirm, not a write; "onConfirmRelease" still writes.
@@ -235,7 +279,49 @@ function movesOnly(handler: string): boolean {
  * that text, as a button ("Pay Invoice", "Undo Posting", "Retry", and also "Acme Corp": refused with writes off).
  */
 const onlyMoves = (f: ControlFacts) =>
-  (f.handlers ?? []).every((h) => movesOnly(h) || smartLinkOwn(f, h) || ((genericLinkPress(h) || plainLinkPress(h)) && VALUE_TEXT.test(f.text)));
+  (f.handlers ?? []).every(
+    (h) => movesOnly(h) || smartLinkOwn(f, h) || namedForItsText(f, h) || ((genericLinkPress(h) || plainLinkPress(h) || minified(h)) && (VALUE_TEXT.test(f.text) || technicalName(f.text))),
+  );
+/**
+ * A minified handler's name ("o", "e"; jQuery.proxy's wrapper in a production build): it says no more than a handler
+ * with no name (field test 0.8.2, the Query Browser's view links, `jQuery.proxy(this._handleViewNavigation)`).
+ */
+const minified = (h: string) => /^[A-Za-z_$][A-Za-z0-9_$]?$/.test(h);
+/**
+ * A technical name, as a list shows it for a key ("C_AcademicEventBookingQry", "BW4_PT_CHART_Q1", "/IWBEP/ADT_ASSIST"):
+ * one token of letters and digits joined by "_" or "/", whose parts read as words name nothing that writes or acts,
+ * and none starts like a write ("POST_DOCUMENT", "Release_All", "Z_RELEASEORDERS" are judged by their words).
+ */
+const technicalName = (t: string) => {
+  const s = t.trim();
+  if (!/^(?=\S*[_/])(?=\S*\p{L})[\p{L}\p{N}_/.$-]+$/u.test(s)) return false;
+  const parts = handlerWords(s.replace(/[/.$-]/g, "_"));
+  // A part run together in capitals ("RELEASEORDERS") is no word to the table: its start is read too.
+  return !commitWord(parts.join(" ")) && !actWord(parts.join(" ")) && !parts.some((w) => COMMIT_STEM.test(w));
+};
+/** What a link's press handler may add to the link's own text: "on…Press", "handle…LinkClicked". */
+const PRESS_WORDS = new Set(["press", "pressed", "click", "clicked", "tap", "link", "on", "handle"]);
+/** A word without its plural "s": "Services" and "onManageINAServicePress" name the same thing. */
+const singular = (w: string) => (w.length > 3 ? w.replace(/s$/, "") : w);
+/**
+ * A link whose press handler names nothing but the link's own text, and that text starts with a word that only shows
+ * (DISPLAY_ACTIONS: "Manage Queries" with onManageQueriesPress, "Manage InA Services" with onManageINAServicePress,
+ * field test 0.8.2; both only route to the app's list). A handler that adds a word ("onManageQueriesAndPublish") or a
+ * text that writes or acts ("Manage and Release") is judged as a button.
+ */
+const namedForItsText = (f: ControlFacts, h: string) => {
+  if (!isLink(f) || h === ANONYMOUS || handlerWrites(h)) return false;
+  const text = f.text.trim();
+  if (!text || commitWord(text) || actWord(text)) return false;
+  const own = text
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((w) => singular(w.toLowerCase()));
+  const named = handlerWords(h)
+    .filter((w) => !PRESS_WORDS.has(w))
+    .map(singular);
+  return DISPLAY_ACTIONS.has(own[0] ?? "") && own.length === named.length && own.every((w, i) => w === named[i]);
+};
 /** A smart link's own press handler, which opens its popover of navigation targets (sap.ui.comp: init attaches _linkPressed). */
 const smartLinkOwn = (f: ControlFacts, h: string) => f.type === "sap.ui.comp.navpopover.SmartLink" && h === "_linkPressed";
 /**
@@ -423,6 +509,21 @@ const safeDialog = (f: ControlFacts, ctx: RuleContext) => {
   if (!d || d.buttons?.length !== 1) return false;
   return TELLS_ICON.test(d.icon ?? "") || (d.type === "sap.m.MessageBox" && !d.icon);
 };
+/**
+ * A SelectDialog that may write when it is confirmed: named for a write or an act ("Assign Processor", "Release To"),
+ * a confirm button renamed for an act ("Assign"), or a confirm handler that is ("onAssignEmployee"). A value list
+ * ("Select Currency", "Select Tag" with its footer's Cancel) only picks, whatever its confirm handler is called.
+ */
+function selectDialogWrites(f: ControlFacts): boolean {
+  const d = f.dialog;
+  if (!d) return true;
+  return (
+    !!commitText(`${d.title} ${withoutDeclines(d)}`) ||
+    !!actWord(d.title) ||
+    (d.buttons ?? []).some((b) => !DECLINE_LABEL.test(b.trim()) && !!actWord(b)) ||
+    (d.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))
+  );
+}
 /** A barcode scanner button's text. */
 const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
 /** The only words a scan handler's name may hold: a word it lacks ("onScanReceive", "onScanGoodsReceipt") may post. */
@@ -484,6 +585,7 @@ export const RULES: Rule[] = [
   { name: "value help, filter or search (id)", risk: "read", when: (f) => ID_READ.test(f.id) },
   { name: "standard action that does not write (id)", risk: "navigate", when: (f) => ID_SAFE.test(f.id) },
   { name: "message list", risk: "read", when: (f) => MESSAGES.test(f.type) || ID_MESSAGES.test(f.id) },
+  { name: "opens the page's messages", risk: "read", when: (f) => messagesButton(f) },
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
   { name: "App Finder's catalog, user menu or SAP menu (id and label)", risk: "navigate", when: (f) => ID_APP_FINDER.test(f.id) && APP_FINDER_LABEL.test((f.text ?? "").trim()) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
@@ -494,24 +596,29 @@ export const RULES: Rule[] = [
   // only one that does nothing ("javascript:void(0)") leaves the press to the handlers.
   { name: "address runs a script", risk: "commit", when: (f) => runsScript(f) },
   // A row or a tile whose press handler, or its list's or table's, is named for a write ("onApproveItem",
-  // "onReleaseOrder"): a press or a select runs it.
-  { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
+  // "onReleaseOrder"): a press or a select runs it. One that only enables buttons ("…EnabledStatusOfEditDeleteButton") does not.
+  { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some((h) => handlerWrites(h) && !setsButtonState(h)) },
   // Choosing an entry of a SelectDialog confirms the dialog, and its confirm handler runs: in a dialog named for a write
   // or an act ("Assign Processor", "Release To"), or whose confirm handler is ("onAssignEmployee"), that is the write.
   // So does a confirm button renamed for an act ("Assign"). A value list ("Select Currency", "Select Tag" with its
   // footer's Cancel) only picks, whatever its confirm handler is called.
+  { name: "entry of a select dialog that writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && !!f.dialog && /SelectDialog$/.test(kindOf(f.dialog)) && !f.inValueHelp && selectDialogWrites(f) },
+  // Its confirm button ("Select", "OK") of a multi-select one confirms the same choice (Intelligent Scenario
+  // Management's "Select Packages" filter value list: catalogSelectConfirm puts the packages into the filter field;
+  // field test 0.8.2). Only where the reader named the confirm handlers, none of the button's own writes, and nothing
+  // in the dialog asks.
   {
-    name: "entry of a select dialog that writes",
-    risk: "commit",
-    when: (f) =>
-      ROW_LIKE.test(f.type) &&
+    name: "confirms a select dialog that only picks",
+    risk: "navigate",
+    when: (f, ctx) =>
+      isButton(f) &&
       !!f.dialog &&
       /SelectDialog$/.test(kindOf(f.dialog)) &&
-      !f.inValueHelp &&
-      (!!commitText(`${f.dialog.title} ${withoutDeclines(f.dialog)}`) ||
-        !!actWord(f.dialog.title) ||
-        (f.dialog.buttons ?? []).some((b) => !DECLINE_LABEL.test(b.trim()) && !!actWord(b)) ||
-        (f.dialog.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))),
+      Array.isArray(f.dialog.confirms) &&
+      (agrees(f, ctx) || (safeWord(ctx.language, f.text) === "choose or select" && !actWord(f.text) && !commitText(f.text))) &&
+      !(f.handlers ?? []).some((h) => handlerWrites(h) || !!actWord(handlerWords(h).join(" "))) &&
+      !asks(f, ctx) &&
+      !selectDialogWrites(f),
   },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
