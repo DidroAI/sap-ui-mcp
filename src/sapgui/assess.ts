@@ -162,17 +162,20 @@ const imgActivityCells = (screen: Screen): Control[] => screen.windows.find((x) 
 
 /**
  * Choosing an IMG activity (imgActivityCells): judged by the names of the rows it may start, the row double-clicked, or
- * every row where the row is not known (Choose, Enter). A name that writes or acts ("Release Purchase Orders", "Delete
- * Transaction Data", "Workflow") is refused; a release procedure's setting ("Release Strategies": withoutReleaseSettings)
- * is no release. Undefined where the active popup is no such list.
+ * every row where the row is not known (Choose, Enter). A name that writes ("Release Purchase Orders", "Delete
+ * Transaction Data") is refused, as the popup's question was before; a release procedure's setting ("Release
+ * Strategies": withoutReleaseSettings) is no release. Act words ("Assign...", "Copy Control", "Workflow", "Output") do
+ * not refuse: the activity starts in its own transaction, where each action is judged again. Undefined where the
+ * active popup is no such list.
  */
 function imgActivityChoice(screen: Screen, how: string, chosen?: Control): Assessment | undefined {
   const cells = imgActivityCells(screen);
   if (!cells.length || (chosen && !cells.includes(chosen))) return undefined;
   for (const c of chosen ? [chosen] : cells) {
     const name = clean(c.text);
-    if (!name) continue;
-    if (commitWord(withoutReleaseSettings(name)) || actWord(name)) return commit(`${how} chooses the IMG activity "${short(name)}"`);
+    if (!name || !commitWord(withoutReleaseSettings(name))) continue;
+    // With no row known (Choose, Enter), the cursor may be on any row: say so, do not name this one as the choice.
+    return commit(chosen ? `${how} chooses the IMG activity "${short(name)}"` : `${how} may choose the IMG activity "${short(name)}": the cursor's row is not known`);
   }
   return { risk: "navigate", reason: `${how} starts ${chosen ? `the IMG activity "${short(clean(chosen.text))}"` : "an IMG activity"}, in its own transaction, where each action is judged again` };
 }

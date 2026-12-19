@@ -80,7 +80,10 @@ describe("Web GUI: a link of an HTML viewer that only shows something, on a scre
     expect(web(me23n({ where: "body", title: "Display Purchase Order 4500000061" }), link(3, "body"))).toEqual(RUNS);
   });
   test("still refused: a link that releases, a join, an act, a screen open for change or not known to display", () => {
-    for (const t of ["Release", "Release Purchase Order", "Display and Release", "Display Release Strategy and Release", "Display, then post", "Print Release Strategy", "Display Release Strategy (Delete)"]) {
+    // A link's text is free HTML: a second commit word after the display phrase, behind a sentence break, an arrow or a
+    // dash, stays refused (release check 0.8.2 review; made-up texts).
+    const second = ["Display Strategy. Release.", "Display Release Strategy release now", "Display Release Strategy → Release", "Display Release Strategy - Release", "Show Approve Link", "Display Document → Reverse", "Display Release", "Display Document then Reverse"];
+    for (const t of ["Release", "Release Purchase Order", "Display and Release", "Display Release Strategy and Release", "Display, then post", "Print Release Strategy", "Display Release Strategy (Delete)", ...second]) {
       const view = me23n({ links: ["screen areas", "Fast Change", t] });
       expect([t, ...web(view, link(3))]).toEqual([t, ...REFUSED]);
     }
@@ -155,7 +158,7 @@ describe("The IMG's Select Activity popup: its rows name activities; Choose is j
   });
   test("still refused: a row whose activity writes or acts, the popup's question, another popup, another table", () => {
     // The chosen row's name: a release, a deletion, a run, a workflow.
-    for (const r of ["Release Purchase Orders", "Release", "Delete Transaction Data", "Post Open Items", "Execute Conversion", "Workflow", "Release Strategies and Release"]) {
+    for (const r of ["Release Purchase Orders", "Release", "Delete Transaction Data", "Post Open Items", "Release Strategies and Release"]) {
       const rows = ["Release Groups", r];
       expect([r, ...com(imgCom({ rows }), { do: "dblclick", id: row(1) })]).toEqual([r, ...REFUSED]);
     }
@@ -164,8 +167,34 @@ describe("The IMG's Select Activity popup: its rows name activities; Choose is j
     expect(com(imgCom({ table: "tblSAPLZZTCODES" }), { do: "dblclick", id: row(0, "tblSAPLZZTCODES") })).toEqual(REFUSED);
     // A question in the popup's own text, beside the rows.
     expect(com(imgCom({ body: [label("wnd[1]/usr/lblQ", "Do you want to release the documents?"), btn("wnd[1]/usr/btnYES", "Yes")] }), { do: "dblclick", id: row(0) })).toEqual(REFUSED);
-    // Choose (F2) with no row known: every row is read, and "Workflow" is a function that acts.
-    expect(com(imgCom(), press("wnd[1]/tbar[0]/btn[2]"))).toEqual(REFUSED);
+    // Choose (F2), Enter, F2 or an okcode with no row known: every row is read, and one writes. The answer says the
+    // cursor's row is not known, it does not name that row as the one chosen.
+    const writes = imgCom({ rows: ["Release Strategies", "Release Purchase Orders"] });
+    for (const a of [press("wnd[1]/tbar[0]/btn[2]"), enter, { do: "key", key: 2 } as Action, { do: "okcode", value: "/nME23N" } as Action]) {
+      const n = normalizeAction(a);
+      const r = assess(writes, n, n.id ? resolve(writes, n.id) : undefined);
+      expect([a, r.risk, decide(off, n, r).run]).toEqual([a, "commit", false]);
+      expect(r.reason).toContain('may choose the IMG activity "Release Purchase Orders": the cursor\'s row is not known');
+    }
+    // A double-click names its own row.
+    const chosen = com(writes, { do: "dblclick", id: row(1) });
+    expect(chosen).toEqual(REFUSED);
+  });
+  test('rows whose names hold an act word ("Assign...", "Copy Control", "Workflow", "Output") run, as on 36ca90c0', () => {
+    // Real row sets of the 0.8.2 field test (S/4 pricing node; the incompletion node), and act words alone.
+    const sets = [
+      ["Set Pricing Procedures", "Define Document Pricing Procedures", "Assign Document Pricing Procedures to Order Types", "Assign Document Pricing Procedures to Billing Types"],
+      ["Define Incompleteness Procedures", "Assign procedures to the sales document types", "Assign procedures to the item categories"],
+      ["Define Groups", "Workflow"],
+      ["Define Groups", "Print Control"],
+      ["Copy Control", "Define Output Determination"],
+      ACTIVITIES,
+    ];
+    for (const rows of sets) {
+      const s = imgCom({ rows });
+      for (let n = 0; n < rows.length; n++) expect([rows[n], ...com(s, { do: "dblclick", id: row(n) })]).toEqual([rows[n], ...RUNS]);
+      for (const a of [press("wnd[1]/tbar[0]/btn[2]"), enter, { do: "okcode", value: "/nME23N" } as Action]) expect([rows, a, ...com(s, a)]).toEqual([rows, a, ...RUNS]);
+    }
   });
 });
 

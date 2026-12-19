@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
@@ -870,7 +870,10 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (control && commitWord(text) && showsOnly(ctx.language, text) && displayButton(control, text, scene, ctx)) return navigate(`${named} shows something on a screen that only displays`);
   // A link of an HTML viewer whose words only show something ("Display Release Strategy" in ME23N's help viewer, release
   // check 0.8.2), on a screen that only displays with no popup over it: it opens what it names, as such a button does.
-  if (control && control.kind === "link" && VIEWER_ELEMENT.test(control.id) && control.window === 0 && topOf(scene.windows)?.number === 0 && showsOnly(ctx.language, text) && isDisplayScreen(scene, ctx))
+  // A link's text is free HTML, not a fixed function name: no commit word may be left once a release procedure's
+  // settings are taken out (withoutReleaseSettings), so "Display Strategy. Release." or "Display Document → Reverse"
+  // stay refused.
+  if (control && control.kind === "link" && VIEWER_ELEMENT.test(control.id) && control.window === 0 && topOf(scene.windows)?.number === 0 && showsOnly(ctx.language, text) && !commitWord(withoutReleaseSettings(text)) && isDisplayScreen(scene, ctx))
     return navigate(`${named} of an HTML viewer shows something on a screen that only displays`);
   // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (lockedDataYes).
   if (control && lockedDataYes(control, text, scene, ctx)) return navigate(`${named} opens data another session locked, for display only`);
