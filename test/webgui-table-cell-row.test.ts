@@ -1,0 +1,123 @@
+/**
+ * A Web GUI table control's cell named by its own id with a "row" (#236, third point): in the value list of a
+ * characteristic, {"do":"select","id":"radRCTMS-SEL01[0,0]","row":10} selected row 0 and said nothing. "row"
+ * counts in the whole table, a cell id on the screen: the table is scrolled to the row, and the same column's
+ * cell there is acted on; a button in another row is refused with what to do. A synthetic table of 40 rows that
+ * shows 10, with Web GUI's markup and a stand-in for its scrollbar (see webgui-table-rows.test.ts). Needs a Chrome:
+ *
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui-table-cell-row.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
+import { webguiActInFrame } from "../src/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
+
+const exe = process.env.SAP_TEST_CHROME;
+const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
+const T = "wnd[0]/usr/tblSAPLCEI0VALUE_S";
+
+const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Characteristic\\x20values'}">Characteristic values</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<table id="tbl1" ct="STCS" lsdata="{10:'NONE',29:{ColumnIds:['RCTMS-SEL01','RCTMS-MWERT','RCTMS-INFO'],${sid(T, "GuiTableControl").slice(1)}}" style="width:600px">
+  <thead><tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${T}/colRCTMS-SEL01`, "GuiTableColumn")}}">Sel</th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="2" lsdata="{17:${sid(`${T}/colRCTMS-MWERT`, "GuiTableColumn")}}">Value</th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="3" lsdata="{17:${sid(`${T}/colRCTMS-INFO`, "GuiTableColumn")}}">Info</th></tr></thead>
+  <tbody id="ROWS"></tbody>
+</table>
+<div id="tbl1-vscroll" ct="SCB" style="width:16px;height:120px" lsdata="{0:1,1:31,3:10,6:'tbl1',10:40}">&nbsp;</div>
+<div id="msgarea"><span ct="TV"></span></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'VA21'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'SAPLCEI0/0500'}"></div>
+<script>
+  window.chosen = -1;
+  window.info = [];
+  window.first = 0;
+  function sid(id, type) { return "{ModalNo:0,SID:'" + id + "',Type:'" + type + "'}"; }
+  function draw(first) {
+    window.first = first;
+    var rows = '';
+    for (var i = 0; i < 10; i++) {
+      var n = first + i;
+      var on = window.chosen === n;
+      rows += '<tr>'
+        + '<td><span ct="R_standards" class="' + (on ? 'lsRadioButton--checked' : 'lsRadioButton--unchecked') + '" onclick="window.chosen=' + n + ';draw(window.first)" lsdata="{4:\\'\\',13:' + sid('${T}/radRCTMS-SEL01[0,' + i + ']', 'GuiRadioButton') + '}"><input type="checkbox"' + (on ? ' checked' : '') + '><span>&nbsp;</span></span></td>'
+        + '<td><span class="lsField lsField--table lsField--readonly"><input readonly value="VALUE_' + n + '" lsdata="{0:\\'FREETEXT\\',20:' + sid('${T}/txtRCTMS-MWERT[1,' + i + ']', 'GuiTextField') + '}"></span></td>'
+        + '<td><div ct="B" title="Information" onclick="window.info.push(' + n + ')" lsdata="{4:\\'Information\\',28:' + sid('${T}/btnRCTMS-INFO[2,' + i + ']', 'GuiButton') + '}">i</div></td></tr>';
+    }
+    document.getElementById('ROWS').innerHTML = rows;
+    document.getElementById('tbl1-vscroll').setAttribute('lsdata', "{0:" + (first + 1) + ",1:31,3:10,6:'tbl1',10:40}");
+  }
+  function UCF_Scrollbar() { this.pos = 1; }
+  UCF_Scrollbar.prototype.onmouseup = function () {};
+  UCF_Scrollbar.prototype.iGetFirstVisibleItem = function () { return this.pos; };
+  UCF_Scrollbar.prototype.iGetMaxScrollTo = function () { return 31; };
+  UCF_Scrollbar.prototype.scrollToPosition = function (n) { this.pos = n; draw(n - 1); };
+  var bar = new UCF_Scrollbar();
+  document.getElementById('tbl1-vscroll').addEventListener('mouseup', function (e) { bar.onmouseup(e); });
+  draw(0);
+</script>
+</body></html>`;
+
+const refusal = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => "",
+    (e: unknown) => (e as Error).message,
+  );
+
+describe.skipIf(!exe)("Web GUI: a table cell id with a row (#236), in a browser", () => {
+  let context: BrowserContext;
+  let page: Page;
+  const NOTE = /\n(?:Nothing was sent to SAP for this action|\(Set in the page: SAP gets it|\(Done in the page)[^\n]*$/;
+  const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await webguiActInFrame(page.mainFrame(), a)).replace(NOTE, "");
+  const state = () => page.evaluate(() => ({ first: (window as unknown as { first: number }).first, chosen: (window as unknown as { chosen: number }).chosen, info: (window as unknown as { info: number[] }).info }));
+  beforeAll(async () => {
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
+    fastWebGuiFrame(page.mainFrame());
+    await page.setContent(PAGE);
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("select on the radio button's cell id with row 12: the table is scrolled to row 12 and its radio button is selected", async () => {
+    const out = await act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 12 });
+    expect((await state()).chosen).toBe(12);
+    expect(out).toContain(`(row 12 of ${T}, as "row" says: the cell id named row 0) (scrolled to it:`);
+    expect((await state()).first).toBeGreaterThan(2);
+  });
+
+  test("a row on the screen is not scrolled to: that screen row's radio button is selected", async () => {
+    const before = (await state()).first;
+    const cell = `radRCTMS-SEL01[0,${12 - before}]`;
+    const out = await act({ do: "select", id: cell, row: before + 1 });
+    expect((await state()).chosen).toBe(before + 1);
+    expect((await state()).first).toBe(before);
+    expect(out).toContain(`(row ${before + 1} of ${T}, as "row" says: the cell id named row 12)`);
+    expect(out).not.toContain("scrolled");
+  });
+
+  test("the cell id's own row selects that cell, with no note", async () => {
+    const first = (await state()).first;
+    const out = await act({ do: "select", id: "radRCTMS-SEL01[0,2]", row: first + 2 });
+    expect((await state()).chosen).toBe(first + 2);
+    expect(out).not.toContain('as "row" says');
+  });
+
+  test("a button's cell id with another row is refused with the scroll and the screen row id; it is not pressed", async () => {
+    const first = (await state()).first;
+    const e = await refusal(act({ do: "press", id: "btnRCTMS-INFO[2,0]", row: 35 }));
+    expect(e).toBe(
+      `${T}/btnRCTMS-INFO[2,0] is in row ${first} of ${T} (a cell id counts rows on the screen), and "row" 35 names another row. Nothing was done: a button is not acted on in another row by this id, as it may do something else there. Scroll the table ({"do":"scroll","id":"${T}","to":35}), then use that row's cell id as the view shows it.`,
+    );
+    expect((await state()).info).toEqual([]);
+    expect((await state()).first).toBe(first);
+  });
+
+  test("a col that names another column is refused; a row past the end too", async () => {
+    expect(await refusal(act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 20, col: "Value" }))).toBe(
+      `"col" "Value" is column 1, and ${T}/radRCTMS-SEL01[0,0] is a cell of column 0. Nothing was done: name the cell meant by its own id, without "col".`,
+    );
+    expect(await refusal(act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 40 }))).toBe(`row 40: ${T} has 40 rows (0 to 39).`);
+  });
+});

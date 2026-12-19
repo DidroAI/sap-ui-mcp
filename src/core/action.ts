@@ -505,3 +505,23 @@ export function actionText(a: Action): string {
  */
 export const NO_ROW_SELECTOR =
   'To choose a row of such a table, double-click one of its cells ({"do":"dblclick","id":"<cell id of that row>"}), or put the cursor on it ({"do":"focus"}) and press the window\'s Choose button.';
+
+/**
+ * A cell named by its own id, whose row counts on the screen, with a "row" that counts in the whole table and names
+ * another row (#236: {"do":"select","id":"radRCTMS-SEL01[0,0]","row":10} selected row 0 and said nothing). A field,
+ * checkbox, radio button, dropdown or label is acted on in that row (SAP GUI and Web GUI): the guard judges those by
+ * their kind, the same in every row of a column. A button is judged by its own text, which may differ from row to row,
+ * so it is refused with what to do instead.
+ */
+export const cellRowRefusal = (cell: string, kind: string, table: string, at: number, row: number): string =>
+  `${cell} is in row ${at} of ${table} (a cell id counts rows on the screen), and "row" ${row} names another row. Nothing was done: a ${kind} is not acted on in another row by this id, as it may do something else there. Scroll the table ({"do":"scroll","id":"${table}","to":${row}}), then use that row's cell id as the view shows it.`;
+
+/** A cell named by its own id with a "col" that names another column. */
+export const cellColRefusal = (cell: string, col: unknown, n: number, at: number): string =>
+  `"col" ${JSON.stringify(col)} is column ${n}, and ${cell} is a cell of column ${at}. Nothing was done: name the cell meant by its own id, without "col".`;
+
+/** What the answer adds when the action went to the cell of "row" instead of the row its id named. */
+export const cellRowNote = (row: number, table: string, at: number, scrolled: string): string => ` (row ${row} of ${table}, as "row" says: the cell id named row ${at})${scrolled}`;
+
+/** Kinds of table cells acted on in the row "row" names: the guard judges them by kind (cellRowRefusal). */
+export const CELL_ROW_KINDS: ReadonlySet<string> = new Set(["field", "checkbox", "radio", "dropdown", "label"]);

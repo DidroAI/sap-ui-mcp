@@ -8,7 +8,8 @@
  * column title or column number): `tableCell` finds its id, or says the row must
  * be scrolled into view first.
  */
-import { ActionError } from "../core/types.js";
+import { CELL_ROW_KINDS, cellColRefusal, cellRowRefusal } from "../core/action.js";
+import { type Action, ActionError } from "../core/types.js";
 import type { Control, Screen } from "./facts.js";
 import { lastSeparator, writtenLast } from "../core/ids.js";
 
@@ -158,4 +159,38 @@ export function tableOfColumn(screen: Screen, ident: string): { table: Control; 
     (t) => t.type === "GuiTableControl" && tableCells(screen, t).some((c) => (cellParts(c.id)?.field ?? "") === field || c.name === field),
   );
   return found.length === 1 ? { table: found[0] as Control, col: field } : undefined;
+}
+
+/** The kind of a table cell's control as the answers name it (core/action.ts CELL_ROW_KINDS). */
+const CELL_KIND: Record<string, string> = { GuiTextField: "field", GuiCTextField: "field", GuiCheckBox: "checkbox", GuiRadioButton: "radio", GuiComboBox: "dropdown", GuiLabel: "label", GuiButton: "button" };
+
+/** A cell named by its own id with a "row": acted on as it is ("same"), or the cell of that row in its column. */
+export type CellRow = { same: true } | { table: Control; col: number; row: number; at: number; field: string; type: string };
+
+/**
+ * A table control's cell named by its own id ("<table>/radX[0,0]", its row counted on the screen) with a "row"
+ * (counted in the whole table, as the view numbers rows): "same" when "row" is the cell's own row; else the
+ * column and row to act on, once the row is scrolled into view (#236: the row was dropped without a word).
+ * Refused when "col" names another column, or when the cell is a button and "row" another row (cellRowRefusal).
+ * Undefined when the id names no cell of a table control, or no row is given.
+ */
+export function cellRow(screen: Screen, cell: Control, action: Action): CellRow | undefined {
+  if (action.row === undefined || action.row === null) return undefined;
+  const p = cellParts(cell.id);
+  if (!p) return undefined;
+  const table = screen.windows.flatMap((w) => w.controls).find((c) => c.id === p.table && c.type === "GuiTableControl");
+  if (!table) return undefined;
+  const row = Number(action.row);
+  if (!Number.isInteger(row) || row < 0) throw new ActionError('"row" is a row number from 0, counted from the table\'s first row (not from the first one on screen)');
+  if (action.col !== undefined && action.col !== null && String(action.col) !== "") {
+    const n = tableColumn(screen, table, action.col);
+    if (n !== p.col) throw new ActionError(cellColRefusal(cell.id, action.col, n, p.col));
+  }
+  const at = (table.firstRow ?? 0) + p.vrow;
+  if (row === at) return { same: true };
+  const total = table.rowCount;
+  if (typeof total === "number" && row >= total) throw new ActionError(`row ${row}: ${table.id} has ${total} rows (0 to ${total - 1}).`);
+  const kind = CELL_KIND[cell.type] ?? cell.type;
+  if (!CELL_ROW_KINDS.has(kind)) throw new ActionError(cellRowRefusal(cell.id, kind, table.id, at, row));
+  return { table, col: p.col, row, at, field: p.field, type: cell.type };
 }
