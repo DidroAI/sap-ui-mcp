@@ -191,13 +191,26 @@ export async function tableScreenRow(session: WebGuiSession, sid: string, row: n
   if (!at) throw new ActionError(`No table control ${sid} on this screen.`);
   if (at.total !== undefined && row >= at.total) throw new ActionError(`row ${row}: ${sid} has ${at.total} rows (0 to ${at.total - 1}).`);
   let scrolled = "";
-  const shown = (a: NonNullable<typeof at>) => row >= a.first && (a.visible === undefined || row < a.first + a.visible);
-  if (!shown(at)) {
+  // A scrollbar that does not say how many rows show ("visible ?": the value list of a characteristic in VA21, live
+  // 2026-12-19): the rows up to the last one the view has cells for are taken as shown, and a row after them is
+  // scrolled to. Else a row below the screen was taken as shown, and its cell was not found. Rows with no cell on
+  // screen (blank read-only cells, columns scrolled out sideways) may still be shown: after the scroll the rows shown
+  // are the scrollbar's page, and a table with no scrollbar has every row drawn; the action then says what the row has.
+  const drawn = (v: string) => {
+    const rows = v.split("\n").flatMap((l) => {
+      const m = TABLE_CELL.exec(l);
+      return m && m[1] === sid ? [Number(m[5])] : [];
+    });
+    return rows.length ? Math.max(...rows) + 1 : undefined;
+  };
+  const shown = (a: NonNullable<typeof at>, visible: number | undefined) => row >= a.first && (visible === undefined || row < a.first + visible);
+  if (!shown(at, at.visible ?? drawn(view))) {
     const sc = await scrollTo(session, sid, row);
     view = await look(session);
     at = tableAt(view, sid) ?? at;
     if (typeof sc !== "string") scrolled = scrolledNote({ ...sc, first: at.first });
-    if (!shown(at)) throw new ActionError(`row ${row} of ${sid} could not be scrolled into view (the table shows rows ${at.first} to ${at.first + (at.visible ?? 1) - 1}).`);
+    const n = at.visible ?? (typeof sc === "string" ? undefined : sc.visible);
+    if (!shown(at, n)) throw new ActionError(`row ${row} of ${sid} could not be scrolled into view (the table shows rows ${at.first} to ${at.first + (n ?? 1) - 1}).`);
   }
   return { vrow: row - at.first, first: at.first, view, scrolled };
 }
