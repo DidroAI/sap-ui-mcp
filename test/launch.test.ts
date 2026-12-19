@@ -357,7 +357,8 @@ describe("the window that runs is used again; else Chrome is started", () => {
   test("startDetached keeps what a real program wrote to stderr", async () => {
     if (process.platform === "win32") return;
     const { startDetached } = await import("../src/browser/launch.js");
-    const s = startDetached(process.execPath, ["-e", "process.stderr.write('No usable sandbox! test\\n'); process.exit(3)"]);
+    const profile = await tempDir();
+    const s = startDetached(process.execPath, ["-e", "process.stderr.write('No usable sandbox! test\\n'); process.exit(3)", `--user-data-dir=${profile}`]);
     expect(await s.exited).toBe(3);
     expect(s.output?.()).toContain("No usable sandbox! test");
   });

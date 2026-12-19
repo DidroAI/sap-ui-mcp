@@ -23,7 +23,7 @@
 //    check runs again with SAP_CHROME_ARGS=--no-sandbox, the step that error gives for a CI machine.
 // Uses only Node.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -105,6 +105,9 @@ function run(args, env, timeoutMs = 240_000) {
   });
 }
 
+/** Text matched as itself inside a RegExp. */
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** x.y.z compared: is a at least b? */
 const atLeast = (a, b) => {
   const pa = a.split(/[.-]/).map(Number);
@@ -139,7 +142,7 @@ async function stepDoctor() {
   check("doctor's exit code is 1 exactly when it shows a ✗ and is not Ready", (r.code === 1) === (r.all.includes("✗") && !/^Ready\./m.test(r.all)), `exit ${r.code}\n${r.all}`);
   if (process.platform !== "win32") check("doctor says SAP GUI for Windows is not checked here", r.all.includes("SAP GUI for Windows") && r.all.includes("only on Windows"), r.all);
   if (hasNew()) {
-    const v = process.versions.node.replace(/\./g, "\\.");
+    const v = escapeRe(process.versions.node);
     // Under 22 (a clean container with Node 20): ✗ and the step; npm itself only warns (EBADENGINE).
     if (Number(process.versions.node.split(".")[0]) < 22) check("doctor says this Node.js is too old, and what to install", new RegExp(`✗ Node\\.js: v?${v} is too old[^\n]*\n\\s*→ Install Node\\.js 22`).test(r.all), r.all);
     else check("doctor names the Node.js version", new RegExp(`✓ Node\\.js: v?${v}`).test(r.all), r.all);
@@ -147,8 +150,9 @@ async function stepDoctor() {
   check("doctor shows the write mode", /Writes\s*\n\s*• this shell\s+on/.test(r.all), r.all);
 }
 
-const CLAUDE_DESKTOP = (home, env) =>
-  process.platform === "darwin" ? join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json") : win ? join(env.APPDATA, "Claude", "claude_desktop_config.json") : undefined;
+// freshHome puts APPDATA at home\AppData\Roaming.
+const CLAUDE_DESKTOP = (home) =>
+  process.platform === "darwin" ? join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json") : win ? join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json") : undefined;
 
 /** Every file under a folder, with its text (configs and skills are small). */
 function snapshot(dir) {
@@ -158,7 +162,10 @@ function snapshot(dir) {
       const p = join(d, e.name);
       if (e.name === "node_modules" || p.includes("npm-cache") || p.includes(`${join(".cache")}`) || p.includes(join("AppData", "Local", "npm-cache"))) continue;
       if (e.isDirectory()) walk(p);
-      else if (e.isFile() && statSync(p).size < 2_000_000) out.set(p, readFileSync(p, "utf8"));
+      else if (e.isFile()) {
+        const text = readFileSync(p, "utf8");
+        if (text.length < 2_000_000) out.set(p, text);
+      }
     }
   };
   walk(dir);
@@ -172,7 +179,7 @@ async function stepSetup() {
     c.on("close", (code) => done(code === 0));
     c.on("error", () => done(false));
   });
-  const desktop = CLAUDE_DESKTOP(home, env);
+  const desktop = CLAUDE_DESKTOP(home);
   const agents = ["cursor", ...(claude ? ["claude-code"] : []), ...(desktop ? ["claude-desktop"] : [])];
   console.log(`     agents: ${agents.join(", ")}${claude ? "" : " (no claude command on PATH: Claude Code not checked)"}`);
   const args = ["setup", "--yes", "--agent", agents.join(",")];
@@ -262,8 +269,7 @@ function mcpServer(env) {
 }
 
 /** The tools the package's own docs list as "always", read from the copy npx downloaded. */
-function documentedTools(env) {
-  const cache = env.npm_config_cache;
+function documentedTools(cache) {
   const find = (d, depth) => {
     if (depth > 8 || !existsSync(d)) return undefined;
     for (const e of readdirSync(d, { withFileTypes: true })) {
@@ -294,7 +300,7 @@ async function stepMcp() {
     server.notify("notifications/initialized");
     const list = await server.request("tools/list", {});
     const names = (list.result?.tools ?? []).map((t) => t.name).sort();
-    const docs = documentedTools(env);
+    const docs = documentedTools(join(root, "npm-cache"));
     if (docs) check(`tools/list matches the docs (${names.join(", ")})`, JSON.stringify(names) === JSON.stringify(docs), `listed ${names.join(", ")}; docs ${docs.join(", ")}`);
     else check(`tools/list has the five tools (${names.join(", ")})`, ["sap_act", "sap_look", "sap_screenshot", "sap_sessions", "sap_use"].every((n) => names.includes(n)), names.join(", "));
     const sessions = await server.request("tools/call", { name: "sap_sessions", arguments: {} }, 120_000);

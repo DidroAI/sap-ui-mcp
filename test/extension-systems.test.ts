@@ -6,6 +6,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+/** Linux: the browsers this machine has installed (a CI runner's Chromium) are not the test's. */
+const noSystemBrowsers = (p: string) => !/^\/(?:usr|opt|snap)\//.test(p) && existsSync(p);
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -228,7 +230,7 @@ describe("installing the helper", () => {
     mkdirSync(join(config, "google-chrome"), { recursive: true });
     mkdirSync(join(config, "chromium"), { recursive: true });
     const extra = join(home, "profile", "NativeMessagingHosts");
-    const r = installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, extraDirs: [extra] });
+    const r = installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, extraDirs: [extra], exists: noSystemBrowsers });
     expect(r.hostDir).toBe(join(config, "sap-ui-automation", "native-host"));
     expect(r.registered.sort()).toEqual([join(config, "chromium", "NativeMessagingHosts", `${NATIVE_HOST}.json`), join(config, "google-chrome", "NativeMessagingHosts", `${NATIVE_HOST}.json`), join(extra, `${NATIVE_HOST}.json`)].sort());
     expect(existsSync(join(config, "microsoft-edge"))).toBe(false);
@@ -245,7 +247,7 @@ describe("installing the helper", () => {
     mkdirSync(join(config, "google-chrome"), { recursive: true });
     const env = { XDG_CONFIG_HOME: config };
     // A Node.js path that no longer exists (a Homebrew or nvm upgrade moved it).
-    const r = installNativeHost({ platform: "linux", home, env, execPath: join(home, "old-node", "bin", "node") });
+    const r = installNativeHost({ platform: "linux", home, env, execPath: join(home, "old-node", "bin", "node"), exists: noSystemBrowsers });
     const nodeDir = dirname(process.execPath.endsWith("bun") ? Bun.which("node") ?? process.execPath : process.execPath);
     const answer = await callHost([r.launcher], { cmd: "hello" }, { PATH: `${nodeDir}:/usr/bin:/bin`, HOME: home, XDG_CONFIG_HOME: config });
     expect(answer.ok).toBe(true);
@@ -289,7 +291,7 @@ describe("installing the helper", () => {
     ]);
     const linux = temp();
     const config = join(linux, ".config");
-    expect(installNativeHost({ platform: "linux", home: linux, env: { XDG_CONFIG_HOME: config } }).registered).toEqual([
+    expect(installNativeHost({ platform: "linux", home: linux, env: { XDG_CONFIG_HOME: config }, exists: noSystemBrowsers }).registered).toEqual([
       join(config, "google-chrome", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
       join(config, "microsoft-edge", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
     ]);

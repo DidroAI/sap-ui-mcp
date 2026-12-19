@@ -623,7 +623,9 @@ export function noBrowser(env: Record<string, string | undefined>, platform: Nod
     return undefined;
   } catch (e) {
     const [detail, ...fix] = (e as Error).message.split(/(?<=\.) /);
-    return { ok: false, check: "Browser", detail: (detail ?? "").replace(/\.$/, ""), fix: `${fix.join(" ").replace(/ To use a browser that already runs.*$/, "") || INSTALL_BROWSER} Then add the extension to it.` };
+    const rest = fix.join(" ");
+    const attach = rest.indexOf(" To use a browser that already runs");
+    return { ok: false, check: "Browser", detail: (detail ?? "").replace(/\.$/, ""), fix: `${(attach >= 0 ? rest.slice(0, attach) : rest) || INSTALL_BROWSER} Then add the extension to it.` };
   }
 }
 

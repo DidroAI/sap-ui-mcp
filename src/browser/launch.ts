@@ -34,7 +34,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { NotOpenYet } from "../core/types.js";
 import { type Brand, BRAND_NAMES, brandOfPath } from "./brand.js";
@@ -288,15 +288,17 @@ export type Starter = (exe: string, args: string[]) => Started;
 
 /**
  * Starts Chrome detached, with no pipes to this process: it lives on when the server ends. Its stderr goes
- * to a file (a pipe would break when the server ends), read only when it ends at once.
+ * to a file in its own profile folder (a pipe would break when the server ends; the folder is the user's,
+ * made by the server), read only when it ends at once.
  */
 export const startDetached: Starter = (exe, args) => {
-  const log = join(tmpdir(), `sap-ui-automation-browser-${process.pid}.log`);
+  const profile = args.find((a) => a.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
+  const log = profile ? join(profile, "sap-ui-automation-start.log") : undefined;
   let fd: number | "ignore" = "ignore";
   try {
-    fd = openSync(log, "w");
+    if (log) fd = openSync(log, "w", 0o600);
   } catch {
-    // No temporary folder to write to: the browser's reason is lost, the start is not.
+    // The folder cannot take the file: the browser's reason is lost, the start is not.
   }
   const child = spawn(exe, args, { detached: true, stdio: ["ignore", "ignore", fd], windowsHide: false });
   if (typeof fd === "number") closeSync(fd);
@@ -307,7 +309,7 @@ export const startDetached: Starter = (exe, args) => {
   child.unref();
   const output = () => {
     try {
-      return readFileSync(log, "utf8");
+      return log ? readFileSync(log, "utf8") : "";
     } catch {
       return "";
     }

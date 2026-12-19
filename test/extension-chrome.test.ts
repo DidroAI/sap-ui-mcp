@@ -9,7 +9,7 @@
  * Chromium: branded Chrome no longer loads --load-extension).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -162,7 +162,7 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       `#!/bin/sh\neval last=\\\${$#}\nmkdir -p ${JSON.stringify(join(dir, "keychain"))}\nf=${JSON.stringify(join(dir, "keychain"))}/"$last"\ncase "$1" in store) cat > "$f";; lookup) [ -f "$f" ] && cat "$f" || exit 1;; clear) rm -f "$f";; esac\n`,
     );
     chmodSync(join(bin, "secret-tool"), 0o755);
-    installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, execPath: process.execPath, extraDirs: [join(profile, "NativeMessagingHosts")] });
+    installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, execPath: process.execPath, extraDirs: [join(profile, "NativeMessagingHosts")], exists: (p) => !/^\/(?:usr|opt|snap)\//.test(p) && existsSync(p) });
 
     context = await chromium.launchPersistentContext(profile, {
       executablePath: exe ?? "",
