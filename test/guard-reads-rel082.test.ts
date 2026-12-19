@@ -14,6 +14,7 @@
  *   VA03's Enter (ENT2) on its first screen, skipped.
  * - Web GUI on S/4, SE16's "Select Fields for Selection" opened from the table's selection screen (program
  *   /1BCDWB/DB<table>, Save as Variant in its toolbar): Execute (Enter) takes the ticked fields to the selection screen.
+ *   SAP keeps that choice for the user (a new logon shows it), a personal setting, as with ECC's popup (SAPLSETB).
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";

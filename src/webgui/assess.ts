@@ -668,8 +668,9 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!languageCovered(ctx.language) || commitWord(top.title) || actWord(top.title) || changeTitle(ctx.language, top.title)) return false;
   const words = bareText(text);
   if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && !continuesOrConfirms(words) && safeMeaning(ctx.language, words) !== "enter") return false;
-  // SE16's field choice over the table's selection screen (S/4HANA: fieldChoiceProgram): its Execute only takes the
-  // ticked fields there; the selection screen's "Save as Variant..." is no Save of data (release check 0.8.2).
+  // SE16's field choice over the table's selection screen (S/4HANA: fieldChoiceProgram): its Execute takes the ticked
+  // fields there, and SAP keeps the choice for the user, a personal setting as on ECC's SAPLSETB popup; the selection
+  // screen's "Save as Variant..." is no Save of data (release check 0.8.2, checked live).
   const choice = fieldChoiceProgram(scene) && fieldChoiceRows(top.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" }))).size > 0;
   if (!isDisplayScreen(scene, ctx, choice)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
