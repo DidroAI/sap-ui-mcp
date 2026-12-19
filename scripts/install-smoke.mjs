@@ -208,7 +208,10 @@ async function stepSetup() {
   const r2 = await run(args, env);
   check("setup run again exits 0", r2.code === 0, `exit ${r2.code}\n${r2.all}`);
   const after = snapshot(home);
-  const changed = [...after].filter(([p, t]) => before.get(p) !== t && !/claude\.json\.backup|\.claude[\\/](?:statsig|todos|shell-snapshots|projects)/.test(p)).map(([p]) => p);
+  // Claude Code's own state and logs change whenever setup asks it (claude mcp get), and its health check
+  // starts the server, which on Windows starts the DIAG router (daemons/): not files setup writes.
+  const claudeOwn = /claude\.json\.backup|[\\/]\.claude[\\/]|claude-cli-nodejs|sap-ui-automation[\\/]daemons[\\/]/;
+  const changed = [...after].filter(([p, t]) => before.get(p) !== t && !claudeOwn.test(p)).map(([p]) => p);
   check("setup run again changes no file", changed.length === 0, changed.join("\n"));
 }
 
@@ -352,6 +355,16 @@ async function stepBrowser() {
       if (hasNew()) check("the error names the sandbox and its step", r.all.includes("No usable sandbox") && r.all.includes("SAP_CHROME_ARGS=--no-sandbox"), r.all);
       used = { ...base, SAP_CHROME_ARGS: "--no-sandbox" };
       r = await run(["browser"], used, 180_000);
+    }
+    if (r.code !== 0 && process.platform === "darwin" && /connectOverCDP: Timeout/.test(r.all)) {
+      // Seen on macOS runners: Chrome for Testing, headless, opens its port but never answers CDP. Its first
+      // start may wait on the keychain ("Chrome Safe Storage"), which nobody can answer there: try a fresh
+      // profile with Chrome's mock keychain, and say which one worked.
+      console.log(`     macOS: the window did not answer CDP; the error says:\n     ${r.all.split("\n").join("\n     ")}`);
+      const again = freshHome();
+      used = { ...again.env, SAP_CHROME_PATH: chromePath, SAP_CHROME_HEADLESS: "on", SAP_START_URL: url, SAP_WRITE: "off", SAP_CHROME_ARGS: "--use-mock-keychain" };
+      r = await run(["browser"], used, 180_000);
+      console.log(`     with SAP_CHROME_ARGS=--use-mock-keychain: exit ${r.code}`);
     }
     check("browser opens the SAP window with the downloaded browser", r.code === 0 && /Opened the SAP window/.test(r.all), `exit ${r.code}\n${r.all}`);
     const profile = /^Profile: (.+)$/m.exec(r.out)?.[1]?.trim();
