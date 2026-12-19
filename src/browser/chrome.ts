@@ -31,6 +31,7 @@
  * disconnect.
  */
 import { lookup } from "node:dns/promises";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { connect, isIP } from "node:net";
 import { homedir } from "node:os";
@@ -47,6 +48,8 @@ import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type 
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
 import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
+import { hostManifestDirs } from "./extension/native.js";
+import { pairingFile } from "./extension/pairing.js";
 import type { DoctorCheck } from "../core/types.js";
 
 export interface ChromeTab {
@@ -616,17 +619,71 @@ function firstSentence(text: string): string {
 /** Doctor gives an asleep extension worker one wake-up (Chrome's alarms fire every 30 s at most). */
 const EXTENSION_DOCTOR_WAIT_MS = 35_000;
 
-/** The check that fails when no Chrome or Edge (or SAP_CHROME_PATH) is on this machine; undefined when one is. */
-export function noBrowser(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): DoctorCheck | undefined {
+/**
+ * Browsers the extension also runs in that the server does not start itself (other channels, Vivaldi):
+ * their program files, so that doctor --extension does not call such a machine browserless.
+ */
+export function extensionOnlyBrowsers(platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string = homedir()): string[] {
+  if (platform === "darwin") {
+    const apps: [string, string][] = [
+      ["Google Chrome Beta.app", "Google Chrome Beta"],
+      ["Google Chrome Dev.app", "Google Chrome Dev"],
+      ["Google Chrome Canary.app", "Google Chrome Canary"],
+      ["Microsoft Edge Beta.app", "Microsoft Edge Beta"],
+      ["Microsoft Edge Dev.app", "Microsoft Edge Dev"],
+      ["Microsoft Edge Canary.app", "Microsoft Edge Canary"],
+      ["Vivaldi.app", "Vivaldi"],
+    ];
+    return apps.flatMap(([app, exe]) => ["/Applications", posix.join(home, "Applications")].map((d) => posix.join(d, app, "Contents", "MacOS", exe)));
+  }
+  if (platform === "win32") {
+    const programFiles = env.PROGRAMFILES || "C:\\Program Files";
+    const programFilesX86 = env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
+    const localAppData = env.LOCALAPPDATA || win32.join(home, "AppData", "Local");
+    const roots = [programFiles, programFilesX86, localAppData];
+    return [
+      ...["Chrome Beta", "Chrome Dev", "Chrome SxS"].flatMap((c) => roots.map((r) => win32.join(r, "Google", c, "Application", "chrome.exe"))),
+      ...["Edge Beta", "Edge Dev", "Edge SxS"].flatMap((c) => roots.map((r) => win32.join(r, "Microsoft", c, "Application", "msedge.exe"))),
+      ...roots.map((r) => win32.join(r, "Vivaldi", "Application", "vivaldi.exe")),
+    ];
+  }
+  const dirs = [...new Set([...(env.PATH ?? "").split(":").filter(Boolean), "/usr/bin", "/usr/local/bin", "/snap/bin"])];
+  return [
+    ...["google-chrome-beta", "google-chrome-unstable", "microsoft-edge-beta", "microsoft-edge-dev", "vivaldi", "vivaldi-stable"].flatMap((n) => dirs.map((d) => posix.join(d, n))),
+    "/opt/google/chrome-beta/chrome",
+    "/opt/google/chrome-unstable/chrome",
+    "/opt/microsoft/msedge-beta/msedge",
+    "/opt/microsoft/msedge-dev/msedge",
+    "/opt/vivaldi/vivaldi",
+  ];
+}
+
+/**
+ * doctor --extension: the check that fails at once when no browser the extension can live in is on this
+ * machine (or SAP_CHROME_PATH names a missing file); undefined when one may be, and doctor waits for the extension.
+ * A browser counts when the server could start it, when its profile folder or program file is one the helper
+ * is registered for, when it is another channel or Vivaldi, or when the extension has connected before.
+ */
+export function noBrowser(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync, home: string = homedir()): DoctorCheck | undefined {
+  let failure: DoctorCheck;
   try {
-    findChrome(platform, env, undefined, exists);
+    findChrome(platform, env, home, exists);
     return undefined;
   } catch (e) {
     const [detail, ...fix] = (e as Error).message.split(/(?<=\.) /);
     const rest = fix.join(" ");
     const attach = rest.indexOf(" To use a browser that already runs");
-    return { ok: false, check: "Browser", detail: (detail ?? "").replace(/\.$/, ""), fix: `${(attach >= 0 ? rest.slice(0, attach) : rest) || INSTALL_BROWSER} Then add the extension to it.` };
+    failure = { ok: false, check: "Browser", detail: (detail ?? "").replace(/\.$/, ""), fix: `${(attach >= 0 ? rest.slice(0, attach) : rest) || INSTALL_BROWSER} Then add the extension to it.` };
   }
+  // SAP_CHROME_PATH names a file that is not there: said as it is.
+  if (env.SAP_CHROME_PATH?.trim()) return failure;
+  const other = [
+    ...hostManifestDirs(platform, home, env).flatMap((d) => [d.browser, ...(d.programs ?? [])]),
+    ...extensionOnlyBrowsers(platform, env, home),
+    // The file the extension writes when it connects (extension/index.ts browserFile).
+    (platform === "win32" ? win32 : posix).join((platform === "win32" ? win32 : posix).dirname(pairingFile(platform, env, home)), "extension-browser"),
+  ];
+  return other.some(exists) ? undefined : failure;
 }
 
 /** Setup checks: is there a Chrome we can attach to, which version, how many tabs; when not, the one step to take. */

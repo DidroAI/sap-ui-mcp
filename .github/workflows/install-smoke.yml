@@ -8,7 +8,8 @@ name: install-smoke
 # - After each release (the Release workflow ended green): the version it published, from npm.
 # - Every Monday: the latest version on npm.
 # - By hand: a version from npm, or "checkout" for the package packed from the branch.
-# - On a pull request that changes this check: the package packed from the branch.
+# - On a pull request that changes this check or what it runs (the package, its build, setup,
+#   doctor, the browser start, the install page): the package packed from the branch, before merge.
 on:
   workflow_run:
     workflows: [Release]
@@ -24,6 +25,18 @@ on:
     paths:
       - .github/workflows/install-smoke.yml
       - scripts/install-smoke.mjs
+      - package.json
+      - bun.lock
+      - tsconfig.build.json
+      - scripts/copy-assets.mjs
+      - scripts/package-workflow-compiler.mjs
+      - native-host/**
+      - src/cli.ts
+      - src/cli/**
+      - src/browser/launch.ts
+      - src/browser/chrome.ts
+      - src/browser/extension/native.ts
+      - docs/getting-started/installation.md
 
 permissions:
   contents: read

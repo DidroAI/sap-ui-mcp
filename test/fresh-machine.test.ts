@@ -112,6 +112,29 @@ describe("SAP-96: doctor --extension with no browser says so at once", () => {
     expect(noBrowser({ SAP_CHROME_PATH: "/nope/chrome" }, "linux", () => false)?.detail).toContain("SAP_CHROME_PATH names /nope/chrome");
   });
 
+  test("a browser the extension runs in but the server does not start counts: doctor waits for the extension", () => {
+    const only = (path: string) => (p: string) => p === path;
+    // Linux: Vivaldi, Chrome Beta, Edge Dev on PATH or in /opt.
+    for (const p of ["/usr/bin/vivaldi", "/usr/bin/google-chrome-beta", "/opt/microsoft/msedge-dev/msedge"]) expect(noBrowser({}, "linux", only(p), home)).toBeUndefined();
+    // macOS: Chrome Beta or Canary, Edge Dev, Vivaldi, in /Applications or ~/Applications.
+    for (const p of ["/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta", join(home, "Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"), "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"])
+      expect(noBrowser({}, "darwin", only(p), home)).toBeUndefined();
+    // Windows: Edge Dev, Chrome Canary (SxS), Vivaldi.
+    const win = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local", PROGRAMFILES: "C:\\Program Files" };
+    for (const p of ["C:\\Program Files\\Microsoft\\Edge Dev\\Application\\msedge.exe", "C:\\Users\\u\\AppData\\Local\\Google\\Chrome SxS\\Application\\chrome.exe", "C:\\Users\\u\\AppData\\Local\\Vivaldi\\Application\\vivaldi.exe"])
+      expect(noBrowser(win, "win32", only(p), home)).toBeUndefined();
+    // A browser profile folder the helper is registered for (here Edge Beta's), with no program file found.
+    expect(noBrowser({ XDG_CONFIG_HOME: join(root, "config") }, "linux", only(join(root, "config", "microsoft-edge-beta")), home)).toBeUndefined();
+    // The extension has connected before (its browser is kept next to the pairing code).
+    expect(noBrowser({ XDG_CONFIG_HOME: join(root, "config") }, "linux", only(join(root, "config", "sap-ui-automation", "extension-browser")), home)).toBeUndefined();
+    // Still nothing of these: the check fails at once.
+    expect(noBrowser({ XDG_CONFIG_HOME: join(root, "config") }, "linux", () => false, home)?.ok).toBe(false);
+    expect(noBrowser(win, "win32", () => false, home)?.ok).toBe(false);
+    expect(noBrowser({}, "darwin", () => false, home)?.ok).toBe(false);
+    // SAP_CHROME_PATH naming a missing file is said as it is, whatever else is installed.
+    expect(noBrowser({ SAP_CHROME_PATH: "/nope/chrome" }, "linux", only("/usr/bin/vivaldi"), home)?.detail).toContain("SAP_CHROME_PATH names /nope/chrome");
+  });
+
   test("chromeDoctor in extension mode returns without waiting for the extension", async () => {
     if (process.platform === "win32") return;
     // A missing SAP_CHROME_PATH is "no browser" on every machine, with or without Chrome installed.
