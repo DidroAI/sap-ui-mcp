@@ -108,8 +108,10 @@ describe("Enter and Space on an entry of a SelectDialog press it", () => {
     const facts = ui5Control({ handle: "app--sd-item1", op: "facts" }).facts as ControlFacts;
     expect(facts.dialog?.confirms).toEqual(["onAssignEmployee"]);
     expect(key("Enter", facts)).toEqual({ risk: "commit", run: false });
-    // Only its entries confirm it on a press.
-    expect(ui5Control({ handle: "app--sd-ok", op: "facts" }).facts?.dialog?.confirms).toBeUndefined();
+    // Its OK runs the same confirm (0.8.2 field test): it carries the handlers too, and a confirm that writes refuses it.
+    const okFacts = ui5Control({ handle: "app--sd-ok", op: "facts" }).facts as ControlFacts;
+    expect(okFacts.dialog?.confirms).toEqual(["onAssignEmployee"]);
+    expect(press(okFacts)).toEqual({ risk: "commit", run: false });
   });
 });
 
