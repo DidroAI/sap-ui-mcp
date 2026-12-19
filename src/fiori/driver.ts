@@ -28,7 +28,7 @@ import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
+import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
@@ -674,6 +674,12 @@ const intentPart = (hash: string): string => {
   return h.replace(/^#/, "").split(/[?&]/)[0]!.toLowerCase();
 };
 
+/** The launchpad's own pages, which its shell reports as its home page (homePage: true, S/4 lab 2026-12-18). */
+const LAUNCHPAD_PAGE = /^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i;
+
+/** Web Dynpro actions that put input in the app (assessWda: "unsaved input"). */
+const WDA_INPUT = new Set(["set", "fill", "check", "combo", "select"]);
+
 /**
  * The launchpad has not opened `app`: its address is the app's, and it shows its home page, or still the app it
  * showed `before` (the same component, another app's address). An address it does not keep (a dialog sent it back)
@@ -681,7 +687,8 @@ const intentPart = (hash: string): string => {
  */
 export function notOpened(app: string, before: CurrentApp, after: CurrentApp): boolean {
   const hash = app.startsWith("#") ? app : `#${app}`;
-  if (/^#Shell-(home|appfinder)\b/i.test(hash)) return false;
+  // The launchpad's own pages, which it reports as its home page: a spaces page or a work page is open when shown.
+  if (LAUNCHPAD_PAGE.test(hash)) return false;
   let same = after.hash === hash;
   try {
     same ||= decodeURIComponent(after.hash) === decodeURIComponent(hash);
@@ -942,6 +949,8 @@ export class FioriDriver implements Driver {
    * by the next step of the session's own that may move it, after the draft it finds on screen then is claimed.
    */
   private handedOver: Set<string> | undefined;
+  /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
+  private wdaInput = false;
 
   constructor(
     private tab: ChromeTab,
@@ -1755,6 +1764,26 @@ export class FioriDriver implements Driver {
     return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
   }
 
+  /**
+   * Why a Web Dynpro app on screen is not started again by an open of its own address; undefined when nothing can be
+   * lost: the launchpad's dirty flag is clear, the session put no input in the app since it was opened, and no popup
+   * shows. A Web Dynpro app may not tell the launchpad of input in it: the session's own is counted apart.
+   */
+  private async keepsWda(before: CurrentApp | undefined): Promise<string | undefined> {
+    // The launchpad's home page at the app's address (it did not open it): nothing of the app to lose.
+    if (before?.home) return undefined;
+    // Leaving an app with input the launchpad knows of raises its "unsaved data" question, left for the user: not a
+    // way to point to (live S/4 2026-12-19: Back froze the tab on it).
+    const input = "it may hold unsaved input, which starting it again would lose. Work on in it, or ask the user to save or discard that input first";
+    if (!before || before.dirty) return `${input} (the launchpad says so)`;
+    if (this.wdaInput) return `${input} (it was set in it since it was opened)`;
+    const { ui5, webdynpro: wd } = await this.frames();
+    const popup = "a popup is open in it. Close the popup first, then open the app again";
+    if (await this.popupOpen(ui5)) return popup;
+    for (const f of wd) if (await webdynproPopupInFrame(f)) return popup;
+    return undefined;
+  }
+
   /** Has the launchpad not opened `app` (notOpened)? Asked twice, a second apart: an app may still come. */
   private async notOpenedNow(app: string, before: CurrentApp): Promise<boolean> {
     const now = () => within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
@@ -1953,6 +1982,7 @@ export class FioriDriver implements Driver {
     if (wdf) {
       await this.checkedFrame();
       this.actInFrame = true;
+      if (WDA_INPUT.has(action.do)) this.wdaInput = true;
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
@@ -2254,7 +2284,11 @@ export class FioriDriver implements Driver {
       // address (0.8.2 release check: "already on screen", then a call more for Back). Started again at its first screen
       // as Back and open do it: the launchpad home, then the app.
       let again = false;
-      if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app)) {
+      // Only when nothing can be lost by it (as for a reload below): no input the launchpad knows of, none the session
+      // put in the app since it was opened, and no popup. Else the app stays, and the answer says how to start it again.
+      let kept: string | undefined;
+      if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app)) kept = await this.keepsWda(before);
+      if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app) && kept === undefined) {
         if ((await within(this.page.mainFrame().evaluate(ui5Open, "#Shell-home"), 8000, "NOANSWER")) === "OK") {
           await this.idle().catch(() => "");
           if (!dialogs.length) {
@@ -2297,6 +2331,7 @@ export class FioriDriver implements Driver {
           // The app shown before was left for the transaction already.
           const said = await this.reloadAt(or);
           if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
+          this.wdaInput = false;
           return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}; ${said}`;
         }
         throw new ActionError(openDialogText(app, dialogs));
@@ -2321,9 +2356,12 @@ export class FioriDriver implements Driver {
         }
         if (reloaded === undefined) throw new ActionError(`open ${app}: the launchpad did not open it, not even in the tab reloaded at its address. ${STUCK(app)}`);
       }
+      // The app on screen was left: the session's input in it went with it.
+      if (r === "OK" || again || reloaded !== undefined) this.wdaInput = false;
       if (action.key !== undefined) return await this.openObject(app, action.key as string | Record<string, string>);
       if (reloaded !== undefined) return `open ${app}: the launchpad did not open it and stayed where it was (it opens no app after a failed start), so the tab was reloaded at its address; ${reloaded}`;
       if (again) return `open ${app}: the app was already on screen, so it was started again at its first screen (by way of the launchpad home); ${note}`;
+      if (kept !== undefined && r === "SAME") return `open ${app}: this app is already on screen, and was not started again: ${kept}; ${note}`;
       return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
     } finally {
       if (listens) this.page.off("dialog", onDialog);

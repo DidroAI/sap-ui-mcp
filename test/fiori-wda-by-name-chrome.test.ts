@@ -16,7 +16,12 @@ import { asJudged, decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { FioriDriver } from "../src/fiori/driver.js";
 import { openTestPage } from "./shared-chrome.js";
-import { WDA_MIN } from "./webdynpro-fixtures.js";
+import { FAKE_LS, WDA_MIN, WDA_POPUP } from "./webdynpro-fixtures.js";
+
+// The app's first screen with a field to type into; with a popup on top when asked.
+const FIELD = `<label id="WD19" ct="L" lsdata='{"1":"WD1A","3":"Note"}' for="WD1A">Note</label><input data-cust-sidztest_order.note="" id="WD1A" ct="I" lsdata='{"0":""}' type="text" value="" role="textbox">${FAKE_LS}</body>`;
+const WDA = WDA_MIN.replace("</body>", FIELD);
+let wdaPopup = false;
 
 // The launchpad: the user's catalogs have no tile for the names; it can start any address, also the one it is loaded
 // at. After SAP's alert for a code that is no transaction it opens no app (window.stuck) until the tab is reloaded,
@@ -64,7 +69,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application o
       const u = new URL(r.request().url());
       if (u.pathname.startsWith("/sap/bc/webdynpro/") || u.pathname.includes("/its/webgui")) served.push(`${u.pathname}${u.pathname.includes("/its/") ? `?${u.searchParams.get("~transaction")}` : ""}`);
       if (u.pathname.includes("/its/webgui")) return r.fulfill({ contentType: "text/html", body: GUI(u.searchParams.get("~transaction") ?? "") });
-      return r.fulfill({ contentType: "text/html", body: u.pathname === "/sap/bc/webdynpro/ztest/order" ? WDA_MIN : SHELL });
+      return r.fulfill({ contentType: "text/html", body: u.pathname === "/sap/bc/webdynpro/ztest/order" ? (wdaPopup ? WDA_POPUP : WDA) : SHELL });
     });
     await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
     const tab = { id: "T1", title: "Home", url: page.url(), page } as unknown as ChromeTab;
@@ -126,6 +131,48 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application o
     // Its key is refused as for any Web Dynpro app: it opens at its first screen.
     expect(await driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER", key: "4711" })).then(() => "", (e: Error) => e.message)).toContain("a Web Dynpro app opens at its first screen");
   }, 40_000);
+
+  // Review of #256: started again, the app loses what it holds. Only when nothing can be lost: else it stays, and the
+  // answer says how to start it again.
+  test("an app on screen that may hold input, or shows a popup, is not started again", async () => {
+    const sent = normalizeAction({ do: "open", app: "/ZTEST/ORDER" });
+    const wd = () => page.frames().find((f) => f.url().includes("/webdynpro/"))!;
+    const kept = (why: string) => `open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER: this app is already on screen, and was not started again: ${why}; `;
+    const input = "it may hold unsaved input, which starting it again would lose. Work on in it, or ask the user to save or discard that input first";
+    // Input the session put in it.
+    expect((await driver.refresh()).wda).toBe("/ZTEST/ORDER");
+    const set = normalizeAction({ do: "set", id: "note", value: "for the user" });
+    await driver.act(asJudged(set, await driver.assess(set)));
+    expect(await wd().locator("#WD1A").inputValue()).toBe("for the user");
+    served.length = 0;
+    expect(await driver.act(asJudged(sent, await driver.assess(sent)))).toStartWith(kept(`${input} (it was set in it since it was opened)`));
+    expect(served).toEqual([]);
+    expect(await wd().locator("#WD1A").inputValue()).toBe("for the user");
+    // Left by the session (home, then open): started again, as nothing it put in is on screen.
+    await home();
+    expect(await driver.act(asJudged(sent, await driver.assess(sent)))).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER; ");
+    await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.getElementById("WD1A"), undefined, { timeout: 5000 });
+    served.length = 0;
+    expect(await driver.act(asJudged(sent, await driver.assess(sent)))).toStartWith("open #Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER: the app was already on screen, so it was started again at its first screen");
+    expect(served).toEqual(["/sap/bc/webdynpro/ztest/order"]);
+    await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.getElementById("WD1A"), undefined, { timeout: 5000 });
+    // Input the launchpad knows of (its dirty flag).
+    await page.evaluate(() => ((window as unknown as { sap: { ushell: { Container: { getDirtyFlag: () => boolean } } } }).sap.ushell.Container.getDirtyFlag = () => true));
+    served.length = 0;
+    expect(await driver.act(asJudged(sent, await driver.assess(sent)))).toStartWith(kept(`${input} (the launchpad says so)`));
+    expect(served).toEqual([]);
+    await page.evaluate(() => ((window as unknown as { sap: { ushell: { Container: { getDirtyFlag: () => boolean } } } }).sap.ushell.Container.getDirtyFlag = () => false));
+    // A popup in it.
+    wdaPopup = true;
+    await home();
+    await driver.act(asJudged(sent, await driver.assess(sent)));
+    await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.getElementById("WD10"), undefined, { timeout: 5000 });
+    served.length = 0;
+    expect(await driver.act(asJudged(sent, await driver.assess(sent)))).toStartWith(kept("a popup is open in it. Close the popup first, then open the app again"));
+    expect(served).toEqual([]);
+    wdaPopup = false;
+    await home();
+  }, 60_000);
 
   test("a transaction of that shape opens as the transaction; the application is not started", async () => {
     await home();

@@ -1573,8 +1573,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
   } catch {
     home = false;
   }
-  // The App Finder is the launchpad's own page, which the shell reports as its home (live 2026-12-11): it has opened.
-  const where = home && hash && !/^#Shell-(home|appfinder)\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
+  // The App Finder, a spaces page and a work page are the launchpad's own pages, which the shell reports as its home
+  // (live 2026-12-11, 2026-12-18): they have opened.
+  const where = home && hash && !/^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
   return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 

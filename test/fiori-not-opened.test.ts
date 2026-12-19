@@ -20,6 +20,11 @@ describe("notOpened: the launchpad kept the address and not the app", () => {
     expect(notOpened("#SalesOrder-manage", po, { hash: "#SalesOrder-manage", home: false, dirty: false, component: "application-SalesOrder-manage-component" })).toBe(false);
     expect(notOpened("#PurchaseOrder-manage&/C_PurchaseOrderTP('1')", po, { ...po, hash: "#PurchaseOrder-manage&/C_PurchaseOrderTP('1')" })).toBe(false);
     expect(notOpened("#Shell-home", po, home)).toBe(false);
+    // A spaces page or a work page: the launchpad's own, which it reports as its home page (S/4 lab 2026-12-18).
+    const space = "#Launchpad-openFLPPage?pageId=SAP_PRC_PG_PO_PROCESSING&spaceId=SAP_PRC_SP_PURCHASING";
+    expect(notOpened(space, home, { ...home, hash: space })).toBe(false);
+    expect(notOpened(space, { ...home, hash: space }, { ...home, hash: space })).toBe(false);
+    expect(notOpened("#Launchpad-openWorkPage?pageId=Z_PAGE", home, { ...home, hash: "#Launchpad-openWorkPage?pageId=Z_PAGE" })).toBe(false);
     expect(notOpened("#SalesOrder-manage", po, po)).toBe(false);
     // A Web GUI or Web Dynpro app has no component: not known, not taken as not opened.
     const gui = { hash: "#Shell-startGUI?sap-ui2-tcode=VA03", home: false, dirty: false };

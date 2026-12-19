@@ -173,6 +173,12 @@ export async function webdynproSystemInFrame(frame: Frame): Promise<{ system: st
   return id.system ? { system: id.system, ...(id.client ? { client: id.client } : {}) } : undefined;
 }
 
+/** Does a popup window show on this frame's screen? True when the frame does not read: not known is taken as one. */
+export async function webdynproPopupInFrame(frame: Frame): Promise<boolean> {
+  const { page } = await wdaRead(frame).catch(() => ({ page: undefined }));
+  return !page || page.windows.some((w) => w.name !== "main");
+}
+
 /** Does the id name a control of this frame's screen (one or several)? False when the frame does not read. */
 export async function webdynproHas(frame: Frame, id: string): Promise<boolean> {
   const { page } = await wdaRead(frame);
