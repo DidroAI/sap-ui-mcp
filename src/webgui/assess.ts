@@ -30,7 +30,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast }
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, menuCodeEntry, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
@@ -446,6 +446,33 @@ function viewerElementNamed(view: string, action: Action): string {
 const DISPLAY_QUESTION_TRANSACTIONS: ReadonlySet<string> = new Set(["ST05"]);
 /** Programs whose popup lists table fields to choose (SE16's "Select Fields for Selection", SAPLSETB): see popupSays. */
 const FIELD_CHOICE_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSETB"]);
+/**
+ * SE16's own popups, by the scene's program: SAPLSETB, or on S/4HANA the table's generated selection program
+ * (/1BCDWB/DB<table>, "Settings > Fields for Selection" opened from the selection screen; release check 0.8.2), in SE16.
+ */
+const fieldChoiceProgram = (scene: Scene): boolean => {
+  const program = scene.program.trim().toUpperCase();
+  return FIELD_CHOICE_PROGRAMS.has(program) || (scene.transaction.trim().toUpperCase() === "SE16" && /^\/1BCDWB\/DB[A-Z0-9_/]+$/.test(program));
+};
+
+/**
+ * Yes in the body of the top popup that says another session locked the data, so it can be displayed only, and asks
+ * only whether to display it (core/words.ts locksDisplayOnly: view maintenance's "Locked Data"). Yes opens the data in
+ * display mode, whatever the screen behind. The popup's title names nothing that writes or acts, and it offers no Save.
+ */
+function lockedDataYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
+  const top = topOf(scene.windows);
+  if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button" || !control.id.includes("/usr/")) return false;
+  if (!yesText().test(bareText(text).trim()) || commitWord(top.title) || actWord(top.title)) return false;
+  const says = [...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
+  if (!locksDisplayOnly(ctx.language, says)) return false;
+  return !top.controls.some((c) => {
+    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
+    const key = buttonKey(c.id);
+    const sc = shortcutOf(c.text);
+    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
+  });
+}
 function displayQuestionYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
   if (!DISPLAY_QUESTION_TRANSACTIONS.has(scene.transaction.trim().toUpperCase())) return false;
   const top = topOf(scene.windows);
@@ -584,7 +611,7 @@ function updateRun(scene: Scene, ctx: AssessContext, popup?: ViewWindow): string
  * displays (DISPLAY_TCODES) says it too, whatever its title (ME23N titles the
  * order); the missing Save still decides.
  */
-function isDisplayScreen(scene: Scene, ctx: AssessContext): boolean {
+function isDisplayScreen(scene: Scene, ctx: AssessContext, variantSave = false): boolean {
   const main = scene.windows.find((w) => w.number === 0);
   if (!main || !displayScreen(ctx.language, main.title, scene.transaction)) return false;
   const buttons = main.controls.filter((c) => c.kind === "button");
@@ -593,6 +620,8 @@ function isDisplayScreen(scene: Scene, ctx: AssessContext): boolean {
   return !buttons.some((c) => {
     const key = buttonKey(c.id);
     const sc = shortcutOf(c.text);
+    // `variantSave`: a selection screen's "Save as Variant..." saves a variant only when pressed (displayPopupEnter).
+    if (variantSave && savesVariant(c.text)) return false;
     return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
   });
 }
@@ -609,13 +638,12 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
 
 /**
  * The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks.
- * `program`: the scene's program; on SE16's field choice (FIELD_CHOICE_PROGRAMS) the rows that offer a table field are
- * left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
+ * On SE16's field choice (fieldChoiceProgram) the rows that offer a table field are left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
  */
-function popupSays(w: ViewWindow, program: string): string[] {
+function popupSays(w: ViewWindow, scene: Scene): string[] {
   const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
   // The rows of SE16's list of table fields to choose name fields, not what the popup does (fieldChoiceRows).
-  const choice = FIELD_CHOICE_PROGRAMS.has(program.trim().toUpperCase())
+  const choice = fieldChoiceProgram(scene)
     ? fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })))
     : new Set<string>();
   const chosen = (c: ViewControl) => choice.has(listRow(c.id) ?? "");
@@ -640,10 +668,13 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!languageCovered(ctx.language) || commitWord(top.title) || actWord(top.title) || changeTitle(ctx.language, top.title)) return false;
   const words = bareText(text);
   if (/[\p{L}\p{N}]/u.test(words) && !namesExecute(words) && !continuesOrConfirms(words) && safeMeaning(ctx.language, words) !== "enter") return false;
-  if (!isDisplayScreen(scene, ctx)) return false;
+  // SE16's field choice over the table's selection screen (S/4HANA: fieldChoiceProgram): its Execute only takes the
+  // ticked fields there; the selection screen's "Save as Variant..." is no Save of data (release check 0.8.2).
+  const choice = fieldChoiceProgram(scene) && fieldChoiceRows(top.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" }))).size > 0;
+  if (!isDisplayScreen(scene, ctx, choice)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on, whatever its Enter is called. A field's label names the field; its value and the rest count.
-  if (commitQuestion(scene.windows, ctx.language) || popupSays(top, scene.program).some((t) => commitWord(t) || actWord(t))) return false;
+  if (commitQuestion(scene.windows, ctx.language) || popupSays(top, scene).some((t) => commitWord(t) || actWord(t))) return false;
   return !top.controls.some((c) => {
     if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
     const key = buttonKey(c.id);
@@ -836,6 +867,12 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (control && key === 0 && isMessagePopup(win)) return navigate(`${named} acknowledges the message`);
   // "Display deletion log" on a screen that only displays: the commit word names what is shown (showsOnly).
   if (control && commitWord(text) && showsOnly(ctx.language, text) && displayButton(control, text, scene, ctx)) return navigate(`${named} shows something on a screen that only displays`);
+  // A link of an HTML viewer whose words only show something ("Display Release Strategy" in ME23N's help viewer, release
+  // check 0.8.2), on a screen that only displays with no popup over it: it opens what it names, as such a button does.
+  if (control && control.kind === "link" && VIEWER_ELEMENT.test(control.id) && control.window === 0 && topOf(scene.windows)?.number === 0 && showsOnly(ctx.language, text) && isDisplayScreen(scene, ctx))
+    return navigate(`${named} of an HTML viewer shows something on a screen that only displays`);
+  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (lockedDataYes).
+  if (control && lockedDataYes(control, text, scene, ctx)) return navigate(`${named} opens data another session locked, for display only`);
   // "Remove filter criterion (F6)" in ALV's Filter dialog: the criterion leaves the list's view, nothing is deleted in SAP.
   if (control && control.window > 0 && viewDialog(ctx.language, win?.title) && removesViewCriterion(ctx.language, text)) return navigate(`${named} takes a criterion out of the list's view`);
   // An item function of a new document that was never saved (draftScreen): delete, add, copy or block a line
