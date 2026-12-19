@@ -3476,6 +3476,32 @@ export function ui5Open(hash: string): "OK" | "SAME" | "NOSHELL" {
 }
 
 /**
+ * The app the launchpad shows, and its address: its home page, else the component of the app (none for a Web GUI or
+ * Web Dynpro start). `notOpened` compares two of these around an open.
+ */
+export function ui5CurrentApp(): CurrentApp {
+  let home = false;
+  let component: string | undefined;
+  // Unsaved input the launchpad knows of (its dirty flag): not known is taken as some.
+  let dirty = true;
+  try {
+    type App = { homePage?: boolean; componentInstance?: { getId?: () => string } };
+    type Shell = { getService?: (n: string) => { getCurrentApplication?: () => App | undefined }; getDirtyFlag?: () => boolean };
+    const container = (window as unknown as { sap?: { ushell?: { Container?: Shell } } }).sap?.ushell?.Container;
+    const app = container?.getService?.("AppLifeCycle")?.getCurrentApplication?.();
+    home = app?.homePage === true;
+    const id = app?.componentInstance?.getId?.();
+    if (typeof id === "string" && id) component = id;
+    if (typeof container?.getDirtyFlag === "function") dirty = container.getDirtyFlag() === true;
+  } catch {
+    /* not known */
+  }
+  return { hash: location.hash, home, dirty, ...(component ? { component } : {}) };
+}
+
+export type CurrentApp = { hash: string; home: boolean; dirty: boolean; component?: string };
+
+/**
  * Back in a launchpad: marks the shell's back button when it shows (the
  * driver clicks it). Without one: "HISTORY" when the tab has an earlier
  * launchpad page. When the page before this one in the tab's history is not
