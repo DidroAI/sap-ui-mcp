@@ -174,3 +174,87 @@ describe("Intelligent Scenario Management: the confirm button of a SelectDialog 
     expect(fiori(selectOk({ text: "Cancel", buttonType: "Default" }))).toEqual(RUNS);
   });
 });
+
+// ---- Review of #261: what the five exemptions must not let run --------------------------------------------------------
+
+describe("review: a button-state handler names only the state and the buttons it sets", () => {
+  test("a write word anywhere else keeps the row refused", () => {
+    for (const h of [
+      "enableDeleteButtonPostItem",
+      "updateButtonStatusPostDocument",
+      "setButtonStateDeleteRow",
+      "refreshButtonVisibilityDeleteSelected",
+      "updateStatusButtonsApproveItem",
+      "setPostButtonEnabledDeleteOthers",
+      "toggleReleaseStatusButton",
+      "toggleApproveStatusButton",
+      "setStatusApprovedButtons",
+      "setStatusReleasedButton",
+      "onSetStatusButtonPress",
+      "setButtonsEnabledPost",
+      "toggleButtonStateSave",
+      "updateButtonStatusPost",
+      "updateStatusSaveButton",
+      "refreshStatusPostingButton",
+      "updateButtonStatusAndPost",
+      "setButtonsEnabledThenPost",
+    ])
+      expect([h, ...fiori(dateRow(["onNavToDetail", h]))]).toEqual([h, ...REFUSED]);
+  });
+  test("a button's name right after the verb or \"of\" still runs", () => {
+    for (const h of ["setPostButtonEnabled", "_toggleEnabledStatusOfEditDeleteButton", "setEditDeleteButtonsEnabled", "updateButtonState", "refreshButtonVisibility"])
+      expect([h, ...fiori(dateRow(["onNavToDetail", h]))]).toEqual([h, ...RUNS]);
+  });
+});
+
+describe("review: a technical name has a key's shape, and none of its parts writes or acts", () => {
+  test("a customer prefix glued on, words joined by _, a namespace with a verb, or a verb run together stays refused", () => {
+    for (const t of [
+      "ZBOOK_DOC", "ZRELEASE_ORDERS", "ZAPPROVE_ALL", "ZPAY_VENDORS", "ZDELETE_ALL", "ZACTIVATE_ALL", "ZCLEAR_OPEN_ITEMS", "/SCWM/PRDO_CONF",
+      "Reset_Password", "Drop_Table", "Revoke_Role", "Grant_Access", "Purge_Logs", "Open_Period", "Settle_Order", "Bill_Orders", "Pay_Now",
+      "Zahlen_Jetzt", "Uebernehmen_Alle", "Lösch_Alle", "Undo_Change", "Discard_Draft", "Edit_Mode", "Change_Order",
+      "Z_CANCELORDERS", "Z_REVERSEDOCS", "Z_BLOCKVENDOR", "Z_LOCKUSERS", "Z_UPDATEPRICES", "Z_PAYALL", "Z_CLEARALL", "Z_RESETPWD", "Z_BOOKINVOICE",
+      "Pay_Invoice", "Clear_Cache", "Z_RESET_ALL", "Z_CANCEL_ORDERS", "LOCK_USER", "UPDATE_PRICES", "BOOK_INVOICE", "Cancel_Order", "C_PayVendors", "Z_ZPAYALL",
+    ]) {
+      expect([t, ...fiori(link(t, ["(anonymous)"]))]).toEqual([t, ...REFUSED]);
+      expect([t, ...fiori(link(t, ["o"]))]).toEqual([t, ...REFUSED]);
+    }
+  });
+  test("keys that only name a view still run", () => {
+    for (const t of ["C_AcademicEventBookingQry", "BW4_PT_CHART_Q1", "C_ACMContrMTMLogEndOfDayQry", "/IWBEP/ADT_ASSIST", "I_SalesOrderItem", "ZC_MATERIAL_STOCK"])
+      expect([t, ...fiori(link(t, ["(anonymous)"]))]).toEqual([t, ...RUNS]);
+  });
+});
+
+describe("review: a link named for its own text runs only for a verb that only shows", () => {
+  test("Report…, Track…, List… and Monitor… stay refused", () => {
+    for (const t of ["Report as Spam", "Report Spam", "Report Time", "Report Hours", "Report Expense", "Report Absence", "Report Sick", "Report Damage", "Report Incident", "Report Problem", "Report Defect", "Track Time", "Track Object", "List Item", "Monitor Order"]) {
+      const h = `on${t.replace(/\s+/g, "")}Press`;
+      expect([t, ...fiori(link(t, [h]))]).toEqual([t, ...REFUSED]);
+    }
+  });
+  test("Show…, View…, Browse… still run", () => {
+    for (const t of ["Show Details", "View Orders", "Browse Catalog"]) expect([t, ...fiori(link(t, [`on${t.replace(/\s+/g, "")}Press`]))]).toEqual([t, ...RUNS]);
+  });
+});
+
+describe("review: the confirm of a select dialog runs only when its handlers name picking and its title gives nothing", () => {
+  const sel = (title: string, confirms: string[], text = "Select") => selectOk({ text }, { title, text: `${title} A B ${text} Cancel`, buttons: [text, "Cancel"], confirms });
+  test("titles that add, forward, delegate, share or name a person stay refused", () => {
+    for (const t of ["Add Members", "Forward To", "Delegate To", "Share With", "Add Tags", "Select Approver", "Select Substitute", "Select Recipients"]) {
+      expect([t, ...fiori(sel(t, ["onConfirm"]))]).toEqual([t, ...REFUSED]);
+      expect([t, ...fiori(sel(t, ["onSelectConfirm"]))]).toEqual([t, ...REFUSED]);
+    }
+    expect(fiori(sel("", ["onConfirm"]))).toEqual(REFUSED);
+    expect(fiori(sel("Weiterleiten an", ["onConfirm"], "OK"))).toEqual(REFUSED);
+  });
+  test("confirm handlers not named for picking stay refused", () => {
+    for (const title of ["Select Users", "Select Items"])
+      for (const h of ["onAddRoles", "onInviteUsers", "onNotifyUsers", "onGrantConfirm", "onShareConfirm", "onTransportObjects", "onMoveItems", "onLinkItems", "onAttachItems", "onMergeItems", "onReplaceItems", "onFollow", "addToCart", "(anonymous)", "o"])
+        expect([title, h, ...fiori(sel(title, [h]))]).toEqual([title, h, ...REFUSED]);
+  });
+  test("a value list confirmed by a picking handler still runs", () => {
+    expect(fiori(sel("Select Packages", ["catalogSelectConfirm"]))).toEqual(RUNS);
+    expect(fiori(sel("Select Currency", ["onValueHelpConfirm"], "OK"))).toEqual(RUNS);
+  });
+});

@@ -221,19 +221,35 @@ const handlerWrites = (h: string) => HANDLER_COMMIT.test(h) || !!commitWord(hand
 /** Verbs of a handler that sets how buttons look, and the words of that state. */
 const STATE_VERBS = new Set(["toggle", "set", "update", "adjust", "refresh", "reset", "enable", "disable"]);
 const STATE_WORDS = new Set(["enabled", "enable", "enablement", "disabled", "disable", "visible", "visibility", "state", "status", "states"]);
+const BUTTON_WORD = /^(button|buttons|btn|btns)$/;
+/** Words that may start the names of the buttons it sets: "…StatusOfEditDeleteButton". */
+const BUTTON_NAME_START = new Set(["of", "the", "all"]);
 /**
- * A handler named for setting which buttons are enabled or shown: a verb of STATE_VERBS first, a word of the state, and
- * "button(s)" ("_toggleEnabledStatusOfEditDeleteButton", "setButtonsEnabled"; which Manage Date Functions runs when a row is selected:
- * it only calls setEnabled on Edit and Delete; field test 0.8.2). The buttons it names are what it enables, not what it
- * does: they are judged when pressed. A second step ("…ButtonAndDelete", "…ButtonThenPost") is not this.
+ * A handler named for setting which buttons are enabled or shown: a verb of STATE_VERBS first, then only words of the
+ * state and the buttons it sets ("_toggleEnabledStatusOfEditDeleteButton", "setButtonsEnabled", "setPostButtonEnabled";
+ * which Manage Date Functions runs when a row is selected: it only calls setEnabled on Edit and Delete; field test 0.8.2).
+ * A button's name is the words right before "button", right after the verb or "of"; they are what it enables, not what
+ * it does: they are judged when pressed. Any other word ("…ButtonPostItem", "toggleReleaseStatusButton",
+ * "setStatusApprovedButtons", "…ButtonAndDelete") is not this.
  */
 const setsButtonState = (h: string) => {
   const w = handlerWords(h);
-  return (
-    w.length >= 3 && STATE_VERBS.has(w[0] ?? "") && w.some((x) => /^(button|buttons|btn|btns)$/.test(x)) && w.some((x) => STATE_WORDS.has(x)) && !w.some((x) => ALSO_WORD.has(x))
-  );
+  if (w.length < 3 || !STATE_VERBS.has(w[0] ?? "") || !w.some((x) => BUTTON_WORD.test(x)) || !w.some((x) => STATE_WORDS.has(x))) return false;
+  let name: string[] = [];
+  for (let i = 1; i < w.length; i++) {
+    const x = w[i] ?? "";
+    if (BUTTON_WORD.test(x)) {
+      // The name must start right after the verb or "of", and name a button ("Delete"), not a past or a doing ("Approved", "Posting").
+      const before = w[i - name.length - 1] ?? "";
+      if (name.length && ((i - name.length - 1 !== 0 && !BUTTON_NAME_START.has(before)) || name.some((n) => /(ed|ing)$/.test(n)))) return false;
+      name = [];
+    } else if (STATE_WORDS.has(x) || BUTTON_NAME_START.has(x)) {
+      // A name not followed by "button" names no button: "toggleReleaseStatusButton".
+      if (name.length) return false;
+    } else name.push(x);
+  }
+  return name.length === 0;
 };
-const ALSO_WORD = new Set(["and", "then", "also", "plus", "after", "before", "with"]);
 /**
  * The same, without the words of the event the handler answers: a SelectDialog's "onConfirm" or "handleValueHelpConfirm"
  * names its confirm, not a write; "onConfirmRelease" still writes.
@@ -288,24 +304,53 @@ const onlyMoves = (f: ControlFacts) =>
  */
 const minified = (h: string) => /^[A-Za-z_$][A-Za-z0-9_$]?$/.test(h);
 /**
+ * Verbs that write or act, as a technical name writes them: whole, or at the start of a part run together in capitals
+ * ("Z_PAYALL", "Z_RESETPWD"). Beyond the words of commitWord and actWord, which read text, not keys.
+ */
+const KEY_VERBS =
+  "save|create|crea|cre|post|delete|delet|del|submit|approve|approv|appr|reject|release|rel|activate|activat|commit|send|cancel|canc|reverse|revers|rev|block|unblock|lock|unlock|update|upd|pay|reset|clear|clr|book|drop|revoke|grant|purge|settle|bill|undo|discard|change|chg|edit|open|close|conf|confirm|transfer|move|copy|assign|add|remove|insert|ins|modify|mod|set|run|exec|execute|start|stop|kill|mass|upload|import|load|migrate|transport|archive|mail|print|notify|invite|share|forward|delegate|merge|replace|link|attach|generate|gen|calc|calculate|park|dunn|dun|write|process|trigger|sync|complete|finish|reopen|convert|split|sign|accept|decline|bulk|dispatch|ship|deliver|receive|issue|zahl|zahlen|loesch|losch|lösch|uebern|buch|buchen|storn|freig|anleg|aender|sperr|entsperr|sichern|weiterleiten|zuordnen|hinzufügen|freigeben|genehmigen"
+    .split("|")
+    .sort((x, y) => y.length - x.length);
+const KEY_VERB_SET = new Set(KEY_VERBS);
+/**
  * A technical name, as a list shows it for a key ("C_AcademicEventBookingQry", "BW4_PT_CHART_Q1", "/IWBEP/ADT_ASSIST"):
- * one token of letters and digits joined by "_" or "/", whose parts read as words name nothing that writes or acts,
- * and none starts like a write ("POST_DOCUMENT", "Release_All", "Z_RELEASEORDERS" are judged by their words).
+ * a namespace ("/IWBEP/") or a prefix of one to three capitals or digits and "_" ("C_", "BW4_", "Z_"), then letters
+ * and digits joined by "_" or "/". No part may write or act: read as words (commitWord, actWord), as a word of
+ * KEY_VERBS ("Z_PAY_ALL"), or, run together in capitals, starting with one ("Z_RELEASEORDERS", "Z_PAYALL", with a "Z" or
+ * "Y" before it). Words joined by "_" ("Pay_Now", "Open_Period") and a customer prefix glued on ("ZRELEASE_ORDERS") are
+ * no such name: judged as a button.
  */
 const technicalName = (t: string) => {
   const s = t.trim();
-  if (!/^(?=\S*[_/])(?=\S*\p{L})[\p{L}\p{N}_/.$-]+$/u.test(s)) return false;
-  const parts = handlerWords(s.replace(/[/.$-]/g, "_"));
-  // A part run together in capitals ("RELEASEORDERS") is no word to the table: its start is read too.
-  return !commitWord(parts.join(" ")) && !actWord(parts.join(" ")) && !parts.some((w) => COMMIT_STEM.test(w));
+  if (!/^(?:\/[A-Z0-9]+\/|[A-Z][A-Z0-9]{0,2}_)[\p{L}\p{N}_/]*$/u.test(s) || !/\p{L}/u.test(s.replace(/^\/[A-Z0-9]+\/|^[A-Z][A-Z0-9]{0,2}_/, ""))) return false;
+  const parts = handlerWords(s.replace(/[/]/g, "_"));
+  if (commitWord(parts.join(" ")) || actWord(parts.join(" ")) || parts.some((w) => COMMIT_STEM.test(w))) return false;
+  // Words with their case: a run of capitals stays one word ("RELEASEORDERS", "ACM" of "ACMContr").
+  const words = s
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(/[\s_/]+/)
+    .filter(Boolean);
+  return !words.some((w) => {
+    const l = w.toLowerCase();
+    if (KEY_VERB_SET.has(l)) return true;
+    if (!/^[\p{Lu}\p{N}]+$/u.test(w)) return false;
+    const bare = /^[zy]/.test(l) ? [l, l.slice(1)] : [l];
+    return bare.some((b) => KEY_VERBS.some((v) => v.length >= 3 && b.startsWith(v)));
+  });
 };
 /** What a link's press handler may add to the link's own text: "on…Press", "handle…LinkClicked". */
 const PRESS_WORDS = new Set(["press", "pressed", "click", "clicked", "tap", "link", "on", "handle"]);
 /** A word without its plural "s": "Services" and "onManageINAServicePress" name the same thing. */
 const singular = (w: string) => (w.length > 3 ? w.replace(/s$/, "") : w);
 /**
+ * The first words of a link's text that only show. Not DISPLAY_ACTIONS, made for an intent's action: as a link's
+ * text, "Report Time", "Track Time", "List Item" and "Monitor Order" may record.
+ */
+const LINK_SHOWS = new Set("display|show|view|manage|analyze|analyse|browse|explore|search|find|overview".split("|"));
+/**
  * A link whose press handler names nothing but the link's own text, and that text starts with a word that only shows
- * (DISPLAY_ACTIONS: "Manage Queries" with onManageQueriesPress, "Manage InA Services" with onManageINAServicePress,
+ * (LINK_SHOWS: "Manage Queries" with onManageQueriesPress, "Manage InA Services" with onManageINAServicePress,
  * field test 0.8.2; both only route to the app's list). A handler that adds a word ("onManageQueriesAndPublish") or a
  * text that writes or acts ("Manage and Release") is judged as a button.
  */
@@ -320,7 +365,7 @@ const namedForItsText = (f: ControlFacts, h: string) => {
   const named = handlerWords(h)
     .filter((w) => !PRESS_WORDS.has(w))
     .map(singular);
-  return DISPLAY_ACTIONS.has(own[0] ?? "") && own.length === named.length && own.every((w, i) => w === named[i]);
+  return LINK_SHOWS.has(own[0] ?? "") && own.length === named.length && own.every((w, i) => w === named[i]);
 };
 /** A smart link's own press handler, which opens its popover of navigation targets (sap.ui.comp: init attaches _linkPressed). */
 const smartLinkOwn = (f: ControlFacts, h: string) => f.type === "sap.ui.comp.navpopover.SmartLink" && h === "_linkPressed";
@@ -524,6 +569,32 @@ function selectDialogWrites(f: ControlFacts): boolean {
     (d.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))
   );
 }
+/** Words of a confirm handler that only takes what was picked: "catalogSelectConfirm", "onValueHelpConfirm". */
+const PICK_WORDS = new Set("select|selection|selected|choose|chosen|pick|picked|filter|filters|catalog|catalogs|value|values|help|vh|f4".split("|"));
+const PICK_OTHER = new Set("confirm|confirmed|ok|dialog|dlg|press|pressed|list|item|items".split("|"));
+/** Who a dialog's choice may give a task or a right to: "Select Approver", "Select Users". */
+const PERSON_WORDS = new Set(
+  "approver|approvers|substitute|substitutes|recipient|recipients|user|users|member|members|role|roles|owner|owners|processor|processors|agent|agents|responsible|assignee|assignees|reviewer|reviewers|person|persons|people|employee|employees|team|group|groups|genehmiger|vertreter|empfänger|benutzer|mitglieder|rolle|rollen".split("|"),
+);
+/**
+ * A SelectDialog whose confirm only takes the choice: every confirm handler named for picking and nothing else
+ * ("catalogSelectConfirm"; "onConfirm" names nothing), and a title with no verb of KEY_VERBS and no one a choice may give
+ * something to ("Add Members", "Forward To", "Select Approver").
+ */
+function selectDialogOnlyPicks(f: ControlFacts): boolean {
+  const d = f.dialog;
+  if (!d || !Array.isArray(d.confirms)) return false;
+  const title = (d.title ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (title.some((w) => KEY_VERB_SET.has(w) || PERSON_WORDS.has(w))) return false;
+  return d.confirms.every((h) => {
+    if (h === ANONYMOUS || minified(h)) return false;
+    const w = handlerWords(h);
+    return w.some((x) => PICK_WORDS.has(x)) && w.every((x) => PICK_WORDS.has(x) || PICK_OTHER.has(x));
+  });
+}
 /** A barcode scanner button's text. */
 const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
 /** The only words a scan handler's name may hold: a word it lacks ("onScanReceive", "onScanGoodsReceipt") may post. */
@@ -605,8 +676,8 @@ export const RULES: Rule[] = [
   { name: "entry of a select dialog that writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && !!f.dialog && /SelectDialog$/.test(kindOf(f.dialog)) && !f.inValueHelp && selectDialogWrites(f) },
   // Its confirm button ("Select", "OK") of a multi-select one confirms the same choice (Intelligent Scenario
   // Management's "Select Packages" filter value list: catalogSelectConfirm puts the packages into the filter field;
-  // field test 0.8.2). Only where the reader named the confirm handlers, none of the button's own writes, and nothing
-  // in the dialog asks.
+  // field test 0.8.2). Only where the reader named the confirm handlers, each named for picking, the title gives
+  // nothing to no one (selectDialogOnlyPicks), none of the button's own handlers writes, and nothing in the dialog asks.
   {
     name: "confirms a select dialog that only picks",
     risk: "navigate",
@@ -618,7 +689,8 @@ export const RULES: Rule[] = [
       (agrees(f, ctx) || (safeWord(ctx.language, f.text) === "choose or select" && !actWord(f.text) && !commitText(f.text))) &&
       !(f.handlers ?? []).some((h) => handlerWrites(h) || !!actWord(handlerWords(h).join(" "))) &&
       !asks(f, ctx) &&
-      !selectDialogWrites(f),
+      !selectDialogWrites(f) &&
+      selectDialogOnlyPicks(f),
   },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },

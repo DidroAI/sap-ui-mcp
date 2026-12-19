@@ -331,15 +331,18 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   decode, is a write;
 - a link whose press handler is not named for navigation (`onPress`,
   `onItemPress`), or has no name, is a write, unless the link shows a value
-  (a number, an amount, or a technical name such as `C_SalesOrderQry`), or
-  the handler names only the link's own text and that text only shows
-  ("Manage Queries", `onManageQueriesPress`);
+  (a number, an amount, or a technical name such as `C_SalesOrderQry` with
+  no part that writes or acts), or the handler names only the link's own
+  text and that text only shows ("Manage Queries", `onManageQueriesPress`;
+  not "Report Time");
 - a page's own message button (a count with a message icon, its handler
   named for the messages) only shows the messages;
 - the Select or OK of a SelectDialog runs the dialog's confirm: it is a
   write when the dialog, a button of it or its confirm handler names a write
-  or an act ("Assign Processor", `onAssignEmployee`), and only picks values
-  otherwise;
+  or an act ("Assign Processor", `onAssignEmployee`). It only picks values
+  when every confirm handler is named for picking (`catalogSelectConfirm`)
+  and the title gives nothing to no one (not "Add Members", "Select
+  Approver");
 - `set`, `combo` and `check` on a field whose change or select handler is
   named for a write (`onApprove`) are writes;
 - in a dialog or popover not known to be safe, every button of its own but
