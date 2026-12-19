@@ -152,9 +152,9 @@ jobs:
           SPEC: ${{ needs.package.outputs.spec }}
           VERSION: ${{ needs.package.outputs.version }}
           PACKED: ${{ needs.package.outputs.packed }}
-          RUNNER_NAME: ${{ matrix.runner }}
+          SMOKE_RUNNER: ${{ matrix.runner }}
         run: |
-          args=(--runner "$RUNNER_NAME")
+          args=(--runner "$SMOKE_RUNNER")
           if [ "$PACKED" = true ]; then args+=(--spec "$RUNNER_TEMP/packed/sap-ui-automation.tgz"); else args+=(--spec "$SPEC" --version "$VERSION"); fi
-          if [ "$RUNNER_NAME" = npx ]; then args+=(--chrome "$CHROME"); else args+=(--steps version,setup,mcp); fi
+          if [ "$SMOKE_RUNNER" = npx ]; then args+=(--chrome "$CHROME"); else args+=(--steps version,setup,mcp); fi
           node scripts/install-smoke.mjs "${args[@]}"
