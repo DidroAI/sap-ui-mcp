@@ -191,13 +191,30 @@ export async function tableScreenRow(session: WebGuiSession, sid: string, row: n
   if (!at) throw new ActionError(`No table control ${sid} on this screen.`);
   if (at.total !== undefined && row >= at.total) throw new ActionError(`row ${row}: ${sid} has ${at.total} rows (0 to ${at.total - 1}).`);
   let scrolled = "";
-  const shown = (a: NonNullable<typeof at>) => row >= a.first && (a.visible === undefined || row < a.first + a.visible);
-  if (!shown(at)) {
+  // A scrollbar that does not say how many rows show ("visible ?": the value list of a characteristic in VA21, live
+  // 2026-12-19): as many as the view has screen rows of cells for. Else a row below them was taken as shown, and
+  // its cell was not found.
+  const drawn = (v: string) => {
+    const rows = v.split("\n").flatMap((l) => {
+      const m = TABLE_CELL.exec(l);
+      return m && m[1] === sid ? [Number(m[5])] : [];
+    });
+    return rows.length ? Math.max(...rows) + 1 : undefined;
+  };
+  const shown = (a: NonNullable<typeof at>, v: string) => {
+    const visible = a.visible ?? drawn(v);
+    return row >= a.first && (visible === undefined || row < a.first + visible);
+  };
+  if (!shown(at, view)) {
     const sc = await scrollTo(session, sid, row);
     view = await look(session);
     at = tableAt(view, sid) ?? at;
     if (typeof sc !== "string") scrolled = scrolledNote({ ...sc, first: at.first });
-    if (!shown(at)) throw new ActionError(`row ${row} of ${sid} could not be scrolled into view (the table shows rows ${at.first} to ${at.first + (at.visible ?? 1) - 1}).`);
+    if (!shown(at, view)) {
+      const n = at.visible ?? drawn(view);
+      const shows = n === undefined ? "" : ` (the table shows rows ${at.first} to ${at.first + n - 1}${at.visible === undefined ? ", the last rows with cells: the rows after them are empty" : ""})`;
+      throw new ActionError(`row ${row} of ${sid} could not be scrolled into view${shows}.`);
+    }
   }
   return { vrow: row - at.first, first: at.first, view, scrolled };
 }

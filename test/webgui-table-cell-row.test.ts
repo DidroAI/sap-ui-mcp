@@ -143,3 +143,47 @@ describe.skipIf(!exe)("Web GUI: a table cell id with a row (#236), in a browser"
     expect(await refusal(act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 40 }))).toBe(`row 40: ${T} has 40 rows (0 to 39).`);
   });
 });
+
+// The value list of a characteristic in VA21 (live 2026-12-19, Web GUI ECC): its scrollbar has no key 3, so the view
+// says "visible ?" (its object still knows the page: iLargeChange). Row 12 was taken as shown and failed with "has no
+// cell in column 0 on the screen".
+const NO_VISIBLE = PAGE.replaceAll(",3:10", "").replace("function UCF_Scrollbar() { this.pos = 1; }", "function UCF_Scrollbar() { this.pos = 1; this.iLargeChange = 10; }");
+
+describe.skipIf(!exe)("Web GUI: a table cell id with a row, when the scrollbar does not say how many rows show", () => {
+  let context: BrowserContext;
+  let page: Page;
+  const NOTE = /\n(?:Nothing was sent to SAP for this action|\(Set in the page: SAP gets it|\(Done in the page)[^\n]*$/;
+  const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await webguiActInFrame(page.mainFrame(), a)).replace(NOTE, "");
+  const state = () => page.evaluate(() => ({ first: (window as unknown as { first: number }).first, chosen: (window as unknown as { chosen: number }).chosen }));
+  beforeAll(async () => {
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
+    fastWebGuiFrame(page.mainFrame());
+    await page.setContent(NO_VISIBLE);
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("the view says visible ?, and row 12 is scrolled to and selected", async () => {
+    expect(NO_VISIBLE).not.toContain(",3:10");
+    expect(NO_VISIBLE).toContain("this.iLargeChange = 10;");
+    const out = await act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 12 });
+    expect((await state()).chosen).toBe(12);
+    expect((await state()).first).toBeGreaterThan(2);
+    expect(out).toContain(`(row 12 of ${T}, as "row" says: the cell id named row 0) (scrolled to it:`);
+  });
+
+  test("the last row is scrolled to and selected", async () => {
+    const out = await act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 39 });
+    expect(out).toContain("(row 39 of");
+    expect((await state()).chosen).toBe(39);
+  });
+
+  test("a row among the drawn ones is not scrolled to", async () => {
+    const first = (await state()).first;
+    const out = await act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: first + 9 });
+    expect((await state()).chosen).toBe(first + 9);
+    expect((await state()).first).toBe(first);
+    expect(out).not.toContain("scrolled");
+  });
+});
