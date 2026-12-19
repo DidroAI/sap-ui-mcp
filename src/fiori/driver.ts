@@ -987,6 +987,11 @@ export class FioriDriver implements Driver {
   private handedOver: Set<string> | undefined;
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
+  /**
+   * The launchpad's dirty flag was clear when the session first put input in the Web Dynpro app (wdaInput): a flag on
+   * since then is the session's input alone, which leaving may discard.
+   */
+  private wdaOwnOnly = false;
 
   constructor(
     private tab: ChromeTab,
@@ -2006,7 +2011,7 @@ export class FioriDriver implements Driver {
 
   private async act0(action: Action): Promise<string> {
     // Leaving a draft (Back, the back button, another app) keeps it on the server: the answer says so.
-    const leaves = action.do === "open" || (action.do === "key" && keyOf(action)?.name === "back") || ((action.do === "press" || action.do === "click") && LEAVES_PAGE.test(String(action.id ?? "")));
+    const leaves = action.do === "open" || (action.do === "key" && keyOf(action)?.name === "back") || ((action.do === "press" || action.do === "click") && LEAVES_PAGE.test(String(action.id ?? "").trim().replace(/^#/, "")));
     if (leaves) {
       const before = await this.draft();
       // Back is guarded where it goes to the launchpad (act1): in a Web GUI frame it is SAP's own F3.
@@ -2019,30 +2024,47 @@ export class FioriDriver implements Driver {
   /**
    * Back, or the launchpad's back or home button: leaving an app with unsaved input the launchpad knows of raises its
    * browser question ("This page contains unsaved data ..."), which blocks the tab until it is answered (live S/4
-   * 2026-12-19: Back hung more than 90 s, then every call said the tab does not answer). Whether that input is lost is
-   * the user's to decide: with the launchpad's dirty flag on, nothing is pressed; a question that comes anyway is
-   * answered Cancel (the app stays, nothing is lost), and said.
+   * 2026-12-19: Back hung more than 90 s, then every call said the tab does not answer). Whether the user's input is
+   * lost is the user's to decide: with the launchpad's dirty flag on, nothing is pressed; a question that comes anyway
+   * is answered Cancel (the app stays, nothing is lost), and said. Input that is the session's alone (wdaOwnOnly) is
+   * the session's to discard: the question is answered OK, and said. Any other dialog is closed and said.
    */
   private async leaving(action: Action, run: () => Promise<string>): Promise<string> {
     const what = action.do === "key" ? "key Back" : `${action.do} ${String(action.id ?? "").slice(0, 80)}`;
-    if (await this.launchpadDirty()) throw new ActionError(leaveText(what));
-    const dialogs: string[] = [];
+    const own = this.wdaInput && this.wdaOwnOnly;
+    if ((await this.launchpadDirty()) && !own) throw new ActionError(leaveText(what));
+    const href = () => within(this.page.mainFrame().evaluate(() => location.href).catch(() => undefined), 3000, undefined);
+    const from = await href();
+    const asked: string[] = [];
+    const other: string[] = [];
     const onDialog = (d: Dialog) => {
-      dialogs.push(d.message().replace(/\s+/g, " ").trim());
-      void d.dismiss().catch(() => {});
+      const text = d.message().replace(/\s+/g, " ").trim();
+      // The leave question is a confirm (or the page's beforeunload); an alert closed is an OK.
+      const leaveQuestion = d.type() === "confirm" || d.type() === "beforeunload";
+      (leaveQuestion ? asked : other).push(text);
+      void (leaveQuestion && own ? d.accept() : d.dismiss()).catch(() => {});
     };
     const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
     if (listens) this.page.on("dialog", onDialog);
+    let said: string;
     try {
-      const said = await run();
-      if (dialogs.length) throw new ActionError(leaveText(what, dialogs));
-      return said;
+      said = await run();
     } catch (e) {
-      if (dialogs.length) throw new ActionError(leaveText(what, dialogs));
+      if (asked.length && !own) throw new ActionError(leaveText(what, asked));
       throw e;
     } finally {
       if (listens) this.page.off("dialog", onDialog);
     }
+    const left = from !== undefined && (await href()) !== from;
+    if (asked.length && !own && !left) throw new ActionError(leaveText(what, asked));
+    if (left) this.wdaInput = this.wdaOwnOnly = false;
+    const quote = (ds: string[]) => ds.map((d) => `"${d.slice(0, 160)}"`).join(", ");
+    const notes = [
+      asked.length && own ? `the launchpad asked ${quote(asked)}; the input in the app was the session's own (set since it was opened), so the server answered OK and that input was discarded` : "",
+      asked.length && !own ? `the launchpad asked ${quote(asked)}; the server answered Cancel, yet the app was left` : "",
+      other.length ? `the browser showed ${quote(other)} (closed by the server)` : "",
+    ].filter(Boolean);
+    return notes.length ? `${said} (${notes.join("; ")})` : said;
   }
 
   /** Does the launchpad's dirty flag say the app holds unsaved input? Only a flag that answers true counts. */
@@ -2065,7 +2087,10 @@ export class FioriDriver implements Driver {
     if (wdf) {
       await this.checkedFrame();
       this.actInFrame = true;
-      if (WDA_INPUT.has(action.do)) this.wdaInput = true;
+      if (WDA_INPUT.has(action.do)) {
+        if (!this.wdaInput) this.wdaOwnOnly = !(await this.launchpadDirty());
+        this.wdaInput = true;
+      }
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
@@ -2414,7 +2439,7 @@ export class FioriDriver implements Driver {
           // The app shown before was left for the transaction already.
           const said = await this.reloadAt(or);
           if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
-          this.wdaInput = false;
+          this.wdaInput = this.wdaOwnOnly = false;
           return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}${wdaKeyNote(action)}; ${said}`;
         }
         throw new ActionError(openDialogText(app, dialogs));
@@ -2440,7 +2465,7 @@ export class FioriDriver implements Driver {
         if (reloaded === undefined) throw new ActionError(`open ${app}: the launchpad did not open it, not even in the tab reloaded at its address. ${STUCK(app)}`);
       }
       // The app on screen was left: the session's input in it went with it.
-      if (r === "OK" || again || reloaded !== undefined) this.wdaInput = false;
+      if (r === "OK" || again || reloaded !== undefined) this.wdaInput = this.wdaOwnOnly = false;
       // A Web Dynpro app opens at its first screen: a key the agent gave with its name is said as not used (SAP-176).
       const at = /^#?Shell-startWDA\?/i.test(app) ? `${app}${wdaKeyNote(action)}` : app;
       if (action.key !== undefined && at === app) return await this.openObject(app, action.key as string | Record<string, string>);
