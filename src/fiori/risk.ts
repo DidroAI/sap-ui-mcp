@@ -760,8 +760,29 @@ const SC = "(?:;|%(?:25)*3b)";
  * FCODE, SY-UCOMM, DYNP_OKCODE, BDC_OKCODE) and keeps the address a function code (SAP-200). The value a plain word or number.
  */
 const START_FIELD = `(?:UITYPE|(?!SYST?-)[A-Z][A-Z0-9_]*-(?:${["EBELN", "VBELN", "BELNR", "BUKRS", "GJAHR", "MATNR", "WERKS", "KUNNR", "LIFNR", "AUFNR", "QMNUM", "EQUNR", "BANFN", "MBLNR", "MJAHR"].join("|")}))${EQ}[A-Z0-9_.-]*`;
-const DISPLAY_START = new RegExp(`((?:sap-ui2-tcode|~?transaction)=)(?:\\*|%2a)([A-Z0-9_]+)((?:${SP}+${START_FIELD}(?:${SC}${SP}*${START_FIELD})*${SC}?)?${SP}*)(?=&|#|$)`, "gi");
-const withoutDisplayStart = (t: string) => t.replace(DISPLAY_START, (m: string, key: string, code: string, fields: string) => (displayTransaction(code) ? `${key}${code}${fields}` : m));
+/**
+ * The first screen skipped with its Enter, by function code: "DYNP_NO1ST=1;DYNP_OKCODE=ENT2", as the launchpad's
+ * #SalesOrder-display starts VA03 ("*VA03 DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=5636", release check 0.8.2). ENT2 is
+ * the Enter of the sales document's initial screen (SAPMV45A): it opens the document named in its key field, for display
+ * in a display transaction (ENTER_CODES). Any other code, a second code or another transaction keeps the address a
+ * function code.
+ */
+const NO1ST = `DYNP_NO1ST${EQ}1`;
+const ENTER_OKCODE = `DYNP_OKCODE${EQ}([A-Z0-9_]+)`;
+const ENTER_CODES: ReadonlyMap<string, string> = new Map(["VA03", "VA13", "VA23"].map((t) => [t, "ENT2"]));
+const START_ITEM = `(?:${START_FIELD}|${NO1ST}|${ENTER_OKCODE})`;
+const DISPLAY_START = new RegExp(`((?:sap-ui2-tcode|~?transaction)=)(?:\\*|%2a)([A-Z0-9_]+)((?:${SP}+${START_ITEM}(?:${SC}${SP}*${START_ITEM})*${SC}?)?${SP}*)(?=&|#|$)`, "gi");
+const ENTER_OKCODE_G = new RegExp(ENTER_OKCODE, "gi");
+const NO1ST_G = new RegExp(NO1ST, "gi");
+const withoutDisplayStart = (t: string) =>
+  t.replace(DISPLAY_START, (m: string, key: string, code: string, fields: string) => {
+    if (!displayTransaction(code)) return m;
+    const codes = [...fields.matchAll(ENTER_OKCODE_G)].map((c) => (c[1] ?? "").toUpperCase());
+    // At most one function code, the transaction's own Enter (ENTER_CODES); the first screen skipped only with it.
+    if (codes.length > 1 || (codes.length === 1 && ENTER_CODES.get(code.toUpperCase()) !== codes[0])) return m;
+    if (!codes.length && new RegExp(NO1ST, "i").test(fields)) return m;
+    return `${key}${code}${fields.replace(ENTER_OKCODE_G, "").replace(NO1ST_G, "")}`;
+  });
 
 /**
  * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a

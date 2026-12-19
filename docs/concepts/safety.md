@@ -312,7 +312,8 @@ itself (Edit and Create are refused); the draft the user opens when the
 agent hands Edit or Create over to them is the session's to fill in, unless
 the agent itself moved on before the user opened it. Opening an app is
 navigation; an intent that
-carries a function code for a transaction (`DYNP_OKCODE`), or that opens
+carries a function code for a transaction (`DYNP_OKCODE`; not VA03's own
+Enter, `ENT2`, which opens the order for display), or that opens
 edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
 does an intent the launchpad starts in edit or create mode by its target
 mapping's default parameters: the URL it resolves to is judged too, and an

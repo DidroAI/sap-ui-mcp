@@ -976,6 +976,31 @@ export function asksToDisplay(language: string | undefined | null, text: string 
   return !commitWord(t) && !questions.some((q) => actWord(q));
 }
 
+/**
+ * View maintenance's "Locked Data" popup (SM30, OVAK...; release check 0.8.2): "The data is locked by user X and can be
+ * displayed only. Do you want to display locked data?" ("Die Daten sind durch Benutzer X gesperrt und können nur angezeigt
+ * werden. Gesperrte Daten anzeigen?"). Another session holds the lock, so SAP offers display mode only: Yes opens the
+ * data for display, No goes back. The text must say both (locked, display only), its only question must be exactly that
+ * one, and no word in it may write or act. English and German only.
+ */
+const LOCKED_DISPLAY_RE = /(?<![\p{L}])(?:locked(?![\p{L}])[^?]*(?<![\p{L}])(?:can|may)\s+(?:only\s+)?be\s+displayed|gesperrt(?![\p{L}])[^?]*(?<![\p{L}])nur\s+angezeigt)(?![\p{L}])/iu;
+const LOCKED_QUESTION_RE = /(?<![\p{L}])(?:(?:do|would)\s+you\s+(?:want|like)\s+to\s+display\s+(?:the\s+)?locked\s+data|(?:(?:möchten|wollen)\s+sie\s+(?:die\s+)?gesperrten\s+daten|gesperrte\s+daten)\s+anzeigen)\s*\?/iu;
+export function locksDisplayOnly(language: string | undefined | null, text: string | undefined): boolean {
+  if (!["EN", "DE"].includes((language ?? "").trim().toUpperCase())) return false;
+  const t = clean(text).replace(/\s+/g, " ");
+  if ((t.match(/\?/g) ?? []).length !== 1 || !LOCKED_QUESTION_RE.test(t) || !LOCKED_DISPLAY_RE.test(t)) return false;
+  return !commitWord(t) && !actWord(t);
+}
+
+/**
+ * The names of a release procedure's settings: "Release Groups", "Release Codes", "Release indicator", "Release
+ * Strategies" (the IMG activities of purchasing's release procedure, release check 0.8.2), "Freigabestrategie". There
+ * "release" is the procedure the setting belongs to, not the act. Taken out, the rest of the text is read as usual:
+ * "Release Strategies and Release" still releases.
+ */
+const RELEASE_SETTINGS_RE = /(?<![\p{L}\p{N}])(?:release\s+(?:groups?|codes?|indicators?|strateg(?:y|ies)|classes|prerequisites?)|freigabe(?:gruppen?|codes?|kennzeichen|strategien?|klassen?|voraussetzungen?))(?![\p{L}\p{N}])/giu;
+export const withoutReleaseSettings = (text: string): string => text.replace(RELEASE_SETTINGS_RE, " ");
+
 /** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
 export function changeTitle(language: string | undefined | null, title: string | undefined): boolean {
   return languageCovered(language) && CHANGE_TITLE_RE.test(clean(title));

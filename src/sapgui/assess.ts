@@ -28,12 +28,12 @@
  *
  * The tables are in core/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, menuCodeEntry, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -151,6 +151,35 @@ function valueHelpCriteria(screen: Screen, w: Screen["windows"][number]): boolea
   return screen.program === "SAPLSDH4" || w.controls.some((c) => c.name === "DDSHF4CTRL-MAXRECORDS" || c.id.includes(":SAPLSDH4:"));
 }
 
+/**
+ * The IMG's "Select Activity" popup (SAPLDSYH, SIMG/SPRO, where one node has several activities): a table of activity
+ * names (I_TSTCT-TTEXT, the texts of their transactions). Its cells name activities, they ask nothing; Choose (F2, a
+ * double-click, Enter) starts the activity of a row, in its own transaction, where the guard judges again (release
+ * check 0.8.2: "Release Strategies" was refused for the word "Release" in its rows). The cells of the active popup.
+ */
+const IMG_ACTIVITY_CELL = /\/usr\/tblSAPLDSYHTCODES\/txtI_TSTCT-TTEXT\[\d+,\d+\]$/;
+const imgActivityCells = (screen: Screen): Control[] => screen.windows.find((x) => x.id === screen.activeWindow && x.id !== "wnd[0]")?.controls.filter((c) => IMG_ACTIVITY_CELL.test(c.id)) ?? [];
+
+/**
+ * Choosing an IMG activity (imgActivityCells): judged by the names of the rows it may start, the row double-clicked, or
+ * every row where the row is not known (Choose, Enter). A name that writes ("Release Purchase Orders", "Delete
+ * Transaction Data") is refused, as the popup's question was before; a release procedure's setting ("Release
+ * Strategies": withoutReleaseSettings) is no release. Act words ("Assign...", "Copy Control", "Workflow", "Output") do
+ * not refuse: the activity starts in its own transaction, where each action is judged again. Undefined where the
+ * active popup is no such list.
+ */
+function imgActivityChoice(screen: Screen, how: string, chosen?: Control): Assessment | undefined {
+  const cells = imgActivityCells(screen);
+  if (!cells.length || (chosen && !cells.includes(chosen))) return undefined;
+  for (const c of chosen ? [chosen] : cells) {
+    const name = clean(c.text);
+    if (!name || !commitWord(withoutReleaseSettings(name))) continue;
+    // With no row known (Choose, Enter), the cursor may be on any row: say so, do not name this one as the choice.
+    return commit(chosen ? `${how} chooses the IMG activity "${short(name)}"` : `${how} may choose the IMG activity "${short(name)}": the cursor's row is not known`);
+  }
+  return { risk: "navigate", reason: `${how} starts ${chosen ? `the IMG activity "${short(clean(chosen.text))}"` : "an IMG activity"}, in its own transaction, where each action is judged again` };
+}
+
 /** The question of the active popup, when it asks whether to save, post, delete... */
 export function commitQuestion(screen: Screen): string | undefined {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
@@ -166,7 +195,8 @@ export function commitQuestion(screen: Screen): string | undefined {
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(screen.language, w.title);
-  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && isTableCell(c.id))).map((c) => clean(c.text));
+  // The IMG's Select Activity popup lists activity names (imgActivityCells): judged when one is chosen (imgActivityChoice).
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id)).map((c) => clean(c.text));
   // A popup titled like the main window carries the transaction's name, not a question.
   const own = clean(w.title) !== clean(screen.windows.find((x) => x.id === "wnd[0]")?.title);
   const question = [own ? w.title : "", ...texts].filter(Boolean).join(" ").replace(/\s+/g, " ");
@@ -191,6 +221,25 @@ function unreadCancelEntry(screen: Screen): boolean {
   if (!viewers.length || viewers.some((c) => clean(c.text))) return false;
   const rest = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiShell" && c.id !== w.id).map((c) => clean(c.text)).join(" ");
   return !/\p{N}{3,}/u.test(rest) && !commitWord(rest) && !actWord(rest);
+}
+
+/**
+ * Yes in the body of the active popup that says another session locked the data, so it can be displayed only, and asks
+ * only whether to display it (core/words.ts locksDisplayOnly: view maintenance's "Locked Data"), as Web GUI's rule. Only
+ * where the question was read: SAP GUI scripting does not read the HTML viewer POPUP_TO_CONFIRM may write it in, and an
+ * unread question stays refused. The popup's title names nothing that writes or acts, and it offers no Save.
+ */
+function lockedDataYes(screen: Screen, b: Control): boolean {
+  const w = screen.windows.find((x) => x.id === screen.activeWindow);
+  if (!w || w.id === "wnd[0]" || !b.id.startsWith(`${w.id}/usr/`) || commitWord(w.title) || actWord(w.title)) return false;
+  if (!yesText().test(withoutShortcut(b.text).trim() || withoutShortcut(b.tip).trim())) return false;
+  const says = w.controls.filter((c) => c.id !== w.id && c.type !== "GuiButton").map((c) => clean(c.text)).join(" ");
+  if (!locksDisplayOnly(screen.language, says)) return false;
+  return !w.controls.some((c) => {
+    if (c.type !== "GuiButton" || c.changeable === false) return false;
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return key !== undefined && SAVE_VKEYS.has(key);
+  });
 }
 
 /** The refusal of Yes (or Enter) on an unread "Cancel Entry" popup: what it is known to ask, and the way out without it. */
@@ -392,6 +441,11 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   // FB03's "Document Header" popup: its Enter, "Continue/Confirm", goes on from a popup over a screen that only displays.
   if (displayPopupEnter(screen, b)) return { risk: "navigate", reason: `${named} goes on from a popup over a screen that only displays` };
   if (commitWord(b.text, b.tip)) return commit(named);
+  // Choose (F2) or Enter on the IMG's Select Activity popup: every row counts, the cursor's is not known (imgActivityChoice).
+  const activity = b.id.startsWith(`${screen.activeWindow}/`) && (key === 2 || key === 0) ? imgActivityChoice(screen, named) : undefined;
+  if (activity?.risk === "commit") return activity;
+  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (lockedDataYes).
+  if (lockedDataYes(screen, b)) return { risk: "navigate", reason: `${named} opens data another session locked, for display only` };
   const question = commitQuestion(screen);
   // "Delete the item?" on the first popup over a new, unsaved document (deletesLines).
   if (question && screen.activeWindow === "wnd[1]" && b.id.startsWith("wnd[1]/") && !declines(screen, b) && deletesLines(screen.language, popupText(screen, "wnd[1]")) && draftScreen(screen))
@@ -638,6 +692,9 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
   if (question && !endsLogon(question) && unreadCancelEntry(screen)) return { ...commit(`Enter on the popup "${short(question)}"`), refusal: cancelEntryRefusal(screen, `Enter on the popup "${short(question)}"`) };
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
+  // Enter or F2 on the IMG's Select Activity popup chooses the row of the cursor, which is not known: every row counts.
+  const activity = (n === 0 || n === 2) && windowId === screen.activeWindow ? imgActivityChoice(screen, how) : undefined;
+  if (activity?.risk === "commit") return activity;
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
   // F8 with no button is Execute only on a selection screen: elsewhere the program may bind anything to it unseen.
   // There, and Enter on a popup's selection screen, it writes where the report updates (updateRun).
@@ -866,6 +923,10 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
     case "click":
     case "select":
     case "dblclick": {
+      // A double-click on a row of the IMG's Select Activity popup chooses that row's activity (imgActivityChoice), unless
+      // the popup also asks a question.
+      const activity = action.do === "dblclick" && target && !commitQuestion(screen) ? imgActivityChoice(screen, "double-click (F2)", target) : undefined;
+      if (activity) return activity;
       // A double-click reaches SAP as F2 (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
       const f2 = sendsF2(action, target) ? assessKey(screen, active, 2, "double-click (F2)") : undefined;
       const or = (a: Assessment): Assessment => (f2?.risk === "commit" ? f2 : a);

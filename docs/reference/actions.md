@@ -457,11 +457,13 @@ part of the app's address after `#`, with parameters if needed.
   checked against the intent (and, for `#Shell-startGUI?sap-ui2-tcode=...`,
   against the decoded transaction code as well). An intent that carries a
   function code or skip-first-screen parameter (`DYNP_OKCODE`, `okcode`,
-  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write, and
-  so does an address that opens edit mode (`preferredMode=edit` or
-  `create`, `change_mode=EDIT`, a draft's key such as
-  `IsActiveEntity=false`), written or added by the launchpad's target
-  mapping.
+  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write,
+  except a transaction that only displays started with screen fields
+  (`*ME23N UITYPE=advancedNoPar;`) or with its own Enter
+  (`*VA03 DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=...`). So does an
+  address that opens edit mode (`preferredMode=edit` or `create`,
+  `change_mode=EDIT`, a draft's key such as `IsActiveEntity=false`),
+  written or added by the launchpad's target mapping.
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
 - On a Web Dynpro tab, opens an application by its name at its first
