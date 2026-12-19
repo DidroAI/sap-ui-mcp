@@ -37,7 +37,12 @@ function markOf(view: string): Mark {
     // One tab a line (SAP GUI's full view), or a strip's tabs on one line: "Sales {tabpT\01} (selected), Item overview {…}".
     const one = /^\S+ {2}tab {2}(.*) \(selected\)$/.exec(line);
     if (one?.[1]) tabs.push(one[1].trim());
-    if (/^\S+ {2}tabs {2}/.test(line)) for (const m of line.matchAll(/(?:^\S+ {2}tabs {2}|, )([^,{}]+?) \{[^}]*\} \(selected\)/g)) if (m[1]) tabs.push(m[1].trim());
+    // Split at ", " and each part matched alone, anchored: one regex over the whole line backtracks on long lines (CodeQL).
+    const strip = /^\S+ {2}tabs {2}(.*)$/.exec(line)?.[1];
+    for (const part of strip ? strip.split(", ") : []) {
+      const name = /^([^,{}]+) \{[^{}]*\} \(selected\)$/.exec(part)?.[1]?.trim();
+      if (name) tabs.push(name);
+    }
     const s = /^\S+ {2}status {2}(.*)$/.exec(line);
     if (s?.[1]) status = s[1].trim();
   }

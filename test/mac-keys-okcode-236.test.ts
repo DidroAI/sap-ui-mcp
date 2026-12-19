@@ -269,4 +269,11 @@ describe("#236 (2): the answer says what a function code did", () => {
     expect(codeOutcome("okcode UER1", before, before)).toContain("the screen is as it was");
     expect(codeOutcome("okcode UER1", "", before)).toBe("");
   });
+
+  test("a long tab strip line is read in linear time", () => {
+    const long = `tabsX  tabs  ${", + {{".repeat(50_000)}`;
+    const t = performance.now();
+    expect(codeOutcome("okcode UER1", `${before}\n${long}`, `${before}\n${long}x`)).toContain("the screen is as it was");
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
 });
