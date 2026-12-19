@@ -192,6 +192,13 @@ describe("ui5Look: the page named as shown, tiles without placeholder numbers", 
     g.sap.ushell = { Container: { getService: () => ({ getCurrentApplication: () => ({ homePage: true }) }) } };
     expect(ui5Look({ compact: true }).split("\n")[0]).toBe("PAGE App Finder (#Shell-appfinder)");
   });
+  test("a spaces page, which the shell reports as its home, is named as opened (release check 2026-12-18)", () => {
+    const hash = "#Launchpad-openFLPPage?pageId=SAP_PRC_PG_PO_PROCESSING&spaceId=SAP_PRC_SP_PURCHASING";
+    installPage([new FakeControl({ type: "sap.m.Title", id: "t", props: { text: "Purchase Order Processing" } })], { title: "Home", hash });
+    const g = globalThis as unknown as { sap: Record<string, unknown> };
+    g.sap.ushell = { Container: { getService: () => ({ getCurrentApplication: () => ({ homePage: true }) }) } };
+    expect(ui5Look({ compact: true }).split("\n")[0]).toBe(`PAGE Home (${hash})`);
+  });
   test('a tile is its own line: no TileContent, no NumericContent "1234"', () => {
     const tile = new FakeControl({ type: "sap.m.GenericTile", id: "__tile72", isA: ["sap.m.GenericTile"], props: { header: "Manage Sales Orders" }, handlers: { press: ["p"] } });
     const tc = new FakeControl({ type: "sap.m.TileContent", id: "__xmlview14--numericTileContent", isA: ["sap.m.TileContent"], parent: tile, tooltip: "1234" });

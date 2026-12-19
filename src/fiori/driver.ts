@@ -28,11 +28,11 @@ import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
+import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -656,6 +656,54 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
 /** What SAP's browser dialog says for a Shell-startGUI code that is no transaction ("Invalid transaction code X ... (rc=1)"). */
 const NO_TRANSACTION = /invalid transaction|transaction .*(?:does not exist|failed)|\(rc=1\)/i;
 
+/**
+ * The names SAP said are no transaction ("Invalid transaction code"), by launchpad (origin and client): a second open of
+ * such a name goes to its Web Dynpro application at once. Started as a transaction again, from an app, it left the
+ * launchpad opening no app at all (0.8.2 release check, Fable OE-wda-tm-fo-compare).
+ */
+const NO_TCODE = new Map<string, Set<string>>();
+
+/** "#PurchaseOrder-manage?x=1&/route": "purchaseorder-manage", the app an address starts. */
+const intentPart = (hash: string): string => {
+  let h = hash;
+  try {
+    h = decodeURIComponent(hash);
+  } catch {
+    /* as it is */
+  }
+  return h.replace(/^#/, "").split(/[?&]/)[0]!.toLowerCase();
+};
+
+/** The launchpad's own pages, which its shell reports as its home page (homePage: true, S/4 lab 2026-12-18). */
+const LAUNCHPAD_PAGE = /^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i;
+
+/** Web Dynpro actions that put input in the app (assessWda: "unsaved input"). */
+const WDA_INPUT = new Set(["set", "fill", "check", "combo", "select"]);
+
+/**
+ * The launchpad has not opened `app`: its address is the app's, and it shows its home page, or still the app it
+ * showed `before` (the same component, another app's address). An address it does not keep (a dialog sent it back)
+ * is not this; nor an address of the app shown (a route of it), nor a Web GUI or Web Dynpro start (no component).
+ */
+export function notOpened(app: string, before: CurrentApp, after: CurrentApp): boolean {
+  const hash = app.startsWith("#") ? app : `#${app}`;
+  // The launchpad's own pages, which it reports as its home page: a spaces page or a work page is open when shown.
+  if (LAUNCHPAD_PAGE.test(hash)) return false;
+  let same = after.hash === hash;
+  try {
+    same ||= decodeURIComponent(after.hash) === decodeURIComponent(hash);
+  } catch {
+    /* compared as written */
+  }
+  if (!same) return false;
+  if (after.home) return true;
+  return !!after.component && after.component === before.component && intentPart(before.hash) !== intentPart(hash);
+}
+
+/** The way out when the launchpad opens no app. */
+const STUCK = (app: string): string =>
+  `When the launchpad opens no app at all (an open answers "has not opened"), only a reload of the tab ends it: ask the user to reload the tab, then open ${app.slice(0, 120)} again. Unsaved input in the tab is lost by a reload.`;
+
 /** How long after an open's address changed a dialog SAP raises for it is still the open's (0.6 s in the lab). */
 const DIALOG_GRACE_MS = 2500;
 
@@ -901,6 +949,8 @@ export class FioriDriver implements Driver {
    * by the next step of the session's own that may move it, after the draft it finds on screen then is claimed.
    */
   private handedOver: Set<string> | undefined;
+  /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
+  private wdaInput = false;
 
   constructor(
     private tab: ChromeTab,
@@ -1601,6 +1651,8 @@ export class FioriDriver implements Driver {
       // alone, in 4 of 4 runs): with its configuration it is no transaction; else the tile that starts it, below.
       const wdaName = !app && typeof action.app === "string" ? writtenWdaNameOf(action.app) : undefined;
       if (wdaName && action.config !== undefined) return this.assessWda(action, { app: wdaName }, options);
+      // A name SAP already said is no transaction, here: its application, never Shell-startGUI again (NO_TCODE).
+      if (wdaName && this.noTcode().has(wdaName.toUpperCase())) return this.assessWda(action, { app: wdaName }, options);
       if (action.config !== undefined) throw new ActionError(CONFIG_HELP);
       const code = tcode ? { tcode } : wdaName ? { tcode: wdaName, wdaOnly: true } : {};
       const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...code } : undefined;
@@ -1710,6 +1762,63 @@ export class FioriDriver implements Driver {
     if (options.writes !== "on" && told.risk === "commit" && told.editing !== true && makesDraft(action, hit?.result.facts) && (await this.draftOn(ui5)) === null)
       this.handedOver = new Set(ui5.map((f) => appAt(f.url())));
     return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
+  }
+
+  /**
+   * Why a Web Dynpro app on screen is not started again by an open of its own address; undefined when nothing can be
+   * lost: the launchpad's dirty flag is clear, the session put no input in the app since it was opened, and no popup
+   * shows. A Web Dynpro app may not tell the launchpad of input in it: the session's own is counted apart.
+   */
+  private async keepsWda(before: CurrentApp | undefined): Promise<string | undefined> {
+    // The launchpad's home page at the app's address (it did not open it): nothing of the app to lose.
+    if (before?.home) return undefined;
+    // Leaving an app with input the launchpad knows of raises its "unsaved data" question, left for the user: not a
+    // way to point to (live S/4 2026-12-19: Back froze the tab on it).
+    const input = "it may hold unsaved input, which starting it again would lose. Work on in it, or ask the user to save or discard that input first";
+    if (!before || before.dirty) return `${input} (the launchpad says so)`;
+    if (this.wdaInput) return `${input} (it was set in it since it was opened)`;
+    const { ui5, webdynpro: wd } = await this.frames();
+    const popup = "a popup is open in it. Close the popup first, then open the app again";
+    if (await this.popupOpen(ui5)) return popup;
+    for (const f of wd) if (await webdynproPopupInFrame(f)) return popup;
+    return undefined;
+  }
+
+  /** Has the launchpad not opened `app` (notOpened)? Asked twice, a second apart: an app may still come. */
+  private async notOpenedNow(app: string, before: CurrentApp): Promise<boolean> {
+    const now = () => within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+    const first = await now();
+    if (!first || !notOpened(app, before, first)) return false;
+    await this.page.waitForTimeout(1000);
+    const second = await now();
+    return !!second && notOpened(app, before, second);
+  }
+
+  /**
+   * Reloads the tab at the launchpad address `app` (judged), and waits for the app: what the wait says, or undefined
+   * when the launchpad has not opened it then either.
+   */
+  private async reloadAt(app: string): Promise<string | undefined> {
+    const hash = app.startsWith("#") ? app : `#${app}`;
+    const top = this.page.mainFrame();
+    // The address is set without a hashchange (a launchpad that still listens would start the app twice).
+    await top.evaluate((h) => history.replaceState(history.state, "", h), hash);
+    await this.page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
+    await this.page.waitForFunction(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container, undefined, { timeout: 30_000 }).catch(() => {});
+    // Held as an action (ui5Idle's ACT_HOLD_MS), as ui5Open holds an open.
+    await top.evaluate(() => {
+      ((window as unknown as { __sapMcpInput?: { at: number } }).__sapMcpInput ??= { at: 0 }).at = Date.now();
+    }).catch(() => {});
+    const note = await this.idle();
+    return (await this.notOpenedNow(app, { hash: "", home: false, dirty: false })) ? undefined : note;
+  }
+
+  /** The names SAP said are no transaction on this tab's launchpad (NO_TCODE), upper case. */
+  private noTcode(): Set<string> {
+    const key = `${originOf({ url: this.page.url() }) ?? ""}|${this.info.client ?? ""}`;
+    let names = NO_TCODE.get(key);
+    if (!names) NO_TCODE.set(key, (names = new Set()));
+    return names;
   }
 
   /** An open of a Web Dynpro application (its address, or its name), judged as the Shell-startWDA intent that opens it. */
@@ -1873,6 +1982,7 @@ export class FioriDriver implements Driver {
     if (wdf) {
       await this.checkedFrame();
       this.actInFrame = true;
+      if (WDA_INPUT.has(action.do)) this.wdaInput = true;
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
@@ -2168,11 +2278,29 @@ export class FioriDriver implements Driver {
     const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
     if (listens) this.page.on("dialog", onDialog);
     try {
-      const r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      const before = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+      let r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      // A Web Dynpro app on screen stays at the object it shows, and the launchpad does not start it again for the same
+      // address (0.8.2 release check: "already on screen", then a call more for Back). Started again at its first screen
+      // as Back and open do it: the launchpad home, then the app.
+      let again = false;
+      // Only when nothing can be lost by it (as for a reload below): no input the launchpad knows of, none the session
+      // put in the app since it was opened, and no popup. Else the app stays, and the answer says how to start it again.
+      let kept: string | undefined;
+      if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app)) kept = await this.keepsWda(before);
+      if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app) && kept === undefined) {
+        if ((await within(this.page.mainFrame().evaluate(ui5Open, "#Shell-home"), 8000, "NOANSWER")) === "OK") {
+          await this.idle().catch(() => "");
+          if (!dialogs.length) {
+            r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+            again = r === "OK";
+          }
+        }
+      }
       const opened = Date.now();
       // SAP GUI for HTML raises its dialog a moment after the address changed (0.6 s in the lab), maybe after the page looks idle.
-      const late = async () => {
-        const left = DIALOG_GRACE_MS - (Date.now() - opened);
+      const late = async (from = opened) => {
+        const left = DIALOG_GRACE_MS - (Date.now() - from);
         if (!dialogs.length && left > 0 && /^#?Shell-startGUI\b/i.test(app)) await Promise.race([dialogSeen, new Promise((res) => setTimeout(res, left))]);
       };
       if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
@@ -2196,14 +2324,44 @@ export class FioriDriver implements Driver {
         // A name that is no transaction, judged with the Web Dynpro application of that name (orApp, SAP-139): that one.
         const or = orAppOf(action);
         const tcode = startGuiTcodes(app)?.[0];
+        if (tcode && NO_TRANSACTION.test(dialogs.join(" "))) this.noTcode().add(tcode.toUpperCase());
         if (or && tcode && NO_TRANSACTION.test(dialogs.join(" "))) {
-          if (listens) this.page.off("dialog", onDialog);
-          const said = await this.open({ do: "open", app: or, ...(typeof action.config === "string" ? { config: action.config } : {}) });
-          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application: ${said}`;
+          // After that start the launchpad opens no app, whatever the address, until the tab is reloaded (live
+          // 2026-12-19, 3 of 3): the tab is reloaded at the application's address, which the launchpad then starts.
+          // The app shown before was left for the transaction already.
+          const said = await this.reloadAt(or);
+          if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
+          this.wdaInput = false;
+          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}; ${said}`;
         }
         throw new ActionError(openDialogText(app, dialogs));
       }
+      // The launchpad did not open the app (it opens none after a failed Web GUI start): the tab reloaded at its address,
+      // when nothing on screen can be lost by it; else the way out is said.
+      let reloaded: string | undefined;
+      // Also an address the launchpad already holds while it shows its home page (a "has not opened" before).
+      if (before && ((r === "OK" && (await this.notOpenedNow(app, before))) || (r === "SAME" && notOpened(app, before, before)))) {
+        const after = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+        const { ui5 } = await this.frames();
+        if (!after || (!after.home && after.dirty) || (await this.popupOpen(ui5)))
+          throw new ActionError(`open ${app}: the launchpad did not open it; it still shows ${after?.home ? "its home page" : "the app before it"}, which may hold unsaved input, so the tab was not reloaded. ${STUCK(app)}`);
+        const reloadedAt = Date.now();
+        reloaded = await this.reloadAt(app);
+        // A Web GUI start SAP answers with its dialog again, in the reloaded tab: said as that dialog.
+        await late(reloadedAt);
+        if (dialogs.length) {
+          const tcode = startGuiTcodes(app)?.[0];
+          if (tcode && NO_TRANSACTION.test(dialogs.join(" "))) this.noTcode().add(tcode.toUpperCase());
+          throw new ActionError(openDialogText(app, dialogs));
+        }
+        if (reloaded === undefined) throw new ActionError(`open ${app}: the launchpad did not open it, not even in the tab reloaded at its address. ${STUCK(app)}`);
+      }
+      // The app on screen was left: the session's input in it went with it.
+      if (r === "OK" || again || reloaded !== undefined) this.wdaInput = false;
       if (action.key !== undefined) return await this.openObject(app, action.key as string | Record<string, string>);
+      if (reloaded !== undefined) return `open ${app}: the launchpad did not open it and stayed where it was (it opens no app after a failed start), so the tab was reloaded at its address; ${reloaded}`;
+      if (again) return `open ${app}: the app was already on screen, so it was started again at its first screen (by way of the launchpad home); ${note}`;
+      if (kept !== undefined && r === "SAME") return `open ${app}: this app is already on screen, and was not started again: ${kept}; ${note}`;
       return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
     } finally {
       if (listens) this.page.off("dialog", onDialog);
