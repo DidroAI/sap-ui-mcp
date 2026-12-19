@@ -127,6 +127,33 @@ describe("a cell id with a row (SAP GUI, #236)", () => {
     expect(acts()).toEqual([{ do: "select", id: `${TBL}/radRCTMS-SEL01[0,2]` }]);
   });
 
+  test("a key or an okcode with a cell id and a row is sent as it is: no scroll first (the guard judged the screen as it was)", async () => {
+    const { acts, open } = hostFor(values());
+    const d = await open();
+    await d.act({ do: "key", key: "F1", id: "txtRCTMS-MWERT[1,0]", row: 30 } as never);
+    // Behind the popup an okcode is refused, as without a row: before the scroll, not after one.
+    expect(await refusal(d.act({ do: "okcode", value: "/nVA03", id: "txtRCTMS-MWERT[1,0]", row: 5 } as never))).toContain("The command field is behind a popup");
+    expect(acts().some((a) => (a as { do: string }).do === "scroll")).toBe(false);
+    // The verbs that act on a cell still go to the row "row" names.
+    await d.act({ do: "set", id: "radRCTMS-SEL01[0,0]", row: 12, value: "X" });
+    expect(acts().at(-2)).toEqual({ do: "scroll", id: TBL, to: 12 });
+  });
+
+  test("a refusal after the scroll says the table was scrolled and which row was meant", async () => {
+    const { acts, open } = hostFor(values());
+    const d = await open();
+    const e = await refusal(d.act({ do: "select", id: "txtRCTMS-MWERT[1,0]", row: 10 }));
+    expect(acts()).toEqual([{ do: "scroll", id: TBL, to: 10 }]);
+    expect(e).toContain("cannot be selected");
+    expect(e).toEndWith(
+      `(This was row 10 of ${TBL}, as "row" says: the cell id named row 0.) ${TBL} was scrolled to row 10 first (scrolled to it): the cell ids of the last look now name other rows, so look again before the next action.`,
+    );
+    // Without a scroll (the row is on the screen), the refusal names the row, and says nothing moved.
+    const { open: open2 } = hostFor(values());
+    const e2 = await refusal((await open2()).act({ do: "set", id: "txtRCTMS-MWERT[1,0]", row: 3, value: "x" }));
+    expect(e2).toEndWith(`(This was row 3 of ${TBL}, as "row" says: the cell id named row 0.)`);
+  });
+
   test("the guard: a radio button or a field with a row is judged as without one (navigate)", async () => {
     const { open } = hostFor(values());
     const d = await open();

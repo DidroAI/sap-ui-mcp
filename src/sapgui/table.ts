@@ -8,7 +8,7 @@
  * column title or column number): `tableCell` finds its id, or says the row must
  * be scrolled into view first.
  */
-import { CELL_ROW_KINDS, cellColRefusal, cellRowRefusal } from "../core/action.js";
+import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal } from "../core/action.js";
 import { type Action, ActionError } from "../core/types.js";
 import type { Control, Screen } from "./facts.js";
 import { lastSeparator, writtenLast } from "../core/ids.js";
@@ -172,10 +172,10 @@ export type CellRow = { same: true } | { table: Control; col: number; row: numbe
  * (counted in the whole table, as the view numbers rows): "same" when "row" is the cell's own row; else the
  * column and row to act on, once the row is scrolled into view (#236: the row was dropped without a word).
  * Refused when "col" names another column, or when the cell is a button and "row" another row (cellRowRefusal).
- * Undefined when the id names no cell of a table control, or no row is given.
+ * Undefined when the id names no cell of a table control, no row is given, or the verb acts on no cell (CELL_ROW_VERBS).
  */
 export function cellRow(screen: Screen, cell: Control, action: Action): CellRow | undefined {
-  if (action.row === undefined || action.row === null) return undefined;
+  if (action.row === undefined || action.row === null || !CELL_ROW_VERBS.test(String(action.do))) return undefined;
   const p = cellParts(cell.id);
   if (!p) return undefined;
   const table = screen.windows.flatMap((w) => w.controls).find((c) => c.id === p.table && c.type === "GuiTableControl");

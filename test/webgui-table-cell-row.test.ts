@@ -114,6 +114,28 @@ describe.skipIf(!exe)("Web GUI: a table cell id with a row (#236), in a browser"
     expect((await state()).first).toBe(first);
   });
 
+  test("a key or an okcode with a cell id and a row does not scroll the table first", async () => {
+    const first = (await state()).first;
+    const out = await act({ do: "key", key: "F1", id: "txtRCTMS-MWERT[1,0]", row: (first + 20) % 40 });
+    expect((await state()).first).toBe(first);
+    expect(out).not.toContain('as "row" says');
+    expect(out).not.toContain("scrolled");
+    const ok = await act({ do: "okcode", value: "/nVA03", id: "txtRCTMS-MWERT[1,0]", row: (first + 5) % 40 });
+    expect((await state()).first).toBe(first);
+    expect(ok).toBe("okcode /nVA03");
+    await page.setContent(PAGE);
+  });
+
+  test("a refusal after the scroll says the table was scrolled and which row was meant", async () => {
+    const first = (await state()).first;
+    const row = first < 20 ? 25 : 5;
+    const e = await refusal(act({ do: "set", id: "txtRCTMS-MWERT[1,0]", row, value: "x" }));
+    expect((await state()).first).not.toBe(first);
+    expect(e).toContain("read-only");
+    expect(e).toContain(`(This was row ${row} of ${T}, as "row" says: the cell id named row ${first}.) ${T} was scrolled to row ${row} first (scrolled to it: rows `);
+    expect(e).toEndWith("the cell ids of the last look now name other rows, so look again before the next action.");
+  });
+
   test("a col that names another column is refused; a row past the end too", async () => {
     expect(await refusal(act({ do: "select", id: "radRCTMS-SEL01[0,0]", row: 20, col: "Value" }))).toBe(
       `"col" "Value" is column 1, and ${T}/radRCTMS-SEL01[0,0] is a cell of column 0. Nothing was done: name the cell meant by its own id, without "col".`,

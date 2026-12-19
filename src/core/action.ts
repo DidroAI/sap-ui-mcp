@@ -525,3 +525,19 @@ export const cellRowNote = (row: number, table: string, at: number, scrolled: st
 
 /** Kinds of table cells acted on in the row "row" names: the guard judges them by kind (cellRowRefusal). */
 export const CELL_ROW_KINDS: ReadonlySet<string> = new Set(["field", "checkbox", "radio", "dropdown", "label"]);
+
+/**
+ * Verbs that act on the cell "row" names (cellRow, cellRowIn). Any other verb with a cell id and a "row" (a key, an
+ * okcode, a toolbar, a scroll) ignores "row" as before #236: a scroll first would change the screen the guard judged.
+ */
+export const CELL_ROW_VERBS = /^(set|check|focus|f4|dblclick|grid|select|press|click|combo)$/;
+
+/**
+ * A refusal or failure of the action on the cell of "row" (cellRow, cellRowIn), with what was done before it: the
+ * row it was, and the scroll, which moved the rows under the cell ids of the agent's last look.
+ */
+export function cellRowFailed(e: unknown, row: number, table: string, at: number, scrolled: string): unknown {
+  if (!(e instanceof ActionError)) return e;
+  const moved = scrolled ? ` ${table} was scrolled to row ${row} first${scrolled}: the cell ids of the last look now name other rows, so look again before the next action.` : "";
+  return new ActionError(`${e.message} (This was row ${row} of ${table}, as "row" says: the cell id named row ${at}.)${moved}`);
+}

@@ -22,7 +22,7 @@ import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
-import { cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { ValueHelpTrail } from "../core/value-help.js";
@@ -1142,7 +1142,14 @@ class SapguiDriver implements Driver {
     }
     if (found.cell.type !== m.type || cellParts(found.cell.id)?.field !== m.field)
       throw new ActionError(`row ${m.row} of ${table.id} has ${found.cell.id} in column ${m.col}, another kind of cell than the id named${scrolled}. Nothing was done to it: look at the table and use the cell id the view shows.`);
-    return `${await this.acting({ ...rest, id: found.cell.id })}${cellRowNote(m.row, table.id, m.at, scrolled)}`;
+    let done: string;
+    try {
+      done = await this.acting({ ...rest, id: found.cell.id });
+    } catch (e) {
+      // A refusal after the scroll says so: the agent's cell ids now name other rows.
+      throw cellRowFailed(e, m.row, table.id, m.at, scrolled);
+    }
+    return `${done}${cellRowNote(m.row, table.id, m.at, scrolled)}`;
   }
 
   /**

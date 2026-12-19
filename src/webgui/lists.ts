@@ -5,7 +5,7 @@
 import type { Locator } from "playwright-core";
 import { isTableCell, parentId } from "../core/ids.js";
 import { lookCall, ROW_CAP } from "../core/reads.js";
-import { CELL_ROW_KINDS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../core/action.js";
+import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../core/action.js";
 import type { Sideways } from "../core/rows.js";
 import { type Action, ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
@@ -442,10 +442,11 @@ export type CellRowIn = { same: true } | { table: string; col: number; row: numb
  * A table control's cell named by its full id (its row counted on the screen) with a "row" (counted in the whole
  * table, as the view numbers rows), as SAP GUI's cellRow (sapgui/table.ts): "same" when "row" is the cell's own row;
  * else its column and the row to act on once scrolled to (#236). Refused when "col" names another column, or when
- * the cell is a button and "row" another row. Undefined when the id names no cell of a table control of the view.
+ * the cell is a button and "row" another row. Undefined when the id names no cell of a table control of the view, or
+ * the verb acts on no cell (CELL_ROW_VERBS: a key or an okcode with a cell id and a row is not scrolled first).
  */
 export function cellRowIn(view: string, id: string, a: Action): CellRowIn | undefined {
-  if (a.row === undefined || a.row === null) return undefined;
+  if (a.row === undefined || a.row === null || !CELL_ROW_VERBS.test(String(a.do))) return undefined;
   const line = view.split("\n").find((l) => l.startsWith(`${id}  `));
   const m = line ? TABLE_CELL.exec(line) : null;
   if (!m) return undefined;

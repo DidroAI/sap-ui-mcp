@@ -22,7 +22,7 @@
  */
 import type { Locator } from "playwright-core";
 import { windowCheck, windowNote } from "../browser/window.js";
-import { cellRowNote } from "../core/action.js";
+import { cellRowFailed, cellRowNote, CELL_ROW_VERBS } from "../core/action.js";
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
@@ -1273,7 +1273,7 @@ const hasCol = (a: Action): boolean => a.col !== undefined && a.col !== null && 
  */
 async function cellRowAction(session: WebGuiSession, a: Action): Promise<string | undefined> {
   const id = String(a.id ?? "");
-  if (a.row === undefined || a.row === null || !isTableCell(id) || a.node !== undefined) return undefined;
+  if (a.row === undefined || a.row === null || !isTableCell(id) || a.node !== undefined || !CELL_ROW_VERBS.test(a.do)) return undefined;
   const placed = cellRowIn(await freshView(session), id, a);
   if (!placed) return undefined;
   const { row: _r, col: _c, ...rest } = a;
@@ -1286,8 +1286,15 @@ async function cellRowAction(session: WebGuiSession, a: Action): Promise<string 
   const { cell, view, sideways } = await tableCellScrolled(session, at.view, placed.table, at.vrow, placed.col, placed.row);
   if (kindIn(view, cell) !== placed.kind || !lastSegment(cell).startsWith(`${placed.field}[`))
     throw new ActionError(`row ${placed.row} of ${placed.table} has ${cell} (${kindIn(view, cell) || "unknown"}) in column ${placed.col}, another kind of cell than the id named${at.scrolled}. Nothing was done to it: look at the table and use the cell id the view shows.`);
-  const whole = await cellIntoView(session, cell);
-  const done = await run(session, { ...rest, id: cell });
+  let done: string;
+  let whole: string;
+  try {
+    whole = await cellIntoView(session, cell);
+    done = await run(session, { ...rest, id: cell });
+  } catch (e) {
+    // A refusal after the scroll says so: the agent's cell ids now name other rows.
+    throw cellRowFailed(e, placed.row, placed.table, placed.at, at.scrolled);
+  }
   return `${done}${cellRowNote(placed.row, placed.table, placed.at, at.scrolled)}${sideways || whole}`;
 }
 
