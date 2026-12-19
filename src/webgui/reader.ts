@@ -29,14 +29,15 @@ import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode } from "../core/words.js";
+import { codeOutcome } from "../core/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { showChildren, walkPath } from "./trees.js";
-import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
+import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
@@ -69,7 +70,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     const facts = screen.facts ?? (await session.frame.evaluate(extractFacts));
     // Enter on a question popup is never sent, with writing on or off: the answer lists the popup's answers.
     if (action.do === "key") {
-      const raw = action.key ?? action.value;
+      const raw = facts.mac ? controlOfMac(action.key ?? action.value) : (action.key ?? action.value);
       const hit = typeof raw === "number" || typeof raw === "string" ? popupButton(view, raw, focus?.sid) : undefined;
       if (hit?.asksDefault) throw new ActionError(questionRefusal(hit));
     }
@@ -85,7 +86,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     resolved = asToolbarButton(view, resolved);
     // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
     const fromF4 = session.valueHelp.look(topPopupIn(view));
-    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4 });
+    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4, mac: facts.mac });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved),
     // or cut off at the edge of the table's sideways scroll (SAP-202): judged on the view with that cell read too.
     const unseen = verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read");
@@ -104,7 +105,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
       if (wider !== view) {
         view = wider;
         resolved = asToolbarButton(view, { ...action, id: resolveIn(view, String(action.id)) });
-        verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4 });
+        verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4, mac: facts.mac });
       }
     }
     // A control the view does not list may still exist in the page (markControl looks wider).
@@ -525,6 +526,12 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // What the agent set in this transaction counts as unsaved until SAP says it saved; a command that
     // leaves the transaction drops it without a question, and the answer says so.
     if (/^(set|check|combo)$/.test(a.do) && !/(nothing changed|already chosen|entries: |has no entries)/.test(done)) session.unsaved.typed(before);
+    // A function code alone inside a transaction: what it did, from the screen, since what a code means differs between
+    // screens and systems (GitHub #236: UER1 opened a tab, and the answer said only "okcode UER1").
+    if (a.do === "okcode" && before && !nothing && session.posts !== mark && screenFunctionCode(String(a.value ?? "").trim(), /\bPROGRAM (\S+)/.exec(before)?.[1])) {
+      const outcome = codeOutcome(`okcode ${String(a.value ?? "").trim()}`, before, await look(session).catch(() => ""));
+      if (outcome) note = `${note}\n${outcome}`;
+    }
     // "/h": Web GUI says "Debugging switched on" whether or not it will stop (debugger.ts).
     if (a.do === "okcode" && debuggerCommand(String(a.value ?? "")) && session.posts !== mark) note = `${note}\n${WEBGUI_DEBUG_NOTE}`;
     if (a.do === "okcode" && /^\/n/i.test(String(a.value ?? "")) && session.posts !== mark) {
@@ -657,6 +664,18 @@ export function coveredBy(log: string): string {
   return "Something is drawn over this control and takes the click (a popup, an open menu or list, or another part of the screen): look at the screen first.";
 }
 
+/** A key sent with its round trip (none awaited for one that only moves in the page); gives the key sent (session.pressKey). */
+async function sendKey(session: WebGuiSession, k: string): Promise<string> {
+  let sent = k;
+  await session.roundtrip(async () => {
+    sent = await session.pressKey(k);
+  }, LOCAL_KEY.test(k) ? 800 : SURE_START_MS);
+  return sent;
+}
+
+/** Said when the key sent is not the key asked: Web GUI on macOS takes Cmd for SAP's Ctrl (keys.ts macKey). */
+const asSent = (k: string, sent: string): string => (sent === k ? "" : ` (sent as ${sent}: Web GUI on macOS takes Cmd for SAP's Ctrl)`);
+
 async function run(session: WebGuiSession, a: Action): Promise<string> {
   const page = session.page;
   const id = String(a.id ?? "");
@@ -695,8 +714,10 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return `okcode ${value} (no answer from SAP within 15 s)`;
     }
     case "key": {
-      const raw = a.key ?? a.value;
-      const k = vkey(raw);
+      const asked = a.key ?? a.value;
+      const k = vkey(asked);
+      // On macOS Meta (Cmd) is SAP's Ctrl: a popup's button for Meta+F12 is the one for Ctrl+F12 (keys.ts controlOfMac).
+      const raw = typeof asked === "string" && /meta/i.test(asked) && (await session.frame.evaluate(macPage).catch(() => false)) ? controlOfMac(asked) : asked;
       // In a popup, SAP binds toolbar button btn[N] to virtual key N ("Continue (Enter)" is btn[0]).
       // Pressing that button works whether or not the keyboard focus is in the popup. A key spelled
       // ("F8", "Escape") is its number, as the guard takes it (assess.ts `popupButton`).
@@ -767,14 +788,14 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           // Said, so the agent knows the key went to the popup and that no button of it is bound to this key by id.
           const title = /^WINDOW wnd\[\d+\]  "(.*)"$/m.exec(windowBlock(await freshView(session).catch(() => ""), top))?.[1];
           await f.locator(".urPWTitleText, .lsPWNewHeader [role='heading']").filter({ visible: true }).last().click({ timeout: 3000 }).catch(() => {});
-          await session.roundtrip(() => session.pressKey(k), LOCAL_KEY.test(k) ? 800 : SURE_START_MS);
-          return `key ${k} (sent to the popup${title === undefined ? "" : ` "${title}"`}, which has no toolbar button for it)`;
+          const sent = await sendKey(session, k);
+          return `key ${k}${asSent(k, sent)} (sent to the popup${title === undefined ? "" : ` "${title}"`}, which has no toolbar button for it)`;
         }
       }
       // An SAP function key always sends a request: it is waited for, also when the browser is slow to
       // hand the key on. Keys that only move in the page (Tab, arrows) send none.
-      await session.roundtrip(() => session.pressKey(k), LOCAL_KEY.test(k) ? 800 : SURE_START_MS);
-      return `key ${k}`;
+      const sent = await sendKey(session, k);
+      return `key ${k}${asSent(k, sent)}`;
     }
     case "scroll": {
       let sid = id;

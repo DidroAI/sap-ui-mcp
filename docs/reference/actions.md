@@ -193,6 +193,10 @@ that key. Modifiers: `Control` (`Ctrl`), `Alt`,
 a key only with Control, Alt or Meta (`Control+S`); alone it would type
 text. Names are not case-sensitive.
 
+- Web GUI on macOS takes SAP's Ctrl as the Cmd key (its tooltips say
+  `Cmd S`). There `Control+F8` is sent as `Meta+F8`, and `Meta+F8` is
+  judged as the `Ctrl+F8` it is: `Meta+S` is Save. A key as macOS prints
+  it (`Cmd Shift F9`, `Shift F3`) is that key.
 - Enter on a question popup (Yes, No, Cancel in its body) is refused with
   the popup's answers: press the one you mean by its id.
 - Escape with a menu or a list open closes that only.
@@ -271,8 +275,14 @@ Runs a command in the command field. The only way to use the command field.
 - `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` are checked against the command.
 - A code without `/n` (`UER1`) starts a transaction only on SAP Easy
   Access. Inside a transaction SAP runs it as a function code of the
-  screen: `SAP_ALLOW_TCODES` does not apply, `SAP_BLOCK_TCODES` does. With
-  writes off, a function code the server cannot classify is refused.
+  screen: `SAP_ALLOW_TCODES` does not apply, `SAP_BLOCK_TCODES` does.
+  The same code can mean different things on different screens and
+  systems, so the server does not guess. It names a code only when the
+  screen gives it (SAP GUI read from its traffic gives the codes of tabs
+  and buttons). With writes off, any other function code is refused: use
+  its button, tab or menu entry instead. After a code runs, the answer
+  says what SAP did: another screen, a popup, a tab, a message, or
+  nothing.
 - `/nex`, `/nend` and `/i` end sessions or the logon: refused unless
   `SAP_ALLOW_LOGOFF=on`.
 

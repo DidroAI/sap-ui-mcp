@@ -1751,20 +1751,6 @@ export function screenFunctionCode(code: string, program: string | undefined): b
   return !!p && !MENU_PROGRAMS.has(p) && bareTcode(code);
 }
 
-/**
- * Function codes of menu entries, by program, with the entry's name in each logon language: an okcode of one, sent on
- * a screen of that program, is judged as that menu entry (SAP-211). UER1: Edit > Incompletion log of a sales document
- * (SAPMV45A: VA01, VA02, VA21, VA22, VA11, VA41...).
- */
-const MENU_CODES: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
-  SAPMV45A: { UER1: { en: "Incompletion log", de: "Unvollständigkeitsprotokoll" } },
-};
-
-/** The name of the menu entry a function code stands for on a screen of `program`, in the logon language; else undefined. */
-export function menuCodeEntry(program: string | undefined, code: string, language: string | undefined | null): string | undefined {
-  return MENU_CODES[(program ?? "").trim().toUpperCase()]?.[bare(code)]?.[languageCode(language) ?? ""];
-}
-
 /** The program of SAP's logon screen. This server never acts there. */
 export const LOGON_PROGRAM = "SAPMSYST";
 

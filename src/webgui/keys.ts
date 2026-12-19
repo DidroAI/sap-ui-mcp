@@ -29,6 +29,34 @@ export function vkey(k: unknown): string {
   throw new ActionError(`unknown virtual key ${k}`);
 }
 
+/**
+ * A key as Web GUI on macOS takes it: there SAP's Ctrl is the Cmd key (the page writes "Cmd S" for Save), and
+ * Control+F8 does something else (GitHub #236: VA21's Ctrl+F8 opened MM03 instead of the incompletion log).
+ * "Control+F8" -> "Meta+F8"; a key without Control as it is.
+ */
+export function macKey(key: string): string {
+  return key.replace(/(^|\+)Control\+/, "$1Meta+").replace(/Meta\+(.*)Meta\+/, "Meta+$1");
+}
+
+/**
+ * A key on macOS as the SAP key it stands for: Meta (Cmd) is SAP's Ctrl there. "Meta+F8" -> "Control+F8",
+ * "Shift+Meta+F2" -> "Control+Shift+F2", "Meta+s" -> "Control+s" (Save). A number, or a key without Meta, as it is.
+ * The guard judges the function: on macOS Meta+F8 is the incompletion log Ctrl+F8 is, and Meta+S is Save.
+ */
+export function controlOfMac<K>(k: K): K | string {
+  if (typeof k !== "string" || !/(^|\+)\s*(meta|cmd|command)\s*\+/i.test(k)) return k;
+  const parts = k.split("+").map((p) => p.trim());
+  const base = parts.pop() ?? "";
+  const mods = new Set(parts.map((p) => (/^(meta|cmd|command|control|ctrl)$/i.test(p) ? "Control" : /^alt$/i.test(p) ? "Alt" : /^shift$/i.test(p) ? "Shift" : p)));
+  return [...["Control", "Alt", "Shift"].filter((m) => mods.has(m)), ...[...mods].filter((m) => !["Control", "Alt", "Shift"].includes(m)), base].join("+");
+}
+
+/** Does Web GUI run as on macOS: the page says so (data-sap-ls-system-platform="Macintosh"), else the browser does. Runs in the page. */
+export function macPage(): boolean {
+  const platform = document.documentElement.getAttribute("data-sap-ls-system-platform");
+  return /mac/i.test(platform ?? navigator.platform);
+}
+
 /** The keyboard key of each virtual key, the other way round ("f8" -> 8, "escape" -> 12); F11 is SAP's Save too. */
 const VKEY_NUMBERS = new Map<string, number>([["f11", 11]]);
 for (let n = 0; n <= 99; n++) {

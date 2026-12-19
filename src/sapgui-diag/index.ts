@@ -589,8 +589,16 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
         default:
           if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(w.program.toUpperCase())) return { risk: "navigate", reason: how };
           if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
-          // A code alone inside a transaction: a function code of the screen (SAP-211).
-          if (screenFunctionCode(v, w.program)) return { ...commit(SCREEN_CODE(how)), functionCode: true };
+          // A code alone inside a transaction: a function code of the screen (SAP-211). Named only when the screen
+          // itself ties it to a tab or a push button (the traffic carries their codes; GitHub #236: UER1 is VA21's tab "Sales").
+          if (screenFunctionCode(v, w.program)) {
+            const code = k.code.toUpperCase();
+            const tab = w.modal ? undefined : w.tabstrips.flatMap((t) => t.tabs).find((t) => t.fcode.toUpperCase() === code);
+            if (tab) return { risk: "navigate", reason: `${how} is the tab "${clean(tab.text || tab.tooltip || tab.id)}" of this screen`, functionCode: true };
+            const button = w.modal ? undefined : w.elements.find((e) => !e.hidden && e.kind === "button" && (e.fcode ?? "").toUpperCase() === code);
+            if (button) return { ...assessButton(button, `${how} is the function code of the button `), functionCode: true };
+            return { ...commit(SCREEN_CODE(how)), functionCode: true };
+          }
           return commit(`${how} (a command or function code that the server cannot classify)`);
       }
     }

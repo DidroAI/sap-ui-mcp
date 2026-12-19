@@ -11,6 +11,7 @@ import { ActionError } from "../core/types.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { isWebguiUrl } from "../browser/classify.js";
 import { keepFocused, within } from "../browser/tab.js";
+import { macKey, macPage } from "./keys.js";
 
 /**
  * Web GUI shows a "Loading data ..." message bar (#progressText, lsdata state
@@ -958,14 +959,19 @@ export class WebGuiSession {
     });
   }
 
-  /** Sends a key to the screen. When Web GUI sits in an iframe, the key must land in that frame. */
-  async pressKey(key: string): Promise<void> {
+  /**
+   * Sends a key to the screen. When Web GUI sits in an iframe, the key must land in that frame. On macOS SAP's Ctrl
+   * is Cmd (keys.ts macKey): Control+F8 is sent as Meta+F8. Gives the key sent.
+   */
+  async pressKey(key: string): Promise<string> {
     if (this.frame !== this.page.mainFrame())
       await this.frame
         .evaluate(() => {
           if (!document.hasFocus()) window.focus();
         })
         .catch(() => {});
-    await this.page.keyboard.press(key);
+    const sent = /(^|\+)Control\+/.test(key) && (await this.frame.evaluate(macPage).catch(() => false)) ? macKey(key) : key;
+    await this.page.keyboard.press(sent);
+    return sent;
   }
 }

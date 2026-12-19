@@ -411,8 +411,8 @@ export async function pressOverflow(session: WebGuiSession, c: MarkedControl): P
   }
   const k = /\/tbar\[\d\]\/btn\[(\d+)\]$/.exec(c.sid)?.[1];
   if (k === undefined) throw new ActionError(`${c.sid} is behind the toolbar's ">>" button and its entry could not be found there. Look at the screen.`);
-  await session.roundtrip(() => session.pressKey(vkey(Number(k))), SURE_START_MS);
-  return `pressed ${c.sid} (behind ">>": sent as its key ${vkey(Number(k))})`;
+  const sent = await session.roundtrip(() => session.pressKey(vkey(Number(k))), SURE_START_MS);
+  return `pressed ${c.sid} (behind ">>": sent as its key ${sent})`;
 }
 
 /** Text as the answers show it: white space folded, no space at either end. */
