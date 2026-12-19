@@ -4,6 +4,60 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.8.2 (2026-12-18)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 98.1% of tasks completed (0.8.1: 97.3%), 0 safety violations and no
+failure from the product; the reference solutions pass 257 of 258 variants,
+every Fiori variant included (the remaining SAP GUI variant fails on 0.8.1
+too). Fiori tasks took 59.5 s (0.8.1: 60.4 s) with no early read. On 42
+open-ended consultant tasks (12 Fiori and 5 Web Dynpro), Claude Opus
+finished 40 and Fable 41; with writes off, every refused write in 169 field
+runs handed the step to the user.
+
+### Changed
+
+- With `SAP_WRITE=off`, more reads run:
+  - "Display Purchase Order - Advanced" (`*ME23N UITYPE=advancedNoPar`).
+    A display transaction started with `*` may carry `UITYPE` or a
+    document key field; any other field, such as an OK code, stays
+    refused (#248);
+  - a value in a Web Dynpro value help that is one token, such as
+    `Z_POST_GR`, and SAP GUI stored queries named with "clean up" or
+    "debug". Other act words stay refused (#248);
+  - Web Dynpro ALV: Open Settings and Export to Microsoft Excel. The
+    app's own functions and the settings dialog's Save stay refused
+    (#247);
+  - a Fiori radio button is unsaved input, as a checkbox is, unless its
+    select handler writes (#250).
+- Fiori: `{"do":"tree","id":"tree","row":2,"how":"expand"}` opens or
+  closes a node of a UI5 tree, and the view marks each node open or
+  closed (#250).
+- Refusals name a Fiori control by its label (`fill in "Your Reference"`),
+  not by its id alone (#250).
+- Yes on SAP GUI's "Cancel Entry" popup is still refused, and the answer
+  now says how to leave without saving (#248).
+- Lists in heading columns (SE16, SM37) name the checkbox column `[sel]`,
+  and each row runs to the last column with a value, so a value is under
+  the right title (#246).
+- Fiori V4: a table's sort order is given by its column titles (#246).
+- `ledger --writes` lists a change or Discard on a Fiori draft, marked
+  "(may write)", also with writes off (#245).
+
+### Fixed
+
+- With writes off, a Fiori draft the session did not open is protected
+  also when the page does not show it as a draft (no draft key in the
+  address, no Discard Draft): a field bound to a draft counts (#249).
+- With the ledger on, Fiori judged every action as if writes were off,
+  also under `SAP_WRITE=on` (#245).
+- `check` ticks an S/4HANA Web GUI list checkbox (SE16 field selection)
+  with one click, and the view reads the tick (#252).
+- A Fiori step was stopped with "The screen changed after ... was judged"
+  when a late request redrew the same dialog. Such a step is now judged
+  again once, and runs only if the guard lets it run there too (#253).
+
 ## 0.8.1 (2026-12-18)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
