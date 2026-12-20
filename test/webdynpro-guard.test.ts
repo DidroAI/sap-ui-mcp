@@ -287,6 +287,56 @@ describe("Web Dynpro guard: the ALV (SALV_WD_TABLE), its toolbar and its setting
     // OK agrees to what the dialog holds, which the judge does not read: as on any popup, not known to be safe.
     expect(runsOff(dialog, { do: "press", id: "popup1/btn[0]" })).toBe(false);
   });
+
+  // SAP-214, live on S/4 (SALV_WD_UT_ALV_SIMPLE and the EPM purchase order list, 2026-12-20, writes off): Export's
+  // menu is `salv_wd_export` and holds these three entries. Excel and PDF each downloaded a file and nothing else.
+  test("the live entries of Export: Excel, PDF and Export As run with writes off (SAP-214)", () => {
+    for (const button of ["Microsoft Excel (*.xlsx)", "Portable Document Format (*.pdf)", "Export As..."]) {
+      expect([button, judge(alv, { do: "press", id: "salv_wd_export", button })]).toMatchObject([button, { risk: "read", reason: `menu entry "${button}": exports the list to a file` }]);
+      expect([button, runsOff(alv, { do: "press", id: "salv_wd_export", button })]).toEqual([button, true]);
+    }
+  });
+
+  describe("the Export As dialog (component SALV_WD_EXPORT_AS_UI, SAP-214)", () => {
+    const X = "salv_wd_export_as_ui.ztest_orders.alv.salv_wd_usage_export_as";
+    const fileName = ctl("field", `${X}:view_file_settings.filename.1`, "File Name", ["edit"], { value: "export_20261220_093804" });
+    const format = ctl("dropdown", `${X}:view_file_settings.file_format`, "Format", ["edit"], { options: ["Microsoft Excel (*.xlsx)", "Portable Document Format (*.pdf)"], value: "Microsoft Excel (*.xlsx)" });
+    const sheet = ctl("field", `${X}:view_xlsx.worksheet_title.1`, "Worksheet Name", ["edit"], { value: "" });
+    const filters = ctl("checkbox", `${X}:view_xlsx.export_filter_criteria`, "Include Filter Settings", [" "]);
+    const exportAs = (...buttons: WdaControl[]) => pageOf(win("main", "My Orders", views, alvExport, del, list), win("popup1", "Export As", fileName, format, sheet, filters, ...buttons));
+    const exp = btn("", "Export", "emphasized");
+    const cancel = btn("", "Cancel");
+
+    test("its settings, its Export (the file is downloaded) and Cancel run with writes off", () => {
+      const dialog = exportAs(exp, cancel);
+      expect(judge(dialog, { do: "press", id: "popup1/btn[0]" })).toMatchObject({ risk: "read", reason: 'button "Export": exports the list to a file (the list\'s Export As dialog)' });
+      expect(runsOff(dialog, { do: "press", id: "popup1/btn[0]" })).toBe(true);
+      expect(runsOff(dialog, { do: "set", id: fileName.sid, value: "orders" })).toBe(true);
+      expect(runsOff(dialog, { do: "combo", id: format.sid, key: "Portable Document Format (*.pdf)" })).toBe(true);
+      expect(runsOff(dialog, { do: "check", id: filters.sid, value: true })).toBe(true);
+      expect(runsOff(dialog, { do: "press", id: "popup1/btn[1]" })).toBe(true);
+      for (const text of ["Exportieren", "Exporter", "Exportar"]) expect([text, runsOff(exportAs(btn("", text, "emphasized"), cancel), { do: "press", id: "popup1/btn[0]" })]).toEqual([text, true]);
+    });
+
+    test("a button that is no plain Export, one with an id of its own, the same dialog of another component: refused with writes off", () => {
+      for (const text of ["Export and Send", "Send", "Save", "OK", "Export to Server", "Exported"]) {
+        expect([text, runsOff(exportAs(btn("", text, "emphasized"), cancel), { do: "press", id: "popup1/btn[0]" })]).toEqual([text, false]);
+      }
+      // A button of the app's own, with its own id, is not the dialog's Export.
+      const own = btn("ztest_orders.main:v_popup.btn_export", "Export", "emphasized");
+      expect(runsOff(exportAs(own, cancel), { do: "press", id: own.sid })).toBe(false);
+      // A popup of another component asking to "Export" (to a partner system, say): not the ALV's dialog.
+      const other = ctl("field", "ztest_orders.main:v_export.target_system", "Target System", ["edit"], { value: "PRD" });
+      const foreign = pageOf(win("main", "My Orders", views, list), win("popup1", "Export", other, btn("", "Export", "emphasized"), btn("", "Cancel")));
+      expect(runsOff(foreign, { do: "press", id: "popup1/btn[0]" })).toBe(false);
+      // The ALV's dialog with a control of another component in it: not only the ALV's dialog.
+      const mixed = pageOf(win("main", "My Orders", views, list), win("popup1", "Export As", fileName, format, other, btn("", "Export", "emphasized"), btn("", "Cancel")));
+      expect(runsOff(mixed, { do: "press", id: "popup1/btn[0]" })).toBe(false);
+      // A lookalike component name.
+      const look = ctl("field", "zsalv_wd_export_as_ui.ztest.alv.u:view_file_settings.filename.1", "File Name", ["edit"], { value: "x" });
+      expect(runsOff(pageOf(win("main", "", list), win("popup1", "Export As", look, btn("", "Export", "emphasized"))), { do: "press", id: "popup1/btn[0]" })).toBe(false);
+    });
+  });
 });
 
 describe("Web Dynpro guard: popups", () => {

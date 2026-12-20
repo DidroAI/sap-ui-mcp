@@ -26,6 +26,7 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/orders": wdaAlvPage(),
     "/sap/bc/webdynpro/ztest/orders-settings": wdaAlvPage({ settings: true }),
+    "/sap/bc/webdynpro/ztest/orders-export-as": wdaAlvPage({ exportAs: true }),
   };
 
   beforeAll(async () => {
@@ -96,8 +97,8 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
     test("toolbar: Open Settings, Export and its export to a file, and the View run with writes off", async () => {
       expect(await runsOff({ do: "press", id: "salv_wd_settings" })).toBe(true);
       expect(await act({ do: "press", id: "salv_wd_settings" })).toBe('press "Open Settings"; idle');
-      expect(await runsOff({ do: "press", id: "salv_wd_export", button: "Export to Microsoft Excel" })).toBe(true);
-      expect(await act({ do: "press", id: "salv_wd_export", button: "Export to Microsoft Excel" })).toBe('press "Export" > "Export to Microsoft Excel"; idle');
+      expect(await runsOff({ do: "press", id: "salv_wd_export", button: "Microsoft Excel (*.xlsx)" })).toBe(true);
+      expect(await act({ do: "press", id: "salv_wd_export", button: "Microsoft Excel (*.xlsx)" })).toBe('press "Export" > "Microsoft Excel (*.xlsx)"; idle');
       expect(await runsOff({ do: "combo", id: "salv_wd_view_list", key: "Open Orders" })).toBe(true);
       expect(await act({ do: "combo", id: "salv_wd_view_list", key: "Open Orders" })).toBe('combo "View" = "Open Orders"; idle');
       expect(await clicked()).toEqual(["WD0D", "WD08", "WD0E", "WD04", "WD07"]);
@@ -108,6 +109,27 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
       expect(await runsOff({ do: "press", id: "f_complete" })).toBe(false);
       expect(await runsOff({ do: "press", id: "salv_wd_export", button: "Send by Email" })).toBe(false);
       expect(await runsOff({ do: "press", id: "f_refresh" })).toBe(true);
+    });
+  });
+
+  describe("the Export As dialog (SAP-214)", () => {
+    beforeEach(() => open("/sap/bc/webdynpro/ztest/orders-export-as"));
+
+    test("read: its file name, format, worksheet, Export and Cancel", async () => {
+      const view = (await webdynproLookInFrame(page.mainFrame(), { compact: true }))?.split("\n") ?? [];
+      expect(view).toContain('WINDOW popup1  "Export As"');
+      expect(view).toContain('filename.1  field  File Name = "export_20261220_093804"  (edit)');
+      expect(view).toContain("popup1/btn[0]  button  Export  (emphasized)");
+      expect(view).toContain("popup1/btn[1]  button  Cancel");
+    });
+
+    test("its format and its Export run with writes off; the app's Delete behind it does not", async () => {
+      expect(await runsOff({ do: "combo", id: "file_format", key: "Portable Document Format (*.pdf)" })).toBe(true);
+      expect(await act({ do: "combo", id: "file_format", key: "Portable Document Format (*.pdf)" })).toBe('combo "Format" = "Portable Document Format (*.pdf)"; idle');
+      expect(await runsOff({ do: "press", id: "popup1/btn[0]" })).toBe(true);
+      expect(await act({ do: "press", id: "popup1/btn[0]" })).toBe('press "Export"; idle');
+      expect(await clicked()).toEqual(["WDX6", "WDX9", "WDXC"]);
+      expect(await runsOff({ do: "press", id: "f_delete" })).toBe(false);
     });
   });
 
