@@ -1,6 +1,6 @@
 /**
- * The tool definitions every model call carries (SAP-34): shorter, with the same input shapes and the rules the
- * model must know. The 0.8.3 schemas are kept in fixtures/input-schemas-0.8.3.json: every input valid there is valid
+ * The tool definitions every model call carries (SAP-34): the same input shapes and the rules the model must know,
+ * without schema keywords that change nothing. The 0.8.3 schemas are kept in fixtures/input-schemas-0.8.3.json: every input valid there is valid
  * now, and every input refused there is refused now.
  */
 import { describe, expect, test } from "bun:test";
@@ -113,13 +113,31 @@ describe("tool diet: the rules the model must know stay", () => {
     const { instructions } = await listed({ SAP_WRITE: "off" });
     for (const w of ["is refused", "ask the user to press the control it names", "give them your values to enter and save in their own SAP", "okcode /n"]) expect([w, instructions.includes(w)]).toEqual([w, true]);
   });
-  test("sap_act says whether a write runs; unseen says the write setting still applies", async () => {
+  test("sap_act says whether a write runs; unseen says the write policy still applies", async () => {
     for (const [write, says] of [["off", "Actions that may write are refused."], ["on", "Actions that may write run."]] as const) {
       const { tools } = await listed({ SAP_WRITE: write });
       const act = tools.find((t) => t.name === "sap_act")!;
       expect(act.description).toContain(says);
       const step = (act.inputSchema.properties as Record<string, { items: { properties: Record<string, { description: string }> } }>).actions!.items.properties;
-      expect(step.unseen!.description).toContain("write setting still applies");
+      expect(step.unseen!.description).toContain("write policy still applies");
+    }
+  });
+});
+
+describe("tool diet: the 0.8.3 texts, which models act on as meant", () => {
+  // The shorter texts of #270, measured on the 0.8.4 check (528 Haiku runs): a look step with "full" 0.05 -> 1.5 a run,
+  // sap_look calls up, "do" beside "actions" and "session":"active" failing; 143k -> 183k tokens a run. Back to 0.8.3.
+  test("sap_act says its answer is the screen; full says it is larger; do says one action; session says where it comes from", async () => {
+    for (const write of ["off", "on"]) {
+      const { tools, instructions } = await listed({ SAP_WRITE: write });
+      const act = tools.find((t) => t.name === "sap_act")!;
+      const look = tools.find((t) => t.name === "sap_look")!;
+      const p = (t: typeof act) => t.inputSchema.properties as Record<string, { description?: string }>;
+      expect(act.description).toContain("Returns the resulting screen or what changed: act on the answer; do not call sap_look.");
+      expect(p(look).full?.description).toContain("(larger)");
+      expect(p(act).do?.description).toStartWith("One action; several: actions.");
+      expect(p(act).session?.description).toStartWith("from sap_sessions:");
+      expect(instructions).toContain("Each sap_act answer is the new screen, whole or what changed: act again from it");
     }
   });
 });
@@ -131,8 +149,8 @@ describe("tool diet: the forms models copy stay in the text", () => {
     const act = props("sap_act");
     // A bare "*" is refused by the schema, and the whole call with it: the example is the object (bench: 50 of 76 expect values).
     expect(act.actions!.items!.properties.expect!.description).toContain('{"screen":"*"}');
-    expect(act.actions!.description).toContain('{"do":"look","id":…,"rows":…}');
-    for (const name of ["sap_act", "sap_look", "sap_screenshot"]) expect([name, props(name).session?.description]).toEqual([name, "id, number, system, transaction or surface; default: the active one"]);
+    expect(act.actions!.description).toContain('{"do":"look","id":...,"rows":...}');
+    for (const name of ["sap_act", "sap_look", "sap_screenshot"]) expect([name, props(name).session?.description]).toEqual([name, "from sap_sessions: id, number, system, transaction or surface; default: the active session"]);
   });
   test("no type list that 0.8.3 did not send: an anyOf stays an anyOf", async () => {
     // zod writes a union of scalars (value, to) as a type list, as every release did; key and path stay anyOf.
@@ -165,9 +183,10 @@ describe("tool diet: the cost", () => {
 
 /**
  * 4,523 and 840 characters when set (SAP-34): 2,365 tokens a call in Claude Code, of which 335 are the API's own for
- * any tool. 4,856 after review: {"screen":"*"}, a look step's fields and session's forms back, anyOf kept (~85 tokens).
+ * any tool. 4,856 after review. Back to the 0.8.3 texts after the 0.8.4 check (more tokens a run, not fewer), with
+ * leanSchema kept: 2,984 tokens a call (0.8.3: 3,040).
  */
-const BUDGET = { tools: 4_880, instructions: 850 };
+const BUDGET = { tools: 6_250, instructions: 1_150 };
 
 describe("leanSchema", () => {
   const SCHEMAS: Schema[] = [
