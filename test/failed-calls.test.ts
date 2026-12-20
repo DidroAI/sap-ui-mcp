@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { parseBatch } from "../src/batch.js";
 import { normalizeAction } from "../src/core/action.js";
 import { verbFor } from "../src/webgui/controls.js";
-import { popupInTheWay } from "../src/fiori/risk.js";
+import { closestFioriIds, noControl, popupInTheWay, viewHandles } from "../src/fiori/risk.js";
 
 describe('"button" for "id" on a press: the id the agent meant', () => {
   test('{"do":"press","button":"btn[19]"} is a press of btn[19]', () => {
@@ -58,6 +58,19 @@ describe("Fiori: a popup in the way is named, with its buttons", () => {
   ].join("\n");
   test("the popup on top, by its kind and title, and its last buttons with text", () => {
     expect(popupInTheWay(VIEW)).toBe('ValueHelpDialog "Journal Entry Date" is open (its buttons: #__button24 "Add Condition", #valueHelpDialog-ok "OK", #cancel "Cancel")');
+  });
+  test("a label written as an id that is the popup's title too: its buttons, title and toolbar are not taken for that control", () => {
+    const close = closestFioriIds(viewHandles(VIEW), "Journal Entry Date");
+    expect(close.join(" ")).not.toContain('"Journal Entry Date"');
+    expect(noControl("Journal Entry Date", close).message).not.toMatch(/closest: (cancel|valueHelpDialog)/);
+  });
+  test("one field of that label beside the popup: that field first", () => {
+    const close = closestFioriIds(viewHandles(`${VIEW}\n  DatePicker #postingDate "Journal Entry Date": ""`), "Journal Entry Date");
+    expect(close[0]).toBe('postingDate (DatePicker "Journal Entry Date")');
+  });
+  test("two fields of that label: neither is said to be it", () => {
+    const close = closestFioriIds(viewHandles(`${VIEW}\n  DatePicker #from "Journal Entry Date": ""\n  DatePicker #to "Journal Entry Date": ""`), "Journal Entry Date");
+    expect(close.join(" ")).not.toContain('(DatePicker "Journal Entry Date")');
   });
   test("no popup in the view: nothing to name", () => {
     expect(popupInTheWay("FIORI  X\nPAGE Y\nButton #b \"Go\"")).toBeUndefined();

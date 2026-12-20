@@ -27,7 +27,7 @@ function sapgui(): { surface: FakeSurface; s: FakeSession } {
   let ids: string[] = [];
   s.onAct = (a) => {
     if (a.do === "okcode" && a.value === "/nMM02") {
-      ids = ["ctxtRMMG1-MATNR"];
+      ids = ["ctxtRMMG1-MATNR", "ctxtRMMG1-WERKS"];
       draw("MM02", "SAPLMGMM", "60", "Change Material (Initial Screen)", ids);
     }
   };
@@ -61,6 +61,19 @@ describe("an id written for a screen the batch opened, not on it: the batch stop
     expect(head).toContain('No control "MARA-MATNR" on this screen (closest: ctxtRMMG1-MATNR (Material))');
     expect(r.text).toContain("ctxtRMMG1-MATNR  field");
     expect(surface.acts().map((a) => a.do)).toEqual(["okcode"]);
+    await close();
+  });
+
+  test("okcode, two ids of the new screen, then a wrong one: the stop names the okcode as the action that changed the screen, and says once that the last did not run", async () => {
+    const { surface } = sapgui();
+    const { call, close } = await serve(surface);
+    const r = await call({ actions: [{ do: "okcode", value: "/nMM02" }, { do: "set", id: "ctxtRMMG1-MATNR", value: "M-01" }, { do: "set", id: "ctxtRMMG1-WERKS", value: "1000" }, { do: "set", id: "MARC-LGORT", value: "0001" }] });
+    expect(r.error).toBe(false);
+    const head = r.text.split("\n")[0]!;
+    expect(head).toStartWith("Ran 3 of 4 actions. Stopped: after action 1, the screen changed: it is now MM02");
+    expect(head).toContain('action 4: No control "MARC-LGORT" on this screen');
+    expect(head.match(/did not run/g)?.length).toBe(1);
+    expect(surface.acts().map((a) => a.do)).toEqual(["okcode", "set", "set"]);
     await close();
   });
 

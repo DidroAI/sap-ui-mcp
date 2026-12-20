@@ -1164,6 +1164,11 @@ export function closestFioriIds(handles: { id: string; type: string; label?: str
   const rowFirst = (h: { type: string }) => (/(ListItem|Row)$/.test(h.type) ? 0 : 1);
   const lastPart = (x: string) => x.slice(Math.max(x.lastIndexOf("-"), x.lastIndexOf(":"), x.lastIndexOf(".")) + 1);
   const seen = new Set<string>();
+  // The control a label names: one field of that label only. A dialog's title is also its buttons' and its toolbar's
+  // label ("Journal Entry Date" on the value help, its OK and its Cancel): a label shared names none of them.
+  const field = (h: { type: string; label?: string }) => !!h.label && !/(Button|Title|Dialog|Popover|Bar|Toolbar|Page|Link)$/.test(h.type);
+  const labelled = handles.filter((h) => field(h) && h.label?.trim().toLowerCase() === w);
+  const byLabel = new Set(new Set(labelled.map((h) => h.id)).size === 1 ? labelled.map((h) => h.id) : []);
   return handles
     .filter((h) => !seen.has(h.id) && !!seen.add(h.id))
     .map((h) => {
@@ -1174,7 +1179,7 @@ export function closestFioriIds(handles: { id: string; type: string; label?: str
       const edits = Math.min(distance(id, w) / Math.max(id.length, w.length, 1), 0.05 + distance(a, b) / Math.max(a.length, b.length, 1));
       let d = edits;
       // A control's label written as its id ("Purchasing Document", 4 failed calls in the 0.8.3 release check): that control.
-      if (h.label && h.label.trim().toLowerCase() === w) d = 0.01;
+      if (byLabel.has(h.id)) d = 0.01;
       if (id === w) d = 0;
       else if (id.endsWith(w) && at >= 0 && /[-:.~]/.test(id.charAt(at))) d = Math.min(d, 0.02);
       else if (w.length >= 3 && id.includes(w)) d = Math.min(d, 0.1);

@@ -67,9 +67,12 @@ export interface BatchContext {
  * 177 failed calls were such ids, most written right after an okcode ("MARA-MATNR" on MM02's ctxtRMMG1-MATNR).
  * Only for "No control": a refusal, a field SAP closed or any other failure stays what it is.
  */
-export function unseenScreenStop(message: string, n: number, ran: number, start: ParsedScreen | undefined, before: ParsedScreen | undefined): { why: "screen"; text: string; error: false; next: number } | undefined {
+export function unseenScreenStop(message: string, n: number, ran: number, start: ParsedScreen | undefined, before: ParsedScreen | undefined, movedBy: number | undefined): { why: "screen"; text: string; error: false; next: number } | undefined {
   if (!ran || !start || !before || samePlace(start, before) || !/^No control "/.test(message)) return undefined;
-  return { why: "screen", text: `after action ${ran}, the screen changed: it is now ${where(before)}; action ${n} did not run: ${message}`, error: false, next: n };
+  // `movedBy`: the action after which the screen was last another one (not the last that ran: the steps after an
+  // okcode whose ids are on the new screen run). The answer's rest() says action n did not run.
+  const moved = movedBy === undefined ? "the screen is not the one you last saw" : `after action ${movedBy}, the screen changed`;
+  return { why: "screen", text: `${moved}: it is now ${where(before)}; action ${n}: ${message}`, error: false, next: n };
 }
 
 /** Actions that only type into the screen: a batch goes on into them after an error SAP shows on that screen (runBatch). */
@@ -215,6 +218,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let before: ParsedScreen | undefined;
     /** The screen the agent saw when it sent the batch. */
     let start: ParsedScreen | undefined;
+    /** The action after which the screen was last another one (unseenScreenStop). */
+    let movedBy: number | undefined;
     let view: string | undefined;
     /**
      * A stop after an action that read steps come between: they run (a read changes nothing), and the batch
@@ -308,7 +313,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       } catch (e) {
         // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
         if (i === 0) return withTurn(await failedOn(at, e), turn);
-        const unseen = unseenScreenStop(messageOf(e), n, ran, start, before);
+        const unseen = unseenScreenStop(messageOf(e), n, ran, start, before, movedBy);
         end = unseen ?? { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
         view = undefined;
         break;
@@ -364,7 +369,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
       } catch (e) {
         if (!(e instanceof NotRun)) {
-          end = unseenScreenStop(messageOf(e), n, ran, start, before) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
+          end = unseenScreenStop(messageOf(e), n, ran, start, before, movedBy) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
@@ -532,6 +537,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       // Nothing follows the last action: only what it said it expects is worth a line.
       if (stop?.why === "expect" && !next) note = `Action ${n}: ${stop.text}.`;
       if (s.show && next) lines.push(`--- the screen after action ${n}\n${views.present(id, view, whole)}\n---`);
+      if (!samePlace(before, after)) movedBy = n;
       before = after;
     }
     // All ran: the actions run (a look is none), and the Enters left out after an okcode.

@@ -56,15 +56,18 @@ function shells(): Screen {
   ]);
 }
 
-async function on(s: Screen) {
+async function on(s: Screen | (() => Screen), menus: Record<string, string> = {}, onAct?: (a: Record<string, unknown>) => Record<string, unknown> | void) {
   const acts: unknown[] = [];
   const host: Transport = {
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
-      if (op === "screen") return structuredClone(s) as T;
-      if (op === "describe") return { found: false } as T;
+      if (op === "screen") return structuredClone(typeof s === "function" ? s() : s) as T;
+      if (op === "describe") {
+        const id = String(params.control);
+        return (id in menus ? { found: true, control: { id, type: "GuiMenu", name: "", text: menus[id], tip: "" } } : { found: false }) as T;
+      }
       if (op === "act") {
         acts.push(params.action);
-        return { done: true } as T;
+        return (onAct?.(params.action as Record<string, unknown>) ?? { done: true }) as T;
       }
       throw new HostError(`UNKNOWN_OP: ${op}`);
     },
@@ -77,8 +80,8 @@ async function on(s: Screen) {
 const OFF = policyFromEnv({ SAP_WRITE: "off" });
 
 /** The server's path: normalise, assess, decide under writes off, act with the action judged; a refusal's text. */
-async function serve(s: Screen, raw: Record<string, unknown>) {
-  const { d, acts } = await on(s);
+async function serve(s: Screen | (() => Screen), raw: Record<string, unknown>, menus: Record<string, string> = {}, onAct?: (a: Record<string, unknown>) => Record<string, unknown> | void) {
+  const { d, acts } = await on(s, menus, onAct);
   const a = normalizeAction(raw as Action);
   try {
     const assessment = await d.assess(a);
@@ -106,6 +109,19 @@ describe("press or click on a grid, a tree, a radio button: the answer gives the
     const r = await serve(shells(), { do: "press", id: "radPVBOFF" });
     expect(r.error).toBe('wnd[0]/usr/radPVBOFF is a radio button: select it, {"do":"select","id":"radPVBOFF"}.');
     expect(r.acts).toEqual([]);
+  });
+});
+
+describe("press on a menu entry: the answer gives the select that works, by the entry's whole id", () => {
+  const menus = { "wnd[0]/mbar/menu[1]": "Goto", "wnd[0]/mbar/menu[1]/menu[3]": "Overview" };
+  test("press says select with the whole id; that select runs with writes off", async () => {
+    const r = await serve(shells(), { do: "press", id: "wnd[0]/mbar/menu[1]/menu[3]" }, menus);
+    expect(r.error).toBe('wnd[0]/mbar/menu[1]/menu[3] is a menu: select it, {"do":"select","id":"wnd[0]/mbar/menu[1]/menu[3]"}.');
+    expect(r.acts).toEqual([]);
+    const s = await serve(shells(), { do: "select", id: "wnd[0]/mbar/menu[1]/menu[3]" }, menus);
+    expect(s.error).toBeUndefined();
+    expect(s.verdict?.run).toBe(true);
+    expect(s.acts).toEqual([{ do: "select", id: "wnd[0]/mbar/menu[1]/menu[3]" }]);
   });
 });
 
@@ -146,30 +162,66 @@ describe('"check" on a table\'s text cell, or on the table', () => {
   });
 });
 
-describe("an id of a table's cell that is not on screen, or of its column: the answer gives the call by row and column", () => {
-  /** VA01's items: two rows on screen of ten. */
-  const order = (): Screen => {
-    const t = "wnd[0]/usr/subSUBSCREEN_TC:SAPMV45A:4900/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
-    return screen([
-      ctl(t, "GuiTableControl", "", { rowCount: 10, visibleRowCount: 2, firstRow: 0 }),
-      ctl(`${t}/ctxtRV45A-MABNR[1,0]`, "GuiCTextField", "", { changeable: true }),
-      ctl(`${t}/ctxtRV45A-MABNR[1,1]`, "GuiCTextField", "", { changeable: true }),
-    ]);
+describe("an id of a table's cell that is not on screen, or of its column: the answer gives a cell on screen with the table's row", () => {
+  const T = "wnd[0]/usr/subSUBSCREEN_TC:SAPMV45A:4900/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
+  /** VA01's items: two rows on screen of ten, a material and a checkbox per row; a scroll moves the rows shown. */
+  const order = () => {
+    let first = 0;
+    const now = (): Screen =>
+      screen([
+        ctl(T, "GuiTableControl", "", { rowCount: 10, visibleRowCount: 2, firstRow: first }),
+        ...[0, 1].flatMap((v) => [ctl(`${T}/ctxtRV45A-MABNR[1,${v}]`, "GuiCTextField", `M-${first + v}`, { changeable: true }), ctl(`${T}/chkRV45A-FLAG[2,${v}]`, "GuiCheckBox", "", { changeable: true })]),
+      ]);
+    const onAct = (a: Record<string, unknown>) => {
+      if (a.do === "scroll" && typeof a.to === "number") {
+        first = Math.min(a.to, 8);
+        return { first, visible: 2, total: 10 };
+      }
+    };
+    return { now, onAct };
   };
-  test("a row below the ones shown: its absolute row and the column, nothing typed", async () => {
-    const r = await serve(order(), { do: "set", id: "ctxtRV45A-MABNR[1,2]", value: "M-01" });
+  /** The call an answer gives, parsed from its text. */
+  const hinted = (error: string | undefined): Record<string, unknown> => JSON.parse(/(\{"do":[^}]*\})/.exec(error ?? "")?.[1] ?? "{}");
+
+  test("a row below the ones shown: a cell of its column on screen and the table's row, nothing typed", async () => {
+    const r = await serve(order().now, { do: "set", id: "ctxtRV45A-MABNR[1,2]", value: "M-01" });
     expect(r.error).toContain('No control "ctxtRV45A-MABNR[1,2]" on this screen');
-    expect(r.error).toContain(' Row 2 of the table tblSAPMV45ATCTRL_U_ERF_AUFTRAG is not on screen (rows 0 to 1 are): name the cell by the table\'s row, {"do":"set","id":"tblSAPMV45ATCTRL_U_ERF_AUFTRAG","row":2,"col":"RV45A-MABNR","value":"..."}, which scrolls to it.');
+    expect(r.error).toContain(' Row 2 of the table tblSAPMV45ATCTRL_U_ERF_AUFTRAG is not on screen (rows 0 to 1 are): name a cell of its column on screen and the table\'s row, {"do":"set","id":"ctxtRV45A-MABNR[1,0]","row":2,"value":"..."}, which scrolls to it.');
     expect(r.acts).toEqual([]);
   });
-  test("the column without its place: the call with a row", async () => {
-    const r = await serve(order(), { do: "set", id: "ctxtRV45A-MABNR", value: "M-01" });
-    expect(r.error).toContain(' "ctxtRV45A-MABNR" is a column of the table tblSAPMV45ATCTRL_U_ERF_AUFTRAG: name its cell by the row, {"do":"set","id":"tblSAPMV45ATCTRL_U_ERF_AUFTRAG","row":0,"col":"RV45A-MABNR","value":"..."}.');
+  test("the column without its place: a cell of it with the row", async () => {
+    const r = await serve(order().now, { do: "set", id: "ctxtRV45A-MABNR", value: "M-01" });
+    expect(r.error).toContain(' "ctxtRV45A-MABNR" is a column of the table tblSAPMV45ATCTRL_U_ERF_AUFTRAG: name a cell of it on screen and the table\'s row, {"do":"set","id":"ctxtRV45A-MABNR[1,0]","row":0,"value":"..."}.');
     expect(r.acts).toEqual([]);
   });
-  test("the call the answer gives is judged and scrolls the table to row 2 (the fake screen does not move)", async () => {
-    const r = await serve(order(), { do: "set", id: "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", row: 2, col: "RV45A-MABNR", value: "M-01" });
-    expect(r.acts[0]).toMatchObject({ id: "wnd[0]/usr/subSUBSCREEN_TC:SAPMV45A:4900/tblSAPMV45ATCTRL_U_ERF_AUFTRAG" });
+  test("a verb that acts on no cell gets no such call", async () => {
+    const r = await serve(order().now, { do: "scroll", id: "ctxtRV45A-MABNR[1,2]" });
+    expect(r.error ?? "").not.toContain("table's row");
+  });
+  // Each call the answer gives, sent: judged under writes off, it scrolls row 3 to the top and acts on its cell.
+  for (const [verb, id, extra, sent] of [
+    ["set", "ctxtRV45A-MABNR[1,3]", { value: "M-01" }, { do: "set", id: `${T}/ctxtRV45A-MABNR[1,0]`, value: "M-01" }],
+    ["f4", "ctxtRV45A-MABNR[1,3]", {}, { do: "f4", id: `${T}/ctxtRV45A-MABNR[1,0]` }],
+    ["focus", "ctxtRV45A-MABNR[1,3]", {}, { do: "focus", id: `${T}/ctxtRV45A-MABNR[1,0]` }],
+    ["check", "chkRV45A-FLAG[2,3]", {}, { do: "check", id: `${T}/chkRV45A-FLAG[2,0]`, value: true }],
+  ] as const) {
+    test(`${verb}: the call the answer gives runs, on row 3's cell`, async () => {
+      const first = await serve(order().now, { do: verb, id, ...extra });
+      const call = hinted(first.error);
+      expect(call).toMatchObject({ do: verb, row: 3 });
+      const o = order();
+      const r = await serve(o.now, { ...call, ...extra }, {}, o.onAct);
+      expect(r.error).toBeUndefined();
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts[0]).toMatchObject({ do: "scroll", id: T });
+      expect(r.acts.at(-1)).toEqual(sent);
+    });
+  }
+  test("the column without its place, f4: the call given acts on that row's cell, not on the table", async () => {
+    const first = await serve(order().now, { do: "f4", id: "ctxtRV45A-MABNR" });
+    const r = await serve(order().now, hinted(first.error));
+    expect(r.error).toBeUndefined();
+    expect(r.acts).toEqual([{ do: "f4", id: `${T}/ctxtRV45A-MABNR[1,0]` }]);
   });
 });
 

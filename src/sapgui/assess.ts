@@ -802,7 +802,8 @@ export function kindRefusal(action: Action, target: Control): string | undefined
         : target.type === "GuiShell" && target.sub === "Tree"
           ? `${id} is a tree: {"do":"tree","id":"${id}","how":"select","node":"<key or text>"} selects a node ("expand", "collapse", "double" opens it).`
           : target.type === "GuiRadioButton" || target.type === "GuiMenu"
-            ? `${id} is a ${target.type === "GuiMenu" ? "menu" : "radio button"}: select it, {"do":"select","id":"${lastSegment(id)}"}.`
+            ? // A menu entry is found by its whole id only (index.ts target): not in the screen read.
+              `${id} is a ${target.type === "GuiMenu" ? "menu" : "radio button"}: select it, {"do":"select","id":"${target.type === "GuiMenu" ? id : lastSegment(id)}"}.`
             : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
         // An input field keeps "set": that is what an agent clicking it most likely wants.
         target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)

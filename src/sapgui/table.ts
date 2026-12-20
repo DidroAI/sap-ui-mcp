@@ -198,10 +198,12 @@ export function cellRow(screen: Screen, cell: Control, action: Action): CellRow 
 /**
  * For an id that names no control: a table control's column written as an id, without its place ("ctxtACGL_ITEM-HKONT"),
  * or a cell of a row the table does not show now ("ctxtRV45A-MABNR[1,2]" with two rows on screen). The call that
- * reaches that cell, by the table's row and the column (it scrolls the row into view), or "" when it is neither
- * (0.8.3 release check: 9 failed calls). `verb`: the action's own.
+ * reaches that cell: a cell of that column on screen, by its own id, with the table's "row" (index.ts cellRow: it
+ * scrolls the row into view and acts on that row's cell, for every verb that acts on a cell), or "" when it is neither
+ * or the verb acts on no cell (0.8.3 release check: 9 failed calls). `verb`: the action's own.
  */
 export function cellHint(screen: Screen, id: string, verb: string): string {
+  if (!CELL_ROW_VERBS.test(verb)) return "";
   const m = /^(?:.*\/)?([a-z]+)([A-Z0-9_%][^/[\]]*?)(?:\[(\d+),(\d+)\])?$/.exec(id.trim());
   if (!m) return "";
   const [, prefix, field, , vrowText] = m;
@@ -214,13 +216,14 @@ export function cellHint(screen: Screen, id: string, verb: string): string {
     if (!cells.length) continue;
     const short = table.id.slice(table.id.lastIndexOf("/") + 1);
     const first = table.firstRow ?? 0;
-    const call = (row: number) => `{"do":"${verb}","id":"${short}","row":${row},"col":"${field}"${verb === "set" ? ',"value":"..."' : ""}}`;
-    if (vrowText === undefined) return ` "${prefix}${field}" is a column of the table ${short}: name its cell by the row, ${call(first)}.`;
+    const own = (cells[0] as Control).id;
+    const call = (row: number) => `{"do":"${verb}","id":"${own.slice(own.lastIndexOf("/") + 1)}","row":${row}${verb === "set" ? ',"value":"..."' : ""}}`;
+    if (vrowText === undefined) return ` "${prefix}${field}" is a column of the table ${short}: name a cell of it on screen and the table's row, ${call(first)}.`;
     const vrow = Number(vrowText);
     const shown = cells.map((c) => parseCellId(c.id)?.vrow ?? 0);
     if (shown.includes(vrow)) return "";
     const last = Math.max(...shown);
-    return ` Row ${vrow} of the table ${short} is not on screen (rows ${first} to ${first + last} are): name the cell by the table's row, ${call(first + vrow)}, which scrolls to it.`;
+    return ` Row ${vrow} of the table ${short} is not on screen (rows ${first} to ${first + last} are): name a cell of its column on screen and the table's row, ${call(first + vrow)}, which scrolls to it.`;
   }
   return "";
 }
