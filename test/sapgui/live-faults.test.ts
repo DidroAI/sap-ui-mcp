@@ -176,7 +176,7 @@ describe("sapgui: a click on a grid's cell selects its row (FB02, live 2026-11-2
     const { d } = await on(grid);
     expect(await d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell", row: 1, col: "KTONR" })).toMatchObject({ risk: "navigate" });
     // Without a row a grid is no button: refused before any risk, with what to use instead, and nothing is sent.
-    await expect(d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell" })).rejects.toThrow('is a GuiShell, not a button: use "select" for a tab');
+    await expect(d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell" })).rejects.toThrow('shellcont/shell is a grid: {"do":"grid"');
   });
 });
 

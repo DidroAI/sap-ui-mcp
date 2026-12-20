@@ -206,6 +206,15 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("selected rows 1");
   });
 
+  test('"check" on a read-only cell of a table control selects its row (MM02 Select View(s)), judged as no write', async () => {
+    await open();
+    const a = { do: "check", id: "txtZV-POSNR[0,1]", value: true } as const;
+    expect((await webguiAssessInFrame(page.mainFrame(), a)).risk).not.toBe("commit");
+    expect(await act(a)).toBe("selected row 1 of wnd[0]/usr/tblZTC_ITEMS (the row of txtZV-POSNR[0,1], which is no checkbox)");
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("selected rows 1");
+    expect(await act({ ...a, value: false })).toBe("deselected row 1 of wnd[0]/usr/tblZTC_ITEMS (the row of txtZV-POSNR[0,1], which is no checkbox)");
+  });
+
   test("a table control scrolls sideways through its pixel scrollbar, to both ends", async () => {
     await open();
     const moved = "scrolled wnd[0]/usr/tblZTC_ITEMS sideways: the view lists the columns on screen now";

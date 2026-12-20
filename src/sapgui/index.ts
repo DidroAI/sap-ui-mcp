@@ -35,7 +35,7 @@ import { listAction } from "./list.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
-import { type CellRow, cellParts, cellRow, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
+import { type CellRow, cellHint, cellParts, cellRow, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 
@@ -292,6 +292,34 @@ function explain(e: unknown): Error {
     default:
       return new ActionError(`SAP GUI refused: ${e.message}`);
   }
+}
+
+/**
+ * Why "check" cannot tick this control, with the call that does what the agent meant (0.8.3 release check: 11 failed
+ * calls ticked a table's text cell or the table itself): a cell's own checkbox by its id, or its row by the row selector.
+ */
+export function notCheckable(screen: Screen, target: Control, action: Action): string {
+  const all = screen.windows.flatMap((w) => w.controls);
+  const own = cellParts(target.id);
+  const table = target.type === "GuiTableControl" ? target : own ? all.find((c) => c.id === own.table && c.type === "GuiTableControl") : undefined;
+  const base = `${target.id} is a ${target.type}, not a checkbox`;
+  if (!table) return `${base}.`;
+  const first = table.firstRow ?? 0;
+  let vrow = own?.vrow;
+  if (vrow === undefined && isRow(action.row)) vrow = action.row - first;
+  if (vrow === undefined) return `${base}: tick a cell of it by the cell's own id from sap_look (chk<FIELD>[col,row]), or select a row: {"do":"select","id":"${lastSegment(table.id)}","row":0}.`;
+  if (target === table && action.col !== undefined) {
+    try {
+      const found = tableCell(screen, table, first + vrow, action.col);
+      if ("cell" in found && found.cell.type === "GuiCheckBox") return `${base}: tick the cell by its own id, {"do":"check","id":"${lastSegment(found.cell.id)}"}.`;
+    } catch {
+      // A column the table does not have: the row's checkboxes below say what there is.
+    }
+  }
+  const boxes = all.filter((c) => c.type === "GuiCheckBox" && cellParts(c.id)?.table === table.id && cellParts(c.id)?.vrow === vrow).map((c) => `{"do":"check","id":"${lastSegment(c.id)}"}${c.label || c.tip ? ` (${(c.label || c.tip || "").replace(/\s+/g, " ").trim()})` : ""}`);
+  const select = table.rowSelect ? `select the row, {"do":"select","id":"${lastSegment(table.id)}","row":${first + vrow}}` : "";
+  const ways = [...boxes.slice(0, 3), ...(select ? [select] : [])];
+  return ways.length ? `${base}: ${ways.join(", or ")}.` : `${base}, and its row has no checkbox${table.rowSelect ? "" : " or row selector"}.`;
 }
 
 /**
@@ -932,7 +960,7 @@ class SapguiDriver implements Driver {
       const column = tableOfColumn(screen, action.id);
       if (column) return this.acting({ ...action, id: column.table.id, col: column.col });
     }
-    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
+    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}.${cellHint(screen, String(action.id ?? ""), action.do)} Use an id from sap_look (the screen may have changed).`);
     // A table cell named by its own id with a "row": that row's cell of the same column (#236), or the cell itself.
     const placed = /\[\d+,\d+\]$/.test(String(action.id).trim()) ? cellRow(screen, target, action) : undefined;
     if (placed) {
@@ -983,6 +1011,8 @@ class SapguiDriver implements Driver {
         // A click on a grid's cell (live: "click" with row and col on FB02's line items) puts the cursor there and selects the row.
         if (target.type === "GuiShell" && target.sub === "GridView" && action.row !== undefined) return this.acting({ ...action, do: action.col === undefined ? "select" : "grid", how: "select" });
         if (target.type === "GuiTableControl" && action.row !== undefined) return this.acting({ ...action, do: "grid", how: action.col === undefined ? "select" : "cell" });
+        // A click on a tree's node selects it (assess judged it as that tree select).
+        if (target.type === "GuiShell" && target.sub === "Tree" && action.node !== undefined) return this.acting({ ...action, do: "tree", how: "select" });
         // A tab is clicked to open it: that is "select" (live, MM02's tabs, 2026-11-25).
         if (target.type === "GuiTab" || target.type === "GuiTabStrip") return this.acting({ ...action, do: "select" });
         {
@@ -1014,7 +1044,14 @@ class SapguiDriver implements Driver {
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "check": {
         const value = action.value === undefined ? true : action.value === true || action.value === "true" || action.value === "x" || action.value === "X" || action.value === 1;
-        if (target.type !== "GuiCheckBox" && target.type !== "GuiRadioButton") throw new ActionError(`${id} is a ${target.type}, not a checkbox.`);
+        if (target.type !== "GuiCheckBox" && target.type !== "GuiRadioButton") {
+          // A text cell of a table with a row selector (MM02's "Select View(s)"): its row is selected, as a person ticks it.
+          // Ticking and selecting a row both only change input (assess judges "check" so); the answer says it was the row.
+          const cell = cellParts(target.id);
+          const table = cell && screen.windows.flatMap((w) => w.controls).find((c) => c.id === cell.table && c.type === "GuiTableControl");
+          if (cell && table?.rowSelect) return `${await this.selectRow(table, (table.firstRow ?? 0) + cell.vrow, value, timeoutMs)} (the row of ${lastSegment(target.id)}, which is no checkbox)`;
+          throw new ActionError(notCheckable(screen, target, action));
+        }
         return this.run({ do: "check", id, value }, `${value ? "checked" : "unchecked"} ${id}`, timeoutMs);
       }
       case "combo": {

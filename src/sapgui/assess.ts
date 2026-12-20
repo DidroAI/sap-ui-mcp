@@ -38,6 +38,7 @@ import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
+import { cellHint } from "./table.js";
 
 export { commitCode, commitWord } from "../core/words.js";
 
@@ -794,7 +795,16 @@ export function kindRefusal(action: Action, target: Control): string | undefined
   if (action.do === "press" || action.do === "click")
     return target.type === "GuiButton" || target.type === "GuiTab"
       ? undefined
-      : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
+      : // Controls with verbs of their own: the answer gives the call (0.8.3 release check: "is a GuiShell, not a button:
+        // use select for a tab" was sent for a grid and a tree, and the next call guessed again).
+        target.type === "GuiShell" && target.sub === "GridView"
+        ? `${id} is a grid: {"do":"grid","id":"${id}","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, "double" opens it); a button of its toolbar: {"do":"toolbar","id":"${id}","button":"<button id>"}.`
+        : target.type === "GuiShell" && target.sub === "Tree"
+          ? `${id} is a tree: {"do":"tree","id":"${id}","how":"select","node":"<key or text>"} selects a node ("expand", "collapse", "double" opens it).`
+          : target.type === "GuiRadioButton" || target.type === "GuiMenu"
+            ? // A menu entry is found by its whole id only (index.ts target): not in the screen read.
+              `${id} is a ${target.type === "GuiMenu" ? "menu" : "radio button"}: select it, {"do":"select","id":"${target.type === "GuiMenu" ? id : lastSegment(id)}"}.`
+            : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
         // An input field keeps "set": that is what an agent clicking it most likely wants.
         target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)
         ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
@@ -931,7 +941,7 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return or({ risk: "navigate", reason: "open a row" });
       if (menu) return or(assessMenu(screen, target));
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
-      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? ""), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
+      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? ""), 3, false, controlLabels(allControls(screen))))}.${cellHint(screen, String(action.id ?? ""), action.do)} Use an id from sap_look (the screen may have changed).`);
       if (f2?.risk === "commit") return f2;
       // A tab strip with the tab in "value" (bench P2P-06: select tabsITEM_DETAIL, tabpTABIDT16): a click on that tab,
       // judged as the tab, and the act goes to it (resolved). A value that names no tab is said with the strip's tabs.
@@ -941,6 +951,8 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       }
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };
+      // A click or press on a tree's node: the driver selects that node, as {"do":"tree","how":"select"} (judged as that).
+      if ((action.do === "press" || action.do === "click") && action.node !== undefined && target.type === "GuiShell" && target.sub === "Tree") return judge(screen, { ...action, do: "tree", how: "select" }, target);
       // A click on a grid's or a table's row: the driver selects the row (and puts the cursor on the cell), as "select" with "row".
       if ((action.do === "press" || action.do === "click") && action.row !== undefined && ((target.type === "GuiShell" && target.sub === "GridView") || target.type === "GuiTableControl"))
         return { risk: "navigate", reason: "select a row" };

@@ -189,6 +189,9 @@ export function parseBatch(input: unknown): BatchStep[] {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) step = { n, action: normalizeAction(raw), show: false, unseen: false };
       else {
         const { expect, show, unseen, ...rest } = raw as Record<string, unknown>;
+        // [focus X, f4]: value help on X, the field just focused (0.8.3 release check: 5 failed calls).
+        const focused = lastAct?.action.do === "focus" && typeof lastAct.action.id === "string" ? lastAct.action.id : undefined;
+        if (focused && typeof rest.do === "string" && rest.do.trim().toLowerCase() === "f4" && (typeof rest.id !== "string" || !rest.id.trim())) rest.id = focused;
         if (show !== undefined && show !== null && typeof show !== "boolean") throw new ActionError('"show" is true or false.');
         if (unseen !== undefined && unseen !== null && typeof unseen !== "boolean") throw new ActionError('"unseen" is true or false.');
         const action = normalizeAction(rest);
