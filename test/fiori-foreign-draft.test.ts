@@ -10,7 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { appAt, draftKey, draftParts, leftDraftNote } from "../src/fiori/driver.js";
 import { draftChange } from "../src/fiori/risk.js";
-import { type ControlFacts, ui5Draft } from "../src/fiori/ui5.js";
+import { type ControlFacts, ui5Control, ui5Draft } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { surfaceOf } from "./contract/contract.js";
 import { type FioriPlace, openFiori } from "./contract/methods/fiori.js";
@@ -402,6 +402,88 @@ describe("writes off: the session's own draft known by its fields' binding stays
     expect((await act(TYPE)).error).toBe(true);
     bind(o, context(HEAD));
     expect((await act(TYPE)).error).toBe(false);
+  });
+});
+
+/**
+ * SAP-213, live on S/4 (2026-12-20): a value help opened from the list's filter bar sits in the filter bar's control
+ * tree, also when it opens as a dialog: V2 (ValueHelpDialog under its SFBMultiInput, under the SmartFilterBar) and V4
+ * (sap.ui.mdc.valuehelp.Dialog under its ValueHelp, a dependent of the FilterBar). A pick from it filters the list,
+ * so it runs beside a draft the session did not open, as in a flexible column layout. The value help of a field of
+ * the draft (Manage Purchase Orders' Supplier, a V2 smart field) sits under that field: a pick from it is refused.
+ */
+describe("writes off: a value help beside a draft the session did not open (SAP-213)", () => {
+  /** A value-help dialog with one row, under `parents` (outermost first), its ids as the live pages gave them. */
+  function valueHelp(kind: "v2-filter" | "v4-filter" | "v2-field") {
+    const chain: FakeControl[] = [];
+    const add = (type: string, id: string, isA: string[] = [], more: Partial<ConstructorParameters<typeof FakeControl>[0]> = {}) => {
+      const parent = chain[chain.length - 1];
+      const c = new FakeControl({ type, id, isA, hidden: true, ...(parent ? { parent } : {}), ...more });
+      chain.push(c);
+      return c;
+    };
+    if (kind === "v2-filter") {
+      add("sap.ui.comp.smartfilterbar.SmartFilterBar", "po::ListReport--listReportFilter", ["sap.ui.comp.filterbar.FilterBar"]);
+      add("sap.ui.comp.smartfilterbar.SmartFilterBarFilterGroupItem", "__item718", ["sap.ui.comp.filterbar.FilterGroupItem"]);
+      add("sap.ui.comp.smartfilterbar.SFBMultiInput", "po::ListReport--listReportFilter-filterItemControl_BASIC-Supplier", ["sap.m.InputBase"]);
+      add("sap.ui.comp.valuehelpdialog.ValueHelpDialog", "po::ListReport--listReportFilter-filterItemControl_BASIC-Supplier-valueHelpDialog", ["sap.m.Dialog"], { props: { title: "Supplier" } });
+    } else if (kind === "v4-filter") {
+      add("sap.fe.macros.controls.FilterBar", "so::List--fe::FilterBar::SalesOrderManage", ["sap.ui.mdc.FilterBar"]);
+      add("sap.ui.mdc.ValueHelp", "so::List--fe::FilterBar::SalesOrderManage::FilterFieldValueHelp::SoldToParty");
+      add("sap.ui.mdc.valuehelp.Dialog", "__dialog5");
+      add("sap.m.Dialog", "__dialog5-dialog", ["sap.m.Dialog"], { props: { title: "Sold-to Party" } });
+    } else {
+      add("sap.uxap.ObjectPageSubSection", "po::Details--GeneralInformationFacet1::SubSection");
+      add("sap.ui.comp.smartfield.SmartField", "po::Details--GeneralInformationFacet1::Supplier::Field");
+      add("sap.m.Input", "po::Details--GeneralInformationFacet1::Supplier::Field-input", ["sap.m.InputBase"]);
+      add("sap.ui.comp.valuehelpdialog.ValueHelpDialog", "po::Details--GeneralInformationFacet1::Supplier::Field-input-valueHelpDialog", ["sap.m.Dialog"], { props: { title: "Supplier" } });
+    }
+    const dialog = chain[chain.length - 1]!;
+    const table = add("sap.ui.table.Table", `${dialog.getId()}-table`, ["sap.ui.table.Table"]);
+    const row = new FakeControl({ type: "sap.ui.table.Row", id: `${table.getId()}-rows-row0`, isA: ["sap.ui.table.Row"], parent: table });
+    return [...chain, row];
+  }
+  /** The draft page (fake order, its draft known by its binding only, not by the address) with the value help open beside it. */
+  async function beside(kind: Parameters<typeof valueHelp>[0], write: "on" | "off" = "off") {
+    const s = await on("draft", write, true);
+    const draw = s.o.world.draw.bind(s.o.world);
+    s.o.world.draw = () => {
+      draw();
+      s.o.world.controls.push(...valueHelp(kind));
+    };
+    s.o.world.draw();
+    return s;
+  }
+  for (const kind of ["v2-filter", "v4-filter"] as const)
+    test(`a pick from the list's filter value help (${kind}) runs: it filters the list, not the draft`, async () => {
+      const { o, act } = await beside(kind);
+      const r = await act({ do: "press", id: "rows-row0" });
+      expect([r.error, r.text]).toEqual([false, expect.not.stringContaining("did not open")]);
+      expect(o.sent().join("\n")).toContain("rows-row0");
+    });
+  test("a pick from the value help of a field of the draft is refused and handed over (two-way); with writes on it runs", async () => {
+    const off = await beside("v2-field");
+    const r = await off.act({ do: "press", id: "rows-row0" });
+    expect([r.error, r.text]).toEqual([true, expect.stringContaining("its value goes into a field, and it changes a draft this session did not open")]);
+    expect(off.o.sent()).toEqual([]);
+    const on_ = await beside("v2-field", "on");
+    expect((await on_.act({ do: "press", id: "rows-row0" })).error).toBe(false);
+  });
+  test("the facts the guard reads: a filter value help is in the filter bar, a field's is not", () => {
+    const facts = (kind: Parameters<typeof valueHelp>[0]) => {
+      installPage(valueHelp(kind));
+      try {
+        return ui5Control({ handle: "rows-row0", op: "facts" }).facts;
+      } finally {
+        removePage();
+      }
+    };
+    for (const kind of ["v2-filter", "v4-filter"] as const) {
+      expect(facts(kind)).toMatchObject({ inFilterBar: true, inValueHelp: true });
+      expect(draftChange({ do: "press", id: "rows-row0" }, facts(kind))).toBeUndefined();
+    }
+    expect(facts("v2-field")?.inFilterBar).toBeUndefined();
+    expect(draftChange({ do: "press", id: "rows-row0" }, facts("v2-field"))).toContain("its value goes into a field");
   });
 });
 
