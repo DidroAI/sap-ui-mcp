@@ -53,6 +53,8 @@ import type { ControlFacts } from "./ui5.js";
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
 export interface RuleContext {
   language?: string | undefined;
+  /** The control is pressed or clicked by its id (not by a key on the focused control): the driver can hold what it runs. */
+  clicks?: boolean;
 }
 
 /** "Yes" to a dialog, also in Portuguese and Italian (core/assess-helpers.ts yesText): the dialog's own text says what that does. */
@@ -415,7 +417,49 @@ const quickViewLink = (f: ControlFacts) =>
   !!f.quickView &&
   displayIntent(appOf(address(f))) &&
   (f.handlers ?? []).every((h) => h === ANONYMOUS || h === "press" || movesOnly(h)) &&
-  (f.quickView.handlers ?? []).every(movesOnly);
+  (f.quickView.handlers ?? []).every(navMovesOnly);
+/**
+ * The words of what a page runs on a smart link's popover and its navigation may hold, besides MOVE_VERBS and
+ * MOVE_NOUNS: the events' own words ("onNavigationTargetsObtainedMainAndAction": navigationTargetsObtained gives the
+ * main navigation and the actions, the popover's links; "onPopoverOpened") and a smart link's ("onSmartLinkNavigate").
+ * At least one says navigation, a popover or its links. Not "before" or "callback": "onBeforeNavigation" names when
+ * it runs, not what it does.
+ */
+const NAV_EVENT_WORDS = new Set("smart|semantic|opens|opened|navigated|targets|obtained|inner|main|and|action|actions|available".split("|"));
+const NAV_SAYS = new Set("nav|navigate|navigated|navigation|popover|link|links|semantic|target|targets".split("|"));
+/**
+ * Is a handler of a smart link's popover, or of a navigation from it, named for that only? A template handler of SAP
+ * Fiori elements (V2), known by the template's own map ("fe:onBeforeSemanticObjectLinkNavigationCallback", ui5.ts
+ * navNames): SAP's code for the smart links of its templates, not the app's, unless its name says it writes. Else
+ * movesOnly, or its words all of moving and of those events, one of them saying navigation, a popover or its links,
+ * and none that writes or acts ("onSmartLinkNavigateAndPost", "onNavigateAndRelease" are not). A handler with no
+ * name, or a minified one, says nothing.
+ */
+function navMovesOnly(handler: string): boolean {
+  const fe = /^fe:([A-Za-z_$][\w$]*)$/.exec(handler)?.[1];
+  if (fe) return !handlerWrites(fe) && !actWord(handlerWords(fe).join(" "));
+  if (movesOnly(handler)) return true;
+  const words = handlerWords(handler);
+  if (!words.length || handlerWrites(handler) || actWord(words.join(" "))) return false;
+  return words.some((w) => NAV_SAYS.has(w)) && words.every((w) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w) || NAV_EVENT_WORDS.has(w));
+}
+/**
+ * A press of a smart link (sap.ui.comp.navpopover.SmartLink, UI5's class) by its id, as UI5 1.122 and later runs it:
+ * its own handler (SmartLink.prototype._onLinkPressed, known by what it is) opens its popover of apps; a navigation
+ * straight to its one app asks its beforeNavigationCallback, which the driver holds with writes off, so the popover
+ * opens instead (ui5.ts ui5HoldDirect). Judged by what else runs: every handler of its popover's events and its
+ * callback named for moving or for those events only. The links of the popover are judged by the apps they open
+ * (QUICK_VIEW_RULE). By a key, or on an older smart link, its navigation is not held: judged as any control.
+ */
+export const SMART_LINK_RULE = "smart link: its press opens its popover of apps";
+const smartLinkOpens = (f: ControlFacts, ctx: RuleContext) =>
+  ctx.clicks === true &&
+  f.type === "sap.ui.comp.navpopover.SmartLink" &&
+  f.enabled !== false &&
+  f.smartLink?.popover === true &&
+  (f.handlers ?? []).length > 0 &&
+  (f.handlers ?? []).every((h) => h === "_onLinkPressed") &&
+  (f.smartLink.handlers ?? []).every(navMovesOnly);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
  * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
@@ -709,6 +753,7 @@ export const RULES: Rule[] = [
   // A link in a quick view to a display app ("Manage Journal Entries" to #AccountingDocument-manageV2?…; bench 0.7.2,
   // O2C-08 and REP-03): UI5's own press handler only navigates there. Links to change or create apps are judged below.
   { name: QUICK_VIEW_RULE, risk: "navigate", when: quickViewLink },
+  { name: SMART_LINK_RULE, risk: "navigate", when: smartLinkOpens },
   { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
   { name: "agrees to a filter, sort or layout dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && personalizes(f, ctx) },
@@ -1302,7 +1347,7 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     // handler runs then, as for check (SAP-193).
     const changes = isField(facts) && (TOGGLE.test(facts.type) || d === "select") ? fieldRuns(facts, false) : undefined;
     if (changes) return { risk: "commit", reason: `${d} on ${label(facts)} runs its handler ${changes}, which says it writes` };
-    return pressOf(facts, ctx);
+    return pressOf(facts, d === "press" || d === "click" ? { ...ctx, clicks: true } : ctx);
   }
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };
 }

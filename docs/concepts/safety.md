@@ -336,6 +336,12 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   no part that writes or acts), or the handler names only the link's own
   text and that text only shows ("Manage Queries", `onManageQueriesPress`;
   not "Report Time");
+- a smart link (`sap.ui.comp.navpopover.SmartLink`, UI5 1.122 or later)
+  pressed by its id opens its popover of apps: it runs only when its press
+  handler is UI5's own and every handler of the popover's events is named
+  for navigation or is a template handler of SAP Fiori elements. Should it go
+  straight to its one app, the server holds that navigation and the popover
+  opens instead; each link of the popover is judged by the app it opens;
 - a page's own message button (a count with a message icon, its handler
   named for the messages) only shows the messages;
 - the Select or OK of a SelectDialog runs the dialog's confirm: it is a

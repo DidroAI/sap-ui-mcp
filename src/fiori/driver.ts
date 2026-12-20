@@ -30,9 +30,9 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -985,6 +985,13 @@ export class FioriDriver implements Driver {
    * by the next step of the session's own that may move it, after the draft it finds on screen then is claimed.
    */
   private handedOver: Set<string> | undefined;
+  /**
+   * A smart link judged for a press with writes off (SAP-203): its navigation straight to its one app is held as it is
+   * pressed (ui5.ts ui5HoldDirect), so that its popover opens instead and the app is judged as its link's. `required`:
+   * judged by SMART_LINK_RULE, which counts on the hold, so the press does not run without it. By the control's
+   * whole id, which act is given (core/guard.ts asJudged); kept until that press, whatever else is judged before it.
+   */
+  private holdDirect = new Map<string, boolean>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
   /**
@@ -1802,6 +1809,10 @@ export class FioriDriver implements Driver {
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;
     const told = await editing(judged);
+    // A press of a smart link that runs with writes off: its navigation straight to its one app is held (act1).
+    const facts = hit?.result.facts;
+    if (options.writes !== "on" && told.risk !== "commit" && (action.do === "press" || action.do === "click") && facts?.type === "sap.ui.comp.navpopover.SmartLink")
+      this.holdDirect.set(whole ?? facts.id, (told as { rule?: string }).rule === SMART_LINK_RULE || this.holdDirect.get(whole ?? facts.id) === true);
     // Edit or Create refused with writes off is the user's to press: the draft they open with it is the session's. Only
     // from a page every frame says is no draft: on a draft (the user's own), the next draft found would be that one.
     if (options.writes !== "on" && told.risk === "commit" && told.editing !== true && makesDraft(action, hit?.result.facts) && (await this.draftOn(ui5)) === null)
@@ -2150,6 +2161,17 @@ export class FioriDriver implements Driver {
       if (hit.result.status === "SHOWN") throw new ActionError(`Could not ${action.do} "${id}": it was put in the filter bar, but is not drawn there yet. Look at the screen, then set it again.`);
     }
     const { frame: f, result: r } = hit;
+    // A smart link judged with writes off (assessHere): its navigation straight to its one app held before the press.
+    const required = this.holdDirect.get(id);
+    this.holdDirect.delete(id);
+    const hold = required !== undefined && op === "click" ? { id, required } : undefined;
+    if (hold) {
+      const armed = r.status === "TARGET" ? await f.evaluate(ui5HoldDirect, { id: hold.id, on: true }).catch(() => ({ ok: false })) : { ok: false };
+      if (!armed.ok && hold.required) {
+        await f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
+        throw new ActionError(`The smart link "${id}" was not pressed: its press may go straight to an app, and that could not be held on this page. Ask the user to press it, or open a display app of the object ({"do":"open","app":"<words>"} names the launchpad's apps).`);
+      }
+    }
     const addressBefore = route(this.page.url());
     const target = f.locator(`[${TARGET_ATTR}]`).first();
     const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
@@ -2269,6 +2291,11 @@ export class FioriDriver implements Driver {
     }
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
+    if (hold) {
+      const back = await f.evaluate(ui5HoldDirect, { id: hold.id, on: false }).catch(() => ({ ok: false }) as { ok: boolean; held?: string[] });
+      const to = back.held?.[0] ? appOf(back.held[0])?.replace(/\?.*$/, "") : undefined;
+      if (to) said += ` (it would have gone straight to ${to}, its one app: its popover shows it instead; its link is judged when pressed)`;
+    }
     return `${action.do} ${r.note}${said}; ${idle}`;
   }
 

@@ -1681,6 +1681,14 @@ export interface ControlFacts {
    * names of what the page runs there when a link is pressed (navigate, innerNavigate, linkPress, a beforeNavigationCallback).
    */
   quickView?: { type: string; handlers?: string[] };
+  /**
+   * A smart link of UI5's class (sap.ui.comp.navpopover.SmartLink, not an app's subclass): its semantic object;
+   * `popover`, whether a SmartLinkFieldInfo opens its popover (UI5 1.122 and later: a navigation straight to its one
+   * app asks its beforeNavigationCallback first, which the driver can hold); `handlers`, the names of what the page
+   * runs on its popover's events (beforePopoverOpens, navigationTargetsObtained, innerNavigate, a semantic object
+   * controller's navigate) and its beforeNavigationCallback.
+   */
+  smartLink?: { semanticObject?: string; popover: boolean; handlers?: string[] };
 }
 
 export interface ControlRequest {
@@ -1753,6 +1761,91 @@ export function ui5Control(a: ControlRequest): ControlResult {
     } catch {
       return undefined;
     }
+  };
+  const SMART_LINK = "sap.ui.comp.navpopover.SmartLink";
+  /** A smart link's own press handler: its class's _onLinkPressed (UI5 1.122 and later), on UI5's class only. */
+  const smartLinkPress = (x: C, fn: unknown) => {
+    try {
+      return name(x) === SMART_LINK && typeof fn === "function" && fn === Object.getPrototypeOf(x)?._onLinkPressed;
+    } catch {
+      return false;
+    }
+  };
+  /** A template controller of SAP Fiori elements (V2): its map of the template's own handlers, by their names. */
+  const templateMap = (listener: C): Record<string, unknown> | undefined => {
+    try {
+      const map = /^sap\.suite\.ui\.generic\.template\./.test(name(listener)) ? listener._templateEventHandlers : undefined;
+      return map && typeof map === "object" ? map : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /** A control's beforeNavigationCallback, the app's: under the driver's hold of a smart link (ui5HoldDirect), the one it keeps. */
+  const navCallbackOf = (x: C): C => {
+    const get = x?.getBeforeNavigationCallback;
+    if (typeof get !== "function") return undefined;
+    const fn = typeof get.__sapMcpOwn === "function" ? get.__sapMcpOwn.call(x) : get.call(x);
+    return typeof fn === "function" ? fn : undefined;
+  };
+  /**
+   * The names of what runs on the events of a smart link or of its popover (`on`: a control and its events), and of
+   * the beforeNavigationCallbacks of `callbacksOf`, once each however many controls hold one. As read() names them,
+   * but for a template handler of SAP Fiori elements (V2), "fe:" and its name in the template's map: the handler
+   * itself in that map ("Q" in a production build is onSemanticObjectLinkNavigationTargetObtained), or a callback
+   * bound to the template whose name is "bound " and a name of that map ("bound
+   * onBeforeSemanticObjectLinkNavigationCallback", live S/4HANA 2025). A forwarder in `skip` (a semantic object
+   * controller's, of the smart link's events: its own handlers are read on it) is not named.
+   */
+  const navNames = (on: [C, string[]][], callbacksOf: C[], skip: Set<unknown>): string[] => {
+    const out: string[] = [];
+    const maps: Record<string, unknown>[] = [];
+    const plain = (fn: C) => {
+      const n = String(fn?.name ?? "").replace(/^bound /, "");
+      return n && n !== "anonymous" ? n : "(anonymous)";
+    };
+    // The templates that listen anywhere on these controls: a callback is known by their maps.
+    for (const x of [...on.map(([y]) => y), ...callbacksOf])
+      for (const hs of Object.values(x?.mEventRegistry ?? {}))
+        for (const h of Array.isArray(hs) ? hs : []) {
+          const map = templateMap(h?.oListener);
+          if (map && !maps.includes(map)) maps.push(map);
+        }
+    for (const [x, events] of on)
+      for (const ev of events)
+        for (const h of x?.mEventRegistry?.[ev] ?? []) {
+          const fn = h?.fFunction;
+          if (skip.has(fn)) continue;
+          const map = templateMap(h?.oListener);
+          const key = map ? Object.keys(map).find((k) => map[k] === fn && /^[A-Za-z_$][\w$]*$/.test(k)) : undefined;
+          out.push(key ? `fe:${key}` : plain(fn));
+        }
+    const seen = new Set<unknown>();
+    for (const x of callbacksOf) {
+      const fn = navCallbackOf(x);
+      if (!fn || seen.has(fn)) continue;
+      seen.add(fn);
+      const n = String(fn.name ?? "");
+      const key = n.startsWith("bound ") ? maps.flatMap((m) => Object.keys(m).filter((k) => k.length > 2 && typeof m[k] === "function" && (m[k] as C).name === k && n === `bound ${k}`))[0] : undefined;
+      out.push(key ? `fe:${key}` : plain(fn));
+    }
+    return out;
+  };
+  /** A semantic object controller's forwarders of a smart link's events to its own (bound, with no name). */
+  const forwarders = (soc: C): unknown[] =>
+    name(soc) === "sap.ui.comp.navpopover.SemanticObjectController" ? [soc._proxyOnBeforePopoverOpens, soc._proxyOnTargetsObtained, soc._proxyOnNavigate].filter((p) => typeof p === "function") : [];
+  /** The semantic object controllers of a control: its own, and those of its parents (a smart table's). */
+  const controllersOf = (from: C): C[] => {
+    const out: C[] = [];
+    for (let p = from, i = 0; p && i < 30; p = p.getParent?.(), i++) {
+      let soc: C = null;
+      try {
+        soc = p.getSemanticObjectController?.() ?? null;
+      } catch {
+        soc = null;
+      }
+      if (soc && !out.includes(soc)) out.push(soc);
+    }
+    return out;
   };
   const controlOf = (el: Element | null): C => {
     for (let e = el; e; e = e.parentElement) if (e.hasAttribute?.("data-sap-ui")) return byId(e.id);
@@ -2004,8 +2097,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
       for (const ev of events)
         for (const h of x?.mEventRegistry?.[ev] ?? []) {
           // A handler with no name (".onPay($event)" in XML, an arrow function) is one: it is not known to only move.
+          // A smart link's own press, which opens its popover of apps, has none in a production build: it is known by
+          // what it is, SmartLink.prototype._onLinkPressed, on a smart link of UI5's class only.
           const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
-          names.push(n && n !== "anonymous" ? n : "(anonymous)");
+          names.push(n && n !== "anonymous" ? n : ev === "press" && smartLinkPress(x, h?.fFunction) ? "_onLinkPressed" : "(anonymous)");
         }
     };
     try {
@@ -2051,8 +2146,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
     // A link UI5 made in a quick view or a smart link's popover: what the page listens to there when a link is pressed,
     // on the container, the popover around it and its parents, what opened that (the smart link) and its parents, and
     // the smart link's controller. A link the app put there (extraContent, additionalContent) is not UI5's: no quickView.
-    // A beforeNavigationCallback runs app code before the navigation: it counts as a handler with no name. A
-    // sap.m.QuickView's own navigate is not read: it fires for its page links, which have no address.
+    // A beforeNavigationCallback runs app code before the navigation: by its name (SAP Fiori elements' is bound to its
+    // template, "bound onBeforeSemanticObjectLinkNavigationCallback"), once however many controls hold it; one with no
+    // name counts as such. A controller's forwarders of the smart link's events are not counted: its own handlers are.
+    // A sap.m.QuickView's own navigate is not read: it fires for its page links, which have no address.
     if (isA(c, "sap.m.Link")) {
       try {
         let box: C = null;
@@ -2082,7 +2179,6 @@ export function ui5Control(a: ControlRequest): ControlResult {
           }
           const controllers: C[] = [];
           for (const x of on) {
-            if (near.has(x) || NAV_OWNER.test(name(x))) read(x, ["navigate", "innerNavigate", "linkPress"]);
             let soc: C = null;
             try {
               soc = x.getSemanticObjectController?.() ?? null;
@@ -2090,16 +2186,41 @@ export function ui5Control(a: ControlRequest): ControlResult {
               soc = null;
             }
             if (soc && !controllers.includes(soc)) controllers.push(soc);
-            if (/navpopover\.SmartLink$/.test(name(x)) && typeof x.getBeforeNavigationCallback?.() === "function") names.push("(anonymous)");
           }
-          for (const soc of controllers) {
-            read(soc, ["navigate", "innerNavigate"]);
-            if (typeof soc.getBeforeNavigationCallback?.() === "function") names.push("(anonymous)");
-          }
-          f.quickView = { type: name(box), ...(names.length ? { handlers: names.splice(0) } : {}) };
+          const heard = navNames(
+            [...on.filter((x) => near.has(x) || NAV_OWNER.test(name(x))).map((x): [C, string[]] => [x, ["navigate", "innerNavigate", "linkPress"]]), ...controllers.map((soc): [C, string[]] => [soc, ["navigate", "innerNavigate"]])],
+            [...on.filter((x) => /navpopover\.SmartLink$/.test(name(x))), ...controllers],
+            new Set<unknown>(controllers.flatMap(forwarders)),
+          );
+          f.quickView = { type: name(box), ...(heard.length ? { handlers: heard } : {}) };
         }
       } catch {
-        names.splice(0);
+        /* handlers are optional: none read, the link has no quickView */
+      }
+    }
+    // A smart link of UI5's class: what its press runs besides its own handler, which opens its popover of apps. The
+    // popover's events (beforePopoverOpens, navigationTargetsObtained; innerNavigate, and a semantic object
+    // controller's navigate, should it navigate) and the beforeNavigationCallback asked before a navigation straight
+    // to its one app, as for a link of the popover above. Whether a SmartLinkFieldInfo opens it decides whether that
+    // navigation can be held (driver: ui5HoldDirect).
+    if (name(c) === SMART_LINK) {
+      try {
+        const controllers = controllersOf(c);
+        const heard = navNames(
+          [[c, ["beforePopoverOpens", "navigationTargetsObtained", "innerNavigate"]], ...controllers.map((soc): [C, string[]] => [soc, ["beforePopoverOpens", "navigationTargetsObtained", "navigate"]])],
+          [c, ...controllers],
+          new Set<unknown>(controllers.flatMap(forwarders)),
+        );
+        let info: C = null;
+        try {
+          info = c.getFieldInfo?.() ?? null;
+        } catch {
+          info = null;
+        }
+        const so = text(c.getSemanticObject?.() ?? "");
+        f.smartLink = { ...(so ? { semanticObject: so } : {}), popover: name(info) === "sap.ui.comp.navpopover.SmartLinkFieldInfo", ...(heard.length ? { handlers: heard } : {}) };
+      } catch {
+        /* not read: the smart link has no smartLink facts, and is judged as any control */
       }
     }
     // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
@@ -3963,4 +4084,57 @@ export function ui5Editing(): "open" | "none" | "unknown" {
     }
   }
   return shell || ((display || (list && !input)) && !popup) ? "none" : "unknown";
+}
+
+/**
+ * Holds a smart link's navigation straight to its one app, with writes off (SAP-203): UI5 (1.122 and later) asks the
+ * smart link's beforeNavigationCallback first (SmartLinkDelegate), and on false opens the popover instead, where its
+ * one link is judged by the app it opens, as any link of a popover. `on`: the smart link answers its callback with the
+ * hold while its popover is closed (the press's way to a navigation straight to its app), and with the app's own
+ * callback once the popover is open (a link of it was pressed). Not `on`: the hold is taken away once that can no
+ * longer matter (the popover is open, or a navigation was held), and the addresses held are given. Only on a smart link
+ * of UI5's class with a SmartLinkFieldInfo: `ok` false on any other. Runs in the browser.
+ */
+export function ui5HoldDirect(a: { id: string; on: boolean }): { ok: boolean; held?: string[] } {
+  const sap = (window as C).sap;
+  try {
+    const El = sap?.ui?.require?.("sap/ui/core/Element") ?? sap?.ui?.core?.Element;
+    const c: C = El?.getElementById ? El.getElementById(a.id) : sap?.ui?.getCore?.().byId(a.id);
+    const info: C = c?.getMetadata?.().getName?.() === "sap.ui.comp.navpopover.SmartLink" ? c.getFieldInfo?.() : null;
+    if (info?.getMetadata?.().getName?.() !== "sap.ui.comp.navpopover.SmartLinkFieldInfo") return { ok: false };
+    const open = () => {
+      try {
+        return !!info.getPopover?.()?.isOpen?.();
+      } catch {
+        return false;
+      }
+    };
+    const current: C = c.getBeforeNavigationCallback;
+    if (a.on) {
+      if (typeof current === "function" && current.__sapMcpOwn) return { ok: true };
+      const mine = Object.prototype.hasOwnProperty.call(c, "getBeforeNavigationCallback");
+      const own: C = current;
+      const held: string[] = [];
+      const hold: C = function (this: C) {
+        if (open()) return typeof own === "function" ? own.call(this) : undefined;
+        return (info2: C) => {
+          held.push(String(info2?.href ?? ""));
+          return Promise.resolve(false);
+        };
+      };
+      hold.__sapMcpOwn = own;
+      hold.__sapMcpMine = mine;
+      hold.__sapMcpHeld = held;
+      c.getBeforeNavigationCallback = hold;
+      return { ok: true };
+    }
+    if (typeof current !== "function" || !current.__sapMcpOwn) return { ok: true };
+    const held: string[] = current.__sapMcpHeld ?? [];
+    if (!open() && !held.length) return { ok: true };
+    if (current.__sapMcpMine) c.getBeforeNavigationCallback = current.__sapMcpOwn;
+    else delete c.getBeforeNavigationCallback;
+    return { ok: true, ...(held.length ? { held: [...held] } : {}) };
+  } catch {
+    return { ok: false };
+  }
 }
