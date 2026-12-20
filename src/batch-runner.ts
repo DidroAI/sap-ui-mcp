@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -58,6 +58,18 @@ export interface BatchContext {
   fingerprint(view: string): string;
   /** SAP_TIMINGS=on: the answer adds where the time went, step by step, and the driver's phases. */
   timings?: boolean;
+}
+
+/**
+ * An id the agent wrote for a screen this batch led to (an okcode, an Enter, an app opened), and that is not on it: the
+ * agent never saw that screen, so the batch ends there as it does after any step that leads to another screen
+ * (`goesOnAfter`), with the new screen and the closest ids, not as a failed action. 0.8.3 release check: 35 of the
+ * 177 failed calls were such ids, most written right after an okcode ("MARA-MATNR" on MM02's ctxtRMMG1-MATNR).
+ * Only for "No control": a refusal, a field SAP closed or any other failure stays what it is.
+ */
+export function unseenScreenStop(message: string, n: number, ran: number, start: ParsedScreen | undefined, before: ParsedScreen | undefined): { why: "screen"; text: string; error: false; next: number } | undefined {
+  if (!ran || !start || !before || samePlace(start, before) || !/^No control "/.test(message)) return undefined;
+  return { why: "screen", text: `after action ${ran}, the screen changed: it is now ${where(before)}; action ${n} did not run: ${message}`, error: false, next: n };
 }
 
 /** Actions that only type into the screen: a batch goes on into them after an error SAP shows on that screen (runBatch). */
@@ -296,7 +308,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       } catch (e) {
         // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
         if (i === 0) return withTurn(await failedOn(at, e), turn);
-        end = { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
+        const unseen = unseenScreenStop(messageOf(e), n, ran, start, before);
+        end = unseen ?? { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
         view = undefined;
         break;
       }
@@ -351,7 +364,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
       } catch (e) {
         if (!(e instanceof NotRun)) {
-          end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
+          end = unseenScreenStop(messageOf(e), n, ran, start, before) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
