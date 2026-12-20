@@ -141,22 +141,32 @@ describe("F4/F5: table rows", () => {
       type: "sap.m.Table",
       id: "si::CETablePOItems",
       isA: ["sap.m.Table"],
-      methods: { getColumns: () => [col("Item"), col("Subsequent Debit/Credit"), col("Final Invoice")], getItems: () => items },
+      methods: { getColumns: () => [col("Item"), col("Subsequent Debit/Credit"), col("Final Invoice"), col("Options")], getItems: () => items },
     });
-    /** A CheckBox cell: its input's value is "on" ticked or not, as in the browser. */
-    const box = (selected: boolean | undefined, checked: boolean) => {
-      const input = Object.assign(new FakeEl("input"), { type: "checkbox", value: "on", checked });
-      const d = new FakeEl("div");
-      d.querySelector = ((sel?: string) => (sel === "input" ? input : null)) as never;
-      return { getDomRef: () => d, ...(selected === undefined ? {} : { getSelected: () => selected }) };
+    /** A cell's DOM with inputs whose value is "on" ticked or not, as in the browser, and the cell's shown text. */
+    const dom = (type: string, checked: boolean[], shown: string[] = []) => {
+      const inputs = checked.map((c) => Object.assign(new FakeEl("input"), { type, value: "on", checked: c }));
+      const d = Object.assign(new FakeEl("div"), { texts: shown });
+      d.querySelector = ((sel?: string) => (sel === "input" ? (inputs[0] ?? null) : null)) as never;
+      d.querySelectorAll = ((sel?: string) => (sel === "input" ? inputs : [])) as never;
+      return d;
     };
+    /** A CheckBox cell (getSelected), or a smart field showing one (the input's state only). */
+    const box = (selected: boolean | undefined, checked: boolean) =>
+      selected === undefined ? { getDomRef: () => dom("checkbox", [checked]) } : { getDomRef: () => dom("checkbox", [checked]), isA: (t: string) => t === "sap.m.CheckBox", getSelected: () => selected };
     const text = (t: string) => ({ getDomRef: () => new FakeEl(`c${t}`), getText: () => t });
-    items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: "si::row-__clone264", isA: ["sap.m.ListItemBase"], parent: table, methods: { getCells: () => [text("1"), box(false, false), box(false, false)] } }));
-    items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: "si::row-__clone265", isA: ["sap.m.ListItemBase"], parent: table, methods: { getCells: () => [text("2"), box(undefined, false), box(true, true)] } }));
+    const boxAndText = { getDomRef: () => dom("checkbox", [true], ["Partial delivery"]) };
+    const radios = { getDomRef: () => dom("radio", [false, true], ["Gross", "Net"]), getSelectedButton: () => ({ getText: () => "Net" }) };
+    const cells = [
+      [text("1"), box(false, false), box(false, false), boxAndText],
+      [text("2"), box(undefined, false), box(true, true), radios],
+    ];
+    cells.forEach((c, i) => items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: `si::row-__clone26${4 + i}`, isA: ["sap.m.ListItemBase"], parent: table, methods: { getCells: () => c } })));
     installPage([table, ...items]);
+    withTexts();
     const view = ui5Look({ compact: true });
-    expect(view).toContain("row: 1 | [ ] | [ ]");
-    expect(view).toContain("row: 2 | [ ] | [x]");
+    expect(view).toContain("row: 1 | [ ] | [ ] | [x] Partial delivery");
+    expect(view).toContain("row: 2 | [ ] | [x] | Net");
     expect(view).not.toMatch(/row: \d \|.*\bon\b/);
   });
   test("read alone with rows and cols: the rows asked for, the columns by title, one line each (live #41: 16.6 KB, rows ignored)", () => {
