@@ -134,6 +134,31 @@ describe("F4/F5: table rows", () => {
     rowEl.querySelectorAll = (() => [link.dom]) as never;
     expect(ui5Look({ compact: true, id: "LineItem-innerTableRow-__clone105" })).toContain('Link #link "7708"');
   });
+  test("a checkbox cell says whether it is ticked, not its input's value \"on\" (P2P-04, 0.8.3 release check)", () => {
+    const col = (title: string) => ({ getVisible: () => true, getHeader: () => ({ getText: () => title }) });
+    const items: FakeControl[] = [];
+    const table = new FakeControl({
+      type: "sap.m.Table",
+      id: "si::CETablePOItems",
+      isA: ["sap.m.Table"],
+      methods: { getColumns: () => [col("Item"), col("Subsequent Debit/Credit"), col("Final Invoice")], getItems: () => items },
+    });
+    /** A CheckBox cell: its input's value is "on" ticked or not, as in the browser. */
+    const box = (selected: boolean | undefined, checked: boolean) => {
+      const input = Object.assign(new FakeEl("input"), { type: "checkbox", value: "on", checked });
+      const d = new FakeEl("div");
+      d.querySelector = ((sel?: string) => (sel === "input" ? input : null)) as never;
+      return { getDomRef: () => d, ...(selected === undefined ? {} : { getSelected: () => selected }) };
+    };
+    const text = (t: string) => ({ getDomRef: () => new FakeEl(`c${t}`), getText: () => t });
+    items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: "si::row-__clone264", isA: ["sap.m.ListItemBase"], parent: table, methods: { getCells: () => [text("1"), box(false, false), box(false, false)] } }));
+    items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: "si::row-__clone265", isA: ["sap.m.ListItemBase"], parent: table, methods: { getCells: () => [text("2"), box(undefined, false), box(true, true)] } }));
+    installPage([table, ...items]);
+    const view = ui5Look({ compact: true });
+    expect(view).toContain("row: 1 | [ ] | [ ]");
+    expect(view).toContain("row: 2 | [ ] | [x]");
+    expect(view).not.toMatch(/row: \d \|.*\bon\b/);
+  });
   test("read alone with rows and cols: the rows asked for, the columns by title, one line each (live #41: 16.6 KB, rows ignored)", () => {
     const { table, items } = responsive(30);
     installPage([table, ...items]);

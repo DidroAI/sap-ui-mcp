@@ -641,11 +641,24 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // Only table rows are written as one line; other list items (cards, business partners) keep their children.
   // The pop-in of a responsive table row (the cells that do not fit, as label and text) is part of the row's line.
   const insideRow = (el: Element) => !!el.parentElement?.closest(".sapMListTblRow, .sapMListTblSubRow, .sapUiTableTr, .sapUiTableRow");
-  /** What a cell shows: an input's value, else its shown text, else the control's own text. */
+  /**
+   * What a cell shows: a box ticked or not, an input's value, else its shown text, else the control's own text. A
+   * checkbox's input has the value "on" ticked or not: its cell read "on" while the box was not ticked, and the model
+   * posted a supplier invoice without Final Invoice, saying it was ticked (P2P-04, 0.8.3 release check).
+   */
   const cellText = (x: C): string => {
     const d = x?.getDomRef?.();
     if (!d) return "";
     const inp = d.matches?.("input") ? d : d.querySelector?.("input");
+    if (inp && /^(checkbox|radio)$/i.test((inp as HTMLInputElement).type ?? "")) {
+      let on: unknown;
+      try {
+        on = x.getSelected?.();
+      } catch {
+        /* the input's own state */
+      }
+      return (typeof on === "boolean" ? on : !!(inp as HTMLInputElement).checked) ? "[x]" : "[ ]";
+    }
     if (inp && (inp as HTMLInputElement).type === "password") return (inp as HTMLInputElement).value ? "***" : "";
     if (inp) return norm((inp as HTMLInputElement).value);
     const shownCell = shownText(d);
