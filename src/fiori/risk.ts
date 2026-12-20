@@ -448,7 +448,8 @@ function navMovesOnly(handler: string): boolean {
  * its own handler (SmartLink.prototype._onLinkPressed, known by what it is) opens its popover of apps; a navigation
  * straight to its one app asks its beforeNavigationCallback, which the driver holds with writes off, so the popover
  * opens instead (ui5.ts ui5HoldDirect). Judged by what else runs: every handler of its popover's events and its
- * callback named for moving or for those events only. The links of the popover are judged by the apps they open
+ * callbacks named for moving or for those events only; and by its own address, if any (the anchor's href is followed
+ * unheld): a display app only. The links of the popover are judged by the apps they open
  * (QUICK_VIEW_RULE). By a key, or on an older smart link, its navigation is not held: judged as any control.
  */
 export const SMART_LINK_RULE = "smart link: its press opens its popover of apps";
@@ -458,7 +459,8 @@ const smartLinkOpens = (f: ControlFacts, ctx: RuleContext) =>
   f.enabled !== false &&
   f.smartLink?.popover === true &&
   (f.handlers ?? []).length > 0 &&
-  (f.handlers ?? []).every((h) => h === "_onLinkPressed") &&
+  (f.handlers ?? []).every((h) => h === "ui5:SmartLink._onLinkPressed") &&
+  (!address(f) || displayIntent(appOf(address(f)))) &&
   (f.smartLink.handlers ?? []).every(navMovesOnly);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of

@@ -1763,6 +1763,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
   };
   const SMART_LINK = "sap.ui.comp.navpopover.SmartLink";
+  const SMART_LINK_PRESS = "ui5:SmartLink._onLinkPressed";
   /** A smart link's own press handler: its class's _onLinkPressed (UI5 1.122 and later), on UI5's class only. */
   const smartLinkPress = (x: C, fn: unknown) => {
     try {
@@ -1787,6 +1788,15 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const fn = typeof get.__sapMcpOwn === "function" ? get.__sapMcpOwn.call(x) : get.call(x);
     return typeof fn === "function" ? fn : undefined;
   };
+  /** A control's navigationTargetsObtainedCallback (UI5 1.126 and later): app code UI5 runs as a smart link's popover opens. */
+  const targetsCallbackOf = (x: C): C => {
+    try {
+      const fn = typeof x?.getNavigationTargetsObtainedCallback === "function" ? x.getNavigationTargetsObtainedCallback() : undefined;
+      return typeof fn === "function" ? fn : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   /**
    * The names of what runs on the events of a smart link or of its popover (`on`: a control and its events), and of
    * the beforeNavigationCallbacks of `callbacksOf`, once each however many controls hold one. As read() names them,
@@ -1799,9 +1809,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
   const navNames = (on: [C, string[]][], callbacksOf: C[], skip: Set<unknown>): string[] => {
     const out: string[] = [];
     const maps: Record<string, unknown>[] = [];
+    // A name with ":" is no function's own ("fe:" marks a template handler, known by the template's map).
     const plain = (fn: C) => {
       const n = String(fn?.name ?? "").replace(/^bound /, "");
-      return n && n !== "anonymous" ? n : "(anonymous)";
+      return n && n !== "anonymous" && !n.includes(":") ? n : "(anonymous)";
     };
     // The templates that listen anywhere on these controls: a callback is known by their maps.
     for (const x of [...on.map(([y]) => y), ...callbacksOf])
@@ -1820,8 +1831,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
           out.push(key ? `fe:${key}` : plain(fn));
         }
     const seen = new Set<unknown>();
-    for (const x of callbacksOf) {
-      const fn = navCallbackOf(x);
+    for (const fn of [...callbacksOf.map(navCallbackOf), ...callbacksOf.map(targetsCallbackOf)]) {
       if (!fn || seen.has(fn)) continue;
       seen.add(fn);
       const n = String(fn.name ?? "");
@@ -2098,9 +2108,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
         for (const h of x?.mEventRegistry?.[ev] ?? []) {
           // A handler with no name (".onPay($event)" in XML, an arrow function) is one: it is not known to only move.
           // A smart link's own press, which opens its popover of apps, has none in a production build: it is known by
-          // what it is, SmartLink.prototype._onLinkPressed, on a smart link of UI5's class only.
+          // what it is, SmartLink.prototype._onLinkPressed, on a smart link of UI5's class only, whatever its name: a
+          // marker no function's name gives (an app's "_onLinkPressed" keeps its name; a name with ":" is no one's).
           const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
-          names.push(n && n !== "anonymous" ? n : ev === "press" && smartLinkPress(x, h?.fFunction) ? "_onLinkPressed" : "(anonymous)");
+          names.push(ev === "press" && smartLinkPress(x, h?.fFunction) ? SMART_LINK_PRESS : n && n !== "anonymous" && !n.includes(":") ? n : "(anonymous)");
         }
     };
     try {
@@ -2200,8 +2211,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     // A smart link of UI5's class: what its press runs besides its own handler, which opens its popover of apps. The
     // popover's events (beforePopoverOpens, navigationTargetsObtained; innerNavigate, and a semantic object
-    // controller's navigate, should it navigate) and the beforeNavigationCallback asked before a navigation straight
-    // to its one app, as for a link of the popover above. Whether a SmartLinkFieldInfo opens it decides whether that
+    // controller's navigate, should it navigate), the navigationTargetsObtainedCallback UI5 runs as it opens, and the
+    // beforeNavigationCallback asked before a navigation straight to its one app, as for a link of the popover above.
+    // Whether a SmartLinkFieldInfo opens it decides whether that
     // navigation can be held (driver: ui5HoldDirect).
     if (name(c) === SMART_LINK) {
       try {

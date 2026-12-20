@@ -45,7 +45,11 @@ interface SmartOpts {
   noOwnPress?: boolean;
   /** A SmartLinkFieldInfo (UI5 1.122 and later); false: an older smart link. */
   fieldInfo?: boolean;
-  controller?: { beforePopoverOpens?: Reg[]; navigationTargetsObtained?: Reg[]; navigate?: Reg[]; bnc?: Fn };
+  controller?: { beforePopoverOpens?: Reg[]; navigationTargetsObtained?: Reg[]; navigate?: Reg[]; bnc?: Fn; ntoc?: Fn };
+  /** The smart link's navigationTargetsObtainedCallback (UI5 1.126 and later). */
+  ntoc?: Fn;
+  /** The smart link's href. */
+  href?: string;
   /** The smart link's own beforePopoverOpens, navigationTargetsObtained, innerNavigate. */
   own?: { beforePopoverOpens?: Reg[]; navigationTargetsObtained?: Reg[]; innerNavigate?: Reg[] };
   /** The smart link's beforeNavigationCallback; "controller": the controller's (UI5 copies it). */
@@ -65,6 +69,7 @@ function smartPage(o: SmartOpts = {}) {
   Object.assign(soc, { _proxyOnBeforePopoverOpens: proxyOpens, _proxyOnTargetsObtained: proxyTargets });
   const socBnc = o.controller?.bnc;
   soc.getBeforeNavigationCallback = () => socBnc;
+  soc.getNavigationTargetsObtainedCallback = () => o.controller?.ntoc;
   for (const ev of ["beforePopoverOpens", "navigationTargetsObtained", "navigate"] as const) reg(soc, ev, ...(o.controller?.[ev] ?? []));
   const table = new FakeControl({ type: "sap.ui.comp.smarttable.SmartTable", id: "app--table", methods: { getSemanticObjectController: () => soc } });
   const row = new FakeControl({ type: "sap.m.ColumnListItem", id: "app--row-0", parent: table });
@@ -75,9 +80,10 @@ function smartPage(o: SmartOpts = {}) {
     id: "__link0-__clone1",
     isA: [SMART, "sap.m.Link"],
     parent: row,
-    props: { text: o.text ?? "1000109 (ARP International Ltd)", ...(o.enabled === false ? { enabled: false } : {}) },
+    props: { text: o.text ?? "1000109 (ARP International Ltd)", ...(o.enabled === false ? { enabled: false } : {}), ...(o.href ? { href: o.href } : {}) },
     methods: {
       getSemanticObject: () => "Supplier",
+      getNavigationTargetsObtainedCallback: () => o.ntoc,
       getSemanticObjectController: () => soc,
       getBeforeNavigationCallback: () => bnc,
       ...(o.fieldInfo === false ? {} : { getFieldInfo: () => info }),
@@ -125,7 +131,7 @@ const verdict = (id: string, policy = off, how: "press" | "click" = "press") => 
 describe("the reader: what a press of a smart link runs", () => {
   test("UI5's own press handler is named by what it is; an app's handler with no name is not", () => {
     installPage(feListReport({ press: [{ fFunction: named("") }] }).controls);
-    expect(factsOf("__link0-__clone1")?.handlers).toEqual(["_onLinkPressed", "(anonymous)"]);
+    expect(factsOf("__link0-__clone1")?.handlers).toEqual(["ui5:SmartLink._onLinkPressed", "(anonymous)"]);
   });
   test("the same function on an app's own class of smart link is not taken for UI5's", () => {
     installPage(feListReport({ type: "z.app.MySmartLink" }).controls);
@@ -187,6 +193,65 @@ describe("a press of a smart link with writes off", () => {
     removePage();
     installPage(feListReport({ type: "z.app.MySmartLink" }).controls);
     expect(verdict("__link0-__clone1").run).toBe(false);
+  });
+  test("an app's press handler named _onLinkPressed, bound or not, or named as the marker, is the app's: refused", () => {
+    const cases: SmartOpts[] = [
+      { press: [{ fFunction: named("bound _onLinkPressed") }] },
+      { press: [{ fFunction: named("_onLinkPressed") }] },
+      { noOwnPress: true, press: [{ fFunction: named("_onLinkPressed") }] },
+      { noOwnPress: true, press: [{ fFunction: named("bound _onLinkPressed") }] },
+      { noOwnPress: true, press: [{ fFunction: named("ui5:SmartLink._onLinkPressed") }] },
+    ];
+    for (const [i, o] of cases.entries()) {
+      installPage(feListReport(o).controls);
+      expect(factsOf("__link0-__clone1")?.handlers?.filter((h) => h === "ui5:SmartLink._onLinkPressed").length).toBe(o.noOwnPress ? 0 : 1);
+      expect([i, verdict("__link0-__clone1").run]).toEqual([i, false]);
+      expect(verdict("__link0-__clone1", on).run).toBe(true);
+      removePage();
+    }
+    // UI5's own handler with its name, as in a debug build: still UI5's, known by what it is.
+    const debug = Object.defineProperty(onLinkPressed, "name", { value: "_onLinkPressed" });
+    try {
+      installPage(feListReport().controls);
+      expect(factsOf("__link0-__clone1")?.handlers).toEqual(["ui5:SmartLink._onLinkPressed"]);
+      expect(verdict("__link0-__clone1").run).toBe(true);
+    } finally {
+      Object.defineProperty(debug, "name", { value: "" });
+    }
+  });
+  test("its own address: none or a display app runs; a create or change app, or another page, stays refused", () => {
+    for (const [href, run] of [
+      ["#Supplier-displayFactSheet?Supplier=1000109", true],
+      ["#PurchaseOrder-create", false],
+      ["#Supplier-change?Supplier=1000109", false],
+      ["https://example.com/post", false],
+    ] as const) {
+      installPage(feListReport({ href }).controls);
+      expect([href, verdict("__link0-__clone1").run]).toEqual([href, run]);
+      expect(verdict("__link0-__clone1", on).run).toBe(true);
+      removePage();
+    }
+  });
+  test("its navigationTargetsObtainedCallback, on it or its controller: with no name or one that writes refused; named for navigation runs", () => {
+    for (const [o, run] of [
+      [{ ntoc: named("") }, false],
+      [{ ntoc: named("bound onPostTargets") }, false],
+      [{ controller: { ntoc: named("") } }, false],
+      [{ controller: { ntoc: named("onReleaseAndNavigate") } }, false],
+      [{ controller: { ntoc: named("fe:onBeforeSemanticObjectLinkNavigationCallback") } }, false],
+      [{ ntoc: named("onNavigationTargetsObtained") }, true],
+      [{ controller: { ntoc: named("bound onSemanticObjectLinkNavigationTargetObtained") } }, true],
+    ] as [SmartOpts, boolean][]) {
+      installPage(feListReport(o).controls);
+      expect([o, verdict("__link0-__clone1").run]).toEqual([o, run]);
+      removePage();
+    }
+    // A callback bound to the template, by the template's map.
+    const targets = named("onSemanticObjectLinkNavigationTargetObtained");
+    const fe = template({ onSemanticObjectLinkNavigationTargetObtained: targets });
+    installPage(feListReport({ controller: { beforePopoverOpens: [{ fFunction: named("onSmartLinkPopover"), oListener: fe }], ntoc: named("bound onSemanticObjectLinkNavigationTargetObtained") } }).controls);
+    expect(factsOf("__link0-__clone1")?.smartLink?.handlers).toContain("fe:onSemanticObjectLinkNavigationTargetObtained");
+    expect(verdict("__link0-__clone1").run).toBe(true);
   });
   test("stays refused when a handler of its popover's events is not known to only move", () => {
     const cases: SmartOpts[] = [
