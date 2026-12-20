@@ -195,7 +195,7 @@ const stepSchema = z
   .object({
     // The action's own fields are those of sap_act (see the top-level fields); normalizeAction checks each step.
     do: z.string().describe("and the fields of one action"),
-    expect: z.object({}).passthrough().optional().describe('Go on past this change: {"screen":"4001"}, {"popup":true} or {"status":"W"}; "*": any.'),
+    expect: z.object({}).passthrough().optional().describe('Go on past this change: {"screen":"4001"}, {"screen":"*"} (any), {"popup":true} or {"status":"W"}.'),
     show: z.boolean().optional().describe("answer this step's screen"),
     unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch; the write setting still applies."),
   })
@@ -358,8 +358,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const value = shown && (ledger ? ledger.maskValue(action, shown, blind) : String(mask({ action: { ...action, value: shown } }, process.env, [], { blind }).action.value)).slice(0, 80);
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
-  // The session to work in (sap_sessions lists them; sap_use says the forms): no description, it is read on every call.
-  const session = z.string().optional();
+  // Models pass a system or a transaction here directly (field runs): the forms stay said, briefly.
+  const session = z.string().optional().describe("id, number, system, transaction or surface; default: the active one");
   const queue = new SessionQueue();
   /** The data of an answer, when structured output is on; undefined (nothing added) when it is off. */
   const data = <T extends Record<string, unknown>>(make: () => T): T | undefined => (structured ? make() : undefined);
@@ -1266,7 +1266,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .object({
           ...actionFields,
           do: actionFields.do.optional(),
-          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} steps, each one action: [{"do":"set","id":"f","value":"1"},{"do":"key","key":"Enter"}]. Stops on a failure, refusal, unexpected screen, popup or status, or after a write. {"do":"look"} reads as sap_look.`),
+          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} steps, each one action: [{"do":"set","id":"f","value":"1"},{"do":"key","key":"Enter"}]. Stops on a failure, refusal, unexpected screen, popup or status, or after a write. {"do":"look","id":…,"rows":…} reads as sap_look.`),
           newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("a transaction (VA03) to open in a new session; actions run there"),
           session,
           full: z.boolean().optional().describe("whole screen, not a diff"),

@@ -1313,8 +1313,8 @@ describe("an action's answer needs no sap_look after it", () => {
       // object by its id) added 31; sap_look's "query" (lines with a text, as grep) 104; open's key as an object
       // ({"Customer":"USCU_S04"}, as the docs show it) 112. 2026-12-09: sap_record, sap_replay and sap_history off by
       // default (0 calls in 176 Fiori bench runs, ~1.75k tokens on every model call) and sap_act's text trimmed: 6,008.
-      // 2026-12-20 (SAP-34): shorter texts and schemas, 6,347 -> 4,523 and instructions 1,143 -> 840 (test/tool-diet.test.ts).
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(4_550);
+      // 2026-12-20 (SAP-34): shorter texts and schemas, 6,347 -> 4,856 and instructions 1,143 -> 840 (test/tool-diet.test.ts).
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(4_880);
       expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(850);
     }
   });

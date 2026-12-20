@@ -124,6 +124,34 @@ describe("tool diet: the rules the model must know stay", () => {
   });
 });
 
+describe("tool diet: the forms models copy stay in the text", () => {
+  test('expect shows {"screen":"*"} whole, a look step its fields, session its forms', async () => {
+    const { tools } = await listed();
+    const props = (name: string) => tools.find((t) => t.name === name)!.inputSchema.properties as Record<string, { description?: string; items?: { properties: Record<string, { description: string }> } }>;
+    const act = props("sap_act");
+    // A bare "*" is refused by the schema, and the whole call with it: the example is the object (bench: 50 of 76 expect values).
+    expect(act.actions!.items!.properties.expect!.description).toContain('{"screen":"*"}');
+    expect(act.actions!.description).toContain('{"do":"look","id":…,"rows":…}');
+    for (const name of ["sap_act", "sap_look", "sap_screenshot"]) expect([name, props(name).session?.description]).toEqual([name, "id, number, system, transaction or surface; default: the active one"]);
+  });
+  test("no type list that 0.8.3 did not send: an anyOf stays an anyOf", async () => {
+    // zod writes a union of scalars (value, to) as a type list, as every release did; key and path stay anyOf.
+    const lists = (schemas: Record<string, unknown>) => {
+      const at: string[] = [];
+      const walk = (x: unknown, path: string) => {
+        if (Array.isArray(x)) x.forEach((v, i) => walk(v, `${path}[${i}]`));
+        else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (k === "type" && Array.isArray(v)) at.push(path); walk(v, `${path}.${k}`); }
+      };
+      for (const [name, schema] of Object.entries(schemas)) walk(schema, name);
+      return at.sort();
+    };
+    const { tools } = await listed();
+    const now = lists(Object.fromEntries(tools.map((t) => [t.name, t.inputSchema])));
+    expect(now).toEqual(lists(OLD as Record<string, unknown>));
+    expect(now).toEqual(["sap_act.properties.to", "sap_act.properties.value"]);
+  });
+});
+
 describe("tool diet: the cost", () => {
   test("tools/list and the instructions stay within their budget", async () => {
     for (const write of ["off", "on"]) {
@@ -135,21 +163,19 @@ describe("tool diet: the cost", () => {
   });
 });
 
-/** 4,523 and 840 characters when set (SAP-34): 2,365 tokens a call in Claude Code, of which 335 are the API's own for any tool. */
-const BUDGET = { tools: 4_550, instructions: 850 };
+/**
+ * 4,523 and 840 characters when set (SAP-34): 2,365 tokens a call in Claude Code, of which 335 are the API's own for
+ * any tool. 4,856 after review: {"screen":"*"}, a look step's fields and session's forms back, anyOf kept (~85 tokens).
+ */
+const BUDGET = { tools: 4_880, instructions: 850 };
 
 describe("leanSchema", () => {
   const SCHEMAS: Schema[] = [
     { type: "object", properties: { k: { anyOf: [{ type: "number" }, { type: "string" }, { type: "object", propertyNames: { type: "string" }, additionalProperties: { type: "string" } }] } } },
     { type: "object", properties: { p: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] } }, additionalProperties: {} },
     { type: "object", properties: { e: { type: "object", properties: {}, additionalProperties: {} } }, required: ["e"] },
-    // Not merged: two branches of one type, a keyword that is not the type's own, number beside integer, a description.
+    // Kept as they are: an anyOf stays an anyOf (some clients do not take a type list).
     { anyOf: [{ type: "string", minLength: 2 }, { type: "number" }] },
-    { anyOf: [{ type: "string" }, { type: "string", minLength: 3 }] },
-    { anyOf: [{ type: "integer" }, { type: "number", minimum: 1 }] },
-    { anyOf: [{ type: "number", description: "n" }, { type: "string" }] },
-    { anyOf: [{ type: "object", maxLength: 1 }, { type: "string" }] },
-    // Merged: each keyword applies to its own type only.
     { anyOf: [{ type: "object", required: ["a"] }, { type: "array", items: { type: "number" } }] },
   ];
   const VALUES: unknown[] = [null, true, 0, 1.5, -3, "", "a", "abc", [], ["x"], [1], {}, { k: 1 }, { k: "s" }, { k: { a: "b" } }, { k: { a: 1 } }, { k: [] }, { p: ["a"] }, { p: "a" }, { p: [1] }, { p: 2 }, { e: {} }, { e: { x: 1 } }, { a: 1 }, { e: 1 }];
@@ -160,11 +186,10 @@ describe("leanSchema", () => {
     }
   });
   test("shorter where it can be, untouched where it cannot", () => {
-    expect(leanSchema(SCHEMAS[0]!)).toEqual({ type: "object", properties: { k: { type: ["number", "string", "object"], additionalProperties: { type: "string" } } } });
-    expect(leanSchema(SCHEMAS[1]!)).toEqual({ type: "object", properties: { p: { type: ["array", "string"], items: { type: "string" } } } });
+    expect(leanSchema(SCHEMAS[0]!)).toEqual({ type: "object", properties: { k: { anyOf: [{ type: "number" }, { type: "string" }, { type: "object", additionalProperties: { type: "string" } }] } } });
+    expect(leanSchema(SCHEMAS[1]!)).toEqual({ type: "object", properties: { p: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] } } });
     expect(leanSchema(SCHEMAS[2]!)).toEqual({ type: "object", properties: { e: { type: "object" } }, required: ["e"] });
-    for (const s of SCHEMAS.slice(3, -1)) expect(leanSchema(s)).toEqual(s);
-    expect(leanSchema(SCHEMAS.at(-1)!)).toEqual({ type: ["object", "array"], required: ["a"], items: { type: "number" } });
+    for (const s of SCHEMAS.slice(3)) expect(leanSchema(s)).toEqual(s);
     // The top level keeps "properties", even empty: clients read it.
     expect(leanSchema({ type: "object", properties: {}, additionalProperties: false })).toEqual({ type: "object", properties: {}, additionalProperties: false });
   });
