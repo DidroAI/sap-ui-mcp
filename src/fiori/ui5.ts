@@ -641,11 +641,38 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // Only table rows are written as one line; other list items (cards, business partners) keep their children.
   // The pop-in of a responsive table row (the cells that do not fit, as label and text) is part of the row's line.
   const insideRow = (el: Element) => !!el.parentElement?.closest(".sapMListTblRow, .sapMListTblSubRow, .sapUiTableTr, .sapUiTableRow");
-  /** What a cell shows: an input's value, else its shown text, else the control's own text. */
+  /**
+   * What a cell shows: a box ticked or not, an input's value, else its shown text, else the control's own text. A
+   * checkbox's input has the value "on" ticked or not: its cell read "on" while the box was not ticked, and the model
+   * posted a supplier invoice without Final Invoice, saying it was ticked (P2P-04, 0.8.3 release check). One box (a
+   * CheckBox, or a smart field showing one): [x] or [ ] before the cell's text. Several (a radio group): the chosen
+   * button's text, else the cell's text, never the inputs' "on".
+   */
   const cellText = (x: C): string => {
     const d = x?.getDomRef?.();
     if (!d) return "";
     const inp = d.matches?.("input") ? d : d.querySelector?.("input");
+    if (inp && /^(checkbox|radio)$/i.test((inp as HTMLInputElement).type ?? "")) {
+      const boxes = d.matches?.("input") ? 1 : (d.querySelectorAll?.("input")?.length ?? 1);
+      const shown = shownText(d);
+      if (boxes <= 1) {
+        let on: unknown;
+        try {
+          if (isA(x, "sap.m.CheckBox") || isA(x, "sap.m.RadioButton")) on = x.getSelected();
+        } catch {
+          /* the input's own state */
+        }
+        const mark = (typeof on === "boolean" ? on : !!(inp as HTMLInputElement).checked) ? "[x]" : "[ ]";
+        return shown ? `${mark} ${shown}` : mark;
+      }
+      try {
+        const chosen = x.getSelectedButton?.()?.getText?.();
+        if (typeof chosen === "string" && norm(chosen)) return norm(chosen);
+      } catch {
+        /* the cell's text */
+      }
+      return shown;
+    }
     if (inp && (inp as HTMLInputElement).type === "password") return (inp as HTMLInputElement).value ? "***" : "";
     if (inp) return norm((inp as HTMLInputElement).value);
     const shownCell = shownText(d);
