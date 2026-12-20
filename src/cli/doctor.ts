@@ -11,7 +11,7 @@
 import { homedir } from "node:os";
 import type { DoctorCheck, Surface } from "../core/types.js";
 import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
-import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
+import { diagNotStarted } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Browser: Web GUI, Fiori, Web Dynpro",
@@ -35,8 +35,6 @@ export interface DoctorOptions {
   windowStatus?: Parameters<typeof probeRoute>[2]["windowStatus"];
   /** Shown as ~ in paths. Default: the user's home folder. */
   home?: string;
-  /** How this process's Windows session is told (tests). Default: tasklist. */
-  session?: SessionProbe;
   /** The Node.js version the check judges (tests). Default: this process's; none under Bun. */
   node?: string | undefined;
 }
@@ -115,7 +113,7 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   const held = new Set(routes.filter((r) => r.stage < 4 && r.check).map((r) => r.check));
 
   const out: string[] = [`sap-ui-automation ${version}`, ""];
-  // SAP GUI read both ways (SAP_GUI_METHOD unset): the two are alternatives, one that works is enough.
+  // SAP GUI read both ways (surfaces made in code; SAP_GUI_METHOD picks one): alternatives, one that works is enough.
   const gui = AREAS.sapgui ?? "";
   const diag = AREAS["sapgui (diag)"] ?? "";
   const either = areas.has(gui) && areas.has(diag);
@@ -136,8 +134,8 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
     out.push("");
   }
   if (platform !== "win32" && !areas.has(gui)) out.push(gui, "  – not checked: it runs only on Windows (Web GUI and Fiori work here)", "");
-  // Left out on a machine several people use (surfaces.ts), decided the same way: said, so that nobody looks for it.
-  const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(env, { platform, ...(options.session ? { session: options.session } : {}) }) : undefined;
+  // The network reader is opt-in (surfaces.ts, SAP-168): said, so that nobody looks for it.
+  const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(env) : undefined;
   if (skipped) out.push(diag, `  – not started: ${skipped}`, "");
 
   if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");

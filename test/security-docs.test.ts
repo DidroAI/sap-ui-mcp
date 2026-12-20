@@ -10,10 +10,10 @@ const pages = ["SECURITY.md", "docs/security.md"].map((p) => [p, readFileSync(jo
 
 describe("the security pages on the DIAG router", () => {
   for (const [name, text] of pages)
-    test(`${name}: it runs by default on Windows, and a shared machine is a non-goal`, () => {
-      expect(text).not.toContain("`SAP_GUI_METHOD=diag` only");
-      expect(text).not.toContain("diag method only");
-      expect(text).toContain("unless `SAP_GUI_METHOD=scripting`");
+    test(`${name}: it runs only with SAP_GUI_METHOD=diag (SAP-168), and a shared machine is a non-goal`, () => {
+      expect(text).not.toContain("unless `SAP_GUI_METHOD=scripting`");
+      expect(text).not.toContain("servers in `auto` start it");
+      expect(text).toContain("only with `SAP_GUI_METHOD=diag`");
       expect(text).toContain("Give each user their own `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.");
     });
 });

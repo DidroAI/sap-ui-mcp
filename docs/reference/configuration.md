@@ -37,7 +37,7 @@ Lists are separated by commas or spaces and are not case-sensitive.
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
 | `SAP_SURFACES` | `sapgui,webgui,webdynpro,fiori` on Windows, `webgui,webdynpro,fiori` elsewhere | any of `sapgui`, `webgui`, `webdynpro`, `fiori` | which kinds of session to look for, in any case. `webdynpro`: Web Dynpro ABAP and FPM apps in a Chrome tab of their own ([Web Dynpro](../guides/web-dynpro.md)) |
-| `SAP_GUI_METHOD` | `auto` | `auto`, `scripting`, `diag` | how SAP GUI for Windows is read. `auto`: both SAP GUI scripting and the network reader (experimental) run, and the agent works in whichever session it needs; on a Remote Desktop, Citrix or SSH session the network reader runs only with `SAP_DIAG_PORT` set. `scripting` or `diag`: only that one, for setups where nobody watches the agent. Any other value is an error at start. See [Network reader](../guides/network-reader.md) |
+| `SAP_GUI_METHOD` | `auto` | `auto`, `scripting`, `diag` | how SAP GUI for Windows is read. `auto` and `scripting`: SAP GUI scripting. `diag`: the network reader (experimental, on hold) in place of scripting; two guard rules do not hold on it, and the first answer says so ([Safety model](../concepts/safety.md#the-network-reader-is-opt-in)). Any other value is an error at start. See [Network reader](../guides/network-reader.md) |
 | `SAP_CHROME_CDP` | none | `http://127.0.0.1:9333` | a Chrome DevTools endpoint (`http`, `https`, `ws` or `wss`). When set, it wins over `SAP_BROWSER` and nothing else is tried. An `http` or `ws` endpoint named by a host name (`http://host.docker.internal:9333`) is looked up and asked at its address, since Chrome answers only to an IP address or `localhost`. See [Chrome](../guides/chrome.md#a-chrome-started-with-a-debugging-port) |
 | `SAP_BROWSER` | `launch` | `launch`, `attach`, `extension` | `launch`: the server starts Google Chrome (else Microsoft Edge, Chromium or Brave) with a profile of its own (the SAP window) and looks only at its tabs. `attach`: your running Chrome or Edge, with remote debugging allowed in `chrome://inspect` (`edge://inspect`). `extension`: your everyday Chrome, Edge or Brave through the SAP UI MCP extension. `SAP_CHROME_CDP` wins over it. See [Choose a browser mode](../guides/chrome.md#choose-a-browser-mode) |
 | `SAP_CHROME_PATH` | found: Google Chrome, then Microsoft Edge, then Chromium, then Brave, in the usual places | a program file | `launch`: the browser to start (any Chromium-based one) |
@@ -52,8 +52,8 @@ Lists are separated by commas or spaces and are not case-sensitive.
 
 ## Network reader
 
-These apply when the network reader runs: with `SAP_GUI_METHOD` unset
-(`auto`) or `diag`, on Windows. On a machine several people log on to, give
+These apply when the network reader runs: with `SAP_GUI_METHOD=diag`, on
+Windows. On a machine several people log on to, give
 each user their own `SAP_DIAG_PORT`.
 
 | Variable | Default | Values | Effect |

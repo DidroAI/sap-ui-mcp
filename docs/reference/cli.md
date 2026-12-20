@@ -243,12 +243,11 @@ the same `Route` block, looked at without waiting (its next step is under
 | Node.js | its version: `✗` under 22, a note under 22.18 (TypeScript tests and workflows) |
 | Chrome, `launch` (default) | a browser found (Chrome, else Edge, Chromium or Brave); whether the SAP window runs; then its tabs |
 | Chrome, `extension` | a browser installed (else it says so at once); the extension connected (it waits up to 35 s), paired; then the tabs it shares |
-| SAP GUI for Windows, scripting (unless `SAP_GUI_METHOD=diag`) | PowerShell may run the host; SAP GUI is running; scripting is on in SAP GUI; scripting is allowed on the SAP system; the two "notify" options are off |
-| SAP GUI for Windows, network reader (unless `SAP_GUI_METHOD=scripting`) | the local router listens; connections go through it; decoding (bytes lost, what was not read, SNC); the router's messages |
+| SAP GUI for Windows, scripting (default; not with `SAP_GUI_METHOD=diag`) | PowerShell may run the host; SAP GUI is running; scripting is on in SAP GUI; scripting is allowed on the SAP system; the two "notify" options are off |
+| SAP GUI for Windows, network reader (only with `SAP_GUI_METHOD=diag`; else one line says it is not started) | the local router listens; connections go through it; decoding (bytes lost, what was not read, SNC); the router's messages |
 | Chrome, `attach` or `SAP_CHROME_CDP` | the browser reachable (Chrome or Edge), its version, `SAP_ALLOW_ORIGINS`, open tabs; the Web GUI, Fiori and Web Dynpro tabs found |
 
-With `SAP_GUI_METHOD` unset (`auto`), both ways of reading SAP GUI are
-checked, and either one that works is enough. On a machine other than
+On a machine other than
 Windows, SAP GUI for Windows is listed as not checked. In `attach` mode, if the browser asks whether to allow remote
 debugging, click Allow.
 
