@@ -30,7 +30,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
@@ -2246,8 +2246,11 @@ export class FioriDriver implements Driver {
       // A popup covers it only when it is outside the popup on top (field test 2026-12-12, F7: a row of the value help
       // itself was said to be covered by that value help).
       const covered = popup && !(await Promise.resolve().then(() => target.evaluate(ui5InTopPopup, undefined, { timeout: 1000 })).catch(() => false));
+      const named = covered ? popupInTheWay(await this.look({ compact: true }).catch(() => "")) : undefined;
       const why = covered
-        ? "a popup covers it; answer or close the popup first"
+        ? named
+          ? `a popup covers it: ${named}; answer or close it first`
+          : "a popup covers it; answer or close the popup first"
         : /Table|List|Tree/.test(r.note) && typeof action.row !== "number"
           ? `${popup ? "it is in the popup on top, but" : "no popup is open;"} name a row: {"do":"${action.do}","id":"${id}","row":0}`
           : popup

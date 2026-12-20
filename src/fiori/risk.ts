@@ -1088,6 +1088,34 @@ function fieldRuns(f: ControlFacts, enter: boolean): string | undefined {
 }
 
 /**
+ * The popup on top of a compact view, by its kind and title, with its last buttons that have a text (a dialog's footer
+ * comes last): for the answer when a popup covers the control asked for (0.8.3 release check: "a popup covers it;
+ * answer or close the popup first" named neither). undefined when the view shows no popup.
+ */
+export function popupInTheWay(view: string): string | undefined {
+  const lines = view.split("\n");
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--)
+    if (/^\s*POPUP /.test(lines[i] ?? "")) {
+      at = i;
+      break;
+    }
+  if (at < 0) return undefined;
+  const head = /^(\s*)POPUP (\S+) #\S+(?: "([^"]*)")?(?:: "([^"]*)")?/.exec(lines[at] ?? "");
+  if (!head) return undefined;
+  const indent = (head[1] ?? "").length;
+  const buttons: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.length - l.trimStart().length <= indent) break;
+    const b = /^\s*Button #(\S+)(?: "([^"]*)")?(?:: "([^"]*)")?/.exec(l);
+    const text = b && (b[3] ?? b[2]);
+    if (b && text) buttons.push(`#${b[1]} "${text}"`);
+  }
+  const title = head[4] ?? head[3];
+  return `${head[2]}${title ? ` "${title}"` : ""} is open${buttons.length ? ` (its buttons: ${buttons.slice(-3).join(", ")})` : ""}`;
+}
+
+/**
  * The answer for an id the screen does not have, as the driver gives it when an action cannot find its
  * control. A whole line pasted from sap_look ("navpopover.SmartLink #__link0-__clone1") is named with the
  * id it holds; a text with spaces is told apart from an id.
@@ -1099,7 +1127,9 @@ export function noControl(id: string, close: string[] = []): ActionError {
     ? ` "${want}" is a line of sap_look, type and id: the id is the text after #, "${pasted}".`
     : /\s/.test(want)
       ? " An id has no spaces: it is the text after # on the control's line, not the text the control shows."
-      : "";
+      : /^(?:wnd\[\d+\]\/)?(?:tbar\[\d\]\/)?btn\[\d+\]$/.test(want)
+        ? ` "${want}" is an SAP GUI id: a Fiori page names its buttons by the text after # (Back is #backBtn).`
+        : "";
   return new ActionError(`No control "${want}" on this screen${closestText(close)}.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
 }
 
@@ -1109,13 +1139,13 @@ export function severalControls(id: string, several: string[]): ActionError {
 }
 
 /** The ids of a compact Fiori view (the text after #), each with its control's type when the line names one. */
-export function viewHandles(view: string): { id: string; type: string }[] {
-  const out: { id: string; type: string }[] = [];
+export function viewHandles(view: string): { id: string; type: string; label?: string }[] {
+  const out: { id: string; type: string; label?: string }[] = [];
   for (const line of view.split("\n")) {
     if (/^(PAGE|FIORI|FILTERS|DRAFT|SCROLL) /.test(line)) continue;
-    for (const m of line.matchAll(/(?:^|\s)(?:([\w.]+) )?#([^\s"]+)/g)) {
+    for (const m of line.matchAll(/(?:^|\s)(?:([\w.]+) )?#([^\s"]+)(?: "([^"]*)")?/g)) {
       const id = (m[2] ?? "").replace(/[:;,)]+$/, "");
-      if (id) out.push({ id, type: m[1] && !/^\d+$/.test(m[1]) ? m[1] : "" });
+      if (id) out.push({ id, type: m[1] && !/^\d+$/.test(m[1]) ? m[1] : "", ...(m[3] ? { label: m[3] } : {}) });
     }
   }
   return out;
@@ -1127,7 +1157,7 @@ export function viewHandles(view: string): { id: string; type: string }[] {
  * holds ("responsiveTable" for "responsiveTable-0"), then by edits of the last part; rows and shorter ids first. With the
  * control's type: ":ColumnListItem-__clone19 (ColumnListItem)".
  */
-export function closestFioriIds(handles: { id: string; type: string }[], want: string, n = 4): string[] {
+export function closestFioriIds(handles: { id: string; type: string; label?: string }[], want: string, n = 4): string[] {
   const w = want.trim().replace(/^#/, "").replace(/^:+/, "").toLowerCase();
   if (!w) return [];
   // A row before the controls in it: a "__cloneN" names a row and each of its cells.
@@ -1143,6 +1173,8 @@ export function closestFioriIds(handles: { id: string; type: string }[], want: s
       const b = lastPart(w);
       const edits = Math.min(distance(id, w) / Math.max(id.length, w.length, 1), 0.05 + distance(a, b) / Math.max(a.length, b.length, 1));
       let d = edits;
+      // A control's label written as its id ("Purchasing Document", 4 failed calls in the 0.8.3 release check): that control.
+      if (h.label && h.label.trim().toLowerCase() === w) d = 0.01;
       if (id === w) d = 0;
       else if (id.endsWith(w) && at >= 0 && /[-:.~]/.test(id.charAt(at))) d = Math.min(d, 0.02);
       else if (w.length >= 3 && id.includes(w)) d = Math.min(d, 0.1);
@@ -1152,7 +1184,7 @@ export function closestFioriIds(handles: { id: string; type: string }[], want: s
     .filter((x) => x.d <= 0.5)
     .sort((a, b) => a.d - b.d || rowFirst(a.h) - rowFirst(b.h) || a.h.id.length - b.h.id.length)
     .slice(0, n)
-    .map((x) => `${x.h.id}${x.h.type ? ` (${x.h.type})` : ""}`);
+    .map((x) => `${x.h.id}${x.h.type ? ` (${x.h.type}${x.d === 0.01 ? ` "${x.h.label}"` : ""})` : ""}`);
 }
 
 /** "expand" or "collapse" of a tree action on a Fiori tab (a UI5 tree's node, SAP-194), else undefined. */

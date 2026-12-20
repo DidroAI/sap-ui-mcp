@@ -100,10 +100,20 @@ describe("the closest ids in a refusal", () => {
     expect(viewHandles(view)).toEqual([
       { id: "responsiveTable", type: "Table" },
       { id: ":ColumnListItem-__clone19", type: "ColumnListItem" },
-      { id: "idSplitCell-__clone19", type: "Button" },
+      { id: "idSplitCell-__clone19", type: "Button", label: "Split" },
       { id: "com.sap.vocabularies.UI.v1.LineItem-__clone911", type: "ColumnListItem" },
-      { id: "btnGo", type: "Button" },
+      { id: "btnGo", type: "Button", label: "Go" },
     ]);
+  });
+
+  test("an SAP GUI button id on a Fiori page says how Fiori names buttons", () => {
+    expect(noControl("btn[3]").message).toBe('No control "btn[3]" on this screen. "btn[3]" is an SAP GUI id: a Fiori page names its buttons by the text after # (Back is #backBtn). Take the id from sap_look (the text after # in the compact view); the screen may have changed.');
+  });
+
+  test("a control's label written as its id: that control first, with its label (0.8.3 release check)", () => {
+    const v = [view, 'SmartField #PurchaseOrder "Purchasing Document": ""', 'Input #PurchaseOrderType "Purchasing Doc. Type": ""'].join("\n");
+    expect(closestFioriIds(viewHandles(v), "Purchasing Document")[0]).toBe('PurchaseOrder (SmartField "Purchasing Document")');
+    expect(noControl("Purchasing Document", closestFioriIds(viewHandles(v), "Purchasing Document")).message).toStartWith('No control "Purchasing Document" on this screen (closest: PurchaseOrder (SmartField "Purchasing Document")');
   });
 
   test('"__clone19" gives the row first; ":ColumnListItem-__clone911" gives the row with that clone; "responsiveTable-0" the table', () => {

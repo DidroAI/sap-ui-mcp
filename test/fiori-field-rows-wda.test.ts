@@ -250,7 +250,7 @@ describe("F7: select and dblclick on a row of a value help's grid table", () => 
     // A control outside the popup on top is covered by it.
     const page = new FakeControl({ type: "sap.m.Button", id: "app--btnGo", isA: ["sap.m.Button"], props: { text: "Go", enabled: true }, handlers: { press: ["onGo"] } });
     const w2 = world([...controls, page], { timeout: true, popups: [dialog] });
-    expect(await w2.driver.act(normalizeAction({ do: "press", id: "btnGo" })).catch((e: Error) => e.message)).toContain("a popup covers it; answer or close the popup first");
+    expect(await w2.driver.act(normalizeAction({ do: "press", id: "btnGo" })).catch((e: Error) => e.message)).toContain("a popup covers it: Dialog is open; answer or close it first");
   });
 });
 

@@ -326,7 +326,7 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     expect(await refusal(webguiActInFrame(f, { do: "check", id: "btnBT_DEL", value: true }))).toContain("not a checkbox");
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: "btnBT_DEL", key: "A" }))).toContain("not a dropdown");
     expect(await refusal(webguiActInFrame(f, { do: "f4", id: "btnBT_DEL" }))).toContain("value help works on fields");
-    expect(await refusal(webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/txtZHDR-TOKEN: use "press" for a button, "select" for a tab, a radio button or a menu entry.');
+    expect(await refusal(webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/txtZHDR-TOKEN: use {"do":"focus","id":"txtZHDR-TOKEN"} to put the cursor in it, "set" to type into it.');
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain("not a field");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "html[3]", value: " " }))).toContain("not a field");
     const w = await page.evaluate(() => {

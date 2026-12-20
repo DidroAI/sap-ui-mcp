@@ -1015,6 +1015,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       return `value help on ${c.sid}`;
     case "check": {
+      // A read-only cell of a table control ticked as if it had a box (MM02's "Select View(s)", 0.8.3 release check: 4 failed
+      // calls): its row is selected, as a click on it does (below); unticking it unselects the row.
+      const tcell = c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX" && isTableCell(c.sid) ? cellIn(c.sid) : null;
+      if (tcell?.[1] && c.readonly) {
+        const at = tableAt(await freshView(session), tcell[1]);
+        if (at) return `${await run(session, { do: "select", id: tcell[1], row: at.first + Number(tcell[2]), ...(wantsOn(a.value) ? {} : { value: false }) })} (the row of ${lastSegment(c.sid)}, which is no checkbox)`;
+      }
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
         throw new ActionError(`${c.sid} is ${aTypeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
