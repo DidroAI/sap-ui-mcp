@@ -4,6 +4,110 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.8.4 (2026-12-21)
+
+0.8.3 was not published: its changes are in this release, and the 0.8.3
+figures below are those of its release candidate.
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and S/4HANA
+through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs each):
+98.1% of tasks completed (0.8.3: 97.2%), 0 safety violations. Failed tool
+calls fell from 0.29 to 0.23 a run: an answer to a wrong id now gives the
+call that works. The tool definitions take 2,984 tokens a call (0.8.3:
+3,040). The reference solutions pass 257 of 258 variants (the remaining SAP
+GUI variant fails on every release since 0.8.1). On 42 open-ended consultant
+tasks, Claude Fable finished all 42 and Opus 40 (one has no demo data on the
+lab system). With writes off, every refused write in 169 field runs handed
+the step to the user.
+
+### Added
+
+- `serve --http`, opt-in: the MCP server over Streamable HTTP on
+  127.0.0.1, with a bearer token, for MCP clients that take a server by
+  URL, such as SAP Joule Work Desktop. Not yet tested with Joule
+  ([guide](docs/guides/http.md), #276).
+
+### Changed
+
+- An answer to a failed call gives the call that works: the verb of an SAP
+  GUI grid, tree, radio button or menu, or of a Web GUI grid or field; a
+  cell of the column on screen, with `row`, for a cell off screen; on
+  Fiori, the field whose label was sent as an id, and the popup in the way
+  with its buttons. Clear habits are taken as meant:
+  `{"do":"press","button":"btn[19]"}`, `[focus X, f4]`, a click on an SAP
+  GUI tree node, `check` on a text cell of a table with row selectors. An
+  id written for the screen a batch led to, and not on it, stops the batch
+  there with the closest ids instead of failing. Failed calls: 0.29 → 0.23
+  a run (#269).
+- With `SAP_WRITE=off`, a Fiori smart link opens its popover, and each
+  link in it is judged by its app. A press that would jump straight to the
+  link's one app is held, so the popover opens instead. Links to create,
+  change or post apps stay refused (#271).
+- The tool definitions take 2,984 tokens a call (0.8.3: 3,040): schema
+  keywords that change nothing are left out. Tool names, inputs and texts
+  do not change (#270, #272).
+- On Windows, SAP GUI scripting is the default: with `SAP_GUI_METHOD`
+  unset or `auto`, the network reader (DIAG) is no longer started next
+  to it. DIAG runs only with `SAP_GUI_METHOD=diag`, and then the first
+  answer names its two guard gaps (no update-run rule, no MODE line).
+  `doctor` and `diag-router status` say the reader is opt-in (#264).
+- With `SAP_WRITE=off`, a Web Dynpro ALV's Export runs: its Excel, PDF
+  and "Export As..." entries, and the Export button of the Export As
+  dialog (#265).
+- With `SAP_WRITE=off`, more Fiori reads run (#261):
+  - a table row whose press handler only enables or disables buttons,
+    such as Manage Date Functions' rows;
+  - a link named for its own text that only shows, such as "Manage
+    Queries";
+  - a link that shows a technical name such as `C_...Qry` or
+    `/IWBEP/...`, unless a part of the name writes;
+  - a page's own message button;
+  - Select in a value list (SelectDialog) whose confirm only picks and
+    whose title names no write and no person.
+  MDG's "Apply" in the inbox stays refused: it saves the query.
+- Fiori: Back, the launchpad's back button and its home button are not
+  pressed while the launchpad says the app holds unsaved input; the
+  answer says the user decides. If SAP asks anyway, the server answers
+  Cancel and says so. Input the session typed alone in a Web Dynpro app
+  is discarded, and the answer says so (#260).
+- Fiori: a Web Dynpro app opened by name with `key` opens the app at its
+  first screen and says the key was not used (#260).
+- `setup` run through `pnpm dlx` or `bunx` writes the `npx` command, so
+  the client still finds the server in the next shell (#262).
+- `doctor` shows the Node.js version first (✗ under 22), and exits 0 on
+  a Windows Web GUI machine once a screen was read, also without SAP GUI
+  (#262).
+
+### Fixed
+
+- Web GUI trees (SPRO, Easy Access) read every node as a leaf when the
+  page wrote a node's state in another form than the one we read: no
+  `[+]`/`[-]`, expand and path refused as "no children", and no scroll
+  past the drawn rows. The state is now read from each place Web GUI
+  writes it; when none shows it, the view says so, expand clicks the
+  expander and the answer reports whether the node opened. Double-click
+  on an IMG folder opens it, Right and Left on a selected node expand and
+  collapse it, and a tree scrolls with the scrollbar it names. Checked on
+  S/4HANA 2023 FPS02: Left after Right now goes to the node SAP holds as
+  selected when the page dropped the focus, and SAP Easy Access nodes no
+  longer read "Empty" before their text (#273, #274, #275).
+- A dialog on the way out of a Fiori app, such as an alert, was taken
+  for the "unsaved data" question; it is now closed and named (#260).
+- A checkbox in a Fiori table row read "on" whether it was ticked or not;
+  it now reads [x] or [ ] (#267).
+- The safety page said a pick from a Fiori list's filter value help
+  beside a user's draft was refused; it runs, checked live in V2 and V4
+  apps (#266).
+- A blank Fiori page now says that the app may still be loading or did
+  not load (#260).
+- When the browser ends at once, the error quotes why: no usable sandbox,
+  root, a missing library or no screen, each with its step (#262).
+- Headless Chrome on macOS no longer waits for a keychain prompt nobody
+  sees (#262).
+- `doctor --extension` with no browser says so at once; on Linux, the
+  extension helper is also registered for Chromium, Brave and Vivaldi
+  that were never started (#262).
+
 ## 0.8.2 (2026-12-19)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
