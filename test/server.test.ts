@@ -1306,15 +1306,16 @@ describe("an action's answer needs no sap_look after it", () => {
     for (const write of ["off", "on"]) {
       const { client } = await setup({ SAP_WRITE: write }, false, false);
       const tools = (await client.listTools()).tools;
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain("act on the answer; do not call sap_look.");
-      expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full)");
-      expect(client.getInstructions()).toContain("sap_look only for what it lacks");
+      // Said once in the instructions and once in sap_look's description (SAP-34: no third time in sap_act's).
+      expect(client.getInstructions()).toContain("Act from each sap_act answer; sap_look only for what it lacks.");
+      expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks (table rows, a menu, an id not listed)");
       // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools; open's "key" (an
       // object by its id) added 31; sap_look's "query" (lines with a text, as grep) 104; open's key as an object
       // ({"Customer":"USCU_S04"}, as the docs show it) 112. 2026-12-09: sap_record, sap_replay and sap_history off by
       // default (0 calls in 176 Fiori bench runs, ~1.75k tokens on every model call) and sap_act's text trimmed: 6,008.
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(6_050);
-      expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(1_150);
+      // 2026-12-20 (SAP-34): shorter texts and schemas, 6,347 -> 4,856 and instructions 1,143 -> 840 (test/tool-diet.test.ts).
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(4_880);
+      expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(850);
     }
   });
 });

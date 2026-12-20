@@ -114,7 +114,7 @@ describe("descriptions as instructions", () => {
     const { client } = await setup();
     const head = (client.getInstructions() ?? "").slice(0, 512);
     expect(head).toContain("okcode /n<transaction> on a session you opened or one that shows no unsaved input");
-    expect(head).toContain("otherwise, or with no transaction, start with sap_look");
+    expect(head).toContain("else start with sap_look");
   });
   test("sap_act exposes action and batch guidance on their input fields", async () => {
     const { client } = await setup();
