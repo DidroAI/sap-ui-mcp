@@ -28,7 +28,8 @@
  *   an export to a file reads), the wizard's Previous; its Next (also
  *   a "Next" by text by a roadmap) and the initial screen's Continue only where
  *   they do not finish or edit; the Web Dynpro ALV's (SALV_WD_TABLE) Open
- *   Settings and Export menu, by their stable id too;
+ *   Settings and Export menu, by their stable id too, and the Export of its
+ *   Export As dialog (SALV_WD_EXPORT_AS_UI): it downloads the file;
  * - an emphasized, accept or reject button: commit;
  * - a link that shows a value ("4711000050") opens it; a button that opens
  *   its menu only opens it (its entries are judged when pressed), but not a
@@ -128,6 +129,18 @@ const PLANNING = words(
  */
 const EXPORT_MENU = /^(?:btnc_fpm_export_new|salv_wd_export)$/;
 const EXPORT_ENTRY = words("export|exportieren|exporter|exportar|spreadsheet|excel|tabellenkalkulation|pdf|csv");
+/**
+ * The ALV's Export As dialog (component SALV_WD_EXPORT_AS_UI: file name, format, worksheet): its own Export button
+ * downloads the file, as the menu's entries do (live, S/4, SAP-214). Only a popup whose every control with an id is of
+ * that component, and only the popup's own button (no id) that says Export and nothing more.
+ */
+const EXPORT_AS_SID = /^salv_wd_export_as_ui\./;
+const EXPORT_BUTTON = /^(?:export|exportieren|exporter|exportar)$/iu;
+const exportAsExport = (p: WdaPress) => {
+  if (p.win.name === "main" || p.entry || p.c.kind !== "button" || p.c.sid || !EXPORT_BUTTON.test(plain(p.text))) return false;
+  const ids = p.win.controls.filter((c) => c.sid);
+  return ids.length > 0 && ids.every((c) => EXPORT_AS_SID.test(c.sid));
+};
 /** "Yes", in the languages of the word table (core/assess-helpers.ts yesText): it agrees to what a popup asks. */
 const YES = yesText();
 
@@ -263,6 +276,7 @@ export const RULES: WdaRule[] = [
   { name: "function of transport planning or charges", risk: "commit", when: (p) => PLANNING.test(plain(p.text)) },
   { name: "names a function that acts", risk: "commit", when: (p) => !!actsIn(plain(p.text)) },
   { name: "exports the list to a file", risk: "read", when: (p) => !!p.entry && EXPORT_MENU.test(tail(p)) && EXPORT_ENTRY.test(plain(p.text)) },
+  { name: "exports the list to a file (the list's Export As dialog)", risk: "read", when: exportAsExport },
   { name: "finalising button of the page's footer", risk: "commit", when: (p) => !p.entry && FOOTER_MAIN.test(tail(p)) && !declines(p) },
   { name: "activation function of the app", risk: "commit", when: (p) => !p.entry && ACTIVATION.test(tail(p)) },
   { name: "declines the popup", risk: "navigate", when: (p) => popup(p) && declines(p) },

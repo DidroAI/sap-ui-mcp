@@ -434,11 +434,13 @@ const ALV = "salv_wd_table.ztest_orders.alv:view_table";
  * A Web Dynpro ALV (SALV_WD_TABLE, S/4HANA shape), as a POWL or a report app draws it: its toolbar (the View dropdown,
  * Export with its menu, Open Settings), two functions of the app (Refresh, Delete), and its table of 30 orders that
  * shows 5 at a time. The stable ids of the View dropdown, Open Settings, the table and the app's functions
- * (`<usage>:view_table.salv_wd_*`, `f_<name>`) are those a live POWL inbox showed (S/4, 2026-12-16); Export's
- * (`salv_wd_export`) and the settings dialog's are not from a capture. Names and values are made up. With `settings`,
- * ALV's settings dialog is open on top (its tabs, Save, OK, Cancel).
+ * (`<usage>:view_table.salv_wd_*`, `f_<name>`) are those a live POWL inbox showed (S/4, 2026-12-16); Export's id
+ * (`salv_wd_export`), its menu's three entries and the Export As dialog (component SALV_WD_EXPORT_AS_UI) are those of
+ * live S/4 ALV lists (SALV_WD_UT_ALV_SIMPLE, S_EPM_WD_PO_LIST_ALV, 2026-12-20, SAP-214); the settings dialog's are not
+ * from a capture. Names and values are made up. With `settings`, ALV's settings dialog is open on top (its tabs, Save,
+ * OK, Cancel); with `exportAs`, the Export As dialog (file name, format, worksheet, Export, Cancel).
  */
-export function wdaAlvPage(options: { settings?: boolean } = {}): string {
+export function wdaAlvPage(options: { settings?: boolean; exportAs?: boolean } = {}): string {
   const rows = Array.from(
     { length: 30 },
     (_, i) =>
@@ -465,6 +467,22 @@ export function wdaAlvPage(options: { settings?: boolean } = {}): string {
   <div id="WDS7" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
 </div>`
     : "";
+  const X = "salv_wd_export_as_ui.ztest_orders.alv.salv_wd_usage_export_as";
+  const exportAs = options.exportAs
+    ? `<div id="WDX1" ct="PW_standards" role="dialog" aria-labelledby="WDX1-header-title-txt" style="position:absolute;top:20px;left:20px;width:600px;height:300px;background:#fff">
+  <span id="WDX1-header-title-txt">Export As</span>
+  <div id="WDX2" ct="SH" ${sidAttr(`${X}:view_export_as.header_file`)} lsdata='{"0":"File Settings"}'>File Settings</div>
+  <label id="WDX3" ct="L" lsdata='{"1":"WDX4","3":"File Name"}' for="WDX4">File Name</label>
+  <span class="lsField"><input ${sidAttr(`${X}:view_file_settings.filename.1`)} id="WDX4" ct="I" lsdata='{}' type="text" value="export_20261220_093804" role="textbox"></span>
+  <label id="WDX5" ct="L" lsdata='{"1":"WDX6","3":"Format"}' for="WDX6">Format</label>
+  <span class="lsField"><input ${sidAttr(`${X}:view_file_settings.file_format`)} id="WDX6" ct="CB" lsdata='{"3":"WDX7","5":"Microsoft Excel (*.xlsx)"}' type="text" readonly aria-readonly="false" value="Microsoft Excel (*.xlsx)" role="combobox"></span>
+  <div ct="LIB_P" id="WDX7" role="listbox" style="display:none"><div ct="LIB_I" id="WDX8" data-itemkey="XLSX" data-itemvalue1="Microsoft Excel (*.xlsx)" role="option">Microsoft Excel (*.xlsx)</div><div ct="LIB_I" id="WDX9" data-itemkey="PDF" data-itemvalue1="Portable Document Format (*.pdf)" role="option">Portable Document Format (*.pdf)</div></div>
+  <label id="WDXA" ct="L" lsdata='{"1":"WDXB","3":"Worksheet Name"}' for="WDXB">Worksheet Name</label>
+  <span class="lsField"><input ${sidAttr(`${X}:view_xlsx.worksheet_title.1`)} id="WDXB" ct="I" lsdata='{}' type="text" value="" role="textbox"></span>
+  <div id="WDXC" ct="B" lsdata='{"0":"Export","2":"EMPHASIZED"}' role="button">Export</div>
+  <div id="WDXD" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
+</div>`
+    : "";
   return `<!doctype html><html lang="en"><head><title>My Orders</title></head><body>
 <input id="fesrAppName" ct="I" type="hidden" value="ZTEST_ORDERS~ZTEST_ORDERS">
 <div id="WD01" ct="PHM" lsdata='{"1":"My Orders"}'>My Orders</div>
@@ -472,18 +490,19 @@ export function wdaAlvPage(options: { settings?: boolean } = {}): string {
   <label id="WD03" ct="L" lsdata='{"1":"WD04","3":"View"}' for="WD04">View</label>
   <span class="lsField"><input ${sidAttr(`${ALV}.salv_wd_view_list`)} id="WD04" ct="CB" lsdata='{"3":"WD05","5":"[Standard View]"}' type="text" readonly aria-readonly="false" value="[Standard View]" role="combobox"></span>
   <div ct="LIB_P" id="WD05" role="listbox" style="display:none"><div ct="LIB_I" id="WD06" data-itemkey="0" data-itemvalue1="[Standard View]" role="option">[Standard View]</div><div ct="LIB_I" id="WD07" data-itemkey="1" data-itemvalue1="Open Orders" role="option">Open Orders</div></div>
-  <div ${sidAttr(`${ALV}.salv_wd_export`)} id="WD08" ct="B" lsdata='{"0":"Export","13":true,"14":"WD09"}' role="button">Export</div>
+  <div ${sidAttr(`${ALV}.salv_wd_export`)} id="WD08" ct="B" lsdata='{"0":"Export","4":"Export","9":true,"11":"sap-icon://excel-attachment","13":true,"14":"WD09","30":"ICON"}' role="button" aria-haspopup="true" title="Export">Export</div>
   <div ${sidAttr(`${ALV}.f_refresh`)} id="WD0A" ct="B" lsdata='{"0":"Refresh"}' role="button">Refresh</div>
   <div ${sidAttr(`${ALV}.f_delete`)} id="WD0B" ct="B" lsdata='{"0":"Delete"}' role="button">Delete</div>
   <div ${sidAttr(`${ALV}.f_complete`)} id="WD0C" ct="B" lsdata='{"0":"Complete"}' role="button">Complete</div>
   <div ${sidAttr(`${ALV}.salv_wd_settings`)} id="WD0D" ct="B" lsdata='{"0":"Open Settings","4":"Open Settings"}' role="button" style="width:20px;height:20px"><span class="icon"></span></div>
 </div>
-<div id="WD09" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff"><div ct="POMNI" id="WD0E" lsdata='{"0":"Export to Microsoft Excel"}' role="menuitem">Export to Microsoft Excel</div></div>
+<div id="WD09" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff"><div ct="POMNI" id="WD0E" lsdata='{"1":"Microsoft Excel (*.xlsx)"}' role="menuitem">Microsoft Excel (*.xlsx)</div><div ct="POMNI" id="WD0F" lsdata='{"1":"Portable Document Format (*.pdf)"}' role="menuitem">Portable Document Format (*.pdf)</div><div ct="POMNI" id="WD0G" lsdata='{"1":"Export As..."}' role="menuitem">Export As...</div></div>
 <table id="WD10" ct="STCS" lsdata='{"10":"MULTI"}' ${sidAttr(`${ALV}.salv_wd_uie_table`)} crc="30" vcrc="5" fvcri="0" mtxhrc="1" data-fake-scroll><tbody>
 <tr><td><div id="WD11" ct="HAR" lsdata='{"1":"Orders (30)"}'>Orders (30)</div></td></tr>
 <tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"2":"SELECTIONCOLUMN"}'></th><th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Order"}'>Order</th><th lsmatrixrowindex="0" lsmatrixcolindex="2" subct="HC" lsdata='{"7":"Customer"}'>Customer</th><th lsmatrixrowindex="0" lsmatrixcolindex="3" subct="HC" lsdata='{"7":"Status"}'>Status</th></tr>
 ${rows}</tbody></table>
 ${settings}
+${exportAs}
 <div id="ur-loading" ct="LA" style="display:none"></div>
 ${FAKE_LS}
 </body></html>`;
