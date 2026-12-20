@@ -309,8 +309,9 @@ session did not open (the user's own, on screen when the agent came or
 reached from a list) is the user's work: with `SAP_WRITE=off`, typing,
 ticking or picking a value into it and its Cancel or Discard Draft are
 refused and handed to the user. A value help opened from the list's
-filter bar sits in the filter bar, also as a dialog, so a pick from it
-still runs beside such a draft (a flexible column layout). With writes
+filter bar sits in the filter bar's controls, also as a dialog (seen live
+in V2 and V4 apps), so a pick from it runs; beside such a draft in a
+flexible column layout that is expected but not checked live. With writes
 off the session opens no draft itself (Edit and Create are refused); the
 draft the user opens when the agent hands Edit or Create over to them is the session's to fill in, unless
 the agent itself moved on before the user opened it. Opening an app is
