@@ -88,14 +88,9 @@ export function methodLine(policy: Policy, surfaces: readonly Surface[]): string
  */
 function instructions(policy: Policy, systems = false, logon?: string, recordTools = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-Task names a transaction: start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it), or open <app intent> in a Fiori launchpad; else start with sap_look. Act from each sap_act answer; sap_look only for what it lacks.
-${[
-    writeRule(policy),
-    systems && "A system that is not open: sap_systems, sap_logon.",
-    recordTools && "Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.",
-    codeToolsOn() && "To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save.",
-    logon,
-  ].filter(Boolean).join("\n")}`;
+When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it), or open <app intent> in a Fiori launchpad; otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks. Read the status bar after each call: SAP reports errors there.
+${writeRule(policy)}
+Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}.${recordTools ? " Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay." : ""}${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
 
 /** How to leave a Web Dynpro app the transaction lists refuse: it has no command field. */
@@ -172,19 +167,19 @@ export function withNextStep(message: string, surface?: string): string {
  */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
-  do: z.enum(STEP_VERBS),
-  id: z.string().optional().describe("From the latest screen; a cell: table id, row, col."),
-  value: scalar.optional().describe("okcode: /nVA03. check: boolean. select: false deselects."),
-  key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("Enter, Back, Execute, Save, F1-F24, a shortcut or key number. combo: entry key or text; omit to list. open: object id or Name=value."),
-  row: z.number().optional().describe("From 0 (ABAP editor line: from 1)."),
-  col: z.string().optional(),
-  how: z.string().optional().describe("double, select; grid: cell; tree: expand, collapse."),
-  node: z.string().optional().describe("tree node key, or path: texts from the top"),
+  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help."),
+  id: z.string().optional().describe("Control ID from the latest screen; a table cell: table ID, row, col."),
+  value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command (/nVA03), sent at once. check: boolean. select: false deselects."),
+  key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
+  row: z.number().optional().describe("Zero-based row for set, select, grid; an ABAP editor's line from 1."),
+  col: z.string().optional().describe("Column ID for a table or grid cell."),
+  how: z.string().optional().describe("grid: double, select, cell. tree: double, select, expand, collapse."),
+  node: z.string().optional().describe("Tree node key; path: texts from the top."),
   path: z.union([z.array(z.string()), z.string()]).optional(),
-  button: z.string().optional().describe("toolbar: button id; Web Dynpro: menu entry text."),
-  to: z.union([z.number(), z.string()]).optional().describe("a row, next, prev, first, last, left, right"),
-  app: z.string().optional().describe("#SalesOrder-manage or a Web Dynpro app (/NS/APP)"),
-  timeout: z.number().optional().describe("seconds, default 180"),
+  button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
+  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row (ABAP editor: from 1), next, prev, first, last, left, right."),
+  app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or Web Dynpro app (/SCMTMS/FRE_ORDER)."),
+  timeout: z.number().optional().describe("Seconds (default 180)."),
 };
 /**
  * What a step of "actions" adds to an action (batch.ts reads them). Loose, so
@@ -195,9 +190,9 @@ const stepSchema = z
   .object({
     // The action's own fields are those of sap_act (see the top-level fields); normalizeAction checks each step.
     do: z.string().describe("and the fields of one action"),
-    expect: z.object({}).passthrough().optional().describe('Go on past this change: {"screen":"4001"}, {"screen":"*"} (any), {"popup":true} or {"status":"W"}.'),
-    show: z.boolean().optional().describe("answer this step's screen"),
-    unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch; the write setting still applies."),
+    expect: z.object({}).passthrough().optional().describe('Continue on an expected change, e.g. {"screen":"4001"}, {"screen":"*"}, {"popup":true} or {"status":"W"}.'),
+    show: z.boolean().optional().describe("Include the screen after this step."),
+    unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch. The write policy still applies."),
   })
   .passthrough();
 /** The keys of sap_act's input that are not part of the action. */
@@ -358,8 +353,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const value = shown && (ledger ? ledger.maskValue(action, shown, blind) : String(mask({ action: { ...action, value: shown } }, process.env, [], { blind }).action.value)).slice(0, 80);
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
-  // Models pass a system or a transaction here directly (field runs): the forms stay said, briefly.
-  const session = z.string().optional().describe("id, number, system, transaction or surface; default: the active one");
+  const session = z.string().optional().describe("from sap_sessions: id, number, system, transaction or surface; default: the active session");
   const queue = new SessionQueue();
   /** The data of an answer, when structured output is on; undefined (nothing added) when it is off. */
   const data = <T extends Record<string, unknown>>(make: () => T): T | undefined => (structured ? make() : undefined);
@@ -498,7 +492,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_sessions",
     {
       title: "List open SAP sessions",
-      description: "Use to list the open SAP sessions or find a lost one.",
+      description: "Use to find an open SAP session or recover a lost target. Lists session IDs and marks the active session.",
       inputSchema: {},
       ...(structured ? { outputSchema: sessionsOutput } : {}),
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -618,8 +612,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_use",
     {
       title: "Switch the active SAP session",
-      description: "Use to switch the active SAP session. Answers its screen.",
-      inputSchema: { session: z.string().describe("number, id, system, transaction or surface") },
+      description: 'Use to switch the default SAP session for subsequent calls. Returns the newly selected screen.',
+      inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|webdynpro|fiori") },
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -639,15 +633,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: "Use to see the SAP screen when you do not know it, then only for what the last answer lacks (table rows, a menu, an id not listed).",
+      description: `Use to see the SAP screen when you do not know it, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
       inputSchema: {
         session,
-        full: z.boolean().optional().describe("every id and toolbar button"),
-        diff: z.boolean().optional().describe("only what changed"),
-        id: z.string().optional().describe("a control (table, grid, tree, list, dropdown) read whole; mbar: menus"),
-        rows: z.string().optional().describe(`with id: 120-180 (from 0, ${MAX_READ_ROWS} at most)`),
-        cols: z.string().optional().describe('with id: ids or titles, "VBELN,NETWR"'),
-        query: z.string().optional().describe('lines with this text; with id: its rows with it ("A=1&B=2")'),
+        full: z.boolean().optional().describe("every id and toolbar button (larger)"),
+        diff: z.boolean().optional().describe("only what changed since your last view"),
+        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
+        rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
+        cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
+        query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code loads MCP tools on demand; the two every task needs are there from the start.
@@ -1260,16 +1254,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to type, press buttons or keys, or open a transaction or app; a whole screen in one call (actions). ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
+      description: `Use to enter values, press buttons or keys, or open a transaction or app. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({
           ...actionFields,
           do: actionFields.do.optional(),
-          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} steps, each one action: [{"do":"set","id":"f","value":"1"},{"do":"key","key":"Enter"}]. Stops on a failure, refusal, unexpected screen, popup or status, or after a write. {"do":"look","id":…,"rows":…} reads as sap_look.`),
-          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("a transaction (VA03) to open in a new session; actions run there"),
+          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal, an unexpected screen, popup or SAP status, or after a write. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
+          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session."),
           session,
-          full: z.boolean().optional().describe("whole screen, not a diff"),
+          full: z.boolean().optional().describe("The full screen. A diff: ~ changed, + added, - removed, = unchanged."),
         })
         .passthrough(),
       ...(structured ? { outputSchema: actOutput } : {}),
@@ -1533,7 +1527,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_screenshot",
     {
       title: "Screenshot of the SAP session",
-      description: "Use when the user wants a picture, or sap_look marks an area opaque.",
+      description: "Use when the user wants a picture or sap_look marks an area opaque, such as a chart. Returns a PNG of the SAP window or tab.",
       inputSchema: { session },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
