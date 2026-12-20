@@ -284,6 +284,40 @@ describe("the first answer states the write setting (SAP-165)", () => {
   });
 });
 
+describe("the first answer names the SAP GUI method when it is the network reader (SAP-168)", () => {
+  /** A server on one SAP GUI surface, read by `method` (undefined: scripting), as stdio starts it (sayWrites). */
+  const gui = async (write: string, method?: string) => {
+    const surface = new FakeSurface("sapgui", method);
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [surface], pollMs: 5, sayWrites: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    surface.add({ id: "sapgui:1", system: "ABA", transaction: "VA02" }, { assess });
+    return { surface, call };
+  };
+  test("diag, writes off: the second line says which rules do not hold; Save is still refused", async () => {
+    const { surface, call } = await gui("off", "diag");
+    const first = (await call("sap_look")).text.split("\n");
+    expect(first[1]).toBe("SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): Execute on a report whose selection screen says it updates is not refused there, and a screen in change mode has no MODE line.");
+    expect((await call("sap_look")).text).not.toContain("network reader");
+    const save = await call("sap_act", { action: { do: "key", key: 11 } });
+    expect(save.error).toBe(true);
+    expect(surface.acts()).toEqual([]);
+  });
+  test("diag, writes on: only the MODE line is named", async () => {
+    const { call } = await gui("on", "diag");
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): a screen in change mode has no MODE line.");
+  });
+  test("SAP GUI scripting, the default: no such line", async () => {
+    const { call } = await gui("off");
+    expect((await call("sap_look")).text).not.toContain("network reader");
+  });
+});
+
 describe("the tools and the instructions say the write setting the server runs with", () => {
   for (const [write, says, toolRule, destructive] of [
     ["off", "is refused: the user has set writing off", "Actions that may write are refused.", false],

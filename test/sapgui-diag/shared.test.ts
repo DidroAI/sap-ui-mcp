@@ -307,7 +307,7 @@ describe("deliberate shutdown and reconnect", () => {
     expect(await diagRouterCommand(["nonsense"], ctx)).toBe(2);
   });
 
-  test("diag-router on a Remote Desktop session: status says no server starts it, start warns (G3)", async () => {
+  test("diag-router: status says servers start it only with SAP_GUI_METHOD=diag (SAP-168); start warns on a Remote Desktop session (G3)", async () => {
     const out: string[] = [];
     // SESSIONNAME counts everywhere; on Windows the session asked of Windows would too.
     const say = { out: (x: string) => out.push(x), err: (x: string) => out.push(x), session: () => "RDP-Tcp#3" };
@@ -315,7 +315,10 @@ describe("deliberate shutdown and reconnect", () => {
     const empty = mkdtempSync(join(tmpdir(), "sapdiag-shared-"));
     cleanups.push(() => rmSync(empty, { recursive: true, force: true }));
     expect(await diagRouterCommand(["status"], { ...say, env: { SAP_CLI_STATE_DIR: empty, SESSIONNAME: "RDP-Tcp#3" } })).toBe(0);
-    expect(out.join("\n")).toContain("No DIAG router runs for port 3298, and servers do not start it on this session: this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
+    expect(out.join("\n")).toContain("No DIAG router runs for port 3298, and servers do not start it: it is opt-in and experimental: set SAP_GUI_METHOD=diag");
+    out.length = 0;
+    expect(await diagRouterCommand(["status"], { ...say, env: { SAP_CLI_STATE_DIR: empty, SAP_GUI_METHOD: "diag" } })).toBe(0);
+    expect(out.join("\n")).toContain("No DIAG router runs for port 3298. The first server that reads SAP GUI through it starts it");
     // One that runs for the default port (its SAProuter on a port the system gave): start warns that other users reach it.
     const l = await lab({ env: { SAP_DIAG_PORT: "3298" } });
     out.length = 0;

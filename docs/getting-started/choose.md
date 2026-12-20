@@ -47,8 +47,8 @@ SAP system (`sapgui/user_scripting`). `doctor` checks both.
 | allowed, or your basis team can allow it | SAP GUI scripting | [SAP GUI for Windows](../guides/sap-gui-windows.md) |
 | not allowed | the network reader (DIAG), **experimental**: reads SAP GUI's traffic through a local SAProuter; no SNC | [Network reader](../guides/network-reader.md) |
 
-Both methods run by default (`SAP_GUI_METHOD=auto`); set
-`SAP_GUI_METHOD=scripting` or `diag` to keep to one. Then go to
+SAP GUI scripting is the default; the network reader runs only with
+`SAP_GUI_METHOD=diag`, in place of scripting. Then go to
 [Which agent?](#which-agent).
 
 ## Which agent?
@@ -81,7 +81,7 @@ with the output of `doctor`.
 
 | Surface | Windows | macOS | Linux | Method |
 | --- | --- | --- | --- | --- |
-| SAP GUI for Windows | yes | no | no | SAP GUI scripting and the network reader (experimental), both by default |
+| SAP GUI for Windows | yes | no | no | SAP GUI scripting; the network reader (experimental) with `SAP_GUI_METHOD=diag` |
 | Web GUI | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
 | Fiori | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
 | Web Dynpro | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker ([guide](../guides/web-dynpro.md)) |

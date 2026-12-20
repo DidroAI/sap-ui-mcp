@@ -186,12 +186,10 @@ use Web GUI or Fiori in Chrome, which work everywhere.
 
 ## Troubleshooting: the network reader
 
-On Windows the network reader runs next to SAP GUI scripting by default.
-On a Remote Desktop, Citrix or SSH session it starts only with `SAP_DIAG_PORT`
-or `SAP_GUI_METHOD=diag`, and `doctor` says so. `doctor` checks both and
-is ready when one of them works: a ✗ here does not matter while scripting
-sees your session and no SAP Logon entry is routed to the router's port,
-unless you set `SAP_GUI_METHOD=diag`.
+The network reader runs only with `SAP_GUI_METHOD=diag`; without it the
+server reads SAP GUI by scripting, and `doctor` says the network reader is
+not started. It is experimental and on hold, and two guard rules do not
+hold on it ([Safety model](./concepts/safety.md#the-network-reader-is-opt-in)).
 
 ### DIAG router
 
@@ -224,9 +222,8 @@ then end with the server.
 
 **Cause.** No SAP GUI connection goes through the DIAG router. The
 connection entry does not name it, or you logged on before the router was
-running (it starts with the first server, or with
-`sap-ui-automation diag-router start`; on a Remote Desktop, Citrix or SSH
-session, servers in `auto` start it only with `SAP_DIAG_PORT` set).
+running (it starts with the first server that has `SAP_GUI_METHOD=diag`,
+or with `sap-ui-automation diag-router start`).
 
 **Fix.** In SAP Logon, edit the connection entry: put
 `/H/127.0.0.1/S/3298` (or your `SAP_DIAG_PORT`) at the start of its

@@ -72,6 +72,15 @@ export function writesLine(policy: Policy): string {
 }
 
 /**
+ * The second line of the first answer when SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, SAP-168): two
+ * guard rules do not hold there (docs/concepts/safety.md). Undefined on SAP GUI scripting, the default, and off SAP GUI.
+ */
+export function methodLine(policy: Policy, surfaces: readonly Surface[]): string | undefined {
+  if (!surfaces.some((s) => s.name === "sapgui" && s.method === "diag")) return undefined;
+  return `SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): ${policy.write === "off" ? "Execute on a report whose selection screen says it updates is not refused there, and " : ""}a screen in change mode has no MODE line.`;
+}
+
+/**
  * The server instructions. Some clients read only the first 512 characters
  * (Codex), so the first paragraph stands on its own: what this is, in the
  * user's words, and where to start. Routing between the tools follows.
@@ -784,7 +793,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const first = r.content[0];
     if (first?.type !== "text") return r;
     noticed = true;
-    return { ...r, content: [{ ...first, text: `${writesLine(policy)}\n${first.text}` }, ...r.content.slice(1)] };
+    const method = sayWrites ? methodLine(policy, surfaces) : undefined;
+    return { ...r, content: [{ ...first, text: `${writesLine(policy)}\n${method ? `${method}\n` : ""}${first.text}` }, ...r.content.slice(1)] };
   }
 
   /**

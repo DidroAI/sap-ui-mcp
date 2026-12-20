@@ -1,8 +1,8 @@
 /**
- * Whether the network reader may start on its own: not on a Remote Desktop
- * or Citrix session, in session 0 (SSH, a service) or in a disconnected one,
- * where its router on 127.0.0.1 would serve the SAP GUI of other sessions,
- * which may be other users' (G3 audit, item 6). Windows is asked
+ * Whether this is a session other users share: a Remote Desktop or Citrix
+ * session, session 0 (SSH, a service) or a disconnected one, where the
+ * network reader's router on 127.0.0.1 would serve the SAP GUI of other
+ * sessions, which may be other users' (G3 audit, item 6). Windows is asked
  * which session this process runs in, because an MCP client may start the
  * server without SESSIONNAME (the MCP SDK passes a short list of
  * variables). SESSIONNAME counts too.
@@ -60,12 +60,10 @@ export function sharedSession(env: Env, o: { platform?: NodeJS.Platform; session
 }
 
 /**
- * Why the network reader does not start on its own, or undefined. Only in auto with no SAP_DIAG_PORT, and only on a
- * session other users may share: `diag` and a port of the user's own always start it.
+ * Why the network reader does not start, or undefined. It is opt-in (SAP-168): only SAP_GUI_METHOD=diag starts it,
+ * on any session (on one other users share, SAP_DIAG_PORT keeps it to the user: diag-router start says so).
  */
-export function diagNotStarted(env: Env, o: { platform?: NodeJS.Platform; session?: SessionProbe } = {}): string | undefined {
+export function diagNotStarted(env: Env): string | undefined {
   const method = (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() || "auto";
-  if (method !== "auto" || (env.SAP_DIAG_PORT ?? "").trim()) return undefined;
-  const shared = sharedSession(env, o);
-  return shared ? `this is ${shared}: the other users of this machine can reach its 127.0.0.1. To use it, set SAP_DIAG_PORT to a port of your own and route your SAP Logon entry to 127.0.0.1 on that port.` : undefined;
+  return method === "diag" ? undefined : "it is opt-in and experimental: set SAP_GUI_METHOD=diag to use it instead of SAP GUI scripting.";
 }

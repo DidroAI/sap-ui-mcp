@@ -42,9 +42,9 @@ export async function diagRouterCommand(argv: string[], ctx: DiagRouterContext):
   if (sub === "status") {
     const r = await askRouter(address, { op: "status" });
     if (!r) {
-      // On a Remote Desktop or Citrix session no server starts it.
-      const why = diagNotStarted(ctx.env, probe(ctx));
-      ctx.out(why ? `No DIAG router runs for port ${port}, and servers do not start it on this session: ${why}` : NONE(port));
+      // Opt-in (SAP-168): a server starts it only with SAP_GUI_METHOD=diag.
+      const why = diagNotStarted(ctx.env);
+      ctx.out(why ? `No DIAG router runs for port ${port}, and servers do not start it: ${why}` : NONE(port));
       return 0;
     }
     if (!r.ok || !("status" in r)) return ctx.err(r.ok ? "The DIAG router answered something unexpected." : r.error), 1;

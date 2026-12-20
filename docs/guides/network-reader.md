@@ -14,11 +14,10 @@ end by an agent), at one screen size and theme. See [Limits](#limits).
 The network reader lets the server read and drive SAP GUI for Windows
 where SAP GUI scripting is not available, on your PC or on the SAP system. It reads
 the traffic between SAP GUI and the SAP system (SAP's DIAG protocol), and
-acts with the keyboard and, where SAP GUI has no key, the mouse. On Windows
-it runs next to scripting by default (`SAP_GUI_METHOD` unset, `auto`); you
-only route a connection entry through it. On a Remote Desktop, Citrix or SSH
-session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag` (see
-[Limits](#limits)).
+acts with the keyboard and, where SAP GUI has no key, the mouse. It is
+opt-in: it runs only with `SAP_GUI_METHOD=diag`, and then in place of
+scripting. Development is on hold, and two guard rules do not hold on it
+([Safety model](../concepts/safety.md#the-network-reader-is-opt-in)).
 
 ::: tip Agree it first
 Scripting is often off on purpose. Before you route a connection through
@@ -49,9 +48,8 @@ The router is a background process of its own, one per user and port. It
 belongs to no chat and no server:
 
 - The first reader that needs it starts it: an MCP server, the CLI daemon,
-  `doctor`, `sessions`, or `sap-ui-automation diag-router start`. On a
-  Remote Desktop, Citrix or SSH session, readers in `auto` start it only with
-  `SAP_DIAG_PORT` set (see [Limits](#limits)).
+  `doctor`, `sessions` (each with `SAP_GUI_METHOD=diag`), or
+  `sap-ui-automation diag-router start`.
 - Every other reader attaches to the router that runs, and reads each
   connection from its logon on. Two chats, or a chat and the agent CLI,
   see the same SAP GUI logon.
@@ -85,11 +83,9 @@ logons then end when the server exits.
 
 ## Setup
 
-1. Nothing to set: on Windows the server runs a SAProuter on
-   `127.0.0.1:3298` (`SAP_DIAG_PORT` to change it) next to SAP GUI
-   scripting, and the agent sees the sessions of both. Set
-   `SAP_GUI_METHOD=diag` only to use the network reader alone, for example
-   where nobody watches the agent.
+1. Set `SAP_GUI_METHOD=diag` in the server's environment (below). The
+   server then runs a SAProuter on `127.0.0.1:3298` (`SAP_DIAG_PORT` to
+   change it) and reads SAP GUI through it, not by scripting.
 2. In SAP Logon, edit the connection entry: put `/H/127.0.0.1/S/3298` at the
    start of its SAProuter string (before your company's router, if there is
    one), and log on again.
@@ -98,15 +94,13 @@ For example, a connection entry with no router of its own gets the
 SAProuter string `/H/127.0.0.1/S/3298`; one that had `/H/router.example.com/S/3299`
 gets `/H/127.0.0.1/S/3298/H/router.example.com/S/3299`.
 
-To use the network reader alone, set the variable when you add the server,
-for example in Claude Code:
+Set the variable when you add the server, for example in Claude Code:
 
 ```sh
 claude mcp add sap-ui-automation --scope user -e SAP_GUI_METHOD=diag -- npx -y sap-ui-automation
 ```
 
-Then check with `doctor`. It reports scripting and the network reader
-apart, and is ready when one of them works:
+Then check with `doctor`, with `SAP_GUI_METHOD=diag` set in its shell too:
 
 ```sh
 npx -y sap-ui-automation doctor
@@ -123,7 +117,7 @@ connection entry whose SAProuter string does not lead on from this router.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run (on a Remote Desktop, Citrix or SSH session, the reader only with `SAP_DIAG_PORT` set); `diag`: the network reader alone; `scripting`: no router |
+| `SAP_GUI_METHOD` | `auto` | `diag`: the network reader, in place of scripting; `auto` or `scripting`: SAP GUI scripting, no router |
 | `SAP_DIAG_PORT` | `3298` | port of the local SAProuter |
 | `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
 | `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
@@ -475,13 +469,11 @@ logon go on.
   `127.0.0.1:3298` reaches whichever user's router holds that port, which
   reads that traffic, logon included. Give each user their own
   `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.
-  In `auto`, the router does not start on such a session unless
-  `SAP_DIAG_PORT` is set. The server asks Windows which session it runs in
-  (`tasklist`), since an MCP client may start it without `SESSIONNAME`;
-  `SESSIONNAME` counts too. A session named `RDP-…` or `ICA-…`, session 0
-  (`Services`: SSH, a remote shell or a service, which has no SAP GUI of
-  its own), a disconnected session, or one that neither names counts as
-  shared.
+  `diag-router start` warns on such a session when `SAP_DIAG_PORT` is not
+  set. It asks Windows which session it runs in (`tasklist`); `SESSIONNAME`
+  counts too. A session named `RDP-…` or `ICA-…`, session 0 (`Services`:
+  SSH, a remote shell or a service, which has no SAP GUI of its own), a
+  disconnected session, or one that neither names counts as shared.
 - **The view is bounded by SAP GUI's window.** SAP sends a screen sized to
   the window, so a small window gives a short, narrow view, and lists are
   cut at its width. Maximise SAP GUI.

@@ -387,8 +387,8 @@ The whole table is in [Web Dynpro](../guides/web-dynpro.md#what-the-guard-allows
 ## Rules by surface
 
 Not every rule holds on every surface. DIAG is the network reader
-(experimental): with `SAP_GUI_METHOD` unset (`auto`) it runs next to SAP GUI
-scripting on Windows, and its sessions follow the DIAG column. "—" means
+(experimental, [opt-in](#the-network-reader-is-opt-in)): it runs only with
+`SAP_GUI_METHOD=diag`, and its sessions follow the DIAG column. "—" means
 the surface has no such screen.
 
 | Rule | SAP GUI scripting | Web GUI | Fiori | Web Dynpro | DIAG |
@@ -401,6 +401,25 @@ the surface has no such screen.
 | ABAP Debugger | stepped (F5 to F8, Exit); values, jumps, breakpoints and scripts refused; a stop the agent did not cause counts as a write. With writes off, `/h` is refused and a non-exclusive debugger is only read | only read, with writes on or off; `/h` refused with writes off | — | — | only read, with writes on or off; `/h` refused with writes off |
 | Handover of a refused write (writes off) | in your SAP GUI window | in your tab; with a headless SAP window, the values to enter yourself | in your tab, or the values; leave by "Discard Draft" for the agent's own draft, else Back | in your tab, or the values; leave by the app's Cancel | in your SAP GUI window |
 | Code runners: Execute on the SE37, SE24 and SE80 test screens and on the SE38 and SA38 program entry screen ([above](#execute-f8)) | refused, handed to you | refused, handed to you | — | — | refused, handed to you |
+
+### The network reader is opt-in
+
+On Windows the server reads SAP GUI by scripting. The network reader
+(DIAG) runs only with `SAP_GUI_METHOD=diag`, in place of scripting, and its
+development is on hold. With it, the server's first answer says so, and
+`doctor` shows its checks. Its guard gaps:
+
+- **No update-run rule.** Execute on a selection screen runs even where
+  the screen shows that the report updates (an unticked Test Run, a
+  selected Update Run). Put such reports in `SAP_BLOCK_TCODES`.
+- **No `MODE` line.** A screen in change mode is not marked under the
+  header, and a refused view button there does not say to switch to
+  display mode first.
+- **Not measured with each release.** Release checks and field tests do
+  not run on it; its last guard inventory capture is from 4 December 2026.
+- **Its router serves the whole machine.** On a machine several people log
+  on to, another user's SAP Logon entry routed to its port reaches it
+  ([Security](../security.md)).
 
 ## A write goes only to the screen the agent saw
 
@@ -528,10 +547,8 @@ Each is accepted for now, or open as named:
 
 - **A report that updates and shows no sign of it** runs with Execute (F8),
   on every surface. Put known update programs in `SAP_BLOCK_TCODES`.
-- **DIAG has no update-run rule and no `MODE` line.** On the network
-  reader, Execute on a selection screen runs even where the screen shows
-  that the report updates, and a screen in change mode has no `MODE` line.
-  Set `SAP_GUI_METHOD=scripting` where this matters.
+- **DIAG has no update-run rule and no `MODE` line.** It runs only with
+  `SAP_GUI_METHOD=diag` ([its gaps](#the-network-reader-is-opt-in)).
 - **A Fiori draft the agent did not open, with writes on.** Typing into a
   field of a draft that is already open (yours, or another user's) saves
   that draft on the server at once, as any typing in a draft app does;
