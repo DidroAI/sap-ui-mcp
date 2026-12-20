@@ -1,0 +1,214 @@
+{
+ "sap_sessions": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "sap_use": {
+  "type": "object",
+  "properties": {
+   "session": {
+    "type": "string",
+    "description": "number, id, system, transaction or sapgui|webgui|webdynpro|fiori"
+   }
+  },
+  "required": [
+   "session"
+  ]
+ },
+ "sap_look": {
+  "type": "object",
+  "properties": {
+   "session": {
+    "description": "from sap_sessions: id, number, system, transaction or surface; default: the active session",
+    "type": "string"
+   },
+   "full": {
+    "description": "every id and toolbar button (larger)",
+    "type": "boolean"
+   },
+   "diff": {
+    "description": "only what changed since your last view",
+    "type": "boolean"
+   },
+   "id": {
+    "description": "a dropdown, grid, table, tree or list read whole; mbar: the menus",
+    "type": "string"
+   },
+   "rows": {
+    "description": "with id: rows from 0, e.g. 120-180 (200 at most)",
+    "type": "string"
+   },
+   "cols": {
+    "description": "with id: columns by id or title, e.g. \"VBELN,NETWR\"",
+    "type": "string"
+   },
+   "query": {
+    "description": "lines with this text or id part, and their containers; with id, all its rows with it (\"A=1&B=2\")",
+    "type": "string"
+   }
+  }
+ },
+ "sap_act": {
+  "type": "object",
+  "properties": {
+   "do": {
+    "type": "string",
+    "enum": [
+     "set",
+     "press",
+     "click",
+     "key",
+     "select",
+     "check",
+     "combo",
+     "okcode",
+     "f4",
+     "focus",
+     "dblclick",
+     "tree",
+     "grid",
+     "toolbar",
+     "scroll",
+     "open",
+     "look"
+    ],
+    "description": "One action; several: actions. set types a value, key submits a key, f4 opens field help."
+   },
+   "id": {
+    "description": "Control ID from the latest screen; a table cell: table ID, row, col.",
+    "type": "string"
+   },
+   "value": {
+    "description": "set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command (/nVA03), sent at once. check: boolean. select: false deselects.",
+    "type": [
+     "string",
+     "number",
+     "boolean"
+    ]
+   },
+   "key": {
+    "description": "key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value.",
+    "anyOf": [
+     {
+      "type": "number"
+     },
+     {
+      "type": "string"
+     },
+     {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "row": {
+    "description": "Zero-based row for set, select, grid; an ABAP editor's line from 1.",
+    "type": "number"
+   },
+   "col": {
+    "description": "Column ID for a table or grid cell.",
+    "type": "string"
+   },
+   "how": {
+    "description": "grid: double, select, cell. tree: double, select, expand, collapse.",
+    "type": "string"
+   },
+   "node": {
+    "description": "Tree node key; path: texts from the top.",
+    "type": "string"
+   },
+   "path": {
+    "anyOf": [
+     {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "button": {
+    "description": "Toolbar button ID; Web Dynpro: a menu entry's text.",
+    "type": "string"
+   },
+   "to": {
+    "description": "Scroll to a zero-based row (ABAP editor: from 1), next, prev, first, last, left, right.",
+    "type": [
+     "number",
+     "string"
+    ]
+   },
+   "app": {
+    "description": "open: a Fiori intent (#SalesOrder-manage) or Web Dynpro app (/SCMTMS/FRE_ORDER).",
+    "type": "string"
+   },
+   "timeout": {
+    "description": "Seconds (default 180).",
+    "type": "number"
+   },
+   "actions": {
+    "description": "Up to 20 ordered steps. Put each action\u2019s fields inside its step, e.g. [{\"do\":\"set\",\"id\":\"<field>\",\"value\":\"0042\"},{\"do\":\"key\",\"key\":\"Enter\"}]. Stops on failure, refusal, an unexpected screen, popup or SAP status, or after a write. A step {\"do\":\"look\",\"id\":...,\"rows\":...} reads as sap_look.",
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "do": {
+       "type": "string",
+       "description": "and the fields of one action"
+      },
+      "expect": {
+       "description": "Continue on an expected change, e.g. {\"screen\":\"4001\"}, {\"screen\":\"*\"}, {\"popup\":true} or {\"status\":\"W\"}.",
+       "type": "object",
+       "properties": {},
+       "additionalProperties": {}
+      },
+      "show": {
+       "description": "Include the screen after this step.",
+       "type": "boolean"
+      },
+      "unseen": {
+       "description": "Allow a write on a screen first reached in this batch. The write policy still applies.",
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "do"
+     ],
+     "additionalProperties": {}
+    }
+   },
+   "newSession": {
+    "description": "Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session.",
+    "type": "string",
+    "pattern": "^(?:\\/[a-z0-9_]+\\/)?[a-z0-9_.]+$"
+   },
+   "session": {
+    "description": "from sap_sessions: id, number, system, transaction or surface; default: the active session",
+    "type": "string"
+   },
+   "full": {
+    "description": "The full screen. A diff: ~ changed, + added, - removed, = unchanged.",
+    "type": "boolean"
+   }
+  },
+  "additionalProperties": {}
+ },
+ "sap_screenshot": {
+  "type": "object",
+  "properties": {
+   "session": {
+    "description": "from sap_sessions: id, number, system, transaction or surface; default: the active session",
+    "type": "string"
+   }
+  }
+ }
+}
