@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -200,7 +201,7 @@ describe("the relay's wiring (index.ts)", () => {
     cleanup.push(() => rm(home, { recursive: true, force: true }));
     const config = join(home, ".config");
     await mkdir(join(config, "google-chrome"), { recursive: true });
-    installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config } });
+    installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, exists: (p) => !/^\/(?:usr|opt|snap)\//.test(p) && existsSync(p) });
     const env = { SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_PORT: String(await freePort()), XDG_CONFIG_HOME: config };
     try {
       const ext = await FakeExtension.connect(await extensionRelay(env));

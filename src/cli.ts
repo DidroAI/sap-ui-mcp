@@ -11,7 +11,7 @@
  *   sap-ui-automation extension  unpacks and pairs the Chrome extension (src/cli/extension.ts)
  *   sap-ui-automation diag-router  the shared DIAG router: status, start, stop, run (src/cli/diag-router.ts)
  */
-import { disconnectChrome, extensionMode, openSapWindow, wantInspect } from "./browser/chrome.js";
+import { disconnectChrome, extensionMode, noBrowser, openSapWindow, wantInspect } from "./browser/chrome.js";
 import { inspectStatus } from "./browser/inspect.js";
 import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
@@ -144,7 +144,7 @@ async function main(argv: string[]): Promise<number> {
     const attaching = !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "attach";
     if (surfaces.some((s) => s.name !== "sapgui"))
       console.error(
-        extensionMode(env)
+        extensionMode(env) && !noBrowser(env)
           ? "Checking… (waiting up to 35 s for the SAP UI MCP extension in your browser)\n"
           : attaching
             ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"

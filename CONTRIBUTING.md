@@ -110,6 +110,7 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
 | The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
+| A fresh-machine install as the docs say: `--version`, doctor, setup, an MCP handshake, the browser start (`install-smoke.yml` on Linux, macOS and Windows after each release, weekly, and by hand) | `node scripts/install-smoke.mjs --spec sap-ui-automation@latest --chrome /path/to/chrome`; a packed branch: `npm pack`, then `--spec ./sap-ui-automation-<version>.tgz`; `--runner bunx` or `pnpm` | Node 22 or later and the network; nothing of yours is used (each step gets a new home folder) |
 
 For the browser tests, any Chrome or Chromium works, for example
 Playwright's (`npx playwright install chromium`). On Ubuntu 23.10 and
@@ -121,7 +122,7 @@ Tests start without the shell's `SAP_*` settings (`test/setup.ts`). `SAP_TEST_*`
 variables that switch on opt-in tests stay: `SAP_GUARD_INVENTORY`, `SAP_GUARD_LABELS`, and with
 `SAP_CONTRACT_LAB` set every `SAP_*` (the lab smoke logs on with them).
 Bun is bumped by hand, in one PR: the three `bun-version:` pins in `ci.yml`, the one in
-`release.yml`, the Dockerfile's `oven/bun` tag and `@types/bun` (`test/ci-pins.test.ts` checks
+`release.yml`, the two in `install-smoke.yml`, the Dockerfile's `oven/bun` tag and `@types/bun` (`test/ci-pins.test.ts` checks
 they agree; Dependabot leaves bun and `@types/bun` alone).
 `test/timings.json` orders the files for `--parallel`. Refresh it only in the release chore
 commit, with `bun run test:timings` on Ubuntu with `SAP_TEST_CHROME` set, never in a feature

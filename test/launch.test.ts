@@ -29,6 +29,7 @@ import {
   type Starter,
   stateFile,
   trimEndOf,
+  whyBrowserEnded,
 } from "../src/browser/launch.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
@@ -318,6 +319,48 @@ describe("the window that runs is used again; else Chrome is started", () => {
     expect(missing).toContain("The browser could not be started (/fake/chrome): spawn /fake/chrome ENOENT");
     const silent = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: never }), timeoutMs: 300 }).catch((x: Error) => x.message);
     expect(silent).toContain("did not open the SAP window within");
+  });
+
+  test("Chrome ends at once and says why: the reason and its step, not \"start it by hand\" (SAP-96)", async () => {
+    const profile = await tempDir();
+    const sandbox =
+      "[3740814:3740814:1219/224107.335917:FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox! If you are running on Ubuntu 23.10+ ...\nReceived signal 6\n#0 0x59632edbeb83 (/x/chrome+0x670ab82)\n[end of stack trace]\n";
+    const e = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.resolve(null), output: () => sandbox }), graceMs: 100 }).catch((x: Error) => x.message);
+    expect(e).toContain("Chrome ended at once (exit code none)");
+    expect(e).toContain("No usable sandbox");
+    expect(e).toContain("https://www.google.com/chrome/");
+    expect(e).toContain("SAP_CHROME_ARGS=--no-sandbox");
+    expect(e).not.toContain("Start it by hand");
+    const root = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.resolve(1), output: () => "[1:1:0101/000000.0:ERROR:zygote_host_impl_linux.cc(101)] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.\n" }), graceMs: 100 }).catch((x: Error) => x.message);
+    expect(root).toContain("run the server as a normal user");
+    // Nothing on stderr: the old step stays.
+    const quiet = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.resolve(1), output: () => "" }), graceMs: 100 }).catch((x: Error) => x.message);
+    expect(quiet).toContain("Start it by hand to see why");
+  });
+
+  test("headless on macOS: Chrome's mock keychain, so a first start does not wait for a prompt nobody sees", () => {
+    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on" }, "/p", "u", "darwin")).toContain("--use-mock-keychain");
+    expect(chromeArgs({ SAP_CHROME_HEADLESS: "on" }, "/p", "u", "linux")).not.toContain("--use-mock-keychain");
+    expect(chromeArgs({}, "/p", "u", "darwin")).not.toContain("--use-mock-keychain");
+  });
+
+  test("whyBrowserEnded: the FATAL line, else the last line, without Chromium's prefix or a stack trace", () => {
+    expect(whyBrowserEnded("")).toBeUndefined();
+    expect(whyBrowserEnded("[9:9:1219/1.2:ERROR:bus.cc(407)] Failed to connect to the bus\n[9:9:1219/1.2:FATAL:gpu.cc(1)] GPU process isn't usable. Goodbye.\n#0 0x1 (/c+0x1)\nr8: 0000 r9: 0000\n")).toBe('It said: "GPU process isn\'t usable. Goodbye."');
+    expect(whyBrowserEnded("[1:1:0101/0:ERROR:ozone_platform_x11.cc(240)] Missing X server or $DISPLAY\n")).toContain("SAP_CHROME_HEADLESS=on");
+    expect(whyBrowserEnded("something odd\n")).toBe('It said: "something odd"');
+    const lib = whyBrowserEnded("/c/chrome: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory\n");
+    expect(lib).toContain("lacks the system library libglib-2.0.so.0");
+    expect(lib).toContain("ghcr.io/didroai/sap-ui-mcp");
+  });
+
+  test("startDetached keeps what a real program wrote to stderr", async () => {
+    if (process.platform === "win32") return;
+    const { startDetached } = await import("../src/browser/launch.js");
+    const profile = await tempDir();
+    const s = startDetached(process.execPath, ["-e", "process.stderr.write('No usable sandbox! test\\n'); process.exit(3)", `--user-data-dir=${profile}`]);
+    expect(await s.exited).toBe(3);
+    expect(s.output?.()).toContain("No usable sandbox! test");
   });
 
   test("no Chrome installed: nothing is started, and the error says what to do", async () => {

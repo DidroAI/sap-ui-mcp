@@ -37,6 +37,22 @@ export interface DoctorOptions {
   home?: string;
   /** How this process's Windows session is told (tests). Default: tasklist. */
   session?: SessionProbe;
+  /** The Node.js version the check judges (tests). Default: this process's; none under Bun. */
+  node?: string | undefined;
+}
+
+/** The oldest Node.js the package runs on (package.json engines), and the one that loads TypeScript without a flag. */
+const NODE_MIN = [22, 0];
+const NODE_TS = [22, 18];
+
+/** The Node.js check: ✗ under 22 (npm only warns, EBADENGINE), and a note under 22.18 for TypeScript tests and workflows. */
+export function nodeCheck(version: string): DoctorCheck {
+  const [major = 0, minor = 0] = version.replace(/^v/, "").split(".").map(Number);
+  const below = (v: number[]) => major < (v[0] ?? 0) || (major === v[0] && minor < (v[1] ?? 0));
+  if (below(NODE_MIN))
+    return { ok: false, check: "Node.js", detail: `${version} is too old: this package needs Node.js 22 or later`, fix: "Install Node.js 22 LTS or later (https://nodejs.org), open a new terminal, then run doctor again." };
+  if (below(NODE_TS)) return { ok: true, check: "Node.js", detail: `${version} (TypeScript tests and workflows, *.sap.ts and sap_workflow_run, want 22.18 or later)` };
+  return { ok: true, check: "Node.js", detail: version };
 }
 
 /**
@@ -61,6 +77,8 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   // Either separator: on Windows, a path may come with / (from a setting or another tool) as well as \.
   const short = (text: string) => (home.length > 1 ? ["/", "\\"].reduce((t, s) => t.split(home + s).join(`~${s}`), text) : text);
   const areas = new Map<string, DoctorCheck[]>();
+  const node = "node" in options ? options.node : process.versions.bun ? undefined : process.versions.node;
+  if (node) areas.set("Node.js", [nodeCheck(node)]);
   const seen = new Set<string>();
   /** Each surface's checks and the time they took (they reach Chrome or SAP GUI first). */
   const ran = new Map<Surface, { checks: DoctorCheck[]; ms: number }>();
@@ -130,5 +148,8 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   if (routes.some((r) => r.stage === 4)) out.push(READY);
   else if (waiting) out.push(`Not ready yet: do ${waiting > 1 ? "one of the → steps" : "the → step"} above, then run doctor again.`);
   else out.push(ok ? READY : "Not ready yet: fix the ✗ above, then run doctor again.");
-  return { text: out.join("\n"), ok, routes };
+  // Ready: a route read the screen, so the alternatives that did not (SAP GUI on a Web GUI machine) do not fail
+  // doctor. A Node.js that is too old still does.
+  const nodeOk = (areas.get("Node.js") ?? []).every((c) => c.ok);
+  return { text: out.join("\n"), ok: nodeOk && (ok || routes.some((r) => r.stage === 4)), routes };
 }

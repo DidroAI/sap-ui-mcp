@@ -33,10 +33,21 @@ export const EXTENSION_IDS: readonly string[] = ["ojokfbbfoignpfeamomeappgfhapeh
 const DEFAULT_BROWSERS = new Set(["Google/Chrome", "Microsoft Edge", "google-chrome", "microsoft-edge"]);
 
 /**
+ * Linux: the program files of browsers that are not registered for by default, so that one installed but
+ * never started (no folder under ~/.config yet) gets the helper too.
+ */
+const LINUX_PROGRAMS: Record<string, string[]> = {
+  chromium: ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
+  "BraveSoftware/Brave-Browser": ["/usr/bin/brave-browser", "/usr/bin/brave", "/opt/brave.com/brave/brave"],
+  vivaldi: ["/usr/bin/vivaldi", "/opt/vivaldi/vivaldi"],
+};
+
+/**
  * The browsers' user-level NativeMessagingHosts folders, with the browser folder that must exist for each.
+ * `programs` (Linux): the browser's program files, any of which also counts as the browser being there.
  * `fallback`: written when no browser folder exists yet (Chrome and Edge).
  */
-export function hostManifestDirs(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { browser: string; dir: string; fallback?: boolean }[] {
+export function hostManifestDirs(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { browser: string; dir: string; programs?: string[]; fallback?: boolean }[] {
   if (platform === "darwin") {
     const base = posix.join(home, "Library", "Application Support");
     return ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "BraveSoftware/Brave-Browser", "Vivaldi"].map((b) => ({
@@ -50,6 +61,7 @@ export function hostManifestDirs(platform: NodeJS.Platform = process.platform, h
     return ["google-chrome", "google-chrome-beta", "chromium", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "BraveSoftware/Brave-Browser", "vivaldi"].map((b) => ({
       browser: posix.join(base, b),
       dir: posix.join(base, b, "NativeMessagingHosts"),
+      ...(LINUX_PROGRAMS[b] ? { programs: LINUX_PROGRAMS[b] } : {}),
       ...(DEFAULT_BROWSERS.has(b) ? { fallback: true } : {}),
     }));
   }
@@ -86,6 +98,8 @@ export interface InstallOptions {
   execPath?: string;
   /** Extra NativeMessagingHosts folders, written whether or not their browser exists (tests: a profile's own folder). */
   extraDirs?: string[];
+  /** Whether a file or folder exists (tests: a browser's program file). Default: existsSync. */
+  exists?: (path: string) => boolean;
 }
 
 export interface InstallResult {
@@ -170,10 +184,13 @@ export function installNativeHost(options: InstallOptions = {}): InstallResult {
       if (r.status === 0) registered.push(key);
     }
   } else {
+    const exists = options.exists ?? existsSync;
     const all = hostManifestDirs(platform, home, env);
-    const found = all.filter((d) => existsSync(d.browser));
-    // No browser folder yet (no browser started yet): register for Google Chrome and Microsoft Edge anyway.
-    const dirs = [...new Set([...(found.length ? found : all.filter((d) => d.fallback)).map((d) => d.dir), ...(options.extraDirs ?? [])])];
+    const found = all.filter((d) => exists(d.browser));
+    // A browser installed but never started has no folder yet: Chromium, Brave and Vivaldi by their program
+    // file; Google Chrome and Microsoft Edge are registered for anyway when no browser folder is there.
+    const installed = all.filter((d) => !found.includes(d) && d.programs?.some(exists));
+    const dirs = [...new Set([...(found.length ? found : all.filter((d) => d.fallback)), ...installed].map((d) => d.dir).concat(options.extraDirs ?? []))];
     for (const dir of dirs) {
       mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `${NATIVE_HOST}.json`);

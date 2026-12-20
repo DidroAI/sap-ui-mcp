@@ -18,9 +18,9 @@ sap-ui-automation <command> [options]
 | Command | Does | Exit code |
 | --- | --- | --- |
 | (none) | starts the stdio MCP server: what MCP clients run | runs until the client closes it |
-| [`setup`](#setup) | sets up the coding agents found on this machine: the MCP server and the skills | 0; 1 when cancelled; 2 for an unknown agent or option |
+| [`setup`](#setup) | sets up the coding agents found on this machine: the MCP server and the skills | 0; 1 when cancelled or an agent could not be set up; 2 for an unknown agent or option |
 | `init`, `install`, `test`, `show-trace`, agent CLI | see the table below | |
-| [`doctor`](#doctor) | checks what the server can reach, and says what to change | 0 ready, 1 not ready |
+| [`doctor`](#doctor) | checks what the server can reach, and says what to change | 0 ready or no check failed; 1 a check shows ✗ and no route read a screen |
 | [`browser`](#browser) | opens the SAP window (the Chrome the server starts for Web GUI and Fiori) | 0; 1 when Chrome could not start |
 | [`extension`](#extension) | installs, pairs or removes the Chrome extension | 0 |
 | [`sessions`](#sessions) | lists the SAP sessions found now | 0; 1 when every surface failed |
@@ -205,9 +205,10 @@ installs the same skills.
   default. Add variables in the agent's configuration.
 
 The command it writes depends on how it was started: `npx -y
-sap-ui-automation` when run through `npx`, `sap-ui-automation` when
-installed on the PATH, else Node with the path of the script. On Windows it
-is wrapped in `cmd /c`.
+--prefer-offline sap-ui-automation` when run through `npx`, `pnpm dlx`,
+`bunx` or `yarn dlx` (their copy of the package is temporary),
+`sap-ui-automation` when installed on the PATH, else Node with the path of
+the script. On Windows it is wrapped in `cmd /c`.
 
 ## doctor
 
@@ -227,15 +228,21 @@ there. Then the `Writes` block: `SAP_WRITE` as this shell sets it. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code
-is 0 when the checks pass. Doctor opens nothing and never logs on.
+is 0 after `Ready.`; otherwise it is 1 when a check shows `✗`, else 0 (a
+machine with a browser but no SAP window open yet exits 0 and still says
+`Not ready yet`). So a Web GUI machine where SAP GUI does not run exits 0
+once the SAP window has read a screen. A Node.js older than 22 always
+gives 1. Doctor opens
+nothing and never logs on.
 `--extension` checks the route `setup --extension` set up. `setup` ends with
 the same `Route` block, looked at without waiting (its next step is under
 `Next`), and a `Writes` block with the mode each agent's MCP entry gives.
 
 | Area | Checks |
 | --- | --- |
+| Node.js | its version: `✗` under 22, a note under 22.18 (TypeScript tests and workflows) |
 | Chrome, `launch` (default) | a browser found (Chrome, else Edge, Chromium or Brave); whether the SAP window runs; then its tabs |
-| Chrome, `extension` | the extension connected (it waits up to 35 s), paired; then the tabs it shares |
+| Chrome, `extension` | a browser installed (else it says so at once); the extension connected (it waits up to 35 s), paired; then the tabs it shares |
 | SAP GUI for Windows, scripting (unless `SAP_GUI_METHOD=diag`) | PowerShell may run the host; SAP GUI is running; scripting is on in SAP GUI; scripting is allowed on the SAP system; the two "notify" options are off |
 | SAP GUI for Windows, network reader (unless `SAP_GUI_METHOD=scripting`) | the local router listens; connections go through it; decoding (bytes lost, what was not read, SNC); the router's messages |
 | Chrome, `attach` or `SAP_CHROME_CDP` | the browser reachable (Chrome or Edge), its version, `SAP_ALLOW_ORIGINS`, open tabs; the Web GUI, Fiori and Web Dynpro tabs found |

@@ -13,7 +13,8 @@ npx -y sap-ui-automation
 ```
 
 You need **Node.js 22 or later** on the machine where the client runs
-(`node -v`). The server must run on the same machine as your SAP GUI or
+(`node -v`; without it, install the LTS version from
+[nodejs.org](https://nodejs.org/en/download), then open a new terminal). The server must run on the same machine as your SAP GUI or
 Chrome: it reads the screens open there. TypeScript tests and configs (`*.sap.ts`, `sap.config.ts`, `sap_workflow_run`)
 want **22.18 or later**, which loads TypeScript without a flag. The test
 command also works from 22.6 (it re-runs itself with
@@ -49,7 +50,12 @@ npm registry, which a client may not reach. To update that copy, run
 `npx -y sap-ui-automation setup` again.
 
 `--no-skills` skips the skills, `--no-mcp` the server. It adds no settings,
-so `SAP_WRITE` is `on`, the default (below). With the Chrome extension, run `setup --extension`: new
+so `SAP_WRITE` is `on`, the default (below). For a read-only start, add
+`"env": { "SAP_WRITE": "off" }` to the entry it wrote (Claude Code: `claude
+mcp add` with `--env SAP_WRITE=off`, as under [Claude Code](#claude-code)).
+With no agent found, setup changes nothing and prints the command to add by
+hand. On Windows its next steps start with SAP Logon; for Web GUI or Fiori,
+`browser` (below) is the step. With the Chrome extension, run `setup --extension`: new
 entries get `SAP_BROWSER=extension`, and the extension's helper is installed
 too. Then run `npx -y sap-ui-automation doctor` to check what the server can
 reach (SAP GUI scripting, Chrome). Or have your agent do all of it: [Set up
@@ -364,9 +370,13 @@ commands, the logon and volumes: [Docker](../guides/docker.md).
 
 ## Check it
 
-1. Run `npx -y sap-ui-automation doctor`. It checks SAP GUI scripting (on
-   Windows) and Chrome, and says what to do for each ✗
-   ([FAQ and troubleshooting](../faq.md)).
+1. Run `npx -y sap-ui-automation doctor`. It checks Node.js, SAP GUI
+   scripting (on Windows) and Chrome, and says what to do for each ✗
+   ([FAQ and troubleshooting](../faq.md)). For Web GUI or Fiori, run
+   `npx -y sap-ui-automation browser`: it opens the SAP window, where you
+   open your SAP address (Web GUI: it contains `/sap/bc/gui/sap/its/webgui`)
+   and log on. Doctor then ends with `Ready.` On Windows without SAP GUI
+   running, the SAP GUI lines keep their ✗; that is fine for Web GUI.
 2. Restart your client, open an SAP screen, and ask: *"Look at my SAP screen
    and tell me what you see."* The agent should call `sap_sessions` and
    `sap_look`.

@@ -1,0 +1,173 @@
+name: install-smoke
+
+# A fresh-machine install, as docs/getting-started/installation.md tells a new user, on fresh
+# Linux, macOS and Windows runners: npx -y sap-ui-automation (and bunx, pnpm dlx), --version,
+# doctor, setup, an MCP stdio handshake and the browser start. No SAP system, no secret.
+# The checks are in scripts/install-smoke.mjs.
+#
+# - After each release (the Release workflow ended green): the version it published, from npm.
+# - Every Monday: the latest version on npm.
+# - By hand: a version from npm, or "checkout" for the package packed from the branch.
+# - On a pull request that changes this check or what it runs (the package, its build, setup,
+#   doctor, the browser start, the install page): the package packed from the branch, before merge.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'A version on npm (0.8.3, latest), or "checkout" for the package packed from this branch'
+        default: latest
+  pull_request:
+    paths:
+      - .github/workflows/install-smoke.yml
+      - scripts/install-smoke.mjs
+      - package.json
+      - bun.lock
+      - tsconfig.build.json
+      - scripts/copy-assets.mjs
+      - scripts/package-workflow-compiler.mjs
+      - native-host/**
+      - src/cli.ts
+      - src/cli/**
+      - src/browser/launch.ts
+      - src/browser/chrome.ts
+      - src/browser/extension/native.ts
+      - docs/getting-started/installation.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Tools the check installs, at exact versions published at least seven days before they were pinned.
+env:
+  PUPPETEER_BROWSERS: "@puppeteer/browsers@3.3.2"
+  CLAUDE_CODE: "@anthropic-ai/claude-code@2.1.346"
+  PNPM: "pnpm@10.34.10"
+
+jobs:
+  package:
+    # A release that did not end green published nothing to check.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      spec: ${{ steps.what.outputs.spec }}
+      version: ${{ steps.what.outputs.version }}
+      packed: ${{ steps.what.outputs.packed }}
+    steps:
+      - name: What to install
+        id: what
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ github.event.inputs.version }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          case "$EVENT" in
+            pull_request) want=checkout ;;
+            workflow_run) want="${TAG#v}" ;;
+            workflow_dispatch) want="${INPUT:-latest}" ;;
+            *) want=latest ;;
+          esac
+          if [ "$want" = checkout ]; then
+            echo "packed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Right after a release, npm may not serve the version yet.
+          for i in $(seq 1 30); do
+            v="$(npm view "sap-ui-automation@$want" version 2>/dev/null | tail -n 1)" && [ -n "$v" ] && break
+            echo "sap-ui-automation@$want not on npm yet; waiting 20 s"; sleep 20
+          done
+          [ -n "$v" ] || { echo "sap-ui-automation@$want is not on npm"; exit 1; }
+          echo "spec=sap-ui-automation@$v" >> "$GITHUB_OUTPUT"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "packed=false" >> "$GITHUB_OUTPUT"
+      - if: steps.what.outputs.packed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.what.outputs.packed == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - if: steps.what.outputs.packed == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Pack the branch
+        if: steps.what.outputs.packed == 'true'
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          mkdir -p packed
+          npm pack --pack-destination packed
+          mv packed/sap-ui-automation-*.tgz packed/sap-ui-automation.tgz
+      - if: steps.what.outputs.packed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed
+          path: packed/sap-ui-automation.tgz
+          retention-days: 3
+
+  smoke:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        runner: [npx, bunx, pnpm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    name: ${{ matrix.runner }} (${{ matrix.os }})
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The check script only: the package comes from npm, or packed from the branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/install-smoke.mjs
+          sparse-checkout-cone-mode: false
+      # Node.js 22, the oldest the docs name.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - if: matrix.runner == 'bunx'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - if: matrix.runner == 'pnpm'
+        run: npm install -g "$PNPM"
+      - if: needs.package.outputs.packed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+      - name: Claude Code and a browser to start
+        if: matrix.runner == 'npx'
+        run: |
+          npm install -g "$CLAUDE_CODE"
+          # Chrome for Testing: a browser the check downloads, not the one the runner image has.
+          out="$(npx -y "$PUPPETEER_BROWSERS" install chrome@stable --path "$RUNNER_TEMP/browsers" | tail -n 1)"
+          echo "$out"
+          echo "CHROME=${out#* }" >> "$GITHUB_ENV"
+      - name: Install check
+        env:
+          SPEC: ${{ needs.package.outputs.spec }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PACKED: ${{ needs.package.outputs.packed }}
+          SMOKE_RUNNER: ${{ matrix.runner }}
+        run: |
+          args=(--runner "$SMOKE_RUNNER")
+          if [ "$PACKED" = true ]; then args+=(--spec "$RUNNER_TEMP/packed/sap-ui-automation.tgz"); else args+=(--spec "$SPEC" --version "$VERSION"); fi
+          if [ "$SMOKE_RUNNER" = npx ]; then args+=(--chrome "$CHROME"); else args+=(--steps version,setup,mcp); fi
+          node scripts/install-smoke.mjs "${args[@]}"
