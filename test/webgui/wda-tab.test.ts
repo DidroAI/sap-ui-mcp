@@ -14,6 +14,7 @@ import { disconnectChrome } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { devToolsActivePort } from "../helpers/devtools-port.js";
+import { rejected } from "../helpers/shared-chrome.js";
 import { WDA_MIN } from "../helpers/webdynpro-fixtures.js";
 
 test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens a Web Dynpro application by its name in a new tab", async () => {
@@ -35,11 +36,11 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens a Web Dynpro applicatio
       const open = normalizeAction({ do: "open", app: "/sap/bc/webdynpro/ztest/order" });
       expect(await driver.assess(open)).toEqual({ risk: "navigate", reason: "open the Web Dynpro application /ZTEST/ORDER at its first screen, in a new tab" });
       // A name a transaction may have: which one is meant is not known, so both ways are named; with a configuration it is the application.
-      await expect(driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER" }))).rejects.toThrow('/ZTEST/ORDER may be a transaction: open it with {"do":"okcode","value":"/n/ZTEST/ORDER"}, or the Web Dynpro application of that name with its address, {"do":"open","app":"/sap/bc/webdynpro/ztest/order"}. Nothing was opened.');
+      expect(await rejected(driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER" })))).toThrow('/ZTEST/ORDER may be a transaction: open it with {"do":"okcode","value":"/n/ZTEST/ORDER"}, or the Web Dynpro application of that name with its address, {"do":"open","app":"/sap/bc/webdynpro/ztest/order"}. Nothing was opened.');
       expect((await driver.assess(normalizeAction({ do: "open", app: "/ZTEST/ORDER", config: "ZCFG" }))).risk).toBe("navigate");
       // Not an application: refused with what opens a transaction, before anything opens.
-      for (const app of ["#SalesOrder-manage", "VA03"]) await expect(driver.assess(normalizeAction({ do: "open", app }))).rejects.toThrow('a transaction opens with {"do":"okcode","value":"/n<transaction>"}');
-      await expect(driver.assess(normalizeAction({ do: "open", app: "http://elsewhere.test/sap/bc/webdynpro/ztest/order" }))).rejects.toThrow("that address is on http://elsewhere.test");
+      for (const app of ["#SalesOrder-manage", "VA03"]) expect(await rejected(driver.assess(normalizeAction({ do: "open", app })))).toThrow('a transaction opens with {"do":"okcode","value":"/n<transaction>"}');
+      expect(await rejected(driver.assess(normalizeAction({ do: "open", app: "http://elsewhere.test/sap/bc/webdynpro/ztest/order" })))).toThrow("that address is on http://elsewhere.test");
       expect(context.pages()).toHaveLength(1);
       const said = await driver.act(open);
       expect(said).toMatch(/^opened \/ZTEST\/ORDER in a new tab, session "chrome:[0-9A-F]+"\. The screen below is still this tab's; sap_use "chrome:[0-9A-F]+" works there\.$/);
