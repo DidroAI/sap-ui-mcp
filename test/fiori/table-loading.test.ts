@@ -3,16 +3,24 @@
  * (Sales Areas) and MD-04 (Plants) in the 2026-12-08 comparison. The view says when a table is still loading (busy,
  * or its OData request out) or not bound yet by an object page's lazy section, instead of "(0 rows)"; the idle wait
  * counts a table that is busy at once (its busy indicator shows only after a delay); and a look waits briefly for
- * the tables on screen that are not there yet. Synthetic UI5 (fiori-fixtures) and a fake launchpad tab; no SAP.
+ * the tables on screen that are not there yet. Synthetic UI5 (fiori-fixtures) and a fake launchpad tab; no SAP. On
+ * the fake clock: the waits take no real time, and a time measured is the one the code took by its own timers, so
+ * the upper bounds hold on a loaded machine too.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5Idle, ui5Look, ui5TablesLoading } from "../../src/fiori/ui5.js";
+import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, type FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 afterEach(removePage);
+useFakeClock();
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+beforeEach(() => {
+  delete (globalThis as { __sapMcpInput?: unknown }).__sapMcpInput;
+});
 
 const LOADING = "(loading: its rows are not read yet; look again)";
 const UNLOADED = "(rows not loaded yet: select its section)";
@@ -227,5 +235,5 @@ describe("a look waits briefly for tables on screen whose rows have not come", (
     expect(took).toBeGreaterThanOrEqual(3000);
     expect(took).toBeLessThan(6000);
     expect(ran).toContain("ui5Look");
-  }, 10_000);
+  });
 });

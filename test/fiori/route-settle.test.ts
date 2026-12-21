@@ -1,12 +1,15 @@
 /**
  * A press that moves the app to another route is waited for until the address has settled (gate 2026-12-08 P9:
  * press("addEntry") in Manage Purchase Orders answered idle after 100 ms while the new draft's address still changed,
- * and the next Enter was refused as "the screen changed after it was judged"). Synthetic tab; no SAP.
+ * and the next Enter was refused as "the screen changed after it was judged"). Synthetic tab; no SAP. On the fake
+ * clock: the waits take no real time, and a time measured is the one the driver took by its own timers, so the
+ * upper bounds (no wait for a route) hold on a loaded machine too.
  */
 import { describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
+import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 
 const INFO: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "tab", transaction: "PurchaseOrder-manage" };
 const LIST = "https://host/sap/bc/ui2/flp#PurchaseOrder-manage";
@@ -49,6 +52,8 @@ function tab(note: string, route: (ms: number) => string, popup = false, inObjec
 }
 
 const driver = (t: ChromeTab) => new FioriDriver(t, INFO, 1, { recordReplay: false, idleTimeoutMs: 1000 });
+
+useFakeClock();
 
 describe("a press that opens another route answers once the address has settled", () => {
   test("Create: the draft's address, set in two steps after the press answered idle, is waited for", async () => {

@@ -12,6 +12,7 @@ import { ActionError, type SessionInfo } from "../../src/core/types.js";
 import { FioriDriver, fioriGridOp, fioriIntentOfOkcode, focusIn, HOME_INTENT, ui5RowOf } from "../../src/fiori/driver.js";
 import { ui5Control, ui5Logon } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/server.js";
+import { onFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
@@ -589,11 +590,14 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
     expect((await driveWith(frameAt("https://host/sap/bc/webdynpro/sap/Z_INBOX", { lsdata: true }, true, false)).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
   test("a shown frame that does not answer, with the focus in it: Escape and ArrowDown are commit, not only Enter", async () => {
-    for (const key of ["Escape", "ArrowDown"]) {
-      const a = await driveWith(frameAt("https://host/zinbox", "silent", true)).assess(normalizeAction({ do: "key", key }));
-      expect([key, a.risk]).toEqual([key, "commit"]);
-    }
-  }, 30_000);
+    // The driver gives a frame 5 s to say what it is: on the fake clock that takes no real time.
+    await onFakeClock(async () => {
+      for (const key of ["Escape", "ArrowDown"]) {
+        const a = await driveWith(frameAt("https://host/zinbox", "silent", true)).assess(normalizeAction({ do: "key", key }));
+        expect([key, a.risk]).toEqual([key, "commit"]);
+      }
+    });
+  });
   test("Back with the focus in the frame is the launchpad's, not a key into it: it is not refused", async () => {
     const a = await driveWith(frameAt("https://host/sap/bc/webdynpro/sap/Z_INBOX", { lsdata: true }, true)).assess(normalizeAction({ do: "key", key: 3 }));
     expect(a.risk).not.toBe("commit");

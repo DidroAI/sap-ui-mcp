@@ -4,14 +4,17 @@
  * every waitForUI5 after a row press or an open that had worked ran 15 s out (field test 2026-12-12, F14). The wait
  * ends once every request sent has ended by its readyState and nothing else is pending or busy; a request still
  * open, a 401 (a logon that expired: the driver asks SAP), or other work pending is waited for as before.
- * Synthetic UI5 (fiori-fixtures) with a fake autowaiter that tracks requests by their events, as UI5's does.
+ * Synthetic UI5 (fiori-fixtures) with a fake autowaiter that tracks requests by their events, as UI5's does. On the
+ * fake clock: the waits that run out (600 ms) and the requests' own times take no real time, and a time measured is
+ * the one the wait took by its own timers, so its upper bound holds on a loaded machine too.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { trimNote } from "../../src/batch.js";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FIORI_LOGGED_OFF, FioriDriver } from "../../src/fiori/driver.js";
 import { ui5Idle } from "../../src/fiori/ui5.js";
+import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 type G = Record<string, unknown>;
@@ -21,6 +24,11 @@ afterEach(() => {
   removePage();
   delete g.XMLHttpRequest;
   delete g.__sapMcpXhr;
+});
+useFakeClock();
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+beforeEach(() => {
+  delete g.__sapMcpInput;
 });
 
 /** An XMLHttpRequest that ends `ms` after send with `status`; `swallow`: its readyState 4 event never reaches listeners. */
