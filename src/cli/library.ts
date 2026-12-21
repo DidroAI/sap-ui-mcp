@@ -2,7 +2,7 @@
  *   sap-ui-automation library [--open] [--dir <folder>]
  *
  * One local HTML page that lists the recordings (`*.saptest.json`) and
- * workflows (`*.sap.ts`) in SAP_RECORD_DIR: who made each, when, on which
+ * workflows (`*.sap.ts`) in SAP_RECORD_DIR and its subfolders: who made each, when, on which
  * system and transaction, its steps, whether it writes, its last replay,
  * a link to its trace page, and the commands that replay and export it.
  *
@@ -12,8 +12,9 @@
  * page is built like the trace page (trace/html.ts): every text from a file
  * is escaped, CSS and JS are inline, nothing is loaded from the network.
  */
+import type { Dirent } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { privateDir } from "./local.js";
 import { stateHome } from "../ledger.js";
 import { workflowOf } from "../runner/workflow.js";
@@ -22,6 +23,7 @@ import { openInBrowser } from "../trace/cli.js";
 import { LIBRARY_HELP } from "../record/cli.js";
 import { CODE_SUFFIX, commitCalls, workflowResult } from "../record/code-tools.js";
 import { TARGET_NAMES } from "../record/export/index.js";
+import { recordedBy } from "../record/export/words.js";
 import { atomicWrite, readRegular } from "../core/files.js";
 import { masker } from "../core/mask.js";
 import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
@@ -32,11 +34,12 @@ import { readTestReceipt } from "../record/test-receipts.js";
 
 /** What the page says about one file. */
 export interface LibraryEntry {
-  kind: "recording" | "workflow";
+  /** "folder": a subfolder that could not be read (`error` says why). */
+  kind: "recording" | "workflow" | "folder";
   /** The file's full path. */
   file: string;
   name: string;
-  /** Who did the steps; unknown for a workflow and for a recording made before the file said. */
+  /** Who did the steps: `recorded.actor`, or what an exported workflow's first comments say of it. Unknown when the file does not say. */
   actor: "person" | "agent" | "unknown";
   /** When it was recorded (a recording) or last saved (a workflow), ISO time. */
   at?: string;
@@ -123,7 +126,7 @@ async function workflowEntry(file: string, src: string, mtime: Date, state: stri
     kind: "workflow",
     file,
     name: basename(file, CODE_SUFFIX),
-    actor: "unknown",
+    actor: recordedBy(src) ?? "unknown",
     at: mtime.toISOString(),
     transactions: [...new Set(Array.from(src.matchAll(/\.okcode\(\s*["'`]\/[no]?([A-Za-z0-9_]+)["'`]/g), (m) => (m[1] ?? "").toUpperCase()))],
     // Code is never "reads only": a press of a popup's Yes (btnSPOP-OPTION1) saves, and a read of the code does not see it.
@@ -133,27 +136,54 @@ async function workflowEntry(file: string, src: string, mtime: Date, state: stri
   };
 }
 
+/** Folders the library does not enter, with those whose name starts with a dot: packages, and the runner's traces, which are `.saptest.json` files too. */
+const SKIP_DIRS = new Set(["node_modules", "sap-results"]);
+
 /**
- * The recordings and workflows in `dir` (not its subfolders), newest first.
+ * The files of the library in `dir` and its subfolders, added to `found`. A linked folder is never entered, so the walk stays in `dir` and ends.
+ * A subfolder that cannot be read goes to `bad`; `dir` itself throws, unless it is not there.
+ */
+async function walk(dir: string, bad: LibraryEntry[], found: { dir: string; d: Dirent }[] = [], sub = false): Promise<{ dir: string; d: Dirent }[]> {
+  let items: Dirent[];
+  try {
+    items = await readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return found;
+    if (!sub) throw e;
+    bad.push({ kind: "folder", file: resolve(dir), name: basename(dir), actor: "unknown", transactions: [], error: (e as Error).message });
+    return found;
+  }
+  const real = await fullPath(dir);
+  for (const d of items) {
+    if (d.name.startsWith(".")) continue;
+    if (kindOf(d.name)) found.push({ dir, d });
+    if (!d.isDirectory() || SKIP_DIRS.has(d.name) || kindOf(d.name)) continue;
+    // Its real place too: a folder made a link since it was listed, or a Windows junction, leads elsewhere.
+    const next = join(dir, d.name);
+    if ((await fullPath(next)) === join(real, d.name)) await walk(next, bad, found, true);
+  }
+  return found;
+}
+
+const kindOf = (name: string) => (name.endsWith(FILE_SUFFIX) ? "recording" : name.endsWith(CODE_SUFFIX) ? "workflow" : undefined);
+
+/**
+ * The recordings and workflows in `dir` and its subfolders, newest first.
  * A link or anything but a regular file is listed as not read. Trace pages
  * of the recordings are written to `traces` (a folder of the state folder).
  */
 export async function scanLibrary(dir: string, state: string, traces?: string): Promise<LibraryEntry[]> {
-  const items = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === "ENOENT") return [];
-    throw e;
-  });
   const out: LibraryEntry[] = [];
-  for (const d of items) {
-    const kind = d.name.endsWith(FILE_SUFFIX) ? "recording" : d.name.endsWith(CODE_SUFFIX) ? "workflow" : undefined;
-    if (!kind || d.name.startsWith(".")) continue;
+  for (const { dir: at, d } of await walk(dir, out)) {
+    const kind = kindOf(d.name);
+    if (!kind) continue;
     if (!d.isFile()) {
       // Its own path, never where a link points.
       const error = d.isSymbolicLink() ? "a link: not read" : "not a regular file: not read";
-      out.push({ kind, file: resolve(dir, d.name), name: d.name, actor: "unknown", transactions: [], error });
+      out.push({ kind, file: resolve(at, d.name), name: d.name, actor: "unknown", transactions: [], error });
       continue;
     }
-    const file = await fullPath(join(dir, d.name));
+    const file = await fullPath(join(at, d.name));
     const base: LibraryEntry = { kind, file, name: d.name, actor: "unknown", transactions: [] };
     try {
       const text = await readRegular(file);
@@ -164,7 +194,7 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
         const e = await recordingEntry(file, t, state);
         if (traces) {
           const page = `${fileKey(file)}.html`;
-          await atomicWrite(join(traces, page), await renderTraceHtml(t, { baseDir: dir }), 0o600);
+          await atomicWrite(join(traces, page), await renderTraceHtml(t, { baseDir: dirname(file) }), 0o600);
           e.trace = page;
         }
         // SAP_MASK_FIELDS: the page hides the listed values (its trace page has learned them); the paths stay, commands use them.

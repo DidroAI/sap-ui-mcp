@@ -20,7 +20,7 @@ import { bareLabel } from "../../sdk/locators.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
 import { checkLine, comment, groups, HOME, reading, type Refs, regex, rowLine, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
-import { oneLine, refuseUnmapped } from "./words.js";
+import { oneLine, recordedLine, refuseUnmapped } from "./words.js";
 
 const q = literal;
 
@@ -132,10 +132,8 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
     }
   }
 
-  const r = test.recorded;
-  const where = `${r.surface}${r.method ? ` (${r.method})` : ""}${r.system ? ` ${r.system}${r.client ? `/${r.client}` : ""}` : ""}`;
   const head = [
-    oneLine(`// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}; tidied from ${original.steps.length} recorded steps to ${steps.length}.`),
+    oneLine(`${recordedLine(test)}; tidied from ${original.steps.length} recorded steps to ${steps.length}.`),
     ...(test.description ? comment(test.description) : []),
     ...(tidied.todo.length ? ["// TODO:", ...tidied.todo.flatMap((x) => comment(`  - ${x}`))] : []),
   ];

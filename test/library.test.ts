@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
 import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry } from "../src/cli/library.js";
+import { exportSapTs } from "../src/record/export/sap-ts.js";
 import { fullPath, receiptWriter, writeReceipt } from "../src/record/receipts.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { esc } from "../src/trace/html.js";
@@ -87,6 +88,89 @@ describe("library", () => {
     expect(by.lookup?.writes).toBe("unknown");
     // Newest first: the workflow was saved just now.
     expect(entries.map((e) => e.name)).toEqual(["lookup", "Change by hand", "Display order", "Old one"]);
+  });
+
+  test("a workflow exported from a recording says who did its steps, from recorded.actor and nothing more (SAP-177)", async () => {
+    const { dir, state } = await folder();
+    const by = "user-name-of-somebody";
+    const files = {
+      person: exportSapTs(recording("p", { actor: "person", by })),
+      "person-tidy": exportSapTs(recording("p", { actor: "person", by }), { tidy: true }),
+      agent: exportSapTs(recording("a", { actor: "agent", by })),
+      // Saved by the agent with a header line in front: the line still counts.
+      headed: `// @sap-workflow {"description":"Look up","inputs":{},"verifies":"it opens"}\n${exportSapTs(recording("h", { actor: "person", by }))}`,
+      // A recording made before files said, and code nobody recorded.
+      old: exportSapTs({ ...recording("o", { by }), description: "Recorded by a person on webgui" }),
+      hand: `import { test } from "sap-ui-automation/test";\ntest("x", async ({ sap }) => { await sap.okcode("/nZA03"); });\n// Recorded by a person on webgui.\n`,
+    };
+    for (const [name, code] of Object.entries(files)) {
+      expect(code).not.toContain(by);
+      await writeFile(join(dir, `${name}.sap.ts`), code);
+    }
+    const entries = await scanLibrary(dir, state);
+    expect(Object.fromEntries(entries.map((e) => [e.name, e.actor]))).toEqual({ person: "person", "person-tidy": "person", agent: "agent", headed: "person", old: "unknown", hand: "unknown" });
+    const html = renderLibraryHtml(entries.filter((e) => e.name === "person"), { dir, at: new Date(0), linkDir: "library", platform: "linux" });
+    expect(html).toContain("made by a person");
+  });
+
+  test("subfolders are read: recordings and workflows, each with its own path, receipt and screenshots (SAP-177)", async () => {
+    const { dir, state } = await folder();
+    const sub = join(dir, "sales", "orders");
+    await mkdir(join(sub, "check.trace"), { recursive: true });
+    const png = Buffer.from("89504e470d0a1a0a00", "hex");
+    await writeFile(join(sub, "check.trace", "step-1.png"), png);
+    const t = parseTest(serializeTest(recording("Sub check", { actor: "person" }, [{ action: { do: "okcode", value: "/nZA03" }, risk: "navigate", shot: "check.trace/step-1.png" }])));
+    await writeFile(join(sub, "check.saptest.json"), serializeTest(t));
+    await writeReceipt(state, join(sub, "check.saptest.json"), t, result("Sub check", true, 1), "off");
+    await writeFile(join(sub, "check.sap.ts"), exportSapTs(t));
+    await writeFile(join(dir, "check.sap.ts"), exportSapTs(recording("Top")));
+    // Not the library's: the runner's traces, the workflow copies and receipts, packages.
+    for (const skipped of ["sap-results", ".sap-code-runs", ".workflows", "node_modules"]) {
+      await mkdir(join(dir, "sales", skipped), { recursive: true });
+      await writeFile(join(dir, "sales", skipped, "x.saptest.json"), serializeTest(recording("Not listed")));
+    }
+    expect(await libraryCommand(["--dir", dir], { state, out: () => {}, err: () => {}, env: {} })).toBe(0);
+    const entries = await scanLibrary(dir, state);
+    const real = await fullPath(sub);
+    expect(entries.map((e) => e.file).sort()).toEqual([await fullPath(join(dir, "check.sap.ts")), join(real, "check.sap.ts"), join(real, "check.saptest.json")].sort());
+    expect(entries.find((e) => e.kind === "recording")).toMatchObject({ name: "Sub check", last: { status: "passed" } });
+    const [page] = await readdir(join(state, "library"));
+    expect(await readFile(join(state, "library", page as string), "utf8")).toContain(`data:image/png;base64,${png.toString("base64")}`);
+  });
+
+  test("a linked folder is not read, inside or outside the library, and a loop ends (SAP-177)", async () => {
+    const { root, dir, state } = await folder();
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "secret.saptest.json"), serializeTest(recording("Not mine")));
+    await mkdir(join(dir, "sub"));
+    await writeFile(join(dir, "sub", "mine.saptest.json"), serializeTest(recording("Mine")));
+    // A junction on Windows needs no right to make links.
+    await symlink(outside, join(dir, "sub", "out"), "junction");
+    await symlink(dir, join(dir, "sub", "loop"), "junction");
+    await linked(join(outside, "secret.saptest.json"), join(dir, "sub", "link.saptest.json"));
+    const entries = await scanLibrary(dir, state);
+    expect(entries.filter((e) => !e.error).map((e) => e.name)).toEqual(["Mine"]);
+    for (const e of entries.filter((x) => x.error)) expect(e).toMatchObject({ name: "link.saptest.json", error: "a link: not read" });
+    expect(JSON.stringify(entries)).not.toContain("secret");
+    // The library folder itself may be a link: it is the one that was asked for.
+    await symlink(dir, join(root, "lib"), "junction");
+    expect((await scanLibrary(join(root, "lib"), state)).filter((e) => !e.error).map((e) => e.name)).toEqual(["Mine"]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a subfolder that cannot be read is named, and the rest is listed (SAP-177)", async () => {
+    const { dir, state } = await folder();
+    const shut = join(dir, "shut");
+    await mkdir(shut);
+    await writeFile(join(dir, "mine.saptest.json"), serializeTest(recording("Mine")));
+    await chmod(shut, 0o000);
+    try {
+      const entries = await scanLibrary(dir, state);
+      expect(entries.map((e) => e.name).sort()).toEqual(["Mine", "shut"]);
+      expect(entries.find((e) => e.name === "shut")).toMatchObject({ kind: "folder", error: expect.stringContaining("EACCES") });
+    } finally {
+      await chmod(shut, 0o700);
+    }
   });
 
   test("a replay result is for the content it ran: recorded again at the same path, the recording has no last replay", async () => {
