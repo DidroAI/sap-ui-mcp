@@ -87,7 +87,11 @@ describe("a failure says where the step failed", () => {
     (sap.orders.get("5000") as { customer: string }).customer = "3300";
     expect((await replay(sap.driver(), policy, t)).steps[2]?.phase).toBe("check");
     const c = await recordCreate();
-    expect((await replay(c.sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), c.test)).steps[4]?.phase).toBe("refused");
+    // The recorded save with writes off: PREPARED (SAP-224). A step that is no recorded write is refused.
+    expect((await replay(c.sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), c.test)).steps[4]?.outcome).toBe("prepared");
+    const moved = structuredClone(c.test);
+    moved.steps[4]!.risk = "navigate";
+    expect((await replay(c.sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), moved)).steps[4]?.phase).toBe("refused");
   });
 });
 

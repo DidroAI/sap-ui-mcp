@@ -130,8 +130,8 @@ sap_replay {"session":"<test-session-id>","name":"VA03 display order","variables
 - It uses no model: the same actions on the same ids, through the same
   driver and **the same guard** as `sap_act`. `SAP_WRITE`, the system list
   and the transaction lists apply to every step.
-- A step that may write runs under `SAP_WRITE=on`, the default, and fails
-  with that reason under `off`.
+- A step that may write runs under `SAP_WRITE=on`, the default. Under `off`
+  the replay stops there, **PREPARED** ([below](#prepared-replay-up-to-the-write)).
 - Each step checks that SAP showed no error, that the screen is the recorded
   one, and that every check and capture holds. The first failing step stops
   the run, and the result shows the screen there.
@@ -149,6 +149,8 @@ Options:
 | `--stay` | (always) | stay on the failing screen; the command line otherwise leaves with `/n` |
 | `--json` | `"format":"json"` | the result as data |
 | `--junit <file>` | | JUnit XML, one case per step |
+| `--until-write` | | exit code 0 for a PREPARED run (still not a pass), when every file ran |
+| `--verify` | `"from"` + `"verify"` | after the person saved: go on from the PREPARED step ([below](#prepared-replay-up-to-the-write)) |
 | `--session <ref>` | `"session"` | the session to run on |
 | several files | | run in order on one session, handing variables on |
 | | `"from"`, `"repair"` | resume at a failed step with a repair ([below](#repairing-one-step-and-going-on)) |
@@ -168,7 +170,7 @@ of its header, as the screens a trace keeps):
 | `act` | the action itself failed: a control that is not on the screen, a closed field | the screen: did SAP show another screen or a popup first? |
 | `landing` | SAP showed an error or an abort, or the step landed on another screen than recorded | the status bar line and the screen header |
 | `check` | the screen is the recorded one, but a check or a capture did not hold | the value on the screen against the check; often test data (a variable) |
-| `refused` | the guard refused the step: writes off, a transaction outside the lists | the reason; never work around it |
+| `refused` | the guard refused the step: a transaction outside the lists, an action it cannot judge | the reason; never work around it |
 
 `sap_replay` stays on the failing screen, because the agent will want to
 look; the command line leaves the transaction with `/n` unless `--stay`
@@ -177,6 +179,46 @@ A replay that failed on a step that writes may have written already: look
 at the document before you replay again. The
 [tutorial](../getting-started/tutorial.md#_6-replay-on-another-order-and-read-the-failure) reads a
 failed check and a failed landing line by line.
+
+## PREPARED: replay up to the write
+
+Under `SAP_WRITE=off` a recording that saves cannot pass: the guard refuses
+the save, as for `sap_act`. The replay then runs every step before the
+save, stops at it and ends **PREPARED**:
+
+```text
+PREPARED  Create order  on webgui ABA/800  (4/8 steps, 3.1 s)
+Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" (CLI: --verify).
+```
+
+- The session stays on the save screen with the input in it: no `/n`.
+  The person checks the input and saves.
+- PREPARED is never a pass. The receipt says `prepared` with the step, and
+  the last pass stays as it was. The command line exits with 1, as for a
+  failure, unless you pass `--until-write`. In JUnit the step is a failure,
+  or a skipped case with `--until-write`.
+- After the save, verify the rest. On the command line, run
+  `replay <file> --verify`: the PREPARED step comes from the receipt, or
+  you give it with `--from <step>`. With `sap_replay`, give `"from"` and
+  `"verify": true`. The PREPARED step is not sent again. Its screen, its
+  checks and its captures (the new document number) are judged, and the
+  steps after it run as recorded. The screen alone does not show a save
+  (Back leads there too): the step needs a check or capture of its own, or
+  SAP must show the success message it showed when recorded (numbers may
+  differ). Otherwise the step fails and the receipt stays `prepared`. The
+  receipt is `passed` only after this verify run passes.
+- Give the same `--var` values again: the receipt keeps no values.
+- Only a write is PREPARED: a step the recording marked as a write, or in
+  a person recording a write the server knows. And only when the guard
+  refuses it because writes are off. Every other refusal fails the step:
+  the transaction lists, the system list, an action the server cannot
+  judge, an agent's step recorded as navigation that is judged a write now.
+- The guard does not change. The replay never sends the write, and a verify
+  run stops at the next write in the same way.
+
+`sap-ui-automation test` does the same for code tests: a test the guard
+stops at a write is `prepared`, not passed and not retried, with exit code
+1 unless `--until-write`.
 
 ### Repairing one step and going on
 

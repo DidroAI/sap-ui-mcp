@@ -495,6 +495,7 @@ lists as `sap_act`.
 | `screens` | `strict`, `loose` | no | `loose`: landing on another screen than recorded is a note, not a failure |
 | `choices` | `stop`, `continue` | no | a screen with a choice the recording does not have (availability control). `stop` (default): the step fails and names the ways on. `continue`: press its neutral Continue and say so |
 | `from` | whole number, 1 or more | no | resume at this step, on the screen as it is, with the variables the failed run ended with |
+| `verify` | boolean | no | with `from`: the user did that step (they saved after a PREPARED run). It is not sent; its screen, checks and captures are judged, and the steps after it run |
 | `repair` | object | no | with `from`: a repair for that one step (below) |
 | `format` | `text`, `json` | no | `json`: the result as data |
 | `session` | string | no | the session; default the active one |
@@ -631,6 +632,8 @@ On success, the text includes an `Outputs` JSON object for workflows with declar
 Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
+A test the guard stopped before its write with writes off is `PREPARED`:
+not a pass and no error; the answer names the control the user presses.
 
 - Save type-checks the submitted code and flags discarded promise calls. Await actions and screen assertions so their results count toward the run. Run reads the current file and repeats the syntax, import and write checks before execution.
 - Each MCP workflow runs in its own worker. The 120-second limit covers loading the module, running its tests and cleanup. A shorter test deadline also stops the worker. Runs on different sessions can overlap.

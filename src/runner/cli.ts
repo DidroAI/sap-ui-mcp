@@ -1,8 +1,9 @@
 /**
  *   sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit]
- *                           [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
+ *                           [--var name=value] [--grep re] [--retries n] [--list] [--update-locks] [--until-write]
  *
- * Exit code 0 when no test failed (flaky ones count as passed), 1 otherwise.
+ * Exit code 0 when no test failed (flaky ones count as passed), 1 otherwise. A test
+ * stopped before a write with writes off is PREPARED: exit code 1 unless --until-write.
  *
  * Test files and configs may be TypeScript. Bun loads it as is; Node strips
  * the types itself from 22.18 (and 23.6). An older Node 22 needs
@@ -15,13 +16,14 @@ import { reporters, type TraceHtml } from "./reporters.js";
 import { collect, plan, runTests, selectFiles } from "./run.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
-                         [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
+                         [--var name=value] [--grep re] [--retries n] [--list] [--update-locks] [--until-write]
                                 run *.sap.ts tests (sap.config.ts) on open sessions; exit code 1 on a failure.
+                                With writes off a test that reaches a write stops there, PREPARED: exit code 1, 0 with --until-write.
                                 Passing runs write a lock beside the test, or in .workflows/ per workflow revision;
                                 --update-locks compares nothing and adds this run's screens to the locks`;
 
 const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var"]);
-const BOOL_FLAGS = new Set(["--list", "--update-locks"]);
+const BOOL_FLAGS = new Set(["--list", "--update-locks", "--until-write"]);
 
 export interface TestArgs {
   filters: string[];
@@ -34,6 +36,8 @@ export interface TestArgs {
   list: boolean;
   /** --update-locks: lock mode "write" for every test. */
   updateLocks: boolean;
+  /** --until-write: a PREPARED test leaves the exit code 0. */
+  untilWrite?: boolean;
 }
 
 export function parseTestArgs(argv: string[]): TestArgs {
@@ -49,6 +53,7 @@ export function parseTestArgs(argv: string[]): TestArgs {
     if (eq > 0) [a, v] = [a.slice(0, eq), a.slice(eq + 1)];
     if (BOOL_FLAGS.has(a)) {
       if (a === "--list") out.list = true;
+      else if (a === "--until-write") out.untilWrite = true;
       else out.updateLocks = true;
       continue;
     }
@@ -127,6 +132,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
     ...(args.grep ? { grep: args.grep } : {}),
     ...(args.retries !== undefined ? { retries: args.retries } : {}),
     ...(args.updateLocks ? { lock: "write" as const } : {}),
+    ...(args.untilWrite ? { untilWrite: true } : {}),
     ...(o.surfaces ? { surfaces: o.surfaces } : {}),
     onTestEnd: (r) => reps.forEach((x) => x.onTestEnd?.(r)),
   });

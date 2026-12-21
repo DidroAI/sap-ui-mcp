@@ -564,7 +564,9 @@ describe("replaying what a person did", () => {
     const sap = new FakeSap();
     const r = await replay(sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(t)), { pollMs: 5 });
     expect(r.passed).toBe(false);
-    expect(r.steps[3]?.phase).toBe("refused");
+    // A save the guard knows, with writes off: PREPARED there (SAP-224), whatever the person recording's advice said.
+    expect(r.steps[3]?.outcome).toBe("prepared");
+    expect(r.prepared?.step).toBe(4);
     expect(sap.orders.size).toBe(1);
   });
 
@@ -962,7 +964,9 @@ describe("checks proposed at Stop (SAP-225)", () => {
     const off = new FakeSap();
     const refused = await replay(off.driver(), policyFromEnv({ SAP_WRITE: "off" }), saved, { pollMs: 5 });
     expect(refused.passed).toBe(false);
-    expect(refused.steps[3]?.phase).toBe("refused");
+    // The guard refuses the save; a write with writes off is PREPARED (SAP-224), never sent.
+    expect(refused.steps[3]).toMatchObject({ outcome: "prepared", failures: [] });
+    expect(refused.prepared?.step).toBe(4);
     expect(off.orders.size).toBe(1);
   });
 

@@ -33,18 +33,18 @@ export interface Reporter {
   onEnd(run: RunResult): Promise<string[]>;
 }
 
-const MARK: Record<Status, string> = { passed: "✓", flaky: "✓", failed: "✘", skipped: "-" };
+const MARK: Record<Status, string> = { passed: "✓", flaky: "✓", failed: "✘", skipped: "-", prepared: "■" };
 const secs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 const name = (r: TestResult) => [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ");
 
 export function listLine(r: TestResult): string {
-  return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${lockNote(r)}`;
+  return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${r.status === "prepared" ? ` PREPARED: stopped before a write (writes off); left to the person: ${r.prepared}` : ""}${lockNote(r)}`;
 }
 
 /** What the lock said, when it says something worth a look: a repair it applied, actions it had not seen. */
 function lockNote(r: TestResult): string {
   const l = r.lock;
-  if (!l || r.status === "failed") return "";
+  if (!l || r.status === "failed" || r.status === "prepared") return "";
   const said = [l.repairs.length && `${l.repairs.length} repair${l.repairs.length > 1 ? "s" : ""} from the lock`, l.written && l.unverified && `${l.unverified} unverified action${l.unverified > 1 ? "s" : ""} added to the lock`].filter(Boolean);
   return said.length ? ` [${said.join(", ")}]` : "";
 }
@@ -90,9 +90,10 @@ export function stackPlace(line: string): string | undefined {
 /** The failures, numbered, then the counts. */
 export function listSummary(run: RunResult): string {
   const out: string[] = [];
-  const failed = run.tests.filter((t) => t.status === "failed");
+  // A PREPARED test is listed too, with the guard's words: not a pass, and the person has a write to do.
+  const failed = run.tests.filter((t) => t.status === "failed" || t.status === "prepared");
   failed.forEach((t, i) => {
-    out.push("", `  ${i + 1}) ${name(t)}`, "");
+    out.push("", `  ${i + 1}) ${name(t)}${t.status === "prepared" ? "  PREPARED (not passed)" : ""}`, "");
     out.push(...(t.error?.message ?? "failed").split("\n").map((l) => `     ${l}`));
     const at = where(t, run.config.rootDir);
     if (at) out.push(`     at ${at}`);
@@ -100,13 +101,16 @@ export function listSummary(run: RunResult): string {
     if (t.trace) out.push(`     trace: ${relative(process.cwd(), t.trace) || t.trace}`);
   });
   const s = run.stats;
-  const counts = [s.passed && `${s.passed} passed`, s.failed && `${s.failed} failed`, s.flaky && `${s.flaky} flaky`, s.skipped && `${s.skipped} skipped`].filter(Boolean);
+  const counts = [s.passed && `${s.passed} passed`, s.failed && `${s.failed} failed`, s.prepared && `${s.prepared} prepared (not passed)`, s.flaky && `${s.flaky} flaky`, s.skipped && `${s.skipped} skipped`].filter(Boolean);
   out.push("", `  ${counts.join(", ") || "no tests"} (${secs(run.ms)})`);
   return out.join("\n");
 }
 
-/** JUnit XML: one suite per file, one case per test (and project). A flaky test passes, with a note. */
-export function junitReport(run: RunResult): string {
+/**
+ * JUnit XML: one suite per file, one case per test (and project). A flaky test passes, with a note. A PREPARED test is
+ * a failure, so CI never reads it as a pass; skipped, with the reason, when the run was asked to stop at the write.
+ */
+export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.prepared > 0): string {
   const files = [...new Set(run.tests.map((t) => t.file))];
   const suites = files.map((file) => {
     const tests = run.tests.filter((t) => t.file === file);
@@ -115,15 +119,20 @@ export function junitReport(run: RunResult): string {
       const said = [t.trace && `trace: ${t.trace}`, ...driftLines(t)].filter(Boolean).join("\n");
       const traceOut = said ? `<system-out>${xml(said)}</system-out>` : "";
       if (t.status === "skipped") return `${head}><skipped/></testcase>`;
+      if (t.status === "prepared") {
+        const why = `PREPARED: stopped before a write (writes off), not sent. Left to the person: ${t.prepared ?? "the write"}`;
+        return untilWrite ? `${head}><skipped message="${xml(why)}"/>${traceOut}</testcase>` : `${head}><failure type="prepared" message="${xml(why)}">${xml(t.error?.message ?? why)}</failure>${traceOut}</testcase>`;
+      }
       if (t.status === "failed") return `${head}><failure message="${xml(t.error?.message.split("\n")[0] ?? "failed")}">${xml(t.error?.stack ?? t.error?.message ?? "")}</failure>${traceOut}</testcase>`;
       if (t.status === "flaky") return `${head}><system-out>${xml(`flaky: passed on retry ${t.attempts.length - 1}; first error: ${t.attempts[0]?.error?.message ?? ""}${t.trace ? `\ntrace: ${t.trace}` : ""}`)}</system-out></testcase>`;
       return traceOut ? `${head}>${traceOut}</testcase>` : `${head}/>`;
     });
     const n = (s: Status) => tests.filter((t) => t.status === s).length;
-    return `  <testsuite name="${xml(file)}" tests="${tests.length}" failures="${n("failed")}" errors="0" skipped="${n("skipped")}" time="${(tests.reduce((a, t) => a + t.ms, 0) / 1000).toFixed(3)}">\n${cases.join("\n")}\n  </testsuite>`;
+    const [fails, skips] = untilWrite ? [n("failed"), n("skipped") + n("prepared")] : [n("failed") + n("prepared"), n("skipped")];
+    return `  <testsuite name="${xml(file)}" tests="${tests.length}" failures="${fails}" errors="0" skipped="${skips}" time="${(tests.reduce((a, t) => a + t.ms, 0) / 1000).toFixed(3)}">\n${cases.join("\n")}\n  </testsuite>`;
   });
   const total = run.tests.length;
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="sap-ui-automation test" tests="${total}" failures="${run.stats.failed}" skipped="${run.stats.skipped}" time="${(run.ms / 1000).toFixed(3)}">\n${suites.join("\n")}\n</testsuites>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="sap-ui-automation test" tests="${total}" failures="${run.stats.failed + (untilWrite ? 0 : run.stats.prepared)}" skipped="${run.stats.skipped + (untilWrite ? run.stats.prepared : 0)}" time="${(run.ms / 1000).toFixed(3)}">\n${suites.join("\n")}\n</testsuites>\n`;
 }
 
 export function jsonReport(run: RunResult): string {
@@ -163,12 +172,12 @@ export function htmlReport(run: RunResult, at: string, links: Map<string, string
 body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 main{max-width:1100px;margin:0 auto}h1{font-size:20px;margin:0 0 4px}.sum{color:var(--mute);margin-bottom:16px}
 table{width:100%;border-collapse:collapse}td{border-top:1px solid var(--line);padding:8px 6px;vertical-align:top}
-.st{white-space:nowrap;font-weight:600}.passed .st{color:var(--pass)}.failed .st{color:var(--fail)}.flaky .st{color:var(--flaky)}.skipped .st{color:var(--mute)}
+.st{white-space:nowrap;font-weight:600}.passed .st{color:var(--pass)}.failed .st{color:var(--fail)}.flaky .st{color:var(--flaky)}.skipped .st{color:var(--mute)}.prepared .st{color:var(--flaky)}
 .f,.ms{color:var(--mute)}.ms{white-space:nowrap;text-align:right}pre{background:var(--code);padding:8px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
 a{color:inherit}
 </style></head><body><main>
 <h1>SAP test report</h1>
-<div class="sum">${s.passed} passed · ${s.failed} failed · ${s.flaky} flaky · ${s.skipped} skipped · ${secs(run.ms)} · ${html(run.startedAt)}</div>
+<div class="sum">${s.passed} passed · ${s.failed} failed${s.prepared ? ` · ${s.prepared} prepared` : ""} · ${s.flaky} flaky · ${s.skipped} skipped · ${secs(run.ms)} · ${html(run.startedAt)}</div>
 <table><tbody>
 ${rows.join("\n")}
 </tbody></table>

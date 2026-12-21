@@ -643,6 +643,24 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(await status()).toContain("Latest attempt: passed at");
   }, 30_000);
 
+  test("a run stopped before its save with writes off is PREPARED: no error, receipt prepared, the save never sent", async () => {
+    const fake = quirkyFake();
+    const author = await tools(quirkyFake());
+    const reader = await tools(fake, { SAP_WRITE: "off" }, author.dir);
+    const t = await messyRun(quirkyFake());
+    await writeFile(join(author.dir, "messy-create.saptest.json"), serializeTest(t));
+    expect((await author.call("sap_workflow_save", { name: "messy create", code: exportSapTs(t, { tidy: true }) })).error).toBe(false);
+    const orders = fake.orders.size;
+    const r = await reader.call("sap_workflow_run", { name: "messy create" });
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("PREPARED  messy create");
+    expect(r.text).toContain("Not a pass: stopped before the write");
+    expect(r.text).toContain("Left to the user: press");
+    expect(fake.orders.size).toBe(orders);
+    const status = (await reader.call("sap_library", { name: "messy create" })).blocks[1]!;
+    expect(status).toContain("Latest attempt: prepared at");
+  }, 30_000);
+
   test("a locally named workflow can be discovered, inspected, edited and run by its listed name", async () => {
     const { dir, call } = await tools(new FakeSap());
     const name = "Display Order";
@@ -783,7 +801,9 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const code = `${HEAD}\ntest.use({ write: "on" });\ntest("t", { use: { write: "on" } }, async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.set("ctxtZORD-KUNNR", "2200");\n  await sap.key("Enter");\n  await sap.save();\n});\n`;
     expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
     const r = await call("sap_workflow_run", { name: "unmarked create" });
-    expect(r.error).toBe(true);
+    // Refused, so PREPARED (SAP-224): not a pass, no error, the save never sent.
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("PREPARED  t");
     expect(r.text).toContain("may write to SAP (key 11: Save) and writes are off");
     expect(fake.orders.size).toBe(1);
   });

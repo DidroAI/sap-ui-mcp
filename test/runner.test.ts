@@ -252,12 +252,13 @@ describe("a run that may have written is not run again (SAP-41, 2026-12-06)", ()
     expect(r.tests[0]?.error?.message).not.toContain("Not retried");
   });
 
-  test("a save the guard refused never reached SAP: the test is retried", async () => {
+  test("a save the guard refused never reached SAP: the test is PREPARED, not retried (a retry stops at the same write)", async () => {
     const dir = await project({ "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { ${SAVE} });` });
     const fake = new FakeSap();
     const before = fake.orders.size;
     const r = await runTests({ config: await configFor(dir), surfaces: [fake], retries: 1 });
-    expect(r.tests[0]?.attempts.length).toBe(2);
+    expect(r.tests[0]?.status).toBe("prepared");
+    expect(r.tests[0]?.attempts.length).toBe(1);
     expect(fake.orders.size).toBe(before);
   });
 
@@ -348,7 +349,7 @@ test.skip("skipped", async () => {});`,
     expect(xml).toContain('<testcase name="skipped" classname="orders.sap.ts" time="0.000"><skipped/></testcase>');
 
     const json = JSON.parse(await readFile(join(dir, "sap-results/results.json"), "utf8"));
-    expect(json.stats).toEqual({ passed: 1, failed: 1, flaky: 0, skipped: 1 });
+    expect(json.stats).toEqual({ passed: 1, failed: 1, flaky: 0, skipped: 1, prepared: 0 });
     expect(json.tests.map((t: { status: string }) => t.status)).toEqual(["passed", "failed", "skipped"]);
     expect(json.tests[1].error.message).toContain("toHaveTransaction");
     expect(json.config).toBe(join(dir, "sap.config.ts"));
@@ -399,7 +400,7 @@ test.skip("skipped", async () => {});`,
       startedAt: "now",
       ms: 5,
       ok: true,
-      stats: { passed: 0, failed: 0, flaky: 1, skipped: 0 },
+      stats: { passed: 0, failed: 0, flaky: 1, skipped: 0, prepared: 0 },
       tests: [{ title: "<b>", titlePath: ["<b>"], file: "a.sap.ts", project: "s4", status: "flaky" as const, ms: 5, attempts: [{ status: "failed" as const, ms: 2, error: { message: "first" } }, { status: "passed" as const, ms: 3 }] }],
     };
     expect(htmlReport(run, "/r/sap-results/index.html", new Map())).toContain("&lt;b&gt;");
@@ -559,7 +560,8 @@ describe("what test.use may set (review, 2026-11-24)", () => {
     });
     const fake = new FakeSap();
     const r = await runTests({ config: await configFor(dir), surfaces: [fake], clamp: { write: "off" } });
-    expect(r.tests.map((t) => t.status)).toEqual(["failed"]);
+    expect(r.tests.map((t) => t.status)).toEqual(["prepared"]);
+    expect(r.ok).toBe(false);
     expect(r.tests[0]?.error?.message).toContain("writes are off");
     expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
   });
@@ -572,7 +574,7 @@ describe("what test.use may set (review, 2026-11-24)", () => {
       });
       const fake = new FakeSap();
       const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
-      expect(r.tests.map((t) => t.status)).toEqual(["failed", "passed"]);
+      expect(r.tests.map((t) => t.status)).toEqual(["prepared", "passed"]);
       expect(r.tests[0]?.error?.message).toContain("writes are off");
       expect(fake.orders.size).toBe(2);
     } finally {

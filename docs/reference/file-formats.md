@@ -400,7 +400,7 @@ runs, and `sap-results/` holds its traces.
 | `latest.at` | string, ISO time | yes | when it ended |
 | `latest.surface` | `sapgui`, `webgui`, `webdynpro`, `fiori` | yes | the session's surface |
 | `latest.write` | `on`, `off`, `confirm` | yes | `SAP_WRITE` then; `confirm` only in receipts saved before that mode was removed |
-| `latest.status` | `passed`, `failed`, `drift`, `incomplete`, `timeout` | yes | the outcome. `incomplete`: nothing failed, but the run did not verify the workflow (no test used a lock, a lock was not written, or not every test passed) |
+| `latest.status` | `passed`, `failed`, `drift`, `incomplete`, `timeout`, `prepared` | yes | the outcome. `incomplete`: nothing failed, but the run did not verify the workflow (no test used a lock, a lock was not written, or not every test passed). `prepared`: a test stopped before its write with writes off; not a pass |
 | `lastPass` | object | no | `at`, `surface` and `write` of the last attempt that passed; kept when a later attempt fails |
 
 Receipts hold no screens, inputs, outputs or errors; `sap_library` shows them.

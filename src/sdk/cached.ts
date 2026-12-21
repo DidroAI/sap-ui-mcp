@@ -67,6 +67,8 @@ export interface RunVerifiedOptions {
 
 export interface RunVerifiedResult {
   passed: boolean;
+  /** PREPARED (SAP-224): the run stopped before a write with writes off, on that screen (ReplayResult.prepared). Not a pass. */
+  prepared?: { step: number; press: string };
   /** Each replay segment: the first from step 1, then one per repair. */
   runs: ReplayResult[];
   /** How many times `fallback` was called: 0 when the cache held. */
@@ -265,6 +267,7 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
     }
   }
   out.passed = r.passed;
+  if (r.prepared) out.prepared = r.prepared;
   if (out.repaired && out.passed && options.save) {
     const target = typeof options.save === "string" ? options.save : path;
     if (target) {

@@ -201,6 +201,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--retries <n>` | how often a failing test runs again, instead of the config's `retries`. A whole number, 0 or more. A run that may have written is not run again |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
+| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)) |
 
 A flag's value may also follow `=`: `--grep=order`. An unknown flag is an error that prints
 the usage; a flag without its value, or a `--var` without `=`, is an error that says so.
@@ -223,7 +224,7 @@ use Node 22.18. Test files and configs load as ES modules, even when the project
 | Reporter | Writes | Default file |
 | --- | --- | --- |
 | `list` | one line per test as it ends, then each failure with its error, where it failed, the drift and the trace, then the counts | none: prints to the terminal |
-| `junit` | JUnit XML for CI servers: one suite per file, one case per test and project. A flaky test passes, with a note; the trace and drift go into `system-out` | `<outputDir>/junit.xml` |
+| `junit` | JUnit XML for CI servers: one suite per file, one case per test and project. A flaky test passes, with a note; a `prepared` one is a failure, or skipped with `--until-write`; the trace and drift go into `system-out` | `<outputDir>/junit.xml` |
 | `json` | the whole result: `rootDir`, `config`, `outputDir`, `tests`, `stats`, `ms`, `startedAt`, `ok`. Each test has its `status`, `attempts`, `error`, `trace`, `drift`, `lock` and `outputs` | `<outputDir>/results.json` |
 | `html` | one self-contained page: the counts, then a row per test with its status, time, error and a link to its trace page, written next to each trace | `<outputDir>/index.html` |
 
@@ -314,8 +315,8 @@ second test with the same folder name gets `-2`. Open a trace with the
 
 | Exit code | When |
 | --- | --- |
-| `0` | no test failed: passed, flaky and skipped tests do not fail the run. With `--list`, every file loaded |
-| `1` | a test failed, a file could not be loaded, no tests were found (`No tests found.`), or the config or a flag is wrong |
+| `0` | no test failed: passed, flaky and skipped tests do not fail the run (`prepared` ones only with `--until-write`). With `--list`, every file loaded |
+| `1` | a test failed or is `prepared` (without `--until-write`), a file could not be loaded, no tests were found (`No tests found.`), or the config or a flag is wrong |
 
 A file that fails to load is reported as a failed test named `loading <file>`. A test that
 runs past its timeout fails: the SAP action in progress cannot be aborted and may still

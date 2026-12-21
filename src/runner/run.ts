@@ -9,6 +9,10 @@
  * progress cannot be aborted: it may still finish in SAP, so the afterEach
  * hooks are skipped (they would act while it runs) and the next test may
  * find SAP still busy.
+ *
+ * A test the guard stops at a write the server knows, with writes off, is
+ * PREPARED (SAP-224): not passed, not retried, and the run is not ok unless
+ * it was asked to stop at the write (`untilWrite`, `--until-write`).
  */
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -25,12 +29,14 @@ import { beginFile, endFile, isSkip, registry, suitesOf, type TestCase, type Tes
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
 import { withTestRegistry } from "./turn.js";
 
-export type Status = "passed" | "failed" | "skipped" | "flaky";
+export type Status = "passed" | "failed" | "skipped" | "flaky" | "prepared";
 
 export interface Attempt {
   /** Named workflow results from a passing attempt. */
   outputs?: Record<string, string>;
-  status: "passed" | "failed" | "skipped";
+  status: "passed" | "failed" | "skipped" | "prepared";
+  /** PREPARED: what the person does, `press "Save" (key 11)` (sdk Refused.prepared). */
+  prepared?: string;
   ms: number;
   error?: { message: string; stack?: string };
   /** The `.saptest.json` this run wrote. */
@@ -65,6 +71,8 @@ export interface TestResult {
   file: string;
   project: string | undefined;
   status: Status;
+  /** PREPARED: what the person does (Attempt.prepared). */
+  prepared?: string;
   /** All runs together. */
   ms: number;
   attempts: Attempt[];
@@ -82,7 +90,7 @@ export interface RunResult {
   stats: Record<Status, number>;
   ms: number;
   startedAt: string;
-  /** No test failed (flaky ones passed in the end). */
+  /** No test failed (flaky ones passed in the end), and none is PREPARED unless `untilWrite`. */
   ok: boolean;
 }
 
@@ -100,6 +108,8 @@ export interface RunOptions {
   /** Project names to run; default all. */
   projects?: string[];
   retries?: number;
+  /** A PREPARED test (stopped before a write with writes off) leaves the run ok: it was asked to stop there. */
+  untilWrite?: boolean;
   /** Surfaces to connect over instead of the real ones (tests of the runner). */
   surfaces?: Surface[];
   /**
@@ -446,13 +456,15 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   down.stop();
   r.running = undefined;
   const ms = Date.now() - t0;
-  const status = error ? "failed" : skipped ? "skipped" : "passed";
+  // The guard refused a write the server knows only because writes are off: PREPARED, the write is the person's.
+  const prepared = !timedOut && error instanceof Error && error.name === "Refused" ? (error as { prepared?: unknown }).prepared : undefined;
+  const status = typeof prepared === "string" ? "prepared" : error ? "failed" : skipped ? "skipped" : "passed";
   const drift = driftOf(error);
   // Read after the afterEach hooks, which may have written too.
   const wrote = session?.mayHaveWritten;
   const noRetry =
     status !== "failed" ? undefined : wrote ? `it sent ${wrote}, which may have written to SAP; a retry could save it twice` : inFlightAtTimeout ? `it timed out while SAP was still working on ${inFlightAtTimeout}, which may still finish` : undefined;
-  return { status, ms, ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
+  return { status, ms, ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
 /** Runs one planned test with its retries. */
@@ -483,7 +495,8 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
     status,
     ms: attempts.reduce((n, a) => n + a.ms, 0),
     attempts,
-    ...(status === "failed" && failed?.error ? { error: failed.error } : {}),
+    ...((status === "failed" || status === "prepared") && failed?.error ? { error: failed.error } : {}),
+    ...(last.prepared ? { prepared: last.prepared } : {}),
     ...(last.outputs ? { outputs: last.outputs } : {}),
     ...(last.trace ? { trace: last.trace } : {}),
     ...(status === "failed" && failed?.drift ? { drift: failed.drift } : {}),
@@ -535,9 +548,9 @@ async function run(o: RunOptions): Promise<RunResult> {
     results.push(r);
     o.onTestEnd?.(r);
   }
-  const stats: Record<Status, number> = { passed: 0, failed: 0, flaky: 0, skipped: 0 };
+  const stats: Record<Status, number> = { passed: 0, failed: 0, flaky: 0, skipped: 0, prepared: 0 };
   for (const r of results) stats[r.status]++;
-  return { config, tests: results, stats, ms: Date.now() - t0, startedAt, ok: stats.failed === 0 };
+  return { config, tests: results, stats, ms: Date.now() - t0, startedAt, ok: stats.failed === 0 && (stats.prepared === 0 || o.untilWrite === true) };
 }
 
 function safeRegExp(s: string): RegExp | undefined {

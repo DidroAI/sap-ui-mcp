@@ -54,8 +54,20 @@ describe("replay: the act goes to the control the guard judged", () => {
     const surface = fake();
     const driver = await surface.open(surface.sessions[0]!.info);
     const r = await replay(driver, off, recorded({ do: "press", id: "ctxtZPOST" }), { pollMs: 5 });
-    expect(JSON.stringify(r)).toContain("refused");
-    // After the refusal the run may leave the transaction (/n); the press never reaches the driver.
+    // The recording does not mark the step as a write: refused, not PREPARED (SAP-224). The press never reaches the driver.
+    expect(r.steps[0]).toMatchObject({ outcome: "fail", phase: "refused" });
+    expect(r.prepared).toBeUndefined();
     expect(surface.acts().filter((a) => a.do !== "okcode")).toEqual([]);
+  });
+  test("the same step recorded as a write: PREPARED, with the control the guard judged, and nothing is acted", async () => {
+    const surface = fake();
+    const driver = await surface.open(surface.sessions[0]!.info);
+    const t = recorded({ do: "press", id: "ctxtZPOST" });
+    (t.steps[0] as { risk?: string }).risk = "commit";
+    const r = await replay(driver, off, t, { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[0]?.outcome).toBe("prepared");
+    expect(r.prepared).toEqual({ step: 1, press: 'press "Post document" (wnd[0]/usr/txtZPOST)' });
+    expect(surface.acts()).toEqual([]);
   });
 });
