@@ -1,3 +1,9 @@
+/**
+ * A popup's Enter judged by the popup's kind, not by its words alone: ALV's view dialogs (filter values, Change Layout,
+ * totals), the popup that chooses a selection option, a selection screen in a popup (its Enter runs the search), and
+ * Enter's own names (Copy, Adopt) only in a list's view dialog, a hit list or a popup whose title says it displays.
+ * Saving, posting or deleting stays a write; a refusal with a popup open says to close it first.
+ */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { commandFieldRefusal, decide, policyFromEnv } from "../../src/core/guard.js";
@@ -8,7 +14,8 @@ import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessAction } from "../../src/webgui/assess.js";
-import { alvTotals } from "../../src/core/words.js";
+import { alvTotals, optionDialog } from "../../src/core/words.js";
+import * as guardScreens from "../helpers/guard-screens.js";
 
 // Over-strict refusals with SAP_WRITE=off on dialogs that only change what a list shows (bench 2026-12-06,
 // judge summary regression 2 and backlog item 1): ALV's filter-values popup (REP-03, REP-07: "Execute (Enter)"),
@@ -519,5 +526,268 @@ describe("DIAG: a refusal with a popup open says to close it first", () => {
       expect(text).toContain('close the popup "Change Layout" first (Cancel/Escape)');
       expect(text).not.toContain("/n");
     }
+  });
+});
+
+// ---- the popup that chooses a selection option (benchmark gate, P4) --------------------------------------------------
+
+// Over-refusals with writes off found by the benchmark gate (2026-12-07, P4): the popup that chooses a selection option
+// ("Define Selection Options", F2 on a field; in ALV's filter values too) refused its "Copy (Enter)" and Enter: its
+// Enter puts the option into the field, nothing else. Synthetic screens only.
+
+describe("the popup that chooses a selection option (benchmark gate of 2026-12-07, P4)", () => {
+  const { btn, guiRuns, rateGui: gui, rateWeb: web, webRuns } = guardScreens;
+
+  describe("optionDialog: the popup that chooses a selection option, by its title", () => {
+    test("its titles in the covered languages", () => {
+      for (const t of ["Define Selection Options", "Selection Options", "Maintain Selection Options", "Selektionsoptionen festlegen", "Selektionsoptionen", "Options de sélection", "Opciones de selección"]) expect([t, optionDialog("EN", t)]).toEqual([t, true]);
+    });
+    test("not another title, one that also writes, or a language not covered", () => {
+      for (const t of ["Copy Selection Options", "Save Selection Options", "Delete Selection Options", "Define Selection Options and Post", "Selection Screen", "Copy Program ZTEST", ""]) expect([t, optionDialog("EN", t)]).toEqual([t, false]);
+      expect(optionDialog("JA", "Define Selection Options")).toBe(false);
+    });
+  });
+
+  /** ALV's filter over VA05's list, its values popup, and the selection options popup (REP-07 S/4) with buttons in its body. */
+  const FILTER_STACK = lines(
+    "TRANSACTION VA05  PROGRAM SAPLSLVC_FULLSCREEN  SCREEN 500  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "List of Sales Orders (12 Entries)"',
+    "wnd[0]/tbar[0]/okcd  command-field",
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    'WINDOW wnd[1]  "Filter"',
+    "wnd[1]/usr/btnAPP_WL_SING  button  Add filter criterion (F7)",
+    "wnd[1]/usr/btn600_BUTTON  button  Define Values: Define Filter Values",
+    "wnd[1]/tbar[0]/btn[0]  button  Copy (Enter)",
+    'WINDOW wnd[2]  "Determine Values for Filter Criteria"',
+    'wnd[2]/usr/ssub%_SUBSCREEN_FREESEL:SAPLSSEL:1105/ctxt%%DYN001-LOW  field  Reason for Rejection = ""  (edit)  (f4)',
+    "wnd[2]/usr/ssub%_SUBSCREEN_FREESEL:SAPLSSEL:1105/btn%_%%DYN001_%_APP_%-VALU_PUSH  button  Multiple Selection",
+    "wnd[2]/tbar[0]/btn[0]  button  Execute (Enter)",
+    'WINDOW wnd[3]  "Define Selection Options"',
+    'wnd[3]/usr/cntlOPTION_CONTAINER/shellcont/shell  grid  6 rows "Reason for Rejection"; columns: ICON=Selection Options | TEXT=Description',
+    "wnd[3]/usr/tbtnINCL  button  Select",
+    "wnd[3]/usr/tbtnEXCL  button  Exclude from Selection",
+    "wnd[3]/tbar[0]/btn[0]  button  Copy (Enter)",
+    "wnd[3]/tbar[0]/btn[14]  button  Delete Row: Delete selection criterion (Shift+F2)",
+    "wnd[3]/tbar[0]/btn[12]  button  Cancel (F12)",
+  );
+
+  describe("Web GUI: Define Selection Options over ALV's filter values (REP-07 S/4, P4)", () => {
+    test("Copy (Enter) and Enter run with writes off", () => {
+      expect(webRuns(FILTER_STACK, { do: "press", id: "wnd[3]/tbar[0]/btn[0]" })).toBe(true);
+      expect(webRuns(FILTER_STACK, { do: "key", key: "Enter" })).toBe(true);
+      expect(webRuns(FILTER_STACK, { do: "key", key: 0 })).toBe(true);
+    });
+    test("its Delete Row stays a write; Copy (Enter) under another title stays a write", () => {
+      expect(web(FILTER_STACK, { do: "press", id: "wnd[3]/tbar[0]/btn[14]" }).risk).toBe("commit");
+      const other = FILTER_STACK.replace('"Define Selection Options"', '"Copy Selection Variant"');
+      expect(web(other, { do: "press", id: "wnd[3]/tbar[0]/btn[0]" }).risk).toBe("commit");
+      expect(web(other, { do: "key", key: 0 }).risk).toBe("commit");
+    });
+    test("a language the words do not cover reads nothing from the title", () => {
+      expect(web(FILTER_STACK, { do: "press", id: "wnd[3]/tbar[0]/btn[0]" }, "JA").risk).toBe("commit");
+    });
+  });
+
+  function sapStack(title = "Define Selection Options"): Screen {
+    const grid: Control = { id: "wnd[3]/usr/cntlOPTION_CONTAINER/shellcont/shell", type: "GuiShell", name: "shell", sub: "GridView", grid: { cols: ["ICON", "TEXT"], titles: ["Selection Options", "Description"], rowCount: 6, first: 0, rows: [["@20@", "Single Value"]] } } as Control;
+    return {
+      transaction: "VA05",
+      program: "SAPLSLVC_FULLSCREEN",
+      screen: "0500",
+      language: "EN",
+      activeWindow: "wnd[3]",
+      windows: [
+        { id: "wnd[0]", title: "List of Sales Orders (12 Entries)", controls: [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")] },
+        { id: "wnd[1]", title: "Filter", controls: [btn("wnd[1]/usr/btn600_BUTTON", "Define Values", "Define Filter Values"), btn("wnd[1]/tbar[0]/btn[0]", "", "Copy   (Enter)")] },
+        { id: "wnd[2]", title: "Determine Values for Filter Criteria", controls: [btn("wnd[2]/tbar[0]/btn[0]", "", "Execute   (Enter)")] },
+        {
+          id: "wnd[3]",
+          title,
+          controls: [
+            grid,
+            // Buttons in its body: the popup is no hit list, so only its title says what its Enter does.
+            btn("wnd[3]/usr/btnINCL", "Select"),
+            btn("wnd[3]/usr/btnEXCL", "Exclude from Selection"),
+            btn("wnd[3]/tbar[0]/btn[0]", "Copy", "Copy   (Enter)"),
+            btn("wnd[3]/tbar[0]/btn[14]", "Delete Row", "Delete selection criterion   (Shift+F2)"),
+            btn("wnd[3]/tbar[0]/btn[12]", "Cancel", "Cancel   (F12)"),
+          ],
+        },
+      ],
+    };
+  }
+
+  describe("SAP GUI: Define Selection Options (REP-07 S/4, P4)", () => {
+    test("Copy (Enter) and Enter run with writes off", () => {
+      expect(guiRuns(sapStack(), { do: "press", id: "wnd[3]/tbar[0]/btn[0]" })).toBe(true);
+      expect(guiRuns(sapStack(), { do: "key", key: 0 })).toBe(true);
+    });
+    test("its Delete Row stays a write; under another title Copy (Enter) is a write", () => {
+      expect(gui(sapStack(), { do: "press", id: "wnd[3]/tbar[0]/btn[14]" }).risk).toBe("commit");
+      expect(gui(sapStack("Copy Selection Variant"), { do: "press", id: "wnd[3]/tbar[0]/btn[0]" }).risk).toBe("commit");
+      expect(gui(sapStack("Copy Selection Variant"), { do: "key", key: 0 }).risk).toBe("commit");
+    });
+  });
+
+  describe("DIAG: Define Selection Options (P4)", () => {
+    const key = (vkey: number, text: string, k: string): DiagKey => ({ vkey, key: k, text, tooltip: `${text} (${k})`, icon: "", enabled: true });
+    const screen = (title: string): DiagScreen =>
+      ({
+        mode: 0,
+        step: 1,
+        session: { language: "E", tcode: "VA05" },
+        windows: [
+          { index: 0, modal: false, title: "List of Sales Orders", program: "SAPLSLVC_FULLSCREEN", dynpro: "0500", guiStatus: "STANDARD_FULLSCREEN", guiStatusProgram: "SAPLSLVC_FULLSCREEN", size: { rows: 17, cols: 124 }, menus: [], toolbar: [key(3, "Back", "F3")], keys: [], tabstrips: [], tables: [], controls: [], containers: [], elements: [] },
+          {
+            index: 1, modal: true, title, program: "SAPLALDB", dynpro: "3000", guiStatus: "OPTI", guiStatusProgram: "SAPLALDB", size: { rows: 12, cols: 50 }, menus: [],
+            toolbar: [key(0, "Copy", "Enter"), key(14, "Delete Row", "Shift+F2"), key(12, "Cancel", "F12")], keys: [], tabstrips: [], tables: [], controls: [], containers: [],
+            elements: [{ kind: "button", name: "INCL", text: "Select" }],
+          },
+        ] as unknown as DiagWindow[],
+      }) as DiagScreen;
+    const risk = (title: string, k: number) => assessDiag(screen(title), normalizeAction({ do: "key", key: k })).risk;
+    test("Enter (Copy) navigates; Delete Row and another title stay writes", () => {
+      expect(risk("Define Selection Options", 0)).toBe("navigate");
+      expect(risk("Define Selection Options", 14)).toBe("commit");
+      expect(risk("Copy Selection Variant", 0)).toBe("commit");
+    });
+  });
+});
+
+// ---- Enter of a popup that searches or displays (field test) ---------------------------------------------------------
+
+// Field test of 2026-12-14 (SAP-107), reads still refused under SAP_WRITE=off, each the run's only way forward:
+// "Execute (Enter)" on a selection screen in a popup, the Repository Info System's "Find" popup (SE11, SE24, SE80 F4
+// when the personal value list is empty): Enter there runs the search, as F8 runs a report; a popup whose switches say
+// it updates still refuses it (updateRun). Enter's own names ("Copy (Enter)", "Übernehmen") on a popup whose title says
+// it displays: SE09's "Display..." (Display Individually) takes the request to display. Still refused: the same names
+// elsewhere (SE38's "Copy Program", a title that acts or changes, a language not covered).
+
+describe("Enter of a popup that searches or displays (field test of 2026-12-14)", () => {
+  const { btn, com, field, web, win, RUNS, REFUSED } = guardScreens;
+
+  describe("Execute (Enter) on a selection screen in a popup: the Repository Info System's Find", () => {
+    const LANGS = [
+      { lang: "EN", title: "Repository Info System: Find Tables", execute: "Execute", enter: "Enter", multi: "Multiple selection" },
+      { lang: "DE", title: "Infosystem: Tabellen suchen", execute: "Ausführen", enter: "Enter", multi: "Mehrfachselektion" },
+      { lang: "FR", title: "Système d'information du référentiel : rechercher tables", execute: "Exécuter", enter: "Entrée", multi: "Sélection multiple" },
+      { lang: "ES", title: "Sistema info repository: buscar tablas", execute: "Ejecutar", enter: "Intro", multi: "Selección múltiple" },
+    ];
+
+    function risWeb(l: (typeof LANGS)[number], opts: { selection?: boolean; enterText?: string; extra?: string[] } = {}): string[] {
+      const sel = opts.selection ?? true;
+      return [
+        "TRANSACTION SE11  PROGRAM SAPLSD_ENTRY  SCREEN 1000  SYSTEM ABA (800) host",
+        'WINDOW wnd[0]  "ABAP Dictionary: Initial Screen"',
+        "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+        `WINDOW wnd[1]  "${l.title}"`,
+        `wnd[1]/usr/txt${sel ? "KEY1-LOW" : "TABNAME"}  field  Table Name = "T000"  (edit)`,
+        ...(sel ? [`wnd[1]/usr/btn%_KEY1_%_APP_%-VALU_PUSH  button  ${l.multi}`] : []),
+        'wnd[1]/usr/txtLOOPC  field  Maximum No. of Hits = "200"  (edit)',
+        ...(opts.extra ?? []),
+        `wnd[1]/tbar[0]/btn[0]  button  ${opts.enterText ?? `${l.execute} (${l.enter})`}`,
+        "wnd[1]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+        "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+      ];
+    }
+
+    function risCom(l: (typeof LANGS)[number]): Screen {
+      return {
+        transaction: "SE11",
+        program: "SAPLSD_ENTRY",
+        screen: "1000",
+        language: l.lang,
+        activeWindow: "wnd[1]",
+        windows: [
+          win("wnd[0]", "ABAP Dictionary: Initial Screen", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]),
+          win("wnd[1]", l.title, [
+            field("wnd[1]/usr/txtKEY1-LOW", "T000"),
+            btn("wnd[1]/usr/btn%_KEY1_%_APP_%-VALU_PUSH", "", l.multi),
+            btn("wnd[1]/tbar[0]/btn[0]", "", `${l.execute}   (${l.enter})`),
+            btn("wnd[1]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)"),
+            btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)"),
+          ]),
+        ],
+      };
+    }
+    test("Web GUI: the button and the key Enter run with writes off, in every covered language", () => {
+      for (const l of LANGS) {
+        expect([l.lang, ...web(risWeb(l), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, l.lang)]).toEqual([l.lang, ...RUNS]);
+        expect([l.lang, ...web(risWeb(l), { do: "key", key: "Enter" }, l.lang)]).toEqual([l.lang, ...RUNS]);
+      }
+    });
+    test("SAP GUI: the same, as before", () => {
+      for (const l of LANGS) {
+        expect([l.lang, ...com(risCom(l), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })]).toEqual([l.lang, ...RUNS]);
+        expect([l.lang, ...com(risCom(l), { do: "key", key: 0 })]).toEqual([l.lang, ...RUNS]);
+      }
+    });
+    test("Web GUI: stays refused on a popup that is no selection screen, with another word, and where the selection updates", () => {
+      const en = LANGS[0]!;
+      const press = { do: "press", id: "wnd[1]/tbar[0]/btn[0]" } as const;
+      expect(web(risWeb(en, { selection: false }), press)).toEqual(REFUSED);
+      for (const enterText of ["Execute and Print (Enter)", "Execute Transport (Enter)", "Process (Enter)", "Start (Enter)", "Delete (Enter)"])
+        expect([enterText, ...web(risWeb(en, { enterText }), press)]).toEqual([enterText, ...REFUSED]);
+      // A test-run switch not ticked, or an update run chosen, in the popup's selection: Execute updates.
+      expect(web(risWeb(en, { extra: ["wnd[1]/usr/chkP_TEST  checkbox  [ ] Test Run"] }), press)).toEqual(REFUSED);
+      expect(web(risWeb(en, { extra: ["wnd[1]/usr/radP_UPDATE  radio  [x] Update Run"] }), press)).toEqual(REFUSED);
+      expect(web(risWeb(en, { extra: ["wnd[1]/usr/chkP_TEST  checkbox  [x] Test Run"] }), press)).toEqual(RUNS);
+    });
+  });
+
+  describe("Enter's own names on a popup whose title says it displays: SE09's Display...", () => {
+    const DISPLAY = [
+      { lang: "EN", title: "Display...", copy: "Copy", enter: "Enter" },
+      { lang: "DE", title: "Anzeigen...", copy: "Übernehmen", enter: "Enter" },
+      { lang: "FR", title: "Afficher...", copy: "Copier", enter: "Entrée" },
+      { lang: "ES", title: "Visualizar...", copy: "Copiar", enter: "Intro" },
+    ];
+
+    function se09Web(title: string, enterText: string): string[] {
+      return [
+        "TRANSACTION SE09  PROGRAM RDDM0001  SCREEN 100  SYSTEM ABA (800) host",
+        'WINDOW wnd[0]  "Transport Organizer"',
+        "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+        "wnd[0]/tbar[1]/btn[5]  button  Display Individually (F5)",
+        `WINDOW wnd[1]  "${title}"`,
+        'wnd[1]/usr/ctxtGV_1200_TRKORR  field  Request/Task = "ABAK900018"  (edit)  (f4)',
+        `wnd[1]/tbar[0]/btn[0]  button  ${enterText}`,
+        "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+      ];
+    }
+    function se09Com(lang: string, title: string, enterTip: string, tcode = "SE09", main = "Transport Organizer"): Screen {
+      return {
+        transaction: tcode,
+        program: "RDDM0001",
+        screen: "1200",
+        language: lang,
+        activeWindow: "wnd[1]",
+        windows: [
+          win("wnd[0]", main, [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn("wnd[0]/tbar[1]/btn[5]", "", "Display Individually   (F5)")]),
+          win("wnd[1]", title, [field("wnd[1]/usr/ctxtGV_1200_TRKORR", "ABAK900018"), btn("wnd[1]/tbar[0]/btn[0]", "", enterTip), btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)")]),
+        ],
+      };
+    }
+    test("Copy (Enter) and its key run with writes off on SAP GUI and Web GUI, in every covered language", () => {
+      for (const d of DISPLAY) {
+        const label = `${d.copy} (${d.enter})`;
+        expect([d.lang, ...web(se09Web(d.title, label), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, d.lang)]).toEqual([d.lang, ...RUNS]);
+        expect([d.lang, ...web(se09Web(d.title, label), { do: "key", key: "Enter" }, d.lang)]).toEqual([d.lang, ...RUNS]);
+        const s = se09Com(d.lang, d.title, `${d.copy}   (${d.enter})`);
+        expect([d.lang, ...com(s, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })]).toEqual([d.lang, ...RUNS]);
+        expect([d.lang, ...com(s, { do: "key", key: 0 })]).toEqual([d.lang, ...RUNS]);
+      }
+    });
+    test("elsewhere Copy (Enter) still copies: SE38's Copy Program, a title that acts or changes, a language not covered", () => {
+      for (const title of ["Copy Program", "Display and Copy Request", "Change...", "Create Request", "Transport Organizer"]) {
+        expect([title, ...web(se09Web(title, "Copy (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })]).toEqual([title, ...REFUSED]);
+        expect([title, ...com(se09Com("EN", title, "Copy   (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })]).toEqual([title, ...REFUSED]);
+      }
+      expect(web(se09Web("Display...", "Copy (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, "IT")).toEqual(REFUSED);
+      expect(com(se09Com("IT", "Display...", "Copy   (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toEqual(REFUSED);
+      // A word that acts besides Enter's names, on the display popup.
+      expect(web(se09Web("Display...", "Copy and Release (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toEqual(REFUSED);
+      expect(com(se09Com("EN", "Display...", "Release   (Enter)"), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toEqual(REFUSED);
+    });
   });
 });
