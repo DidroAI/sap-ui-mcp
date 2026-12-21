@@ -27,6 +27,27 @@ export function refuseUnmapped(test: SapTest): void {
   throw new Error(`step ${i + 1} was recorded from what Web GUI sent (${test.steps[i]?.unmapped}), which no export can write: the exported test would skip it. Record the transaction again without that step, or let the agent do that part with sap_act while the recording runs`);
 }
 
+/**
+ * The first line of an exported test, without its end: who did the steps (`recorded.actor`, never a name), where and
+ * when. The library page reads who back from it (`recordedBy`).
+ */
+export function recordedLine(test: SapTest): string {
+  const r = test.recorded;
+  const by = r.actor === "person" ? "by a person " : r.actor === "agent" ? "by an agent " : "";
+  return `// Recorded ${by}on ${r.surface}${r.method ? ` (${r.method})` : ""}${r.system ? ` ${r.system}${r.client ? `/${r.client}` : ""}` : ""}${r.at ? `, ${r.at.slice(0, 10)}` : ""}`;
+}
+
+/** Who did the steps of a `*.sap.ts`, as `recordedLine` wrote it in the comments the file starts with; undefined when they do not say. */
+export function recordedBy(src: string): "person" | "agent" | undefined {
+  for (const line of src.split(/\r?\n/)) {
+    if (!line.startsWith("//")) return undefined;
+    // The first such line decides: a description below it is a comment too.
+    const m = /^\/\/ Recorded (?:by (a person|an agent) )?on (?:sapgui|webgui|webdynpro|fiori)\b/.exec(line);
+    if (m) return m[1] === "a person" ? "person" : m[1] ? "agent" : undefined;
+  }
+  return undefined;
+}
+
 /** The environment variable an exported test reads a variable from: SAP_VAR_<NAME>. */
 export const envName = (k: string) => `SAP_VAR_${k.toUpperCase()}`;
 
