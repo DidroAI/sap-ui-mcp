@@ -24,6 +24,7 @@ import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour, openable } from "./replay.js";
+import { generatedId } from "./fiori-screen.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
 import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
@@ -137,6 +138,39 @@ async function rowsAround(driver: Driver, action: NormalizedAction, before: Pars
   return g?.found ? g : undefined;
 }
 
+/** A step's target from the control on the screen: on Fiori with its UI5 class, which a replay finds it by again. */
+const targetOf = (c: Control, handle?: string): NonNullable<Step["target"]> => ({ id: c.id, type: c.type, ...(c.label ? { label: c.label } : {}), ...(handle ? { handle } : {}), ...(c.ui5 ? { ui5: c.ui5 } : {}) });
+
+/** A Fiori row an action names by its own id (`__clone1198`, `rows-row0`): its table, by the handle the table's read gives, and its number there. */
+interface FioriRow {
+  table: Control;
+  handle: string;
+  n: number;
+  grid: GridState;
+}
+
+/**
+ * The table and number of the Fiori row an action names by the row's own id, read before the action (a press opens
+ * the row, and its list is gone): so the recorder names the row by its cells, not by an id UI5 numbers per load.
+ */
+async function fioriRowOf(driver: Driver, action: NormalizedAction, before: ParsedScreen): Promise<FioriRow | undefined> {
+  if (before.surface !== "fiori" || typeof action.row === "number" || !action.id || !/^(press|click|select|dblclick)$/.test(action.do)) return undefined;
+  const row = locate(before, String(action.id))?.control;
+  const table = row?.type === "row" && row.table ? before.controls.find((c) => c.id === row.table) : undefined;
+  if (!row || !table) return undefined;
+  // Where the row is: a grid table's row says its number, else its place among the rows on show.
+  const at = Number(/(?:^| )row (\d+): /.exec(row.rest)?.[1] ?? before.controls.filter((c) => c.table === table.id).indexOf(row));
+  const text = await driver.look({ compact: true, id: table.id, rows: { from: Math.max(0, at - 25), to: at + 25 }, keep: true }).catch(() => undefined);
+  if (!text) return undefined;
+  const grid = parseGrid(text, table.id);
+  const n = text
+    .split("\n")
+    .map((l) => /^ {2}row (\d+) #(\S+?)(?=:? )/.exec(l))
+    .find((m) => m && sameControl(row.id, m[2] ?? ""))?.[1];
+  const handle = /^[\w.]+ #(\S+)/.exec(text)?.[1] ?? table.id;
+  return grid.found && n !== undefined ? { table, handle, n: Number(n), grid } : undefined;
+}
+
 /** The column of a grid or table a step types into, by its id. */
 function typedColumn(action: Record<string, unknown>, cell: string): string | undefined {
   if (!/^(set|check|combo)$/.test(String(action.do))) return undefined;
@@ -183,6 +217,10 @@ export function hints(t: SapTest): string[] {
   const first = t.steps[0]?.action;
   if (first && t.recorded.surface !== "fiori" && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
     out.push("The recording does not start with an okcode such as /nVA03, and the start screen has no transaction: the replay cannot make a clean start.");
+  // An id UI5 numbers per load, with nothing on screen to find its control by again (fiori-screen.ts fioriControl).
+  const blind = t.recorded.surface === "fiori" ? t.steps.flatMap((s, i) => (typeof s.action?.id === "string" && generatedId(s.action.id) && !s.row && !s.target?.label ? [i + 1] : [])) : [];
+  if (blind.length)
+    out.push(`Step${blind.length > 1 ? "s" : ""} ${blind.join(", ")} act${blind.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control without a label: a replay acts only if one control of that kind is in that window. Record ${blind.length > 1 ? "them" : "it"} on a control with an id or a label of its own if you can.`);
   if (t.recorded.surface === "fiori" && first && first.do !== "open")
     out.push(
       `The recording does not start with {"do":"open","app":"#<app intent>"}. ${openable(t.start.transaction) ? `The replay opens #${t.start.transaction} at its first page, without the parameters or the inner page it was recorded on; in a tab already inside that app it runs from the screen as it is.` : "The start screen names no app a replay can open: it runs from the screen as it is."}`,
@@ -380,6 +418,7 @@ export class Recorder {
       // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
       const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
       const rows = before ? await rowsAround(driver, action, before) : undefined;
+      const fioriRow = before ? await fioriRowOf(driver, action, before).catch(() => undefined) : undefined;
       const started = this.options.now?.() ?? new Date();
       const t0 = performance.now();
       const note = await run();
@@ -389,9 +428,9 @@ export class Recorder {
       const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
       this.last = { before, after };
       // Into the recording the action started in, even if it was stopped meanwhile.
-      const step = this.buildStep(test, action, before, after, risk, started, ms, false, rows);
+      const step = this.buildStep(test, action, before, after, risk, started, ms, false, rows, false, fioriRow);
       // A handle the agent wrote stays as written: generated parts of a whole id (`__xmlview3--`) change from load to load.
-      if (typeof written === "string" && written !== action.id && step.action) {
+      if (typeof written === "string" && written !== action.id && step.action && !(fioriRow && step.row)) {
         step.target ??= { id: String(action.id) };
         step.action.id = written;
         // Named by its title ("Items", a section): the target says so, or the file would not load (format.ts parseTest).
@@ -416,7 +455,7 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState, unlabelled = false): Step {
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState, unlabelled = false, fioriRow?: FioriRow): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
@@ -426,7 +465,7 @@ export class Recorder {
     const found = before && action.id ? locate(before, String(action.id)) : undefined;
     if (found && before) {
       const handle = handleOn(before, found.control.id);
-      step.target = { id: found.control.id, type: found.control.type, ...(found.control.label ? { label: found.control.label } : {}), ...(handle ? { handle } : {}) };
+      step.target = targetOf(found.control, handle);
       // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
       // replay finds the control by it first (replay.ts).
       if (wda && step.action) step.action.id = handle ?? found.control.id;
@@ -442,6 +481,14 @@ export class Recorder {
       const named = g && keyOf(g, placed.row, { hidden: this.hiddenCell(test), acts });
       if (named) step.row = { table: placed.table, key: named.key };
       if (named && !named.alone) this.unnamed.add(step);
+    }
+    // A Fiori row by its own id: the action on the table's row, named by its cells (a replay finds it by them).
+    const fioriKey = fioriRow && step.action ? keyOf(fioriRow.grid, fioriRow.n, { hidden: this.hiddenCell(test) }) : undefined;
+    if (fioriRow && fioriKey && step.action) {
+      step.action = { ...step.action, id: fioriRow.handle, row: fioriRow.n };
+      step.target = targetOf(fioriRow.table);
+      step.row = { table: fioriRow.handle, key: fioriKey.key };
+      if (!fioriKey.alone) this.unnamed.add(step);
     }
     if (this.group) step.group = this.group;
     if (risk) step.risk = risk;

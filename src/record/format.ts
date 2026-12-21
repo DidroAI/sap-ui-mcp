@@ -76,9 +76,10 @@ const step = z.object({
   /**
    * The control the action was done on: full SAP id, type and label when recorded. `handle`: the
    * shortest id that named this control alone on that screen (core/ids.ts `shortIds`), when it is a
-   * tail of the full id; never for a numbered control (btn[0], whose number a popup's buttons share).
+   * tail of the full id; never for a numbered control (btn[0], whose number a popup's buttons share). `ui5`, on
+   * Fiori: the control's UI5 class; a replay acts on the one control of that class and label (fiori-screen.ts fioriControl).
    */
-  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional() }).optional(),
+  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional(), ui5: z.string().optional() }).optional(),
   /** read, navigate or commit, as the surface classified the action when recorded. */
   risk: z.string().optional(),
   /** What this step is for, in the recorder's words. */
