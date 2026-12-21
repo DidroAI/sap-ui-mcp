@@ -1,15 +1,21 @@
+/**
+ * The relay between the server and the extension (src/browser/extension/relay.ts, wired up in index.ts):
+ * waiting for the extension, the handshake and its encrypted channel, the side panel's notes, closing,
+ * and the CDP it serves Playwright on the extension's tabs. The extension is played by
+ * test/helpers/extension-fake.ts; the pairing code itself is in pairing.test.ts.
+ */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { extensionDoctor, extensionEndpoint, extensionPairCommand, extensionRelay, panelRecording, stopExtensionRelay } from "../../../src/browser/extension/index.js";
+import { extensionDoctor, extensionEndpoint, extensionRelay, panelRecording, stopExtensionRelay } from "../../../src/browser/extension/index.js";
 import { installNativeHost } from "../../../src/browser/extension/native.js";
-import { CODE_LENGTH, FrameCipher, formatCode, generateCode, hmac, normalizeCode, pairingFile, readOrCreateCode, sameSecret, sessionKey } from "../../../src/browser/extension/pairing.js";
+import { FrameCipher, hmac, sessionKey } from "../../../src/browser/extension/pairing.js";
 import { ExtensionRelay, type ExtensionTab } from "../../../src/browser/extension/relay.js";
 import { WebSocket } from "../../../src/browser/extension/ws.js";
 import { SERVER_VERSION } from "../../../src/server.js";
@@ -69,72 +75,6 @@ function refusedStatus(url: string, origin?: string): Promise<string> {
   );
 }
 
-describe("pairing code", () => {
-  test("26 Crockford characters, grouped by five", () => {
-    const code = generateCode();
-    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
-    expect(code.length).toBe(CODE_LENGTH);
-    expect(generateCode()).not.toBe(code);
-    expect(formatCode("ABCDEFGHJKMNPQRSTVWXYZ0123")).toBe("ABCDE-FGHJK-MNPQR-STVWX-YZ012-3");
-  });
-  test("normalized: uppercase, look-alikes mapped, the rest dropped", () => {
-    expect(normalizeCode(" abcde-fghjk mnpqr_stvwx yz012 3\n")).toBe("ABCDEFGHJKMNPQRSTVWXYZ0123");
-    expect(normalizeCode("iIlLoO")).toBe("111100");
-  });
-  test("HMAC-SHA256, keyed with the normalized code, over label|nS|nE", () => {
-    const a = hmac(CODE, "sap-gui-ext", "bS", "bE");
-    expect(Buffer.from(a, "base64").length).toBe(32);
-    expect(hmac("abcde fghjk mnpqr stvwx yz012 3", "sap-gui-ext", "bS", "bE")).toBe(a);
-    expect(hmac(CODE, "sap-gui-srv", "bS", "bE")).not.toBe(a);
-    expect(hmac(CODE, "sap-gui-ext", "bE", "bS")).not.toBe(a);
-    expect(sameSecret(a, a)).toBe(true);
-    expect(sameSecret(a, hmac(CODE, "sap-gui-srv", "bS", "bE"))).toBe(false);
-    expect(sameSecret(a, "short")).toBe(false);
-  });
-  test("file path per OS", () => {
-    expect(pairingFile("linux", {}, "/home/u")).toBe("/home/u/.config/sap-ui-automation/extension-pairing");
-    expect(pairingFile("linux", { XDG_CONFIG_HOME: "/x" }, "/home/u")).toBe("/x/sap-ui-automation/extension-pairing");
-    expect(pairingFile("darwin", {}, "/Users/u")).toBe("/Users/u/Library/Application Support/sap-ui-automation/extension-pairing");
-    expect(pairingFile("win32", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "C:\\Users\\u")).toBe("C:\\Users\\u\\AppData\\Roaming\\sap-ui-automation\\extension-pairing");
-  });
-  test("made once with mode 0600, then read back; SAP_EXTENSION_CODE wins", async () => {
-    const home = await mkdtemp(join(tmpdir(), "sap-gui-pair-"));
-    cleanup.push(() => rm(home, { recursive: true, force: true }));
-    const env = { XDG_CONFIG_HOME: join(home, "cfg") };
-    const first = readOrCreateCode(env, "linux", home);
-    // "linux" paths are joined with "/", whatever this machine is.
-    expect(first.file).toBe(posix.join(join(home, "cfg"), "sap-ui-automation", "extension-pairing"));
-    expect(first.code.length).toBe(26);
-    // Windows has no POSIX modes.
-    if (process.platform !== "win32") expect((await stat(first.file as string)).mode & 0o777).toBe(0o600);
-    expect((await readFile(first.file as string, "utf8")).trim()).toBe(formatCode(first.code));
-    expect(readOrCreateCode(env, "linux", home)).toEqual(first);
-    expect(readOrCreateCode({ ...env, SAP_EXTENSION_CODE: CODE.toLowerCase() }, "linux", home)).toEqual({ code: normalizeCode(CODE), file: undefined });
-    // A short code could be brute-forced offline from the MACs a fake relay collects.
-    expect(() => readOrCreateCode({ ...env, SAP_EXTENSION_CODE: "abcde-fghjk" }, "linux", home)).toThrow("26 letters and digits");
-    const lines = extensionPairCommand({ SAP_EXTENSION_CODE: CODE });
-    expect(lines.join("\n")).toContain("ABCDE-FGHJK-MNPQR-STVWX-YZ012-3");
-  });
-  test.skipIf(process.platform === "win32")("a pairing file open to others is set back to 0600 when it is read", async () => {
-    const home = await mkdtemp(join(tmpdir(), "sap-gui-pair-"));
-    cleanup.push(() => rm(home, { recursive: true, force: true }));
-    const env = { XDG_CONFIG_HOME: join(home, "cfg") };
-    const file = pairingFile("linux", env, home);
-    await mkdir(dirname(file), { recursive: true });
-    // Copied in, or made by hand: readable by everyone.
-    await writeFile(file, `${CODE}\n`, { mode: 0o644 });
-    await chmod(file, 0o644);
-    expect(readOrCreateCode(env, "linux", home)).toEqual({ code: normalizeCode(CODE), file });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
-    // A file whose content is no code is written anew, and also ends at 0600.
-    await writeFile(file, "not a code\n");
-    await chmod(file, 0o666);
-    const made = readOrCreateCode(env, "linux", home);
-    expect(made.code).not.toBe(normalizeCode(CODE));
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
-  });
-});
-
 describe("waiting for the extension (index.ts)", () => {
   test("a wrong code ends doctor's wait at once, not the server's; the right one gives the CDP endpoint", async () => {
     const free = createServer().listen(0, "127.0.0.1");
@@ -155,6 +95,7 @@ describe("waiting for the extension (index.ts)", () => {
       const refused = await FakeExtension.connect(relay, [], "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z").catch((e) => e.answer);
       expect(refused.reason).toBe("code");
       expect((await doctor)[0]?.detail).toContain("another pairing code");
+      // A generous bound: doctor would wait 20 s for an extension; the refusal ends that wait in milliseconds.
       expect(Date.now() - t0).toBeLessThan(3000);
       const ext = await FakeExtension.connect(relay);
       const endpoint = await server;
@@ -293,6 +234,7 @@ describe("closing the relay", () => {
     const t0 = Date.now();
     await Promise.all([relay.close(), relay2.close()]);
     expect(await waiting).toBe(false);
+    // A generous bound: the wait was for 60 s; the close answers it in milliseconds.
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await ext.client.closed).code).toBe(1001);
   });
@@ -308,7 +250,9 @@ describe("closing the relay", () => {
     await relay.close();
     const took = Date.now() - t0;
     expect(took).toBeGreaterThanOrEqual(200);
-    expect(took).toBeLessThan(1000);
+    // The relay's grace is 250 ms; without the cut, the socket would wait 30 s for the close frame (ws's own
+    // timeout). The bound is generous for a busy machine; the CLOSED state below is what shows the cut.
+    expect(took).toBeLessThan(3000);
     for (let i = 0; i < 50 && server[0]!.readyState !== 3; i++) await new Promise((r) => setTimeout(r, 10));
     expect(server[0]!.readyState).toBe(3); // CLOSED: cut, not left closing
     ext.client.ws.terminate();

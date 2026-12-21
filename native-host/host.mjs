@@ -18,7 +18,7 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const CODE_LENGTH = 26;
 const MAX_MESSAGE = 64 * 1024;
 
-// The same as extension/code.js and src/browser/extension/pairing.ts (test/browser/pairing-parity.test.ts checks it).
+// The same as extension/code.js and src/browser/extension/pairing.ts (test/browser/extension/pairing.test.ts checks it).
 export const normalizeCode = (s) =>
   String(s || "")
     .toUpperCase()

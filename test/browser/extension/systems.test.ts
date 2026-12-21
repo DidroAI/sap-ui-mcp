@@ -211,6 +211,26 @@ describe.skipIf(process.platform !== "win32")("the helper on Windows (DPAPI)", (
   );
 });
 
+// The helper is copied alone next to the pairing file and cannot share the server's code: it finds
+// Windows PowerShell as the server does (src/sapgui/host.ts).
+describe("the helper runs Windows PowerShell by its full path, as the server does", () => {
+  test("SystemRoot, then windir; the bare name only when Windows says neither", async () => {
+    const helper = (await import(resolve(import.meta.dir, "../../../native-host/host.mjs"))) as { powershellExe(env: Record<string, string | undefined>): string };
+    const { powershellExe } = await import("../../../src/sapgui/host.js");
+    const exe = "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    for (const [env, want] of [
+      [{ SystemRoot: "C:\\Windows", windir: "D:\\Other" }, `C:\\Windows${exe}`],
+      [{ windir: "C:\\WINDOWS" }, `C:\\WINDOWS${exe}`],
+      [{}, "powershell.exe"],
+    ] as const) {
+      expect(helper.powershellExe(env)).toBe(want);
+      expect(powershellExe(env).replaceAll("/", "\\")).toBe(want);
+    }
+    const src = readFileSync(resolve(import.meta.dir, "../../../native-host/host.mjs"), "utf8");
+    expect(src).not.toMatch(/run\("powershell\.exe"/);
+  });
+});
+
 describe("installing the helper", () => {
   test("manifest: our host name, the launcher, only the extension's own origin", () => {
     const m = hostManifest("/x/host.sh");
@@ -458,11 +478,12 @@ describe("sap_systems and sap_logon", () => {
   });
 
   test("sap_logon: a tab the server may not look at (SAP_ALLOW_ORIGINS) is said, not waited for", async () => {
-    const { call } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
-    const t0 = Date.now();
+    const { call, surface } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
+    const looked = surface.discovered;
     const r = await call("sap_logon", { system: "S/4 sandbox" });
     expect(r.text).toContain("This server does not look at https://s4.example.com: SAP_ALLOW_ORIGINS leaves it out.");
-    expect(Date.now() - t0).toBeLessThan(1000);
+    // Not waited for: the server never looks for the tab's session (each look would be followed by a pause).
+    expect(surface.discovered).toBe(looked);
   }, 20_000);
 });
 

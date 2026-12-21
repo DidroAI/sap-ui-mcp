@@ -1,3 +1,7 @@
+/**
+ * Which surface a tab belongs to (src/browser/classify.ts): Web GUI, Fiori or Web Dynpro by its address
+ * and the signs its page shows; which origins the server looks at (SAP_ALLOW_ORIGINS); where a tab lives.
+ */
 import { describe, expect, test } from "bun:test";
 import { allowedOrigins, classify, isLaunchpadUrl, isWebdynproUrl, isWebguiUrl, NO_SIGNS, originAllowed, tabSigns, tabWhere, type TabSigns } from "../../src/browser/classify.js";
 
@@ -54,9 +58,16 @@ describe("tab signs", () => {
     const failing = { mainFrame: () => ({ evaluate: async () => Promise.reject(new Error("Execution context was destroyed")) }) };
     expect(await tabSigns(failing as never)).toEqual(NO_SIGNS);
     const frozen = { mainFrame: () => ({ evaluate: () => new Promise(() => {}) }) };
-    const t0 = Date.now();
-    expect(await tabSigns(frozen as never, 50)).toEqual(NO_SIGNS);
-    expect(Date.now() - t0).toBeLessThan(1000);
+    // A page that never answers is given up on after the time asked for: a 50 ms timer bounds the wait.
+    const set = globalThis.setTimeout;
+    const timers: (number | undefined)[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => (timers.push(ms), set(fn, ms))) as typeof setTimeout;
+    try {
+      expect(await tabSigns(frozen as never, 50)).toEqual(NO_SIGNS);
+    } finally {
+      globalThis.setTimeout = set;
+    }
+    expect(timers).toContain(50);
     const closed = {
       mainFrame: () => {
         throw new Error("Target page has been closed");
