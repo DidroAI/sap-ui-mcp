@@ -6,9 +6,10 @@ import { join, resolve } from "node:path";
 import { AGENT_IDS, AGENTS, type Ctx, detectAgents, selectAgents } from "../../src/cli/agents.js";
 import { addToGoose, addToJson, jsonEntry, setGooseEnv, setJsonEnv } from "../../src/cli/mcp-config.js";
 import { type Choice, pickKey, renderPick } from "../../src/cli/prompt.js";
-import { claudeEntry, codexSetEnv, fitNames, parseSetupArgs, setup, setupCommand } from "../../src/cli/setup.js";
+import { claudeEntry, codexHas, codexSetEnv, codexTable, fitNames, parseSetupArgs, setup, setupCommand } from "../../src/cli/setup.js";
 import { packageRoot, real, setupSharedSkills, skillTargetsOf } from "../../src/cli/skills.js";
 import { useColor } from "../../src/cli/style.js";
+import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder and sees no command on PATH:
 // nothing here may touch the real home folder or run a real `claude`.
@@ -266,16 +267,6 @@ describe("the MCP writers", () => {
     { id: "qwen-code", file: () => join(home, ".qwen", "settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
     { id: "droid", file: () => join(home, ".factory", "mcp.json"), key: ["mcpServers"], entry: { type: "stdio", command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
   ];
-  // As if run by npx: the entry's command is then npx -y --prefer-offline sap-ui-automation.
-  const viaNpx = <T>(f: () => T): T => {
-    const was = process.argv[1];
-    process.argv[1] = "/x/_npx/1/node_modules/sap-ui-automation/dist/cli.js";
-    try {
-      return f();
-    } finally {
-      process.argv[1] = was as string;
-    }
-  };
   const dig = (o: Record<string, unknown>, key: string[]) => key.reduce<Record<string, unknown>>((v, k) => v[k] as Record<string, unknown>, o);
 
   for (const c of cases)
@@ -368,6 +359,23 @@ describe("the MCP writers", () => {
     setup({ verbose: true, dryRun: false, only: ["goose"], cwd, onPath: none, skills: false }, {}, "linux", home);
     expect(read(join(home, ".config", "goose", "config.yaml"))).toContain("    sap-ui-automation:\n");
     expect(read(join(home, ".config", "goose", "config.yaml.bak"))).toBe(mine);
+  });
+
+  test("Codex gets a TOML table", () => {
+    expect(codexTable(["npx", "-y", "sap-ui-automation"])).toBe('\n[mcp_servers.sap-ui-automation]\ncommand = "npx"\nargs = ["-y", "sap-ui-automation"]\n');
+  });
+  test("Codex: every form of an existing entry is found; an unknown mention is not guessed", () => {
+    expect(codexHas("")).toBe("no");
+    expect(codexHas('[mcp_servers.other]\ncommand = "x"\n')).toBe("no");
+    expect(codexHas("[mcp_servers.sap-ui-automation]\ncommand = 'x'")).toBe("yes");
+    expect(codexHas('[mcp_servers."sap-ui-automation"]\n')).toBe("yes");
+    expect(codexHas("[mcp_servers.'sap-ui-automation']\n")).toBe("yes");
+    expect(codexHas("  [ mcp_servers . sap-ui-automation ]\n")).toBe("yes");
+    expect(codexHas("[mcp_servers.sap-ui-automation.env]\nA = '1'\n")).toBe("yes");
+    expect(codexHas('mcp_servers.sap-ui-automation = { command = "x" }\n')).toBe("yes");
+    expect(codexHas('[mcp_servers]\nsap-ui-automation = { command = "x" }\n')).toBe("yes");
+    expect(codexHas('mcp_servers = { "sap-ui-automation" = { command = "x" } }\n')).toBe("yes");
+    expect(codexHas('[mcp_servers.sap]\nargs = ["-y", "sap-ui-automation"]\n')).toBe("unsure");
   });
 
   // A config can hold other servers' keys: setup must not make it readable, nor replace a dotfiles link.

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gooseCommand, jsonCommand } from "../../src/cli/mcp-config.js";
-import { cmdArg, cmdLine, codexCommand, codexHas, codexTable, launchCommand, setup } from "../../src/cli/setup.js";
+import { cmdArg, cmdLine, codexCommand, launchCommand, setup } from "../../src/cli/setup.js";
 import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder, and sees no command on PATH.
@@ -27,28 +27,12 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-describe("the command follows the install; Codex's table; quoting for cmd", () => {
+describe("the command follows the install; quoting for cmd", () => {
   test("the command follows how the server is installed", () => {
     expect(launchCommand("/home/u/.npm/_npx/abc/node_modules/sap-ui-automation/dist/cli.js", "darwin", false, "/usr/bin/node")).toEqual(["npx", "-y", "--prefer-offline", "sap-ui-automation"]);
     expect(launchCommand("C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\x\\cli.js", "win32", false, "node.exe")).toEqual(["cmd", "/c", "npx", "-y", "--prefer-offline", "sap-ui-automation"]);
     expect(launchCommand("/usr/local/lib/node_modules/sap-ui-automation/dist/cli.js", "darwin", true, "/usr/bin/node")).toEqual(["sap-ui-automation"]);
     expect(launchCommand("/repo/dist/cli.js", "linux", false, "/usr/bin/node")).toEqual(["/usr/bin/node", "/repo/dist/cli.js"]);
-  });
-  test("Codex gets a TOML table", () => {
-    expect(codexTable(["npx", "-y", "sap-ui-automation"])).toBe('\n[mcp_servers.sap-ui-automation]\ncommand = "npx"\nargs = ["-y", "sap-ui-automation"]\n');
-  });
-  test("Codex: every form of an existing entry is found; an unknown mention is not guessed", () => {
-    expect(codexHas("")).toBe("no");
-    expect(codexHas('[mcp_servers.other]\ncommand = "x"\n')).toBe("no");
-    expect(codexHas("[mcp_servers.sap-ui-automation]\ncommand = 'x'")).toBe("yes");
-    expect(codexHas('[mcp_servers."sap-ui-automation"]\n')).toBe("yes");
-    expect(codexHas("[mcp_servers.'sap-ui-automation']\n")).toBe("yes");
-    expect(codexHas("  [ mcp_servers . sap-ui-automation ]\n")).toBe("yes");
-    expect(codexHas("[mcp_servers.sap-ui-automation.env]\nA = '1'\n")).toBe("yes");
-    expect(codexHas('mcp_servers.sap-ui-automation = { command = "x" }\n')).toBe("yes");
-    expect(codexHas('[mcp_servers]\nsap-ui-automation = { command = "x" }\n')).toBe("yes");
-    expect(codexHas('mcp_servers = { "sap-ui-automation" = { command = "x" } }\n')).toBe("yes");
-    expect(codexHas('[mcp_servers.sap]\nargs = ["-y", "sap-ui-automation"]\n')).toBe("unsure");
   });
   test("Windows: arguments are quoted for cmd, so spaces and & stay inside one argument", () => {
     expect(cmdArg("mcp", false)).toBe('^"mcp^"');
