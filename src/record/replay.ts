@@ -646,7 +646,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // Fiori: the one control of the recorded class and label in the app on screen, never another one an id UI5
         // numbered names now (SAP-51). None or several: nothing is sent.
         if (runs && action.id && screen.surface === "fiori") {
-          const found = fioriControl(screen, step, String(action.id));
+          const found = fioriControl(screen, step, String(action.id), (x) => filled(x, vars));
           if (found && "why" in found) {
             r.action = actionText(action);
             r.failures.push(found.why);

@@ -380,7 +380,7 @@ Not run:
   one control of its recorded class and label in the app on screen, or
   fails and sends nothing; a row goes by its cells. Unit-tested, not run
   live. Recordings made before this keep no class or label for such a
-  step: record them again.
+  step: a replay refuses it and sends nothing, so record them again.
 - **A replay on another day** ([above](#live-matrix-2026-12-21)).
 - **A replay that writes** through SAP GUI scripting, the network reader,
   Fiori, or a person's recording.

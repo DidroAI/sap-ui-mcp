@@ -78,8 +78,9 @@ const step = z.object({
    * shortest id that named this control alone on that screen (core/ids.ts `shortIds`), when it is a
    * tail of the full id; never for a numbered control (btn[0], whose number a popup's buttons share). `ui5`, on
    * Fiori: the control's UI5 class; a replay acts on the one control of that class and label (fiori-screen.ts fioriControl).
+   * `popup`, on Fiori: the title of the popup the control was in ("" for one without a title); absent, the page.
    */
-  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional(), ui5: z.string().optional() }).optional(),
+  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional(), ui5: z.string().optional(), popup: z.string().optional() }).optional(),
   /** read, navigate or commit, as the surface classified the action when recorded. */
   risk: z.string().optional(),
   /** What this step is for, in the recorder's words. */
@@ -400,6 +401,7 @@ export function parametriseStep(s: Step, name: string, value: string, opts: { ac
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);
   if (s.on?.title && opts.actions) s.on.title = sub(s.on.title);
+  if (s.target?.popup && opts.actions) s.target.popup = sub(s.target.popup);
 }
 
 /** The variables a test needs from outside: used before any step captures them. */

@@ -217,37 +217,56 @@ export const generatedId = (id: string): boolean => /(?:^|[-:.~])__[A-Za-z]+\d+(
 /** The launchpad app whose component a whole id is in (`application-Material-display-component---...`). */
 const appOf = (id: string): string | undefined => /(?:^|-)application-([\w.]+-[\w.]+?)-component(?:-|$)/.exec(id)?.[1];
 
-/** A label as it is compared: case, spaces and numbers aside ("Items (3)" is "Items (4)"). */
-const labelShape = (s: string): string => s.replace(/\d+(?:[.,]\d+)*/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
+/** A label or title as it is compared: case, spaces and a count in parentheses aside ("Items (3)" is "Items (4)"; "Order 1" is not "Order 2"). */
+const labelShape = (s: string): string => s.replace(/\(\d+(?:[.,]\d+)*\)/g, "(#)").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * The control a replayed Fiori step acts on (SAP-51), from the screen before it: `id` (the step's, as written) or the
- * whole id of the one control of the recorded type and label; `why` when there is none to act on, said to the user.
+ * whole id of the one control of the recorded class and label; `why` when there is none to act on, said to the user.
  * An id UI5 generates names another control on each load, so the step's control is the one control of its recorded
- * class and label in the window it was in, and in the app on screen. An id of the app's own must still name a control
- * of that class and label. Undefined: nothing recorded to compare with, or the control is not in view (the driver decides).
+ * class and label in the window it was in (the page, or the popup of the recorded title in front), and in the app on
+ * screen; a step that recorded no class for it is refused. `filled`: a recorded title with the replay's variables in it. An id of the app's own must still name a control of that
+ * class and label. Undefined: an id of the app's own with nothing recorded to compare with, or not in view (the driver decides).
  */
-export function fioriControl(screen: ParsedScreen, step: Step, id: string): { id: string } | { why: string } | undefined {
+export function fioriControl(screen: ParsedScreen, step: Step, id: string, filled: (recorded: string) => string = (x) => x): { id: string } | { why: string } | undefined {
   const now = screen.transaction;
   const app = appOf(id);
   if (app && now && app.toLowerCase() !== now.toLowerCase()) return { why: `${id} is in the app ${app}, and the app on screen is ${now}: nothing was sent` };
+  // A row goes by its cells (rows.ts).
+  if (step.row) return undefined;
   const t = step.target;
-  // Only a target read from the screen (it has a type) says what the control was; a row goes by its cells (rows.ts).
-  if (!t?.type || step.row) return undefined;
+  const generated = generatedId(id);
+  // Only a target read from the screen says what the control was; for an id UI5 numbers, its class too (this version on).
+  if (!t?.type || (generated && !t.ui5)) {
+    if (!generated) return undefined;
+    return { why: `${id} is a number UI5 gives anew on each load, and the recording keeps no class and label to find the control by (recorded by an earlier version, or the control was not in view): nothing was sent. Record the step again` };
+  }
   const label = t.label ?? "";
   const what = `${t.type}${label ? ` "${label}"` : ""}`;
   const kind = (c: Control) => (t.ui5 && c.ui5 ? c.ui5 === t.ui5 : c.type === t.type);
   const same = (c: Control) => kind(c) && labelShape(c.label) === labelShape(label);
-  if (!generatedId(id)) {
+  if (!generated) {
     const c = locateFiori(screen.controls, id);
     if (!c || same(c)) return undefined;
     return { why: `${id} is ${c.type}${c.label ? ` "${c.label}"` : ""} now, the recording ${what}: nothing was sent` };
   }
-  // The window the step was done in: a popup then is the popup in front now, else the page.
-  const top = screen.windows.at(-1)?.id ?? "main";
-  if (step.on?.popup && top === "main") return { why: `the step was done in a popup, and none is open now (${id} is a number UI5 gives anew on each load): nothing was sent` };
-  const window = step.on?.popup ? top : "main";
-  const where = window === "main" ? "on the page" : "in the popup";
+  // The window the control was in: the page, or the popup of its title, from the front. A list of suggestions (no
+  // title) over it is passed over; another popup in front of it is not.
+  let window: string | undefined = t.popup === undefined ? "main" : undefined;
+  const front = screen.windows.filter((w) => w.id !== "main").reverse();
+  if (t.popup !== undefined)
+    for (const w of front) {
+      if (labelShape(w.title) === labelShape(filled(t.popup))) {
+        window = w.id;
+        break;
+      }
+      if (w.title) break;
+    }
+  const where = window === "main" ? "on the page" : `in the popup${t.popup ? ` "${t.popup}"` : ""}`;
+  if (!window) {
+    const shown = front.find((w) => w.title)?.title;
+    return { why: `the step was done ${where}, and ${shown ? `the popup in front is "${shown}"` : "none is open now"} (${id} is a number UI5 gives anew on each load): nothing was sent` };
+  }
   const hits = screen.controls.filter((c) => c.window === window && same(c) && (!appOf(c.id) || !now || appOf(c.id)?.toLowerCase() === now.toLowerCase()));
   const why = `${id} is a number UI5 gives anew on each load, so the step acts on the one ${what} ${where}`;
   if (hits.length === 1 && hits[0]) return { id: hits[0].id };

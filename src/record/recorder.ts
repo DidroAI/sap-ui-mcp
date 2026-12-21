@@ -138,8 +138,11 @@ async function rowsAround(driver: Driver, action: NormalizedAction, before: Pars
   return g?.found ? g : undefined;
 }
 
-/** A step's target from the control on the screen: on Fiori with its UI5 class, which a replay finds it by again. */
-const targetOf = (c: Control, handle?: string): NonNullable<Step["target"]> => ({ id: c.id, type: c.type, ...(c.label ? { label: c.label } : {}), ...(handle ? { handle } : {}), ...(c.ui5 ? { ui5: c.ui5 } : {}) });
+/** A step's target from the control on `screen`: on Fiori with its UI5 class and popup, which a replay finds it by again. */
+function targetOf(c: Control, screen: ParsedScreen, handle?: string): NonNullable<Step["target"]> {
+  const popup = screen.surface === "fiori" && c.window !== "main" ? (screen.windows.find((w) => w.id === c.window)?.title ?? "") : undefined;
+  return { id: c.id, type: c.type, ...(c.label ? { label: c.label } : {}), ...(handle ? { handle } : {}), ...(c.ui5 ? { ui5: c.ui5 } : {}), ...(popup !== undefined ? { popup } : {}) };
+}
 
 /** A Fiori row an action names by its own id (`__clone1198`, `rows-row0`): its table, by the handle the table's read gives, and its number there. */
 interface FioriRow {
@@ -218,9 +221,14 @@ export function hints(t: SapTest): string[] {
   if (first && t.recorded.surface !== "fiori" && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
     out.push("The recording does not start with an okcode such as /nVA03, and the start screen has no transaction: the replay cannot make a clean start.");
   // An id UI5 numbers per load, with nothing on screen to find its control by again (fiori-screen.ts fioriControl).
-  const blind = t.recorded.surface === "fiori" ? t.steps.flatMap((s, i) => (typeof s.action?.id === "string" && generatedId(s.action.id) && !s.row && !s.target?.label ? [i + 1] : [])) : [];
+  const generated = (s: SapTest["steps"][number]) => t.recorded.surface === "fiori" && typeof s.action?.id === "string" && generatedId(s.action.id) && !s.row;
+  const steps = (n: number[]) => `Step${n.length > 1 ? "s" : ""} ${n.join(", ")}`;
+  const lost = t.steps.flatMap((s, i) => (generated(s) && !s.target?.ui5 ? [i + 1] : []));
+  if (lost.length)
+    out.push(`${steps(lost)} act${lost.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control that was not in view when recorded: a replay refuses ${lost.length > 1 ? "them" : "it"} and sends nothing. Record ${lost.length > 1 ? "them" : "it"} again with the control in view.`);
+  const blind = t.steps.flatMap((s, i) => (generated(s) && s.target?.ui5 && !s.target.label ? [i + 1] : []));
   if (blind.length)
-    out.push(`Step${blind.length > 1 ? "s" : ""} ${blind.join(", ")} act${blind.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control without a label: a replay acts only if one control of that kind is in that window. Record ${blind.length > 1 ? "them" : "it"} on a control with an id or a label of its own if you can.`);
+    out.push(`${steps(blind)} act${blind.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control without a label: a replay acts only if one control of that kind is in that window. Record ${blind.length > 1 ? "them" : "it"} on a control with an id or a label of its own if you can.`);
   if (t.recorded.surface === "fiori" && first && first.do !== "open")
     out.push(
       `The recording does not start with {"do":"open","app":"#<app intent>"}. ${openable(t.start.transaction) ? `The replay opens #${t.start.transaction} at its first page, without the parameters or the inner page it was recorded on; in a tab already inside that app it runs from the screen as it is.` : "The start screen names no app a replay can open: it runs from the screen as it is."}`,
@@ -465,7 +473,7 @@ export class Recorder {
     const found = before && action.id ? locate(before, String(action.id)) : undefined;
     if (found && before) {
       const handle = handleOn(before, found.control.id);
-      step.target = targetOf(found.control, handle);
+      step.target = targetOf(found.control, before, handle);
       // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
       // replay finds the control by it first (replay.ts).
       if (wda && step.action) step.action.id = handle ?? found.control.id;
@@ -484,9 +492,9 @@ export class Recorder {
     }
     // A Fiori row by its own id: the action on the table's row, named by its cells (a replay finds it by them).
     const fioriKey = fioriRow && step.action ? keyOf(fioriRow.grid, fioriRow.n, { hidden: this.hiddenCell(test) }) : undefined;
-    if (fioriRow && fioriKey && step.action) {
+    if (fioriRow && fioriKey && step.action && before) {
       step.action = { ...step.action, id: fioriRow.handle, row: fioriRow.n };
-      step.target = targetOf(fioriRow.table);
+      step.target = targetOf(fioriRow.table, before);
       step.row = { table: fioriRow.handle, key: fioriKey.key };
       if (!fioriKey.alone) this.unnamed.add(step);
     }

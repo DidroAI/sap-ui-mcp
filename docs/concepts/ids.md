@@ -85,9 +85,9 @@ its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI a
 UI5 generates some ids (`__input4`, `__clone1198`, `__dialog2-ok`) and
 numbers them anew on each page load. A recording keeps the class and label
 of the control each step acts on, and a replay acts on the one control of
-that class and label in the app on screen, in the popup when the step was
-done in one. A row goes by its cells. None or several: the step fails, says
-why, and nothing is sent.
+that class and label in the app on screen, on the page or in the popup of
+the recorded title. A row goes by its cells. None or several, or a step
+recorded with no class: the step fails, says why, and nothing is sent.
 
 ## Web Dynpro
 

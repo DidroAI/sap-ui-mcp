@@ -13,7 +13,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { resetMasker, useMasker } from "../../src/core/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { generatedId } from "../../src/record/fiori-screen.js";
+import { fioriControl, generatedId } from "../../src/record/fiori-screen.js";
 import { parseTest, type SapTest } from "../../src/record/format.js";
 import { hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
@@ -190,8 +190,9 @@ describe("a step finds its control by type and label (B3)", () => {
 
   test("the recording keeps the control's UI5 class and label next to the generated id", async () => {
     const { t } = await record(new StockFiori(), VALUE_HELP);
-    expect(t.steps[2]?.target).toEqual({ id: "__input104", type: "field", label: "Material", ui5: "sap.m.Input" });
-    expect(t.steps[3]?.target).toMatchObject({ id: "__dialog102-ok", type: "button", label: "OK", ui5: "sap.m.Button" });
+    expect(t.steps[2]?.target).toEqual({ id: "__input104", type: "field", label: "Material", ui5: "sap.m.Input", popup: "Select Material" });
+    expect(t.steps[3]?.target).toMatchObject({ id: "__dialog102-ok", type: "button", label: "OK", ui5: "sap.m.Button", popup: "Select Material" });
+    expect(t.steps[1]?.target?.popup).toBeUndefined();
   });
 
   test("the id that names Batch now is not typed into: the value goes to Material, by its new id", async () => {
@@ -222,13 +223,13 @@ describe("a step finds its control by type and label (B3)", () => {
     sap.fields = ["Plant", "Batch"];
     const none = await replay(sap.driver(), off, t, { pollMs: 1 });
     expect(none.passed).toBe(false);
-    expect(none.steps[2]?.failures[0]).toContain('no field "Material" in the popup now');
+    expect(none.steps[2]?.failures[0]).toContain('no field "Material" in the popup "Select Material" now');
     expect(none.steps[2]?.failures[0]).toContain("nothing was sent");
     expect(sap.acts.some((a) => a.do === "set")).toBe(false);
     sap.fields = ["Material", "Material"];
     sap.acts = [];
     const two = await replay(sap.driver(), off, t, { pollMs: 1 });
-    expect(two.steps[2]?.failures[0]).toContain('2 controls are field "Material" in the popup');
+    expect(two.steps[2]?.failures[0]).toContain('2 controls are field "Material" in the popup "Select Material"');
     expect(sap.acts.some((a) => a.do === "set")).toBe(false);
   });
 
@@ -238,7 +239,7 @@ describe("a step finds its control by type and label (B3)", () => {
     // Without the f4 no value help opens: the page's own Material field is not typed into instead.
     const lost = { ...t, steps: t.steps.filter((_, i) => i !== 1) };
     const r = await replay(sap.driver(), off, lost, { pollMs: 1 });
-    expect(r.steps[1]?.failures[0]).toContain("the step was done in a popup, and none is open now");
+    expect(r.steps[1]?.failures[0]).toContain('the step was done in the popup "Select Material", and none is open now');
     expect(sap.acts.some((a) => a.do === "set")).toBe(false);
   });
 
@@ -252,13 +253,71 @@ describe("a step finds its control by type and label (B3)", () => {
     expect(sap.acts.some((a) => a.do === "f4")).toBe(false);
   });
 
-  test("a recording of 0.8.4, without the control's class, is matched by type and label", async () => {
+  test("a file with no class for a generated id (0.8.4, or not in view when recorded) is refused, never typed into another field", async () => {
+    for (const strip of [(s: SapTest["steps"][number]) => delete s.target, (s: SapTest["steps"][number]) => delete s.target?.ui5]) {
+      const sap = new StockFiori();
+      const { t } = await record(sap, VALUE_HELP);
+      for (const s of t.steps) strip(s);
+      sap.fields = ["Batch", "Material"];
+      const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+      expect(r.passed).toBe(false);
+      expect(r.steps[2]?.failures[0]).toContain("__input104 is a number UI5 gives anew on each load, and the recording keeps no class and label to find the control by");
+      expect(r.steps[2]?.failures[0]).toContain("nothing was sent. Record the step again");
+      expect([sap.typed, sap.acts.some((a) => a.do === "set")]).toEqual([{}, false]);
+      // An id the app set still runs as before.
+      expect(sap.acts.some((a) => a.do === "f4")).toBe(true);
+    }
+  });
+
+  test("a popup of another title in front: the OK of the value help is not pressed there", async () => {
     const sap = new StockFiori();
     const { t } = await record(sap, VALUE_HELP);
-    delete t.steps[2]!.target!.ui5;
-    sap.fields = ["Batch", "Material"];
-    expect((await replay(sap.driver(), off, t, { pollMs: 1 })).passed).toBe(true);
-    expect(sap.typed.Material).toBe("TG11");
+    const screen = parseScreen(
+      [
+        `FIORI  ${APP}  system ZTS/100  user TESTER`,
+        `PAGE Stock (#${APP})`,
+        `POPUP sap.m.Dialog id=__dialog7 "Delete order 4711?": title="Delete order 4711?"`,
+        `  sap.m.Button id=__dialog7-ok text="OK"`,
+      ].join("\n"),
+    );
+    expect(fioriControl(screen, t.steps[3]!, "__dialog102-ok")).toEqual({ why: 'the step was done in the popup "Select Material", and the popup in front is "Delete order 4711?" (__dialog102-ok is a number UI5 gives anew on each load): nothing was sent' });
+  });
+
+  test("a list of suggestions in front is passed over: the field is found in its dialog, a page field on the page", () => {
+    const view = (popover: boolean) =>
+      parseScreen(
+        [
+          `FIORI  ${APP}  system ZTS/100  user TESTER`,
+          `PAGE Stock (#${APP})`,
+          `sap.m.Input id=__input2 "Batch": value=""`,
+          `POPUP sap.m.Dialog id=__dialog1 "Select Material": title="Select Material"`,
+          `  sap.m.Input id=__input4 "Material": value=""`,
+          `  sap.m.Input id=__input6 "Batch": value=""`,
+          ...(popover ? [`POPUP sap.m.Popover id=__popover1`, `  sap.m.StandardListItem id=__item3 title="TG11"`] : []),
+        ].join("\n"),
+      );
+    const inDialog: SapTest["steps"][number] = { action: { do: "set", id: "__input9" }, on: { popup: "popup2" }, target: { id: "__input9", type: "field", label: "Batch", ui5: "sap.m.Input", popup: "Select Material" } };
+    const onPage: SapTest["steps"][number] = { action: { do: "set", id: "__input9" }, on: { popup: "popup1" }, target: { id: "__input9", type: "field", label: "Batch", ui5: "sap.m.Input" } };
+    for (const popover of [false, true]) {
+      expect(fioriControl(view(popover), inDialog, "__input9")).toEqual({ id: "__input6" });
+      expect(fioriControl(view(popover), onPage, "__input9")).toEqual({ id: "__input2" });
+    }
+  });
+
+  test("a label is compared with its numbers: only a count in parentheses is set aside", () => {
+    const screen = parseScreen(
+      [
+        `FIORI  ${APP}  system ZTS/100  user TESTER`,
+        `PAGE Stock (#${APP})`,
+        `sap.m.Button id=__button9 text="Order 4500000002"`,
+        `sap.m.Link id=__link3 text="Plant 1010"`,
+        `sap.m.Button id=__button4 text="Items (4)"`,
+      ].join("\n"),
+    );
+    const step = (label: string, ui5: string, type: string): SapTest["steps"][number] => ({ action: { do: "press", id: "__x1" }, target: { id: "__x1", type, label, ui5 } });
+    expect(fioriControl(screen, step("Order 4500000001", "sap.m.Button", "button"), "__x1")).toMatchObject({ why: expect.stringContaining('no button "Order 4500000001" on the page now') });
+    expect(fioriControl(screen, step("Plant 1710", "sap.m.Link", "text"), "__x1")).toMatchObject({ why: expect.stringContaining("nothing was sent") });
+    expect(fioriControl(screen, step("Items (3)", "sap.m.Button", "button"), "__x1")).toEqual({ id: "__button4" });
   });
 });
 
@@ -332,7 +391,9 @@ describe("the guard judges the control found (two-way)", () => {
 
 describe("the recorder's hints", () => {
   test("a step on a generated id with no label to find it by is named at stop", () => {
-    const t = { format: "sap-gui-test/1", name: "t", recorded: { at: "x", surface: "fiori" }, start: {}, variables: {}, steps: [{ action: OPEN }, { action: { do: "press", id: "__button7" }, target: { id: "__button7", type: "button" } }, { action: { do: "press", id: "__button8" }, target: { id: "__button8", type: "button", label: "OK" } }] } as SapTest;
-    expect(hints(t).join(" ")).toContain("Step 2 acts on an id UI5 numbers anew on each load, on a control without a label");
+    const t = { format: "sap-gui-test/1", name: "t", recorded: { at: "x", surface: "fiori" }, start: {}, variables: {}, steps: [{ action: OPEN }, { action: { do: "press", id: "__button7" }, target: { id: "__button7", type: "button", ui5: "sap.m.Button" } }, { action: { do: "press", id: "__button8" }, target: { id: "__button8", type: "button", label: "OK", ui5: "sap.m.Button" } }, { action: { do: "set", id: "__input4", value: "x" } }, { action: { do: "press", id: "__button5" }, target: { id: "__button5", type: "button", label: "OK" } }] } as SapTest;
+    const said = hints(t).join(" ");
+    expect(said).toContain("Step 2 acts on an id UI5 numbers anew on each load, on a control without a label");
+    expect(said).toContain("Steps 4, 5 act on an id UI5 numbers anew on each load, on a control that was not in view when recorded: a replay refuses them and sends nothing");
   });
 });
