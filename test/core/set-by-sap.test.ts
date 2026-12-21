@@ -306,7 +306,7 @@ describe("Views: what SAP set, first seen again after a section select, a tab or
 
   test("a field never seen before on the page is not marked", () => {
     const v = new Views();
-    v.present("s", B.replace("Purchasing | MRP Data (selected)", "Purchasing | MRP Data (selected)"), true);
+    v.present("s", B, true);
     after(v, plantPage({ section: "MRP Data", group: "002", mrp: "002", auto: true }), { do: "set", id: "MRPResponsible::Field-input", value: "002" }, { do: "key", key: "Enter" });
     expect(after(v, C, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
   });
