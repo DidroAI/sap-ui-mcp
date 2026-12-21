@@ -12,6 +12,9 @@
  *   hint    each text view also holds hidden text for screen readers before the node's text
  *   named   the node state only in sStatus; no nodeindexes; the tree does not name its scrollbar, which names the
  *           tree in sScrolledElementId, and whose object does not say where it is (only its lsdata does)
+ *   twins   two more folders "Deep Tree" at the end of the user menu, below the first screen (as the reporter's menu has)
+ *   part    the page holds only the lines it draws
+ *   many    400 more reports at the end of the user menu
  * Modes combine with "+" ("held+named").
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
@@ -20,6 +23,8 @@ import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { severalFit } from "../src/webgui/trees.js";
+import { Masker } from "../src/core/mask.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -47,6 +52,8 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
     node('0000000020', 'Display Material'),
     node('0000000021', 'Tools', [node('0000000022', 'Tool One'), node('0000000023', 'Tool Two')]),
   ]);
+  if (has('twins')) root.kids.push(node('0000000031', 'Deep Tree', [node('0000000032', 'Second Level')]), node('0000000041', 'Deep Tree', [node('0000000042', 'Third Level')]));
+  if (has('many')) for (var m = 1; m <= 400; m++) root.kids.push(node('X' + m, 'Extra ' + m));
   root.open = true;
   function lines() { var out = []; [fav, root].forEach(function (top) { (function walk(n, lv) { out.push({ n: n, lv: lv }); if (n.kids && n.open) n.kids.forEach(function (c) { walk(c, lv + 1); }); })(top, 0); }); return out; }
   function note(x) { window.log = (window.log || []).concat(x); }
@@ -82,6 +89,7 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
     var now = {};
     for (var i = 0; i < ls.length; i++) {
       var hidden = i < first || i >= first + SHOW;
+      if (has('part') && hidden) continue;
       now[i] = row(i, ls[i], true, false);
       out += row(i, ls[i], hidden, false);
       if (has('dup') && ls[i].n.key) out += row(i, ls[i], true, true);
@@ -206,6 +214,172 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
     expect(await logged()).toEqual(["exp 0000000006"]);
   });
 
+  const three = `tree path: "Deep Tree" fits 3 nodes under "${ROOT}": key "0000000002" (row 2), key "0000000031" (row 8), key "0000000041" (row 9). Write the key of the one meant as this step of "path".`;
+  // "part": on main the walk stopped at the first page with a hit, and opened the first "Deep Tree" with no word of the others.
+  for (const mode of ["twins", "twins+part", "twins+part+named"]) {
+    test(`${mode}: folders of one name are listed with their keys, and each key works as the step`, async () => {
+      await show(mode);
+      expect(await fails({ do: "tree", path: [ROOT, "Deep Tree"], how: "expand" })).toBe(three);
+      expect(await logged()).toEqual([]);
+      expect(await fails({ do: "tree", path: ["Deep Tree"], how: "expand" })).toBe(three.replace(`under "${ROOT}"`, "in the tree"));
+      for (const key of [...three.matchAll(/key "([^"]+)"/g)].map((m) => m[1] as string)) {
+        await show(mode);
+        expect(await fails({ do: "tree", path: [ROOT, key], how: "expand" })).toContain(`: node ${key}`);
+        expect(await logged()).toEqual([`exp ${key}`]);
+        await show(mode);
+        expect(await fails({ do: "tree", path: [key], how: "expand" })).toContain(`: node ${key}`);
+        expect(await logged()).toEqual([`exp ${key}`]);
+        await show(mode);
+        const node = await fails({ do: "tree", node: key, how: "expand" });
+        // Without its index, a page that holds only the lines it draws knows no node by key until it is scrolled to.
+        if (mode.includes("named") && key !== "0000000002") expect(node).toContain(`no node ${key}`);
+        else expect(await logged()).toEqual([`exp ${key}`]);
+      }
+      await show(mode);
+      expect(await fails({ do: "tree", path: [ROOT, "0000000031", "Second Level"], how: "select" })).toContain("ok: tree select 0000000032");
+    });
+  }
+
+  test("a part of a text that fits nodes of different texts: texts and keys, and the whole text works", async () => {
+    await show("fps03");
+    await act({ do: "tree", node: "0000000009", how: "expand" });
+    const e = await fails({ do: "tree", path: [ROOT, "APIs", "API"], how: "select" });
+    expect(e).toBe('tree path: "API" fits 2 nodes under "APIs": "APIs for Partners" key "0000000011" (row 6), "API Hub" key "0000000012" (row 7). Write the whole text of the one meant, or its key, as this step of "path".');
+    expect(await fails({ do: "tree", path: [ROOT, "APIs", "API Hub"], how: "select" })).toContain("ok: tree select 0000000012");
+    expect(await fails({ do: "tree", path: [ROOT, "APIs", "0000000012"], how: "select" })).toContain("ok: tree select 0000000012");
+  });
+
+  test("part: the one node of its name is taken after the rest was read, also from a tree scrolled past it", async () => {
+    await show("part");
+    await act({ do: "tree", node: "0000000013", how: "expand" });
+    await act({ do: "scroll", to: "last" });
+    expect(await fails({ do: "tree", path: [ROOT, "Deep Tree", "Level Two"], how: "select" })).toStartWith(`ok: tree select 0000000003 (path ${ROOT} > Deep Tree > Level Two)\n`);
+    expect(await logged()).toEqual(["exp 0000000013", "exp 0000000002"]);
+  });
+
+  test("part+many: a tree too long to read whole: the answer says which node was taken and what was not read", async () => {
+    await show("part+many");
+    const r = await act({ do: "tree", path: [ROOT, "Deep Tree"], how: "expand" });
+    expect(r).toMatch(/: node 0000000002 \("Deep Tree": took node 0000000002, row 2; the rows from \d+ on were not all read, and another node may fit\)/);
+    // A part of a text is not taken while a node further down may be the one meant.
+    await show("part+many");
+    expect(await fails({ do: "tree", path: [ROOT, "Deep"], how: "expand" })).toMatch(/^tree path: "Deep" fits "Deep Tree" key "0000000002" \(row 2\), but the rows from \d+ on were not all read\. Write its whole text or key as this step of "path"/);
+    expect(await logged()).toEqual([]);
+  });
+
+  // Lines of the tree in the page: `kids` per folder under the user menu, all open, the page at the tree's end.
+  const grown = (kids: [string, string][][], scroll = true) =>
+    page.evaluate(
+      ({ kids, scroll }) => {
+        const w = window as unknown as { root: { kids: unknown[] }; node: (k: string, t: string, c?: unknown[]) => { open: boolean }; draw: () => void; bar: { pos: number } };
+        w.root.kids = kids.map((list, i) => {
+          const f = w.node(`F${i}`, `Folder ${i}`, list.map(([k, t]) => w.node(k, t)));
+          f.open = true;
+          return f;
+        });
+        w.bar.pos = scroll ? 10_000 : 1;
+        w.draw();
+      },
+      { kids, scroll },
+    );
+  const fill = (p: string, n: number) => Array.from({ length: n }, (_, i): [string, string] => [`${p}${i}`, `Item ${p}${i}`]);
+
+  test("part: lines past an unread gap are not taken for nodes of the parent (review)", async () => {
+    await show("part");
+    await grown([fill("A", 400), [...fill("B", 20), ["G", "Goal"]]]);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0", "Goal"], how: "double" })).toMatch(/no node "Goal" under "Folder 0".* The rows from \d+ on were not all read\./);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0", "G"], how: "double" })).toContain("not all read");
+    expect(await logged()).toEqual([]);
+  });
+
+  test("part: a key far down goes before a text that holds it, and a key that is also a text is asked about (review)", async () => {
+    await show("part");
+    await grown([[["A1", "Area K99"], ...fill("K", 120), ["Z", "K7"]]], false);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0", "K99"], how: "select" })).toContain("ok: tree select K99");
+    await show("part");
+    await grown([[["12", "First"], ...fill("K", 30), ["Z", "12"]]], false);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0", "12"], how: "double" })).toContain('"12" fits 2 nodes under "Folder 0": "First" key "12"');
+    expect(await logged()).toEqual([]);
+  });
+
+  test("part: an open last node is on screen after the walk (review)", async () => {
+    await show("part");
+    await grown([[["A1", "First"]], fill("B", 40)], false);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0"], how: "expand" })).toContain("node F0");
+    expect(await look()).toContain("Folder 0  {node F0}");
+    // Also when an earlier step turned the pages (no index).
+    await show("part+named");
+    await grown([[["A1", "First"]], fill("B", 40)], false);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 0"], how: "expand" })).toContain("node F0");
+    expect(await look()).toContain("Folder 0  {node F0}");
+  });
+
+  test("part: a second top node far down is compared; one of another name leaves no note (review)", async () => {
+    for (const name of [ROOT, "Favorites"]) {
+      await show("part");
+      await page.evaluate((text) => {
+        const w = window as unknown as { fav: { open: boolean; kids: unknown[] }; root: { text: string }; node: (k: string, t: string) => unknown; draw: () => void };
+        for (let i = 0; i < 200; i++) w.fav.kids.push(w.node(`V${i}`, `Entry ${i}`));
+        w.fav.open = true;
+        w.root.text = text;
+        w.draw();
+      }, name);
+      const r = await fails({ do: "tree", path: ["Favorites"], how: "select" });
+      if (name === ROOT) {
+        expect(r).toContain("ok: tree select Favo");
+        expect(r).not.toContain("not all read");
+      } else expect(r).toContain('"Favorites" fits 2 nodes at the top of the tree: key "Favo" (row 0), key "Root" (row 203).');
+    }
+  });
+
+  test("part: a tree that cannot be scrolled to a row: a node on screen is still found, and the answer says what was not read (review)", async () => {
+    await show("part+many");
+    await act({ do: "scroll", to: 5 });
+    await page.evaluate(() => {
+      delete (window as unknown as { UCF_Scrollbar: { prototype: Record<string, unknown> } }).UCF_Scrollbar.prototype.scrollToPosition;
+    });
+    expect(await fails({ do: "tree", path: ["Tools"], how: "select" })).toMatch(/ok: tree select 0000000021 .*the rows from 0 on were not all read/s);
+  });
+
+  test("nodes without a key: the walk does not click another one with the same text (review)", async () => {
+    await show("named");
+    await grown([[["", "Store"]], [["", "Store"]]], false);
+    expect(await fails({ do: "tree", path: [ROOT, "Folder 1", "Store"], how: "double" })).toContain('"Store" (row 5) has no key on this page, and row 3 starts with the same text');
+    expect(await logged()).toEqual([]);
+  });
+
+  test("a key that is a part of another node's text names its node, not that one", async () => {
+    await show("many");
+    // "X5" is a key below the top; the top node's text is made to hold it.
+    await page.evaluate(() => {
+      const tv = document.querySelector('tr[dddata^="Favo#"] [data-node]') as HTMLElement;
+      tv.setAttribute("lsdata", '{"sText":"Favorites X5"}');
+    });
+    expect(await fails({ do: "tree", path: ["X5"], how: "select" })).toContain("ok: tree select X5");
+  });
+
+  test("severalFit: more nodes than listed, nodes without a key, a step that is one node's key and another's text", () => {
+    const row = (at: number, key: string, text: string, depth = 1) => ({ at, key, text, depth, state: "", drawn: true });
+    const many = Array.from({ length: 13 }, (_, i) => row(i + 1, `K${i + 1}`, "Deep Tree"));
+    const e = severalFit("deep tree", many, "at the top of the tree", true);
+    expect(e).toContain("fits at least 13 nodes at the top of the tree: ");
+    expect(e).toContain('key "K10" (row 10) and 3 more. Write the key');
+    expect(severalFit("Store", [row(1, "", "Store"), row(3, "", "Store")], "in the tree")).toBe(
+      'tree path: "Store" fits 2 nodes in the tree: row 1, row 3. This page gives them no key, so they cannot be told apart here: ask the user to open the one meant.',
+    );
+    expect(severalFit("Sto", [row(1, "", "Store B"), row(3, "", "Store")], "in the tree")).toContain("cannot be told apart here");
+    expect(severalFit("7", [row(1, "7", "Seven"), row(2, "3", "7")], "at the top of the tree")).toContain('Scroll to the row of the one meant, then give its key as "node", without "path".');
+  });
+
+  test("SAP_MASK_FIELDS: a learned value is hidden in the error's texts and keys", () => {
+    const masker = new Masker(["reserved"]);
+    masker.text('shell  tree  2 nodes shown; columns: Structure | Reserved\n  Plant A | 312,000  {node 01}');
+    const row = (at: number, key: string, text: string) => ({ at, key, text, depth: 1, state: "", drawn: true });
+    const e = masker.text(severalFit("Plant", [row(1, "01", "Plant 312,000"), row(2, "312,000", "Plant B")], "at the top of the tree"));
+    expect(e).not.toContain("312,000");
+    expect(e).toContain('"Plant [masked]" key "01" (row 1), "Plant B" key "[masked]" (row 2)');
+  });
+
   test("hint: the node's text is the one its lsdata holds (sText), not the hidden text before it", async () => {
     await show("hint");
     await act({ do: "tree", node: "0000000009", how: "expand" });
@@ -255,12 +429,13 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
       const j = await webguiAssessInFrame(f(), action);
       return [j.risk, decide(off, action, j, false, false).run];
     };
-    for (const mode of ["fps03", "stale", "dup", "named"]) {
+    for (const mode of ["fps03", "stale", "dup", "named", "twins+part"]) {
       await show(mode);
       for (const a of [
         { id: SHORT, do: "tree", node: "0000000013", how: "expand" },
         { id: SHORT, do: "tree", node: "0000000013", how: "collapse" },
         { id: SHORT, do: "tree", path: [ROOT, "Deep Tree"], how: "expand" },
+        { id: SHORT, do: "tree", path: [ROOT, "0000000002"], how: "expand" },
         { id: SHORT, do: "scroll", to: "next" },
       ])
         expect(await judged(a)).toEqual(["read", true]);

@@ -153,6 +153,11 @@ if (real) {
   check("a path expands each node down to the last", !r.error && r.text.includes("Fields  {node 6}"), r.text.split("\n").slice(0, 3).join(" / "));
   r = await act({ do: "tree", path: "Partner > Roles" }, dialog);
   check("a path with a text no node has names the nodes there", r.error && r.text.includes('tree path: no node "Roles" under "Partner"; its nodes are "Functions".'), r.text.split("\n")[0]);
+  // Two nodes named "Fields": each with its key, and that key as the step takes the node (GitHub #273).
+  r = await act({ do: "tree", path: ["Fields"], how: "double" }, dialog);
+  check("a path step two nodes fit names their keys", r.error && r.text.includes('"Fields" fits 2 nodes in the tree: key "3", key "6". Write the key of the one meant as this step of "path".'), r.text.split("\n")[0]);
+  r = await act({ do: "tree", path: ["6"], how: "double" }, dialog);
+  check("the key of the error, as the path's step, names that node", r.text.includes("fake: DoubleClickItem [          6] Column1 in"), r.text.split("\n").find((l) => l.includes("status")));
   // RoundTrips counts the last communication (1 before, 1 after), so it alone cannot say whether SAP heard it.
   r = await act({ do: "tree", id: "shell", node: "1", how: "double" }, dialog);
   check("a node SAP did not hear is double-clicked on its text with RoundTrips as it was", r.text.includes("fake: DoubleClickItem [          1] Column1 in"), r.text.split("\n").find((l) => l.includes("status")));
@@ -198,6 +203,8 @@ WScript.Echo "found[" & NodeAtPath(tree, "Sales and Distribution > Basic > Log o
 On Error Resume Next
 NodeAtPath tree, "Sales and Distribution > i", False
 WScript.Echo "two: " & Err.Description
+Err.Clear
+WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sales and Distribution > 4", False) & "]"
 `;
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
@@ -207,6 +214,7 @@ WScript.Echo "two: " & Err.Description
     const out = spawnSync("cscript", ["//nologo", file], { encoding: "utf8" });
     const said = `${out.stdout}${out.stderr}`.trim();
     check("the VBS export finds a path by item texts and a step's start, and expands no leaf", said.startsWith("found[ 3] expand[ 1]expand[ 2]\n") || said.startsWith("found[ 3] expand[ 1]expand[ 2]\r\n"), said);
+    check("the VBS export takes a node's key as a step", said.includes("key[ 3][ 4]"), said);
     check("the VBS export refuses a step two nodes fit", /two: no single tree node "i" on the path/.test(said), said);
   }
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");

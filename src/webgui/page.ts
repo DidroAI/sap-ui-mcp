@@ -2117,9 +2117,10 @@ export interface TreeRow {
  * The nodes tree `sid` holds in the page, drawn or not, in their order, and
  * how many lines the tree has (its scrollbar's count; the nodes held when it
  * has none). For a walk down a path of node texts and for what an expand
- * showed (reader.ts). A text when there is no such tree.
+ * showed (reader.ts). `tops`: the lines of the top nodes, when the tree
+ * indexes every line. A text when there is no such tree.
  */
-export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; known: boolean } | string {
+export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; known: boolean; tops?: number[] } | string {
   // The same reading as extractLook's (each page function closes over nothing).
   const nodeState = (hic: Element | undefined): string => {
     if (!hic) return "?";
@@ -2163,10 +2164,22 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   const box = root.getBoundingClientRect();
   // How many lines the tree has: its scrollbar's count (key 10, or iItemCount where the page names its keys), else
   // the nodes it indexes. NaN when neither says.
-  const bar = document.getElementById(root.getAttribute("vsbid") ?? "");
+  // The bar the tree names (vsbid), else the vertical one whose lsdata names the tree, as the view finds it.
+  const owner = (e: Element) => {
+    const m = /[{,]\s*"?(?:6|sScrolledElementId)"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "");
+    return (m?.[1] ?? m?.[2] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_x, h) => String.fromCharCode(parseInt(h, 16)));
+  };
+  const named = document.getElementById(root.getAttribute("vsbid") ?? "");
+  const bar =
+    named?.getAttribute("ct") === "SCB"
+      ? named
+      : Array.from(document.querySelectorAll("[ct='SCB']")).find((e) => owner(e) === root.id && !/HORIZONTAL/.test(`${e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? ""} ${e.getAttribute("scd") ?? ""}`));
   const barLs = bar?.getAttribute("ct") === "SCB" ? (bar.getAttribute("lsdata") ?? bar.getAttribute("data-ls") ?? "") : "";
   const counted = Number(/[{,]\s*"?(?:10|iItemCount)"?\s*:\s*(\d+)/.exec(barLs)?.[1] ?? 0);
   const lines = Math.max(counted, keys.length) || NaN;
+  // The third value of a line in the index is -1 for a top node.
+  const third = execAll(/nodeindexes:\[(.*?)\]\]/.exec(ls)?.[1] ?? "", /\['(?:[^'\\]|\\.)*',\s*-?\d+,\s*(-?\d+)/g).map((x) => Number(x[1]));
+  const tops = third.length === lines && third[0] === -1 ? third.flatMap((d, at) => (d === -1 ? [at] : [])) : undefined;
   // A text view's text as its lsdata holds it (key 0, or sText where the page names its keys); undefined when it holds none.
   const lsText = (e: Element): string | undefined => {
     const m = /[{,]\s*["']?(?:0|sText)["']?\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/.exec(e.getAttribute("lsdata") ?? "");
@@ -2258,7 +2271,7 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
     else if (known) r.state = "";
     else if (held || r.at + 1 >= total) r.shut = true;
   });
-  return { rows, total, known };
+  return { rows, total, known, ...(tops ? { tops } : {}) };
 }
 
 /**

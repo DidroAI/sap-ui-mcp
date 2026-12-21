@@ -228,7 +228,7 @@ End Function
 Function NodeAtPath(tree, path, expandLast)
    ' Each text names a node under the one before (the first may name one lower down): its whole text, else the one
    ' node whose text starts with it, else the one whose text holds it, as the server matches. A node's text is its
-   ' own, else its first item with a text (SPRO keeps it there).
+   ' own, else its first item with a text (SPRO keeps it there). A node's key names it too.
    parent = ""
    steps = Split(path, " > ")
    For i = 0 To UBound(steps)
@@ -248,7 +248,12 @@ Function PathStep(tree, parent, want, under)
    For m = 0 To 2
       hits = 0
       For Each k In tree.GetAllNodeKeys
-         If Not under Or Trim(tree.GetParent(k)) = Trim(parent) Then
+         inside = (Not under)
+         If under Then inside = (Trim(tree.GetParent(k)) = Trim(parent))
+         If m = 0 And (inside Or parent = "") And KeyText(k) = KeyText(want) Then
+            hits = hits + 1
+            hit = k
+         ElseIf inside Then
             t = LCase(NodeText(tree, k))
             If (m = 0 And t = want) Or (m = 1 And Left(t, Len(want)) = want) Or (m = 2 And InStr(t, want) > 0) Then
                hits = hits + 1
@@ -259,6 +264,13 @@ Function PathStep(tree, parent, want, under)
       If hits = 1 Then PathStep = hit
       If hits > 0 Then Exit Function
    Next
+End Function
+
+Function KeyText(k)
+   KeyText = LCase(Trim(k))
+   Do While InStr(KeyText, "  ") > 0
+      KeyText = Replace(KeyText, "  ", " ")
+   Loop
 End Function
 
 Function NodeText(tree, k)

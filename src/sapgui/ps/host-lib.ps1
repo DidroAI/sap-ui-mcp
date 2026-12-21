@@ -662,7 +662,7 @@ function Text-Column($o, [string]$node) {
   ''
 }
 
-# Walks a tree down a path of node texts (" > " between them): each text names a node among the children of the one
+# Walks a tree down a path of node texts or keys (" > " between them): each names a node among the children of the one
 # before (the first may name one below the top), and each but the last is expanded, the last too with $expandLast.
 # Returns the last node's key. NO_NODE with the nodes there when a text names none or several.
 function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
@@ -679,8 +679,10 @@ function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
       try { $p = [string](G $o 'GetParent' @($k)) } catch { $p = '' }
       if ($p.Trim() -eq $parent.Trim()) { [void]$kids.Add($k) }
     }
-    $hit = Tree-Pick $o $kids $want
-    if ($null -eq $hit -and $i -eq 0) { $hit = Tree-Pick $o $keys $want }
+    $keyed = $kids
+    if ($i -eq 0) { $keyed = $keys }
+    $hit = Tree-Pick $o $kids $want $keyed
+    if ($null -eq $hit -and $i -eq 0) { $hit = Tree-Pick $o $keys $want $keys }
     $where = 'at the top of the tree'
     if ($parent) { $where = "under `"$parentText`"" }
     if ($null -eq $hit) {
@@ -691,9 +693,8 @@ function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
       throw "NO_NODE: tree path: no node `"$($steps[$i])`" $where; its nodes are $($names -join ', ').$so"
     }
     if ($hit -is [System.Collections.IList]) {
-      $names = New-List
-      foreach ($k in $hit) { [void]$names.Add('"' + (Node-Text $o $k) + '"') }
-      throw "NO_NODE: tree path: `"$($steps[$i])`" fits $($hit.Count) nodes ${where}: $($names -join ', '). Write the whole text of the one meant"
+      foreach ($k in $hit) { if (-not $kids.Contains($k)) { $where = 'in the tree' } }
+      throw "NO_NODE: tree path: `"$($steps[$i])`" fits $($hit.Count) nodes ${where}: $(Tree-Several $o $hit $want)"
     }
     $last = $i -eq ($steps.Count - 1)
     $folder = $false
@@ -716,16 +717,46 @@ function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
   $parent
 }
 
+# The nodes that fit a step, each with its key as a path step takes it (and its text, when that is not the step's own),
+# then what to write: the whole text only when the texts differ (GitHub #273; webgui/trees.ts severalFit).
+function Tree-Several($o, $hits, [string]$want) {
+  $texts = New-List
+  $same = $true
+  $isKey = $false
+  foreach ($k in $hits) {
+    $t = Norm-Text (Node-Text $o $k)
+    if ($t -ne $want) { $same = $false }
+    # One node's key and another one's text, or a key with ">", which parts the steps: only "node" takes it.
+    if ((Norm-Text $k) -eq $want -or $k.Contains('>')) { $isKey = $true }
+    if (-not $texts.Contains($t)) { [void]$texts.Add($t) }
+  }
+  $names = New-List
+  foreach ($k in $hits) {
+    if ($names.Count -ge 10) { break }
+    $key = 'key "' + $k.Trim() + '"'
+    if ($same) { [void]$names.Add($key) } else { [void]$names.Add('"' + (Node-Text $o $k) + '" ' + $key) }
+  }
+  $more = ''
+  if ($hits.Count -gt $names.Count) { $more = " and $($hits.Count - $names.Count) more" }
+  $advice = 'Write the key of the one meant as this step of "path"'
+  if ($isKey) { $advice = 'Give the key of the one meant as "node", without "path"' }
+  elseif ($texts.Count -eq $hits.Count) { $advice = 'Write the whole text of the one meant, or its key, as this step of "path"' }
+  "$($names -join ', ')$more. $advice"
+}
+
 # The node of $keys a text names: the same text, else the only one that starts with it, else the only one that holds
-# it (a key as the view shows it counts as its text). $null for none; the list of them when several fit.
-function Tree-Pick($o, $keys, [string]$want) {
+# it. $null for none; the list of them when several fit. $keyed: where a key is looked for (the first step may name a
+# node below the top): a node with that very key goes before a text that only holds it.
+function Tree-Pick($o, $keys, [string]$want, $keyed) {
   $texts = @{}
   foreach ($k in $keys) { $texts[$k] = Norm-Text (Node-Text $o $k) }
   foreach ($mode in 'same', 'starts', 'holds') {
     $hits = New-List
+    if ($mode -eq 'same') { foreach ($k in $keyed) { if ((Norm-Text $k) -eq $want) { [void]$hits.Add($k) } } }
     foreach ($k in $keys) {
+      if ($hits.Contains($k)) { continue }
       $t = $texts[$k]
-      $fits = switch ($mode) { 'same' { $t -eq $want -or (Norm-Text $k) -eq $want } 'starts' { $t.StartsWith($want) } 'holds' { $t.Contains($want) } }
+      $fits = switch ($mode) { 'same' { $t -eq $want } 'starts' { $t.StartsWith($want) } 'holds' { $t.Contains($want) } }
       if ($fits) { [void]$hits.Add($k) }
     }
     if ($hits.Count -eq 1) { return [string]$hits[0] }
