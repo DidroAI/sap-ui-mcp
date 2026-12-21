@@ -304,8 +304,12 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       // The host is killed while it records: the next one deletes the script and says the recording is lost.
       const { file } = await rec.request("record-start", { session: sid }, 60_000);
       appendFileSync(join(scripts, file), typed);
-      rec.child.kill();
-      await new Promise((r) => rec.child.once("exit", r));
+      // An idle host does not keep this process alive (PsHost idle): it must, until its end is seen.
+      const dying = rec.child;
+      dying.ref();
+      const died = new Promise((r) => dying.once("exit", r));
+      dying.kill();
+      await died;
       check("recorder: a killed host leaves its script", existsSync(join(scripts, file)));
       rec.close();
       rec = newHost();
