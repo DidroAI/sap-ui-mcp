@@ -1231,7 +1231,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     });
   }
 
-  /** The screen once SAP is done with the step before it (at most 15 s), as the compact view. `first`: a view just read. */
+  /** The screen once SAP is done with the step before it (at most busyWaitMs, 15 s by default), as the compact view. `first`: a view just read. */
   async function settled(d: Driver, first?: string): Promise<string> {
     const until = Date.now() + busyWaitMs;
     let view = first ?? (await d.look({ compact: true }));

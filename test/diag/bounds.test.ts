@@ -249,9 +249,9 @@ describe("bounded work: what one message makes the decoder do", () => {
         [1, message([...screenHead({ title: "Tree" }), rfcItem(6, treeCall(chain(40_000, 80_000), "15")), END], { compress: true })],
       ]).screens;
     });
-    // Before, each node looked for its relative among all its siblings and moved the rest: 80,000 squared, minutes.
-    // About 0.2 s of CPU here: the bound leaves room for a slow runner and its GC threads, and still fails that.
-    expect(ms).toBeLessThan(4000);
+    // Before, each node looked for its relative among all its siblings and moved the rest: 80,000 squared, 4-7 s of CPU on a dev box.
+    // Now about 0.4 s there (0.6 s with the machine loaded); CPU time leaves out a busy runner's descheduling.
+    expect(ms).toBeLessThan(1500);
     const nodes = treeOf(screens[0]);
     expect(nodes.length).toBe(80_000);
     expect(nodes.every((n, i) => n.key === key(i) && n.depth === 0)).toBe(true);

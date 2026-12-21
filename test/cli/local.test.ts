@@ -154,8 +154,8 @@ describe("underLock across processes", () => {
     await holder.exited;
     const t = Date.now();
     expect(await underLock(lock, async () => "ran", { staleMs: 150, waitMs: 5000 })).toBe("ran");
-    // Taken once staleMs (150 ms) passed untouched, not at waitMs (5 s), where it gives up; the room is for a loaded runner.
-    expect(Date.now() - t).toBeLessThan(4000);
+    // Taken over once untouched for staleMs (150 ms), judged on two polls 25 ms apart: a few hundred ms. The room is for a loaded runner.
+    expect(Date.now() - t).toBeLessThan(3000);
     expect(lines(log)).toHaveLength(1);
   }, 20_000);
 });

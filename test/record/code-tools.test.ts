@@ -1081,8 +1081,8 @@ describe("the workflow checker", () => {
     const t = Date.now();
     // "more than 0 s": stopped by the 200 ms given, not by the checker's own minute (CHECK_MS).
     await expect(check({ task: "static", code: "" }, 200, new URL(`file://${hang}`))).rejects.toThrow("took more than 0 s and was stopped. Retry");
-    // Far under that minute, with room for a loaded runner that starts the worker slowly.
-    expect(Date.now() - t).toBeLessThan(30_000);
+    // Far under that minute: 200 ms, then the worker's stop, which a loaded runner can slow.
+    expect(Date.now() - t).toBeLessThan(10_000);
     await rm(dir, { recursive: true, force: true });
-  }, 40_000);
+  }, 20_000);
 });
