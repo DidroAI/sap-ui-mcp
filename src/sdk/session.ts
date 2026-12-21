@@ -707,7 +707,7 @@ export class Sap {
     if (!p) return undefined;
     const text = s.controls
       .filter((c) => c.window === p.id && (c.type === "label" || c.type === "text" || (c.type === "field" && /\(read-only\)/.test(c.rest))))
-      .map((c) => (c.type === "field" ? c.value : c.label || c.rest))
+      .map((c) => (c.type === "field" || c.type === "text" ? c.value : c.label || c.rest))
       .filter(Boolean)
       .join(" ")
       .replace(/\s+/g, " ")

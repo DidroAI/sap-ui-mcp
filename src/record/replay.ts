@@ -22,7 +22,7 @@ import { holdsPlaceholder, MASKED } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, commandFieldRefusal, decide, type Policy, preparedStep, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
+import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, preparedStep, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -57,7 +57,7 @@ export interface ReplayOptions {
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
    */
   verify?: boolean;
-  /** After a failure, leave the transaction with /n (default true). Unsaved input is dropped. */
+  /** After a failure, leave the transaction with /n (default true). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
   onStep?: (r: StepResult) => void;
@@ -156,8 +156,9 @@ export class GuardRefusal extends Error {
  * Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal.
  * `step`: the recorded step this is the action of; a write it reaches with writes off, that the recording marked as a
  * write too, is said as PREPARED (preparedStep). `onWrite`: called right before an action that may write is sent.
+ * `fresh`: a clean start's open (guard.ts asFresh), judged as any open.
  */
-async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void): Promise<string> {
+async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void, fresh = false): Promise<string> {
   let action = asked;
   // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
   const refuse = (why: string, risk?: string, prepared?: string) => {
@@ -192,15 +193,19 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   if (!verdict.run) throw refuse(verdict.refused, assessment.risk, prepared);
   // From here SAP has it: a write counts as sent even if the act then fails.
   if (assessment.risk === "commit" || marked) onWrite?.();
-  return driver.act(asJudged(action, assessment));
+  const acting = asJudged(action, assessment);
+  return driver.act(fresh ? asFresh(acting) : acting);
 }
 
 /** What the screen after a step must satisfy, beyond the marked checks. */
 function implicit(step: Step, screen: ParsedScreen, strict: boolean, r: StepResult, vars: Record<string, string> = {}): void {
   const was = step.after;
   const type = screen.status?.type;
-  // An error is a failure unless the recording ended this step on the same error.
-  if ((type === "E" || type === "A") && !(was?.status?.type === type && sameText(was.status.text, screen.status?.text ?? "", vars)))
+  // An error is a failure unless the recording ended this step on the same error. Fiori has no status bar: an error
+  // dialog or a field in error, each by itself.
+  if (screen.surface === "fiori") {
+    for (const e of screen.errors ?? []) if (!filled(was?.status?.text ?? "", vars).includes(e)) r.failures.push(`SAP reported an error: ${e}`);
+  } else if ((type === "E" || type === "A") && !(was?.status?.type === type && sameText(was.status.text, screen.status?.text ?? "", vars)))
     r.failures.push(`SAP reported an error in the status bar: ${screen.status?.text ?? ""}`);
   if (!was) return;
   const moved = (["transaction", "program", "screen"] as const).filter((k) => was[k] && screen[k] && was[k] !== screen[k]);
@@ -218,14 +223,17 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
   return new RegExp(`^${shape}$`).test(screen.status.text ?? "");
 }
 
-/** Does a recorded text, its variables filled in, say what SAP says now? */
-function sameText(recorded: string, now: string, vars: Record<string, string>): boolean {
+/** A recorded text with its variables filled in; as written when one has no value. */
+function filled(recorded: string, vars: Record<string, string>): string {
   try {
-    return fill(recorded, vars) === now;
+    return fill(recorded, vars);
   } catch {
-    return false;
+    return recorded;
   }
 }
+
+/** Does a recorded text, its variables filled in, say what SAP says now? */
+const sameText = (recorded: string, now: string, vars: Record<string, string>): boolean => filled(recorded, vars) === now;
 
 /**
  * A window SAP showed that the recording does not have at this point, and
@@ -281,6 +289,12 @@ const editable = (c: Control) => (c.type === "field" || c.type === "dropdown" ||
 /** What to do about the window in front, when it is one the replay may meet without a recording of it. */
 export function detour(screen: ParsedScreen): Detour | undefined {
   const pop = popupOf(screen);
+  // Fiori: a dialog is never answered by the replay. A popover or a list of suggestions asks nothing, and an error
+  // dialog is said as the error it is (`implicit`).
+  if (screen.surface === "fiori") {
+    const dialog = pop && screen.controls.some((c) => c.window === pop.id && c.type === "popup" && c.ui5?.endsWith("Dialog") && !c.rest.includes("(error)"));
+    return dialog ? { kind: "stop", what: `popup "${pop.title}"` } : undefined;
+  }
   if (pop) {
     const mine = screen.controls.filter((c) => c.window === pop.id);
     const words = mine
@@ -310,6 +324,12 @@ export function detour(screen: ParsedScreen): Detour | undefined {
   }
   return undefined;
 }
+
+/** Is this the intent of a launchpad app a replay can open at its start: not a transaction's or Web Dynpro's, which need more than their intent. */
+export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^Shell-start/i.test(intent);
+
+/** Buttons that close a Fiori dialog and choose nothing, in the languages the Fiori rules know (fiori/risk.ts DECLINE_LABEL). */
+const CLOSES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar)$/i;
 
 /** Is the screen where the step was recorded to lead? Only what the recording holds is compared. */
 function asRecorded(step: Step, screen: ParsedScreen, vars: Record<string, string>): boolean {
@@ -431,8 +451,62 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
 
   /** A clean start: popups left open are closed, and the recording's first transaction is opened fresh. */
   const readNow = () => read(driver, options.pollMs);
+  /** Fiori: closes the popups open now, each with Escape, else with its Cancel or Close, through the guard. Stops at one that stays. */
+  const closeFioriPopups = async (at: ParsedScreen, say: (what: string) => void): Promise<ParsedScreen> => {
+    let screen = at;
+    for (let i = 0; i < MAX_DETOURS; i++) {
+      const pop = popupOf(screen);
+      if (!pop) break;
+      const open = screen.windows.length;
+      let how = "closed it with Escape";
+      await guarded(driver, policy, normalizeAction({ do: "key", key: "Escape" }));
+      screen = await readNow();
+      const top = popupOf(screen);
+      const button = top && screen.windows.length >= open ? screen.controls.find((c) => c.window === top.id && c.type === "button" && CLOSES.test(c.label.trim())) : undefined;
+      if (button) {
+        await guarded(driver, policy, normalizeAction({ do: "press", id: button.id }));
+        how = `pressed ${button.label}`;
+        screen = await readNow();
+      }
+      if (screen.windows.length >= open) break;
+      say(`popup "${pop.title}" was open: ${how}`);
+    }
+    return screen;
+  };
   const cleanStart = async (at: ParsedScreen): Promise<ParsedScreen> => {
     let screen = at;
+    // Fiori: popups closed, then the recording's app opened fresh, in the tab reloaded at its address: an open of the app
+    // already on screen does nothing, and the launchpad keeps apps with their filters (SAP-50, 2026-12-21).
+    if (info.surface === "fiori") {
+      const note = (what: string) => void (result.before ??= []).push(what);
+      const tour = () => {
+        if (screen.covered) throw new Abort("SAP Companion's Quick Tour covers the page, so nothing under it can be clicked. Close it with its own Close button (Escape does not close it), then run the replay again");
+      };
+      tour();
+      screen = await closeFioriPopups(screen, note);
+      const left = popupOf(screen);
+      if (left) throw new Abort(`a popup is open and the replay could not close it: "${left.title}". Answer it, then run the replay again`);
+      const first = test.steps[0]?.action;
+      const named = first?.do === "open" ? actionWith(first, vars).app : undefined;
+      const app = typeof named === "string" ? named : openable(test.start.transaction) ? `#${test.start.transaction}` : undefined;
+      if (!app) {
+        note("the recording names no launchpad app to open: it ran from the screen as it was");
+        return screen;
+      }
+      try {
+        await guarded(driver, policy, normalizeAction({ do: "open", app }), undefined, undefined, undefined, true);
+      } catch (e) {
+        // The first step opens that app: refused here, it is refused there, and the step says so.
+        if (!(e instanceof GuardRefusal) || named === undefined) throw e;
+        return screen;
+      }
+      screen = await readNow();
+      if (screen.logon) throw new Abort("the session is on the logon screen: log on first");
+      tour();
+      const intent = /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(app)?.[1];
+      if (openable(intent) && screen.transaction?.toLowerCase() !== intent.toLowerCase()) throw new Abort(`opening ${app} led to ${screen.transaction ?? "no launchpad app"}${screen.title ? ` "${screen.title}"` : ""}`);
+      return screen;
+    }
     // Web Dynpro: the recording's application, opened fresh at its first screen (what is open in the tab is dropped).
     if (info.surface === "webdynpro") {
       if (test.steps[0]?.action?.do === "open") return screen;
@@ -445,7 +519,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     // A popup left open blocks the command field: an Information popup is confirmed, any other is cancelled
     // (Cancel never saves; the /n that follows drops unsaved input, as every replay start does).
-    for (let i = 0; i < MAX_DETOURS && popupOf(screen) && info.surface !== "fiori"; i++) {
+    for (let i = 0; i < MAX_DETOURS && popupOf(screen); i++) {
       const d = detour(screen);
       const pass = d?.kind === "pass" && d.action;
       await guarded(driver, policy, pass ? (d.action as NormalizedAction) : normalizeAction({ do: "key", key: 12 }));
@@ -458,7 +532,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const opens = test.steps[0]?.action;
     const startsClean = opens?.do === "okcode" && /^\/n\S/i.test(String(opens.value ?? ""));
     const t = test.start.transaction;
-    if (!startsClean && t && !HOME.has(t.toUpperCase()) && info.surface !== "fiori") {
+    if (!startsClean && t && !HOME.has(t.toUpperCase())) {
       await guarded(driver, policy, normalizeAction({ do: "okcode", value: `/n${t}` }));
       screen = await readNow();
       if (strict && test.start.program && screen.program && (screen.program !== test.start.program || screen.screen !== test.start.screen))
@@ -715,8 +789,16 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     options.onStep?.(r);
   }
   // PREPARED stays on the write screen: its input is what the person saves.
-  if (failed && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "fiori" && info.surface !== "webdynpro")
-    await guarded(driver, policy, normalizeAction({ do: "okcode", value: "/n" })).catch(() => {});
+  if (failed && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "webdynpro") {
+    // Fiori: the popup it stopped on is closed, and the app left for the launchpad's home page. Input the launchpad knows of
+    // keeps the app open (its question is answered Cancel, fiori/driver.ts open), and a draft stays on the server.
+    if (info.surface === "fiori")
+      await readNow()
+        .then((s) => closeFioriPopups(s, () => {}))
+        .then((s) => (popupOf(s) || !openable(s.transaction) || /^Shell-home$/i.test(s.transaction) ? undefined : guarded(driver, policy, normalizeAction({ do: "open", app: "#Shell-home" }))))
+        .catch(() => {});
+    else await guarded(driver, policy, normalizeAction({ do: "okcode", value: "/n" })).catch(() => {});
+  }
   return finish();
 }
 

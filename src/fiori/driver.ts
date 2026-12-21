@@ -24,7 +24,7 @@ import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
+import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
@@ -33,7 +33,7 @@ import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdy
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -2258,6 +2258,8 @@ export class FioriDriver implements Driver {
       if (e instanceof ActionError) throw e;
       const m = (e as Error).message.split("\n")[0] ?? "";
       if (!/Timeout/.test(m)) throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${m}`);
+      if (await within(this.page.mainFrame().evaluate(companionTour).catch(() => false), 2000, false))
+        throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): SAP Companion's Quick Tour covers the page. Ask the user to close it with its own Close button (Escape does not close it), then try again.`);
       // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
       const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
@@ -2417,6 +2419,7 @@ export class FioriDriver implements Driver {
     const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
     if (listens) this.page.on("dialog", onDialog);
     try {
+      if (isFresh(action)) return await this.openFresh(app, dialogs, dialogSeen);
       const before = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
       let r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
       // A Web Dynpro app on screen stays at the object it shows, and the launchpad does not start it again for the same
@@ -2511,6 +2514,33 @@ export class FioriDriver implements Driver {
 
   /** How long open with a key waits for the app to start (ui5DeepLink), then for its list's filter bar (ui5FilterList). Tests shorten them. */
   keyWaitMs = { start: 20_000, filter: 10_000 };
+
+  /**
+   * The clean start of a replay (guard.ts asFresh): the tab reloaded at the app's address, so the app's filters, tokens
+   * and popups, and the apps the launchpad kept, are gone. Input the launchpad knows of is the user's to keep or lose:
+   * nothing is reloaded then, nor when the page asks before it goes (the question is dismissed, the page stays).
+   */
+  private async openFresh(app: string, dialogs: string[], dialogSeen: Promise<void>): Promise<string> {
+    const top = this.page.mainFrame();
+    const kept = `open ${app}: the page holds unsaved input, which a fresh start would lose, so nothing was opened. Save or discard that input first (the user decides), then run it again.`;
+    const shell = await within(top.evaluate(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container).catch(() => false), 3000, false);
+    if (!shell) throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad.");
+    if (await this.launchpadDirty()) throw new ActionError(kept);
+    const was = await top.evaluate(() => location.hash).catch(() => "");
+    const reload = this.reloadAt(app);
+    // Ends unheard when a dialog came first.
+    reload.catch(() => {});
+    const note = await Promise.race([reload, dialogSeen.then(() => undefined)]);
+    if (dialogs.length) {
+      if (dialogs.some(Boolean)) throw new ActionError(openDialogText(app, dialogs.filter(Boolean)));
+      // The page's own question before it goes has no text: the page stayed, and gets its address back.
+      await within(top.evaluate((h) => history.replaceState(history.state, "", h || "#"), was).catch(() => {}), 3000, undefined);
+      throw new ActionError(kept);
+    }
+    if (note === undefined) throw new ActionError(`open ${app}: the launchpad did not open it in the tab reloaded at its address. ${STUCK(app)}`);
+    this.wdaInput = this.wdaOwnOnly = false;
+    return `open ${app}, in the tab reloaded at its address; ${note}`;
+  }
 
   /**
    * After open with a key: the object's page, its route read from the app (ui5DeepLink), in display mode; else

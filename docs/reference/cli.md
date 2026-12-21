@@ -380,7 +380,7 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--session <ref>` | the session: number, id, system, transaction or surface, as in `sap_use`. Omitted: the first one found. An unavailable explicit target fails; list sessions and verify the intended id before retrying |
 | `--loose` | landing on another screen than recorded is a note, not a failure |
 | `--continue` | on a screen with a choice the recording does not have (availability control), press its neutral Continue and say so |
-| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped) |
+| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped); on Fiori, close the popups and open the launchpad's home page |
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 | `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass. With several files, 0 only when the one that stops is the last |

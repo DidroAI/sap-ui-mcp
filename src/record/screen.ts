@@ -15,12 +15,13 @@
  * the transaction, its configuration as the program, the `MESSAGES` line as
  * the status bar, and the windows are `main` and `popup1`, `popup2`...
  * Fiori has its own (a `FIORI <intent>` header, indented control lines,
- * `TOAST "..."`): only the header, the toasts and the text are read from it.
+ * `TOAST "..."`), read in fiori-screen.ts.
  * The DIAG method (SAP_GUI_METHOD=diag) has its own too, read in diag-screen.ts.
  */
 
 import { resolveWda, wdaHandles } from "../webdynpro/ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
+import { locateFiori, readFiori } from "./fiori-screen.js";
 import { endsWithId, isTableCell, lastSegment, parentId, tailHandle } from "../core/ids.js";
 
 export interface ScreenRef {
@@ -52,6 +53,8 @@ export interface Control {
   zone?: "area" | "bar";
   /** DIAG view, function keys and toolbar: the virtual key that does what the button does. */
   vkey?: number;
+  /** Fiori: the control's UI5 class ("sap.m.Dialog"). */
+  ui5?: string;
 }
 
 export interface ParsedScreen extends ScreenRef {
@@ -66,8 +69,12 @@ export interface ParsedScreen extends ScreenRef {
   method?: "diag";
   /** DIAG method: bytes were lost on the connection, so parts of this screen may be missing or old. */
   damaged?: boolean;
-  /** "webdynpro" when the view is a Web Dynpro screen's (its ids are stable ids and their handles). */
-  surface?: "webdynpro";
+  /** "webdynpro" when the view is a Web Dynpro screen's (its ids are stable ids and their handles); "fiori" for a native Fiori page (UI5 ids). */
+  surface?: "webdynpro" | "fiori";
+  /** Fiori: each error on the page, as its text: an error dialog, a field in error. `status` holds them too, type E. */
+  errors?: string[];
+  /** Fiori: SAP Companion's tour covers the page, so nothing on it can be clicked. */
+  covered?: boolean;
 }
 
 /** A window of the view: SAP GUI and Web GUI number them (wnd[0], wnd[1]), Web Dynpro names them (main, popup1). */
@@ -184,6 +191,9 @@ export function parseScreen(text: string): ParsedScreen {
       out.windows = frame.windows;
       out.controls = frame.controls;
       if (frame.status) out.status = frame.status;
+    } else {
+      const wda = lines.findIndex((l) => l.startsWith("WEBDYNPRO FRAME"));
+      readFiori(lines.slice(1, wda < 0 ? undefined : wda), out);
     }
     return out;
   }
@@ -323,6 +333,10 @@ export interface Located {
 export function locate(screen: ParsedScreen, id: string): Located | undefined {
   const cs = screen.controls;
   if (screen.surface === "webdynpro") return locateWda(screen, id);
+  if (screen.surface === "fiori") {
+    const control = locateFiori(cs, id);
+    return control ? { control, by: "exact" } : undefined;
+  }
   // The same id in two windows (a DIAG field name under a popup and on it): the top window's is the one an action reaches.
   const top = screen.windows.at(-1)?.id;
   const exacts = cs.filter((c) => c.id === id);
@@ -373,6 +387,8 @@ function locateWda(screen: ParsedScreen, id: string): Located | undefined {
  * path, a handle of a Web Dynpro stable id (a place id such as popup1/btn[0] has none).
  */
 export function handleOn(screen: ParsedScreen, id: string): string | undefined {
+  // Fiori: the driver names its handles (ui5.ts idsOf); a step or check keeps the one the agent wrote.
+  if (screen.surface === "fiori") return undefined;
   if (screen.surface !== "webdynpro") return tailHandle(screen.controls.map((c) => c.id), id);
   if (!id || /\[\d+\]$/.test(id)) return undefined;
   const h = wdaHandles(screen.controls.map((c) => c.id).filter((x) => x && !/\[\d+\]$/.test(x))).get(id);

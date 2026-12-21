@@ -154,13 +154,10 @@ describe("lab smoke checks, on the fakes", () => {
     await b.close();
   });
 
-  test("on Fiori the field check fails (the SDK reads no Fiori controls: backlog L3), so the run is not recorded", async () => {
+  test("on Fiori the fields read as shown (SAP-230); no view lists a table's cells one by one, so that check does not run", async () => {
     const o = await openFiori(ORDER_EN, "display");
     const sap = await sapOn("fiori", o);
-    const results = await smoke(sap);
-    expect(statusOf(results)).toMatchObject({ [READ_CHECKS[0] as string]: "fail", [READ_CHECKS[1] as string]: "not run" });
-    expect(results.find((r) => r.check === READ_CHECKS[0])?.detail).toContain('soldTo shows "1000", the SDK found no such field');
-    expect(notRecordable(results)).toContain("checks failed");
+    expect(statusOf(await smoke(sap))).toMatchObject({ [READ_CHECKS[0] as string]: "ok", [READ_CHECKS[1] as string]: "not run" });
     await sap.close();
   });
 });

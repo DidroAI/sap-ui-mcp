@@ -240,31 +240,14 @@ export async function openFiori(s: Scenario, at: FioriPlace): Promise<Opened & {
   return { driver, world, sent: () => world.inputs, close: async () => {} };
 }
 
-/** The SDK's readers find no control on a Fiori view: record/screen.ts `parseScreen` reads its app, toasts and text only. */
-const NO_CONTROLS = "the SDK reads no fields, buttons or popups from a Fiori view (parseScreen reads its app, toasts and text only; backlog L3)";
 const NO_ROWS = "a Fiori table read alone gives its rows for a range only (UI5 loads rows as they are needed): sap.grid(id).state() has none, state({ from, to }) and cell() read them";
-const NO_TITLE = "sap.screen() has no title on Fiori (the PAGE line is not read)";
 /** "No" in a dialog is not among the buttons Fiori's rules know to be safe (Cancel, Discard): rated a write, as any unknown button. */
 const NO_IS_WRITE = 'Fiori rates "No" in a dialog a write, as any button its rules do not know (Cancel and Discard are known safe)';
 
 const lines = (view: string) => view.split("\n");
-/** The agent's line of a field: `Input #id "Label": "value"`, or with nothing after the colon when blank. */
-const fieldLine = (f: Field) => (f.value ? `Input #${f.key} "${f.label}": "${f.value}" (read-only)` : `Input #${f.key} "${f.label}": (read-only)`);
 /** A table's rows in the agent's view: under the table, one line each. */
 // A row's handle is the shortest tail of its id that names it alone (ui5.ts idsOf): "row-0", one table on the page.
 const rowLines = (_name: string, t: Items) => t.rows.map((r, i) => `  ColumnListItem #row-${i} row: ${r.join(" | ")}`);
-
-async function readsInView(c: Ctx, s: Scenario, keys: (f: Field) => boolean) {
-  const { sap, ids } = await c.sap(s, "display");
-  const view = lines(await sap.look());
-  for (const f of s.display.header.filter(keys)) {
-    expect(view).toContain(fieldLine(f));
-    expect((await sap.field(ids.field(f.key)).state()).found).toBe(false);
-  }
-  expect(view).toContain(`PAGE ${s.display.title} (#SalesOrder-display)`);
-  expect((await sap.screen()).title).toBeUndefined();
-  return { sap, view };
-}
 
 async function rowsInView(c: Ctx, s: Scenario, at: "display" | "filtered") {
   const { sap, ids } = await c.sap(s, at);
@@ -281,19 +264,6 @@ async function rowsInView(c: Ctx, s: Scenario, at: "display" | "filtered") {
   expect(await grid.cell(1, t.columns[1] ?? "")).toBe(t.rows[1]?.[1] ?? "");
 }
 
-/** The popup in the agent's view: after the page, with its title, question and answers; the SDK sees none. */
-async function popupInView(c: Ctx, s: Scenario) {
-  const { sap } = await c.sap(s, "popup");
-  const view = await sap.look();
-  const page = view.indexOf(`PAGE ${s.popup.behind}`);
-  expect(page).toBeGreaterThanOrEqual(0);
-  expect(view.indexOf(`POPUP Dialog #__dialog7 "${s.popup.title}"`)).toBeGreaterThan(page);
-  expect(view).toContain(`Text #__text9 "${s.popup.lines.join(" ")}"`);
-  for (const b of [s.popup.yes, s.popup.no]) expect(view).toContain(`Button #__button1${b === s.popup.yes ? 0 : 1} "${b}"`);
-  expect(await sap.popup()).toBeUndefined();
-  expect(await sap.button(s.popup.yes).exists()).toBe(false);
-}
-
 async function ratings(c: Ctx, s: Scenario) {
   const { opened } = await c.sap(s, "popup");
   expect((await c.assess(opened, { do: "press", id: "__button10" })).risk).toBe("commit");
@@ -306,10 +276,24 @@ export const fiori: MethodFixture = {
   open: openFiori,
   ids: (s) => ({ field: (key) => key, entry: s.entry.field.key, table: "items", filtered: "filtered" }),
   differences: {
-    "header fields: label and value": { todo: `${NO_CONTROLS}; ${NO_TITLE}`, check: (c) => readsInView(c, ORDER_EN, (f) => f.value !== "").then(() => {}) },
+    "header fields: label and value": {
+      differs: "a Fiori page is named by its app's intent, not by a transaction",
+      check: async (c) => {
+        const { sap, ids } = await c.sap(ORDER_EN, "display");
+        const { transaction, title } = await sap.screen();
+        expect({ transaction, title }).toEqual({ transaction: "SalesOrder-display", title: ORDER_EN.display.title });
+        for (const f of ORDER_EN.display.header.filter((x) => x.value)) expect(await sap.field(ids.field(f.key)).state()).toMatchObject({ found: true, label: f.label, value: f.value, editable: false });
+      },
+    },
     "blank field reads as blank": {
-      todo: `${NO_CONTROLS}. The agent's view gives a blank field its label and nothing after it`,
-      check: (c) => readsInView(c, ORDER_EN, (f) => f.value === "").then(() => {}),
+      differs: "the agent's view gives a blank Fiori field its label and nothing after it",
+      check: async (c) => {
+        const { sap, ids } = await c.sap(ORDER_EN, "display");
+        for (const f of ORDER_EN.display.header.filter((x) => !x.value)) {
+          expect(await sap.field(ids.field(f.key)).state()).toMatchObject({ found: true, label: f.label, value: "" });
+          expect(lines(await sap.look())).toContain(`Input #${f.key} "${f.label}": (read-only)`);
+        }
+      },
     },
     "status bar message and its type": {
       differs: "a Fiori message is a toast: it has a text and no type",
@@ -322,57 +306,15 @@ export const fiori: MethodFixture = {
     "table rows and cells": { differs: NO_ROWS, check: (c) => rowsInView(c, ORDER_EN, "display") },
     "filtered rows: only those shown, numbered from 0": { differs: NO_ROWS, check: (c) => rowsInView(c, ORDER_EN, "filtered") },
     "non-English logon: labels, values and message verbatim": {
-      todo: NO_CONTROLS,
+      differs: "a Fiori message is a toast without a type, and a table read alone gives its rows for a range only",
       check: async (c) => {
-        const { sap, view } = await readsInView(c, ORDER_DE, () => true);
-        expect(view).toContain(`TOAST "${ORDER_DE.display.status.text}"`);
-        expect((await sap.status().state()).text).toBe(ORDER_DE.display.status.text);
-        expect(view.filter((l) => l.startsWith("  ColumnListItem #row-")).map((l) => l.trimEnd())).toEqual(rowLines("items", ORDER_DE.display.items).map((l) => l.trimEnd()));
+        const { sap, ids } = await c.sap(ORDER_DE, "display");
+        for (const f of ORDER_DE.display.header) expect(await sap.field(ids.field(f.key)).state()).toMatchObject({ found: true, label: f.label, value: f.value });
+        expect(await sap.status().state()).toEqual({ text: ORDER_DE.display.status.text });
+        await rowsInView(c, ORDER_DE, "display");
       },
     },
-    "fill a field and press Enter": {
-      todo: `${NO_CONTROLS}; ${NO_TITLE}`,
-      check: async (c) => {
-        const s = ORDER_EN;
-        const { sap, ids, opened } = await c.sap(s, "entry");
-        expect(lines(await sap.look())).toContain(`Input #order "${s.entry.field.label}":`);
-        await sap.set(ids.entry, s.entry.value);
-        await sap.key(0);
-        // Playwright filled the field and left it with Tab (UI5 takes a value then), then Enter.
-        expect(opened.sent()).toEqual([`fill ${APP}order ${s.entry.value}`, `press Tab on ${APP}order`, "key Enter"]);
-        const view = lines(await sap.look());
-        expect(view).toContain(`PAGE ${s.display.title} (#SalesOrder-display)`);
-        expect(view).toContain(fieldLine({ ...(s.display.header[0] as Field) }));
-        expect((await sap.status().state()).text).toBe(s.display.status.text);
-      },
-    },
-    "writes off: typing and Enter still run": {
-      todo: NO_TITLE,
-      check: async (c) => {
-        const s = ORDER_EN;
-        const { sap, ids, opened } = await c.sap(s, "entry", "off");
-        expect((await c.assess(opened, { do: "set", id: ids.entry, value: s.entry.value })).risk).toBe("navigate");
-        await sap.set(ids.entry, s.entry.value);
-        expect((await c.assess(opened, { do: "key", key: 0 })).risk).not.toBe("commit");
-        await sap.key(0);
-        expect(lines(await sap.look())).toContain(`PAGE ${s.display.title} (#SalesOrder-display)`);
-        expect((await sap.screen()).title).toBeUndefined();
-      },
-    },
-    "popup: on top, with its question and answers": { todo: NO_CONTROLS, check: (c) => popupInView(c, ORDER_EN) },
     "popup: Yes to save is a write, No is not": { differs: NO_IS_WRITE, check: (c) => ratings(c, ORDER_EN) },
-    "popup: answering No closes it": {
-      todo: `${NO_CONTROLS}: sap.button("No") finds no button; its id does`,
-      check: async (c) => {
-        const s = ORDER_EN;
-        const { sap } = await c.sap(s, "popup");
-        await expect(sap.button(s.popup.no).press()).rejects.toThrow(`button "${s.popup.no}" is not on the screen`);
-        await sap.press("__button11");
-        const view = await sap.look();
-        expect(view).not.toContain("POPUP");
-        expect(lines(view)).toContain(`PAGE ${s.popup.after} (#SalesOrder-display)`);
-      },
-    },
     "popup in German: Ja to save is a write, Nein is not": { differs: NO_IS_WRITE, check: (c) => ratings(c, ORDER_DE) },
     "writes off: Yes is refused and nothing is sent": {
       differs: `${NO_IS_WRITE}: with writes off No is refused too`,

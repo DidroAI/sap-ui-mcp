@@ -736,6 +736,20 @@ export function asJudged<A extends Action>(action: A, assessment: Assessment): A
   return a;
 }
 
+/**
+ * The judged open `action` as the clean start of a replay (record/replay.ts): Fiori reloads the tab at the app's address,
+ * so filters, tokens and apps the launchpad kept are gone. Marked here, on a judged action only, never by what an agent
+ * wrote; the address is the one the guard judged.
+ */
+export function asFresh<A extends Action>(action: A): A {
+  const a = { ...action };
+  Object.freeze(a);
+  FRESH.add(a);
+  return a;
+}
+const FRESH = new WeakSet<Action>();
+export const isFresh = (action: Action): boolean => FRESH.has(action);
+
 /** The Shell-startWDA intent a judged open goes to when SAP says its name is no transaction (`Assessment.orApp`). */
 const OR_APP = new WeakMap<Action, string>();
 
