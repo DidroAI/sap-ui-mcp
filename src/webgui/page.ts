@@ -90,14 +90,23 @@ export function extractLook(limits: {
   };
   /**
    * The text an element shows. S/4HANA 2025 writes a placeholder into a blank text ("Empty", data-emptytext,
-   * lsDynproTextField--emptytext) that the screen does not show as a value: it reads as "".
+   * lsDynproTextField--emptytext) that the screen does not show as a value: it reads as "". S/4HANA 2023 writes
+   * one before the text of each SAP Easy Access node: the node reads without it.
    */
   const PLACEHOLDER = "[data-emptytext='true'],[class*='--emptytext']";
   const shownText = (e: Element) => {
-    const t = norm((e as HTMLElement).innerText);
+    let t = norm((e as HTMLElement).innerText);
     if (!t) return t;
-    const ph = e.matches(PLACEHOLDER) ? e : e.querySelector(PLACEHOLDER);
-    return ph && norm((ph as HTMLElement).innerText) === t ? "" : t;
+    const phs = e.matches(PLACEHOLDER) ? [e] : Array.from(e.querySelectorAll(PLACEHOLDER));
+    for (const ph of phs) {
+      const p = norm((ph as HTMLElement).innerText);
+      if (!p) continue;
+      if (p === t) return "";
+      // The placeholder's own words, where they stand as words of the text: each placeholder in page order takes its first.
+      const at = ` ${t} `.indexOf(` ${p} `);
+      if (at >= 0) t = norm(`${t.slice(0, at)} ${t.slice(at + p.length)}`);
+    }
+    return t;
   };
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -2013,6 +2022,8 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   // middle of its cell is empty space past a short, indented text, and a double-click there stays in the page (SAP-135).
   if (!cell && isTree && hicCell)
     cell =
+      // Not the "Empty" placeholder S/4HANA 2023 draws before an SAP Easy Access node's text.
+      Array.from(hicCell.querySelectorAll("[ct='TV']")).find((e) => sized(e) && !e.matches("[data-emptytext='true'],[class*='--emptytext']")) ??
       Array.from(hicCell.querySelectorAll("[ct='TV']")).find(sized) ??
       (a.dbl ? Array.from(hicCell.querySelectorAll("a[ct='LN']")).find((e) => sized(e) && (e.textContent ?? "").replace(/[\s\u00a0]+/g, "")) : undefined) ??
       hicCell;
@@ -2115,8 +2126,10 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
     const hic = tr.querySelector("td[subct='HIC']");
     if (!hic || Number.isNaN(at)) continue;
     const r = hic.getBoundingClientRect();
-    // The node's text: its text views and text links (S/4HANA's cell also holds hidden help for screen readers).
+    // The node's text: its text views and text links (S/4HANA's cell also holds hidden help for screen readers,
+    // and on 2023 an "Empty" placeholder before an SAP Easy Access node's text).
     const said = Array.from(hic.querySelectorAll("[ct='TV'],a[ct='LN']"))
+      .filter((e) => !e.matches("[data-emptytext='true'],[class*='--emptytext']"))
       .map((e) => strip(e.textContent ?? ""))
       .filter(Boolean);
     rows.push({
@@ -2730,16 +2743,40 @@ export function markWindowClose(): boolean {
 /**
  * The tree node that has the keyboard focus (a node just selected keeps it): the tree's id and the node's key,
  * for Right and Left, which open and close a node in SAP GUI but do nothing in a Web GUI tree (GitHub #273).
- * Undefined when the focus is not on a node of a tree.
+ * When nothing has the focus (S/4HANA 2023 leaves it on the page after the round trip of an expand), the node
+ * SAP holds as selected (selectionState of the tree's lsdata) counts, if one tree of the top window holds one.
+ * Undefined when the focus is not on a node of a tree, or is on something else than the page.
  */
 export function focusedTreeNode(): { sid: string; node: string } | undefined {
   const a = document.activeElement;
+  const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
+  const sidOf = (ls: string) => (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
   const tree = a?.closest("[data-ls*=\"Type:'GuiTree'\"]");
   const tr = a?.closest("tr[iidx]");
-  if (!tree || !tr || !tree.contains(tr)) return undefined;
+  if (!tree || !tr || !tree.contains(tr)) {
+    if (a && a !== document.body && a !== document.documentElement) return undefined;
+    // The window on top: a tree behind a popup does not get the key.
+    let top = 0;
+    for (const el of Array.from(document.querySelectorAll("[data-ls*='wnd[']"))) {
+      const m = /wnd\[(\d+)\]/.exec(el.getAttribute("data-ls") ?? "");
+      if (m && (el as HTMLElement).offsetWidth > 0) top = Math.max(top, Number(m[1]));
+    }
+    const held: { sid: string; node: string }[] = [];
+    for (const t of Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiTree'\"]"))) {
+      if ((t as HTMLElement).offsetWidth <= 0) continue;
+      const ls = t.getAttribute("data-ls") ?? "";
+      const sid = sidOf(ls);
+      if (Number(/^wnd\[(\d+)\]/.exec(sid)?.[1] ?? -1) !== top) continue;
+      const sel = /selectionState:\{([^}]*)\}/.exec(ls)?.[1] ?? "";
+      const val = (k: string) => strip(new RegExp(`(?:^|,)${k}:'((?:[^'\\\\]|\\\\.)*)'`).exec(sel)?.[1] ?? "");
+      // The node of the selected item (SPRO), else the one selected node (SAP Easy Access); several selected nodes name none.
+      const node = val("itemNodeKey") || (/^\d+$/.test(val("nodesindexes")) ? val("nodes") : "");
+      if (sid && node) held.push({ sid, node });
+    }
+    return held.length === 1 ? held[0] : undefined;
+  }
   const ls = tree.getAttribute("data-ls") ?? "";
-  const sid = (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
-  const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
+  const sid = sidOf(ls);
   const keys: string[] = [];
   const g = /\['((?:[^'\\]|\\.)*)',/g;
   const idx = /nodeindexes:\[(.*?)\]\]/.exec(ls)?.[1] ?? "";
