@@ -198,6 +198,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
     const op = JSON.stringify({ op: "check", ignore: TARGET_ATTR });
     expect(await page.evaluate(`(document.getElementById("box").classList.add("wide"), (${pageWatch})(${op}))`)).toBe("busy");
     expect(await notBusy()).toMatch(/^\w+:/);
+    // Busy to its end: a token given while it still ran would find the box under 300 px.
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById("box") as HTMLElement).width)).toBe("300px");
   });
 
   test("pageWatch: an animation that runs forever (a busy indicator's dots) is no change", async () => {
@@ -222,11 +224,26 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
 
   test("ui5Settle: a real transition is waited for to its end; nothing moving, back at once", async () => {
     const { page } = S();
+    // ui5Settle's own sleeps (16 ms each, marked with the UI5 autowaiter's word) are counted.
+    await page.evaluate(() => {
+      const w = window as unknown as { sleeps: number; setTimeout: (...a: unknown[]) => unknown };
+      const real = w.setTimeout.bind(window);
+      w.sleeps = 0;
+      w.setTimeout = (...a) => {
+        if (a[2] === "TIMEOUT_WAITER_IGNORE") w.sleeps++;
+        return real(...a);
+      };
+    });
     let t0 = Date.now();
     // Back once nothing moved for 40 ms (about 50 ms by the page's clock), far from the limit of 1,000 ms; the bounds
     // leave room for a loaded machine, whose timers come late.
     expect(await page.evaluate(ui5Settle, { maxMs: 1000, quietMs: 40 })).toBeLessThan(500);
     expect(Date.now() - t0).toBeLessThan(1000);
+    // What tells it from a fixed wait of 300 ms (19 sleeps), whatever the load: 40 ms take 4 sleeps at most, and
+    // timers that come late only make them fewer.
+    const sleeps = await page.evaluate(() => (window as unknown as { sleeps: number }).sleeps);
+    expect(sleeps).toBeGreaterThan(0);
+    expect(sleeps).toBeLessThanOrEqual(4);
     t0 = Date.now();
     // The transition begins in the same task of the page as the wait (as Playwright runs a function: its source), so
     // all of it is ahead of the wait: a round trip between the two took 50 ms of it on a loaded machine.
