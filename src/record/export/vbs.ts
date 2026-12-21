@@ -79,6 +79,8 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
     if (a.how === "context") return [cell, `${o}.contextMenu`];
     return [cell, a.how === "select" ? `${o}.selectedRows = CStr(${o}.currentCellRow)` : `${o}.doubleClickCurrentCell`];
   }
+  // "row" counts in the whole table and goes before the row in the id: that cell may not be on the screen.
+  if (typeof a.row === "number" && /\[\d+,\d+\]$/.test(id0 ?? String(a.id ?? ""))) return [oneLine(`' TODO: ${human(doing(s))}: it is on row ${a.row} of the whole table, which this script does not scroll to. Replay the recording with sap-ui-automation, or write the step by hand`)];
   if (s.row) return [oneLine(`' The recording names this row by its cells (${Object.entries(s.row.key).map(([k, v]) => `${k}=${v}`).join(", ")}); this script acts on the row where it was when recorded.`), ...actionLines({ ...s, row: undefined }, known, n)];
   if (a.do === "okcode") return [`${find("wnd[0]/tbar[0]/okcd")}.text = ${vbsString(String(a.value ?? ""), known)}`, `${find("wnd[0]")}.sendVKey 0`];
   if (a.do === "key") {

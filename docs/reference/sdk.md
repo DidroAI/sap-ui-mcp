@@ -202,7 +202,9 @@ What `sap.grid(id).row({ VBELN: "4711", POSNR: "10" })` returns: a row named by
 its cells, by column id or title. The text is the whole cell as the view shows
 it. The row is looked for each time it is used, so it is the same row after
 sorting or new lines. No row, several rows, or a list too long to read whole
-(the first 1,000 rows): an `Error` that says so, and nothing is done.
+(the first 1,000 rows): an `Error` that says so, and nothing is done. Looking
+for a row reads the whole list. In a table control that scrolls it, which sends
+what was typed before.
 
 | Member | Returns | Does |
 | --- | --- | --- |

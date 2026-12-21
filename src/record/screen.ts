@@ -253,11 +253,13 @@ export function parseScreen(text: string): ParsedScreen {
 
 /**
  * Whether a control takes input, as the full view says it: a field's line ends with "(edit)" or "(read-only)", other
- * states in the same parentheses. Undefined when the line says neither (a button, a label).
+ * states in the same parentheses. A checkbox or radio button says only when it is locked. Undefined when the line says
+ * neither (a button, a label).
  */
 export function editableOf(c: Control): boolean | undefined {
   const ro = /\(read-only\b|\(disabled\b|\bread-only\)/.test(c.rest);
   const ed = /\(edit\b/.test(c.rest);
+  if (c.type === "checkbox" || c.type === "radio") return !ro;
   return ro || ed ? ed && !ro : undefined;
 }
 

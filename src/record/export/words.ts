@@ -67,7 +67,7 @@ function scrolling(to: unknown): string {
 /** `VBELN is 4711 and POSNR is 10`: a row's key cells in a tester's words. */
 export const rowWords = (key: Record<string, string>): string =>
   Object.entries(key)
-    .map(([k, v]) => `${k} is ${v}`)
+    .map(([k, v]) => `${k} is ${v || "blank"}`)
     .join(" and ");
 
 /** What the tester does at this step, as one sentence without a full stop. */

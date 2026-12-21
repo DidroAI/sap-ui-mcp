@@ -165,7 +165,7 @@ export function acceptProposals(test: SapTest, which: "all" | number[]): string[
   // As a capture marked while recording: its own step still types what it typed; the steps after it use the variable.
   for (const c of captures)
     test.steps.forEach((s, i) => {
-      if (i >= c.at) parametriseStep(s, c.var, c.value, { actions: i > c.at });
+      if (i >= c.at) parametriseStep(s, c.var, c.value, { actions: i > c.at, captured: true });
     });
   const left = all.filter((_, i) => !picked.includes(i + 1));
   // The checks still proposed after an accepted capture use its variable too, for when they are accepted later.

@@ -523,7 +523,9 @@ arguments (`cscript //nologo test.vbs /order:4711`), `Landed` after each step
 each check, `Capture` for each capture, exit code 1 at the first failure.
 
 A row of an ALV grid is found by its cells (`RowOf`). A row of a table control
-is acted on where it was when recorded, and a comment says so.
+is acted on where it was when recorded, and a comment says so. With a row
+number of the whole table (`"row": 12`), it is a TODO in VBS and `test.fixme`
+in Playwright.
 
 A Web GUI recording exports to VBS as well, because Web GUI carries the same
 scripting ids. A Fiori or Web Dynpro recording does not.

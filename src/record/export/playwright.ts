@@ -187,6 +187,8 @@ function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
   }
   const id = s.target?.id ?? (typeof a.id === "string" ? a.id : "");
   if (!id.startsWith("wnd[")) return fixme(s, `recorded with the short id "${id}" and no full id`);
+  // "row" counts in the whole table and goes before the row in the id: that cell may not be on the screen.
+  if (typeof a.row === "number" && /\[\d+,\d+\]$/.test(id)) return fixme(s, `it is on row ${a.row} of the whole table, which this spec cannot scroll to: replay the recording with sap-ui-automation`);
   // A row named by its cells: this spec acts on the row by its place on the screen, as recorded.
   if (s.row && /\[\d+,\d+\]$/.test(id)) return [oneLine(`// The recording names this row by its cells (${Object.entries(s.row.key).map(([k, v]) => `${k}=${v}`).join(", ")}); this spec acts on the row where it was when recorded. sap-ui-automation replay finds it by its cells.`), ...webguiAction({ ...s, row: undefined }, known)];
   if (onRow(s) && a.do !== "grid") return fixme(s, NO_ROW_ID);
@@ -248,9 +250,15 @@ function subject(c: Check | Capture, fiori: boolean, known: ReadonlySet<string>)
 
 /** The helpers a check of these kinds reads with, added to a Web GUI spec only when one uses them. */
 const HELPER_EDITABLE = `
-/** Whether a field takes input: an input or text area that is neither read-only nor disabled. */
+/** Whether a field or dropdown takes input. Web GUI draws a dropdown as a read-only input also when it is open: its classes tell. */
 async function editable(field: Locator): Promise<boolean> {
-  return field.evaluate((e) => (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && !e.readOnly && !e.disabled);
+  return field.evaluate((e) => {
+    const frame = e.closest(".lsField")?.className ?? "";
+    if (/lsField--(readonly|disabled)\\b/.test(frame) || /--readonly|--disabled/.test(e.parentElement?.className ?? "")) return false;
+    if (e.getAttribute("aria-readonly") === "true" || e.getAttribute("aria-disabled") === "true" || (e as HTMLInputElement).disabled) return false;
+    const list = e.getAttribute("ct") === "CB" || /lsField--list\\b/.test(frame) || /Type:'GuiComboBox'/.test(e.getAttribute("lsdata") ?? "");
+    return list || (e as HTMLInputElement).readOnly !== true;
+  });
 }
 `;
 const HELPER_STATUS_TYPE = `
@@ -270,7 +278,7 @@ function kindLines(c: Check, fiori: boolean, known: ReadonlySet<string>): string
   const loc = c.id && (fiori ? `ui5(page, ${tsString(c.id, known)})` : c.id.startsWith("wnd[") ? `sid(page, ${tsString(c.id, known)})` : undefined);
   if (c.check === "visible" && loc) return [`await expect(${loc}, ${what}).${yes ? "toBeVisible" : "toBeHidden"}();`];
   if (fiori) return undefined;
-  if (c.check === "editable" && loc) return [`expect(await editable(${loc}), ${what}).toBe(${yes});`];
+  if (c.check === "editable" && loc && c.type !== "checkbox" && c.type !== "radio") return [`expect(await editable(${loc}), ${what}).toBe(${yes});`];
   if (c.check === "checked" && loc) return [`expect((await ${loc}.getAttribute("aria-checked")) === "true", ${what}).toBe(${yes});`];
   if (c.check === "statusType") return [`expect(await statusType(page), "status bar message type").toBe(${q(c.value)});`];
   return undefined;
@@ -297,7 +305,7 @@ function captureLines(c: Capture, fiori: boolean, known: ReadonlySet<string>): s
 }
 
 /** Does a check of this kind come in the test? */
-const uses = (test: SapTest, kind: string) => test.steps.some((s) => (s.expect ?? []).some((c) => c.check === kind));
+const uses = (test: SapTest, kind: string) => test.steps.some((s) => (s.expect ?? []).some((c) => c.check === kind && !(kind === "editable" && (c.type === "checkbox" || c.type === "radio"))));
 
 export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {}): string {
   if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording cannot be exported for Playwright yet: export it as sap-ts, which runs on the same guard");

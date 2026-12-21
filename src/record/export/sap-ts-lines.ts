@@ -100,7 +100,7 @@ export function reading(c: { check?: string; from?: string; id?: string | undefi
 }
 
 /** The SDK matcher of a yes-or-no check. */
-const YES_NO_MATCHER: Readonly<Record<string, string>> = { visible: "toBeVisible", editable: "toBeEditable", checked: "toBeChecked" };
+const YES_NO_MATCHER: Readonly<Record<string, string>> = { visible: "toBeVisible", checked: "toBeChecked" };
 
 /**
  * A step on a row named by its cells (`step.row`): the action on `sap.grid(table).row(key)`, which finds the row
@@ -134,8 +134,10 @@ export function checkLine(c: Check, refs: Refs): string {
       return `await expect(sap).toHaveTitle(${c.op === "contains" ? part() : v});`;
     case "transaction":
       return c.op === "equals" ? `await expect(sap).toHaveTransaction(${v});` : `expect(${reading(c)}).toMatch(${c.op === "contains" ? part() : v});`;
-    case "visible":
     case "editable":
+      // toBeReadOnly, not ".not.toBeEditable": that passes too when the screen does not say.
+      return `await expect(sap.field(${q(c.id ?? "")})).${c.value === "true" ? "toBeEditable" : "toBeReadOnly"}();`;
+    case "visible":
     case "checked":
       return `await expect(sap.field(${q(c.id ?? "")}))${c.value === "true" ? "" : ".not"}.${YES_NO_MATCHER[c.check]}();`;
     case "statusType":

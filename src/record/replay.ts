@@ -474,6 +474,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     return finish(e instanceof Abort ? e.message : `could not start: ${first(e)}`);
   }
   let failed = false;
+  // The step before typed a value and nothing sent it yet (rows.ts PlaceOptions).
+  let typed = false;
   for (const [i, step] of test.steps.entries()) {
     if (i < from - 1) continue;
     const r: StepResult = { n: i + 1, outcome: "pass", ms: 0, failures: [], warnings: [], passed: [], ...(step.note ? { note: step.note } : {}) };
@@ -542,7 +544,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // A row by its recorded cells: the row they name now (sorted, new lines). None or several: nothing is sent.
         if (runs && step.row) {
           try {
-            const placed = await placeRow((o) => driver.look(o), step, action, vars);
+            const placed = await placeRow((o) => driver.look(o), step, action, vars, { screen, typed });
             action = placed.action;
             if (placed.moved) r.warnings.push(placed.moved);
           } catch (e) {
@@ -576,6 +578,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (runs) {
           const a0 = Date.now();
           await guarded(driver, policy, action, undefined, step, onWrite);
+          typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
           screen = await readNow();
         }
@@ -602,6 +605,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             break;
           }
           await guarded(driver, policy, d.action, undefined, undefined, onWrite);
+          typed = false;
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
           screen = await readNow();
           const after = await undamaged(driver, screen, action.timeout, options.pollMs);

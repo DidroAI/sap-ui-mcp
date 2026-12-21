@@ -180,10 +180,20 @@ label, and acting on the wrong one is worse than failing.
 
 A step on a row of an ALV grid, a table control or a Fiori table keeps the
 cells that name the row (`"row": {"table": "...", "key": {"VBELN": "4711"}}`):
-the fewest, from the left, that no other row on show has. When the list has
-more rows than were on show, up to three cells are kept. A replay reads the
-list and acts on the row that has those cells then, so sorting and new lines
-do not matter. The guard judges the row found.
+up to three, enough to tell it from the other rows on show. Columns with
+another text in every row, such as a document number, come first, then the
+leftmost ones. A blank cell or a checkbox is kept only when nothing else tells
+the row apart. Columns the recording types into are left out. A replay reads
+the list and acts on the row that has those cells then, so sorting and new
+lines do not matter. The guard judges the row found.
+
+Look at `key` in the file: a row counts as the recorded one when it has these
+cells. If they miss the column that names it, add that column. If one of them
+changes from day to day (a status, an amount), take it out.
+
+A variable is not put into a row by itself, because equal text is not the same
+thing: item 10 with quantity 10. Write `${name}` in the cell when you mean it.
+Only a captured document number of five or more characters is put there for you.
 
 It never guesses. The step fails, and nothing is sent, when
 
@@ -191,6 +201,11 @@ It never guesses. The step fails, and nothing is sent, when
 - several rows have them: add a column to `key` in the file;
 - not every row could be read (over 1,000 rows, or SAP holds the screen), so
   another row may have them too: filter the list in a step before.
+
+Reading a table control past the rows on show scrolls it, and a scroll sends
+what was typed. So right after a step that typed a value, a replay takes the
+row where the recorded cell is, if it is the only row on show with the cells.
+Else it reads on.
 
 A secret typed in the recording, and a column whose name looks secret, are
 never in the key. When no other cells name the row, the key says `[masked]`

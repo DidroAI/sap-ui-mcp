@@ -302,6 +302,7 @@ export class GridLocator {
     // A row already on screen is read as it is: asking for a range scrolls, a round trip of seconds on Web GUI.
     let g = await this.state();
     let r = g.rows.find((x) => x.n === row);
+    const asked = !r;
     if (!r) {
       g = await this.state({ from: row, to: row });
       r = g.rows.find((x) => x.n === row);
@@ -309,6 +310,12 @@ export class GridLocator {
     if (!r) throw new Error(`${this} has no row ${row}.`);
     const i = columnOf(g, col);
     if (i >= 0) return r.cells[i] ?? "";
+    // A compact view leaves out columns (past the first 15, blank in the rows shown): a read of rows has them all.
+    if (!asked) {
+      g = await this.state({ from: row, to: row });
+      const j = columnOf(g, col);
+      if (j >= 0) return g.rows.find((x) => x.n === row)?.cells[j] ?? "";
+    }
     throw new Error(`${this} has no column "${col}" (columns: ${[...g.columns, ...g.titles].join(", ") || "none named"}).`);
   }
 
@@ -338,7 +345,7 @@ export type RowKey = Record<string, string>;
 /** `VBELN=4711, POSNR=10`: a key as the answers say it. */
 export const keyText = (key: RowKey): string =>
   Object.entries(key)
-    .map(([k, v]) => `${k}=${v}`)
+    .map(([k, v]) => `${k}=${v || '""'}`)
     .join(", ");
 
 /** The column a name means: its id (a table control's with or without the cell's type prefix), else its title; -1 for none. */
@@ -363,6 +370,15 @@ export interface RowsFound {
   complete: boolean;
 }
 
+/** How rowsWhere reads. */
+export interface RowsOptions {
+  /**
+   * The row an action names by its place, from the first read, while a value typed before it is not sent yet. When it
+   * is the only row on show that matches, it is the answer: reading on would scroll, and the scroll would send the value.
+   */
+  at?: (text: string) => number | undefined;
+}
+
 /** The rows a view says are blank: a table control's "rows 4 to 9: (empty)", and "Rows 4 to 29 hold nothing" under a read of rows. */
 function blankRows(text: string): number[] {
   const out: number[] = [];
@@ -379,17 +395,21 @@ function blankRows(text: string): number[] {
  * every row is read, or SEARCH_ROWS of them, or a read gives no new row (SAP held the screen). `read(range)` reads
  * the control, as sap.look with "id" and "rows" does. Throws when the key names a column the control does not have.
  */
-export async function rowsWhere(read: (range?: { from: number; to: number }) => Promise<string>, id: string, key: RowKey): Promise<RowsFound> {
-  const first = parseGrid(await read(), id);
+export async function rowsWhere(read: (range?: { from: number; to: number }) => Promise<string>, id: string, key: RowKey, options: RowsOptions = {}): Promise<RowsFound> {
+  const text = await read();
+  const first = parseGrid(text, id);
   if (!first.found) return { found: false, rows: [], read: 0, complete: false };
   const want = Object.entries(key);
   const match = new Set<number>();
   const seen = new Set<number>();
+  const had = new Set<string>();
   let total = first.total;
   // Each page by its own columns: a view leaves out a column that is empty in the rows it shows.
   const take = (g: GridState, ranged: boolean): number => {
     const idx = want.map(([col, v]) => [columnOf(g, col), v.trim()] as const);
-    const missing = want.find((_, k) => (idx[k]?.[0] ?? -1) < 0)?.[0];
+    // A column a page before had, and this one names no cell of, is blank in its rows.
+    const missing = want.find(([col], k) => (idx[k]?.[0] ?? -1) < 0 && !had.has(col))?.[0];
+    want.forEach(([col], k) => (idx[k]?.[0] ?? -1) >= 0 && had.add(col));
     if (missing !== undefined && ranged && g.rows.length) throw new Error(`${id} has no column "${missing}" (columns: ${[...g.columns, ...g.titles].filter(Boolean).join(", ") || "none named"})`);
     const before = seen.size;
     // Rows shown without a column of the key are not read yet: a read of rows shows every column.
@@ -400,14 +420,11 @@ export async function rowsWhere(read: (range?: { from: number; to: number }) => 
       }
     const blank = blankRows(g.text);
     for (const n of blank) seen.add(n);
-    // A table control counts blank lines after its last entry: two or more at the end of what it shows are that end.
-    // Not scrolled past: a scroll would send SAP what was typed and not sent yet.
-    const last = Math.max(-1, ...g.rows.map((r) => r.n));
-    const tail = blank.filter((n) => n > last);
-    if (!ranged && missing === undefined && tail.length > 1) total = Math.min(total ?? Number.POSITIVE_INFINITY, last + 1);
     return seen.size - before;
   };
   take(first, false);
+  const place = options.at?.(text);
+  if (place !== undefined && match.size === 1 && match.has(place)) return { found: true, rows: [place], read: seen.size, ...(total !== undefined ? { total } : {}), complete: true };
   const next = () => {
     let n = 0;
     while (seen.has(n)) n++;

@@ -14,7 +14,10 @@ export interface Verdict {
   relocated?: string;
 }
 
-function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: string | undefined; label?: string | undefined; type?: string | undefined }): { name: string; actual?: string; relocated?: string } {
+/** What an "editable" check says of a control whose line has no state (a label, a button). */
+const NO_STATE = "the screen does not say whether it takes input: check a field, dropdown, checkbox or radio button";
+
+function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: string | undefined; label?: string | undefined; type?: string | undefined }): { name: string; actual?: string; relocated?: string; unknown?: string } {
   const what = c.check ?? c.from;
   if (what === "status") return { name: "the status bar", actual: screen.status?.text ?? "" };
   if (what === "title") return { name: "the window title", actual: screen.title ?? "" };
@@ -27,11 +30,13 @@ function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: 
   // Not on the screen is an answer for "visible", not a missing control.
   if (what === "visible") return { name, actual: String(!!found), ...(found && found.by !== "exact" ? { relocated: found.control.id } : {}) };
   if (!found) return { name };
-  const actual = what === "editable" ? String(editableOf(found.control) === true) : what === "checked" ? String(found.control.value === "true") : found.control.value;
+  const editable = what === "editable" ? editableOf(found.control) : undefined;
+  if (what === "editable" && editable === undefined) return { name, unknown: NO_STATE };
+  const actual = what === "editable" ? String(editable) : what === "checked" ? String(found.control.value === "true") : found.control.value;
   return { name, actual, ...(found.by !== "exact" ? { relocated: found.control.id } : {}) };
 }
 
-/** What a check (not a cell check) reads on the screen now; undefined when its control is not there. */
+/** What a check (not a cell check) reads on the screen now; undefined when its control is not there or says nothing of it. */
 export const nowOf = (screen: ParsedScreen, c: Check): string | undefined => subject(screen, c).actual;
 
 /** "is visible", "is not editable": what a yes-or-no check says. */
@@ -43,6 +48,7 @@ export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, st
   if (c.check === "cell") return { ok: false, text: `the cell check on ${c.id ?? "?"} reads the grid's rows: it is judged by evaluateCell` };
   const s = subject(screen, c);
   const expected = fill(c.value, vars);
+  if (s.unknown) return { ok: false, text: `${s.name}: ${s.unknown}`, missed: { expected: `${s.name} ${expected === "true" ? "is" : "is not"} editable`, actual: s.unknown } };
   if (YES_NO_CHECKS.has(c.check) && s.actual !== undefined) {
     const ok = s.actual === expected;
     const is = (yes: boolean) => `${yes ? "is" : "is not"} ${YES_NO[c.check]}`;

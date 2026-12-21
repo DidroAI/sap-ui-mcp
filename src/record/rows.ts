@@ -10,20 +10,26 @@ import { isTableCell, parentId } from "../core/ids.js";
 import type { LookOptions } from "../core/types.js";
 import { columnOf, type GridState, keyText, oneRow, parseGrid, type RowKey, rowsWhere } from "../sdk/locators.js";
 import { fill, type Step } from "./format.js";
+import type { ParsedScreen } from "./screen.js";
 
-/** The most cells the recorder looks for a key of, and the cells it keeps when not every row could be compared. */
+/** The most cells the recorder looks for a key of, and the cells it keeps when the row has them. */
 const MAX_KEY = 3;
 
 /** What a key holds instead of a cell whose value a recording never keeps (a secret, a masked field): no row is found by it. */
 export const HIDDEN_CELL = "[masked]";
 
-/** The first row a table control shows, from its line in the full view ("rows 30 (visible 10, first 20)"); undefined when there is no such table. */
-function firstRow(view: string, table: string): number | undefined {
-  const line = view.split("\n").find((l) => l.startsWith(`${table}  table  `));
-  if (!line) return undefined;
+/** The first row a table control shows, from its line in a view ("rows 30 (visible 10, first 20)"): 0 when the line says none. */
+function firstShown(text: string): number {
+  const line = text.split("\n").find((l) => l.includes("  table  ")) ?? "";
   const at = line.indexOf("(visible ");
   const shown = at < 0 ? "" : line.slice(at, line.indexOf(")", at) + 1);
   return Number(/\bfirst (\d+)\)$/.exec(shown)?.[1] ?? 0);
+}
+
+/** The first row table `table` shows in the full view; undefined when there is no such table. */
+function firstRow(view: string, table: string): number | undefined {
+  const line = view.split("\n").find((l) => l.startsWith(`${table}  table  `));
+  return line === undefined ? undefined : firstShown(line);
 }
 
 /**
@@ -65,32 +71,41 @@ export function gridIn(view: string, id: string): GridState | undefined {
 export interface KeyOptions {
   /** A cell whose value the recording must not keep, by its column's id and title. */
   hidden?: (column: string, title: string, value: string) => boolean;
-  /** The column the step writes to: named only when no other cells name the row. */
-  acts?: string | undefined;
+  /** The columns the recording writes to: named only when no other cells name the row. */
+  acts?: readonly string[];
 }
 
 /**
- * The cells that name row `n` among the rows read: the fewest columns (leftmost first, at most MAX_KEY) whose cells
- * no other row read has the same; up to MAX_KEY of them when the control has rows that were not read. `alone`: false
- * when no cells the recording may keep name the row alone: the key then holds them all, a hidden one as HIDDEN_CELL,
- * and a replay acts only if one row has them. Undefined for a row not read, a blank one, or without named columns.
+ * The cells that name row `n` among the rows read: the fewest columns whose cells no other row read has the same,
+ * then more of the row's cells up to MAX_KEY: a cell that is alone today ("Blocked") may be another row's tomorrow.
+ * Columns with another text in every row (a document number) come first, then from the left. When only a blank cell or
+ * a checkbox tells the row apart, that is in the key too. `alone`: false when no cells the recording may keep name the
+ * row alone: the key then holds them all, a hidden one as HIDDEN_CELL, and a replay acts only if one row has them.
+ * Undefined for a row not read, a blank one, or without named columns.
  */
 export function keyOf(g: GridState, n: number, options: KeyOptions = {}): { key: RowKey; alone: boolean } | undefined {
   const row = g.rows.find((r) => r.n === n);
   if (!row) return undefined;
   const cell = (r: { cells: string[] }, i: number) => (r.cells[i] ?? "").trim();
+  const says = (i: number) => !/^(|true|false)$/.test(cell(row, i));
   const names = g.columns.map((c, i) => c || g.titles[i] || "");
-  // A column by a name that names it alone, with a text in this row: a checkbox says nothing of which row it is.
-  const named = names.flatMap((name, i) => (name && !/^(|true|false)$/.test(cell(row, i)) && names.filter((x) => x.toLowerCase() === name.toLowerCase()).length === 1 ? [i] : []));
+  // A column by a name that names it alone.
+  const named = names.flatMap((name, i) => (name && names.filter((x) => x.toLowerCase() === name.toLowerCase()).length === 1 ? [i] : []));
+  if (!named.some(says)) return undefined;
   const kept = named.filter((i) => !/^(\*{3}|\[masked\])$/.test(cell(row, i)) && !options.hidden?.(g.columns[i] ?? "", g.titles[i] ?? "", cell(row, i)));
-  const hidden = named.filter((i) => !kept.includes(i));
-  const acts = options.acts ? columnOf(g, options.acts) : -1;
-  const usable = [...kept.filter((i) => i !== acts), ...kept.filter((i) => i === acts)];
+  const hidden = named.filter((i) => says(i) && !kept.includes(i));
+  const acts = new Set((options.acts ?? []).map((c) => columnOf(g, c)));
+  const distinct = (i: number) => new Set(g.rows.map((r) => cell(r, i))).size === g.rows.length;
+  const rank = (i: number) => (acts.has(i) ? 2 : distinct(i) ? 0 : 1);
+  const usable = kept.filter(says).sort((a, b) => rank(a) - rank(b) || a - b);
   const others = g.rows.filter((r) => r.n !== n);
   const alone = (set: number[]) => !others.some((o) => set.every((i) => cell(o, i) === cell(row, i)));
   const key = (set: number[]): RowKey => Object.fromEntries([...set].sort((a, b) => a - b).map((i) => [names[i] as string, cell(row, i)]));
-  if (!named.length) return undefined;
-  if (!usable.length || !alone(usable)) return { key: { ...key(usable), ...Object.fromEntries(hidden.map((i) => [names[i] as string, HIDDEN_CELL])) }, alone: false };
+  // Blank cells and checkboxes say little of which row it is: only when they are what tells it from another.
+  const blank = usable.length && !alone(usable) ? kept.filter((i) => !says(i)) : [];
+  const few = usable.filter((i) => !acts.has(i)).slice(0, MAX_KEY);
+  for (const text of blank.length ? [few, usable] : []) for (const more of [...blank.map((i) => [i]), blank]) if (text.length && alone([...text, ...more])) return { key: key([...text, ...more]), alone: true };
+  if (!usable.length || !alone(usable)) return { key: { ...key([...usable, ...blank]), ...Object.fromEntries(hidden.map((i) => [names[i] as string, HIDDEN_CELL])) }, alone: false };
   const sets = function* (from: number, size: number): Generator<number[]> {
     if (size === 0) {
       yield [];
@@ -100,11 +115,10 @@ export function keyOf(g: GridState, n: number, options: KeyOptions = {}): { key:
   };
   const find = (): number[] => {
     for (let size = 1; size <= Math.min(MAX_KEY, usable.length); size++) for (const set of sets(0, size)) if (alone(set)) return set;
-    return usable;
+    return [...usable];
   };
   const set = find();
-  // Rows not read may have the same cells: more of this row's say which one it was.
-  if (g.total === undefined || g.rows.length < g.total) for (const i of usable) if (set.length < MAX_KEY && i !== acts && !set.includes(i)) set.push(i);
+  for (const i of usable) if (set.length < MAX_KEY && !acts.has(i) && !set.includes(i)) set.push(i);
   return { key: key(set), alone: true };
 }
 
@@ -116,31 +130,58 @@ export class RowNotFound extends Error {
   override name = "RowNotFound";
 }
 
-/** The number of the one row whose cells are the key's. Throws when none, several, or too few rows were read to know. */
-export async function findRow(look: RowLook, table: string, key: RowKey): Promise<number> {
+/** The number of the one row whose cells are the key's (`at`: see RowsOptions). Throws when none, several, or too few rows were read to know. */
+export async function findRow(look: RowLook, table: string, key: RowKey, at?: (text: string) => number | undefined): Promise<number> {
   const hidden = Object.entries(key).filter(([, v]) => v === HIDDEN_CELL).map(([k]) => k);
   if (hidden.length) throw new Error(`the recording does not keep ${hidden.join(", ")} (a masked or secret value), and no other cells named the row alone. Put a column that may be kept in its "row", or a variable (\${name}) as the cell's text`);
   // `keep`: a read for the server's own use, not the screen the agent last saw.
-  return oneRow(await rowsWhere((rows) => look({ compact: true, id: table, keep: true, ...(rows ? { rows } : {}) }), table, key), table, key);
+  return oneRow(await rowsWhere((rows) => look({ compact: true, id: table, keep: true, ...(rows ? { rows } : {}) }), table, key, at ? { at } : {}), table, key);
 }
 
+/** What placeRow knows of the replay. */
+export interface PlaceOptions {
+  /** The screen before the step. */
+  screen?: ParsedScreen;
+  /** The step before typed a value that was not sent yet: a scroll would send it. */
+  typed?: boolean;
+}
+
+/** A cell of a table control: its id up to its column, and its row on the screen. */
+const CELL_ID = /^(.*)\[(\d+),(\d+)\]$/;
+
 /**
- * The step's action on the row its recorded cells name now: "row" is that row's number. `moved`: the row is not the
- * one the recording acted on by number. Throws RowNotFound when no row or several rows have those cells.
+ * The step's action on the row its recorded cells name now: "row" is that row's number. `moved`: that row is not the
+ * one the recorded action names by number or place. Throws RowNotFound when no row or several rows have those cells.
  */
-export async function placeRow(look: RowLook, step: Step, action: NormalizedAction, vars: Record<string, string>): Promise<{ action: NormalizedAction; moved?: string }> {
+export async function placeRow(look: RowLook, step: Step, action: NormalizedAction, vars: Record<string, string>, options: PlaceOptions = {}): Promise<{ action: NormalizedAction; moved?: string }> {
   const rec = step.row;
   if (!rec) return { action };
   const key = Object.fromEntries(Object.entries(rec.key).map(([k, v]) => [k, fill(v, vars)]));
   // A cell by its short id ("txtVBAP-KWMENG[2,0]") does not say its table: the recorded one.
-  const at = rowTarget(action)?.table;
-  const table = at === undefined || /\[\d+,\d+\]$/.test(at) ? rec.table : at;
+  const named = rowTarget(action)?.table;
+  const table = named === undefined || /\[\d+,\d+\]$/.test(named) ? rec.table : named;
+  const cell = CELL_ID.exec(String(action.id ?? ""));
+  // The row the action names as it is written: its number, or the cell's place in the table as it is scrolled now.
+  let was = typeof action.row === "number" ? action.row : undefined;
+  const at = (text: string) => (was ??= cell ? firstShown(text) + Number(cell[3]) : undefined);
   let n: number;
   try {
-    n = await findRow(look, table, key);
+    n = await findRow((o) => look(o).then((t) => (o.rows ? t : (at(t), t))), table, key, cell && options.typed ? at : undefined);
   } catch (e) {
-    throw new RowNotFound(`${(e as Error).message}: nothing was sent`);
+    const why = (e as Error).message;
+    throw new RowNotFound(`${why}: nothing was sent${why.startsWith("no row of ") ? `. A cell that changes from run to run does not name a row: take it out of the step's "row", or write a variable there` : ""}`);
   }
-  const was = typeof step.action?.row === "number" ? step.action.row : undefined;
-  return { action: normalizeAction({ ...action, row: n }), ...(was !== undefined && was !== n ? { moved: `the row with ${keyText(key)} is row ${n} now (recorded as row ${was})` } : {}) };
+  // The recorded cell is not drawn now (a smaller window): another cell of its column carries the row's number.
+  let id = action.id;
+  const cells = options.screen?.controls.map((c) => c.id) ?? [];
+  if (cell && !cells.some((c) => c === id || c.endsWith(`/${id}`))) {
+    const col = cell[1] as string;
+    const drawn = cells.find((c) => {
+      const [, head = "", at] = CELL_ID.exec(c) ?? [];
+      return at === cell[2] && (head === col || head.endsWith(`/${col}`)) && [table, rec.table].includes(parentId(c));
+    });
+    if (drawn) id = drawn;
+  }
+  const from = typeof step.action?.row === "number" ? "recorded as" : "the recorded cell is on";
+  return { action: normalizeAction({ ...action, ...(id !== undefined ? { id } : {}), row: n }), ...(was !== undefined && was !== n ? { moved: `the row with ${keyText(key)} is row ${n} now (${from} row ${was})` } : {}) };
 }

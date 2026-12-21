@@ -274,6 +274,19 @@ export function withVariable(text: string, name: string, value: string): string 
   return text.replace(new RegExp(`(?<![A-Za-z0-9])${reEscape(value)}(?![A-Za-z0-9])`, "g"), `\${${name}}`);
 }
 
+/**
+ * A row's key with a value SAP produced (a captured document number, 5 characters or more) as `${name}`, where it is
+ * the whole cell. A typed value is never put in a key: item 10 with quantity 10 would be looked for as item 20 when
+ * the quantity is 20, and another row would be changed. Whoever means it writes `${name}` in the cell.
+ */
+export function capturedKey(key: Record<string, string>, name: string, value: string): Record<string, string> {
+  if (value.length < 5) return key;
+  return Object.fromEntries(Object.entries(key).map(([k, v]) => [k, v.trim() === value ? `\${${name}}` : v]));
+}
+
+/** The variables a step of the test captures: values SAP produced, not typed ones. */
+export const capturedIn = (t: SapTest): ReadonlySet<string> => new Set(t.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
+
 const ACTION_TEXT_KEYS = ["value", "key", "node"] as const;
 
 /** The action with its variables filled in, normalised as `sap_act` would. */
@@ -284,14 +297,14 @@ export function actionWith(action: Record<string, unknown>, vars: Record<string,
 }
 
 /** Writes `${name}` for `value` in one step: what is typed, what is expected, and the recorded status bar and titles. */
-export function parametriseStep(s: Step, name: string, value: string, opts: { actions: boolean } = { actions: true }): void {
+export function parametriseStep(s: Step, name: string, value: string, opts: { actions: boolean; captured?: boolean } = { actions: true }): void {
   const sub = (t: string) => withVariable(t, name, value);
   if (s.action && opts.actions) for (const k of ACTION_TEXT_KEYS) if (typeof s.action[k] === "string") s.action[k] = sub(s.action[k]);
   for (const c of s.expect ?? []) {
     if (c.op !== "matches") c.value = sub(c.value);
-    if (c.row) for (const k of Object.keys(c.row)) c.row[k] = sub(c.row[k] ?? "");
+    if (c.row && opts.captured) c.row = capturedKey(c.row, name, value);
   }
-  if (s.row && opts.actions) for (const k of Object.keys(s.row.key)) s.row.key[k] = sub(s.row.key[k] ?? "");
+  if (s.row && opts.actions && opts.captured) s.row.key = capturedKey(s.row.key, name, value);
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);
   if (s.on?.title && opts.actions) s.on.title = sub(s.on.title);

@@ -21,7 +21,7 @@ import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.
 import { gridIn, keyOf, rowTarget } from "./rows.js";
 import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
+import { type Capture, capturedIn, capturedKey, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour } from "./replay.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
 import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
@@ -123,6 +123,12 @@ async function rowsAround(driver: Driver, action: NormalizedAction, before: Pars
   const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true }).catch(() => undefined);
   const g = text === undefined ? undefined : parseGrid(text, placed.table);
   return g?.found ? g : undefined;
+}
+
+/** The column of a grid or table a step types into, by its id. */
+function typedColumn(action: Record<string, unknown>, cell: string): string | undefined {
+  if (!/^(set|check|combo)$/.test(String(action.do))) return undefined;
+  return typeof action.col === "string" ? action.col : isTableCell(cell) ? lastSegment(cell).split("[", 1)[0] : undefined;
 }
 
 /** One line per step, for the agent to read back what it recorded. */
@@ -403,8 +409,8 @@ export class Recorder {
     if (placed?.row !== undefined && found?.control.type !== "button") {
       const g = (rows?.id === placed.table ? rows : undefined) ?? gridIn(before?.text ?? "", placed.table);
       const cell = found?.control.id ?? "";
-      // The column the step changes: a key that names it would not find the row once it was changed.
-      const acts = !/^(set|check|combo)$/.test(String(action.do)) ? undefined : typeof action.col === "string" ? action.col : isTableCell(cell) ? lastSegment(cell).split("[", 1)[0] : undefined;
+      // The columns the recording types into: their cells change with the data of a run, so they name no row when others do.
+      const acts = [typedColumn(action, cell), ...test.steps.flatMap((s) => (s.row?.table === placed.table && s.action ? [typedColumn(s.action, s.target?.id ?? "")] : []))].filter((c) => c !== undefined);
       const named = g && keyOf(g, placed.row, { hidden: this.hiddenCell(test), acts });
       if (named) step.row = { table: placed.table, key: named.key };
       if (named && !named.alone) this.unnamed.add(step);
@@ -434,7 +440,8 @@ export class Recorder {
       step.action.value = `\${${name}}`;
     }
     if (after) step.after = this.afterOf(test, after);
-    for (const [name, v] of Object.entries(test.variables)) if (!v.secret) parametriseStep(step, name, v.value);
+    const captured = capturedIn(test);
+    for (const [name, v] of Object.entries(test.variables)) if (!v.secret) parametriseStep(step, name, v.value, { actions: true, captured: captured.has(name) });
     return step;
   }
 
@@ -622,11 +629,11 @@ export class Recorder {
     step.shot = `${basename(dir)}/step-${n}.png`;
   }
 
-  /** The cells that name row `n` of a grid or table now, read as a replay reads them. */
-  private async rowKey(driver: Driver, screen: ParsedScreen, id: string, n: number): Promise<RowKey> {
+  /** The cells that name row `n` of a grid or table now, read as a replay reads them. `checked`: the column a check reads, no part of the name. */
+  private async rowKey(driver: Driver, screen: ParsedScreen, id: string, n: number, checked: string): Promise<RowKey> {
     const g = gridIn(screen.text, id) ?? parseGrid(await driver.look({ compact: true, id, rows: { from: Math.max(0, n - 25), to: n + 25 }, keep: true }), id);
     if (!g.found) throw new Error(`No grid or table ${id} on this screen. Take the id from sap_look.`);
-    const key = keyOf(g, n, { hidden: this.hiddenCell(this.need()) });
+    const key = keyOf(g, n, { hidden: this.hiddenCell(this.need()), acts: [checked] });
     if (!key?.alone) throw new Error(`Row ${n} of ${id} ${g.rows.some((r) => r.n === n) ? "has no cells a recording may keep that name it alone" : "was not read"}: name it by its cells, "row": {"<column>": "<value>"}.`);
     return key.key;
   }
@@ -667,7 +674,7 @@ export class Recorder {
         if (!input.col) throw new Error('A cell check needs "col", the column\'s id or title, and "row": its number now, or its cells ({"VBELN":"4711"}).');
         c.col = input.col;
         if (SECRET_NAME.test(c.col)) throw new Error(`Not recorded: column ${c.col} looks secret, and a recording never keeps such a value. Check another column.`);
-        c.row = typeof input.row === "number" ? await this.rowKey(driver, screen, c.id, input.row) : { ...input.row };
+        c.row = typeof input.row === "number" ? await this.rowKey(driver, screen, c.id, input.row, input.col) : { ...input.row };
         if (!c.row || !Object.keys(c.row).length) throw new Error('A cell check needs "row": the row\'s number now, or its cells ({"VBELN":"4711"}).');
       }
     }
@@ -678,14 +685,19 @@ export class Recorder {
         const cell = await readCell((o) => driver.look({ ...o, keep: true }), c, this.vars());
         if ("error" in cell) throw new Error(`Not recorded: ${cell.error}.`);
         c.value = cell.actual;
-      } else if (CONTROL_CHECKS.has(input.check)) c.value = nowOf(screen, c) ?? "";
+      } else if (CONTROL_CHECKS.has(input.check)) {
+        const now = nowOf(screen, c);
+        // "editable" on a control that does not say: refused with the reason, not kept as "not editable".
+        if (now === undefined) throw new Error(`Not recorded: ${evaluate(screen, { ...c, value: "true" }, {}).text}.`);
+        c.value = now;
+      }
       else {
         c.value = (input.check === "status" ? screen.status?.text : input.check === "title" ? screen.title : input.check === "statusType" ? screen.status?.type : screen.transaction) ?? "";
         if (!c.value) throw new Error(`There is no ${input.check === "statusType" ? "status bar message" : input.check} on this screen to check.`);
       }
     }
     if (c.op !== "matches" && !YES_NO_CHECKS.has(c.check) && c.check !== "statusType") for (const [name, v] of Object.entries(test.variables)) c.value = withVariable(c.value, name, v.value);
-    if (c.row) for (const k of Object.keys(c.row)) for (const [name, v] of Object.entries(test.variables)) c.row[k] = withVariable(c.row[k] ?? "", name, v.value);
+    for (const name of capturedIn(test)) if (c.row) c.row = capturedKey(c.row, name, test.variables[name]?.value ?? "");
     if (this.holdsSecret(test, c.value) || Object.values(c.row ?? {}).some((x) => this.holdsSecret(test, x))) throw new Error('Not recorded: this check holds a secret typed in this recording, and a recording never keeps one. Check a part without it, with "contains" or "matches".');
     const bad = checkProblem(c);
     if (bad) throw new Error(`Not recorded: ${bad}`);
@@ -718,7 +730,7 @@ export class Recorder {
     (step.capture ??= []).push(c);
     test.variables[input.name] = { value: got.value, description: `read from the ${input.from === "field" ? `field ${c.label ?? c.id}` : input.from === "status" ? "status bar" : "window title"} after step ${index + 1}` };
     // The step that produced the value still types what it typed; what it shows is the variable.
-    parametriseStep(step, input.name, got.value, { actions: false });
+    parametriseStep(step, input.name, got.value, { actions: false, captured: true });
     await this.save();
     return `\${${input.name}} = "${got.value}", read after step ${index + 1} at every replay. Later steps that use "${got.value}" will use the variable.`;
   }
@@ -732,7 +744,9 @@ export class Recorder {
     for (const s of test.steps) parametriseStep(s, name, value);
     const changed = test.steps.filter((s, i) => JSON.stringify(s) !== JSON.stringify((JSON.parse(before) as Step[])[i])).length;
     await this.save();
-    return `\${${name}} = "${value}" by default; ${changed} recorded step(s) now use it, and so will later ones. A replay can give another value.`;
+    const rows = test.steps.flatMap((s, i) => (Object.values(s.row?.key ?? {}).includes(value) ? [i + 1] : []));
+    const kept = rows.length ? ` The row of step ${rows.join(", ")} has a cell "${value}" and keeps it: if that is the same value, write \${${name}} there in the file ("row").` : "";
+    return `\${${name}} = "${value}" by default; ${changed} recorded step(s) now use it, and so will later ones. A replay can give another value.${kept}`;
   }
 
   async note(text: string): Promise<string> {
