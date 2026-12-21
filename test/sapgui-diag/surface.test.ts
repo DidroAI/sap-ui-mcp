@@ -1,3 +1,8 @@
+/**
+ * The DIAG surface on synthetic screens: where SAP GUI draws a cell (cellPoint), what an id names (resolveTarget), how
+ * an action is rated (assessDiag), ids written nearly right, what SAP greys out, and typed values in the view and after
+ * the step (last, also end to end through the router and decoder).
+ */
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import type { Transport } from "../../src/sapgui/facts.js";

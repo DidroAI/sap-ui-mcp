@@ -1,3 +1,7 @@
+/**
+ * The DIAG view (diagView) of decoded screens: header, window, rows of fields, tabs, table controls and their head,
+ * controls, the status bar in the form the server reads, and what SAP greys out. The compact view: view-compact.test.ts.
+ */
 import { describe, expect, test } from "bun:test";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen, DiagTable } from "../../src/diag/screen.js";
