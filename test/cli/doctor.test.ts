@@ -1,11 +1,16 @@
-import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+/**
+ * doctor's report (cli/doctor.ts): it stops what its checks started, gives Chrome's checks once and the one fix that
+ * holds a route back, shows the home folder as ~, takes SAP GUI read either way, names the Node.js version, ends
+ * with a last line its exit code agrees with, and with --extension and no browser says so at once.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { doctorAndClose, doctorReport } from "../../src/cli/doctor.js";
-import { cmdArg, cmdLine, codexHas, codexTable, launchCommand } from "../../src/cli/setup.js";
-import { NotOpenYet, type Surface } from "../../src/core/types.js";
+import { join, posix } from "node:path";
+import { chromeDoctor, noBrowser } from "../../src/browser/chrome.js";
+import { doctorAndClose, doctorReport, nodeCheck } from "../../src/cli/doctor.js";
+import { type DoctorCheck, NotOpenYet, type Surface } from "../../src/core/types.js";
+import { FakeSurface } from "../helpers/fakes.js";
 
 const surface = (name: "webgui" | "fiori" | "sapgui", checks: Awaited<ReturnType<Surface["doctor"]>>): Surface => ({
   name,
@@ -14,43 +19,6 @@ const surface = (name: "webgui" | "fiori" | "sapgui", checks: Awaited<ReturnType
     throw new Error("no");
   },
   doctor: async () => checks,
-});
-
-describe("setup", () => {
-  test("the command follows how the server is installed", () => {
-    expect(launchCommand("/home/u/.npm/_npx/abc/node_modules/sap-ui-automation/dist/cli.js", "darwin", false, "/usr/bin/node")).toEqual(["npx", "-y", "--prefer-offline", "sap-ui-automation"]);
-    expect(launchCommand("C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\x\\cli.js", "win32", false, "node.exe")).toEqual(["cmd", "/c", "npx", "-y", "--prefer-offline", "sap-ui-automation"]);
-    expect(launchCommand("/usr/local/lib/node_modules/sap-ui-automation/dist/cli.js", "darwin", true, "/usr/bin/node")).toEqual(["sap-ui-automation"]);
-    expect(launchCommand("/repo/dist/cli.js", "linux", false, "/usr/bin/node")).toEqual(["/usr/bin/node", "/repo/dist/cli.js"]);
-  });
-  test("Codex gets a TOML table", () => {
-    expect(codexTable(["npx", "-y", "sap-ui-automation"])).toBe('\n[mcp_servers.sap-ui-automation]\ncommand = "npx"\nargs = ["-y", "sap-ui-automation"]\n');
-  });
-  test("Codex: every form of an existing entry is found; an unknown mention is not guessed", () => {
-    expect(codexHas("")).toBe("no");
-    expect(codexHas('[mcp_servers.other]\ncommand = "x"\n')).toBe("no");
-    expect(codexHas("[mcp_servers.sap-ui-automation]\ncommand = 'x'")).toBe("yes");
-    expect(codexHas('[mcp_servers."sap-ui-automation"]\n')).toBe("yes");
-    expect(codexHas("[mcp_servers.'sap-ui-automation']\n")).toBe("yes");
-    expect(codexHas("  [ mcp_servers . sap-ui-automation ]\n")).toBe("yes");
-    expect(codexHas("[mcp_servers.sap-ui-automation.env]\nA = '1'\n")).toBe("yes");
-    expect(codexHas('mcp_servers.sap-ui-automation = { command = "x" }\n')).toBe("yes");
-    expect(codexHas('[mcp_servers]\nsap-ui-automation = { command = "x" }\n')).toBe("yes");
-    expect(codexHas('mcp_servers = { "sap-ui-automation" = { command = "x" } }\n')).toBe("yes");
-    expect(codexHas('[mcp_servers.sap]\nargs = ["-y", "sap-ui-automation"]\n')).toBe("unsure");
-  });
-  test("Windows: arguments are quoted for cmd, so spaces and & stay inside one argument", () => {
-    expect(cmdArg("mcp", false)).toBe('^"mcp^"');
-    expect(cmdArg("C:\\Program Files\\nodejs\\node.exe", false)).toBe('^"C:\\Program^ Files\\nodejs\\node.exe^"');
-    expect(cmdArg("a&b", false)).toBe('^"a^&b^"');
-    // a quote is escaped for the program, the backslashes before it doubled
-    expect(cmdArg('say "hi"\\', false)).toBe('^"say^ \\^"hi\\^"\\\\^"');
-    // a .cmd shim reads its %* once more: escaped twice
-    expect(cmdArg("a&b", true)).toBe('^^^"a^^^&b^^^"');
-    expect(cmdLine("C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd", ["mcp", "add", "--", "C:\\Program Files\\nodejs\\node.exe"])).toBe(
-      'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd ^^^"mcp^^^" ^^^"add^^^" ^^^"--^^^" ^^^"C:\\Program^^^ Files\\nodejs\\node.exe^^^"',
-    );
-  });
 });
 
 describe("doctor report", () => {
@@ -170,33 +138,104 @@ describe("doctor report", () => {
   });
 });
 
-describe("setup finds entries left from before the rename", () => {
-  test("in JSON configs and in Codex's config.toml", async () => {
-    const { oldCodexEntries } = await import("../../src/cli/setup.js");
-    const { addToJson } = await import("../../src/cli/mcp-config.js");
-    const old = (text: string, key: string) => {
-      const e = addToJson(text, [key], {}, false);
-      return e.kind === "error" ? [] : e.old;
-    };
-    expect(old(JSON.stringify({ mcpServers: { "sap-gui-mcp-server": {}, "sap-ui-automation": {} } }), "mcpServers")).toEqual(["sap-gui-mcp-server"]);
-    expect(old(JSON.stringify({ servers: { "sap-gui": {} } }), "servers")).toEqual(["sap-gui"]);
-    expect(old("not json", "mcpServers")).toEqual([]);
-    expect(oldCodexEntries('[mcp_servers.sap-ui-automation]\n\n[mcp_servers."sap-gui-mcp-server"]\ncommand = "node"\n')).toEqual(["sap-gui-mcp-server"]);
-    expect(oldCodexEntries("[mcp_servers.sap-gui]\n")).toEqual(["sap-gui"]);
-    expect(oldCodexEntries("[mcp_servers.sap-ui-automation]\n")).toEqual([]);
+// The install-smoke workflow (a fresh-machine install as the docs say) found the next three.
+describe("SAP-96: doctor names the Node.js version", () => {
+  test("✗ under 22, a note under 22.18, ✓ from 22.18", () => {
+    const old = nodeCheck("20.19.5");
+    expect(old.ok).toBe(false);
+    expect(old.detail).toContain("needs Node.js 22 or later");
+    expect(old.fix).toContain("https://nodejs.org");
+    const mid = nodeCheck("22.12.0");
+    expect(mid.ok).toBe(true);
+    expect(mid.detail).toContain("want 22.18 or later");
+    expect(nodeCheck("v22.18.0")).toEqual({ ok: true, check: "Node.js", detail: "v22.18.0" });
+    expect(nodeCheck("24.1.0").ok).toBe(true);
+  });
+
+  test("the report shows it first and is not ready on Node 20", async () => {
+    const surfaces = [new FakeSurface("webgui")];
+    const r20 = await doctorReport(surfaces, "0.0.0", "linux", { env: {}, node: "20.19.5" });
+    expect(r20.text).toContain("Node.js\n  ✗ Node.js: 20.19.5 is too old: this package needs Node.js 22 or later\n    → Install Node.js 22 LTS");
+    expect(r20.ok).toBe(false);
+    const r24 = await doctorReport(surfaces, "0.0.0", "linux", { env: {}, node: "24.1.0" });
+    expect(r24.text).toContain("  ✓ Node.js: 24.1.0");
+    expect(r24.text.indexOf("Node.js")).toBeLessThan(r24.text.indexOf("Browser: Web GUI"));
+    expect((await doctorReport(surfaces, "0.0.0", "linux", { env: {}, node: undefined })).text).not.toContain("Node.js");
   });
 });
 
-describe("sessions without a daemon", () => {
-  // A cold `bun src/cli.ts` is slow when every core is busy: the test waits as long as the spawn may.
-  test("an extra argument is refused, as with a daemon, before any SAP is read", () => {
-    const dir = mkdtempSync(join(tmpdir(), "sap-ui-sessions-"));
-    try {
-      const r = spawnSync(process.execPath, [join(import.meta.dir, "../..", "src", "cli.ts"), "sessions", "2"], { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir, XDG_STATE_HOME: dir }, encoding: "utf8", timeout: 30_000 });
-      expect(r.status).toBe(2);
-      expect(r.stderr).toContain('sessions takes no arguments, not "2"; to pick one: sap-ui-automation use <number>.');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 30_000);
+describe("SAP-96: doctor's exit code agrees with its last line", () => {
+  test("Ready on a Windows machine without SAP GUI running: ok, though SAP GUI shows ✗", async () => {
+    const webgui = new FakeSurface("webgui");
+    webgui.add({ id: "chrome:T1", system: "ABA", client: "800" }, { view: 'TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101\nWINDOW wnd[0]  "SAP Easy Access"' });
+    const gui = new FakeSurface("sapgui");
+    (gui as Surface).doctor = async (): Promise<DoctorCheck[]> => [{ ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon." }];
+    const r = await doctorReport([gui, webgui], "0.0.0", "win32", { env: {}, node: "22.18.0" });
+    expect(r.text).toContain("✗");
+    expect(r.text.split("\n").at(-1)).toStartWith("Ready.");
+    expect(r.ok).toBe(true);
+    // A Node.js that is too old fails it even then.
+    expect((await doctorReport([gui, webgui], "0.0.0", "win32", { env: {}, node: "20.1.0" })).ok).toBe(false);
+  });
+});
+
+describe("SAP-96: doctor --extension with no browser says so at once", () => {
+  let root: string;
+  let home: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "sap-doctor-"));
+    home = join(root, "home");
+    mkdirSync(home, { recursive: true });
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  test("noBrowser: the step to install one, and nothing when one is there", () => {
+    const none = noBrowser({}, "linux", () => false);
+    expect(none?.ok).toBe(false);
+    expect(none?.detail).toBe("No Chrome or Edge was found on this machine");
+    expect(none?.fix).toContain("Install Google Chrome");
+    expect(none?.fix).toContain("Then add the extension to it.");
+    expect(none?.fix).not.toContain("SAP_BROWSER=attach");
+    expect(noBrowser({}, "linux", (p) => p === "/usr/bin/google-chrome")).toBeUndefined();
+    expect(noBrowser({ SAP_CHROME_PATH: "/nope/chrome" }, "linux", () => false)?.detail).toContain("SAP_CHROME_PATH names /nope/chrome");
+  });
+
+  test("a browser the extension runs in but the server does not start counts: doctor waits for the extension", () => {
+    const only = (path: string) => (p: string) => p === path;
+    // Linux and macOS paths are posix paths, also when the test runs on Windows.
+    // Linux: Vivaldi, Chrome Beta, Edge Dev on PATH or in /opt.
+    for (const p of ["/usr/bin/vivaldi", "/usr/bin/google-chrome-beta", "/opt/microsoft/msedge-dev/msedge"]) expect(noBrowser({}, "linux", only(p), home)).toBeUndefined();
+    // macOS: Chrome Beta or Canary, Edge Dev, Vivaldi, in /Applications or ~/Applications.
+    for (const p of ["/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta", posix.join(home, "Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"), "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"])
+      expect(noBrowser({}, "darwin", only(p), home)).toBeUndefined();
+    // Windows: Edge Dev, Chrome Canary (SxS), Vivaldi.
+    const win = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local", PROGRAMFILES: "C:\\Program Files" };
+    for (const p of ["C:\\Program Files\\Microsoft\\Edge Dev\\Application\\msedge.exe", "C:\\Users\\u\\AppData\\Local\\Google\\Chrome SxS\\Application\\chrome.exe", "C:\\Users\\u\\AppData\\Local\\Vivaldi\\Application\\vivaldi.exe"])
+      expect(noBrowser(win, "win32", only(p), home)).toBeUndefined();
+    // A browser profile folder the helper is registered for (here Edge Beta's), with no program file found.
+    expect(noBrowser({ XDG_CONFIG_HOME: posix.join(root, "config") }, "linux", only(posix.join(root, "config", "microsoft-edge-beta")), home)).toBeUndefined();
+    // The extension has connected before (its browser is kept next to the pairing code).
+    expect(noBrowser({ XDG_CONFIG_HOME: posix.join(root, "config") }, "linux", only(posix.join(root, "config", "sap-ui-automation", "extension-browser")), home)).toBeUndefined();
+    // Still nothing of these: the check fails at once.
+    expect(noBrowser({ XDG_CONFIG_HOME: posix.join(root, "config") }, "linux", () => false, home)?.ok).toBe(false);
+    expect(noBrowser(win, "win32", () => false, home)?.ok).toBe(false);
+    expect(noBrowser({}, "darwin", () => false, home)?.ok).toBe(false);
+    // SAP_CHROME_PATH naming a missing file is said as it is, whatever else is installed.
+    expect(noBrowser({ SAP_CHROME_PATH: "/nope/chrome" }, "linux", only("/usr/bin/vivaldi"), home)?.detail).toContain("SAP_CHROME_PATH names /nope/chrome");
+  });
+
+  test("chromeDoctor in extension mode returns without waiting for the extension", async () => {
+    if (process.platform === "win32") return;
+    // A missing SAP_CHROME_PATH is "no browser" on every machine, with or without Chrome installed.
+    const env = { SAP_BROWSER: "extension", SAP_CHROME_PATH: join(root, "no-chrome") };
+    const t0 = Date.now();
+    const checks = await chromeDoctor(env);
+    // The answer is noBrowser's own, given before the extension is asked; the extension would be waited for 35 s
+    // (EXTENSION_DOCTOR_WAIT_MS, browser/chrome.ts), so a bound well under that holds on a busy machine too.
+    expect(checks).toEqual([noBrowser(env)!]);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.ok).toBe(false);
+    expect(checks[0]?.detail).toContain("SAP_CHROME_PATH names");
+  });
 });
