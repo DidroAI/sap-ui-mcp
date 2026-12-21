@@ -178,6 +178,7 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
 
 // ---- SAP GUI for Windows: the host's facts --------------------------------------------------------
 
+// btn takes the tooltip, then the text; describes that take guard-screens' btn (the text, then the tooltip) say so.
 const btn = (id: string, tip: string, text = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
 const menu = (id: string, text: string): Control => ({ id, type: "GuiMenu", name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", changeable: true });
 
@@ -221,6 +222,7 @@ describe("SAP GUI: list functions that only change the view run with writing off
 // "Adopt (Enter)" run; saving a layout stays a write.
 
 describe("Change Layout runs with writes off; saving a layout stays a write (REP-07)", () => {
+  // btn here takes the text, then the tooltip (guard-screens' btn), unlike this file's own btn (tooltip, then text).
   const { btn, guiRuns, rateGui: gui, rateWeb: web, webRuns } = guardScreens;
   const VA05 = lines(
     "TRANSACTION VA05  PROGRAM SAPMV75A  SCREEN 500  SYSTEM XYZ (800) host",

@@ -26,7 +26,6 @@ import * as guardScreens from "../helpers/guard-screens.js";
 import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
 import { type Fake, fakeDriver, sent } from "../sapgui-diag/fake-driver.js";
 
-
 // SAP-208 (GitHub #236): F4 on VA21's sold-to or ship-to party, with the search help "Customers by Address Attributes",
 // opens a plain popup before the hit list: "Kunden nach Adreßattributen suchen" / "Cust. search using addr. attrib.",
 // fields ADDR1_DATA-*, Enter named "Übernehmen (Eingabe)" / "Copy (Enter)". Its Enter only runs the search (live,
@@ -131,6 +130,7 @@ describe("Web GUI: Enter of the address search a value help opened (SAP-208)", (
 
 // ---- SAP GUI scripting --------------------------------------------------------------------------------
 
+// btn takes the tooltip, then the text; describes that take guard-screens' btn (the text, then the tooltip) say so.
 const btn = (id: string, tip: string, text = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
 const field = (id: string, name: string, type = "GuiTextField"): Control => ({ id, type, name, text: "", tip: "", changeable: true });
 const label = (id: string, text: string): Control => ({ id, type: "GuiLabel", name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", changeable: false });
@@ -558,6 +558,7 @@ describe("the value help's Restrict Value Range (field test of 2026-12-12)", () 
 // Field test of 2026-12-16 (SAP-154): CR03's value help, "Selection of Input Help": its buttons choose a search help.
 
 describe("CR03: Selection of Input Help chooses a search help", () => {
+  // btn here takes the text, then the tooltip (guard-screens' btn), unlike this file's own btn (tooltip, then text).
   const { btn, com, field, press, screen, web, win, RUNS, REFUSED } = guardScreens;
   const cr03 = (text: string, id = "wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]"): Screen =>
     screen({

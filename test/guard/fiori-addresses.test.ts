@@ -16,17 +16,19 @@ import { FakeSurface } from "../helpers/fakes.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { off } from "../helpers/guard-screens.js";
 
+/** The launchpad opens an address in its tab: the risk, and whether it runs with writes off. */
+const open = (app: string): [string, boolean] => {
+  const a = normalizeAction({ do: "open", app });
+  const r = fioriAssess(a, undefined);
+  return [r.risk, decide(off, a, r, false, "fiori", "tab").run];
+};
+
 // ---- a display transaction started with * ----------------------------------------------------------------------------
 
 // 0.8.2 (SAP-200): the launchpad's "Display Purchase Order - Advanced" starts "*ME23N UITYPE=advancedNoPar;", a display
 // transaction with a screen field and no function code: it runs. A refused long address says the part that decided.
 
 describe("SAP-200: a display transaction started with * and screen fields, no function code", () => {
-  const open = (app: string): [string, boolean] => {
-    const a = normalizeAction({ do: "open", app });
-    const r = fioriAssess(a, undefined);
-    return [r.risk, decide(off, a, r, false, "fiori", "tab").run];
-  };
   test("the launchpad's target for #PurchaseOrder-display?uitype=advancedNoPar runs", () => {
     for (const url of [
       "/sap/bc/gui/sap/its/webgui?~transaction=*ME23N UITYPE=advancedNoPar;",
@@ -77,11 +79,6 @@ describe("SAP-200: a display transaction started with * and screen fields, no fu
 // of #222: a refused launchpad target names the address it resolved to.
 
 describe("Fiori: a display transaction started with * alone (Display Purchase Order Advanced, ME23N)", () => {
-  const open = (app: string): [string, boolean] => {
-    const a = normalizeAction({ do: "open", app });
-    const r = fioriAssess(a, undefined);
-    return [r.risk, decide(off, a, r, false, "fiori", "tab").run];
-  };
   test("the address and the launchpad's target run", () => {
     expect(open("#Shell-startGUI?sap-ui2-tcode=*ME23N")).toEqual(["navigate", true]);
     expect(open("#Shell-startGUI?sap-ui2-tcode=%2AME23N&sap-system=LOCAL")).toEqual(["navigate", true]);
@@ -111,11 +108,6 @@ describe("review: a refused launchpad target names the address it resolved to", 
 // "*VA03 DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=<n>", VA03's Enter (ENT2) on its first screen, skipped.
 
 describe("Fiori: the launchpad's start of VA03 with Enter on its skipped first screen", () => {
-  const open = (app: string): [string, boolean] => {
-    const a = normalizeAction({ do: "open", app });
-    const r = fioriAssess(a, undefined);
-    return [r.risk, decide(off, a, r, false, "fiori", "tab").run];
-  };
   test("the target of #SalesOrder-display?SalesOrder=5636 runs (refused on 36ca90c0)", () => {
     for (const url of [
       "/sap/bc/gui/sap/its/webgui;~sysid=XYZ;~service=3200?~transaction=*VA03 DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=5636",

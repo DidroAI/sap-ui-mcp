@@ -23,7 +23,6 @@ import type { MenuEntry } from "../../src/webgui/page.js";
 import { btn, com, REFUSED, RUNS, web, webRated, win } from "../helpers/guard-screens.js";
 import { screen } from "../sapgui/fixtures.js";
 
-
 const WEB = 'TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host\nWINDOW wnd[0]  "Change Synthetic Order: Overview"\nwnd[0]/tbar[0]/okcd  command-field';
 const EASY_WEB = 'TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101  SYSTEM XYZ (100)\nWINDOW wnd[0]  "SAP Easy Access"';
 const diag = (program: string): DiagScreen =>

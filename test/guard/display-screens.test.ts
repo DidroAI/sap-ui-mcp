@@ -134,6 +134,7 @@ describe("Web GUI: MM03's Select View(s) popup runs with writing off", () => {
 
 // ---- SAP GUI for Windows: the host's facts --------------------------------------------------------
 
+// btn takes the tooltip, then the text; describes that take guard-screens' btn (the text, then the tooltip) say so.
 const btn = (id: string, tip: string, text = "", changeable = true): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable });
 
 function sapgui(opts: { transaction?: string; title?: string; saveOn?: boolean; popup?: Control[]; popupTitle?: string; language?: string } = {}): Screen {
@@ -349,6 +350,7 @@ describe("display transactions (Haiku pilot of 2026-11-23)", () => {
 // ---- popups and links over a screen that only displays (field tests) -------------------------------------------------
 
 describe("popups and links over a screen that only displays (field tests of 2026-12-14 to 2026-12-18)", () => {
+  // btn here takes the text, then the tooltip (guard-screens' btn), unlike this file's own btn (tooltip, then text).
   const { btn, com, field, press, screen, web, webScreen, win, RUNS, REFUSED } = guardScreens;
 
   // Field test of 2026-12-14 (SAP-107): a button in the body of a display popup over a display screen: XD03's and VD03's

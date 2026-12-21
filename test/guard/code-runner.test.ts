@@ -19,7 +19,6 @@ import { assessAction, assessAction as webAssess } from "../../src/webgui/assess
 import type { MenuEntry } from "../../src/webgui/page.js";
 import { judgeMenu as webMenu, mainScreen as gui, menuAt as at, riskOf as risk, runsOff, topMenus as tops } from "../helpers/guard-screens.js";
 
-
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });
 

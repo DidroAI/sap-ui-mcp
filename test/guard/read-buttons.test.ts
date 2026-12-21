@@ -622,6 +622,7 @@ describe("BP opens and finds partners (master-data validation of 2026-11-22)", (
 
   // ---- SAP GUI for Windows: the same screen as the host's facts ---------------------------------------------
 
+  // btn here takes the tooltip, then the text, unlike this file's btn from guard-screens (the text, then the tooltip).
   const btn = (id: string, tip: string, text = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
   const bp: Screen = {
     transaction: "BP",

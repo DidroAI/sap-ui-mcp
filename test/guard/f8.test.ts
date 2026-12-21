@@ -22,7 +22,6 @@ import { mergeLabels } from "../../src/webgui/field-labels.js";
 import * as guardScreens from "../helpers/guard-screens.js";
 import { field, name, REFUSED, RUNS, screen, web, webScreen, win } from "../helpers/guard-screens.js";
 
-
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const F8 = normalizeAction({ do: "key", key: 8 });
 const btn = (id: string, text: string, tip = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });

@@ -19,11 +19,10 @@ import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { writeRule } from "../../src/server.js";
-import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
+import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { refusedOff } from "../helpers/guard-screens.js";
-
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });
@@ -241,7 +240,7 @@ const webView = (kind: "display" | "change" | "selection" | "unread", popup = fa
     "wnd[0]/tbar[1]/btn[25]  button  Zorbit (Shift+F1)",
     ...(popup ? ['WINDOW wnd[1]  "Restrict Value Range"', "wnd[1]/tbar[0]/btn[7]  button  Zorbit (F7)", "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)"] : []),
   );
-const webRate = (action: Action, view: string) => assessAction(normalizeAction(action), view, [], { language: "EN" });
+const webRate = (action: Action, view: string) => webAssess(normalizeAction(action), view, [], { language: "EN" });
 
 describe("Web GUI: the refusal says whether a document is open for change", () => {
   const ZORBIT = { do: "press", id: "wnd[0]/tbar[1]/btn[25]" } as const;

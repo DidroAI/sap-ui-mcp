@@ -24,7 +24,6 @@ import { resolveIn } from "../../src/webgui/screen.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { lines, refusedOff as refusedText } from "../helpers/guard-screens.js";
 
-
 const off = policyFromEnv({ SAP_WRITE: "off" });
 
 const VIEW = [
