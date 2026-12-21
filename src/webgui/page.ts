@@ -238,7 +238,8 @@ export function extractLook(limits: {
   const nodeState = (hic: Element | undefined): string => {
     if (!hic) return "?";
     const ls = `${hic.getAttribute("data-ls") ?? ""} ${hic.getAttribute("lsdata") ?? ""}`;
-    const k5 = /[{,]\s*"?5"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
+    // Key 5, or sStatus where the page names its keys (S/4HANA 2023 FPS03, GitHub #273).
+    const k5 = /[{,]\s*"?(?:5|sStatus)"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
     if (k5 === "EXPANDED") return "-";
     if (k5 === "COLLAPSED") return "+";
     if (k5 === "INDENT" || k5 === "LEAF") return "";
@@ -260,20 +261,21 @@ export function extractLook(limits: {
   const scrollInfo = (domId: string) => {
     // The control names its vertical scrollbar (vsbid); else the scrollbar names its control's DOM id in key 6
     // (tree#105 written tree\x23105), quoted either way (GitHub #273).
+    // Its keys are numbers, or names (S/4HANA 2023 FPS03): 0 iValue, 3 iLargeChange, 6 sScrolledElementId, 10 iItemCount.
     const named = document.getElementById(document.getElementById(domId)?.getAttribute("vsbid") ?? "");
-    const owner6 = (ls: string) => unesc(/[{,]\s*"?6"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls)?.slice(1).find((x) => x !== undefined) ?? "");
+    const owner6 = (ls: string) => unesc(/[{,]\s*"?(?:6|sScrolledElementId)"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls)?.slice(1).find((x) => x !== undefined) ?? "");
     const sb = (named?.getAttribute("ct") === "SCB" ? named : undefined) ?? Array.from(document.querySelectorAll("[ct='SCB']")).find(
       (e) =>
         owner6(e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "") === domId &&
-        !/HORIZONTAL/.test(e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? ""),
+        !/HORIZONTAL/.test(`${e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? ""} ${e.getAttribute("scd") ?? ""}`),
     );
     const ls = sb?.getAttribute("data-ls") ?? sb?.getAttribute("lsdata") ?? "";
-    const num = (k: number) => Number(new RegExp(`[{,]\\s*"?${k}"?\\s*:\\s*(\\d+)`).exec(ls)?.[1] ?? NaN);
+    const num = (k: number, name: string) => Number(new RegExp(`[{,]\\s*"?(?:${k}|${name})"?\\s*:\\s*(\\d+)`).exec(ls)?.[1] ?? NaN);
     // Key 0 is the first row shown, counted from 1.
-    const pos = num(0);
+    const pos = num(0, "iValue");
     return {
-      total: num(10),
-      visible: num(3),
+      total: num(10, "iItemCount"),
+      visible: num(3, "iLargeChange"),
       first: Number.isNaN(pos) ? 0 : Math.max(0, pos - 1),
     };
   };
@@ -1965,9 +1967,21 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
       strip((t.getAttribute("dddata") ?? "").split("#")[0] ?? "") ||
       keys[Number(t.getAttribute("iidx"))] ||
       "";
+    // Of several rows the page holds for a node (GitHub #273: S/4HANA 2023 FPS03 keeps rows that are no line of the
+    // tree), the drawn one, else the one on the line the tree indexes the node on, else the first one.
+    const frame = root.getBoundingClientRect();
+    const onScreen = (t: Element) => {
+      const r = (t.querySelector("td[subct='HIC']") ?? t).getBoundingClientRect();
+      return r.height > 0 && r.bottom > frame.top + 2 && r.top < frame.bottom - 2;
+    };
+    const indexed = (t: Element) => {
+      const k = keys[Number(t.getAttribute("iidx"))];
+      return !!k && k.replace(/\s+/g, "") === keyOf(t).replace(/\s+/g, "");
+    };
+    const pick = (hits: Element[]) => hits.find(onScreen) ?? hits.find(indexed) ?? hits[0];
     // A node key; failing that, the node's text as the view shows it.
     const tr =
-      rows.find((t) => keyOf(t) === want) ??
+      pick(rows.filter((t) => keyOf(t) === want)) ??
       rows.find(
         (t) =>
           want &&
@@ -2110,7 +2124,8 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   const nodeState = (hic: Element | undefined): string => {
     if (!hic) return "?";
     const ls = `${hic.getAttribute("data-ls") ?? ""} ${hic.getAttribute("lsdata") ?? ""}`;
-    const k5 = /[{,]\s*"?5"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
+    // Key 5, or sStatus where the page names its keys (S/4HANA 2023 FPS03, GitHub #273).
+    const k5 = /[{,]\s*"?(?:5|sStatus)"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
     if (k5 === "EXPANDED") return "-";
     if (k5 === "COLLAPSED") return "+";
     if (k5 === "INDENT" || k5 === "LEAF") return "";
@@ -2146,33 +2161,95 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   const ls = root.getAttribute("data-ls") ?? "";
   const keys = execAll(/nodeindexes:\[(.*?)\]\]/.exec(ls)?.[1] ?? "", /\['((?:[^'\\]|\\.)*)',/g).map((x) => strip(x[1] ?? ""));
   const box = root.getBoundingClientRect();
-  const rows: TreeRow[] = [];
+  // How many lines the tree has: its scrollbar's count (key 10, or iItemCount where the page names its keys), else
+  // the nodes it indexes. NaN when neither says.
+  const bar = document.getElementById(root.getAttribute("vsbid") ?? "");
+  const barLs = bar?.getAttribute("ct") === "SCB" ? (bar.getAttribute("lsdata") ?? bar.getAttribute("data-ls") ?? "") : "";
+  const counted = Number(/[{,]\s*"?(?:10|iItemCount)"?\s*:\s*(\d+)/.exec(barLs)?.[1] ?? 0);
+  const lines = Math.max(counted, keys.length) || NaN;
+  // A text view's text as its lsdata holds it (key 0, or sText where the page names its keys); undefined when it holds none.
+  const lsText = (e: Element): string | undefined => {
+    const m = /[{,]\s*["']?(?:0|sText)["']?\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/.exec(e.getAttribute("lsdata") ?? "");
+    if (!m) return undefined;
+    // \xHH and \uHHHH as Web GUI writes them (umlauts, accents), then any other escaped character as itself.
+    const unesc = (x: string) =>
+      x
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_x, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_x, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\(.)/g, "$1");
+    if (m[1] !== undefined) {
+      try {
+        return strip(JSON.parse(`"${m[1]}"`) as string);
+      } catch {
+        return strip(unesc(m[1]));
+      }
+    }
+    return strip(unesc(m[2] ?? ""));
+  };
+  // An element's text without the placeholders inside it.
+  const PLACEHOLDER = "[data-emptytext='true'],[class*='--emptytext']";
+  const ownText = (e: Element) => {
+    let t = "";
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const ph = n.parentElement?.closest(PLACEHOLDER);
+      if (!ph || !e.contains(ph)) t += ` ${n.nodeValue ?? ""}`;
+    }
+    return strip(t);
+  };
+  const squeeze = (s: string) => s.replace(/\s+/g, "");
+  const held: (TreeRow & { dd: string })[] = [];
   for (const tr of Array.from(root.querySelectorAll("tr[iidx]"))) {
     const at = Number(tr.getAttribute("iidx"));
     const hic = tr.querySelector("td[subct='HIC']");
     if (!hic || Number.isNaN(at)) continue;
     const r = hic.getBoundingClientRect();
-    // The node's text: its text views and text links (S/4HANA's cell also holds hidden help for screen readers,
-    // and on 2023 an "Empty" placeholder before an SAP Easy Access node's text).
+    // The node's text: its text views (the text their lsdata holds, else the one they show) and text links. S/4HANA's
+    // cell also holds hidden help for screen readers, and on 2023 an "Empty" placeholder before an SAP Easy Access node's text.
     const said = Array.from(hic.querySelectorAll("[ct='TV'],a[ct='LN']"))
-      .filter((e) => !e.matches("[data-emptytext='true'],[class*='--emptytext']"))
-      .map((e) => strip(e.textContent ?? ""))
+      .filter((e) => !e.matches(PLACEHOLDER))
+      .map((e) => (e.getAttribute("ct") === "TV" ? lsText(e) : undefined) || ownText(e))
       .filter(Boolean);
-    rows.push({
+    const dd = strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "");
+    held.push({
       at,
-      key: strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "") || (keys[at] ?? ""),
+      dd,
+      key: dd || (keys[at] ?? ""),
       depth: Number(hic.getAttribute("lv") ?? 0),
       text: said.length ? said.join(" ") : strip(hic.textContent ?? ""),
       state: nodeState(hic),
       drawn: r.height > 0 && r.bottom > box.top + 2 && r.top < box.bottom - 2,
     });
   }
+  // The lines of the tree, one row each. The page can hold rows that are no line of it (GitHub #273, SAP Easy Access
+  // on S/4HANA 2023 FPS03): rows not drawn past its last line or inside a collapsed node, and more than one row for a
+  // line. Read as nodes, they made a name fit several nodes of a path walk, though the view showed it once.
+  const agree = (r: { at: number; dd: string }) => !!r.dd && !!keys[r.at] && squeeze(r.dd) === squeeze(keys[r.at] ?? "");
+  const best = new Map<number, TreeRow & { dd: string }>();
+  for (const r of held) {
+    if (!r.drawn && !Number.isNaN(lines) && r.at >= lines) continue;
+    const had = best.get(r.at);
+    // Of the rows on one line: the one drawn, else the one whose node the tree indexes there, else the first one held
+    // (Web GUI adds rows after those it keeps).
+    const rank = (x: TreeRow & { dd: string }) => (x.drawn ? 2 : 0) + (agree(x) ? 1 : 0);
+    if (!had || rank(r) > rank(had)) best.set(r.at, r);
+  }
+  const lined = [...best.values()].sort((x, y) => x.at - y.at);
+  const rows: TreeRow[] = [];
+  let shut: TreeRow | undefined;
+  for (const { dd: _dd, ...r } of lined) {
+    if (shut && r.depth <= shut.depth) shut = undefined;
+    // A row not drawn below a collapsed node, and deeper: no line of the tree (a drawn one says the state is wrong).
+    if (shut && !r.drawn) continue;
+    rows.push(r);
+    if (!shut && r.state === "+") shut = r;
+  }
   rows.sort((x, y) => x.at - y.at);
   // A node the page says nothing of: a leaf when the tree says it of other nodes; when it says it of none, a node
   // whose next line is deeper is open (its children are drawn), and the others stay unknown ("?").
   // A node whose next line the page does not hold may be open: its state stays unknown, and not "shut".
   const known = rows.some((r) => r.state !== "?");
-  const total = Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0);
+  const total = Math.max(Number.isNaN(lines) ? 0 : lines, keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0);
   rows.forEach((r, i) => {
     if (r.state !== "?") return;
     const next = rows[i + 1];
@@ -2568,14 +2645,15 @@ export function scrollControl(a: { sid: string; to: number | string; px?: number
     (named?.getAttribute("ct") === "SCB" && (shown(named) || (isTree && !sideways)) ? named : undefined) ??
     Array.from(document.querySelectorAll("[ct='SCB']")).find((e) => {
       const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
-      const m = /[{,]\s*"?6"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls);
+      // Key 6, or sScrolledElementId where the page names its keys (S/4HANA 2023 FPS03).
+      const m = /[{,]\s*"?(?:6|sScrolledElementId)"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls);
       const owner = unesc(m?.[1] ?? m?.[2] ?? "");
-      const horizontal = /HORIZONTAL/.test(ls);
+      const horizontal = /HORIZONTAL/.test(`${ls} ${e.getAttribute("scd") ?? ""}`);
       return owner === root.id && horizontal === sideways && shown(e);
     });
   // A list's scrollbar that counts nothing (no key 10: the reader says "all rows shown") is drawn on a list that does
   // not scroll: VKM1 on S/4HANA, where "rows" failed with "the scrollbar could not be read" (SAP-127).
-  const counts = (e: Element) => /[{,]"?10"?:\d/.test(e.getAttribute("data-ls") ?? "") || /[{,]"?10"?:\d/.test(e.getAttribute("lsdata") ?? "");
+  const counts = (e: Element) => /[{,]"?(?:10|iItemCount)"?:\d/.test(`${e.getAttribute("data-ls") ?? ""} ${e.getAttribute("lsdata") ?? ""}`);
   if (!bar || (!sideways && /Type:'ABAPLIST'/.test(root.getAttribute("data-ls") ?? "") && !counts(bar))) {
     if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
     // A tree that indexes more nodes than it draws has more lines: without its scrollbar that is said, not "nothing to scroll".
@@ -2646,7 +2724,9 @@ export function scrollControl(a: { sid: string; to: number | string; px?: number
     return moved;
   }
   const ls = bar.getAttribute("lsdata") ?? "";
-  const num = (k: number) => Number(new RegExp(`[{,]\\s*"?${k}"?\\s*:\\s*(-?\\d+)`).exec(ls)?.[1] ?? NaN);
+  // Keys by number, or by name (S/4HANA 2023 FPS03): 0 iValue, 1 iMaximum, 3 iLargeChange, 10 iItemCount.
+  const NAMES: Record<number, string> = { 0: "iValue", 1: "iMaximum", 3: "iLargeChange", 10: "iItemCount" };
+  const num = (k: number) => Number(new RegExp(`[{,]\\s*"?(?:${k}|${NAMES[k] ?? k})"?\\s*:\\s*(-?\\d+)`).exec(ls)?.[1] ?? NaN);
   const asNumber = (f: (() => number) | undefined) => {
     try {
       const v = f?.call(live);
