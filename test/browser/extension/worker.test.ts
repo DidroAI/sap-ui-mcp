@@ -2,7 +2,7 @@
  * The extension's service worker (extension/background.js), a function at a time, with stand-ins
  * for chrome.*: how it boots after a restart, how often it asks a relay that said no, the tabs it holds
  * back, and how a logon watches its tab.
- * browser/extension/chrome.test.ts runs the whole worker in Chromium.
+ * The *-chrome.test.ts files of this folder run the whole worker in Chromium.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

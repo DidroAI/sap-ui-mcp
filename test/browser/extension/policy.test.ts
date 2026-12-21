@@ -1,7 +1,7 @@
 /**
  * The extension's policy (extension/policy.js): which CDP commands, sites and
- * network events the relay may reach. No Chrome here: browser/extension/chrome.test.ts
- * runs the real extension.
+ * network events the relay may reach. No Chrome here: the *-chrome.test.ts files of
+ * this folder run the real extension.
  */
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
