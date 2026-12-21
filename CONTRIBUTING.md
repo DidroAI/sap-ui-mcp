@@ -115,10 +115,15 @@ Development-only scripts are in `scripts/dev`, not in `test/`.
   date, release or round of fixes: put the ticket or the date in the test's
   or the describe's name, as in `test("rows past the first page are read (SAP-172)", ...)`.
 - `test/repo/layout.test.ts` fails on a test file directly in `test/`, in a
-  folder not in its list, or named after a ticket (`sap97`), an issue
-  number (`-236`), a date (`1214`), a version (`0-8-2`) or a round (`round2`,
-  `gaps`). A new `src/` module that needs a folder of its own: add it to
-  `FOLDERS` there and to the list above.
+  folder not in its list, or outside `test/` and `scripts/dev`; on any other
+  file in the `test/` root than `setup.ts` and `timings.json`; and on a test
+  file named after a ticket (`sap97`), an issue number (`-236`), a date
+  (`1214`), a version (`0-8-2`), a round (`round2`, `gaps`), a live run
+  (`live2`) or as scratch (`scratch`, `zz-`). A new `src/` module that needs
+  a folder of its own: add it to `FOLDERS` there and to the list above.
+- Dev-only test files (they need a lab, a CDN or captures) go in
+  `scripts/dev` and run by path, `bun test scripts/dev/<file>`, never with
+  `bun run test`.
 - Tests that wait on real time (a page's timers, a timeout of the product)
   run at once with `concurrentTests` from `test/helpers/concurrent.ts`: the
   file then takes as long as its slowest test, not the sum. Each test there

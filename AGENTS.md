@@ -24,7 +24,7 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
   `src/diag`: SAP GUI read from its network traffic (DIAG). `src/cli/`: setup, doctor, daemon, agent CLI.
   `src/record`, `src/runner`, `src/sdk`: recording, tests and the SDK.
 - `test/`: a folder per module, as in `src/` (plus `contract`, `repo`); shared fakes in
-  `test/helpers`. Development-only scripts (logons, measures): `scripts/dev`.
+  `test/helpers`. Development-only scripts and tests (a lab, a CDN; run by path): `scripts/dev`.
 - `docs/`: the documentation site; it ships in the npm package.
 
 ## Rules

@@ -118,8 +118,13 @@ describe("test/ layout (CONTRIBUTING.md, Where tests go)", () => {
   });
 
   test("no test file sits outside test/, where bun run test never looks", () => {
-    const outside = tracked(".").filter((p) => IS_TEST.test(p) && !p.startsWith("test/"));
-    expect(outside, "bun run test runs ./test only: move these into the test folder of their module").toEqual([]);
+    // scripts/dev holds the dev-only tests (a lab, a CDN or captures): CI must not run them, they are run by path.
+    const outside = tracked(".").filter((p) => IS_TEST.test(p) && !p.startsWith("test/") && !p.startsWith("scripts/dev/"));
+    expect(
+      outside,
+      "bun run test runs ./test only. Tests that CI runs go into test/<module>; " +
+        "dev-only tests that need a lab, a CDN or captures go into scripts/dev and are run by path (bun test scripts/dev/<file>).",
+    ).toEqual([]);
   });
 });
 
