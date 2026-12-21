@@ -153,7 +153,8 @@ describe("NI frames after a loss: time stays linear", () => {
       for (let i = 0; i < 7000; i++) framer.read(chunk);
     });
     expect(framer.buffered).toBeGreaterThan(800_000);
-    // Copying the held bytes with every chunk is about 3 GB here: about a second. Linear is a few milliseconds.
+    // Copying the held bytes with every chunk is about 3 GB here: about a second. Linear is a few milliseconds. CPU time
+    // (test/helpers/cpu.ts), so a busy machine that deschedules the test does not count: 250 ms is far above linear.
     expect(ms).toBeLessThan(250);
   });
 });

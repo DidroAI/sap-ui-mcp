@@ -2,7 +2,7 @@
  * The DIAG method's guard and planner judge the input that will reach SAP
  * GUI, not the verb of the action: synthetic screens, no SAP GUI.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import type { Action } from "../../src/core/types.js";
 import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
@@ -362,9 +362,11 @@ describe("finding 9: a lost answer never leaves the session refused for good", (
     const f = fake(screen());
     f.traffic.client(request());
     f.traffic.trouble(0);
-    const t0 = Date.now();
+    // At once: with the answer known lost, the driver does not first wait for it (BUSY_MS, 2 s).
+    const wait = spyOn(f.traffic, "wait");
     await expect(f.d.act({ do: "key", key: 0 })).rejects.toThrow("any sap_look, with or without an id");
-    expect(Date.now() - t0).toBeLessThan(500);
+    expect(wait).not.toHaveBeenCalled();
+    wait.mockRestore();
     expect(await f.d.look({ compact: true })).toContain("NOTE SAP's answer to the last step was lost");
     expect(f.traffic.pending(0)).toBe(false);
     await f.d.act({ do: "key", key: 3 });
@@ -376,9 +378,8 @@ describe("finding 9: a lost answer never leaves the session refused for good", (
     t.client(request());
     t.server();
     t.trouble(0);
-    const t0 = Date.now();
     const r = await t.wait(0, mark, Date.now(), { requestMs: 100, answerMs: 10_000, quietMs: 0, maxSettleMs: 0, lostMs: 150 });
-    expect(Date.now() - t0).toBeLessThan(1000);
+    // unknown: the server's quiet (lostMs) ended the wait; the 10 s answer limit ends it without saying unknown.
     expect(r).toMatchObject({ requested: true, answered: false, unknown: true });
     expect(waitNote(r, DEFAULT_WAIT, true)).toContain("the session state is unknown");
   });
@@ -476,10 +477,10 @@ describe("recheck: a loss is scoped to the session it hit", () => {
       t.serverMessage(1);
     }, 30);
     try {
-      const t0 = Date.now();
       const r = await t.wait(0, mark, Date.now(), { requestMs: 100, answerMs: 3000, quietMs: 0, maxSettleMs: 0, lostMs: 150 });
+      // unknown: this session's own quiet ended the wait. The connection is never quiet (the other session talks
+      // every 30 ms), and the 3 s answer limit ends a wait without saying unknown.
       expect(r.unknown).toBe(true);
-      expect(Date.now() - t0).toBeLessThan(1000);
       expect(t.troubled(1)).toBe(false);
     } finally {
       clearInterval(busy);
