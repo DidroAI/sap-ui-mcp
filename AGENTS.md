@@ -23,6 +23,8 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
   `src/webdynpro`, `src/fiori`: one surface each; `src/sapgui-diag` and
   `src/diag`: SAP GUI read from its network traffic (DIAG). `src/cli/`: setup, doctor, daemon, agent CLI.
   `src/record`, `src/runner`, `src/sdk`: recording, tests and the SDK.
+- `test/`: a folder per module, as in `src/` (plus `contract`, `repo`); shared fakes in
+  `test/helpers`. Development-only scripts and tests (a lab, a CDN; run by path): `scripts/dev`.
 - `docs/`: the documentation site; it ships in the npm package.
 
 ## Rules
@@ -36,3 +38,6 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
   of any system. DIAG tests run on synthetic traffic written with
   `test/diag/build.ts` (whole screens: `test/diag/scenarios.ts`).
 - New dependencies: an exact version, published at least seven days ago (`bunfig.toml`).
+- A new test goes into the file of the module and topic it tests, never a file per
+  ticket, date or round (`test/repo/layout.test.ts` checks it). Tests that wait on
+  real time run concurrently (`test/helpers/concurrent.ts`).
