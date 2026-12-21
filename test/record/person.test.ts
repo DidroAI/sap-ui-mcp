@@ -136,6 +136,12 @@ function personSap() {
   const act = base.act.bind(base);
   let send: ((body: string) => void) | undefined;
   let busy: () => boolean = () => false;
+  /** Steps the recorder is still taking. A person does not act again within the milliseconds that takes; the fake waits. */
+  let taking = 0;
+  const taken = async () => {
+    await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; taking && i < 400; i++) await new Promise((r) => setTimeout(r, 5));
+  };
   const rate = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
   const driver: Driver = Object.assign(base, {
     async watchPerson(b: () => boolean, on: (s: ObservedStep) => void | Promise<void>) {
@@ -152,7 +158,14 @@ function personSap() {
           now: () => new Date("2026-01-02T03:04:05Z"),
         },
         b,
-        on,
+        async (s) => {
+          taking++;
+          try {
+            await on(s);
+          } finally {
+            taking--;
+          }
+        },
       );
       await w.start();
       return w;
@@ -162,13 +175,13 @@ function personSap() {
   const person = async (posts: Post[], ...effect: Action[]) => {
     for (const a of effect) await act(a);
     send?.(body(...posts));
-    await new Promise((r) => setTimeout(r, 10));
+    await taken();
   };
   sap.driver = () => driver;
   /** The page sends a request with no body (the extension keeps back one that carries a password). */
   const noBody = async () => {
     send?.("");
-    await new Promise((r) => setTimeout(r, 10));
+    await taken();
   };
   return { sap, driver, person, noBody, isBusy: () => busy() };
 }
