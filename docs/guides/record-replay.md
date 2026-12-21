@@ -403,7 +403,8 @@ even while recording.
 
 ## Import a SAP GUI recording
 
-SAP GUI's own recorder (Customize Local Layout → Script Recording and
+[`record start --person`](record-a-person.md#in-sap-gui-for-windows) does this
+in one step, with no file to handle. For a script recorded by hand: SAP GUI's own recorder (Customize Local Layout → Script Recording and
 Playback) saves what a person does as a `.vbs` file. Turn it into a
 recorded test:
 

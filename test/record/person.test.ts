@@ -383,10 +383,10 @@ describe("a person recording", () => {
     expect(r.steps[1]?.failures.join(" ")).toContain("cannot replay");
   });
 
-  test("only on Web GUI for now", async () => {
+  test("not on Fiori yet", async () => {
     const { recorder } = await recorderIn();
     const sap = new FakeSap("fiori");
-    await expect(recorder.watch(sap.driver(), sap.info, "x", { busy: () => false })).rejects.toThrow("Web GUI only");
+    await expect(recorder.watch(sap.driver(), sap.info, "x", { busy: () => false })).rejects.toThrow("this session is Fiori. Not yet supported there.");
     expect(recorder.recording).toBe(false);
   });
 

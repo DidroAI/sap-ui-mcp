@@ -8,9 +8,11 @@
 #   {"id":2,"op":"screen","session":"/app/con[0]/ses[0]"}
 #   {"id":3,"op":"act","session":"...","action":{"do":"press","id":"wnd[0]/tbar[0]/btn[3]"}}
 #   {"id":4,"op":"describe","session":"...","control":"wnd[0]/mbar/menu[0]/menu[1]"}
+#   {"id":5,"op":"record-start","session":"..."}      -> {"file":"SAPUI<pid>X<8 hex>.VBS"}
+#   {"id":6,"op":"record-stop","session":"...","file":"..."}
 #   on failure                                       -> {"id":3,"ok":false,"error":"CODE: text"}
 #
-# Ops: ping, sessions, info, screen, describe, act, screenshot, doctor-local, doctor-engine.
+# Ops: ping, sessions, info, screen, describe, act, screenshot, record-start, record-stop, doctor-local, doctor-engine.
 # Act kinds beyond SAP GUI's own verbs: selectrow (a table control's row, by its absolute number),
 # cell (an ALV grid cell: modifyCell, then triggerModified).
 # An act answers {done:true}; a scroll adds where the control was and is (from, first, visible, total).
@@ -1350,6 +1352,10 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
 }
 
 function Op-Act($req) {
+  # SAP GUI's recorder takes a step made through scripting for the person's: none is made (src/sapgui/person.ts).
+  foreach ($r in $script:recs.Values) {
+    if ($r.sid -eq [string]$req['session']) { throw 'RECORDING: Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}), or act in another session.' }
+  }
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
   $script:actSes = $ses
@@ -1701,6 +1707,117 @@ function Op-Screenshot($req) {
   $res
 }
 
+# ---- SAP GUI's own recorder ---------------------------------------------------------
+# GuiSession.RecordFile and Record (live, SAP GUI 8.00, 2026-12-21): RecordFile takes a bare name of letters and
+# digits, never a path; the script grows step by step in the folder below. SAP GUI ends the recording when the
+# client that started it is gone, so this host keeps its objects until record-stop.
+# The script holds whatever is typed, a password too: it is deleted when the recording stops or fails to start, when
+# this host ends, and by the next host when this one was killed (Rec-Sweep). Nothing here says any of its text.
+
+# The recordings this host started, by file name: session object, engine, session id.
+$script:recs = @{}
+# The host's process id is in the name: what is left of a host that is gone can be told from a recording that runs.
+$REC_NAME = '^SAPUI(\d{1,9})X[0-9A-F]{8}\.VBS$'
+
+# (The Windows tests replace this function, in test/sapgui/fake-host.ps1.)
+function Rec-Folder { [System.IO.Path]::Combine([Environment]::GetFolderPath('ApplicationData'), 'SAP\SAP GUI\Scripts') }
+
+# $true once the file is gone, or empty when it cannot be deleted (SAP GUI may hold it a moment longer).
+function Rec-Delete([string]$path, [int]$tries) {
+  for ($i = 0; $i -lt $tries; $i++) {
+    if ($i) { Start-Sleep -Milliseconds 100 }
+    try { [System.IO.File]::Delete($path) } catch { }
+    if (-not [System.IO.File]::Exists($path)) { return $true }
+  }
+  try { [System.IO.File]::WriteAllBytes($path, (New-Object byte[] 0)); return $true } catch { }
+  $false
+}
+
+# Stops the recorder and deletes the script; with $read, its bytes are in the answer.
+function Rec-End([string]$name, [bool]$read) {
+  $path = [System.IO.Path]::Combine((Rec-Folder), $name)
+  $r = $script:recs[$name]
+  $script:recs.Remove($name)
+  $res = @{ lost = ($null -eq $r) }
+  try {
+    if ($null -ne $r) {
+      # Off already (the person stopped it in SAP GUI), or no answer (the session was closed).
+      if (-not [bool](T $r.ses 'Record')) { $res.early = $true }
+      try { S $r.ses 'Record' $false } catch { }
+      if ($read) {
+        # SAP GUI writes the end of the script after it answered.
+        Start-Sleep -Milliseconds 500
+        for ($i = 0; $i -lt 10 -and -not $res.ContainsKey('vbs'); $i++) {
+          try {
+            $f = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+            try {
+              $ms = New-Object System.IO.MemoryStream
+              $f.CopyTo($ms)
+              $res.vbs = [System.Convert]::ToBase64String($ms.ToArray())
+            } finally { $f.Dispose() }
+          } catch { Start-Sleep -Milliseconds 100 }
+        }
+      }
+    }
+  } finally {
+    if (-not (Rec-Delete $path 20)) { $res.left = $true }
+  }
+  $res
+}
+
+# Deletes the scripts of hosts that are gone (killed, or the machine went down). A host that still runs and is older
+# than its file keeps it: a process id may have been given to another program since.
+function Rec-Sweep {
+  try {
+    foreach ($path in [System.IO.Directory]::GetFiles((Rec-Folder), 'SAPUI*.VBS')) {
+      $name = [System.IO.Path]::GetFileName($path)
+      if (-not ($name -match $REC_NAME) -or $script:recs.ContainsKey($name)) { continue }
+      $owner = [int]$Matches[1]
+      if ($owner -ne $PID) {
+        $since = $null
+        try { $since = (Get-Process -Id $owner -ErrorAction Stop).StartTime.ToUniversalTime() } catch { }
+        if ($null -ne $since -and $since -le [System.IO.File]::GetCreationTimeUtc($path)) { continue }
+      }
+      [void](Rec-Delete $path 1)
+    }
+  } catch { }   # no such folder: nothing was recorded
+}
+
+function Op-RecordStart($req) {
+  Rec-Sweep
+  $sid = [string]$req['session']
+  $eng = Get-Engine
+  $ses = Get-Session $eng $sid
+  Wait-Ready $ses
+  if ([bool](T $ses 'Record')) { throw 'RECORDING: SAP GUI already records a script in this session. Stop that first (Alt+F12 > Script Recording and Playback), then start again.' }
+  $name = 'SAPUI' + $PID + 'X' + [guid]::NewGuid().ToString('N').Substring(0, 8).ToUpperInvariant() + '.VBS'
+  $path = [System.IO.Path]::Combine((Rec-Folder), $name)
+  $script:recs[$name] = @{ ses = $ses; eng = $eng; sid = $sid }
+  try {
+    S $ses 'RecordFile' $name
+    S $ses 'Record' $true
+    # SAP GUI writes the script's first lines at once.
+    for ($i = 0; $i -lt 30 -and -not [System.IO.File]::Exists($path); $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not [System.IO.File]::Exists($path) -or -not [bool](T $ses 'Record')) { throw 'RECORDING: SAP GUI did not start its script recorder. Check that Script Recording and Playback (Alt+F12) is not greyed out in this session.' }
+  } catch {
+    [void](Rec-End $name $false)
+    throw
+  }
+  @{ file = $name }
+}
+
+function Op-RecordStop($req) {
+  $name = [string]$req['file']
+  # Nothing but a script of this server's is ever read or deleted.
+  if (-not ($name -match $REC_NAME)) { throw 'BAD_FILE: not a script this server recorded' }
+  if ($script:recs.ContainsKey($name)) {
+    # A session that does not answer now still records: said, and stop is asked again. A closed one left its script.
+    try { Wait-Ready (Get-Session (Get-Engine) $script:recs[$name].sid) }
+    catch { if ((Error-Text $_) -match '^(BUSY|STOPPED):') { throw } }
+  }
+  Rec-End $name $true
+}
+
 # ---- doctor -----------------------------------------------------------------------
 
 # A SAP GUI security setting: the machine-wide value wins over the user's.
@@ -1746,6 +1863,7 @@ function Op-DoctorEngine {
 # ---- loop -------------------------------------------------------------------------
 
 function Start-Host {
+Rec-Sweep
 while ($true) {
   $line = $reader.ReadLine()
   if ($null -eq $line) { break }
@@ -1769,6 +1887,8 @@ while ($true) {
       if ($null -ne $script:actSes -and $res -is [hashtable]) { Add-Boxes $script:actSes $res }
     }
     elseif ($op -eq 'screenshot') { $res = Op-Screenshot $req }
+    elseif ($op -eq 'record-start') { $res = Op-RecordStart $req }
+    elseif ($op -eq 'record-stop') { $res = Op-RecordStop $req }
     elseif ($op -eq 'doctor-local') { $res = Op-DoctorLocal }
     elseif ($op -eq 'doctor-engine') { $res = Op-DoctorEngine }
     else { throw "UNKNOWN_OP: $op" }
@@ -1779,4 +1899,6 @@ while ($true) {
   }
   $writer.WriteLine($sb.ToString())
 }
+# The server ended while a recording was on: no script stays behind.
+foreach ($name in @($script:recs.Keys)) { [void](Rec-End $name $false) }
 }

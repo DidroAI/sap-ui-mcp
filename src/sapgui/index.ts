@@ -23,7 +23,7 @@ import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
@@ -39,6 +39,7 @@ import { type CellRow, cellHint, cellParts, cellRow, focusedRow, gridColumn, loc
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 import { masker } from "../core/mask.js";
+import { watchSapGui } from "./person.js";
 import { boxSapGui, maskAsk, type SapGuiMask } from "./mask.js";
 
 const PREFIX = "sapgui:";
@@ -285,6 +286,7 @@ function explain(e: unknown): Error {
       return new ActionError(/^(row|line) \d+:/.test(e.message) ? `${e.message}.` : `${e.message}. Use an id from the screen you are on (it may have changed since your last look).`);
     case "NOT_SELECTABLE":
       return new ActionError(`${e.message}. ${NO_ROW_SELECTOR}`);
+    case "RECORDING":
     case "READONLY":
       return new ActionError(e.message);
     case "NO_NODE":
@@ -1239,6 +1241,11 @@ class SapguiDriver implements Driver {
     if (screen) m.learnView(fullView(screen));
     const r = await this.ask<{ png: string; mask?: SapGuiMask }>("screenshot", { mask: maskAsk(m) });
     return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, screen);
+  }
+
+  /** What a person does in this window, as SAP GUI's own recorder writes it down, read at stop (person.ts). */
+  watchPerson(_busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+    return watchSapGui((op, params) => this.host.request(op, { session: this.sid, ...params }), explain, () => this.look({ compact: false }), on);
   }
 
   async close(): Promise<void> {

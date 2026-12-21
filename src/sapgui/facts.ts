@@ -192,6 +192,23 @@ export interface DoctorEngine {
   connections: { description: string; disabledByServer: boolean; sessions: number }[];
 }
 
+/** record-start: SAP GUI's recorder is on; the name of the script it writes in %APPDATA%\\SAP\\SAP GUI\\Scripts. */
+export interface RecordStart {
+  file: string;
+}
+
+/** record-stop: the recorder is off and the script deleted. */
+export interface RecordStop {
+  /** This host did not start that recording: the one that did is gone, and SAP GUI ended the recording with it. */
+  lost: boolean;
+  /** The script, base64: it may hold a typed password. Absent when SAP GUI wrote none that could be read. */
+  vbs?: string;
+  /** The recorder was off already, or the session closed. */
+  early?: boolean;
+  /** The script could not be deleted. */
+  left?: boolean;
+}
+
 /** The channel to the host: one request, one answer. */
 export interface Transport {
   request<T>(op: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;

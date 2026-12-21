@@ -15,7 +15,7 @@ import { basename, join } from "node:path";
 import { isTableCell, lastSegment } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
-import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
+import { type Action, type Driver, type ObservedStep, type PersonWatcher, RecordingLost, type SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
 import { gridIn, keyOf, rowTarget } from "./rows.js";
@@ -299,6 +299,13 @@ export class Recorder {
     return this.test;
   }
 
+  /** `need`, to mark or change its steps: not while SAP GUI records by itself, when none is known yet. */
+  private needSteps(): SapTest {
+    const test = this.need();
+    if (this.watcher?.atStop) throw new Error(`"${test.name}" records a person in SAP GUI, and its steps are read at stop: there is none to mark yet. Stop it first; stop proposes checks, and {"op":"assert","accept":"all"} adds them.`);
+    return test;
+  }
+
   private vars(): Record<string, string> {
     return Object.fromEntries(Object.entries(this.test?.variables ?? {}).map(([k, v]) => [k, v.value]));
   }
@@ -409,12 +416,12 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false, rows?: GridState): Step {
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
     const wda = before?.surface === "webdynpro";
-    step.at = at.toISOString();
+    if (at) step.at = at.toISOString();
     if (ms !== undefined) step.ms = ms;
     const found = before && action.id ? locate(before, String(action.id)) : undefined;
     if (found && before) {
@@ -523,11 +530,12 @@ export class Recorder {
     let step: Step;
     if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password);
     else {
-      step = { at: o.at.toISOString(), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `Web GUI sent ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
+      step = { ...(o.at ? { at: o.at.toISOString() } : {}), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `${info.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;
       if (before) step.on = refOf(before);
       if (after) step.after = this.afterOf(test, after);
     }
+    if (o.note) step.note = [step.note, o.note].filter(Boolean).join(". ");
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
     if (after) this.lastScreens.set(test, after);
@@ -541,12 +549,13 @@ export class Recorder {
 
   /**
    * Starts a person recording on a session: what the person does there is recorded, step by step, until `stop`.
-   * Web GUI only for now. `busy` says when this server acts on the session itself: those steps are recorded by `act`.
+   * Web GUI, and SAP GUI through scripting (its own recorder, read at `stop`: sapgui/person.ts). `busy` says when this
+   * server acts on the session itself: those steps are recorded by `act`.
    */
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {
     const refused = this.refusePerson?.(info);
     if (refused) throw new Error(refused);
-    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
+    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI and in SAP GUI for Windows through scripting: this session is ${info.surface === "sapgui" ? "SAP GUI read from its network traffic" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
     const { test } = await this.begin(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.pathOf(name);
     // Ending: the stop's outcome decides. A stop that fails leaves the recording on, and its watch is kept.
@@ -560,12 +569,7 @@ export class Recorder {
     const late = this.refusePerson?.(info);
     if (late) {
       if (this.test === test && !this.ending.has(test)) {
-        const session = this.sessionId;
-        this.test = undefined;
-        this.sessionId = undefined;
-        // Nothing was recorded: no empty file is left under that name.
-        if (path) await rm(path, { force: true }).catch(() => {});
-        this.notify(test, "off", session);
+        await this.drop(test, path);
       }
       throw new Error(late);
     }
@@ -573,7 +577,10 @@ export class Recorder {
     const starting = driver.watchPerson(options.busy, async (o) => {
       const step = await this.observe(info, o);
       // Where the step was done: the transaction then, not the one the recording started in.
-      const where = { ...info, ...(step?.on?.transaction ? { transaction: step.on.transaction } : {}) };
+      const { transaction: began, ...rest } = info;
+      // No screen before the step (SAP GUI's script): where it was done is not known, and not said.
+      const at = step?.on?.transaction ?? (o.before ? began : undefined);
+      const where = { ...rest, ...(at ? { transaction: at } : {}) };
       if (step?.action) ledger?.observed(where, step.action as Action, step.risk, step.after?.status, step.ms);
       // A step done by hand (what Web GUI sent maps to no action, or its content was kept back): in the ledger too.
       else if (step?.unmapped) ledger?.observed(where, { do: "by hand", value: step.unmapped } as unknown as Action, step.risk, step.after?.status, step.ms);
@@ -585,10 +592,7 @@ export class Recorder {
     } catch (e) {
       // No watch: no recording either.
       if (this.test === test && !this.ending.has(test)) {
-        const session = this.sessionId;
-        this.test = undefined;
-        this.sessionId = undefined;
-        this.notify(test, "off", session);
+        await this.drop(test, path);
       }
       throw e;
     } finally {
@@ -612,7 +616,16 @@ export class Recorder {
       }
       throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
     }
-    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${watcher.atStop ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then no action of the agent is taken in this session." : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded."} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+  }
+
+  /** Ends a recording that has nothing in it: no empty file is left under its name. */
+  private async drop(test: SapTest, path: string | undefined): Promise<void> {
+    const session = this.sessionId;
+    this.test = undefined;
+    this.sessionId = undefined;
+    if (path && !test.steps.length) await rm(path, { force: true }).catch(() => {});
+    this.notify(test, "off", session);
   }
 
   /** Is a person recording on? */
@@ -630,9 +643,10 @@ export class Recorder {
     await this.save().catch(() => {});
     const w = this.watcher;
     this.watcher = undefined;
-    await w?.stop().catch(() => {});
+    const lost = await w?.stop().then(() => false, (e: unknown) => e instanceof RecordingLost);
     const test = this.test;
     if (!test) return;
+    if (lost) return this.drop(test, this.path);
     await this.save().catch(() => {});
     const session = this.sessionId;
     this.test = undefined;
@@ -681,7 +695,7 @@ export class Recorder {
   }
 
   async assert(driver: Driver, input: AssertInput): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const screen = await screenOf(driver, this.options.pollMs);
     const given = (["equals", "contains", "matches"] as Op[]).filter((op) => input[op] !== undefined);
     if (given.length > 1) throw new Error("Give one of equals, contains or matches.");
@@ -745,7 +759,7 @@ export class Recorder {
   }
 
   async capture(driver: Driver, input: CaptureInput): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     if (!NAME.test(input.name)) throw new Error("A variable name is letters, digits and _, not starting with a digit.");
     const screen = await screenOf(driver, this.options.pollMs);
     const c: Capture = { var: input.name, from: input.from, ...(input.pattern ? { pattern: input.pattern } : {}) };
@@ -771,7 +785,7 @@ export class Recorder {
   }
 
   async variable(name: string, value: string, description?: string): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     if (!NAME.test(name)) throw new Error("A variable name is letters, digits and _, not starting with a digit.");
     if (!value) throw new Error("A variable needs the value it has in this recording.");
     test.variables[name] = { value, ...(description ? { description } : {}) };
@@ -785,7 +799,7 @@ export class Recorder {
   }
 
   async note(text: string): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const step = test.steps.at(-1);
     if (!step) throw new Error("There is no step yet to put a note on.");
     step.note = text;
@@ -795,7 +809,7 @@ export class Recorder {
 
   /** Drops the last step from the recording. SAP is not touched: what the step did there stays done. */
   async undo(): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const dropped = test.steps.pop();
     if (!dropped) throw new Error("There is no step to drop.");
     for (const c of dropped.capture ?? []) delete test.variables[c.var];
@@ -810,6 +824,7 @@ export class Recorder {
     const vars = Object.entries(t.variables).map(([k, v]) => `\${${k}} = "${v.value}"`);
     return [
       `Recording "${t.name}" (${t.steps.length} steps) to ${this.path}`,
+      ...(this.watcher?.atStop ? ["SAP GUI's own recorder writes the steps down: they are read at stop."] : []),
       ...(vars.length ? [`Variables: ${vars.join(", ")}`] : []),
       ...t.steps.map(stepLine),
       ...(this.skipped ? [`${this.skipped} action(s) on other sessions were not recorded.`] : []),
@@ -837,6 +852,7 @@ export class Recorder {
     const first = this.need();
     this.ending.add(first);
     let test = first;
+    let said: string | void = undefined;
     try {
       await this.settle();
       test = this.need();
@@ -844,7 +860,19 @@ export class Recorder {
       // A person recording: what was seen until now is recorded, then the watch ends.
       const w = this.watcher;
       this.watcher = undefined;
-      await w?.stop().catch(() => {});
+      try {
+        said = await w?.stop();
+      } catch (e) {
+        if (e instanceof RecordingLost) {
+          await this.drop(test, this.path);
+          throw new RecordingLost(`The recording "${test.name}" is lost: ${e.message} Start it again: sap_record {"op":"watch","name":"${test.name}"}, or: sap-ui-automation record start --person.`);
+        }
+        // SAP GUI still records: so does this recording, and stop can be asked again.
+        if (w?.atStop) {
+          this.watcher = w;
+          throw new Error(`Not stopped, the recording "${test.name}" is still on: ${(e as Error).message}`);
+        }
+      }
       // A person recording: checks proposed from what it saw, for the person to accept (propose.ts).
       if (test.recorded.actor === "person") {
         const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text) || this.holdsMasked(text));
@@ -864,6 +892,7 @@ export class Recorder {
     this.sessionId = undefined;
     this.notify(test, "off", session);
     const h = hints(test);
+    if (said) h.unshift(said);
     const unnamed = test.steps.flatMap((s, i) => (this.unnamed.has(s) ? [i + 1] : []));
     if (unnamed.length) h.push(`step${unnamed.length > 1 ? "s" : ""} ${unnamed.join(", ")}: no cells the recording keeps name the row alone, so a replay stops there unless one row has them. Add a column to "row" in the file, or remove "row" to act on the row by its number.`);
     const proposed = test.proposed?.length ? ["", `Proposed checks, not added yet:\n${proposalList(test)}`, `Add them with sap_record {"op":"assert","accept":"all"} (or the numbers, "1,3"), or: sap-ui-automation checks ${path} --accept all`] : [];
