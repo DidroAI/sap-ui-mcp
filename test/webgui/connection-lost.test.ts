@@ -5,7 +5,7 @@
  * within 10 s", with no reason; agents learnt of it only from a screenshot. Now the view names it right below its
  * header, and an action is refused at once with what happened and what to do. A synthetic page; needs SAP_TEST_CHROME.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
 import { ActionError } from "../../src/core/types.js";
 import { webguiActInFrame, webguiSessionOf } from "../../src/webgui/index.js";
@@ -140,12 +140,16 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
 
   test("a click that times out while the message appears says so, not only that it did not go through", async () => {
     // A page of its own: the click's waits are shorter here, 0.5 s on the first try (firstClickMs, 3 s in production),
-    // then the page's default (10 s in production). The answer names the wait the page had.
+    // then the page's default (10 s in production, which the session sets: checked first). The answer names the wait the page had.
     const CLICK_MS = 3000;
     const own = await openTestPage();
     try {
       const g = own.page.mainFrame();
-      fastWebGuiFrame(g).firstClickMs = 500;
+      const setTimeoutSpy = spyOn(own.page, "setDefaultTimeout");
+      const session = fastWebGuiFrame(g);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(10_000);
+      expect(session.firstClickMs).toBe(3000);
+      session.firstClickMs = 500;
       own.page.setDefaultTimeout(CLICK_MS);
       // The layer takes the clicks from the start; its words are drawn a moment later, after the check before the act.
       const late = `

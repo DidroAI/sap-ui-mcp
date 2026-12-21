@@ -5,7 +5,7 @@
  * it back; the extension, which has no Browser domain, keeps the old behaviour with a hint. A fake CDP for the
  * decisions, and Chromium (headless keeps a window state too) for the calls themselves.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { COVERED, MINIMISED, screenshotTab, WINDOW_HINT, type WindowAccess, windowAccess, windowCheck, windowNote } from "../../src/browser/window.js";
 import { ActionError } from "../../src/core/types.js";
@@ -202,7 +202,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI: a click that does not go
 
   /**
    * A click over the layer waits for its control: 3 s on the first try (firstClickMs), then the page's default, 10 s
-   * (WebGuiSession). Both are shorter here; the answer names the wait the page had.
+   * (WebGuiSession). The test checks both values, then shortens them; the answer names the wait the page had.
    */
   const CLICK_MS = 2000;
 
@@ -210,7 +210,12 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI: a click that does not go
     const { context, page } = await openTestPage();
     try {
       const f = page.mainFrame();
-      fastWebGuiFrame(f).firstClickMs = 500;
+      // The production waits, read without waiting them: the session gives the page 10 s, the first try 3 s.
+      const setTimeoutSpy = spyOn(page, "setDefaultTimeout");
+      const session = fastWebGuiFrame(f);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(10_000);
+      expect(session.firstClickMs).toBe(3000);
+      session.firstClickMs = 500;
       page.setDefaultTimeout(CLICK_MS);
       await page.setContent(SCREEN);
       await page.evaluate("window.back = undefined");
