@@ -16,7 +16,7 @@ import { tempDirs } from "./tmp.js";
 const tmp = tempDirs();
 const ext = resolve(import.meta.dir, "../extension");
 const record = (await import(resolve(ext, "record.js"))) as {
-  recordView(s: unknown, said?: string, library?: boolean): { hidden: boolean; on: boolean; name: boolean; library: boolean; button: { action: string; disabled: boolean } | null };
+  recordView(s: unknown, said?: string, proposed?: { name: string; checks: { n: number; text: string }[] } | null, library?: boolean): { hidden: boolean; on: boolean; name: boolean; library: boolean; button: { action: string; disabled: boolean } | null; checks?: { n: number; text: string }[] };
 };
 const bg = readFileSync(resolve(ext, "background.js"), "utf8");
 const from = bg.indexOf("function libraryUrl(");
@@ -35,16 +35,18 @@ describe("the panel's recording box", () => {
 
   test("the library link shows after a Stop that named the page, until a recording runs again", () => {
     const said = "Saved 3 steps to /x/a.saptest.json.";
-    expect(record.recordView(base, said, true).library).toBe(true);
-    expect(record.recordView({ ...base, currentTab: null }, said, true)).toMatchObject({ hidden: false, library: true });
-    expect(record.recordView(base, said, false).library).toBe(false);
-    expect(record.recordView(base, "", true).library).toBe(false);
-    expect(record.recordView({ ...base, recording: { state: "on", name: "x", steps: 0, actor: "person", tabId: 5 } }, said, true).library).toBe(false);
+    expect(record.recordView(base, said, null, true).library).toBe(true);
+    expect(record.recordView({ ...base, currentTab: null }, said, null, true)).toMatchObject({ hidden: false, library: true });
+    expect(record.recordView(base, said, null, false).library).toBe(false);
+    expect(record.recordView(base, "", null, true).library).toBe(false);
+    expect(record.recordView({ ...base, recording: { state: "on", name: "x", steps: 0, actor: "person", tabId: 5 } }, said, null, true).library).toBe(false);
+    // With checks proposed at the same Stop: the boxes and the link, both.
+    expect(record.recordView(base, said, { name: "a", checks: [{ n: 1, text: "status bar says saved" }] }, true)).toMatchObject({ library: true, button: { action: "accept" }, checks: [{ n: 1 }] });
   });
 
   test("the panel sends the name with Start and opens the library through the extension", () => {
     const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
-    expect(panel).toContain("recordView(s, recordSaid, recordLibrary)");
+    expect(panel).toContain("recordView(s, recordSaid, recordProposed, recordLibrary)");
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) })');
     expect(panel).toContain('send({ cmd: "openLibrary" })');
     const html = readFileSync(resolve(ext, "panel.html"), "utf8");

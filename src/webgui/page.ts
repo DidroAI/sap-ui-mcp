@@ -964,9 +964,20 @@ export function extractLook(limits: {
           if (!rows.length) return;
           editable.push(rows.length === dataRows ? idOfCol(c, i) : `${idOfCol(c, i)} (rows ${rows.slice(0, 8).join(",")}${rows.length > 8 ? ",..." : ""})`);
         });
+        // Grid columns drawn that are not the first ones (scrolled sideways, fixed key columns): their places from 0,
+        // as a table's, so that a cell Web GUI sends by its place is not read as another column (observe.ts gridColumns).
+        // From the cells of its rows only: a grid without rows has no cell to click.
+        const at: string[] = [];
+        if (inRows.length && (colIdx[0] ?? 0) >= 1 && colIdx.some((c, i) => c !== i + 1))
+          for (let i = 0; i < colIdx.length; i++) {
+            let j = i;
+            while (j + 1 < colIdx.length && colIdx[j + 1] === (colIdx[j] ?? 0) + 1) j++;
+            at.push(i === j ? `${(colIdx[i] ?? 0) - 1}` : `${(colIdx[i] ?? 0) - 1}-${(colIdx[j] ?? 0) - 1}`);
+            i = j;
+          }
         const state = `${picked.length ? `; selected columns: ${picked.join(", ")}` : ""}${marks.length ? `; ${marks.join(", ")}` : ""}${
           editable.length ? `; cells that take input ("set" with "row" and "col"): ${editable.join(", ")}` : ""
-        }`;
+        }${at.length ? `; columns on screen: ${at.join(",")}` : ""}`;
         out(
           modal,
           `${sid}  grid  ${total} rows${cap ? ` "${cap}"` : ""}${total === 0 ? " (the list is empty: SAP found no data for it)" : ""}${m.selectable ? "; rows can be selected" : ""}${state}; columns: ${names.join(" | ")}`,

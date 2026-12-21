@@ -51,6 +51,18 @@ describe("a person's grid steps as actions", () => {
     expect(actions([{ post: `action/2/${GRID}`, content: "row_index=31&column_index=0" }, screen])).toEqual([{ do: "grid", id: GRID, row: 30, how: "double" }]);
   });
 
+  test("a grid scrolled sideways (a fixed key column, then columns 7 and 8): a cell's column by its place, not its order in the list", () => {
+    const line = `${GRID}  grid  40 rows; columns on screen: 0,6-7; columns: ZKEY=Key | ZG=G | ZH=H`;
+    const v = VIEW.replace(/^.*  grid  .*$/m, line);
+    expect(gridColumns(v, GRID)).toEqual(["ZKEY", "", "", "", "", "", "ZG", "ZH"]);
+    const at = (c: number) => parseBatch([{ post: `action/2/${GRID}`, content: `row_index=1&column_index=${c}` }, screen], () => undefined, (id) => gridColumns(v, id)).actions;
+    expect(at(8)).toEqual([{ action: { do: "grid", id: GRID, row: 0, col: "ZH", how: "double" } }]);
+    expect(at(1)).toEqual([{ action: { do: "grid", id: GRID, row: 0, col: "ZKEY", how: "double" } }]);
+    // A column not drawn, and places that do not pair up with the names: not guessed.
+    expect(at(3)).toEqual([{ unmapped: `action/2/${GRID}` }]);
+    expect(gridColumns(VIEW.replace(/^.*  grid  .*$/m, `${GRID}  grid  40 rows; columns on screen: 0,6; columns: ZKEY=Key | ZG=G | ZH=H`), GRID)).toBeUndefined();
+  });
+
   test("a column the screen before does not show is not guessed: the step is one done by hand", () => {
     expect(actions([{ post: `action/2/${GRID}`, content: "row_index=1&column_index=9" }, screen])).toEqual([{ unmapped: `action/2/${GRID}` }]);
     const none = parseBatch([{ post: `action/2/${GRID}`, content: "row_index=1&column_index=1" }, screen]).actions;
@@ -136,6 +148,21 @@ describe("the guard on a replayed context menu (writes off)", () => {
     expect(del.run).toBe(false);
     // A code that is not ALV's known one is judged by its text, and fails closed.
     expect(judged({ do: "select", id: `${GRID}/mnu/menu&ZWIDTH` }, `${VIEW}\n${MENU}`).run).toBe(false);
+  });
+
+  test("a safe code without & (PICK, ENTR, E), an ALV code with a writing text, or a tree's menu: judged by the text, refused", () => {
+    const entry = (id: string, text: string) => judged({ do: "select", id }, `${VIEW}\n${id}  menu  ${text}`);
+    expect(entry(`${GRID}/mnu/menuPICK`, "Delete Entry").run).toBe(false);
+    expect(entry(`${GRID}/mnu/menuENTR`, "Post Document").run).toBe(false);
+    expect(entry(`${GRID}/mnu/menuE`, "Save").run).toBe(false);
+    expect(entry(`${GRID}/mnu/menuPICK`, "Release").run).toBe(false);
+    expect(entry(`${GRID}/mnu/menu&DETAIL`, "Delete").run).toBe(false);
+    const TREE = "wnd[0]/usr/cntlTREE/shellcont/shell";
+    const tree = (code: string, text: string) => judged({ do: "select", id: `${TREE}/mnu/menu${code}` }, `${VIEW}\n${TREE}  tree  Nodes\n${TREE}/mnu/menu${code}  menu  ${text}`);
+    expect(tree("PICK", "Delete Node").run).toBe(false);
+    expect(tree("&FIND", "Delete Node").run).toBe(false);
+    // The grid's own &DETAIL with its own words still runs.
+    expect(entry(`${GRID}/mnu/menu&DETAIL`, "Details").run).toBe(true);
   });
 
   test("an entry of a menu that is not open is not ruled safe", () => {

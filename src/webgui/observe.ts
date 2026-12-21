@@ -95,13 +95,25 @@ export function gridColumns(view: string, id: string): string[] | undefined {
   const rest = line.slice(id.length + "  grid  ".length);
   const k = rest.startsWith("columns: ") ? -2 : rest.lastIndexOf("; columns: ");
   if (k === -1) return undefined;
-  return rest
+  const names = rest
     .slice(k + "; columns: ".length)
     .split(" | ")
     .map((c) => {
       const eq = c.indexOf("=");
       return (eq > 0 ? c.slice(0, eq) : c).trim();
     });
+  // Not the first columns (scrolled sideways, fixed key columns): `columns on screen: 0-1,7-9` gives their places.
+  const ranges = /; columns on screen: ([\d,-]+)/.exec(rest.slice(0, Math.max(k, 0)))?.[1];
+  if (!ranges) return names;
+  const places = ranges.split(",").flatMap((r) => {
+    const [a, b] = r.split("-").map(Number);
+    return a === undefined || Number.isNaN(a) ? [NaN] : Array.from({ length: (b ?? a) - a + 1 }, (_, i) => a + i);
+  });
+  // Places and names that do not pair up are not guessed: the step is one done by hand.
+  if (places.length !== names.length || places.some((p) => !Number.isInteger(p) || p < 0)) return undefined;
+  const out: string[] = [];
+  places.forEach((p, i) => (out[p] = names[i] ?? ""));
+  return Array.from(out, (n) => n ?? "");
 }
 
 /**
