@@ -1,7 +1,7 @@
 /**
  * The extension's systems as the server sees them (sap_systems, sap_logon), and
  * its helper: the native messaging host (native-host/host.mjs) and its installer.
- * No Chrome here: browser/extension/chrome.test.ts runs the real extension.
+ * No Chrome here: the *-chrome.test.ts files of this folder run the real extension.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
