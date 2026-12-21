@@ -38,20 +38,35 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAY
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () => {
   // Each test has a context and a page of its own, on a new document, so the tests run at once.
   const { test, current: S } = concurrentTests(
-    async (): Promise<{ context: BrowserContext; page: Page; letLateCome: () => void }> => {
+    async (): Promise<{ context: BrowserContext; page: Page; letLateCome: () => void; nextHeld: () => Promise<() => void> }> => {
       const { context, page } = await openTestPage();
       // A stylesheet and an image that come after the read (their DOM was there before): held until the test lets them.
       let letLateCome = () => {};
       const late = new Promise<void>((r) => (letLateCome = r));
+      // A request to /held stays open until the test lets it go: nextHeld() gives the next one's go once it came.
+      const waiting: ((go: () => void) => void)[] = [];
+      const came: (() => void)[] = [];
+      const nextHeld = () => new Promise<() => void>((r) => {
+        const go = came.shift();
+        if (go) r(go);
+        else waiting.push(r);
+      });
       await page.route("**/*", (r) => {
         const u = new URL(r.request().url());
         if (u.pathname === "/slow") return new Promise<void>((done) => setTimeout(() => void r.fulfill({ body: "ok" }).then(done, done), 400));
+        if (u.pathname === "/held")
+          return new Promise<void>((answer) => {
+            const go = () => answer();
+            const w = waiting.shift();
+            if (w) w(go);
+            else came.push(go);
+          }).then(() => r.fulfill({ body: "ok" })).catch(() => {});
         if (u.pathname === "/late.css") return late.then(() => r.fulfill({ contentType: "text/css", body: "#t1 { display: none }" })).catch(() => {});
         if (u.pathname === "/late.png") return late.then(() => r.fulfill({ contentType: "image/png", body: Buffer.from(PNG, "base64") })).catch(() => {});
         return r.fulfill({ contentType: "text/html", body: PAGE });
       });
       await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#SalesOrder-display");
-      return { context, page, letLateCome };
+      return { context, page, letLateCome, nextHeld };
     },
     (s) => s.context.close(),
   );
@@ -64,6 +79,15 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
     for (;;) {
       const now = await check();
       if (now !== t || Date.now() > until) return now;
+      await S().page.waitForTimeout(20);
+    }
+  };
+  /** The token once the page is no longer busy (a request ended, a transition ran to its end), or "busy" after `ms`. */
+  const notBusy = async (ms = 3000) => {
+    const until = Date.now() + ms;
+    for (;;) {
+      const now = await check();
+      if (now !== "busy" || Date.now() > until) return now;
       await S().page.waitForTimeout(20);
     }
   };
@@ -151,27 +175,29 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori speed in a real page", () =
   });
 
   test("pageWatch: a request still open, or a transition running: busy until it ends", async () => {
-    const { page } = S();
+    const { page, nextHeld } = S();
     await start();
+    // Requests the server holds until the test lets them go: open for as long as the checks take, however loaded the machine.
     await page.evaluate(() => {
       const x = new XMLHttpRequest();
-      x.open("GET", "/slow");
+      x.open("GET", "/held");
       x.send();
     });
+    const xhrGo = await nextHeld();
     expect(await check()).toBe("busy");
-    await page.waitForTimeout(700);
-    expect(await check()).toMatch(/^\w+:/);
-    const slow = page.evaluate(() => fetch("/slow").then(() => "done")).catch(() => "closed");
-    await page.waitForTimeout(50);
+    xhrGo();
+    expect(await notBusy()).toMatch(/^\w+:/);
+    const slow = page.evaluate(() => fetch("/held").then(() => "done")).catch(() => "closed");
+    const fetchGo = await nextHeld();
     expect(await check()).toBe("busy");
+    fetchGo();
     expect(await slow).toBe("done");
-    await page.waitForTimeout(50);
-    expect(await check()).toMatch(/^\w+:/);
-    await page.evaluate(() => document.getElementById("box")?.classList.add("wide"));
-    await page.waitForTimeout(30);
-    expect(await check()).toBe("busy");
-    await page.waitForTimeout(400);
-    expect(await check()).toMatch(/^\w+:/);
+    expect(await notBusy()).toMatch(/^\w+:/);
+    // The check in the same task of the page as the change (as Playwright runs a function: its source): the transition
+    // (250 ms) has just begun, whatever the machine's load.
+    const op = JSON.stringify({ op: "check", ignore: TARGET_ATTR });
+    expect(await page.evaluate(`(document.getElementById("box").classList.add("wide"), (${pageWatch})(${op}))`)).toBe("busy");
+    expect(await notBusy()).toMatch(/^\w+:/);
   });
 
   test("pageWatch: an animation that runs forever (a busy indicator's dots) is no change", async () => {

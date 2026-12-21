@@ -83,15 +83,23 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
       (driver as unknown as { wdaInput: boolean; wdaOwnOnly: boolean }).wdaOwnOnly = false;
     } else await page.waitForFunction(() => location.hash === "#Order-display");
   };
+  /**
+   * The action's own dialog listeners on the page. Once the action has answered there must be none: one left behind
+   * would answer the next leave question, OK for input that may be the user's (SAP-176). Each test has a page of its
+   * own, so each checks it after every action that may raise a dialog.
+   */
+  const dialogListeners = () => (S().page as unknown as { listenerCount: (e: string) => number }).listenerCount("dialog");
   const run = async (raw: Record<string, unknown>) => {
     const { driver } = S();
     const action = normalizeAction(raw);
     const a = await driver.assess(action);
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), action, a).run).toBe(true);
-    return driver.act(asJudged(action, a)).then(
+    const said = await driver.act(asJudged(action, a)).then(
       (s) => s,
       (e: Error) => e.message,
     );
+    expect(dialogListeners()).toBe(0);
+    return said;
   };
   const asked = () => S().page.evaluate(() => (window as unknown as { asked: number }).asked);
   const hash = () => S().page.evaluate(() => location.hash);
@@ -107,6 +115,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
       (s) => s,
       (e: Error) => e.message,
     );
+    expect(dialogListeners()).toBe(0);
     expect(said).toBe(leaveText("key Back"));
     expect(said).toContain("the user's decision");
     expect(await page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(0);
@@ -125,6 +134,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
     // The field's Back hung more than 90 s. It answers in under a second here; 20 s leaves room for a loaded machine,
     // and the answer below says the question was answered Cancel, which ended the wait.
     expect(Date.now() - started).toBeLessThan(20_000);
+    expect(dialogListeners()).toBe(0);
     expect(said).toBe(leaveText("key Back", [QUESTION]));
     expect(said).toContain("the server answered Cancel, so the app stays as it was and nothing was lost");
     expect(await page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(1);
@@ -138,6 +148,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
     const { page, driver } = S();
     await inApp({ unsaved: false, flag: false });
     const said = await driver.act(asJudged(back, await driver.assess(back)));
+    expect(dialogListeners()).toBe(0);
     expect(said).toStartWith("key Back: the launchpad's back button; ");
     await page.waitForFunction(() => location.hash === "#Shell-home");
   }, 30_000);

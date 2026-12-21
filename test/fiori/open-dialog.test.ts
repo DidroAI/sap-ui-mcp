@@ -66,6 +66,11 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
       ),
       new Promise<{ hang: true }>((r) => setTimeout(() => r({ hang: true }), 12_000)),
     ]);
+  /**
+   * The open's own dialog listeners on the page. Once the open has answered there must be none: a listener left behind
+   * would close the user's own dialogs from then on. Each test has a page of its own, so each checks it after its opens.
+   */
+  const dialogListeners = () => (S().page as unknown as { listenerCount: (e: string) => number }).listenerCount("dialog");
 
   test("no transaction: the dialog is closed, the answer quotes SAP and says nothing was opened, within seconds", async () => {
     const { page, driver } = S();
@@ -82,6 +87,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     // The page answers again: the launchpad went home.
     await page.waitForFunction(() => location.hash === "#Shell-home", undefined, { timeout: 5000 });
     expect(await page.evaluate(() => document.title)).toBe("Home");
+    expect(dialogListeners()).toBe(0);
   }, 20_000);
 
   test("an alert that comes after the page looked idle (0.6 s, as in the lab) is the open's too; the next open works", async () => {
@@ -90,6 +96,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     expect(String((r as { error: Error }).error?.message)).toContain('"Invalid transaction code LATE Start of transaction failed (rc=1)." (closed by the server), and nothing was opened.');
     const next = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" }));
     expect(next).toHaveProperty("ok");
+    expect(dialogListeners()).toBe(0);
   }, 30_000);
 
   test("a question: answered Cancel, so nothing is left or confirmed, and said", async () => {
@@ -99,13 +106,15 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     expect(String((r as { error: Error }).error?.message)).toContain('SAP answered in a browser dialog "Leave this page? Data you entered is lost." (closed by the server), and nothing was opened.');
     expect(await page.evaluate(() => (window as unknown as { answered: boolean }).answered)).toBe(false);
     await page.waitForFunction(() => location.hash === "#Shell-home", undefined, { timeout: 5000 });
+    expect(dialogListeners()).toBe(0);
   }, 20_000);
 
   test("a transaction: opened as before, no dialog; afterwards the user's dialogs are the user's again", async () => {
-    const { page, driver } = S();
+    const { driver } = S();
     const said = await driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" });
     expect(said).toStartWith("open #Shell-startGUI?sap-ui2-tcode=MMBE; ");
-    expect((page as unknown as { listenerCount: (e: string) => number }).listenerCount("dialog")).toBe(0);
+    // Also after the opens SAP answered with a dialog: the tests above check it on their own pages.
+    expect(dialogListeners()).toBe(0);
   }, 20_000);
 
   test("the wait's own error (the logon expired) is said as it is, not as a busy note", async () => {
