@@ -483,7 +483,7 @@ sap-tests/display-order.sap.ts
 ```
 
 ```ts
-// Recorded on sapgui DEV/100, 2026-11-30.
+// Recorded by an agent on sapgui DEV/100, 2026-11-30.
 import { expect, test } from "sap-ui-automation/test";
 
 test("display order", async ({ sap }) => {

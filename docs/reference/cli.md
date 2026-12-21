@@ -468,12 +468,14 @@ sap-ui-automation library [--open] [--dir <folder>]
 ```
 
 Writes one HTML page that lists the recordings (`.saptest.json`) and
-workflows (`.sap.ts`) in `SAP_RECORD_DIR` (default `./sap-tests`). For
-each one it shows:
+workflows (`.sap.ts`) in `SAP_RECORD_DIR` (default `./sap-tests`) and its
+subfolders. For each one it shows:
 
 - who did its steps: a person or an agent (you or the agent can start
-  either kind of recording), or unknown (a workflow, or a recording made
-  before files said);
+  either kind of recording), or unknown. A workflow exported from a
+  recording says it in its first line (`// Recorded by a person on …`),
+  never with a name. Unknown: code written another way, or a recording or
+  export made before files said;
 - when, and on which system, client and transactions;
 - the number of steps, and whether it writes: `wrote` when a person's step
   saved, `may write` when a step is rated `commit` or the code calls a save.
@@ -490,7 +492,7 @@ each one it shows:
 
 | Option | Effect |
 | --- | --- |
-| `--dir <folder>` | the folder to list, in place of `SAP_RECORD_DIR`. Subfolders are not read |
+| `--dir <folder>` | the folder to list, in place of `SAP_RECORD_DIR` |
 | `--open` | open the page in the default browser |
 
 The page and the trace pages go to your local state folder
@@ -499,8 +501,13 @@ The page and the trace pages go to your local state folder
 folder. It prints the page's path. Run it again to update the page.
 
 A link, a folder or a file that is not a valid recording is listed as
-"not read". No link is followed. The page loads nothing from the network,
-and every text from a file is shown as text.
+"not read". No link is followed, and a linked folder is left out. Also left
+out: `node_modules`, `sap-results` (the runner's traces) and folders whose
+name starts with a dot. `sap_library` and `sap_workflow_run` take the
+workflows of `SAP_RECORD_DIR` itself, not of its subfolders.
+
+The page loads nothing from the network, and every text from a file is
+shown as text.
 
 `replay` and `sap_replay` save the last result of each recording there
 (`replays/`): passed, failed or prepared (with its step), when, the system, the surface,

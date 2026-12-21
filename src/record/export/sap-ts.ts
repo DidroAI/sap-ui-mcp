@@ -24,7 +24,7 @@ import type { Capture, SapTest, Step } from "../format.js";
 import { inputsOf } from "../format.js";
 import { checkLine, comment, groups, reading, type Refs, regex, rowLine, secretChecks, startLine, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { exportTidy } from "./sap-ts-tidy.js";
-import { oneLine, refuseUnmapped } from "./words.js";
+import { oneLine, recordedLine, refuseUnmapped } from "./words.js";
 
 const q = literal;
 
@@ -86,8 +86,6 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
     for (const c of s.expect ?? []) lines.push(checkLine(c, refs));
   }
 
-  const r = test.recorded;
-  const where = `${r.surface}${r.method ? ` (${r.method})` : ""}${r.system ? ` ${r.system}${r.client ? `/${r.client}` : ""}` : ""}`;
-  const head = [oneLine(`// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}.`), ...(test.description ? comment(test.description) : [])];
+  const head = [oneLine(`${recordedLine(test)}.`), ...(test.description ? comment(test.description) : [])];
   return `${head.join("\n")}\n${draftTest({ name: test.name, lines, ...(options.from ? { from: options.from } : {}) })}`;
 }
