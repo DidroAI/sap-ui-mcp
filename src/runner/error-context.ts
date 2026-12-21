@@ -120,7 +120,9 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
   const fromT = fromTrace(o.trace);
   const base = { title: [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ") || r.title, ...(o.at || r.file ? { file: o.at ?? r.file } : {}), error: r.error?.message ?? "failed", ...(o.write ? { write: o.write } : {}), ...(o.tracePath ? { trace: o.tracePath } : {}), ...fromT };
   const steps = o.tracePath ? [`Read its steps: \`sap-ui-automation trace steps ${quote(o.tracePath)}\`.`] : [];
-  const rerun = `Run it again alone: \`sap-ui-automation test ${quote(r.file)} --grep ${quote(regex(r.titlePath.join(" ") || r.title))}\`.`;
+  // A test of a chain needs the values of those before it.
+  const only = r.chain ? r.chain.join(" ") : r.titlePath.join(" ") || r.title;
+  const rerun = `Run ${r.chain ? "its chain again" : "it again alone"}: \`sap-ui-automation test ${quote(r.file)}${only ? ` --grep ${quote(regex(only))}` : ""}\`.`;
   const look = "Read the screen as it is now: `sap-ui-automation look`.";
   // The run may have written: a second run could save it twice, so no command here runs the test again.
   const wrote = r.attempts.at(-1)?.noRetry;

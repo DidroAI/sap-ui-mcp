@@ -49,6 +49,11 @@ export interface UseOptions {
    * write compares nothing and adds this run's screens (`--update-locks`); off leaves it alone.
    */
   lock?: "verify" | "write" | "off";
+  /**
+   * Before each test, on SAP GUI and Web GUI: cancel the popups left open, then /n, which drops unsaved input. Never
+   * confirms a popup, never sends an action that may write. Default true; false starts the test on the screen as it is.
+   */
+  reset?: boolean;
 }
 
 export type TraceMode = "always" | "on-failure" | "off";
@@ -195,6 +200,8 @@ export function resolveConfig(config: SapConfig, rootDir: string, file?: string)
   for (const [r] of reporter) if (!REPORTERS.includes(r)) throw new Error(`Unknown reporter "${r}": use ${REPORTERS.join(", ")}.`);
   for (const u of [config.use, ...(config.projects ?? []).map((p) => p.use)])
     if (u?.trace !== undefined && !TRACE_MODES.includes(u.trace)) throw new Error(`use.trace must be ${TRACE_MODES.join(", ")}, not "${String(u.trace)}".`);
+  for (const u of [config.use, ...(config.projects ?? []).map((p) => p.use)])
+    if (u?.reset !== undefined && typeof u.reset !== "boolean") throw new Error(`use.reset must be true or false, not "${String(u.reset)}".`);
   const names = (config.projects ?? []).map((p) => p.name);
   if (new Set(names).size !== names.length) throw new Error("Project names must differ.");
   return {

@@ -216,7 +216,7 @@ function text(v: Value | undefined): string {
 // ---- the recording -------------------------------------------------------------
 
 /** The procedures export/vbs.ts writes into every script: dropped with their bodies. */
-const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext"]);
+const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext", "keytext"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
 /** What the recorder writes that does not change what SAP does: the cursor, the window. */

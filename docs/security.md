@@ -187,9 +187,9 @@ The server still reads the screen as SAP shows it, and the guard judges
 that: masking runs on what goes out, after the verdict. With the list and
 without it, every action runs or is refused the same. A listed value reads
 `[masked]`. Once hidden, a value of 3 characters or more is hidden
-wherever it appears again: a window title, the status bar, a note. A value
-typed into a listed field is hidden the same way. Names stay: a field's
-label, a column title, a button.
+wherever it appears again: a window title, the status bar, a note (see the
+limits below). A value typed into a listed field is hidden the same way.
+Names stay: a field's label, a column title and its tooltip, a button.
 
 `[masked]` is never sent to SAP. A recording and its exports keep a hidden
 value as a variable with no value, which a replay asks for
@@ -221,6 +221,14 @@ with a list or without.
   only. An error message that quotes it can show it.
 - A value is found again as it was shown: `1.234,50` hides neither
   `1234.50` nor `1,234.50`, and `0000004711` does not hide `4711`.
+- A longer text is found again whole, not in parts. When a listed field
+  holds a name, street and city in one text, the name alone in a field that
+  is not listed can still show: list that field too.
+- A currency or a unit is hidden in a listed field only: of
+  `71.00 United States Dollar (USD)`, the amount is hidden wherever it
+  appears again, `USD` and its name are not. So a listed value that is
+  itself such a code (a user `TOP`, a supplier `BOX`) shows elsewhere, also
+  when it is the key in `Miller (BOX)`.
 - A value of one word without a digit (`Miller`) is not hidden inside a
   name: a label, a button, a tab, a column title, a Fiori id.
 - A number stays where it names a place, so the agent can still act there:
@@ -273,7 +281,7 @@ There is none either, with a list or without, when
 - the screen changed under the picture twice;
 - the picture is of a kind that cannot be boxed.
 
-The first three limits above hold for pictures too: outside its own field
+The first five limits above hold for pictures too: outside its own field
 a value under 3 characters, or written another way, can still show. So can
 a value inside an image of a web page. The answer says so in one line.
 

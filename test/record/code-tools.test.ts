@@ -583,6 +583,16 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(r.text).toContain("Screen now:");
   });
 
+  test("sap_workflow_run starts on the agent's screen: no /n, what is typed there stays (SAP-46)", async () => {
+    const fake = new FakeSap();
+    fake.transaction = "ZA01";
+    fake.fields["ctxtZORD-KUNNR"] = "2200";
+    const { call } = await tools(fake);
+    expect((await call("sap_workflow_save", { name: "goes on", code: wrap('  await expect(sap.field("ZORD-KUNNR")).toHaveValue("2200");') })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name: "goes on" })).text).toMatch(/^PASS/);
+    expect(fake.acts).toEqual([]);
+  }, 30_000); // sap_workflow_run starts a workflow worker
+
   test("verified against the lock next to the saved file: the first pass writes it, a drift is reported with the screen", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake);
