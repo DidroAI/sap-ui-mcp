@@ -31,7 +31,7 @@ export function fakeHost() {
         return (menu ? { found: true, control: { id: params.control, type: "GuiMenu", name: "menu[1]", text: "Save", tip: "" } } : { found: false }) as T;
       }
       if (op === "act") return { done: true } as T;
-      if (op === "screenshot") return { png: Buffer.from("PNG").toString("base64") } as T;
+      if (op === "screenshot") return { png: Buffer.from("PNG").toString("base64"), ...(params.mask ? { mask: { window: { left: 0, top: 0, width: 800, height: 600 }, controls: [] } } : {}) } as T;
       throw new HostError(`UNKNOWN_OP: ${op}`);
     },
     close() {},

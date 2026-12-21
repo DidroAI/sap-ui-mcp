@@ -259,7 +259,7 @@ export class Masker {
    * The text with every learned value hidden, as a whole word (not inside a longer number or word). In a caption only
    * values with a digit or of several words: a one-word value ("Complete") is also a word of field names ("Complete dlv.").
    */
-  private hideLearned(text: string, caption = false): string {
+  private hideLearned(text: string, caption = false, spare = true): string {
     if (!this.learned.size || text.length < LEARN_MIN) return text;
     let out = "";
     let from = 0;
@@ -270,7 +270,7 @@ export class Masker {
       const v = known.find((x) => text.startsWith(x, i) && !WORD.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
-      places ??= Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]);
+      places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
       if (places.some(([a, b]) => a <= i && i + v.length <= b)) continue;
       out += text.slice(from, i) + MASKED;
       from = i + v.length;
@@ -294,6 +294,14 @@ export class Masker {
   /** Does this text hold a value that is hidden (for a sink that cannot replace it, such as a picture)? */
   hides(text: string): boolean {
     return this.on && this.text(text) !== text;
+  }
+
+  /**
+   * Does a text drawn on the screen hold a learned value? For a screenshot's boxes (browser/mask.ts, sapgui/mask.ts):
+   * nobody acts by a picture, so ids and row numbers are not spared.
+   */
+  holds(text: string | undefined, caption = false): boolean {
+    return this.on && !!text && this.hideLearned(text, caption, false) !== text;
   }
 
   /** Reads a view only to learn its listed values and ids; the view itself is left as it is (a driver's look). */
@@ -976,7 +984,10 @@ export function setMasker(m: Masker): void {
   currentKey = m.entries.join(",");
 }
 
-/** A tool's answer with its texts and its data masked; images (screenshots) as they are (SAP-38 covers them). */
+/** With a list, beside each screenshot: what its boxes may miss. */
+export const SHOT_LIMIT = "Listed fields and their values are boxed black. Outside its own field a value under 3 characters, or written another way, can still show.";
+
+/** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
   const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: m.text(c.text) } : c)) : r.content;

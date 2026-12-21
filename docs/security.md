@@ -119,7 +119,7 @@ and client. Replace them before you share an export as a template.
 | HTTP bearer token `http-token` | The user's local state folder, next to the ledger (folder 0700, file 0600). Created on first `serve --http` when `SAP_HTTP_TOKEN` is unset. | A random 24-byte base64url bearer token required by `Authorization: Bearer <token>` on `http://127.0.0.1:<port>/mcp`. | `serve --http` and the user, who pastes it into the MCP client. | Never. |
 | Temp file `.<random>.tmp` | Next to a recording, a trace page, a screenshot or an export that replaces a file, for a moment on each write. | The whole file. | Nothing. It is renamed over the file. | Never. It is always a new file, so nothing is written through a link, and the rename replaces a link at the file's name instead of following it. |
 | Trace `<test>.saptest.json` | Runner: `<outputDir>/<test>/` (default `./sap-results`, which `init` git-ignores), kept by default only for a run that failed or stopped PREPARED (`use.trace`: `on-failure`, `always`, `off`). SDK: `connect({ trace })`. `sap_workflow_run`: `SAP_RECORD_DIR/sap-results/`, which it refuses when that is a link. The runner follows a linked `outputDir`, which is your own setting. File modes follow the umask. | Everything a recording holds. Also, for each step: the compact screen after it (visible field values and table rows, with password fields empty or `***`), the SDK code line and a screenshot path. | `show-trace`, the html reporter, `replay` (a trace is also a valid recording), and people. | Never. Replaying it drives SAP through the guard. |
-| Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields masked. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
+| Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields boxed black. With `SAP_MASK_FIELDS`, none of a screen that shows a listed value. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
 | Trace page | `show-trace` writes `<name>.html` next to the JSON, or to `--out`, and replaces any file of that name. It refuses a link there. The html reporter writes `<trace>.saptest.html` next to each trace. | Everything in the trace, with its screenshots inlined. From the html reporter, also the test's error and drift. Only regular PNG, JPEG, GIF or WebP files inside the trace's folder are inlined, never a link. | The person who made it, and anyone they give it to. The guide suggests attaching it to a ticket. | When it is opened: only its own inline script (step keys, diff toggle, Copy prompt), under CSP `default-src 'none'`. No trace text runs. `--open` starts the system's file opener. |
 | Test reports | From the runner: `sap-results/index.html`, `junit.xml` and `results.json`. From replay: `replay --junit <file>`. | Test titles and files. Errors and stacks, which can quote SAP text and local paths. Times and trace links. `results.json` adds captured outputs. The replay JUnit file adds the compact screen at a failure. | People and CI servers. | Never. `index.html` has no script and no screenshots. |
 | Error context `error-context.md` | Runner: next to the failed test's trace in `<outputDir>/<test>/`, removed when the test runs again. CLI `replay`: `replays/<name>-<hash>.error-context.md` in the user's local state folder (file 0600), removed by a later pass. Never through a link. | The error, the failing step and its SDK line, expected and actual values, the compact screen and status bar at the failure (visible field values, password fields empty), the last SDK lines, file paths and `SAP_WRITE`. | The agent that fixes the test, and people. | Never. |
@@ -210,7 +210,7 @@ with a list or without.
 | Test reports (list output, JUnit, `results.json`, `index.html`), `replay` output and `--junit` | masked |
 | Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value |
 | Workflow worker | gets `SAP_MASK_FIELDS`, so what it writes is masked |
-| `sap_screenshot`, CLI `screenshot`, `screenshots: true` | not masked: a picture is taken as SAP draws it |
+| `sap_screenshot`, CLI `screenshot`, SDK `screenshot()` | listed fields and their values boxed black, or no picture: see [Screenshots](#screenshots) |
 | Downloads, DIAG captures | not masked: SAP's own files and raw traffic |
 | Receipts of tests and replays | hold no field values; a recording's name is masked |
 | Logs (stderr), doctor output | hold no field values |
@@ -238,6 +238,32 @@ with a list or without.
   what the runner writes from it is masked.
 - A listed value that equals other text on the screen hides that text too,
   and a row whose cells cannot be told apart is hidden whole.
+
+### Screenshots
+
+Password fields are boxed black in every screenshot, with a list or
+without. With `SAP_MASK_FIELDS`, so are:
+
+- each listed field, and each listed column down to the end of its table. In
+  SAP GUI for Windows a grid or tree with a listed column is boxed whole;
+- each other text that holds a listed value: a page or window title, the
+  same value in a field that is not listed, a status bar;
+- in SAP GUI for Windows, what scripting cannot read: HTML viewers, charts
+  and pictures.
+
+The boxes come from where the page's elements or SAP GUI's controls are.
+There is no screenshot, and the answer says why, when a list is set and
+
+- the session is read by the DIAG method, which knows no positions;
+- the page draws in a canvas (a chart), where a field cannot be found.
+
+There is none either, with a list or without, when a frame of the page
+cannot be read, when the screen changed under the picture twice, or when
+the picture is of a kind that cannot be boxed.
+
+The first three limits above hold for pictures too: outside its own field
+a value under 3 characters, or written another way, can still show. So can
+a value inside an image of a web page. The answer says so in one line.
 
 Masking keeps values from the model and from files; the SAP user's
 authorisations still decide who can display them.

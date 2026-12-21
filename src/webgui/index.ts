@@ -11,7 +11,7 @@ import type { Frame, Page, Request } from "playwright-core";
 import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
-import { screenshotTab } from "../browser/window.js";
+import { maskedScreenshotTab } from "../browser/mask.js";
 import { compact } from "../core/compact.js";
 import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
@@ -289,7 +289,7 @@ class WebGuiDriver implements Driver {
   }
 
   screenshot(): Promise<Buffer> {
-    return screenshotTab(this.page);
+    return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
   /** What a person does in this tab, from the requests it sends SAP (observe.ts). */

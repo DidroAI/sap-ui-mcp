@@ -37,7 +37,7 @@ import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
-import { MASKED, type Masker, maskResult, setMasker, useMasker } from "./core/mask.js";
+import { MASKED, type Masker, maskResult, setMasker, SHOT_LIMIT, useMasker } from "./core/mask.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { libraryWriter, panelRecorder } from "./record/panel.js";
@@ -1557,7 +1557,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // In the session's turn, as every other tool: never mid-action, never beside another call on the driver.
         serial(raw, "screenshot", async (at) => {
           const png = await (await registry.driver(at)).screenshot();
-          return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
+          return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }, ...(masked.on ? [{ type: "text" as const, text: SHOT_LIMIT }] : [])] };
         }, READS),
       ),
   );
