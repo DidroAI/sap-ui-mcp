@@ -251,7 +251,9 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     const v = await look();
     expect(v).not.toContain("Empty");
     expect(await act({ do: "tree", path: ["Implementation Guide", "Area 4"], how: "select" })).toContain("02 1 4");
-    expect(await all()).toEqual(["select 02 1 4"]);
+    // The areas below it are read too: another "Area 4" would make the step ambiguous.
+    expect((await all()).filter((x) => !x.startsWith("scroll "))).toEqual(["select 02 1 4"]);
+    await act({ do: "scroll", to: "first" });
     // A real "Empty" in a node's text stays, before or after the placeholder (review of the 2023 fix).
     await page.evaluate(() => {
       const tv = (i: number) => document.querySelector(`[data-node="${i}"]`) as HTMLElement;

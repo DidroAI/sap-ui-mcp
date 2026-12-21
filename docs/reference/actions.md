@@ -30,7 +30,7 @@ level of the call, beside `session` and `full`:
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row`, `select` on a tab strip (the tab) |
 | `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
 | `node` | string | `tree` (a number is turned into text) |
-| `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts from the top down to the node |
+| `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts (or keys) from the top down to the node |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid or ABAP editor (line from 1), `dblclick`, `tree` on Fiori and Web Dynpro |
 | `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
@@ -339,10 +339,17 @@ top down to it. A path expands each node on it, the last one too unless `how`
 says otherwise, in one action. Without `id`, the action goes to the screen's
 only tree.
 
+A step of a path may also be a node's key. Use it when several nodes have the
+same text: the walk then stops, and the error lists the keys of the nodes that
+fit (the first ten). On Web GUI, where the page may hold only a part of a long tree, the walk
+turns its pages to see whether another node fits too. If it cannot read all of
+them, the answer says which node it took and which rows were not read.
+
 ```json
 {"do": "tree", "id": "shell", "node": "  4", "how": "double"}
 {"do": "tree", "id": "shell", "node": "05 3 1", "col": "1"}
 {"do": "tree", "path": ["Sales and Distribution", "Sales", "Sales Documents"]}
+{"do": "tree", "path": ["User Menu", "0000000042"]}
 ```
 
 | `how` | Does |
