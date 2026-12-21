@@ -1,7 +1,7 @@
 /**
  * Fiori: the real Fiori driver (src/fiori/driver.ts) on a fake Chrome tab
  * whose frame runs the driver's in-page functions (src/fiori/ui5.ts) for
- * real, against a small stand-in for SAPUI5 and the DOM (test/fiori-fixtures.ts)
+ * real, against a small stand-in for SAPUI5 and the DOM (test/helpers/fiori-fixtures.ts)
  * that draws the scenario's app. What Playwright does with the element the
  * driver marked (fill, press, click) is done to that control; Enter and a
  * dialog's buttons move the app as the server would.
@@ -13,7 +13,7 @@
 import type { ChromeTab } from "../../../src/browser/chrome.js";
 import type { SessionInfo } from "../../../src/core/types.js";
 import { FioriDriver } from "../../../src/fiori/driver.js";
-import { FakeControl, FakeEl, installPage, removePage } from "../../fiori-fixtures.js";
+import { FakeControl, FakeEl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
 import { expect } from "bun:test";
 import { Refused } from "../../../src/sdk/session.js";
 import type { Ctx, MethodFixture, Opened } from "../contract.js";
@@ -32,7 +32,7 @@ function labelled(f: Field, editable: boolean, parent?: FakeControl, path?: stri
   return [label, input];
 }
 
-/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori-live2.test.ts; `bound` false: its binding gives no length. */
+/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori/live2.test.ts; `bound` false: its binding gives no length. */
 function table(name: string, t: Items, bound = true): FakeControl[] {
   const columns = t.columns.map((title) => ({ getVisible: () => true, getHeader: () => ({ getText: () => title }) }));
   const items: FakeControl[] = [];

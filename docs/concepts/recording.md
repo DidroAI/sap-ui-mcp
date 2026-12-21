@@ -234,11 +234,11 @@ Run on an SAP ERP 6.0 demo system through Web GUI in Chrome, read-only
   on, with the spec's log-off hook removed. Its own logon from a new browser
   was not verified: during the check the system sent every new logon of the
   test user back to the logon page without an error, for this repository's
-  own [`test/dev/webgui-logon.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/dev/webgui-logon.ts) too.
+  own [`scripts/dev/webgui-logon.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/scripts/dev/webgui-logon.ts) too.
 
-Unit tests ([`test/record.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts))
+Unit tests ([`test/record/record.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record/record.test.ts))
 run record, replay and the exports against a small SAP in memory
-([`test/record-fakes.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record-fakes.ts)), including
+([`test/helpers/record-fakes.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/helpers/record-fakes.ts)), including
 what the live check could not: a document created by one step and used by
 the next, a field moved to another subscreen, a write refused by the guard,
 and two tests in a row.

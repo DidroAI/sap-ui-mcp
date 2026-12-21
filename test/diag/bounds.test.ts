@@ -11,7 +11,7 @@ import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen, DiagTreeNode } from "../../src/diag/screen.js";
 import { MAX_TEXT } from "../../src/diag/text.js";
 import { diagView } from "../../src/diag/view.js";
-import { cpuMs } from "../cpu.js";
+import { cpuMs } from "../helpers/cpu.js";
 import { END, elem, elementList, idItem, message, Queue, queueAnswer, RESET, rfcCall, rfcItem, screenHead, sizedItem, title, u32 } from "./build.js";
 
 type Rec = [0 | 1, Buffer];

@@ -196,7 +196,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const labelIds = new Set<string>();
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const allControls: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
@@ -2342,7 +2342,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       return false;
     }
   };
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a

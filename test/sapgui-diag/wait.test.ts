@@ -14,7 +14,7 @@ import { CAPTURE_WARNING, Capture, diagPort, sapguiDiagSurface } from "../../src
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
 import { Traffic } from "../../src/sapgui-diag/traffic.js";
 import { END, idItem, message, rfcCall, rfcItem, screenHead, windowStart } from "../diag/build.js";
-import { tempDirs } from "../tmp.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 

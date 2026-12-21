@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MAX_OBJECTS } from "../../src/diag/budget.js";
 import { parseRfc } from "../../src/diag/rfc.js";
 import { NiFramer, parseItems, parseMessage } from "../../src/diag/wire.js";
-import { cpuMs } from "../cpu.js";
+import { cpuMs } from "../helpers/cpu.js";
 import { idItem, END, message, rfcCall, windowStart, title, u32 } from "./build.js";
 
 describe("NI frames", () => {

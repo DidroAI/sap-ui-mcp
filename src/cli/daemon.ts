@@ -48,7 +48,7 @@ export interface DaemonAddress {
  * The SAP_* variables the server reads. Others are not the daemon's settings:
  * the CLI's own (SAP_CLI_*) only say where files go and which daemon to use,
  * and SAP_USER, SAP_PASSWORD or SAP_VAR_* are for exported scripts.
- * test/cli-agent.test.ts checks this list against the sources.
+ * test/cli/agent.test.ts checks this list against the sources.
  */
 export const SETTINGS = [
   "SAP_ALLOW_LOGOFF",

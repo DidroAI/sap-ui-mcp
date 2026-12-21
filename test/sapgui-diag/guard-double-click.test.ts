@@ -11,7 +11,7 @@ import { parseTest } from "../../src/record/format.js";
 import { replay } from "../../src/record/replay.js";
 import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
 import { type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";
-import { FakeDiagSap } from "../diag-record-fakes.js";
+import { FakeDiagSap } from "../helpers/diag-record-fakes.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import { END, message, Queue, rfcItem, screenHead } from "../diag/build.js";
 

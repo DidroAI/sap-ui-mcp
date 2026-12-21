@@ -9,7 +9,7 @@ import { normalizeAction } from "../../src/core/action.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { idItem, message, windowStart } from "../diag/build.js";
 import { fakeDriver, screen, win } from "./fake-driver.js";
-import { tempDirs } from "../tmp.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 

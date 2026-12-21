@@ -228,7 +228,7 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
     .replace(/^id=/, "");
   // biome-ignore lint/suspicious/noExplicitAny: UI5 controls
   type C = any;
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a

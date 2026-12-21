@@ -1568,7 +1568,7 @@ type CallTool = (
  * "$schema" keyword of its JSON Schema conversion, and
  * "execution":{"taskSupport":"forbidden"}, which is the spec's default. Some
  * 25 tokens per tool in every conversation. The SDK has no option for either,
- * so the handler it installed is wrapped (test/surface.test.ts checks it).
+ * so the handler it installed is wrapped (test/server/surface.test.ts checks it).
  */
 function withoutSdkDefaults(server: McpServer, unlisted: readonly string[] = []): void {
   const handlers = (server.server as unknown as { _requestHandlers?: Map<string, ListTools> })._requestHandlers;

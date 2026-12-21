@@ -106,7 +106,7 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | What | How | Needs |
 | --- | --- | --- |
 | Unit tests: view, ids, diff, guard and the commit rule, registry, server, record and replay, DIAG decoder and router | `bun run test` | nothing |
-| Web GUI reader and actions in a browser, on synthetic pages (`test/webgui-*.test.ts`, `test/chrome.test.ts`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
+| Web GUI reader and actions in a browser, on synthetic pages (`test/webgui-*.test.ts`, `test/browser/chrome.test.ts`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
 | The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
@@ -122,7 +122,7 @@ Tests start without the shell's `SAP_*` settings (`test/setup.ts`). `SAP_TEST_*`
 variables that switch on opt-in tests stay: `SAP_GUARD_INVENTORY`, `SAP_GUARD_LABELS`, and with
 `SAP_CONTRACT_LAB` set every `SAP_*` (the lab smoke logs on with them).
 Bun is bumped by hand, in one PR: the three `bun-version:` pins in `ci.yml`, the one in
-`release.yml`, the two in `install-smoke.yml`, the Dockerfile's `oven/bun` tag and `@types/bun` (`test/ci-pins.test.ts` checks
+`release.yml`, the two in `install-smoke.yml`, the Dockerfile's `oven/bun` tag and `@types/bun` (`test/repo/ci-pins.test.ts` checks
 they agree; Dependabot leaves bun and `@types/bun` alone).
 `test/timings.json` orders the files for `--parallel`. Refresh it only in the release chore
 commit, with `bun run test:timings` on Ubuntu with `SAP_TEST_CHROME` set, never in a feature
@@ -130,7 +130,7 @@ PR: two refreshes always conflict. A test file it does not list yet runs anyway.
 
 The fakes:
 
-- `test/fakes.ts`: a surface and driver in memory, for the server and
+- `test/helpers/fakes.ts`: a surface and driver in memory, for the server and
   registry tests.
 - `test/sapgui/`: a fake SAP GUI scripting engine and its fixtures,
   described in [test/sapgui/README.md](test/sapgui/README.md). The text
@@ -139,10 +139,10 @@ The fakes:
   meant, write them again with
   `UPDATE_EXPECTED=1 bun test test/sapgui/format.test.ts` and review the
   diff.
-- `test/fiori-fixtures.ts` and the synthetic pages of the Web GUI tests:
+- `test/helpers/fiori-fixtures.ts` and the synthetic pages of the Web GUI tests:
   hand-written HTML that looks to the reader like the real thing.
 - `test/diag/build.ts`: synthetic DIAG bytes, built item by item.
-- `test/record-fakes.ts`, `test/diag-record-fakes.ts`: sessions that record
+- `test/helpers/record-fakes.ts`, `test/helpers/diag-record-fakes.ts`: sessions that record
   and replay without SAP.
 
 To try the server by hand, point an MCP client at your build
@@ -159,11 +159,11 @@ If you have a test system, these scripts check against it. They read a
 password from a file and never print it, and they write screen content only
 where you tell them to: keep that out of Git.
 
-- `test/dev/webgui-logon.ts`, `test/dev/fiori-logon.ts`: log a throwaway
+- `scripts/dev/webgui-logon.ts`, `scripts/dev/fiori-logon.ts`: log a throwaway
   Chrome on to a test system.
-- `test/dev/soak.ts`: walks a logged-on Web GUI session through about sixty
+- `scripts/dev/soak.ts`: walks a logged-on Web GUI session through about sixty
   read-only steps and reports failures, time and tokens per step.
-- `test/dev/measure.ts`: counts what each rule of the compact view saves.
+- `scripts/dev/measure.ts`: counts what each rule of the compact view saves.
 - `node test/sapgui/e2e.mjs --real`: reads (never acts on) the SAP GUI for
   Windows session that is open.
 - `scripts/diag-dev/replay.ts`: replays a DIAG capture
@@ -264,7 +264,7 @@ sessions or the logon with `closes: true`. The guard in
 
 Test without the real front end: a fake of what the surface talks to (see
 `test/sapgui/` for SAP GUI, synthetic pages for Web GUI, `test/diag/build.ts`
-for DIAG traffic, and `test/fakes.ts` for a surface in memory). Include:
+for DIAG traffic, and `test/helpers/fakes.ts` for a surface in memory). Include:
 
 - golden views of a few typical screens (a form, a table, a popup, a tree);
 - tests for `assess` on every kind of control, including the ones that must

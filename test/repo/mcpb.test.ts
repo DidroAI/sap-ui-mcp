@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { allowedOrigins } from "../../src/browser/classify.js";
+import { browserMode } from "../../src/browser/launch.js";
+import { policyFromEnv } from "../../src/core/guard.js";
+import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
+import { createServer } from "../../src/server.js";
+import { surfacesFromEnv } from "../../src/surfaces.js";
+import { downloadDir } from "../../src/webgui/files.js";
+import { FakeSurface } from "../helpers/fakes.js";
+
+const root = join(import.meta.dir, "../..");
+const manifest = JSON.parse(readFileSync(join(root, "mcpb", "manifest.json"), "utf8"));
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+/** The env Claude Desktop starts the server with: each ${user_config.X} replaced by the value, or the default. */
+function envFor(values: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(manifest.server.mcp_config.env as Record<string, string>)) {
+    env[k] = v.replace(/\$\{user_config\.([A-Z_]+)\}/g, (_, key: string) => values[key] ?? manifest.user_config[key].default);
+  }
+  return env;
+}
+
+describe("Claude Desktop extension manifest", () => {
+  test("every user_config option is mapped into env under its own name, with a default", () => {
+    for (const [key, option] of Object.entries(manifest.user_config as Record<string, { default?: unknown; required?: boolean }>)) {
+      expect(manifest.server.mcp_config.env[key]).toBe(`\${user_config.${key}}`);
+      // An option without a default would reach the server as the literal "${user_config.X}".
+      expect(option.default).toBeDefined();
+      expect(option.required).toBe(false);
+    }
+  });
+
+  test("its name and version follow package.json, and it runs dist/cli.js", () => {
+    expect(manifest.name).toBe(pkg.name);
+    expect(manifest.version).toBe(pkg.version);
+    expect(manifest.server.entry_point).toBe("dist/cli.js");
+    expect(manifest.server.mcp_config.args).toEqual(["${__dirname}/dist/cli.js"]);
+  });
+
+  test("the server and the SDK report the package's version (--version, serverInfo, recordings)", async () => {
+    const { SERVER_VERSION } = await import("../../src/server.js");
+    const { SDK_VERSION } = await import("../../src/sdk/session.js");
+    expect(SERVER_VERSION).toBe(pkg.version);
+    expect(SDK_VERSION).toBe(pkg.version);
+    const plugin = JSON.parse(readFileSync(join(import.meta.dir, "../..", ".claude-plugin", "plugin.json"), "utf8"));
+    expect(plugin.version).toBe(pkg.version);
+  });
+
+  test("server.json (the MCP Registry entry) names the npm and OCI packages at this version", () => {
+    const server = JSON.parse(readFileSync(join(import.meta.dir, "../..", "server.json"), "utf8"));
+    const dockerfile = readFileSync(join(import.meta.dir, "../..", "Dockerfile"), "utf8");
+    expect(server.name).toBe(pkg.mcpName);
+    expect(server.version).toBe(pkg.version);
+    const npmPkg = server.packages.find((p: { registryType: string }) => p.registryType === "npm");
+    const ociPkg = server.packages.find((p: { registryType: string }) => p.registryType === "oci");
+    expect(npmPkg).toMatchObject({ registryType: "npm", identifier: pkg.name, version: pkg.version });
+    expect(ociPkg).toMatchObject({
+      registryType: "oci",
+      identifier: `ghcr.io/didroai/sap-ui-mcp:${pkg.version}`,
+      runtimeHint: "docker",
+      transport: { type: "stdio" },
+    });
+    // MCP Registry 2025-12-11 rejects version/registryBaseUrl/fileSha256 on OCI packages (canonical ref carries the tag).
+    expect(ociPkg.version).toBeUndefined();
+    expect(ociPkg.registryBaseUrl).toBeUndefined();
+    expect(ociPkg.fileSha256).toBeUndefined();
+    expect(dockerfile).toContain(`io.modelcontextprotocol.server.name="${pkg.mcpName}"`);
+    // The registry refuses a longer description (422, v0.1.0).
+    expect(server.description.length).toBeLessThanOrEqual(100);
+  });
+
+  test("settings left blank mean the same as unset", () => {
+    const env = envFor();
+    expect(env.SAP_WRITE).toBe("on");
+    expect(policyFromEnv(env)).toEqual(policyFromEnv({}));
+    expect(surfacesFromEnv(env).map((s) => s.name)).toEqual(surfacesFromEnv({}).map((s) => s.name));
+    expect(allowedOrigins(env)).toBeUndefined();
+    expect(recorderOptionsFromEnv(env, "t", "/w").dir).toBe(join("/w", "sap-tests"));
+    expect(downloadDir(env, "/w")).toBe(downloadDir({}, "/w"));
+    expect(browserMode(env)).toBe(browserMode({}));
+  });
+
+  test("SAP_BROWSER is a setting, and SAP_CHROME_CDP left blank leaves the choice to it", () => {
+    expect(manifest.user_config.SAP_BROWSER).toBeDefined();
+    expect(browserMode(envFor({ SAP_BROWSER: "extension" }))).toBe("extension");
+    expect(manifest.user_config.SAP_CHROME_CDP.description).not.toContain("the running Chrome");
+  });
+
+  test("the tools list names every tool the server can register (extension and workflow tools included)", async () => {
+    const saved = process.env.SAP_CODE_TOOLS;
+    process.env.SAP_CODE_TOOLS = "on";
+    try {
+      const systems = { list: async () => [], logon: async () => { throw new Error("not in this test"); } };
+      const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [new FakeSurface("webgui")], systems: systems as never });
+      const client = new Client({ name: "test", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      const registered = (await client.listTools()).tools.map((t) => t.name).sort();
+      await client.close();
+      expect((manifest.tools as { name: string }[]).map((t) => t.name).sort()).toEqual(registered);
+    } finally {
+      if (saved === undefined) delete process.env.SAP_CODE_TOOLS;
+      else process.env.SAP_CODE_TOOLS = saved;
+    }
+  });
+
+  test("an empty SAP_WRITE is the default (on), not an error", () => {
+    expect(policyFromEnv({ SAP_WRITE: "" }).write).toBe("on");
+    expect(policyFromEnv({ SAP_WRITE: " " }).write).toBe("on");
+    expect(policyFromEnv({ SAP_ALLOW_LOGOFF: "" }).allowLogoff).toBe(false);
+    expect(() => policyFromEnv({ SAP_WRITE: "yes" })).toThrow(/SAP_WRITE/);
+  });
+
+  test("values set in Claude Desktop reach the server; a stored confirm (removed) starts read-only", () => {
+    expect(policyFromEnv(envFor({ SAP_WRITE: "confirm" }))).toMatchObject({ write: "off", confirmRemoved: true });
+    const env = envFor({ SAP_WRITE: "off", SAP_ALLOW_SYSTEMS: "ABA/800, S4H", SAP_BLOCK_TCODES: "SE38" });
+    const p = policyFromEnv(env);
+    expect(p.write).toBe("off");
+    expect(p.allowSystems).toEqual(["ABA/800", "S4H"]);
+    expect(p.blockTcodes).toEqual(["SE38"]);
+  });
+});
+
+describe("what the release ships and runs", () => {
+  test("the npm package leaves out the docs site's build (docs/.vitepress/dist holds built .md pages)", () => {
+    expect(pkg.files).toContain("docs/**/*.md");
+    expect(pkg.files).toContain("!docs/.vitepress/**");
+  });
+
+  test("the publishing job installs npm at an exact version", () => {
+    const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+    const installs = [...release.matchAll(/npm install -g npm@(\S+)/g)].map((m) => m[1]);
+    expect(installs.length).toBeGreaterThan(0);
+    for (const v of installs) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});

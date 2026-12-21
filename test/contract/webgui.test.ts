@@ -57,7 +57,7 @@ describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
   }, 30_000);
 });
 
-/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/webgui-table-rows.test.ts. */
+/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/webgui/table-rows.test.ts. */
 const T = "wnd[0]/usr/tblZITEMS";
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
 const VIRTUAL = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
