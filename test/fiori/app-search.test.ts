@@ -1,101 +1,235 @@
 /**
- * Fiori answers that told the agent something untrue (field test 2026-12-13): the Go button's short id changed after
- * a value help closed (btnGo -> listReportFilter-btnGo); "no app #X (not in the user's catalogs)" came with the
- * suggestion to open #X (its tile passes a parameter the intent alone lacks); f4 on a field without value help
- * answered "f4 value help of X" and NO CHANGE; {"app":"MMBE"} on a launchpad was told an app opens with an intent;
- * {"app":<a task id>} on Web GUI was told the same. Synthetic controls and launchpad services only.
+ * The app an open names, found in the user's launchpad (ui5Apps): by its intent, its title, words of its title or a
+ * transaction code; what the driver opens, judges or refuses with it. Synthetic launchpad services; the driver runs in
+ * the contract's fake Fiori tab.
+ * - Bench 2026-12-07: an app opened by its title, or by an intent the launchpad does not have, gave OPEN_HELP or an
+ *   error dialog (O2C-08: 17-33 turns).
+ * - Field test 2026-12-13 (F10, F12): "no app #X (not in the user's catalogs)" came with the suggestion to open #X
+ *   (its tile passes a parameter the intent alone lacks); {"app":"MMBE"} on a launchpad was told an app opens with an
+ *   intent.
+ * - Open-ended field test 2026-12-16 (SAP-172, SAP-174): a wrong intent guess named no app
+ *   ("#SalesDocument-displayIncompleteDocs", fio-so-incomplete).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { normalizeAction, writtenTransactionOf } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
 import { appsText, ui5Apps } from "../../src/fiori/driver.js";
-import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
-import { FakeSurface } from "../helpers/fakes.js";
+import { removePage } from "../helpers/fiori-fixtures.js";
 
-afterEach(removePage);
 const off = policyFromEnv({ SAP_WRITE: "off" });
+afterEach(removePage);
 
-const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
-
-describe("a short id stays the control's own while a popup's control shares it for a while", () => {
-  test("the list report's Go is #btnGo before, and again after, a value help with its own Go", () => {
-    const go = button("app--listReportFilter-btnGo", "Go");
-    const trigger = button("app--vm-trigger", "Standard");
-    const popupGo = button("app--valueHelpDialog-smartFilterBar-btnGo", "Go");
-    const popupTrigger = button("app--__select0-trigger", "Search Template");
-    const [goDom, triggerDom] = [popupGo.dom, popupTrigger.dom];
-    popupGo.dom = null;
-    popupTrigger.dom = null;
-    installPage([go, trigger, popupGo, popupTrigger], { hash: "#Customer-displayBalances" });
-    const before = ui5Look({ compact: true });
-    expect(before).toContain('Button #btnGo "Go"');
-    expect(before).toContain('Button #trigger "Standard"');
-    // The value help is open: "btnGo" names two buttons, so each gets a longer handle meanwhile.
-    popupGo.dom = goDom;
-    popupTrigger.dom = triggerDom;
-    const during = ui5Look({ compact: true });
-    expect(during).toContain('Button #listReportFilter-btnGo "Go"');
-    expect(during).not.toContain('Button #btnGo "Go"');
-    // Closed: the page's Go is #btnGo again, as the agent read it before the popup.
-    popupGo.dom = null;
-    popupTrigger.dom = null;
-    const after = ui5Look({ compact: true });
-    expect(after).toContain('Button #btnGo "Go"');
-    expect(after).toContain('Button #trigger "Standard"');
-    expect(after).not.toContain("listReportFilter-btnGo");
-    expect(ui5Control({ handle: "btnGo", op: "facts" }).id).toBe("app--listReportFilter-btnGo");
+describe("open by an app's title, or an intent the launchpad does not have", () => {
+  const apps = [
+    { title: "Manage Customer Line Items", targetURL: "#Customer-manageLineItems?sap-ui-app-id-hint=X" },
+    { title: "Manage Supplier Line Items", target: { semanticObject: "Supplier", action: "manageLineItems" } },
+    { title: "Display Stock", target: { semanticObject: "Material", action: "displayStockOverview" } },
+  ];
+  const launchpad = (supported: Record<string, boolean>) => {
+    const g = globalThis as unknown as { window?: unknown };
+    const had = g.window;
+    g.window = {
+      sap: {
+        ushell: {
+          Container: {
+            getServiceAsync: async (n: string) =>
+              n === "Navigation"
+                ? { isNavigationSupported: async (t: { target: { shellHash: string } }[]) => t.map((x) => ({ supported: supported[x.target.shellHash] ?? false })) }
+                : { getApps: async () => apps },
+          },
+        },
+      },
+    };
+    return () => {
+      g.window = had;
+    };
+  };
+  test("a title: the apps of that title first, with the open that takes them", async () => {
+    const back = launchpad({ "#Customer-manageLineItems": true, "#Supplier-manageLineItems": true });
+    try {
+      const r = await ui5Apps({ title: "manage customer line items" });
+      expect(r.apps[0]).toEqual({ title: "Manage Customer Line Items", intent: "#Customer-manageLineItems" });
+      expect(appsText(r.apps.slice(0, 1))).toBe('Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
+    } finally {
+      back();
+    }
+  });
+  test("an intent the launchpad opens: ok, nothing named; one it does not: the apps with its words", async () => {
+    const back = launchpad({ "#Customer-manageLineItems": true });
+    try {
+      expect(await ui5Apps({ hash: "#Customer-manageLineItems" })).toEqual({ ok: true, apps: [], resolved: null });
+      const r = await ui5Apps({ hash: "#CustomerLineItem-manage" });
+      expect(r.ok).toBe(false);
+      expect(r.apps[0]?.intent).toBe("#Customer-manageLineItems");
+      expect(r.apps.some((x) => x.intent === "#Material-displayStockOverview")).toBe(false);
+    } finally {
+      back();
+    }
+  });
+  test("the driver: an intent the launchpad does not have, or a title, is refused and nothing is opened", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const ran: string[] = [];
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      ran.push(fn.name);
+      if (fn.name === "ui5Apps") return { ok: (arg as { hash?: string }).hash ? false : undefined, apps: [{ title: "Manage Customer Line Items", intent: "#Customer-manageLineItems" }] };
+      return run(fn, arg);
+    };
+    const refused = (app: string) =>
+      o.driver.assess(normalizeAction({ do: "open", app })).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+    const intent = await refused("#CustomerLineItem-manage");
+    expect(intent).toStartWith("This launchpad has no app #CustomerLineItem-manage (not in the user's catalogs); nothing was opened. Apps with those words: ");
+    expect(intent).toContain('{"do":"open","app":"#Customer-manageLineItems"}');
+    // SAP-142: an intent with parameters (field test 2026-12-15): the app named without them; the key goes in "key".
+    const withKey = await refused("#CustomerLineItem-manage?Customer=17100001");
+    expect(withKey).toStartWith("This launchpad has no app #CustomerLineItem-manage that takes Customer=17100001 (not in the user's catalogs); nothing was opened. Apps with those words: ");
+    expect(withKey).toEndWith(' An object\'s key goes in "key", not in the address: {"do":"open","app":"<intent>","key":"Customer=17100001"}.');
+    expect(intent).not.toContain('goes in "key"');
+    const title = await refused("Manage Customer Line Items");
+    expect(title).toStartWith('"Manage Customer Line Items" is no launchpad intent. Apps of that title: Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
+    expect(ran).toContain("ui5Apps");
+    expect(ran).not.toContain("ui5Open");
+  });
+  test("no launchpad services (another page): nothing known, nothing refused", async () => {
+    const g = globalThis as unknown as { window?: unknown };
+    const had = g.window;
+    g.window = { sap: { ui: {} } };
+    try {
+      expect(await ui5Apps({ hash: "#X-y" })).toEqual({ apps: [] });
+    } finally {
+      g.window = had;
+    }
   });
 });
 
-describe("f4 on a field without value help says so and does nothing", () => {
-  const input = (id: string, help: boolean, parts: string[] = []) =>
-    new FakeControl({ type: "sap.m.Input", id, isA: ["sap.m.InputBase", "sap.m.Input"], props: { value: "", editable: true }, methods: { getShowValueHelp: () => help }, parts });
-  test("an input with value help off, a search field: NOTFIT with what to do; nothing marked", () => {
-    const plain = input("app--DocumentNumber-input", false);
-    const search = new FakeControl({ type: "sap.m.SearchField", id: "app--sTableSearch", props: { value: "" } });
-    installPage([plain, search]);
-    for (const [id, what] of [
-      ["input", "Input #input"],
-      ["sTableSearch", "SearchField #sTableSearch"],
-    ] as const) {
-      const r = ui5Control({ handle: id, op: "f4" });
-      expect([id, r.status]).toEqual([id, "NOTFIT"]);
-      expect(r.note).toBe(`${what} has no value help (a field that has one shows "(f4)"); nothing was done. Type the value: {"do":"set","id":"${id}","value":"..."}.`);
+describe("SAP-174: a wrong intent guess names the apps closest to its words", () => {
+  /** A launchpad whose catalogs hold `apps`, every one of which it can open. */
+  function launchpad(apps: { title: string; target: { semanticObject: string; action: string } }[]) {
+    const g = globalThis as unknown as { window?: unknown };
+    const had = g.window;
+    g.window = {
+      sap: {
+        ushell: {
+          Container: {
+            getServiceAsync: async (n: string) =>
+              n === "Navigation"
+                ? { isNavigationSupported: async (t: { target: { shellHash: string } }[]) => t.map((x) => ({ supported: apps.some((a) => `#${a.target.semanticObject}-${a.target.action}` === x.target.shellHash.replace(/\?.*$/, "")) })) }
+                : n === "ClientSideTargetResolution"
+                  ? { resolveHashFragment: async (h: string) => ({ url: `/sap/bc/ui5_ui5/x${h}` }) }
+                  : { getApps: async () => apps },
+          },
+        },
+      },
+    };
+    return () => {
+      g.window = had;
+    };
+  }
+
+  const app = (title: string, so: string, action: string) => ({ title, target: { semanticObject: so, action } });
+  /** Apps of a sales launchpad, as the field test's catalogs had them: many share "Sales", "Document", "Display". */
+  const SALES = [
+    app("List of Incomplete Documents", "SalesDocument", "listIncompleteDocuments"),
+    app("List Incomplete Sales Documents (V.01)", "SalesOrder", "listIncompleteSalesDocuments"),
+    app("My Inbox", "SalesDocument", "displayInbox"),
+    app("Display Sales Documents", "SalesDocument", "display"),
+    app("Display Sales Orders", "SalesOrder", "display"),
+    app("Manage Sales Orders", "SalesOrder", "manageV2"),
+    app("Sales Document Flow", "SalesDocument", "displayFlow"),
+    app("Display Sales Document Changes", "SalesDocument", "displayChanges"),
+    app("Track Sales Documents", "SalesDocument", "track"),
+    app("Manage Customer Line Items", "Customer", "manageLineItems"),
+    app("Display Stock", "Material", "displayStockOverview"),
+  ];
+
+  test('"#SalesDocument-displayIncompleteDocs" (no suggestion on 12-16): the incomplete-documents apps come first', async () => {
+    const back = launchpad(SALES);
+    try {
+      const r = await ui5Apps({ hash: "#SalesDocument-displayIncompleteDocs" });
+      expect(r.ok).toBe(false);
+      expect(r.apps[0]?.intent).toBe("#SalesDocument-listIncompleteDocuments");
+      expect(r.apps.map((x) => x.intent)).toContain("#SalesOrder-listIncompleteSalesDocuments");
+      expect(r.apps.map((x) => x.intent)).not.toContain("#Material-displayStockOverview");
+    } finally {
+      back();
     }
-    expect(marked([plain, search])).toBeUndefined();
   });
-  test("a field with a value-help icon, or one that does not say (a date, a dropdown): opened as before", () => {
-    const helped = input("app--MaterialInput", true, ["vhi"]);
-    const date = new FakeControl({ type: "sap.m.DatePicker", id: "app--PostingDate", isA: ["sap.m.InputBase"], props: { value: "", editable: true } });
-    installPage([helped, date]);
-    expect(ui5Control({ handle: "MaterialInput", op: "f4" }).status).toBe("TARGET");
-    expect(marked([helped])).toBe("app--MaterialInput-vhi");
-    expect(ui5Control({ handle: "PostingDate", op: "f4" }).status).toBe("TWOSTEP");
+  test('"#SalesDocument-displayIncompleteDocuments" (12-16: My Inbox named first): the word few apps have counts most', async () => {
+    const back = launchpad(SALES);
+    try {
+      const r = await ui5Apps({ hash: "#SalesDocument-displayIncompleteDocuments" });
+      expect(r.apps[0]?.intent).toBe("#SalesDocument-listIncompleteDocuments");
+      expect(r.apps.findIndex((x) => x.title === "My Inbox")).not.toBe(0);
+    } finally {
+      back();
+    }
   });
-  test("a smart field whose input has no value help: NOTFIT; the driver sends no key", async () => {
-    const inner = input("app--houseBankInput-input", false);
-    const smart = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "app--fin.ar.payment.post.houseBankInput", props: { value: "", editable: true }, methods: { getInnerControls: () => [inner] } });
-    installPage([smart, inner]);
-    expect(ui5Control({ handle: "houseBankInput", op: "f4" }).status).toBe("NOTFIT");
-    removePage();
+  test("a search by title words: the apps with those words, also by the start of a word", async () => {
+    const back = launchpad(SALES);
+    try {
+      const words = await ui5Apps({ title: "incomplete sales docs" });
+      expect(words.apps.slice(0, 2).map((x) => x.title).sort()).toEqual(["List Incomplete Sales Documents (V.01)", "List of Incomplete Documents"]);
+      const one = await ui5Apps({ title: "incomplete" });
+      expect(one.apps.map((x) => x.title)).toEqual(["List of Incomplete Documents", "List Incomplete Sales Documents (V.01)"]);
+      // Words no app has: none named, and the catalogs were read.
+      const none = await ui5Apps({ title: "warehouse putaway" });
+      expect([none.apps, none.searched]).toEqual([[], true]);
+    } finally {
+      back();
+    }
+  });
+  test("a transaction code still opens with Shell-startGUI when no app has every word of it", async () => {
+    const back = launchpad([...SALES, app("Shell", "Shell", "startGUI")]);
+    try {
+      const r = await ui5Apps({ title: "VA05", tcode: "VA05" });
+      expect(r.pick).toBe("#Shell-startGUI?sap-ui2-tcode=VA05");
+    } finally {
+      back();
+    }
+  });
+  test("a code is not the start of a longer code: VL06 still opens with Shell-startGUI beside an app of VL06O", async () => {
+    const back = launchpad([...SALES, app("Outbound Delivery Monitor (VL06O)", "OutboundDelivery", "monitor"), app("Shell", "Shell", "startGUI")]);
+    try {
+      expect((await ui5Apps({ title: "VL06", tcode: "VL06" })).pick).toBe("#Shell-startGUI?sap-ui2-tcode=VL06");
+    } finally {
+      back();
+    }
+  });
+  test("the driver: words of apps the launchpad cannot start are not said to match nothing", async () => {
     const o = await openFiori(ORDER_EN, "display");
-    o.world.controls = [smart, inner];
-    o.world.draw = () => {};
-    const action = normalizeAction({ do: "f4", id: "houseBankInput" });
-    expect(decide(off, action, await o.driver.assess(action)).run).toBe(true);
-    const err = await o.driver.act(action).then(
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      if (fn.name === "ui5Apps") return { apps: [], unstartable: [{ title: "List of Incomplete Documents", intent: "#SalesDocument-listIncompleteDocuments" }], searched: true };
+      return run(fn, arg);
+    };
+    const said = await o.driver.assess(normalizeAction({ do: "open", app: "incomplete documents" })).then(
       () => "",
       (e: Error) => e.message,
     );
-    expect(err).toContain("has no value help");
-    expect(o.sent()).toEqual([]);
+    expect(said).toBe('No app the launchpad can open has most of the words "incomplete documents"; nothing was opened. The catalogs\' apps with those words cannot be started from an address: "List of Incomplete Documents". Ask the user to press their tile, or try other words of the app\'s title.');
+  });
+  test("the driver: words no app has, and an intent with no app of its words, say how to search by title words", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      if (fn.name === "ui5Apps") return { ...((arg as { hash?: string }).hash ? { ok: false } : {}), apps: [], searched: true };
+      return run(fn, arg);
+    };
+    const refused = (a: string) =>
+      o.driver.assess(normalizeAction({ do: "open", app: a })).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+    const intent = await refused("#Foo-barBaz");
+    expect(intent).toStartWith("This launchpad has no app #Foo-barBaz (not in the user's catalogs); nothing was opened. No app has most of its words: search by the words of the app's title");
+    expect(intent).toContain('{"do":"open","app":"<words>"}');
+    const words = await refused("warehouse putaway");
+    expect(words).toStartWith('No app of the user\'s launchpad has most of the words "warehouse putaway"; nothing was opened. Try other words of the app\'s title');
   });
 });
 
@@ -339,73 +473,6 @@ describe("a transaction code on a launchpad (F12 on Fiori)", () => {
       expect(await ui5Apps({ title: "Stock" })).toEqual({ apps: [] });
     } finally {
       back();
-    }
-  });
-});
-
-describe('sap_act with "app" alone that the surface does not open as written', () => {
-  async function setup(surfaceName: "fiori" | "webgui", transaction: string, gui?: string) {
-    const surface = new FakeSurface(surfaceName);
-    surface.add({ id: "s1", system: "ABA", client: "800", transaction, ...(gui ? { gui } : {}) });
-    const { server } = createServer({ policy: off, surfaces: [surface], pollMs: 5 });
-    const client = new Client({ name: "test", version: "0" });
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(a), client.connect(b)]);
-    const call = async (args: Record<string, unknown>) => {
-      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
-      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
-    };
-    return { surface, call, close: () => client.close() };
-  }
-  test('a transaction code in a Fiori tab: opened (the launchpad finds what starts it), not "an action needs do"', async () => {
-    const { surface, call, close } = await setup("fiori", "Shell-home");
-    try {
-      const r = await call({ app: "MMBE" });
-      expect([r.error, r.text]).toEqual([false, expect.not.stringContaining('An action needs "do"')]);
-      expect(surface.acts()).toEqual([{ do: "open", app: "MMBE" }] as Action[]);
-    } finally {
-      await close();
-    }
-  });
-  test("the transaction the launchpad's Web GUI runs already: not opened again", async () => {
-    const { surface, call, close } = await setup("fiori", "Shell-startGUI", "MMBE");
-    try {
-      await call({ app: "MMBE" });
-      expect(surface.acts()).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-  test("a transaction code beside actions or a look is an echo: the Web GUI transaction moved on to is not left", async () => {
-    const { surface, call, close } = await setup("fiori", "Shell-startGUI", "MB1B");
-    try {
-      await call({ app: "MMBE", actions: [{ do: "look" }] });
-      await call({ app: "MMBE", do: "look" });
-      expect(surface.acts().filter((x) => x.do === "open")).toEqual([]);
-      await call({ app: "MMBE", do: "open" });
-      expect(surface.acts().filter((x) => x.do === "open")).toEqual([{ do: "open", app: "MMBE" }] as Action[]);
-    } finally {
-      await close();
-    }
-  });
-  test("a title in a Fiori tab, without do: as before (nothing opened by a guess)", async () => {
-    const { surface, call, close } = await setup("fiori", "Shell-home");
-    try {
-      expect((await call({ app: "Stock" })).text).toContain('An action needs "do"');
-      expect(surface.acts()).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-  test("no transaction code in Web GUI (a task's id): said so, with what opens one; nothing runs", async () => {
-    const { surface, call, close } = await setup("webgui", "SMEN");
-    try {
-      const r = await call({ app: "EX-B-po-1.ecc.webgui" });
-      expect(r).toEqual({ error: true, text: '"EX-B-po-1.ecc.webgui" is no transaction code: a transaction opens with {"do":"okcode","value":"/nVA03"}. Nothing ran.' });
-      expect(r.text).not.toContain("#SalesOrder-manage");
-      expect(surface.acts()).toEqual([]);
-    } finally {
-      await close();
     }
   });
 });

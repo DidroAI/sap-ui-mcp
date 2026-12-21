@@ -2,15 +2,16 @@
  * SAP-164: a Fiori draft saves each change on the server. With writes off, typing into a draft this session did
  * not open (the user's own, found on screen or reached from a list) and discarding it are refused with a hand-over;
  * a draft the user opened at the session's hand-over of Edit is the session's to fill in. Reading and moving still
- * run on a draft; with writes on nothing is refused.
+ * run on a draft; with writes on nothing is refused. A draft page says so on the view, with its Discard Draft button,
+ * and leaving it says the draft stays (the live test of 2026-11-23 on S/4 2025, F1).
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { appAt, draftKey, draftParts, leftDraftNote } from "../../src/fiori/driver.js";
-import { draftChange } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5Draft } from "../../src/fiori/ui5.js";
+import { assessAction, draftChange } from "../../src/fiori/risk.js";
+import { type ControlFacts, ui5Control, ui5Draft, ui5Look } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { type FioriPlace, openFiori } from "../contract/methods/fiori.js";
@@ -542,5 +543,32 @@ describe("callers that judge for the guard say its SAP_WRITE (a missing one is j
     await run("off");
     await run();
     expect(seen).toEqual([{ writes: "on" }, { writes: "off" }, {}]);
+  });
+});
+
+describe("F1: drafts", () => {
+  afterAll(removePage);
+  const draftHash = "#PurchaseOrder-manage&/C_PurchaseOrderTP(PurchaseOrder='4500000509',DraftUUID=guid'42010aa4-0003-1fd1-b9ea-33363d77a000')";
+  test("a draft page says so on the view, with its Discard Draft button", () => {
+    const discard = new FakeControl({ type: "sap.m.Button", id: "po::Details--discard", isA: ["sap.m.Button"], props: { text: "Discard Draft" } });
+    installPage([discard], { title: "Purchase Order", hash: draftHash });
+    const view = ui5Look({ compact: true }).split("\n");
+    expect(view[1]).toStartWith('DRAFT this page is a draft, kept on the server: it locks the document for other users. Leaving the page keeps it; "Discard Draft" (#discard) deletes it');
+    expect(ui5Draft()).toEqual({ title: "Purchase Order", hash: draftHash });
+  });
+  test("an active document is no draft", () => {
+    installPage([new FakeControl({ type: "sap.m.Button", id: "po::Details--edit", props: { text: "Edit" } })], { hash: "#PurchaseOrder-manage&/C_PurchaseOrderTP(PurchaseOrder='4500000509',DraftUUID=guid'00000000-0000-0000-0000-000000000000')" });
+    expect(ui5Look({ compact: true })).not.toContain("DRAFT");
+    expect(ui5Draft()).toBeNull();
+  });
+  test("leaving a draft: the answer says the draft stays; staying on it says nothing", () => {
+    const d = { title: "Purchase Order", hash: draftHash };
+    expect(leftDraftNote(d, null)).toContain("the page you left was a draft");
+    expect(leftDraftNote(d, d)).toBe("");
+    expect(leftDraftNote(null, null)).toBe("");
+  });
+  test("Edit is refused with writes off", () => {
+    const a = assessAction({ do: "press", id: "C_PurchaseOrderItemTP--edit" }, { type: "sap.uxap.ObjectPageHeaderActionButton", id: "x::C_PurchaseOrderItemTP--edit", text: "Edit" });
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), { do: "press", id: "C_PurchaseOrderItemTP--edit" }, a).run).toBe(false);
   });
 });

@@ -1,3 +1,9 @@
+/**
+ * logonState: is a launchpad tab still logged on? The driver asks the launchpad's start data (/sap/bc/ui2/start_up)
+ * through the tab's browser context, for the tab's client. A real local server answers as S/4 does: a 401, a logon
+ * form or a redirect to an identity provider when the logon has expired, the start data when it is live. In Chromium
+ * (SAP_TEST_CHROME).
+ */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { logonState } from "../../src/fiori/driver.js";

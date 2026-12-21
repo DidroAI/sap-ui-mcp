@@ -1,3 +1,8 @@
+/**
+ * Fiori sessions: which tabs are launchpads, the session line (system, client and user, the app as its transaction),
+ * a dropdown entry picked by its text, and a tab at a launchpad address that shows no launchpad (a logon or password
+ * page, or a tab that does not answer). Synthetic facts and tabs.
+ */
 import { describe, expect, test } from "bun:test";
 import { isLaunchpadUrl, isWebguiUrl } from "../../src/browser/classify.js";
 import { pickEntry, sessionOf } from "../../src/fiori/driver.js";
@@ -105,6 +110,8 @@ describe("FIORI-12: a tab at a launchpad address that shows no launchpad", () =>
     const d = new PendingTab(t, pendingSession(t, { kind: "silent", title: "Home", text: "" }), 50);
     const t0 = Date.now();
     expect(await d.look()).toContain("the tab does not answer");
+    // The read gives up after answerMs, 50 ms here (2.5 s by default, ANSWER_MS); 4 s is room for a loaded machine. A
+    // read that never gave up would run into the test's own 8 s.
     expect(Date.now() - t0).toBeLessThan(4000);
   }, 8000);
 });

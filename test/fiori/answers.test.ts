@@ -1,24 +1,157 @@
 /**
- * A route change inside one Fiori app (a Go, a draft saved) is answered with a diff when most lines are shared
- * (bench 2026-12-08: such a step sent the whole ~2k view again); the PAGE line's route is shorter; the action log
- * leaves out a wait that ended well and the id the agent wrote. Answers only: the guard reads controls, not
- * these. Synthetic ids and routes only.
+ * What a Fiori answer says after an action: the view's changes or the whole view, a popup without the page behind
+ * it, the launchpad's shell bar line once, the PAGE line's route, the action log. Answers only: the guard reads
+ * controls, not these. Synthetic views and ids; some views are laid out as those of a live run were
+ * (test/fixtures/fiori-views.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SLOW_MS, trimNote } from "../../src/batch.js";
-import { sameApp, sameScreen } from "../../src/core/diff.js";
+import { diffViews, sameApp, sameScreen, whereLine } from "../../src/core/diff.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { Views } from "../../src/core/views.js";
+import { fioriPopupFirst, Views } from "../../src/core/views.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { poGeneral, poItems, soList, soPopover, soValueHelp } from "../fixtures/fiori-views.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 afterEach(removePage);
+
+// ---- The answers on a Fiori page (bench 2026-12-07): a diff counted "48 of 45 lines" (the gone lines with the
+// changed ones); a diff where most lines changed was followed by a look; the launchpad's shell bar line came
+// again with every whole view. Synthetic views.
+
+const SHELL = 'SHELL #shellbar:toggle-search "Open Search" | #shellbar:help "Help" | #backBtn "Back"';
+const page = (title: string, controls: string[]) => ["FIORI  Synthetic-display  system XYZ/100", `PAGE ${title} (#Synthetic-display)`, SHELL, ...controls].join("\n");
+const fields = (n: number, value: string, from = 0) => Array.from({ length: n }, (_, i) => `Input #f${i + from} "Field ${i + from}": "${value}"`);
+
+describe("a Fiori diff", () => {
+  test('counts the changed lines of the new view, and the gone ones apart ("48 of 45" no more)', () => {
+    const before = page("P", [...fields(10, "a"), ...fields(30, "x", 100)]);
+    const after = page("P", [...fields(10, "b"), ...fields(5, "y", 200)]);
+    const d = diffViews(before, after);
+    expect(d.text.split("\n")[0]).toStartWith("CHANGED 15 of 18 lines (30 gone) on ");
+    expect(d.changed).toBeLessThanOrEqual(d.total ?? 0);
+  });
+
+  test("most lines changed: the page whole; a few: the diff", () => {
+    const v = new Views();
+    v.present("s", page("P", fields(20, "a")));
+    expect(v.acted("s", page("P", [...fields(5, "a"), ...fields(15, "b", 5)]))).toStartWith("This is the whole screen.");
+    const few = v.acted("s", page("P", [...fields(5, "a"), ...fields(14, "b", 5), 'Input #f19 "Field 19": "c"']));
+    expect(few).toStartWith("CHANGED 1 of 23 lines");
+  });
+
+  test("more than half the lines changed, the diff short beside a long unchanged header: the page whole", () => {
+    const head = Array.from({ length: 6 }, (_, i) => `Text #h${i}: "${"long unchanged header text ".repeat(12)}"`);
+    const v = new Views();
+    v.present("s", page("P", [...head, ...fields(11, "a")]));
+    const after = page("P", [...head, ...fields(11, "b")]);
+    // Only the more-than-half rule sends it whole: the diff is short beside the view.
+    const d = diffViews(page("P", [...head, ...fields(11, "a")]), after);
+    expect(d.changed * 2).toBeGreaterThan(d.total ?? 0);
+    expect(d.text.length).toBeLessThan(after.length * 0.6);
+    expect(v.acted("s", after)).toStartWith("This is the whole screen.");
+  });
+});
+
+describe("the shell bar line", () => {
+  test("is said once: a whole view after one with the same shell bar says it is as before", () => {
+    const v = new Views();
+    const first = v.acted("s", page("One", fields(3, "a")));
+    expect(first).toContain(SHELL);
+    const second = v.acted("s", page("Two", fields(3, "b", 50)));
+    expect(second).toStartWith("This is the whole screen.");
+    expect(second).toContain("\nSHELL as before\n");
+    expect(second).not.toContain(SHELL);
+  });
+
+  test("a changed shell bar comes whole; a diff after an 'as before' does not count the shell bar as changed", () => {
+    const v = new Views();
+    v.acted("s", page("One", fields(3, "a")));
+    v.acted("s", page("Two", fields(8, "b", 50)));
+    const d = v.acted("s", page("Two", [...fields(7, "b", 50), 'Input #f57 "Field 57": "c"']));
+    expect(d).toStartWith("CHANGED 1 of");
+    expect(d).not.toContain("SHELL");
+    const other = page("Three", fields(3, "z", 90)).replace(SHELL, 'SHELL #shellbar:help "Help"');
+    expect(v.acted("s", other)).toContain('SHELL #shellbar:help "Help"');
+  });
+
+  test("an explicit look of the whole screen keeps the line whole", () => {
+    const v = new Views();
+    v.present("s", page("One", fields(3, "a")));
+    expect(v.present("s", page("Two", fields(3, "b", 50)), true)).toContain(SHELL);
+  });
+
+  test("a section tab of an object page, fewer than half its lines changed: still the diff", () => {
+    const v = new Views();
+    v.present("s", poGeneral, true);
+    const d = v.acted("s", poItems);
+    expect(d).toStartWith("CHANGED 20 of 65 lines (25 gone) on ");
+    expect(d.length).toBeLessThan(poItems.length / 2);
+  });
+});
+
+// ---- Fiori findings of the live test of 2026-11-23 (S/4 2025, purchase and sales orders), F7: answers on one page are
+// its changes; a popup comes without the page behind it. The views are synthetic, laid out as the live ones were.
+
+/** The views of the live test by the number of its call. */
+const VIEWS: Record<string, string> = { "015": soPopover, "019": poGeneral, "020": poItems, "033": soValueHelp, "040": soList };
+const live = (n: string): string => VIEWS[n] ?? "";
+
+describe("F7: answers on one page are its changes; a popup comes without the page behind it", () => {
+  test("a section tab on the same object page: the changes, with what left the view on one line (live #20)", () => {
+    const views = new Views();
+    views.present("s", live("019"), true);
+    const answer = views.present("s", live("020"));
+    expect(answer).toStartWith('CHANGED 20 of 65 lines (25 gone) on "4500000001 (Standard PO) - Purchase Order" (same screen');
+    expect(answer).toContain('~ IconTabFilter #ItemsFacet::Section-anchor "Items" (selected)');
+    expect(answer).toMatch(/^- \d+ lines left the view \(scrolled away or closed\): #/m);
+    expect(answer.length).toBeLessThan(live("020").length * 0.41);
+  });
+  test("another page is the whole view", () => {
+    const views = new Views();
+    views.present("s", live("040"), true);
+    expect(views.present("s", live("019"))).toBe(live("019"));
+  });
+  test("a popup: the popup whole, the page behind it one line (live #33, #15)", () => {
+    for (const n of ["033", "015"]) {
+      const views = new Views();
+      views.present("s", live("040"), true);
+      const answer = views.present("s", live(n));
+      expect(answer).toContain("POPUP ");
+      expect(answer).toMatch(/^\(the page behind the popup: \d+ lines, not repeated here/m);
+      expect(answer).not.toContain("ShellBarButton");
+      expect(answer.length).toBeLessThan(live(n).length * 0.4);
+    }
+    // Asked for whole (sap_look), it stays whole.
+    expect(new Views().present("s", live("033"), true)).toBe(live("033"));
+  });
+  test("the popup closed: the changes since the page before it", () => {
+    const views = new Views();
+    views.present("s", live("040"), true);
+    views.present("s", live("015"));
+    const answer = views.present("s", live("040"));
+    expect(answer).toStartWith("NO CHANGE on");
+    expect(answer).toContain('back from the popup');
+  });
+  test("where a Fiori view is: the page's title and the popup's", () => {
+    expect(whereLine(live("033"))).toBe('"Manage Sales Orders - Version 2" · popup "Sold-to Party"');
+    expect(diffViews(live("040"), live("040")).text).toStartWith('NO CHANGE on "Manage Sales Orders - Version 2"');
+  });
+  test("fioriPopupFirst leaves a view without a popup as it is", () => {
+    expect(fioriPopupFirst(live("040"))).toBe(live("040"));
+  });
+});
+
+// ---- A route change inside one Fiori app (a Go, a draft saved) is answered with a diff when most lines are shared
+// (bench 2026-12-08: such a step sent the whole ~2k view again); the PAGE line's route is shorter; the action log
+// leaves out a wait that ended well and the id the agent wrote. Answers only: the guard reads controls, not
+// these. Synthetic ids and routes only.
 
 const HEAD = "FIORI  Customer-manageLineItems  system S4D/100  user U";
 const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `  row ${i + from} #r${i + from}: "1000${i + from}" | "EUR"`).join("\n");

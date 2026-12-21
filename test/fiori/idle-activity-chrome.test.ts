@@ -401,8 +401,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await open();
     await S().p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: changed"));
     const t0 = Date.now();
-    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(Date.now() - t0).toBeLessThan(600);
+    // diagnose names what held a wait past 500 ms ("[waited on the hold after an action]"): nothing named, nothing held
+    // it. The bound (the hold's length, ACT_HOLD_MS) only backs that up: a tighter one may fail on a loaded machine.
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, diagnose: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(Date.now() - t0).toBeLessThan(1500);
   });
 
   test("the quick look: within a press's hold the page is not taken as unchanged, though no activity timer runs; after it, idle", async () => {
@@ -516,8 +518,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(info.appId).toBe("F0001");
     expect(await autowaiterWaits()).toBe(false);
     const t0 = Date.now();
-    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(Date.now() - t0).toBeLessThan(600);
+    // diagnose names what held a wait past 500 ms (a pending promise holds the autowaiter for 1,000 ms): nothing named,
+    // nothing of the driver's held it. The bound only backs that up: a tighter one may fail on a loaded machine.
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, diagnose: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(Date.now() - t0).toBeLessThan(1500);
   });
 
   /** The driver on this tab, with RecordReplay's autowaiter as on a launchpad. */
@@ -532,7 +536,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     const n = await reads();
     const t0 = Date.now();
     expect(await d.look({ compact: true })).toBe(v1);
-    expect(Date.now() - t0).toBeLessThan(500);
+    // The page's read count below is the mechanism (not read again); a tighter bound may fail on a loaded machine.
+    expect(Date.now() - t0).toBeLessThan(2000);
     expect(await reads()).toBe(n);
   }, 20_000);
 

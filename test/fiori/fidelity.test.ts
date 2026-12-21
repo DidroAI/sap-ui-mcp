@@ -4,7 +4,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
-import { FioriDriver, focusIn } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../../src/fiori/ui5.js";
 import { extractWdaFacts, type WdaFacts } from "../../src/webdynpro/facts.js";
@@ -205,20 +205,6 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
     expect(assessAction({ do: "key", key: "Back" }, undefined, { unreadFocus: true }).risk).toBe("navigate");
     expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
   });
-  test("focusIn: the frame whose iframe has the focus; one that cannot say counts as focused", async () => {
-    const frame = (active: boolean | "throws") => ({
-      frameElement: async () => ({
-        evaluate: async () => {
-          if (active === "throws") throw new Error("detached");
-          return active;
-        },
-      }),
-    });
-    expect(await focusIn([])).toBe(false);
-    expect(await focusIn([frame(false) as never])).toBe(false);
-    expect(await focusIn([frame(false) as never, frame(true) as never])).toBe(true);
-    expect(await focusIn([frame("throws") as never])).toBe(true);
-  });
 });
 
 describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () => {
@@ -327,7 +313,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
 });
 
 describe("the driver: a key goes to the first Web GUI frame wherever the focus is (SAP-10)", () => {
-  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori/key-frame-chrome.test.ts
+  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori/launchpad-frames-chrome.test.ts
   // shows it in Chromium), so the key is judged and pressed in the same frame: the first Web GUI frame, whether the
   // focus was in another Web GUI frame or in none. A Web Dynpro frame with the focus is the Web Dynpro driver's. Each
   // fake frame names itself when it is read or acted on.
