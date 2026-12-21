@@ -121,7 +121,10 @@ export const marked = (session: WebGuiSession): Locator => onFreePoint(session.f
  * is on the control by then. `sure` says that the control always sends a
  * request (a button): its request is then waited for longer. It is repeated
  * only in such a tab, and only while the control is still there: a click
- * that did work has taken its popup or screen away.
+ * that did work has taken its popup or screen away. A first try that timed
+ * out is made again only when no request left and the page is in no round
+ * trip once it answers: a tab that froze right after the click (it sent the
+ * request, then drew for seconds) had sent a Save twice.
  */
 export async function clickForRoundtrip(session: WebGuiSession, sid: string, sure = true, markedNow = false): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -134,6 +137,8 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
     // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed
     // first, but only when it covers this control: an Escape SAP gets is Cancel (SE38 popup, GitHub #80).
     if (await session.frame.evaluate(listOverMarked).catch(() => false)) await closeListOver(session);
+    const before = session.posts;
+    const beforeAll = session.allPosts;
     try {
       // The first try waits 3 s (firstClickMs), not 10: a list that opens meanwhile covers the control for good.
       await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: session.firstClickMs } : {}), sure ? SURE_START_MS : 1200);
@@ -141,6 +146,14 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       // An ActionError comes from the wait after the click: the click reached SAP (the step still runs, failed
       // on the network, or the session ended). Clicking again would send it twice.
       if (attempt > 0 || e instanceof ActionError) throw e;
+      // The page may have taken the click and given no sign of it within the try: asked once it answers again (a frozen
+      // tab answers late). A request that left since, or a round trip under way, is the click's: its answer is waited
+      // for, and the control is not clicked again.
+      const locked = await session.locked();
+      if (session.posts > before || session.allPosts > beforeAll || locked === true) {
+        await session.waitRoundtrip(sure ? SURE_START_MS : 1200, before);
+        return;
+      }
       // It opened after the look: closed, and the click made once more with the full wait, which also outlasts
       // a list Web GUI hides late. Any other hold-up gets the full wait too.
       if (listCovers(e)) await closeListOver(session);
