@@ -218,53 +218,65 @@ when every test passed, 1 otherwise.
 
 Run on 2026-12-21 on SAP ERP 6.0 (ECC) and SAP S/4HANA lab systems, with
 build `1cdce524`. Every replay ran with `SAP_WRITE=off`, except the one
-that writes (below). For each run with writes off, the ledger
-(`ledger --writes`) showed no action that may have written.
+that writes (below). For each run with writes off, the ledger showed no
+action that may have written.
 
-Another day was not run. The third replay stands in for it: it ran after
-a full logoff (`/nex` in Web GUI, SAP Logon closed for SAP GUI), in a new
-browser profile or a new SAP GUI logon, 10 to 19 minutes after the
+Another day was not run. The last replay stands in for it: it ran after a
+full logoff (`/nex` in Web GUI, SAP Logon closed for SAP GUI), in a new
+browser profile or a new SAP GUI logon, 9 to 19 minutes after the
 recording. A replay on another day is still to run.
 
-- **Web GUI, a person's recording, in each browser mode.** A person did
+The person's input was scripted: keyboard and mouse input in the browser
+tab (Playwright), outside sap-ui-automation, stood in for a person.
+
+- **Web GUI, a person's recording, in each browser mode.** The person did
   VA03 by keyboard and mouse: `/nVA03`, the order, Enter. In attach mode
   (`SAP_CHROME_CDP`) and launch mode (`SAP_BROWSER=launch`) the recording
   was started with `record start --person`. In extension mode
-  (`SAP_BROWSER=extension`) it was started and stopped in the side panel.
-  At Stop, 8 checks were proposed: the status bar, the title, the
-  transaction and five fields. All 8 were accepted, with `checks --accept
-  all` or with Add checks in the panel. On ECC and on S/4HANA, in all three
-  modes, each recording passed 3 of 3 steps and its 8 checks three times:
-  right after the recording, in a new session (a new browser and a new
-  logon), and after a full logoff in a new browser profile.
+  (`SAP_BROWSER=extension`) it was started and stopped with the side
+  panel's Start and Stop commands, sent to the extension (the panel page
+  itself was not clicked). At Stop, 8 checks were proposed: the status
+  bar, the title, the transaction and five fields. All 8 were accepted,
+  with `checks --accept all` or with the panel's Add checks command. On ECC
+  and on S/4HANA, in all three modes, each recording passed 3 of 3 steps
+  and its 8 checks three times: right after the recording, in a new session
+  (a new browser and a new logon), and after a full logoff in a new browser
+  profile.
 - **SAP GUI scripting, an agent's recording.** On SAP GUI 8.00, an agent
   recorded VA03 through the MCP tools, with four checks: the title, the
-  transaction and two fields. On ECC and on S/4HANA, the recording passed
-  3 of 3 steps and its 4 checks with `sap-ui-automation replay` in a new
-  SAP GUI logon, and again after SAP Logon was closed and SAP GUI logged on
-  again.
-- **A replay that writes (Web GUI, ECC).** An agent recorded VA01: the
-  order type and sales area, the sold-to party, the purchase order number
-  as a variable, one item, then Save. A capture read the new order number
-  from the success message. VA03 then opened that order, with field checks
-  on the purchase order number and the sold-to party and a check on the
-  title. Replayed with `SAP_WRITE=on` in a new session, all 15 steps
-  passed: the Save created a new order, and VA03 showed it with every
-  check passing. The ledger lists the Save as run, "may write".
+  transaction and two fields. It was replayed twice with
+  `sap-ui-automation replay`, each time in a new SAP GUI logon after SAP
+  Logon was closed, about 1 and about 10 minutes after the recording. On
+  ECC and on S/4HANA, the recording passed 3 of 3 steps and its 4 checks
+  both times.
+- **A replay that writes (Web GUI, ECC).** An agent recorded VA01 with
+  `SAP_WRITE=on`: the order type and sales area, the sold-to party, the
+  purchase order number as a variable, one item, then Save. The recording's
+  Save created an order. A capture read the new order number from the
+  success message. VA03 then opened that order, with field checks on the
+  purchase order number and the sold-to party and a check on the title.
+  Replayed with `SAP_WRITE=on` in a new session, all 15 steps passed: the
+  Save created a second order, and VA03 showed it with every check
+  passing. The ledger lists the Save as run, "may write".
 - **The same recording with writes off.** The replay ran steps 1 to 11 and
-  stopped at the Save: PREPARED, exit code 1. The Save was refused and not
-  sent, the session stayed on the order with the input in it, and the
-  ledger showed no action that may have written. The person then pressed
-  Save by hand, and `replay --verify` passed: the success message showed
-  the save, the capture read the new order number, and VA03 passed its
-  checks. Only then did the receipt become passed.
-- **Fiori, an agent's recording.** Three apps on S/4HANA: a V2 list report
-  with object page, a V4 list report, and a freestyle app. Two of the three
-  recordings are refused when a replay loads them: a section select is
-  recorded with a target the file check rejects. With that target removed,
-  the ids UI5 generates (`__clone…`, `__input…`) break the replay in a new
-  session. Only the V2 app passed, because its generated row id happened to
-  be the same. A second run in another new browser and logon gave the same
+  stopped at the Save: PREPARED, exit code 1, not a pass. The Save was
+  refused and not sent, the session stayed on the order with the input in
+  it, and the ledger showed no action that may have written. The person
+  then pressed Save (Ctrl+S in the tab, outside sap-ui-automation), which
+  created a third order, and `replay --verify` passed: the success message
+  showed the save, the capture read the new order number, and VA03 passed
+  its checks. Only then did the receipt become passed. In all, three orders
+  were created on ECC bench data: by the recording, by the replay with
+  writes on, and by the person's Save.
+- **Fiori, an agent's recording.** Three apps on S/4HANA, with text and
+  transaction checks: a V2 list report with object page, a V4 list report,
+  and a freestyle app. The V2 and V4 recordings are refused when a replay
+  loads them: a section select is recorded with a target the file check
+  rejects. With that target removed, the ids UI5 generates (`__clone…`,
+  `__input…`) break the replay in a new session: 2 of 3 failed. Only the V2
+  app passed, because its generated row id happened to be the same. In the
+  freestyle app, one generated id named another field, and that step was
+  reported ok. A second run in another new browser and logon gave the same
   results. With the generated ids replaced by hand, all three passed. Fiori
   record and replay is in progress for 1.0.
 
@@ -308,9 +320,11 @@ Not run:
   described step by step here.
 - **Fiori field checks.** From the Fiori view only the app, the toasts (as
   the status) and the whole text are read, so field checks do not work
-  there yet. The live matrix above has text checks only on Fiori.
+  there yet. The live matrix above has text and transaction checks only
+  on Fiori.
 - **A replay on another day** ([above](#live-matrix-2026-12-21)).
-- **A replay that writes** through SAP GUI, Fiori, or a person's recording.
+- **A replay that writes** through SAP GUI scripting, the network reader,
+  Fiori, or a person's recording.
 - **An ECC recording replayed on S/4HANA**, and so the claim that
   field-name fallbacks carry an ECC recording over. Each recording above
   was replayed on the system it was made on.
