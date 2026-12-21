@@ -21,10 +21,15 @@
  *   action/7/<id>                a checkbox ticked or cleared (the new state is not sent)
  *   action/41/<tree> node_key=K  a tree node selected
  *   action/2/<tree> type=OnNodeDoubleClick&node_key=K   a tree node double-clicked
+ *   action/2/<grid> row_index=R&column_index=C   a grid cell double-clicked (R and C from 1, C in the
+ *                                columns' order on the screen; 0 is the row selector)
+ *   action/53/<grid> row_index=R&column_index=C  the grid's cursor; with action/12/<grid> after it, a right-click
+ *                                there: the grid's context menu (its entry is action/4/<grid>/mnu/<entry>)
  *   action/11/wnd[n]/shell       Escape in a value help popup: Cancel (key 12)
  *   action/47/<table> rows=...   a table control's row selected (not yet seen live)
  * Dropped: entries marked "ignore" (focus, cursor, typeahead), "get" entries,
- * the grid's cursor and cell selection (action/53, action/48). Anything else
+ * the grid's cursor and cell selection (action/53, action/48 or 50), its scrolling
+ * (action/61, action/710: a replay scrolls to the row it acts on). Anything else
  * becomes an unmapped step: a replay stops there and says so.
  */
 import type { Action, Assessment, ObservedStep } from "../core/types.js";
@@ -81,13 +86,54 @@ const params = (content: string | undefined): Record<string, string> => {
 };
 
 /**
- * One request's entries as actions. `checked` tells a checkbox's state on the
- * screen before (Web GUI sends only that it was clicked). Pure.
+ * A grid's column ids in the order the screen `view` shows them (`columns: VBELN=Order | ...`); undefined when the
+ * view lists no such grid.
  */
-export function parseBatch(posts: Post[], checked: (id: string) => boolean | undefined = () => undefined): Observed {
+export function gridColumns(view: string, id: string): string[] | undefined {
+  const line = view.split("\n").find((l) => l.startsWith(`${id}  grid  `));
+  if (!line) return undefined;
+  const rest = line.slice(id.length + "  grid  ".length);
+  const k = rest.startsWith("columns: ") ? -2 : rest.lastIndexOf("; columns: ");
+  if (k === -1) return undefined;
+  const names = rest
+    .slice(k + "; columns: ".length)
+    .split(" | ")
+    .map((c) => {
+      const eq = c.indexOf("=");
+      return (eq > 0 ? c.slice(0, eq) : c).trim();
+    });
+  // Not the first columns (scrolled sideways, fixed key columns): `columns on screen: 0-1,7-9` gives their places.
+  const ranges = /; columns on screen: ([\d,-]+)/.exec(rest.slice(0, Math.max(k, 0)))?.[1];
+  if (!ranges) return names;
+  const places = ranges.split(",").flatMap((r) => {
+    const [a, b] = r.split("-").map(Number);
+    return a === undefined || Number.isNaN(a) ? [NaN] : Array.from({ length: (b ?? a) - a + 1 }, (_, i) => a + i);
+  });
+  // Places and names that do not pair up are not guessed: the step is one done by hand.
+  if (places.length !== names.length || places.some((p) => !Number.isInteger(p) || p < 0)) return undefined;
+  const out: string[] = [];
+  places.forEach((p, i) => (out[p] = names[i] ?? ""));
+  return Array.from(out, (n) => n ?? "");
+}
+
+/**
+ * One request's entries as actions. `checked` tells a checkbox's state on the
+ * screen before (Web GUI sends only that it was clicked), `columns` a grid's
+ * column ids there (Web GUI sends a cell's column by its place). Pure.
+ */
+export function parseBatch(posts: Post[], checked: (id: string) => boolean | undefined = () => undefined, columns: (id: string) => string[] | undefined = () => undefined): Observed {
   const out: Observed = { actions: [], posted: [], okcode: false };
   let focus = "";
   let enterTaken = false;
+  // The grid cell the cursor was put on last (action/53): where a right-click opened the context menu.
+  let cursor: { id: string; row: number; col: number } | undefined;
+  /** A grid cell as an action's row and column: undefined when the column's place is not on the screen before. */
+  const cellOf = (id: string, row: number, col: number): { row: number; col?: string } | undefined => {
+    if (!Number.isInteger(row) || row < 1 || !Number.isInteger(col) || col < 0) return undefined;
+    if (col === 0) return { row: row - 1 };
+    const name = columns(id)?.[col - 1];
+    return name ? { row: row - 1, col: name } : undefined;
+  };
   const state = new Map<string, boolean>();
   const push = (action: Action, password = false) => {
     // A value sent twice (on leaving the field, then with the step) is one step, the last value.
@@ -151,6 +197,12 @@ export function parseBatch(posts: Post[], checked: (id: string) => boolean | und
         push({ do: "select", id });
         continue;
       }
+      // The grid's cursor: no step, but where a right-click after it opened the context menu (S/4HANA marks it "ignore").
+      if (code === 53) {
+        const c = params(p.content);
+        if (c.row_index !== undefined) cursor = { id, row: Number(c.row_index), col: Number(c.column_index ?? 0) };
+        continue;
+      }
       if (ignore) continue;
       if (code === 3) {
         const tb = /^(.*\/shell)\/tbar\/btn(.+)$/.exec(id);
@@ -173,6 +225,12 @@ export function parseBatch(posts: Post[], checked: (id: string) => boolean | und
         push({ do: "tree", id, node: q.node_key, how: "double" });
         continue;
       }
+      // A grid cell double-clicked; a right-click on the cell the cursor is on opens the grid's context menu.
+      const at = code === 2 && q.row_index !== undefined ? cellOf(id, Number(q.row_index), Number(q.column_index ?? 0)) : code === 12 && cursor?.id === id ? cellOf(id, cursor.row, cursor.col) : undefined;
+      if (at) {
+        push({ do: "grid", id, ...at, how: code === 2 ? "double" : "context" });
+        continue;
+      }
       if (code === 47) {
         const row = /(\d+)/.exec(q.rows ?? "")?.[1];
         if (row !== undefined) {
@@ -185,8 +243,8 @@ export function parseBatch(posts: Post[], checked: (id: string) => boolean | und
         push({ do: "key", key: 12 });
         continue;
       }
-      // The grid's cursor and its selected cells: sent with the step that follows, nothing of their own.
-      if (code === 53 || code === 48 || code === 304) continue;
+      // The grid's selected cells (48; 50 on S/4HANA), its scrolling: sent with the step that follows, nothing of their own.
+      if (code === 48 || code === 50 || code === 304 || code === 61 || code === 710) continue;
       out.actions.push({ unmapped: `action/${code}/${id}` });
       continue;
     }
@@ -315,7 +373,8 @@ export class PersonWatch {
       return;
     }
     const posts = sent.filter((p) => !this.fromServer(p));
-    const asksScreen = posts.some((p) => p.get === "state/ur");
+    // A right-click on a grid (action/12) asks only for the context menu: a step of its own all the same.
+    const asksScreen = posts.some((p) => p.get === "state/ur" || (typeof p.post === "string" && p.post.startsWith("action/12/")));
     if (!asksScreen) {
       // Sent ahead: kept for the step it belongs to.
       this.pending.push(...posts.filter((p) => typeof p.post === "string" && (/^value\//.test(p.post) || /^action\/4\//.test(p.post) || p.logic !== "ignore")));
@@ -340,7 +399,11 @@ export class PersonWatch {
   private async round(posts: Post[], at: Date, typedIds: Set<string> = new Set()): Promise<void> {
     const t0 = Date.now();
     const before = this.last;
-    const seen = parseBatch(posts, (id) => checkedIn(before, id));
+    const seen = parseBatch(
+      posts,
+      (id) => checkedIn(before, id),
+      (id) => gridColumns(before, id),
+    );
     await this.source.settle();
     const after = await this.read().catch(() => "");
     const ms = Date.now() - t0;
@@ -379,7 +442,11 @@ export class PersonWatch {
     if (this.pending.length) {
       const posts = this.pending;
       this.pending = [];
-      const seen = parseBatch(posts, (id) => checkedIn(this.last, id));
+      const seen = parseBatch(
+        posts,
+        (id) => checkedIn(this.last, id),
+        (id) => gridColumns(this.last, id),
+      );
       for (const x of seen.actions) {
         const at = this.source.now?.() ?? new Date();
         if ("action" in x) await this.emit({ action: x.action, before: this.last, after: this.last, risk: this.rate(x.action, this.last), at, ...(x.password ? { password: true } : {}) });

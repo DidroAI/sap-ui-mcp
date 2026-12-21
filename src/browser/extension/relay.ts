@@ -99,6 +99,8 @@ export interface PanelRecordResult {
   message: string;
   /** Stop of a person recording: the checks proposed (record/propose.ts), numbered, for the person to tick. */
   proposed?: { n: number; text: string }[];
+  /** After Stop: the library page that lists the recording, as a file:// URL. */
+  library?: string;
 }
 
 /** A recording started, got a step, or ended (src/record/recorder.ts, RecordingNote). */

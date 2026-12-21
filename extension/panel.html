@@ -31,8 +31,10 @@
     <section id="record" class="record" aria-label="Recording" aria-live="polite" hidden>
       <div class="record-head"><span id="record-dot" class="dot" aria-hidden="true"></span><span id="record-title" class="record-title"></span></div>
       <p id="record-detail" class="record-detail"></p>
+      <input id="record-name" class="input record-name" type="text" maxlength="80" autocomplete="off" placeholder="Name (optional)" aria-label="Name of the recording" hidden>
       <ul id="record-checks" class="record-checks" aria-label="Proposed checks" hidden></ul>
       <div id="record-actions" class="record-actions"><button id="record-btn" class="btn" type="button">Start recording</button><button id="record-skip" class="btn" type="button" hidden>Skip</button></div>
+      <button id="record-library" class="link record-library" type="button" hidden>Open the library</button>
       <p id="record-error" class="msg error" role="alert" hidden></p>
     </section>
 

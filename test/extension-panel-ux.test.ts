@@ -94,7 +94,7 @@ describe("the recording box, drawn every second", () => {
     const d = dom();
     let view: { hidden: boolean; on: boolean; title: string; detail: string; button: { label: string; action: string; disabled: boolean }; checks?: { n: number; text: string }[] } = { hidden: false, on: true, title: "Recording", detail: "4 steps", button: { label: "Stop", action: "stop", disabled: false } };
     const el = () => ({ append: () => {} });
-    const renderRecord = new Function("$", "recordView", "document", `let recordSaid = ""; let recordBusy = false; let recordProposed = null; let recordChecksKey = "";\n${slice("function put(", "function renderRecord(")}\nreturn renderRecord;`)(d.$, () => view, { createElement: el, createTextNode: el }) as (
+    const renderRecord = new Function("$", "recordView", "document", `let recordSaid = ""; let recordLibrary = false; let recordBusy = false; let recordProposed = null; let recordChecksKey = "";\n${slice("function put(", "function renderRecord(")}\nreturn renderRecord;`)(d.$, () => view, { createElement: el, createTextNode: el }) as (
       s: object,
     ) => void;
     renderRecord({});

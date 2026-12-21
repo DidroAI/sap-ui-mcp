@@ -1546,6 +1546,13 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       if (control.kind === "menu") {
         const entry = menus.find((m) => m.sid === control.id);
         if (entry) return assessMenu(entry, menus, ctx, scene);
+        // An entry of a grid's context menu named by ALV's own function code (&FIND, &FILTER): judged as that code
+        // on the grid's toolbar, where only a code with "&" is ALV's (toolbarCode). PICK, E, ENTR... are codes an
+        // application may give its own entries, and a tree's menu is the application's: those, and any entry whose
+        // text writes, are judged by their text below.
+        const m = /^(.*\/shell)\/mnu\/menu(&[^/]+)$/.exec(control.id);
+        if (m?.[1] && m[2] && safeCode(m[2]) && findControl(windows, m[1])?.kind === "grid" && !commitWord(control.text))
+          return navigate(`context menu entry ${quote(control.text)} is ALV's own ${m[2]}`);
       }
       return assessFunction(FUNCTION_KINDS.has(control.kind) ? (control.kind === "menu" ? "menu entry" : control.kind) : control.kind, control.text, control, scene, ctx);
     }

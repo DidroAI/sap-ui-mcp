@@ -128,7 +128,7 @@ sap-ui-automation. A request still without a reply after 90 s fails.
 | Ext → relay | Result |
 |---|---|
 | `{"type":"request","rid","op":"record","action":"start","tabId","name"?}` | `{"state":"on","name","steps","message"}`: a person recording on the tab's session (`chrome:<targetId>`), the same as `sap_record {"op":"watch"}`. `name` at most 80 characters; without it, `person <date and time>` |
-| `{"type":"request","rid","op":"record","action":"stop"}` | `{"state":"off","name","steps","message","proposed"?}`: the person recording is saved; `message` says where; `proposed`: the checks proposed from what it saw, `[{"n","text"}]` |
+| `{"type":"request","rid","op":"record","action":"stop"}` | `{"state":"off","name","steps","message","proposed"?,"library"?}`: the person recording is saved; `message` says where; `proposed`: the checks proposed from what it saw, `[{"n","text"}]`; `library` the library page that lists it, a `file:///…/library.html` URL, which the panel's **Open the library** opens in a tab (any other URL is ignored) |
 | `{"type":"request","rid","op":"record","action":"accept","name","accept"}` | `{"state","name","steps","message"}`: the proposed checks numbered in `accept` (`"all"` or 1 to 50 numbers) are added to the recording `name`; only its file changes |
 
 ### Recording

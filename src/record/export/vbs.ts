@@ -74,8 +74,12 @@ function actionLines(s: Step, known: ReadonlySet<string>): string[] {
       return [`${o}.press`];
     case "focus":
       return [`${o}.setFocus`];
-    case "select":
+    case "select": {
+      // An entry of a grid's context menu: chosen on the grid, by its function code.
+      const menu = /^(.*\/shell)\/mnu\/menu([^/]+)$/.exec(id);
+      if (menu) return [`${find(menu[1] ?? "", known)}.selectContextMenuItem ${vbsString(menu[2] ?? "", known)}`];
       return [`${o}.select`];
+    }
     case "check":
       return [`${o}.selected = ${a.value === false || /^(false|0|off|no)$/i.test(String(a.value)) ? "False" : "True"}`];
     case "combo":
@@ -103,6 +107,7 @@ function actionLines(s: Step, known: ReadonlySet<string>): string[] {
       const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""), known)}`;
       // "cell" only puts the cursor on the cell.
       if (a.how === "cell") return [cell];
+      if (a.how === "context") return [cell, `${o}.contextMenu`];
       return [cell, a.how === "select" ? `${o}.selectedRows = "${Number(a.row ?? 0)}"` : `${o}.doubleClickCurrentCell`];
     }
     case "toolbar": {

@@ -1165,6 +1165,11 @@ function onServerNote(m) {
 
 // ---------------------------------------------------------------- recording a person (PROTOCOL.md, "Recording")
 
+// The library page the server names after Stop: a file:// URL of a file named library.html, else "".
+function libraryUrl(u) {
+  return typeof u === "string" && u.length <= 2048 && /^file:\/\/\/[^?#]*\/library\.html$/.test(u) ? u : "";
+}
+
 // The recording the server holds, from its "recording" notes: the side panel shows it, the toolbar icon
 // a badge. Gone with the server: a server that ends closes its recording.
 let recording = null;
@@ -2466,7 +2471,15 @@ async function handlePanel(msg) {
       const name = typeof msg.name === "string" ? msg.name.trim().slice(0, 80) : "";
       const r = await serverRequest("record", { action, ...(action === "start" ? { tabId: msg.tabId } : {}), ...(name ? { name } : {}) });
       const proposed = proposedOf(r);
-      return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600), ...(proposed ? { name: proposed.name, proposed: proposed.checks } : {}) };
+      // After Stop: the library page that lists the recording. Only a local file named library.html is kept.
+      if (action === "stop") await chrome.storage.session.set({ library: libraryUrl(r.library) }).catch(() => {});
+      return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600), ...(proposed ? { name: proposed.name, proposed: proposed.checks } : {}), ...(action === "stop" ? { library: !!libraryUrl(r.library) } : {}) };
+    }
+    case "openLibrary": {
+      const { library } = await chrome.storage.session.get("library").catch(() => ({}));
+      if (!libraryUrl(library)) throw new Error("No library page yet. Stop a recording first, or run: sap-ui-automation library --open");
+      await chrome.tabs.create({ url: library });
+      return { ok: true };
     }
     case "clearActivity":
       activity = [];
