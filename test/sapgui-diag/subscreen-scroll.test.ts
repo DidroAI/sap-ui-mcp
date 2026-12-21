@@ -5,7 +5,8 @@
  * rows down; the language dropdown "did not take" five times, the pricing procedure took no text four times). So a
  * set, combo or click there first turns the wheel up to the subscreen's top, where its rows are SAP's with nothing
  * scrolled, then down by whole notches for an element under its bottom, then clicks at the row that brings: the
- * caret is still checked on that row before anything is typed.
+ * caret is still checked on that row before anything is typed. The last part of this file: elements scrolled out of
+ * view where the subscreen's scroll area is not known, refused or reached with Tab as before the wheel.
  */
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../../src/core/types.js";
