@@ -384,6 +384,96 @@ describe("captions are no values (defect D)", () => {
   });
 });
 
+describe("a currency or a unit is no secret of its own", () => {
+  const view = (value: string) => ["PAGE Order", `  sap.m.ObjectNumber #a::NetValue "Net Value": "${value}"`].join("\n");
+
+  test("an amount with its currency's name and code: the amount goes everywhere, the currency stays", () => {
+    const k = m("Net Value");
+    expect(k.text(view("71.00 United States Dollar (USD)"))).toContain(`"Net Value": "${MASKED}"`);
+    expect(k.text('SmartField #c::Field "Currency": "United States Dollar (USD)"')).toBe('SmartField #c::Field "Currency": "United States Dollar (USD)"');
+    expect(k.text("Tax 0.71 USD, United States Dollar (USD)")).toBe("Tax 0.71 USD, United States Dollar (USD)");
+    // The amount alone, or written with the code only, is hidden too.
+    expect(k.text("Total 71.00 USD of 71.00")).toBe(`Total ${MASKED} USD of ${MASKED}`);
+    expect(k.text("Total 71.00 United States Dollar (USD)")).toBe(`Total ${MASKED}`);
+  });
+
+  test("other ways to write it", () => {
+    for (const [value, amount, unit] of [
+      ["1,234.50 USD", "1,234.50", "USD"],
+      ["1.234,50- EUR", "1.234,50-", "EUR"],
+      ["1 234,50 Schweizer Franken (CHF)", "1 234,50", "Schweizer Franken (CHF)"],
+      ["JPY 5,000", "5,000", "JPY"],
+      ["1,250 Kilogram (KG)", "1,250", "Kilogram (KG)"],
+      ["125 Box (BOX)", "125", "BOX"],
+      ['71.00" "United States Dollar (USD)', "71.00", "United States Dollar"],
+      ['71.00" "USD', "71.00", "USD"],
+      ['71.00" "United States Dollar', "71.00", "United States Dollar"],
+    ] as const) {
+      const k = m("Net Value");
+      expect(k.text(view(value))).not.toContain(amount);
+      expect({ value, note: k.text(`x ${amount} y ${unit}`) }).toEqual({ value, note: `x ${MASKED} y ${unit}` });
+    }
+  });
+
+  test("a listed currency field is hidden in its place, and typed into it too", () => {
+    const k = m("VBAK-WAERK");
+    expect(k.text('ctxtVBAK-WAERK  field  Currency = "USD"  (edit)\ntxtA-B  field  Tax = "0.71 USD"')).toBe(`ctxtVBAK-WAERK  field  Currency = "${MASKED}"  (edit)\ntxtA-B  field  Tax = "0.71 USD"`);
+    expect(k.action({ do: "set", id: "ctxtVBAK-WAERK", value: "EUR" })).toEqual({ do: "set", id: "ctxtVBAK-WAERK", value: MASKED });
+    expect(k.text("Rate for EUR")).toBe("Rate for EUR");
+  });
+
+  test("a filter's token: without its operator, and with its own bracket", () => {
+    for (const [token, value] of [["!(=4711)", "4711"], ["!(10.00...20.00)", "20.00"], ["Alpha*", "Alpha"], ["=Example Supplies Ltd (SUPP-01)", "SUPP-01"], ["!(=Example Supplies Ltd (SUPP-01))", "Example Supplies Ltd"]] as const) {
+      const k = m("Net Value");
+      k.text(view(token));
+      expect({ token, out: k.text(`by ${value} today`) }).toEqual({ token, out: `by ${MASKED} today` });
+    }
+    const k = m("Net Value");
+    k.text(view("=United States Dollar (USD)"));
+    expect(k.text('Field "United States Dollar (USD)"')).toBe('Field "United States Dollar (USD)"');
+  });
+
+  test("a text with its key is still learned in both parts, also when the key looks like a code", () => {
+    for (const [text, key] of [["Example Supplies Ltd", "SUPP-01"], ["Smith Holdings", "ALL"], ["Swiss Trading", "CHF"], ["12 Main Street", "NYC"], ["Miller", "BOX"]] as const) {
+      const k = m("Net Value");
+      k.text(view(`${text} (${key})`));
+      expect(k.text(`by ${text} today`)).toBe(`by ${MASKED} today`);
+      expect(k.text(`by ${text} (${key})`)).toBe(`by ${MASKED}`);
+    }
+    const k = m("Net Value");
+    k.text(view("12 Main Street (NYC)"));
+    expect(k.text("in NYC")).toBe(`in ${MASKED}`);
+  });
+});
+
+describe("a Fiori column's title and tooltip stay", () => {
+  const view = [
+    "FIORI  PurchaseOrder-manage  system XYZ/100",
+    '  sap.m.Table id=app--orders "Orders": columns: Order | Supplier (1 rows)',
+    '    sap.m.Column id=app--listReport-Supplier tooltip="Supplier"',
+    '      sap.m.Label id=app--listReport-Supplier-header text="Supplier" tooltip="Supplier"',
+    '    sap.ui.table.Column id=app::C::Supplier tooltip="Name of the supplier"',
+    '    sap.m.ColumnListItem id=app--row0 row: 4500 | Alpha Supplies (SUPP-01)',
+    '      sap.m.Text id=app--Supplier-text text="Alpha Supplies (SUPP-01)" tooltip="Alpha Supplies"',
+  ].join("\n");
+
+  test("listed by title or by id: the column's lines are as they were, its values are not", () => {
+    for (const entry of ["Supplier", "app--listReport-Supplier", "*Supplier"]) {
+      const out = m(entry).text(view).split("\n");
+      expect(out.slice(2, 5)).toEqual(view.split("\n").slice(2, 5));
+    }
+    const out = m("Supplier").text(view);
+    expect(out).toContain(`row: 4500 | ${MASKED}`);
+    expect(out).not.toMatch(/Alpha|SUPP-01/);
+  });
+
+  test("a learned value in a column's tooltip is hidden", () => {
+    const k = m("Supplier");
+    k.learn("Alpha Supplies");
+    expect(k.text('sap.m.Column id=app--c1 tooltip="Filter: Alpha Supplies"')).toBe(`sap.m.Column id=app--c1 tooltip="Filter: ${MASKED}"`);
+  });
+});
+
 describe("the placeholder is never a value (defect C)", () => {
   test("no action that holds it is taken, with a list or without", () => {
     for (const a of [

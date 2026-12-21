@@ -257,7 +257,7 @@ export function maskCandidates(all: boolean): MaskFound {
 /** A group with more text than this is no field: a value drawn over several elements stands closer together. */
 const GROUP_MAX = 400;
 
-/** The texts that hold a value the masker hides, one drawn over several elements too ("1.250,00" and "EUR"). */
+/** The texts that hold a value the masker hides, one drawn over several elements too ("Example" and "Supplies Ltd"). */
 export function heldTexts(m: Masker, found: Pick<MaskFound, "texts" | "groups">): MaskText[] {
   const held = new Set(found.texts.filter((x) => m.holds(x.t, x.caption)));
   const inGroup: MaskText[][] = found.groups.map(() => []);
