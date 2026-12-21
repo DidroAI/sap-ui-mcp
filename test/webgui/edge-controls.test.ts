@@ -4,13 +4,14 @@
  * saved on 2026-11-16; values made up, no SAP data). Each test says which
  * case it stands for. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
+import type { Page } from "playwright-core";
 import { compact } from "../../src/core/compact.js";
 import { webguiActInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
 import { coveredBy, plainTimeout, view } from "../../src/webgui/reader.js";
 import { menuLines } from "../../src/webgui/screen.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -129,27 +130,28 @@ const GREY = `
 const page0 = (body: string) => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>${HEAD}${body}</body></html>`;
 
 describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () => {
-  let context: BrowserContext;
-  let page: Page;
+  // Each test has a browser context and a page of its own (and so a Web GUI session of its own), so the tests run at once.
+  const { test, current } = concurrentTests(
+    async () => {
+      const opened = await openTestPage();
+      fastWebGuiFrame(opened.page.mainFrame());
+      return opened;
+    },
+    (s) => s.context.close(),
+  );
+  const P = (): Page => current().page;
   const show = async (body: string) => {
-    await page.setContent(page0(body));
-    return page.mainFrame();
+    await P().setContent(page0(body));
+    return P().mainFrame();
   };
-  const full = async () => (await webguiLookInFrame(page.mainFrame(), false)) ?? "";
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    fastWebGuiFrame(page.mainFrame());
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
+  const full = async () => (await webguiLookInFrame(P().mainFrame(), false)) ?? "";
 
   test("ECCSCR-03: a text editor takes the lines of a value, and no Enter key is pressed", async () => {
     const f = await show(FIELDS);
     const text = 'Line one äöü\nLine "two" & <tag>\n\nLine four';
     expect(await webguiActInFrame(f, { do: "set", id: "cntlTEXT/shellcont/shell", value: text })).toBe("set wnd[0]/usr/cntlTEXT/shellcont/shell");
-    expect(await page.locator("#TE1").inputValue()).toBe(text);
-    expect(await page.evaluate(() => (window as unknown as { entered?: number }).entered ?? 0)).toBe(0);
+    expect(await P().locator("#TE1").inputValue()).toBe(text);
+    expect(await P().evaluate(() => (window as unknown as { entered?: number }).entered ?? 0)).toBe(0);
     // The view shows the lines, "\n" between them.
     expect(await full()).toContain('wnd[0]/usr/cntlTEXT/shellcont/shell  text-editor  "Line one äöü\\nLine "two" & <tag>\\n\\nLine four"');
   });
@@ -158,8 +160,8 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     const f = await show(FIELDS);
     const note = await webguiActInFrame(f, { do: "set", id: "txtZHDR-NAME", value: "one\ntwo" });
     expect(note).toBe("set wnd[0]/usr/txtZHDR-NAME (the value had line breaks and this field has one line: each was typed as a space)");
-    expect(await page.locator("#F2").inputValue()).toBe("one two");
-    expect(await page.evaluate(() => (window as unknown as { entered?: number }).entered ?? 0)).toBe(0);
+    expect(await P().locator("#F2").inputValue()).toBe("one two");
+    expect(await P().evaluate(() => (window as unknown as { entered?: number }).entered ?? 0)).toBe(0);
   });
 
   test("ECCSCR-11: a value longer than the field: the answer says what the field holds", async () => {
@@ -189,7 +191,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(lines.slice(at + 6, at + 9)).toEqual([`${V}/html[1]  link  sales document`, `${V}/html[2]  link  Glossary`, `${V}/html[3]  button  Close`]);
     expect(lines.slice(at + 1, at + 6).join("\n").length).toBeLessThan(2300);
     // By its id: the whole text, the table's rows with their cells, no line for a button or a link that stands alone.
-    const whole = await view(new WebGuiSession(page.mainFrame()), { compact: true, id: V });
+    const whole = await view(new WebGuiSession(P().mainFrame()), { compact: true, id: V });
     expect(whole).toContain("  Sales document type | Parameter ID\n  Order | AAT");
     expect(whole).not.toContain("more characters");
     expect(whole).not.toContain("\n  Glossary");
@@ -211,9 +213,9 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("ECCSCR-05: set with row and col types into a cell of a grid, without the keys that mean something else there", async () => {
     const f = await show(GRID);
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "SEATSOCC", value: "380" })).toBe(`set row 0 column SEATSOCC of ${G}`);
-    expect(await page.locator("[id='grid#9#1,3#if']").inputValue()).toBe("380");
+    expect(await P().locator("[id='grid#9#1,3#if']").inputValue()).toBe("380");
     // Ctrl+A selects the whole grid and Delete is the grid's: neither is pressed.
-    const keys = await page.evaluate(() => (window as unknown as { gridKeys?: string }).gridKeys ?? "");
+    const keys = await P().evaluate(() => (window as unknown as { gridKeys?: string }).gridKeys ?? "");
     expect(keys).not.toContain("^a");
     expect(keys).not.toContain("Delete");
     // A value longer than the cell, and a number in the other notation than the screen's.
@@ -229,20 +231,20 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await full()).toContain('cells that take input ("set" with "row" and "col"): PLANETYPE, SEATSOCC');
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "PLANETYPE", value: "A380" })).toBe(`set row 0 column PLANETYPE of ${G}`);
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "SEATSOCC", value: "12" })).toBe(`set row 0 column SEATSOCC of ${G}`);
-    expect(await page.locator("#lazy12").inputValue()).toBe("A380");
-    expect(await page.locator("#lazy13").inputValue()).toBe("12");
-    expect(await page.evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
+    expect(await P().locator("#lazy12").inputValue()).toBe("A380");
+    expect(await P().locator("#lazy13").inputValue()).toBe("12");
+    expect(await P().evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
     // Typed into again: the input is there, no second click.
     await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "PLANETYPE", value: "747" });
-    expect(await page.evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
+    expect(await P().evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "CARRID", value: "AA" }).catch((e: Error) => e.message)).toContain("does not take input");
-    expect(await page.evaluate(() => (window as unknown as { hot?: number }).hot)).toBeUndefined();
+    expect(await P().evaluate(() => (window as unknown as { hot?: number }).hot)).toBeUndefined();
   });
 
   test("a checkbox cell marked for input is never clicked by a set: the click would toggle it", async () => {
     const f = await show(LAZY_BOX);
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "FLAG", value: "X" }).catch((e: Error) => e.message)).toContain(`row 0 column FLAG of ${G}`);
-    expect(await page.evaluate(() => (window as unknown as { flipped?: number }).flipped)).toBeUndefined();
+    expect(await P().evaluate(() => (window as unknown as { flipped?: number }).flipped)).toBeUndefined();
   });
 
   test("ECCSCR-04: the other search helps of a value help are counted, listed and chosen with combo", async () => {
@@ -250,7 +252,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await full()).toContain('wnd[1]/shell/critcol  tab  M: Material by description (selected)  (1 of 3 search helps: "combo" on this id lists them, with "key" chooses one)');
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol" })).toBe("wnd[1]/shell/critcol has 3 search helps: M:Material by description, A:Material by old material number, T:Material by Material Type");
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "T" })).toContain('chose search help "T: Material by Material Type"');
-    expect(await page.evaluate(() => (window as unknown as { chosen?: string }).chosen)).toBe("12");
+    expect(await P().evaluate(() => (window as unknown as { chosen?: string }).chosen)).toBe("12");
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "old material" })).toContain('chose search help "A: Material by old material number"');
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "m" })).toContain("already shows");
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "ZZ" }).catch((e: Error) => e.message)).toContain('no search help "ZZ"');
@@ -259,7 +261,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("ECCSCR-04: a menu of search helps that closes under the click is opened again, or refused quickly", async () => {
     const f = await show(HELPS);
     // The menu closes again 180 ms after it opened, the first time only (a late first click and the second one that toggles it).
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const m = document.getElementById("SHM") as HTMLElement;
       const b = document.getElementById("PST1-menuOpener") as HTMLElement;
       let n = 0;
@@ -270,9 +272,11 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     });
     const t0 = Date.now();
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "T" })).toContain('chose search help "T: Material by Material Type"');
-    expect(Date.now() - t0).toBeLessThan(6000);
+    // A click on a row of the menu that had closed waited for the click's 10 s timeout. The choice takes under a second;
+    // the bound stays under those 10 s with room for a loaded machine (no page event tells a click that waited).
+    expect(Date.now() - t0).toBeLessThan(8000);
     // A menu that never stays open: a refusal in plain words, not a locator timeout.
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const m = document.getElementById("SHM") as HTMLElement;
       (document.getElementById("PST1-menuOpener") as HTMLElement).onclick = () => {
         m.style.top = "200px";
@@ -283,6 +287,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     const e = await webguiActInFrame(f, { do: "combo", id: "critcol", key: "A" }).catch((x: Error) => x.message);
     expect(e).toContain("the menu of search helps of wnd[1]/shell/critcol did not open, so nothing was chosen");
     expect(e).not.toContain("Timeout");
+    // As above: under the 10 s a click on a row that is gone waited; the refusal itself takes about a second.
     expect(Date.now() - t1).toBeLessThan(9000);
   }, 30_000);
 
@@ -303,7 +308,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(lines).toContain("        [-] Financial Accounting [items 1=Documentation]  {node 04 2 3}");
     expect(await webguiActInFrame(f, { do: "tree", id: T, node: "05 3 2", col: "1" })).toContain("tree clicked item 1 of node 05 3 2");
     // One click on that item of that node: no double-click (it would open the node).
-    expect(await page.evaluate(() => (window as unknown as { item?: string }).item)).toBe("2/1 ");
+    expect(await P().evaluate(() => (window as unknown as { item?: string }).item)).toBe("2/1 ");
   });
 
   test("a greyed-out button or menu entry is said in the view and refused at once, not after a click has timed out", async () => {
@@ -314,7 +319,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await webguiActInFrame(f, { do: "press", id: "btnZROLE" }).catch((e: Error) => e.message)).toContain("wnd[0]/usr/btnZROLE is greyed out: SAP does not offer it on this screen now");
     expect(await webguiActInFrame(f, { do: "select", id: "menu[0]/menu[7]" }).catch((e: Error) => e.message)).toContain('menu entry wnd[0]/mbar/menu[0]/menu[7] "More Functions..." is greyed out');
     // Nothing was clicked: neither the button nor the Menu button that opens the menu.
-    expect(await page.evaluate(() => (window as unknown as { greyClicked?: number; menuOpened?: number }).greyClicked ?? (window as unknown as { menuOpened?: number }).menuOpened)).toBeUndefined();
+    expect(await P().evaluate(() => (window as unknown as { greyClicked?: number; menuOpened?: number }).greyClicked ?? (window as unknown as { menuOpened?: number }).menuOpened)).toBeUndefined();
     const menus = (await menuLines(new WebGuiSession(f))).split("\n");
     expect(menus).toContain("    Open (SHIFT+F5)  {menu[0]/menu[0]}");
     expect(menus).toContain("    More Functions...  {menu[0]/menu[7]}  (greyed)");
@@ -329,8 +334,8 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("a control half under its neighbour is clicked on the part that shows (a checkbox of a classic list)", async () => {
     const f = await show(GREY);
     expect(await webguiActInFrame(f, { do: "check", id: "wnd[0]/usr/chk[2,9]" })).toContain("wnd[0]/usr/chk[2,9] checked");
-    expect(await page.evaluate(() => (window as unknown as { neighbour?: number }).neighbour)).toBeUndefined();
-    expect(await page.locator("#LC1 img").getAttribute("class")).toBe("urCImgOn");
+    expect(await P().evaluate(() => (window as unknown as { neighbour?: number }).neighbour)).toBeUndefined();
+    expect(await P().locator("#LC1 img").getAttribute("class")).toBe("urCImgOn");
     // What Playwright saw over a control that is covered whole is named.
     // Playwright's own words never reach the answer.
     expect(plainTimeout("locator.click: Timeout 10000ms exceeded.")).toBe("The click on the control did not go through within 10 s.");
@@ -345,7 +350,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("a dropdown whose list shows the key and whose field shows key and text has taken the entry", async () => {
     const f = await show(GREY);
     expect(await webguiActInFrame(f, { do: "combo", id: "cmbZ-FKART", key: "F2" })).toContain("wnd[0]/usr/cmbZ-FKART = F2 Invoice");
-    expect(await page.locator("#CB1").inputValue()).toBe("F2 Invoice");
+    expect(await P().locator("#CB1").inputValue()).toBe("F2 Invoice");
     expect(await webguiActInFrame(f, { do: "combo", id: "cmbZ-FKART", key: "F2" })).toContain("wnd[0]/usr/cmbZ-FKART = F2 Invoice (it was already chosen)");
   }, 30_000);
 
@@ -357,7 +362,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(view).toContain("wnd[0]/usr/tabsTS/tabpOK_PEOPLE  tab  Partners");
     // Cancel (key 12) on a popup that has no Cancel button is that x too.
     expect(await webguiActInFrame(f, { do: "key", key: 12 })).toContain("closed the popup with the x in its title, which cancels it");
-    await page.evaluate(() => (document.getElementById("DS1") as HTMLElement).style.removeProperty("display"));
+    await P().evaluate(() => (document.getElementById("DS1") as HTMLElement).style.removeProperty("display"));
     expect(await webguiActInFrame(f, { do: "press", id: "wnd[1]/close" })).toContain("pressed wnd[1]/close (the x in the window's title)");
     expect(await full()).not.toContain("WINDOW wnd[1]");
   });

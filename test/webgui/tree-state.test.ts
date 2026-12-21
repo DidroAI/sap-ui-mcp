@@ -17,11 +17,12 @@
  *   none   no state and no expander
  * The tree draws 6 lines at a time, as Web GUI does. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
+import type { Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -139,29 +140,29 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
 </body></html>`;
 
 describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes it (#273)", () => {
-  let context: BrowserContext;
-  let page: Page;
-  const f = () => page.mainFrame();
+  // Each test has a browser context and a page of its own (and so a Web GUI session of its own), so the tests run at once.
+  const { test, current } = concurrentTests(
+    async () => {
+      const opened = await openTestPage();
+      fastWebGuiFrame(opened.page.mainFrame());
+      return opened;
+    },
+    (s) => s.context.close(),
+  );
+  const P = (): Page => current().page;
+  const f = () => P().mainFrame();
   const look = async () => (await webguiLookInFrame(f(), false)) ?? "";
   const act = (a: Record<string, unknown>) => webguiActInFrame(f(), normalizeAction({ id: SHORT, ...a }));
   // What reached the tree: expands, collapses, double-clicks, items (selections and scrolls left out; scrolled() has those).
-  const all = async () => await page.evaluate(() => (window as unknown as { log?: string[] }).log ?? []);
+  const all = async () => await P().evaluate(() => (window as unknown as { log?: string[] }).log ?? []);
   const logged = async () => (await all()).filter((x) => !x.startsWith("select ") && !x.startsWith("scroll "));
   const scrolled = async () => (await all()).filter((x) => x.startsWith("scroll "));
   const show = async (mode: string) => {
-    await page.setContent(PAGE(mode));
-    await page.evaluate(() => {
+    await P().setContent(PAGE(mode));
+    await P().evaluate(() => {
       (window as unknown as { log: string[] }).log = [];
     });
   };
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    fastWebGuiFrame(page.mainFrame());
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
-
   for (const mode of ["s4", "ecc", "s23", "s23menu", "nok5", "class", "aria"]) {
     test(`${mode}: folders read [+]/[-], leaves bare, and the tree's line counts its lines`, async () => {
       await show(mode);
@@ -222,7 +223,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
   test("s23: Right on a node SAP preselected says so; on a selected leaf it answers, and nothing reaches the tree", async () => {
     await show("s23");
     // SPRO opens with the guide's top node selected, and the focus on the page.
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const w = window as unknown as { selected: number; writeLs: () => void };
       w.selected = 0;
       w.writeLs();
@@ -230,7 +231,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(await act({ do: "key", key: "Left" })).toContain("key ArrowLeft on node 01 1 1 (the node SAP holds as selected; the focus is on no node): tree collapse 01 1 1");
     await show("s23");
     await act({ do: "tree", node: "02 1 3", how: "select" });
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await P().evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const r = await act({ do: "key", key: "Right" });
     expect(r).toContain("key ArrowRight on node 02 1 3 (the node SAP holds as selected; the focus is on no node): node 02 1 3 has no children");
     expect(r).toContain('"how":"select"');
@@ -239,9 +240,9 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
 
   test("s23: Right in a field, or with no node selected, is not given to the tree", async () => {
     await show("s23");
-    await page.focus("#ToolbarOkCode");
+    await P().focus("#ToolbarOkCode");
     expect(await act({ do: "key", key: "Right" })).not.toContain("tree expand");
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await P().evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     expect(await act({ do: "key", key: "Right" })).not.toContain("tree expand");
     expect(await logged()).toEqual([]);
   });
@@ -253,7 +254,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(await act({ do: "tree", path: ["Implementation Guide", "Area 4"], how: "select" })).toContain("02 1 4");
     expect(await all()).toEqual(["select 02 1 4"]);
     // A real "Empty" in a node's text stays, before or after the placeholder (review of the 2023 fix).
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const tv = (i: number) => document.querySelector(`[data-node="${i}"]`) as HTMLElement;
       tv(1).textContent = "Empty Area 2";
       tv(3).textContent = "Empty Area 4";
@@ -303,7 +304,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
 
   test("no scrollbar found, rows held past the tree's frame: scroll says so, not 'nothing to scroll' (review of #274)", async () => {
     await show("s4");
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const w = window as unknown as { SHOW: number; draw: () => void };
       w.SHOW = 100;
       w.draw();

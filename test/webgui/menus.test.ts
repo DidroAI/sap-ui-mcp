@@ -8,14 +8,15 @@
  *
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome. Without it the tests are skipped.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Page } from "playwright-core";
+import { describe, expect, test as serialTest } from "bun:test";
+import type { Page } from "playwright-core";
 import { menuSid, shortIds } from "../../src/core/ids.js";
 import { ActionError } from "../../src/core/types.js";
 import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { act, assess } from "../../src/webgui/reader.js";
+import { act as actRaw, assess as assessRaw } from "../../src/webgui/reader.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
-import { fastWebGuiSession, sharedChrome } from "../helpers/shared-chrome.js";
+import { concurrentTests } from "../helpers/concurrent.js";
+import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -80,7 +81,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 </body></html>`;
 
 describe("menu handles", () => {
-  test("a menu entry is named by its whole path below the menu bar", () => {
+  serialTest("a menu entry is named by its whole path below the menu bar", () => {
     const ids = [`${M}/menu[3]`, `${M}/menu[3]/menu[5]`, `${M}/menu[3]/menu[6]`, "wnd[0]/usr/btnX"];
     const h = shortIds(ids);
     expect(h.get(`${M}/menu[3]`)).toBe("menu[3]");
@@ -89,7 +90,7 @@ describe("menu handles", () => {
     expect(h.get(`${M}/menu[3]/menu[6]`)).toBe("menu[3]/menu[6]");
   });
 
-  test("a menu entry can be named by its handle, from the menu bar, or by its whole id", () => {
+  serialTest("a menu entry can be named by its handle, from the menu bar, or by its whole id", () => {
     expect(menuSid("menu[4]/menu[10]")).toBe(`${M}/menu[4]/menu[10]`);
     expect(menuSid("mbar/menu[4]/menu[10]")).toBe(`${M}/menu[4]/menu[10]`);
     expect(menuSid(`${M}/menu[4]`)).toBe(`${M}/menu[4]`);
@@ -100,102 +101,118 @@ describe("menu handles", () => {
 });
 
 describe.skipIf(!exe)("the menu bar, in a browser", () => {
-  let browser: Browser;
-  let page: Page;
-  let session: WebGuiSession;
-  beforeAll(async () => {
-    browser = await sharedChrome();
-  }, 60_000);
-  afterAll(async () => {
-    await page?.context().close();
-  });
+  // Each test has a browser context, a page and a session of its own, so the tests run at once.
+  const { test, current } = concurrentTests(
+    async () => {
+      const { context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } });
+      await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: PAGE })));
+      return { context, page, session: undefined as WebGuiSession | undefined };
+    },
+    (s) => s.context.close(),
+  );
+  const P = (): Page => current().page;
+  const session = (): WebGuiSession => {
+    const s = current().session;
+    if (!s) throw new Error("open() first");
+    return s;
+  };
+  const act = (a: Parameters<typeof actRaw>[1]) => actRaw(session(), a);
+  const assess = (a: Parameters<typeof assessRaw>[1]) => assessRaw(session(), a);
   async function open(): Promise<void> {
-    await page?.context().close();
-    page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
-    await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: PAGE })));
-    await page.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
-    session = fastWebGuiSession(new WebGuiSession(page.mainFrame()));
+    await P().goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
+    current().session = fastWebGuiSession(new WebGuiSession(P().mainFrame()));
+    // Every click on the Menu button, a toggle: one with the menu open closes it.
+    await P().evaluate(() =>
+      document.getElementById("cua2sapmenu_btn")?.addEventListener("click", () => {
+        const w = window as unknown as { menuClicks?: number };
+        w.menuClicks = (w.menuClicks ?? 0) + 1;
+      }),
+    );
   }
-  const chosen = () => page.evaluate(() => (window as unknown as { chosen?: string }).chosen);
-  const menuLines = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n").filter((l) => / {2}menu {2}/.test(l));
+  const menuClicks = () => P().evaluate(() => (window as unknown as { menuClicks?: number }).menuClicks ?? 0);
+  const chosen = () => P().evaluate(() => (window as unknown as { chosen?: string }).chosen);
+  const menuLines = async () => ((await webguiLookInFrame(P().mainFrame(), true)) ?? "").split("\n").filter((l) => / {2}menu {2}/.test(l));
 
   test("open a menu, read it, choose an entry of it: the open menu is not closed first", async () => {
     await open();
-    const note = await act(session, { do: "select", id: `${M}/menu[1]` });
+    const note = await act({ do: "select", id: `${M}/menu[1]` });
     expect(note).toContain(`menu ${M}/menu[1] opened: its entries are in the view`);
     expect(note).toEndWith("nothing was sent to SAP)");
     // The entries carry their path; Web GUI's own entries are not listed.
     expect(await menuLines()).toEqual(["menu[0]  menu  Order", "menu[1]  menu  Goto", "menu[1]/menu[0]  menu  Header", "menu[1]/menu[1]  menu  Overview"]);
-    const t0 = Date.now();
-    expect(await act(session, { do: "select", id: "menu[1]/menu[1]" })).toBe(`menu ${M}/menu[1]/menu[1]`);
-    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(await menuClicks()).toBe(1);
+    expect(await act({ do: "select", id: "menu[1]/menu[1]" })).toBe(`menu ${M}/menu[1]/menu[1]`);
+    // The Menu button is not clicked again: with the menu open that click closed it, and the entry was then waited
+    // for until the click's timeout (a bound on the time, here before, fails on a loaded machine).
+    expect(await menuClicks()).toBe(1);
     expect(await chosen()).toBe(`${M}/menu[1]/menu[1]`);
     expect(await menuLines()).toEqual([]);
   }, 30_000);
 
   test("a submenu is opened step by step, then its entry chosen", async () => {
     await open();
-    await act(session, { do: "select", id: `${M}/menu[1]` });
-    expect(await act(session, { do: "select", id: `${M}/menu[1]/menu[0]` })).toContain("opened");
+    await act({ do: "select", id: `${M}/menu[1]` });
+    expect(await act({ do: "select", id: `${M}/menu[1]/menu[0]` })).toContain("opened");
     expect(await menuLines()).toContain("menu[1]/menu[0]/menu[3]  menu  Texts");
-    expect(await act(session, { do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
+    expect(await act({ do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
     expect(await chosen()).toBe(`${M}/menu[1]/menu[0]/menu[3]`);
   }, 30_000);
 
   test("the full path works from a closed menu, and with another menu open", async () => {
     await open();
-    expect(await act(session, { do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
+    expect(await act({ do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
     expect(await chosen()).toBe(`${M}/menu[1]/menu[0]/menu[3]`);
-    await act(session, { do: "select", id: `${M}/menu[1]` });
-    expect(await act(session, { do: "select", id: "menu[0]/menu[0]" })).toBe(`menu ${M}/menu[0]/menu[0]`);
+    await act({ do: "select", id: `${M}/menu[1]` });
+    expect(await act({ do: "select", id: "menu[0]/menu[0]" })).toBe(`menu ${M}/menu[0]/menu[0]`);
     expect(await chosen()).toBe(`${M}/menu[0]/menu[0]`);
   }, 30_000);
 
   test("Escape closes the whole menu, also when Web GUI leaves its top level open; the next one is Cancel", async () => {
     await open();
-    await act(session, { do: "select", id: `${M}/menu[1]` });
-    expect(await act(session, { do: "key", key: "Escape" })).toBe("key Escape (closed the open menu; the screen under it is as it was, nothing was sent to SAP)");
+    await act({ do: "select", id: `${M}/menu[1]` });
+    expect(await act({ do: "key", key: "Escape" })).toBe("key Escape (closed the open menu; the screen under it is as it was, nothing was sent to SAP)");
     expect(await menuLines()).toEqual([]);
-    expect(await page.evaluate(() => (window as unknown as { cancelled?: number }).cancelled)).toBeUndefined();
+    expect(await P().evaluate(() => (window as unknown as { cancelled?: number }).cancelled)).toBeUndefined();
   }, 30_000);
 
   test("an entry the menu bar does not have is said at once", async () => {
     await open();
-    const t0 = Date.now();
-    const e = await act(session, { do: "select", id: `${M}/menu[1]/menu[7]` }).catch((x: unknown) => x);
+    const e = await act({ do: "select", id: `${M}/menu[1]/menu[7]` }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ActionError);
     expect((e as Error).message).toContain(`No menu entry "${M}/menu[1]/menu[7]" on this screen`);
-    expect(Date.now() - t0).toBeLessThan(3000);
+    // At once: read from the menu bar's templates, the menu never opened, so no entry was waited for (3 s each; a
+    // bound on the time, here before, fails on a loaded machine).
+    expect(await menuClicks()).toBe(0);
     expect(await menuLines()).toEqual([]);
   }, 30_000);
 
   // Measured on ECC: a menu that was opened once is no template any more, its rows stay in the page when it closes.
   test("after a menu was opened and closed, the menu bar is still in the view and its menus open", async () => {
     await open();
-    await act(session, { do: "select", id: `${M}/menu[1]` });
-    await act(session, { do: "select", id: `${M}/menu[1]/menu[0]` });
-    await page.evaluate(() => document.querySelectorAll(".lsMnu--root xmp").forEach((x) => x.remove()));
-    await act(session, { do: "key", key: "Escape" });
-    const view = (await webguiLookInFrame(page.mainFrame(), true)) ?? "";
+    await act({ do: "select", id: `${M}/menu[1]` });
+    await act({ do: "select", id: `${M}/menu[1]/menu[0]` });
+    await P().evaluate(() => document.querySelectorAll(".lsMnu--root xmp").forEach((x) => x.remove()));
+    await act({ do: "key", key: "Escape" });
+    const view = (await webguiLookInFrame(P().mainFrame(), true)) ?? "";
     expect(view).toContain('mbar  menubar  Order {menu[0]}, Goto {menu[1]}  (its menus and their entries: sap_look with id "mbar"; one menu whole: id "menu[N]")');
-    expect(await act(session, { do: "select", id: `${M}/menu[0]` })).toContain("opened");
+    expect(await act({ do: "select", id: `${M}/menu[0]` })).toContain("opened");
     // While the menu is open its rows are the "menu" lines: no second line for the menu bar.
-    expect((await webguiLookInFrame(page.mainFrame(), true)) ?? "").not.toContain("menubar");
-    await act(session, { do: "key", key: "Escape" });
-    expect(await act(session, { do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
+    expect((await webguiLookInFrame(P().mainFrame(), true)) ?? "").not.toContain("menubar");
+    await act({ do: "key", key: "Escape" });
+    expect(await act({ do: "select", id: `${M}/menu[1]/menu[0]/menu[3]` })).toBe(`menu ${M}/menu[1]/menu[0]/menu[3]`);
     expect(await chosen()).toBe(`${M}/menu[1]/menu[0]/menu[3]`);
   }, 30_000);
 
   test("the guard judges an entry of another menu by its path while a menu is open", async () => {
     await open();
-    await act(session, { do: "select", id: `${M}/menu[1]` });
+    await act({ do: "select", id: `${M}/menu[1]` });
     // "menu[0]" is also the last part of the open "menu[1]/menu[0]": the path is not read as a handle.
-    expect((await assess(session, { do: "select", id: `${M}/menu[0]/menu[0]` })).risk).toBeDefined();
+    expect((await assess({ do: "select", id: `${M}/menu[0]/menu[0]` })).risk).toBeDefined();
   }, 30_000);
 
   test("an entry named from the menu bar (mbar/menu[1]/menu[1]) is chosen as by its whole id", async () => {
     await open();
-    expect(await act(session, { do: "select", id: "mbar/menu[1]/menu[1]" })).toBe(`menu ${M}/menu[1]/menu[1]`);
+    expect(await act({ do: "select", id: "mbar/menu[1]/menu[1]" })).toBe(`menu ${M}/menu[1]/menu[1]`);
     expect(await chosen()).toBe(`${M}/menu[1]/menu[1]`);
   }, 30_000);
 });

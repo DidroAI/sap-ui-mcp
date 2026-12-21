@@ -22,12 +22,13 @@
  *
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome. Without it the tests are skipped.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
+import type { Page } from "playwright-core";
 import { webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { act as actRaw, view } from "../../src/webgui/reader.js";
+import { act as actRaw, view as viewRaw } from "../../src/webgui/reader.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
-import { fastWebGuiSession, sharedChrome } from "../helpers/shared-chrome.js";
+import { concurrentTests } from "../helpers/concurrent.js";
+import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -162,32 +163,36 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their parts, in a browser", () => {
-  let browser: Browser;
-  let page: Page;
-  let session: WebGuiSession;
-  const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
+  // Each test has a browser context, a page and a session of its own, so the tests run at once.
+  const { test, current } = concurrentTests(
+    async () => {
+      const { context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } });
+      await page.route("**/*", async (r) => {
+        if (r.request().method() === "POST") {
+          await new Promise((x) => setTimeout(x, 100));
+          return r.fulfill({ contentType: "text/plain", body: "ok" });
+        }
+        return r.fulfill({ contentType: "text/html", body: PAGE });
+      });
+      return { context, page, session: undefined as WebGuiSession | undefined };
+    },
+    (s) => s.context.close(),
+  );
+  const P = (): Page => current().page;
+  const S = (): WebGuiSession => {
+    const s = current().session;
+    if (!s) throw new Error("open() first");
+    return s;
+  };
+  const fullView = async () => ((await webguiLookInFrame(P().mainFrame(), false)) ?? "").split("\n");
   // The note of the action, without the line that says whether a request went to SAP.
-  const act = async (a: Parameters<typeof actRaw>[1]) => (await actRaw(session, a)).split("\n")[0] ?? "";
-  const inPage = <T>(expr: string) => page.evaluate(expr) as Promise<T>;
+  const act = async (a: Parameters<typeof actRaw>[1]) => (await actRaw(S(), a)).split("\n")[0] ?? "";
+  const view = (o: Parameters<typeof viewRaw>[1]) => viewRaw(S(), o);
+  const inPage = <T>(expr: string) => P().evaluate(expr) as Promise<T>;
 
-  beforeAll(async () => {
-    browser = await sharedChrome();
-  });
-  afterAll(async () => {
-    await page?.context().close();
-  });
   async function open(opts?: { realListWait?: boolean }): Promise<void> {
-    await page?.context().close();
-    page = await (await browser.newContext({ viewport: { width: 1200, height: 1400 } })).newPage();
-    await page.route("**/*", async (r) => {
-      if (r.request().method() === "POST") {
-        await new Promise((x) => setTimeout(x, 100));
-        return r.fulfill({ contentType: "text/plain", body: "ok" });
-      }
-      return r.fulfill({ contentType: "text/html", body: PAGE });
-    });
-    await page.goto(URL_);
-    session = fastWebGuiSession(new WebGuiSession(page.mainFrame()), opts?.realListWait ? { uiScale: 1 } : undefined);
+    await P().goto(URL_);
+    current().session = fastWebGuiSession(new WebGuiSession(P().mainFrame()), opts?.realListWait ? { uiScale: 1 } : undefined);
   }
 
   test("a row that shows its selection 350 ms after the click is waited for: no false \"still not selected\"", async () => {
@@ -209,7 +214,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
   test('"check" on a read-only cell of a table control selects its row (MM02 Select View(s)), judged as no write', async () => {
     await open();
     const a = { do: "check", id: "txtZV-POSNR[0,1]", value: true } as const;
-    expect((await webguiAssessInFrame(page.mainFrame(), a)).risk).not.toBe("commit");
+    expect((await webguiAssessInFrame(P().mainFrame(), a)).risk).not.toBe("commit");
     expect(await act(a)).toBe("selected row 1 of wnd[0]/usr/tblZTC_ITEMS (the row of txtZV-POSNR[0,1], which is no checkbox)");
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("selected rows 1");
     expect(await act({ ...a, value: false })).toBe("deselected row 1 of wnd[0]/usr/tblZTC_ITEMS (the row of txtZV-POSNR[0,1], which is no checkbox)");
@@ -229,7 +234,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
 
   /** A second column, Plnt, scrolled out: the bar draws its cells once the table has moved right. */
   const plantColumn = async () => {
-      await page.evaluate(() => {
+      await P().evaluate(() => {
       const t = document.getElementById("tbl1") as HTMLElement;
       t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-WERKS']"));
       const th = document.createElement("th");
@@ -270,21 +275,21 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     await open();
     await plantColumn();
     expect(await act({ do: "set", id: "tblZTC_ITEMS", row: 0, col: "Plnt", value: "1000" })).toBe("set wnd[0]/usr/tblZTC_ITEMS/ctxtZV-WERKS[1,0] (row 0, column Plnt of wnd[0]/usr/tblZTC_ITEMS) (scrolled sideways to the column)");
-    expect(await page.locator("#PLANT0").inputValue()).toBe("1000");
+    expect(await P().locator("#PLANT0").inputValue()).toBe("1000");
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).not.toContain("selected rows");
   });
 
   test('a read with "cols" naming a column scrolled out sideways scrolls to it first (FB50 Cost center, bench 2026-12-05)', async () => {
     await open();
     await plantColumn();
-    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    const got = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
     expect(got).toContain("Plnt");
-    expect(await page.locator("#PLANT0").count()).toBe(1);
+    expect(await P().locator("#PLANT0").count()).toBe(1);
   });
 
   test('a read with "cols" naming a column on screen whose cells are all blank reads it where it is, with no sideways bar', async () => {
     await open();
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       document.getElementById("tbl1_hscroll")?.remove();
       const t = document.getElementById("tbl1") as HTMLElement;
       t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-KOSTL']"));
@@ -306,7 +311,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       });
     });
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("columns on screen: 0-1");
-    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Cost center"] });
+    const got = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Cost center"] });
     expect(got).toContain("Cost center");
     expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
   });
@@ -314,26 +319,26 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
   test("a read under a warning in the status bar scrolls nothing, not even sideways for \"cols\": a scroll would confirm the warning", async () => {
     await open();
     await plantColumn();
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const m = document.createElement("div");
       m.id = "wnd[0]/sbar_msg";
       m.setAttribute("lsdata", "{0:'Delivery\\x20date\\x20lies\\x20in\\x20the\\x20past',1:'WARNING'}");
       m.textContent = "Delivery date lies in the past";
       document.body.appendChild(m);
     });
-    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    const got = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
     expect(got).toContain("not scrolled: the status bar shows a warning");
     // The column is only scrolled out: not said to be missing, nor the table said to be scrolled.
     expect(got).toContain("Column Plnt is not on show: not read.");
     expect(got).not.toContain("no column Plnt");
     expect(got).not.toContain("scrolled there");
-    expect(await page.locator("#PLANT0").count()).toBe(0);
+    expect(await P().locator("#PLANT0").count()).toBe(0);
     expect(await inPage<number[] | undefined>("window.scrolls")).toBeUndefined();
   });
 
   test("a read under a warning asking for rows past those on show scrolls nothing down either, and says they were not read", async () => {
     await open();
-    await page.evaluate(() => {
+    await P().evaluate(() => {
       const m = document.createElement("div");
       m.id = "wnd[0]/sbar_msg";
       m.setAttribute("lsdata", "{0:'Delivery\\x20date\\x20lies\\x20in\\x20the\\x20past',1:'WARNING'}");
@@ -341,7 +346,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       document.body.appendChild(m);
       document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:8}");
     });
-    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 5, to: 7 } });
+    const got = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 5, to: 7 } });
     expect(got).toContain("not scrolled: the status bar shows a warning");
     // A scroll was not even tried (it would have found no scrollbar object here and said so instead).
     expect(got).not.toContain("does not let the server move");
@@ -353,15 +358,15 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
   test("a read where the server cannot move the scrollbar answers with what is on show, and says how to scroll", async () => {
     await open();
     // A vertical bar with more rows than on show, and no scrollbar object to move.
-    await page.evaluate(() => document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:6}"));
-    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 5 } });
+    await P().evaluate(() => document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:6}"));
+    const got = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 5 } });
     expect(got).toContain("not scrolled: this Web GUI does not let the server move tblZTC_ITEMS to a row");
     expect(got).toContain('"to":"next"');
     // Rows past those on show were not read: not said to hold nothing.
     expect(got).toContain("are not on show: not read.");
     expect(got).not.toContain("hold nothing");
     expect(got).not.toContain("scrolled there");
-    const later = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 3, to: 5 } });
+    const later = await view({ compact: true, id: "tblZTC_ITEMS", rows: { from: 3, to: 5 } });
     expect(later).toContain("Rows 3 to 5 are not on show: not read.");
     expect(later).not.toContain("hold nothing");
   });
@@ -373,7 +378,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(full).toContain(`${mine}  menu  My purchase orders`);
     expect(full.some((l) => l.startsWith("u2351"))).toBe(false);
     // The guard knows the row: it is judged by its text, not refused as "no control".
-    expect((await webguiAssessInFrame(page.mainFrame(), { do: "press", id: "menu5113NEW:POS_BY_USER_QUERY" })).reason).not.toContain("not on the screen");
+    expect((await webguiAssessInFrame(P().mainFrame(), { do: "press", id: "menu5113NEW:POS_BY_USER_QUERY" })).reason).not.toContain("not on the screen");
     expect(await act({ do: "press", id: "menu5113NEW:POS_BY_USER_QUERY" })).toBe(`chose menu entry ${mine}`);
     expect(await inPage<string>("window.chosen")).toBe("MINE");
     expect(await act({ do: "select", id: "wnd[0]/shellcont/shell/dbtnSELECT/mnu/menu5113NEW:PO_QUERY" })).toBe("chose menu entry wnd[0]/shellcont/shell/dbtnSELECT/mnu/menu5113NEW:PO_QUERY");
@@ -390,7 +395,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
 
   test("a grid column the grid does not have is refused; a column without a row is selected by its header", async () => {
     await open();
-    expect(await refusal(actRaw(session, { do: "grid", id: "cntlRESULT/shell", row: 0, col: "NOPE", how: "double" }))).toBe("no column NOPE in wnd[0]/usr/cntlRESULT/shell: its columns are WERKS, ORT01");
+    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "NOPE", how: "double" }))).toBe("no column NOPE in wnd[0]/usr/cntlRESULT/shell: its columns are WERKS, ORT01");
     expect(await inPage<string | undefined>("window.opened")).toBeUndefined();
     expect(await act({ do: "grid", id: "cntlRESULT/shell", col: "ORT01", how: "select" })).toBe("grid selected column ORT01");
     expect(await inPage<string>("window.header")).toBe("ORT01");
@@ -400,10 +405,21 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
 
   test("a tree node is clicked on its text, not on the empty element before it, and the view marks it", async () => {
     await open();
-    const t0 = Date.now();
+    // Every click that reaches the tree, and whether the browser made it (a click of the mouse) or a script did.
+    await P().evaluate(() =>
+      document.getElementById("tree#5")?.addEventListener(
+        "click",
+        (e) => {
+          const w = window as unknown as { clicks?: string[] };
+          w.clicks = (w.clicks ?? []).concat(`${e.isTrusted ? "mouse" : "script"} on ${(e.target as HTMLElement).textContent || "the empty element"}`);
+        },
+        true,
+      ),
+    );
     expect(await act({ do: "tree", id: "cntlIMAGE/shell", node: "F00003", how: "select" })).toBe("tree select F00003");
-    // The click on the element without a size waited 5 s.
-    expect(Date.now() - t0).toBeLessThan(3000);
+    // The click on the element without a size waited 5 s, then a script's click went to that element. One click of
+    // the mouse, on the node's text, is the click that did not wait (a bound on the time fails on a loaded machine).
+    expect(await inPage<string[]>("window.clicks")).toEqual(["mouse on Default Workbook"]);
     expect(await inPage<string>("window.node")).toBe("F00003");
     const full = await fullView();
     expect(full).toContain("    Default Workbook (selected)  {node F00003}");
@@ -412,7 +428,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
 
   test("a wrong dropdown key is answered with the entries as the list writes them", async () => {
     await open();
-    expect(await refusal(actRaw(session, { do: "combo", id: "cmbRMMG1-MBRSH", key: "ZZ" }))).toBe('no entry "ZZ" in wnd[0]/usr/cmbRMMG1-MBRSH: give an entry\'s key exactly ("" for the blank entry, which clears the field). Its entries (key:text): M:Mechanical Engineering, 03:Bottleneck Material');
+    expect(await refusal(actRaw(S(), { do: "combo", id: "cmbRMMG1-MBRSH", key: "ZZ" }))).toBe('no entry "ZZ" in wnd[0]/usr/cmbRMMG1-MBRSH: give an entry\'s key exactly ("" for the blank entry, which clears the field). Its entries (key:text): M:Mechanical Engineering, 03:Bottleneck Material');
   });
 
   test("a double-click on a popup's list line that only gave it the cursor is made once more, after its late request", async () => {
