@@ -325,8 +325,24 @@ export function detour(screen: ParsedScreen): Detour | undefined {
   return undefined;
 }
 
-/** Is this the intent of a launchpad app a replay can open at its start: not a transaction's or Web Dynpro's, which need more than their intent. */
-export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^Shell-start/i.test(intent);
+/** Fiori: the dialog in front that a replay would stop at (`detour`), as a step's `after` keeps it. */
+export const dialogOf = (screen: ParsedScreen): { popup?: string } => {
+  const id = screen.surface === "fiori" && detour(screen) ? popupOf(screen)?.id : undefined;
+  return id ? { popup: id } : {};
+};
+
+/** Is it the recorded title, but for its numbers ("Items (3)", "Items (4)")? True too when either is missing or was masked. */
+function sameButNumbers(recorded: string | undefined, now: string | undefined, vars: Record<string, string>): boolean {
+  if (!recorded || !now || recorded.includes(MASKED) || now.includes(MASKED)) return true;
+  const shape = (s: string) => s.replace(/\d+(?:[.,]\d+)*/g, "#");
+  return shape(filled(recorded, vars)) === shape(now);
+}
+
+/** Fiori: is the tab inside its app (parameters, an inner page), not at the app's first page? The state a launchpad keeps for a list (sap-iapp-state) is its first page. */
+const insideApp = (address: string): boolean => !/^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:&\/)?(?:\?(?:sap-iapp-state[^=&]*=[^&]*&?)*)?$/.test(address);
+
+/** Is this the intent of a launchpad app a replay can open at its start: not a transaction's, a Web Dynpro's or a launchpad page's, which need more than their intent. */
+export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^(?:Shell-start|Launchpad-)/i.test(intent);
 
 /** Buttons that close a Fiori dialog and choose nothing, in the languages the Fiori rules know (fiori/risk.ts DECLINE_LABEL). */
 const CLOSES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar)$/i;
@@ -335,6 +351,8 @@ const CLOSES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|ce
 function asRecorded(step: Step, screen: ParsedScreen, vars: Record<string, string>): boolean {
   const was = step.after;
   if (!was) return true;
+  // Fiori: only a dialog is a place of its own (detour); a page's title holds data. A recording of 0.8.4 has no title, nor knows of dialogs.
+  if (screen.surface === "fiori") return !dialogOf(screen).popup || was.title === undefined || (!!was.popup && sameButNumbers(was.title, screen.title, vars));
   const moved = (["transaction", "program", "screen"] as const).some((k) => was[k] && screen[k] && was[k] !== screen[k]);
   if (moved) return false;
   return !was.title || !screen.title || sameText(was.title, screen.title, vars);
@@ -473,38 +491,46 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     return screen;
   };
+  // Fiori: a recording that begins with open starts clean by that step: sent once, in the tab reloaded, judged and reported as the step it is.
+  const opensFresh = !resumed && info.surface === "fiori" && test.steps[0]?.action?.do === "open";
+  /** Fiori: is the page usable after the fresh open? */
+  const ready = (s: ParsedScreen) => {
+    if (s.logon) throw new Abort("the session is on the logon screen: log on first");
+    if (s.covered) throw new Abort("SAP Companion's Quick Tour covers the page, so nothing under it can be clicked. Close it with its own Close button (Escape does not close it), then run the replay again");
+  };
   const cleanStart = async (at: ParsedScreen): Promise<ParsedScreen> => {
     let screen = at;
     // Fiori: popups closed, then the recording's app opened fresh, in the tab reloaded at its address: an open of the app
     // already on screen does nothing, and the launchpad keeps apps with their filters (SAP-50, 2026-12-21).
     if (info.surface === "fiori") {
       const note = (what: string) => void (result.before ??= []).push(what);
-      const tour = () => {
-        if (screen.covered) throw new Abort("SAP Companion's Quick Tour covers the page, so nothing under it can be clicked. Close it with its own Close button (Escape does not close it), then run the replay again");
-      };
-      tour();
+      ready(screen);
       screen = await closeFioriPopups(screen, note);
       const left = popupOf(screen);
       if (left) throw new Abort(`a popup is open and the replay could not close it: "${left.title}". Answer it, then run the replay again`);
-      const first = test.steps[0]?.action;
-      const named = first?.do === "open" ? actionWith(first, vars).app : undefined;
-      const app = typeof named === "string" ? named : openable(test.start.transaction) ? `#${test.start.transaction}` : undefined;
-      if (!app) {
+      if (opensFresh) return screen;
+      const intent = test.start.transaction;
+      if (!openable(intent)) {
         note("the recording names no launchpad app to open: it ran from the screen as it was");
         return screen;
       }
-      try {
-        await guarded(driver, policy, normalizeAction({ do: "open", app }), undefined, undefined, undefined, true);
-      } catch (e) {
-        // The first step opens that app: refused here, it is refused there, and the step says so.
-        if (!(e instanceof GuardRefusal) || named === undefined) throw e;
+      // Only the app is recorded, not the page in it: a tab already inside the app may be on that page, and stays.
+      if (screen.transaction?.toLowerCase() === intent.toLowerCase() && screen.address && insideApp(screen.address)) {
+        note(`the recording does not begin with open, and the tab is inside #${intent} already: it ran from the screen as it was`);
         return screen;
       }
+      await guarded(driver, policy, normalizeAction({ do: "open", app: `#${intent}` }), undefined, undefined, undefined, true);
       screen = await readNow();
-      if (screen.logon) throw new Abort("the session is on the logon screen: log on first");
-      tour();
-      const intent = /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(app)?.[1];
-      if (openable(intent) && screen.transaction?.toLowerCase() !== intent.toLowerCase()) throw new Abort(`opening ${app} led to ${screen.transaction ?? "no launchpad app"}${screen.title ? ` "${screen.title}"` : ""}`);
+      ready(screen);
+      const title = screen.windows[0]?.title;
+      const at = `${screen.transaction ?? "no launchpad app"}${title ? ` "${title}"` : ""}`;
+      // The launchpad's home can be a page of its own (Launchpad-openFLPPage).
+      if (screen.transaction?.toLowerCase() !== intent.toLowerCase() && !(/^Shell-home$/i.test(intent) && /^Launchpad-/i.test(screen.transaction ?? ""))) throw new Abort(`opening #${intent} led to ${at}`);
+      if (!sameButNumbers(test.start.title, title, vars)) {
+        const other = `opening #${intent} led to ${at}, but the recording started on "${test.start.title}"`;
+        if (strict) throw new Abort(`${other}: open that page first, or record the test from {"do":"open","app":"#..."} on`);
+        note(other);
+      }
       return screen;
     }
     // Web Dynpro: the recording's application, opened fresh at its first screen (what is open in the tab is dropped).
@@ -553,6 +579,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   let failed = false;
   // The step before typed a value and nothing sent it yet (rows.ts PlaceOptions).
   let typed = false;
+  let stays = false;
   for (const [i, step] of test.steps.entries()) {
     if (i < from - 1) continue;
     const r: StepResult = { n: i + 1, outcome: "pass", ms: 0, failures: [], warnings: [], passed: [], ...(step.note ? { note: step.note } : {}) };
@@ -569,6 +596,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const byHand = options.verify === true && i === from - 1;
     const onWrite = () => void (r.mayHaveWritten = true);
     if (byHand) onWrite();
+    const fresh = opensFresh && i === 0;
     let phase: Phase = "act";
     let added: Step[] = [];
     let captured: { now: string; recorded: string } | undefined;
@@ -654,12 +682,17 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (byHand) r.warnings.push("done by hand before this run: not sent, judged where it led");
         if (runs) {
           const a0 = Date.now();
-          await guarded(driver, policy, action, undefined, step, onWrite);
+          await guarded(driver, policy, action, undefined, step, onWrite, fresh).catch((e) => {
+            // Not opened (unsaved input, a refusal): the page is still the user's, and is not left either.
+            if (fresh) stays = true;
+            throw e;
+          });
           typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
           screen = await readNow();
         }
         phase = "landing";
+        if (fresh) ready(screen);
         // A screen with bytes lost on the way is not judged: the next whole one is waited for.
         const whole = await undamaged(driver, screen, action.timeout, options.pollMs);
         if (!whole) {
@@ -672,6 +705,13 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           const d = detour(screen);
           if (!d) break;
           if (d.kind === "stop" || !d.action) {
+            // Fiori: a dialog was recorded here too, another one. Its buttons can have the same generated ids.
+            if (screen.surface === "fiori" && step.after?.popup) {
+              const other = `SAP showed ${a(d.what)} here, the recording "${step.after.title ?? ""}"`;
+              if (strict) r.failures.push(`${other}. Record the test on data that shows this window, or run it with --loose ("screens":"loose") to go on`);
+              else r.warnings.push(other);
+              break;
+            }
             r.failures.push(`SAP showed ${a(d.what)} that the recording does not have here. The replay answers only popups that inform (a Continue button, no question): record the test on data that shows this window, or answer it and run the steps after it by hand`);
             break;
           }
@@ -763,7 +803,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     r.ms = Date.now() - s0;
     if (step.ms !== undefined) r.recordedMs = step.ms;
-    const slower = slowerNote(r.actMs, step.ms);
+    const slower = fresh ? undefined : slowerNote(r.actMs, step.ms);
     if (slower) r.slower = slower;
     if (r.repair) {
       if (r.failures.length) {
@@ -789,7 +829,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     options.onStep?.(r);
   }
   // PREPARED stays on the write screen: its input is what the person saves.
-  if (failed && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "webdynpro") {
+  if (failed && !stays && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "webdynpro") {
     // Fiori: the popup it stopped on is closed, and the app left for the launchpad's home page. Input the launchpad knows of
     // keeps the app open (its question is answered Cancel, fiori/driver.ts open), and a draft stays on the server.
     if (info.surface === "fiori")

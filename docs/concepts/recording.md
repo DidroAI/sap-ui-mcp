@@ -229,10 +229,15 @@ without named columns, a button in a table row, and steps recorded before this.
   the recording started in, and stops if that does not open the screen the
   recording started on. `start` tells the agent to begin with an okcode.
   On Fiori the replay closes the popups that are open (Escape, else their
-  Cancel or Close), then reloads the tab at the address of the recording's
-  app: the app of its first `open`, else the app the recording started in.
-  Filters, tokens and apps the launchpad kept are gone then. All of it goes
-  through the guard. The replay does not start when the page holds unsaved
+  Cancel or Close). A first step `open` is then sent once, in the tab
+  reloaded at its address, so filters, tokens and apps the launchpad kept
+  are gone. A recording that begins with another action holds only the name
+  of its app: the replay reloads the tab at that app's first page, and stops
+  if its title is not the recorded one (numbers aside; with `--loose` a
+  note). When the tab is already inside that app (an object's page,
+  parameters in the address), or the recording started on a launchpad page,
+  it runs from the screen as it is and says so. All of it goes through the
+  guard. Nothing is opened when the page holds unsaved
   input, when a popup stays open, or when SAP Companion's tour covers the
   page; the answer says what to do.
 - **A clean end:** after a failure the command line leaves the transaction

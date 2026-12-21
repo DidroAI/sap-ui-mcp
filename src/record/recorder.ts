@@ -23,7 +23,7 @@ import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators
 import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
-import { detour, openable } from "./replay.js";
+import { detour, dialogOf, openable } from "./replay.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
 import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
@@ -183,8 +183,10 @@ export function hints(t: SapTest): string[] {
   const first = t.steps[0]?.action;
   if (first && t.recorded.surface !== "fiori" && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
     out.push("The recording does not start with an okcode such as /nVA03, and the start screen has no transaction: the replay cannot make a clean start.");
-  if (t.recorded.surface === "fiori" && first && first.do !== "open" && !openable(t.start.transaction))
-    out.push('The recording does not start with {"do":"open","app":"#<app intent>"}, and the start screen names no app: the replay runs from the screen as it is.');
+  if (t.recorded.surface === "fiori" && first && first.do !== "open")
+    out.push(
+      `The recording does not start with {"do":"open","app":"#<app intent>"}. ${openable(t.start.transaction) ? `The replay opens #${t.start.transaction} at its first page, without the parameters or the inner page it was recorded on; in a tab already inside that app it runs from the screen as it is.` : "The start screen names no app a replay can open: it runs from the screen as it is."}`,
+    );
   return out;
 }
 
@@ -325,7 +327,8 @@ export class Recorder {
         ...(info.client ? { client: info.client } : {}),
         actor: options.actor ?? "agent",
       },
-      start: refOf(screen),
+      // Fiori: the page's own title, not that of a popup a replay closes first.
+      start: { ...refOf(screen), ...(screen.surface === "fiori" && screen.windows[0]?.title ? { title: screen.windows[0].title } : {}) },
       variables: {},
       steps: [],
     };
@@ -341,7 +344,7 @@ export class Recorder {
       screen.surface === "webdynpro"
         ? `A replay opens ${t ?? "the app"} fresh before the first step ({"do":"open","app":"${t ?? "<app>"}"}), so record from its first screen.`
         : info.surface === "fiori"
-          ? `Begin with {"do":"open","app":"#<app intent>"}${t && !/^Shell-/i.test(t) ? ` (now: "#${t}")` : ""}: a replay opens the app of that first step fresh, in the tab reloaded, so filters and input from before are gone.`
+          ? `Begin with {"do":"open","app":"#<app intent>"}${openable(t) && !/^Shell-/i.test(t) ? ` (now: "#${t}")` : ""}: a replay opens the app of that first step fresh, in the tab reloaded, so filters and input from before are gone.`
         : !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
     const popup = screen.windows.filter((w) => isPopupId(w.id)).at(-1);
@@ -490,7 +493,7 @@ export class Recorder {
 
   /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
-    return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
+    return { ...refOf(after), ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
@@ -672,7 +675,7 @@ export class Recorder {
   /** The last step, or a new step without an action when nothing was recorded yet. */
   private lastStep(screen: ParsedScreen): { step: Step; index: number } {
     const test = this.need();
-    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
+    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...dialogOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
     const index = test.steps.length - 1;
     return { step: test.steps[index] as Step, index };
   }

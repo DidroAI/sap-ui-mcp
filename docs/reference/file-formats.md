@@ -68,7 +68,7 @@ check its sold-to party (system and numbers are samples).
 | `name` | string, at least one character | yes | the test's name; the file name is its slug (`display-order.saptest.json`) |
 | `description` | string | no | what the test is for, from `sap_record {"op":"start","description":...}` |
 | `recorded` | object | yes | where and when it was recorded ([below](#recorded)) |
-| `start` | screen reference | yes | the screen the recording started on ([below](#screen-references)). When the first step is not an okcode `/n<transaction>` (or `open` on Web Dynpro), replay opens `/n<start.transaction>` first on SAP GUI / Web GUI (not `SMEN`, `S000`, `SESSION_MANAGER`) or `open` on `start.transaction` (with `start.program` as `config`, if present) on Web Dynpro, and in strict mode stops if `program` and `screen` differ. On Fiori, replay always opens the app of the first step (its `open`), else `#<start.transaction>`, in the tab reloaded |
+| `start` | screen reference | yes | the screen the recording started on ([below](#screen-references)). When the first step is not an okcode `/n<transaction>` (or `open` on Web Dynpro), replay opens `/n<start.transaction>` first on SAP GUI / Web GUI (not `SMEN`, `S000`, `SESSION_MANAGER`) or `open` on `start.transaction` (with `start.program` as `config`, if present) on Web Dynpro, and in strict mode stops if `program` and `screen` differ. On Fiori, a first step `open` runs in the tab reloaded; without one, replay opens `#<start.transaction>` in the tab reloaded, and in strict mode stops if the page's title differs from `start.title` in more than its numbers. It runs from the screen as it is when the tab is already inside that app, or `start.transaction` is a launchpad page (`Launchpad-...`) or a `Shell-start...` |
 | `variables` | object: name → variable | yes, may be `{}` | values that change from run to run ([below](#variables)) |
 | `steps` | array of steps | yes, may be `[]` | the actions in order ([below](#steps)); replay refuses a test without steps |
 | `proposed` | array | no | checks proposed when a person recording stopped, not accepted yet: each `{"step", "expect"}` or `{"step", "capture", "value"}`, `step` counted from 1. Not checks: a replay and the exports leave them out ([accept them](../guides/record-a-person.md#checks-proposed-at-stop)) |
@@ -168,6 +168,7 @@ does not keep (a secret) is `[masked]`: replay then stops at the step. Without
 | --- | --- | --- | --- |
 | `on.popup` | string | no | the popup window in front when the action was done (`wnd[1]`) |
 | `on.message` | boolean | no | `true` when that popup only informed (text and Continue, no question, no input): a replay may skip the step when SAP does not show it |
+| `after.popup` | string | no | Fiori only: the dialog in front after the action (`popup1`), when there was one that is no error. Replay fails the step on a dialog when this is absent and `after.title` is there, or when the dialog's title differs in more than its numbers (a note with `--loose`) |
 | `after.status` | object | no | the status bar the action led to |
 | `after.status.type` | string | no | SAP's message type: `S`, `I`, `W`, `E` or `A` |
 | `after.status.text` | string | yes, in `status` | the message text; may hold `${variables}` |

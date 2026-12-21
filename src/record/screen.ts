@@ -71,6 +71,8 @@ export interface ParsedScreen extends ScreenRef {
   damaged?: boolean;
   /** "webdynpro" when the view is a Web Dynpro screen's (its ids are stable ids and their handles); "fiori" for a native Fiori page (UI5 ids). */
   surface?: "webdynpro" | "fiori";
+  /** Fiori: the page's address as the view shows it ("#SalesOrder-manage&/"), cut when long. */
+  address?: string;
   /** Fiori: each error on the page, as its text: an error dialog, a field in error. `status` holds them too, type E. */
   errors?: string[];
   /** Fiori: SAP Companion's tour covers the page, so nothing on it can be clicked. */

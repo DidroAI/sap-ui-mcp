@@ -106,6 +106,8 @@ export function readFiori(lines: string[], out: ParsedScreen): void {
     return (at >= 0 ? l.slice(5, at) : l.slice(5).replace(/ \(\)$/, "")).trim();
   });
   out.windows.push({ id: "main", title: page.find(Boolean) ?? "" });
+  const address = lines.map((l) => /^PAGE .*?\((#.*)\)$/.exec(l)?.[1]).find(Boolean);
+  if (address) out.address = address;
   const all: Line[] = [];
   let popup: { id: string; depth: number } | undefined;
   let button: number | undefined;

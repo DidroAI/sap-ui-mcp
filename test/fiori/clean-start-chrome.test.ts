@@ -9,9 +9,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
-import { asFresh } from "../../src/core/guard.js";
+import { asFresh, policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
+import type { SapTest } from "../../src/record/format.js";
+import { replay } from "../../src/record/replay.js";
 import { locate, parseScreen } from "../../src/record/screen.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 
@@ -28,6 +30,9 @@ const SHELL = `<!doctype html><title>App</title><body><button id="btnGo" style="
     getDirtyFlag: () => !!window.unsaved,
     getService: () => ({ getCurrentApplication: () => ({ homePage: location.hash === "#Shell-home" }) }),
   } } };
+  // As Fiori elements V4: an app started to create posts a draft and writes its key in the address.
+  const start = () => { if (/preferredMode=create/.test(location.hash)) { fetch("/draft", { method: "POST" }); history.replaceState(null, "", "#Order-manage&/Order(ID='1',IsActiveEntity=false)"); } };
+  start(); addEventListener("hashchange", start);
   addEventListener("beforeunload", (e) => { if (window.ask) e.preventDefault(); });
 </script></body>`;
 
@@ -36,12 +41,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: the clean start of a repla
   let page: Page;
   let driver: FioriDriver;
   let loads = 0;
+  let posts = 0;
   beforeAll(async () => {
     ({ context, page } = await openTestPage());
     // The user's browser: dialogs stay for the user to answer (chrome.ts keepDialogs).
     context.on("dialog", () => {});
     await page.route("**/*", (r) => {
       if (r.request().resourceType() === "document") loads++;
+      if (r.request().method() === "POST") posts++;
       return r.fulfill({ contentType: "text/html", body: SHELL });
     });
     await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Order-manage");
@@ -80,6 +87,19 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: the clean start of a repla
     expect([await typed(), await hash()]).toEqual(["input", "#Order-manage"]);
     await set({ ask: false });
   }, 30_000);
+
+  test("a replay sends a first open that creates a draft once with writes on, never with writes off", async () => {
+    const t = { format: "sap-gui-test/1", name: "t", recorded: { at: "2026-12-21T00:00:00Z", surface: "fiori", actor: "agent" }, start: { transaction: "Shell-home" }, variables: {}, steps: [{ action: { do: "open", app: "#Order-manage?preferredMode=create" }, risk: "commit" }] } as unknown as SapTest;
+    for (const [write, sent] of [["off", 0], ["on", 1]] as const) {
+      posts = 0;
+      const r = await replay(driver, policyFromEnv({ SAP_WRITE: write }), t, { leaveOnFailure: false });
+      expect([write, posts, r.passed]).toEqual([write, sent, write === "on"]);
+    }
+  }, 60_000);
+
+  test("a key given with the open is used after the reload", async () => {
+    expect(await driver.act(asFresh(normalizeAction({ do: "open", app: "#Order-manage", key: "7000" })))).toContain("7000");
+  }, 60_000);
 
   test("SAP Companion's tour over the page: the look says so, and a press says what to do", async () => {
     await page.evaluate(() => {

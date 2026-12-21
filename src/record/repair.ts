@@ -34,6 +34,7 @@ import { safeWord } from "../core/words.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { captureValue } from "./checks.js";
 import { type Capture, fill, parametriseStep, type SapTest, type Step } from "./format.js";
+import { dialogOf } from "./replay.js";
 import { locate, type ParsedScreen, refOf } from "./screen.js";
 
 export const MAX_REPAIR_ACTIONS = 4;
@@ -232,7 +233,7 @@ export async function runRepairActions(
       risk: assessment.risk,
       note: `Added by a repair: ${repair.why}`,
       on: refOf(before),
-      after: { ...refOf(screen), ...(screen.status ? { status: screen.status } : {}) },
+      after: { ...refOf(screen), ...dialogOf(screen), ...(screen.status ? { status: screen.status } : {}) },
     });
   }
   return { screen, steps, did };

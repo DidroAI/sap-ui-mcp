@@ -9,15 +9,16 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeAction } from "../../src/core/action.js";
-import { isFresh, policyFromEnv } from "../../src/core/guard.js";
+import { asFresh, asJudged, isFresh, orAppOf, policyFromEnv } from "../../src/core/guard.js";
 import { resetMasker, useMasker } from "../../src/core/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { evaluate } from "../../src/record/checks.js";
 import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
-import { Recorder } from "../../src/record/recorder.js";
+import { hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { editableOf, locate, parseScreen } from "../../src/record/screen.js";
+import { replayFailureContext } from "../../src/runner/error-context.js";
 import { connect } from "../../src/sdk/index.js";
 
 const LIST = "test.orders::OrderList--fe::FilterBar::Order";
@@ -329,6 +330,38 @@ describe("replay on Fiori: errors (B6)", () => {
   });
 });
 
+describe("replay on Fiori: a dialog the recording has", () => {
+  const opened = async (title: string, now: string, options: Record<string, unknown> = {}) => {
+    const sap = new FakeFiori();
+    sap.greets = { title, text: "Lines." };
+    const d = sap.driver();
+    const r = await recorder();
+    await r.start(d, await d.refresh(), "dialog");
+    await d.act(asFresh(normalizeAction({ do: "open", app: "#Order-manage" })));
+    Object.assign(sap, { page: "home", dialog: undefined });
+    // The app greets with its dialog, as a fresh open does.
+    const run = sap.driver();
+    const act0 = run.act;
+    run.act = (a) => act0(a.do === "open" ? asFresh(a) : a);
+    await act(r, run, OPEN.action as Record<string, unknown>);
+    const { path } = await r.stop();
+    const t = parseTest(await readFile(path, "utf8"));
+    sap.greets = { title: now, text: "Lines." };
+    return { t, r: await replay(sap.driver(), off, t, { pollMs: 1, ...options }) };
+  };
+  test("its title may differ in numbers", async () => {
+    const { t, r } = await opened("Items (3)", "Items (4)");
+    expect(t.steps[0]?.after).toMatchObject({ title: "Items (3)", popup: "popup1" });
+    expect([r.passed, r.steps[0]?.failures, r.steps[0]?.warnings]).toEqual([true, [], []]);
+  });
+  test("another dialog fails the step, and says which was recorded; loose: a note", async () => {
+    const { r } = await opened("Items (3)", "Delete?");
+    expect(r.steps[0]?.failures[0]).toContain('SAP showed a popup "Delete?" here, the recording "Items (3)"');
+    const { r: loose } = await opened("Items (3)", "Delete?", { screens: "loose" });
+    expect([loose.passed, loose.steps[0]?.warnings.length]).toEqual([true, 1]);
+  });
+});
+
 describe("replay on Fiori: the clean start (B5), under the guard", () => {
   test("a second replay in the same tab passes: the app is opened fresh, old tokens are gone", async () => {
     const sap = new FakeFiori();
@@ -379,11 +412,81 @@ describe("replay on Fiori: the clean start (B5), under the guard", () => {
     expect(sap.acts.some((a) => a.do === "open")).toBe(false);
   });
 
-  test("unsaved input is not dropped: the run does not start, and says why", async () => {
+  test("unsaved input is not dropped: nothing is opened, the app is not left, and the first step says why", async () => {
     const sap = new FakeFiori();
     Object.assign(sap, { page: "list", dirty: true });
     const r = await replay(sap.driver(), off, recording([OPEN, FILTER]), { pollMs: 1 });
-    expect([r.passed, r.aborted, r.steps]).toEqual([false, "could not start: the page holds unsaved input", []]);
+    expect([r.passed, r.steps.map((s) => s.outcome), r.steps[0]?.failures]).toEqual([false, ["fail", "skipped"], ["the page holds unsaved input"]]);
+    expect([sap.page, sap.acts.length]).toEqual(["list", 1]);
+    const r2 = await replay(sap.driver(), off, { ...recording([FILTER]), start: { transaction: "Order-manage" } }, { pollMs: 1 });
+    expect([r2.aborted, r2.steps]).toEqual(["could not start: the page holds unsaved input", []]);
+  });
+
+  test("without open first, a tab inside the app stays where it is, and the result says so", async () => {
+    const sap = new FakeFiori();
+    sap.page = "object";
+    const items = step({ do: "select", id: "Items" });
+    const r = await replay(sap.driver(), off, recording([items]), { pollMs: 1 });
+    expect([r.passed, sap.acts.map((a) => a.do), r.before]).toEqual([true, ["select"], ["the recording does not begin with open, and the tab is inside #Order-manage already: it ran from the screen as it was"]]);
+    // The parameters of an address are not recorded either; the state the launchpad keeps for a list is its first page.
+    for (const [address, opens] of [["#Order-manage?Order=7000", 0], ["#Order-manage&/?sap-iapp-state=TAS1", 1], ["#Order-manage", 1]] as const) {
+      const at = new FakeFiori();
+      at.page = "list";
+      const view = at.view.bind(at);
+      at.view = () => view().replace("#Order-manage&/", address);
+      await replay(at.driver(), off, recording([FILTER]), { pollMs: 1 });
+      expect([address, at.acts.filter((a) => a.do === "open").length]).toEqual([address, opens]);
+    }
+  });
+
+  test("a launchpad page is never opened by its name alone", async () => {
+    const sap = new FakeFiori();
+    sap.page = "list";
+    const t = recording([FILTER], "Launchpad-openFLPPage");
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect([r.passed, sap.acts.map((a) => a.do), r.before?.length]).toEqual([true, ["set"], 1]);
+    expect(hints(t).join(" ")).toContain("it runs from the screen as it is");
+    expect(hints(recording([FILTER])).join(" ")).toContain("The replay opens #Order-manage at its first page");
+    expect(hints(recording([OPEN])).join(" ")).not.toContain("does not start with");
+  });
+
+  test("without open first, the app's first page must be the recorded one, numbers aside", async () => {
+    const from = (title: string): SapTest => ({ ...recording([FILTER]), start: { transaction: "Order-manage", title } });
+    const sap = new FakeFiori();
+    const r = await replay(sap.driver(), off, from("Test Order 7000"), { pollMs: 1 });
+    expect(r.aborted).toContain('opening #Order-manage led to Order-manage "Manage Test Orders", but the recording started on "Test Order 7000"');
+    expect(sap.acts.map((a) => a.do)).toEqual(["open"]);
+    const loose = await replay(new FakeFiori().driver(), off, from("Test Order 7000"), { pollMs: 1, screens: "loose" });
+    expect([loose.passed, loose.before?.length]).toEqual([true, 1]);
+    const counted = new FakeFiori();
+    const view = counted.view.bind(counted);
+    counted.view = () => view().replace("Manage Test Orders", "Manage Test Orders (4)");
+    expect((await replay(counted.driver(), off, from("Manage Test Orders (3)"), { pollMs: 1 })).passed).toBe(true);
+  });
+
+  test("a first open that writes is sent once with writes on, and its failure says it may have written", async () => {
+    const t = recording([step({ do: "open", app: "#Order-manage?preferredMode=create" }, { risk: "commit" })]);
+    const sap = new FakeFiori();
+    const r = await replay(sap.driver(), on, t, { pollMs: 1 });
+    expect([r.passed, r.steps[0]?.mayHaveWritten, sap.acts.length, sap.acts[0]?.fresh]).toEqual([true, true, 1, true]);
+    const slow = new FakeFiori();
+    const d = slow.driver();
+    let sent = 0;
+    d.act = async () => {
+      sent++;
+      throw new Error("timeout after sending");
+    };
+    const f = await replay(d, on, t, { pollMs: 1 });
+    expect([sent, f.aborted, f.steps[0]?.mayHaveWritten, f.steps[0]?.failures]).toEqual([1, undefined, true, ["timeout after sending"]]);
+    expect(replayFailureContext("t.saptest.json", t, f, "on").next[0]).toContain("Step 1 may have written to SAP");
+    // Writes off: nothing sent.
+    const none = new FakeFiori();
+    expect([(await replay(none.driver(), off, t, { pollMs: 1 })).passed, none.acts]).toEqual([false, []]);
+  });
+
+  test("the fresh mark keeps the Web Dynpro application judged with an open's name", () => {
+    const a = asJudged(normalizeAction({ do: "open", app: "ZAPP" }), { risk: "navigate", reason: "t", orApp: "#Shell-startWDA?x" } as Assessment);
+    expect([orAppOf(asFresh(a)), isFresh(asFresh(a)), isFresh(a)]).toEqual(["#Shell-startWDA?x", true, false]);
   });
 
   // Two ways, for each action the start sends (AGENTS.md): refused as from sap_act, and run where the guard lets it.

@@ -93,8 +93,8 @@ const step = z.object({
    * does not show it.
    */
   on: screenRef.extend({ popup: z.string().optional(), message: z.boolean().optional() }).optional(),
-  /** The screen and status bar the action led to. */
-  after: screenRef.extend({ status: statusMessage.optional() }).optional(),
+  /** The screen and status bar the action led to. `popup`, on Fiori only: the dialog in front then (popup1...), if one was that is no error. */
+  after: screenRef.extend({ popup: z.string().optional(), status: statusMessage.optional() }).optional(),
   expect: z.array(check).optional(),
   capture: z.array(capture).optional(),
   /** How long the action took, from sending it to SAP having answered (the driver's own wait included), in ms. */

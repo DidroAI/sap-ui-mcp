@@ -743,6 +743,8 @@ export function asJudged<A extends Action>(action: A, assessment: Assessment): A
  */
 export function asFresh<A extends Action>(action: A): A {
   const a = { ...action };
+  const or = OR_APP.get(action);
+  if (or) OR_APP.set(a, or);
   Object.freeze(a);
   FRESH.add(a);
   return a;
