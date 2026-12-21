@@ -3,11 +3,12 @@
  * the Fiori driver as on a Web GUI tab (rows by number, grid and select on a line), and the guard on the frame's
  * toolbars both ways under SAP_WRITE=off. In Chrome (SAP_TEST_CHROME); the pages are made up in Web GUI's markup.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, sharedChrome } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -102,24 +103,24 @@ async function launchpad(browser: Browser, screen: string): Promise<{ context: B
   return { context, page, inner, d };
 }
 
+/** Each test has a launchpad tab of its own, in a browser context of its own: the tests of a describe run at once. */
+const ownLaunchpad = (screen: string) =>
+  concurrentTests(
+    async () => launchpad(await sharedChrome(), screen),
+    (s) => s.context.close().catch(() => {}),
+  );
+
 describe.skipIf(!exe)("Fiori: an ALV grid in a Web GUI app inside the launchpad", () => {
-  let context: BrowserContext;
-  let inner: Frame;
-  let d: FioriDriver;
+  const { test, current } = ownLaunchpad(GRID_SCREEN);
   /** Does the action run under SAP_WRITE=off, as the Fiori driver judges it? */
   const runsOff = async (raw: Record<string, unknown>) => {
     const a = normalizeAction(raw);
-    return decide(off, a, await d.assess(a)).run;
+    return decide(off, a, await current().d.assess(a)).run;
   };
-  const pressed = () => inner.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
-  beforeAll(async () => {
-    ({ context, inner, d } = await launchpad(await sharedChrome(), GRID_SCREEN));
-  });
-  afterAll(async () => {
-    await context?.close().catch(() => {});
-  });
+  const pressed = () => current().inner.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
 
   test("read: the grid in the frame's part of the view, with its toolbar and rows", async () => {
+    const { d } = current();
     const view = (await d.look({ compact: false })).split("\n");
     expect(view.some((l) => l.startsWith("WEBGUI FRAME (SAP GUI for HTML inside the launchpad"))).toBe(true);
     expect(view.some((l) => l.startsWith(`${G}  grid  4 rows`) && l.includes("columns: EBELN=Purchasing Doc. | LIFNR=Supplier | NETWR=Net Value"))).toBe(true);
@@ -128,6 +129,7 @@ describe.skipIf(!exe)("Fiori: an ALV grid in a Web GUI app inside the launchpad"
   }, 30_000);
 
   test("rows by number, by the grid's id: those rows only", async () => {
+    const { d } = current();
     const out = (await d.look({ compact: true, id: "cntlGRID/shellcont/shell", rows: { from: 1, to: 2 } })).split("\n");
     expect(out.some((l) => /^ {2}row 1: 4500000011/.test(l))).toBe(true);
     expect(out.some((l) => /^ {2}row 2: 4500000012/.test(l))).toBe(true);
@@ -138,6 +140,7 @@ describe.skipIf(!exe)("Fiori: an ALV grid in a Web GUI app inside the launchpad"
   }, 30_000);
 
   test("act: grid select on a row and a double-click on a cell run with writes off, in the frame", async () => {
+    const { inner, d } = current();
     expect(await runsOff({ do: "grid", id: G, row: 1, how: "select" })).toBe(true);
     expect(await d.act(normalizeAction({ do: "grid", id: G, row: 1, how: "select" }))).toStartWith(`selected row 1 of ${G}`);
     expect((await d.look({ compact: false })).split("\n")).toContain("  row 1 (selected): 4500000011 | S-1 | 200,00");
@@ -147,6 +150,7 @@ describe.skipIf(!exe)("Fiori: an ALV grid in a Web GUI app inside the launchpad"
   }, 30_000);
 
   test("guard: the grid's Details, Filter and Export run with writes off; its Post and the system toolbar's Save do not", async () => {
+    const { d } = current();
     for (const code of ["&DETAIL", "&MB_FILTER", "&MB_EXPORT"]) expect([code, await runsOff({ do: "press", id: `${G}/tbar/btn${code}` })]).toEqual([code, true]);
     await d.act(normalizeAction({ do: "press", id: `${G}/tbar/btn&DETAIL` }));
     expect(await runsOff({ do: "press", id: `${G}/tbar/btnPOST` })).toBe(false);
@@ -157,21 +161,14 @@ describe.skipIf(!exe)("Fiori: an ALV grid in a Web GUI app inside the launchpad"
 });
 
 describe.skipIf(!exe)("Fiori: a classic list in a Web GUI app inside the launchpad", () => {
-  let context: BrowserContext;
-  let inner: Frame;
-  let d: FioriDriver;
+  const { test, current } = ownLaunchpad(LIST_SCREEN);
   const runsOff = async (raw: Record<string, unknown>) => {
     const a = normalizeAction(raw);
-    return decide(off, a, await d.assess(a)).run;
+    return decide(off, a, await current().d.assess(a)).run;
   };
-  beforeAll(async () => {
-    ({ context, inner, d } = await launchpad(await sharedChrome(), LIST_SCREEN));
-  });
-  afterAll(async () => {
-    await context?.close().catch(() => {});
-  });
 
   test("read: the list in the frame's part of the view, one line per row", async () => {
+    const { d } = current();
     const view = (await d.look({ compact: true })).split("\n");
     const at = view.findIndex((l) => l.startsWith("usr  list  201 rows"));
     expect(at).toBeGreaterThan(0);
@@ -179,6 +176,7 @@ describe.skipIf(!exe)("Fiori: a classic list in a Web GUI app inside the launchp
   }, 30_000);
 
   test("rows by number past the screen, by the list's id: scrolled to, read, and scrolled back", async () => {
+    const { d } = current();
     const out = (await d.look({ compact: true, id: "usr", rows: { from: 40, to: 42 } })).split("\n");
     expect(out).toContain("  row 40: [ ] {1} | I40 {3} | 400,00 {12}");
     expect(out).toContain("  row 42: [ ] {1} | I42 {3} | 420,00 {12}");
@@ -187,6 +185,7 @@ describe.skipIf(!exe)("Fiori: a classic list in a Web GUI app inside the launchp
   }, 30_000);
 
   test("act: select on a line by its number in the list, scrolled to; it runs with writes off", async () => {
+    const { inner, d } = current();
     expect(await runsOff({ do: "select", id: "usr", row: 60 })).toBe(true);
     expect(await d.act(normalizeAction({ do: "select", id: "usr", row: 60 }))).toStartWith("cursor on wnd[0]/usr/lbl[3,1] (row 60 of the list");
     expect(await inner.evaluate(() => (window as unknown as { clicked?: string }).clicked)).toBe("I60");
@@ -194,6 +193,7 @@ describe.skipIf(!exe)("Fiori: a classic list in a Web GUI app inside the launchp
   }, 30_000);
 
   test("guard: Choose (F2) runs with writes off; the application toolbar's Post and the system toolbar's Save do not", async () => {
+    const { inner } = current();
     expect(await runsOff({ do: "press", id: "wnd[0]/tbar[1]/btn[2]" })).toBe(true);
     expect(await runsOff({ do: "key", key: "F2" })).toBe(true);
     expect(await runsOff({ do: "press", id: "wnd[0]/tbar[1]/btn[13]" })).toBe(false);

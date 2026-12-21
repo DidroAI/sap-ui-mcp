@@ -17,11 +17,11 @@
  * The page's scripts stand in for Web GUI's: a click opens a list, chooses an
  * entry, toggles a row selector. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
 import type { Driver } from "../../src/core/types.js";
 import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
 import { view } from "../../src/webgui/reader.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -132,24 +132,25 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in a browser", () => {
-  let context: BrowserContext;
-  let page: Page;
-  const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
-  const compactView = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n");
-  const look: Driver["look"] = (options) => view(webguiSessionOf(page.mainFrame()), options);
-  const actRaw = (a: Parameters<typeof webguiActInFrame>[1]) => webguiActInFrame(page.mainFrame(), a);
+  // Each test has the page as Web GUI drew it, in a browser context of its own: they run at once, and what one test
+  // changes (a box checked, a row selected) no other test sees.
+  const { test, current } = concurrentTests(
+    async () => {
+      const opened = await openTestPage({ viewport: { width: 1200, height: 1400 } });
+      fastWebGuiFrame(opened.page.mainFrame());
+      await opened.page.setContent(PAGE);
+      return opened;
+    },
+    (s) => s.context.close(),
+  );
+  const fullView = async () => ((await webguiLookInFrame(current().page.mainFrame(), false)) ?? "").split("\n");
+  const compactView = async () => ((await webguiLookInFrame(current().page.mainFrame(), true)) ?? "").split("\n");
+  const look: Driver["look"] = (options) => view(webguiSessionOf(current().page.mainFrame()), options);
+  const actRaw = (a: Parameters<typeof webguiActInFrame>[1]) => webguiActInFrame(current().page.mainFrame(), a);
   // The test page never sends a request to SAP, so every answer ends with the
   // "Nothing was sent to SAP" or "(Set in the page…)" line; these tests read the note before it.
   const NOTHING_SENT = /\n(?:Nothing was sent to SAP for this action|\(Set in the page: SAP gets it)[^\n]*$/;
   const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await actRaw(a)).replace(NOTHING_SENT, "");
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
-    fastWebGuiFrame(page.mainFrame());
-    await page.setContent(PAGE);
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
 
   test("a dropdown is read-only only when its frame says so, and the view says which", async () => {
     const full = await fullView();
@@ -159,6 +160,7 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
   });
 
   test("combo chooses from the dropdown's own list, by key or text, and answers what the field shows", async () => {
+    const { page } = current();
     expect(await act({ do: "combo", id: "cmbRMMG1-MBRSH", key: "B" })).toBe("wnd[0]/usr/cmbRMMG1-MBRSH = B Beverage");
     expect(await page.locator("#CB1").inputValue()).toBe("Beverage");
     // The view shows the entry chosen in the page, with its key, before the server draws it again.
@@ -173,13 +175,13 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
   });
 
   test('"click" on a radio button selects it: the same answer and page as "select"', async () => {
+    const { page } = current();
     const state = () => page.evaluate(() => [document.getElementById("R1")?.className, document.getElementById("R2")?.className]);
     const selected = await act({ do: "select", id: "radLGBST" });
     const after = await state();
     await page.setContent(PAGE);
     expect(await act({ do: "click", id: "radLGBST" })).toBe(selected);
     expect(await state()).toEqual(after);
-    await page.setContent(PAGE);
   });
 
   test("check: refused on a greyed box, says so when nothing changes, and when SAP puts the box back", async () => {
@@ -221,6 +223,7 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
   });
 
   test("a toolbar button behind >> is listed and pressed through the >> menu", async () => {
+    const { page } = current();
     expect(await fullView()).toContain('wnd[0]/tbar[1]/btn[7]  button  Orders (F7)  (behind ">>")');
     expect(await act({ do: "press", id: "btn[7]" })).toBe('pressed wnd[0]/tbar[1]/btn[7] (from the ">>" menu of its toolbar)');
     expect(await page.evaluate(() => (window as unknown as { pressedOverflow?: number }).pressedOverflow)).toBe(1);
@@ -238,6 +241,7 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
   });
 
   test("a tree without a column header: its first node is read, no ghost lines, and a node is found by its own row", async () => {
+    const { page } = current();
     const full = await fullView();
     const at = full.findIndex((l) => l.startsWith("wnd[0]/usr/cntlIMAGE/shell  tree"));
     expect(full.slice(at, at + 5)).toEqual([

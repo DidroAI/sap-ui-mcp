@@ -12,10 +12,10 @@
  *
  * Synthetic pages in Web GUI's markup; no SAP data. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -114,26 +114,27 @@ const IMG = `<!doctype html><html lang="en"><head><title>Synthetic</title></head
 </body></html>`;
 
 describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", () => {
-  let context: BrowserContext;
-  let page: Page;
-  const f = () => page.mainFrame();
+  // Each test loads its own page: they run at once, each in a browser context of its own.
+  const { test, current } = concurrentTests(
+    async () => {
+      const opened = await openTestPage();
+      fastWebGuiFrame(opened.page.mainFrame());
+      return opened;
+    },
+    (s) => s.context.close(),
+  );
+  const f = () => current().page.mainFrame();
   const full = async () => (await webguiLookInFrame(f(), false)) ?? "";
-  const logged = async () => page.evaluate(() => (window as unknown as { log?: string[] }).log ?? []);
+  const logged = async () => current().page.evaluate(() => (window as unknown as { log?: string[] }).log ?? []);
   const act = (a: Record<string, unknown>) => webguiActInFrame(f(), normalizeAction(a));
   /** A page of its own; the log of the one before does not carry over. */
   const load = async (html: string) => {
+    const { page } = current();
     await page.setContent(html);
     await page.evaluate(() => {
       (window as unknown as { log: string[] }).log = [];
     });
   };
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    fastWebGuiFrame(page.mainFrame());
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
 
   test("a double-click on a dialog structure's node goes to its text, also on a short, indented one (OVA2's Fields)", async () => {
     await load(DIALOG);
@@ -155,6 +156,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
   });
 
   test("a select stays in the page and says SAP gets it with the next step; a double-click SAP did not hear says what to try", async () => {
+    const { page } = current();
     await load(DIALOG);
     expect(await act({ do: "tree", id: D, node: "03", how: "select" })).toContain("(Set in the page: the node is selected; SAP gets it with the next button or key.)");
     // Said as a fact beside the words: a batch reads that, not the note (SAP-144).
@@ -219,6 +221,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
   });
 
   test("an expand whose nodes fit stays where it is", async () => {
+    const { page } = current();
     await load(IMG);
     await page.evaluate(() => {
       const w = window as unknown as { first: number; draw: () => void };
