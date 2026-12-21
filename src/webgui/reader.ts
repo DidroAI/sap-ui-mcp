@@ -798,7 +798,15 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const on = await evalLs(session, focusedTreeNode, undefined).catch(() => undefined);
         if (on) {
           const how = k === "ArrowRight" ? "expand" : "collapse";
-          return `key ${k} on node ${on.node}: ${await run(session, { do: "tree", id: on.sid, node: on.node, how })}`;
+          // No node has the focus (S/4HANA 2023 leaves it on the page after a round trip): the node SAP holds as selected.
+          const which = on.held ? `on node ${on.node} (the node SAP holds as selected; the focus is on no node)` : `on node ${on.node}`;
+          try {
+            return `key ${k} ${which}: ${await run(session, { do: "tree", id: on.sid, node: on.node, how })}`;
+          } catch (e) {
+            // A leaf, or a node whose state the page does not show: the key would do nothing on it either.
+            if (!on.held || !(e instanceof ActionError)) throw e;
+            return `key ${k} ${which}: ${e.message} To open or close another node, select it first: {"do":"tree","id":"${on.sid}","node":"<key>","how":"select"}.`;
+          }
         }
       }
       // An SAP function key always sends a request: it is waited for, also when the browser is slow to

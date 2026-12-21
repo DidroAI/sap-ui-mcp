@@ -5,6 +5,10 @@
  * on S/4HANA 2025 (themes sap_horizon and sap_fiori_3) and on ECC 6.0 (sap_corbu), captured 2026-12-21, with
  * made-up labels; each mode leaves out some of the places the state is written, as a release or theme may:
  *   s4     all of them, JSON lsdata (S/4HANA 2025, both themes)
+ *   s23    as s4 (S/4HANA 2023 FPS02, sap_horizon and sap_fiori_3, captured 2026-12-21), but the focus is not given
+ *          back to the selected node after a round trip: it stays on the page; the tree's selectionState names the node
+ *   s23menu  s23 as SAP Easy Access draws it: an "Empty" placeholder text before each node's text, and the selected
+ *          node in selectionState's nodes, not itemNodeKey
  *   ecc    all of them, lsdata in single quotes (ECC 6.0)
  *   nok5   no key 5 on the cell, and a scrollbar that does not name its tree in key 6 (as #273 reads)
  *   class  only the expander icon's class
@@ -32,6 +36,7 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
 <div id="tree#C9_hscroll" ct="SCB" class="lsScrollbar lsScrollbar--horizontal" style="visibility:hidden;width:1px;height:1px"></div>
 <script>
   var MODE = ${JSON.stringify(mode)};
+  var S23 = MODE === 's23' || MODE === 's23menu';
   var SHOW = 6;
   // The tree: a guide on top, areas below it (folders, one leaf with two items), sub-areas below the areas.
   function node(key, text, kids) { return { key: key, text: text, kids: kids || null, open: false }; }
@@ -54,12 +59,16 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
   function cell(i, l, sel) {
     var n = l.n, folder = !!n.kids, st = folder ? (n.open ? 'EXPANDED' : 'COLLAPSED') : 'INDENT';
     var act = folder ? (n.open ? 'HICCOL' : 'HICEXP') : '';
-    var all = MODE === 's4' || MODE === 'ecc';
+    var all = MODE === 's4' || MODE === 'ecc' || S23;
     var ls = {}; if (l.lv) ls['4'] = l.lv; if (all) ls['5'] = st;
     var lsdata = MODE === 'ecc' ? '{' + Object.keys(ls).map(function (k) { return k + ':' + (typeof ls[k] === 'string' ? "'" + ls[k] + "'" : ls[k]); }).join(',') + '}' : JSON.stringify(Object.assign({ x: 0 }, ls));
     var withAct = all || MODE === 'nok5';
     var iconCls = 'lsSTStatusImg lsMirrorRtl' + (folder && (all || MODE === 'nok5' || MODE === 'class') ? ' lsSTStatusIcon ' + (n.open ? 'urSTExpOp' : 'urSTExpClo') : MODE === 'icon' && folder ? ' lsSTStatusIcon' : '') + (MODE === 'none' ? '' : ' urCursorClickable');
-    var icon = MODE === 'none' ? '' : '<span tabindex="0" role="none" class="' + iconCls + '" data-toggle="' + i + '" style="display:inline-block;width:24px;height:16px"></span>';
+    var icon = MODE === 'none' ? '' : '<span tabindex="0" role="none" class="' + iconCls + '" data-toggle="' + i + '" style="display:inline-block;width:' + (S23 ? 14 : 24) + 'px;height:16px"></span>';
+    // SAP Easy Access on S/4HANA 2023: a blank text before the node's, which Web GUI fills with a placeholder.
+    // Each in a cell of a melting group (ct="MG"), as Web GUI draws it.
+    var mg = MODE === 's23menu';
+    var empty = mg ? '<table ct="MG" role="group" class="lsMeltingGroup" cellpadding="0" cellspacing="0" style="display:inline-table;line-height:14px"><tbody><tr><td class="lsMeltingGroup--cell lsMeltingGroup--firstcell"><span ct="TV" tabindex="0" data-emptytext="true" class="lsTextView--design-standard lsTextView--emptytext"> Empty</span></td><td class="lsMeltingGroup--cell">' : '';
     var items = folder ? '' : '<a id="tree#C9#' + (i + 1) + '#1#1#i" ct="LN" title="IMG activity documentation" style="display:inline-block;width:16px;height:16px" onclick="note(\\'item ' + n.key + '/1\\')"></a><a id="tree#C9#' + (i + 1) + '#1#2#i" ct="LN" title="IMG - Activity" style="display:inline-block;width:16px;height:16px" onclick="note(\\'item ' + n.key + '/2\\')"></a>';
     return '<td id="tree#C9#' + (i + 1) + '#1" subct="HIC" lsdata="' + esc(lsdata) + '" lsmatrixrowindex="' + (i + 1) + '" lsmatrixcolindex="1"'
       + (withAct && act ? ' altaction="' + act + '"' : '') + (MODE === 'ecc' ? ' acf="CSEL"' : '') + ' role="gridcell" lv="' + l.lv + '"'
@@ -68,10 +77,19 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
       + '<table role="presentation" class="urST3HTblF"><tbody><tr role="presentation"><td style="width:6px"></td>'
       + '<td role="presentation"' + (withAct && act ? ' acf="' + act + '"' : '') + ' class="lsSTHierarchicalSpace" style="width:' + (24 + 16 * l.lv) + 'px;text-align:right"><div class="lsSTStatusIconCnt">' + icon + '</div>'
       + '<span style="display:none">Level ' + l.lv + (folder ? (n.open ? ' Expanded' : ' Collapsed') : '') + '</span></td>'
-      + '<td role="group" aria-roledescription="Tree Node" class="urST5HasContentDiv urST3TDMG"><div class="urST5ContentDiv">' + items
-      + '<span ct="TV" tabindex="0" role="button" id="tree#C9#' + (i + 1) + '#1#TEXT#i" class="lsTextView urColorTxtStandard" data-node="' + i + '">' + n.text + '</span></div></td></tr></tbody></table></td>';
+      + '<td role="group" aria-roledescription="Tree Node" class="urST5HasContentDiv urST3TDMG"><div class="urST5ContentDiv">' + items + empty
+      + '<span ct="TV" tabindex="0" role="button" id="tree#C9#' + (i + 1) + '#1#TEXT#i" class="lsTextView urColorTxtStandard" data-node="' + i + '">' + n.text + '</span>' + (mg ? '</td></tr></tbody></table>' : '') + '</div></td></tr></tbody></table></td>';
   }
   var selected = -1;
+  // The tree's lsdata: its node keys and, as S/4HANA writes it, the node SAP holds as selected.
+  function writeLs() {
+    var ls = lines();
+    var idx = ls.map(function (l) { return [l.n.key, l.n.kids ? 1 : 2, l.lv - 1, 'true']; });
+    var key = selected >= 0 && ls[selected] ? ls[selected].n.key.replace(/ /g, '  ') : '';
+    var sel = MODE === 's23menu' ? { item: '', nodes: key, columns: '', itemNodeKey: '', nodesindexes: key ? String(selected) : '', preSelectedItem: '' }
+      : { item: key ? 'TEXT' : '', nodes: '', columns: '', itemNodeKey: key, nodesindexes: '', preSelectedItem: '' };
+    document.getElementById('tree#C9').setAttribute('lsdata', JSON.stringify({ '34': { SID: '${T}', Type: 'GuiTree', nodeindexes: [0].concat(idx), selectionState: S23 ? sel : undefined } }));
+  }
   function draw() {
     var ls = lines(), first = bar.pos - 1, rows = '';
     if (first > Math.max(0, ls.length - SHOW)) { first = Math.max(0, ls.length - SHOW); bar.pos = first + 1; }
@@ -80,11 +98,11 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
       rows += '<tr iidx="' + i + '" role="row"' + aria + ' style="height:25px">' + cell(i, ls[i], i === selected) + '</tr>';
     }
     document.getElementById('ROWS').innerHTML = rows;
-    // Web GUI gives the selected node the focus back after a round trip.
+    // Web GUI gives the selected node the focus back after a round trip; on S/4HANA 2023 the focus stays on the page.
     var back = selected >= 0 && document.querySelector('[data-node="' + selected + '"]');
-    if (back) back.focus();
-    var idx = ls.map(function (l) { return [l.n.key, l.n.kids ? 1 : 2, l.lv - 1, 'true']; });
-    document.getElementById('tree#C9').setAttribute('lsdata', JSON.stringify({ '34': { SID: '${T}', Type: 'GuiTree', nodeindexes: [0].concat(idx) } }));
+    if (back && !S23) back.focus();
+    if (S23 && document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    writeLs();
     var sb = { '0': first + 1, '1': Math.max(1, ls.length - SHOW + 1), '2': 1, '3': SHOW, '7': true, '10': ls.length };
     if (MODE !== 'nok5') sb['6'] = 'tree#C9';
     document.getElementById('tree#C9_vscroll').setAttribute('lsdata', JSON.stringify(sb));
@@ -105,6 +123,8 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
     if (tv) {
       selected = Number(tv.getAttribute('data-node'));
       note('select ' + lines()[selected].n.key);
+      // Simplification: real Web GUI may write the selection only with the next round trip; the s23 tests read it after one.
+      writeLs();
       Array.from(document.querySelectorAll('td[subct=HIC]')).forEach(function (td) { td.classList.toggle('urST4Sel2', td.contains(tv)); });
     }
   });
@@ -142,7 +162,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     await context?.close();
   });
 
-  for (const mode of ["s4", "ecc", "nok5", "class", "aria"]) {
+  for (const mode of ["s4", "ecc", "s23", "s23menu", "nok5", "class", "aria"]) {
     test(`${mode}: folders read [+]/[-], leaves bare, and the tree's line counts its lines`, async () => {
       await show(mode);
       const v = await look();
@@ -189,12 +209,60 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(await logged()).toEqual(["open 02 1 3"]);
   });
 
-  test("Right and Left on the focused node expand and collapse it", async () => {
-    await show("nok5");
-    await act({ do: "tree", node: "02 1 2", how: "select" });
-    expect(await act({ do: "key", key: "Right" })).toContain("tree expand 02 1 2");
-    expect(await act({ do: "key", key: "Left" })).toContain("tree collapse 02 1 2");
-    expect(await logged()).toEqual(["exp 02 1 2", "col 02 1 2"]);
+  for (const mode of ["nok5", "s23", "s23menu"])
+    test(`${mode}: Right and Left on the focused node expand and collapse it`, async () => {
+      await show(mode);
+      await act({ do: "tree", node: "02 1 2", how: "select" });
+      expect(await act({ do: "key", key: "Right" })).toContain("tree expand 02 1 2");
+      // S/4HANA 2023: the round trip of the expand left the focus on the page; the node SAP holds as selected gets Left.
+      expect(await act({ do: "key", key: "Left" })).toContain("tree collapse 02 1 2");
+      expect(await logged()).toEqual(["exp 02 1 2", "col 02 1 2"]);
+    });
+
+  test("s23: Right on a node SAP preselected says so; on a selected leaf it answers, and nothing reaches the tree", async () => {
+    await show("s23");
+    // SPRO opens with the guide's top node selected, and the focus on the page.
+    await page.evaluate(() => {
+      const w = window as unknown as { selected: number; writeLs: () => void };
+      w.selected = 0;
+      w.writeLs();
+    });
+    expect(await act({ do: "key", key: "Left" })).toContain("key ArrowLeft on node 01 1 1 (the node SAP holds as selected; the focus is on no node): tree collapse 01 1 1");
+    await show("s23");
+    await act({ do: "tree", node: "02 1 3", how: "select" });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const r = await act({ do: "key", key: "Right" });
+    expect(r).toContain("key ArrowRight on node 02 1 3 (the node SAP holds as selected; the focus is on no node): node 02 1 3 has no children");
+    expect(r).toContain('"how":"select"');
+    expect(await logged()).toEqual([]);
+  });
+
+  test("s23: Right in a field, or with no node selected, is not given to the tree", async () => {
+    await show("s23");
+    await page.focus("#ToolbarOkCode");
+    expect(await act({ do: "key", key: "Right" })).not.toContain("tree expand");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await act({ do: "key", key: "Right" })).not.toContain("tree expand");
+    expect(await logged()).toEqual([]);
+  });
+
+  test("s23menu: the node reads, is found by its text and is clicked on its text, not on the placeholder", async () => {
+    await show("s23menu");
+    const v = await look();
+    expect(v).not.toContain("Empty");
+    expect(await act({ do: "tree", path: ["Implementation Guide", "Area 4"], how: "select" })).toContain("02 1 4");
+    expect(await all()).toEqual(["select 02 1 4"]);
+    // A real "Empty" in a node's text stays, before or after the placeholder (review of the 2023 fix).
+    await page.evaluate(() => {
+      const tv = (i: number) => document.querySelector(`[data-node="${i}"]`) as HTMLElement;
+      tv(1).textContent = "Empty Area 2";
+      tv(3).textContent = "Empty Area 4";
+      const ph = tv(3).closest("tr")?.querySelector("[data-emptytext]")?.closest("td");
+      if (ph) ph.parentElement?.appendChild(ph);
+    });
+    const w = await look();
+    expect(w).toContain("    [+] Empty Area 2  {node 02 1 2}");
+    expect(w).toContain("    [+] Empty Area 4 (selected)  {node 02 1 4}");
   });
 
   test("icon: no state anywhere: the view says so, expand clicks the icon, a path is walked by what the click drew", async () => {
@@ -265,7 +333,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
       const judged = await webguiAssessInFrame(f(), action);
       return [JSON.stringify(a), judged.risk, decide(off, action, judged, false, false).run];
     };
-    for (const mode of ["s4", "nok5", "none"]) {
+    for (const mode of ["s4", "s23", "s23menu", "nok5", "none"]) {
       await show(mode);
       for (const a of [
         { id: SHORT, do: "tree", node: "02 1 4", how: "expand" },
