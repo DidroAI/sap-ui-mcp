@@ -12,6 +12,7 @@
  *   hint    each text view also holds hidden text for screen readers before the node's text
  *   named   the node state only in sStatus; no nodeindexes; the tree does not name its scrollbar, which names the
  *           tree in sScrolledElementId, and whose object does not say where it is (only its lsdata does)
+ * Modes combine with "+" ("held+named").
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -29,10 +30,11 @@ const ROOT = "User Menu for TESTER";
 const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synthetic</title><style>table{border-collapse:collapse;border-spacing:0}td{padding:0;line-height:16px}</style></head><body>
 <div id="cuaheader" lsdata="{1:'SAP\\x20Easy\\x20Access\\x20-\\x20User\\x20Menu'}">SAP Easy Access - User Menu</div>
 <input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:{ModalNo:0,SID:'wnd[0]/tbar[0]/okcd',Type:'GuiOKCodeField'}}">
-<div id="tree#C7" ct="STCS" ${mode === "named" ? "" : 'vsbid="tree#C7_vscroll"'} style="width:600px;height:240px;overflow:hidden"><table role="presentation"><tbody id="ROWS"></tbody></table></div>
+<div id="tree#C7" ct="STCS" ${mode.split("+").includes("named") ? "" : 'vsbid="tree#C7_vscroll"'} style="width:600px;height:240px;overflow:hidden"><table role="presentation"><tbody id="ROWS"></tbody></table></div>
 <div id="tree#C7_vscroll" ct="SCB" scd="VERTICAL" class="lsScrollbar lsScrollbar--vertical" style="width:12px;height:200px">&nbsp;</div>
 <script>
   var MODE = ${JSON.stringify(mode)};
+  function has(m) { return MODE.split('+').indexOf(m) >= 0; }
   var SHOW = 8;
   function node(key, text, kids) { return { key: key, text: text, kids: kids || null, open: false }; }
   function leaves(prefix, k, n) { var out = []; for (var i = 1; i <= n; i++) out.push(node(prefix + (k + i), 'Report ' + i)); return out; }
@@ -53,11 +55,11 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
   // One line: the hierarchy cell as FPS03 draws it (named lsdata), the melting group of SAP Easy Access.
   function row(i, l, hidden, copy) {
     var n = l.n, folder = !!n.kids, st = folder ? (n.open ? 'EXPANDED' : 'COLLAPSED') : 'INDENT';
-    var all = MODE !== 'named', act = folder ? (n.open ? 'HICCOL' : 'HICEXP') : '';
+    var all = !has('named'), act = folder ? (n.open ? 'HICCOL' : 'HICEXP') : '';
     var cellLs = { x: 0, sStatus: st };
     var icon = '<span tabindex="0" role="none"' + (folder ? ' data-toggle="' + i + '"' : '') + ' class="lsSTStatusImg lsMirrorRtl' + (folder ? ' lsSTStatusIcon' + (all ? (n.open ? ' urSTExpOp' : ' urSTExpClo') : '') : '') + ' urCursorClickable" style="display:inline-block;width:24px;height:16px"></span>';
     var tvLs = { sText: n.text, bWrapping: false, bUsedInSapTable: true, sCustomData: { ctmenu: true, focusable: 'X' } };
-    var hint = MODE === 'hint' ? '<span style="display:none">' + (folder ? 'Folder ' : 'Transaction ') + '</span>' : '';
+    var hint = has('hint') ? '<span style="display:none">' + (folder ? 'Folder ' : 'Transaction ') + '</span>' : '';
     var style = hidden ? ' style="display:none"' : ' style="height:25px"';
     return '<tr iidx="' + i + '" role="row"' + (n.key ? ' dddata="' + n.key + '#1#1#1"' : '') + style + (copy ? ' data-copy="1"' : '') + '>'
       + '<td id="tree#C7#' + (i + 1) + '#1" subct="HIC" lsdata="' + esc(JSON.stringify(cellLs)) + '" lsmatrixrowindex="' + (copy ? 900 + i : i) + '" lsmatrixcolindex="0"'
@@ -82,25 +84,25 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
       var hidden = i < first || i >= first + SHOW;
       now[i] = row(i, ls[i], true, false);
       out += row(i, ls[i], hidden, false);
-      if (MODE === 'dup' && ls[i].n.key) out += row(i, ls[i], true, true);
+      if (has('dup') && ls[i].n.key) out += row(i, ls[i], true, true);
       // The nodes of a collapsed folder, held below it without a size (and without a line of their own).
-      if (MODE === 'held' && ls[i].n.kids && !ls[i].n.open) ls[i].n.kids.forEach(function (c) { out += row(i, { n: c, lv: ls[i].lv + 1 }, true, true); });
+      if (has('held') && ls[i].n.kids && !ls[i].n.open) ls[i].n.kids.forEach(function (c) { out += row(i, { n: c, lv: ls[i].lv + 1 }, true, true); });
     }
     // Rows past the last line, from an earlier draw: left in the page.
-    if (MODE === 'stale') Object.keys(drawn).forEach(function (k) { if (Number(k) >= ls.length) { out += drawn[k]; now[k] = drawn[k]; } });
+    if (has('stale')) Object.keys(drawn).forEach(function (k) { if (Number(k) >= ls.length) { out += drawn[k]; now[k] = drawn[k]; } });
     drawn = now;
     document.getElementById('ROWS').innerHTML = out;
     var idx = ls.map(function (l) { return [l.n.key || 'Root', l.n.kids ? 1 : 2, l.lv - 1]; });
     var treeLs = { '34': { SID: '${T}', Type: 'GuiTree' } };
-    if (MODE !== 'named') treeLs['34'].nodeindexes = [0].concat(idx);
+    if (!has('named')) treeLs['34'].nodeindexes = [0].concat(idx);
     document.getElementById('tree#C7').setAttribute('lsdata', JSON.stringify(treeLs));
     document.getElementById('tree#C7_vscroll').setAttribute('lsdata', JSON.stringify({ iValue: first + 1, iMaximum: Math.max(1, ls.length - SHOW + 1), iMinimum: 1, iLargeChange: SHOW, sScrolledElementId: 'tree#C7', bShowScrollTip: true, iItemCount: ls.length }));
   }
   // Web GUI's scrollbar object knows its page size; in the named mode only the lsdata says it.
-  function UCF_Scrollbar() { this.pos = 1; if (MODE !== 'named') this.iLargeChange = SHOW; }
+  function UCF_Scrollbar() { this.pos = 1; if (!has('named')) this.iLargeChange = SHOW; }
   UCF_Scrollbar.prototype.onmouseup = function () {};
   UCF_Scrollbar.prototype.scrollToPosition = function (n) { this.pos = n; note('scroll ' + (n - 1)); draw(); };
-  if (MODE !== 'named') {
+  if (!has('named')) {
     UCF_Scrollbar.prototype.iGetFirstVisibleItem = function () { return this.pos; };
     UCF_Scrollbar.prototype.iGetMaxScrollTo = function () { return Math.max(1, lines().length - SHOW + 1); };
   }
@@ -224,6 +226,26 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
     expect(await act({ do: "scroll", to: "next" })).toContain("rows 6 to 13 of 14");
     // A leaf, by its sStatus INDENT, is one.
     expect(await fails({ do: "tree", node: "0000000020", how: "expand" })).toContain("has no children");
+  });
+
+  test("held+named: without nodeindexes, a node's own row keeps its line over a row of a closed folder (review)", async () => {
+    await show("held+named");
+    await act({ do: "tree", node: "0000000013", how: "expand" });
+    await act({ do: "scroll", to: "next" });
+    expect(await fails({ do: "tree", path: ["Favorites"], how: "expand" })).toContain("ok: tree expand along Favorites: node Favo");
+    expect(await logged()).toEqual(["exp 0000000013", "exp Favo"]);
+  });
+
+  test("lsdata text: \\u escapes in single-quoted lsdata are read; an empty one gives way to the text shown (review)", async () => {
+    await show("fps03");
+    await page.evaluate(() => {
+      const tv = (key: string) => document.querySelector(`tr[dddata^="${key}#"] [data-node]`) as HTMLElement;
+      tv("0000000021").setAttribute("lsdata", "{0:'Tools\\x20\\u00e4ndern'}");
+      tv("0000000021").textContent = "Tools \u00e4ndern";
+      tv("0000000013").setAttribute("lsdata", '{"sText":""}');
+    });
+    expect(await fails({ do: "tree", path: [ROOT, "Tools \u00e4ndern"], how: "select" })).toContain("ok: tree select 0000000021");
+    expect(await fails({ do: "tree", path: [ROOT, "Reports"], how: "select" })).toContain("ok: tree select 0000000013");
   });
 
   test("guard: the walk and the tree verbs stay reads with writes off; a double-click on a transaction keeps its judgement", async () => {

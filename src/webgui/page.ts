@@ -1968,7 +1968,7 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
       keys[Number(t.getAttribute("iidx"))] ||
       "";
     // Of several rows the page holds for a node (GitHub #273: S/4HANA 2023 FPS03 keeps rows that are no line of the
-    // tree), the drawn one, else the one on the line the tree indexes the node on, else the last one.
+    // tree), the drawn one, else the one on the line the tree indexes the node on, else the first one.
     const frame = root.getBoundingClientRect();
     const onScreen = (t: Element) => {
       const r = (t.querySelector("td[subct='HIC']") ?? t).getBoundingClientRect();
@@ -1978,7 +1978,7 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
       const k = keys[Number(t.getAttribute("iidx"))];
       return !!k && k.replace(/\s+/g, "") === keyOf(t).replace(/\s+/g, "");
     };
-    const pick = (hits: Element[]) => hits.find(onScreen) ?? hits.find(indexed) ?? hits.at(-1);
+    const pick = (hits: Element[]) => hits.find(onScreen) ?? hits.find(indexed) ?? hits[0];
     // A node key; failing that, the node's text as the view shows it.
     const tr =
       pick(rows.filter((t) => keyOf(t) === want)) ??
@@ -2171,14 +2171,20 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   const lsText = (e: Element): string | undefined => {
     const m = /[{,]\s*["']?(?:0|sText)["']?\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/.exec(e.getAttribute("lsdata") ?? "");
     if (!m) return undefined;
+    // \xHH and \uHHHH as Web GUI writes them (umlauts, accents), then any other escaped character as itself.
+    const unesc = (x: string) =>
+      x
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_x, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_x, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\(.)/g, "$1");
     if (m[1] !== undefined) {
       try {
         return strip(JSON.parse(`"${m[1]}"`) as string);
       } catch {
-        return strip(m[1]);
+        return strip(unesc(m[1]));
       }
     }
-    return strip((m[2] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_x, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1"));
+    return strip(unesc(m[2] ?? ""));
   };
   // An element's text without the placeholders inside it.
   const PLACEHOLDER = "[data-emptytext='true'],[class*='--emptytext']";
@@ -2202,7 +2208,7 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
     // cell also holds hidden help for screen readers, and on 2023 an "Empty" placeholder before an SAP Easy Access node's text.
     const said = Array.from(hic.querySelectorAll("[ct='TV'],a[ct='LN']"))
       .filter((e) => !e.matches(PLACEHOLDER))
-      .map((e) => (e.getAttribute("ct") === "TV" ? lsText(e) : undefined) ?? ownText(e))
+      .map((e) => (e.getAttribute("ct") === "TV" ? lsText(e) : undefined) || ownText(e))
       .filter(Boolean);
     const dd = strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "");
     held.push({
@@ -2223,9 +2229,10 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   for (const r of held) {
     if (!r.drawn && !Number.isNaN(lines) && r.at >= lines) continue;
     const had = best.get(r.at);
-    // Of the rows on one line: the one whose node the tree indexes there, else the one drawn, else the last one held.
-    const rank = (x: TreeRow & { dd: string }) => (agree(x) ? 2 : 0) + (x.drawn ? 1 : 0);
-    if (!had || rank(r) >= rank(had)) best.set(r.at, r);
+    // Of the rows on one line: the one drawn, else the one whose node the tree indexes there, else the first one held
+    // (Web GUI adds rows after those it keeps).
+    const rank = (x: TreeRow & { dd: string }) => (x.drawn ? 2 : 0) + (agree(x) ? 1 : 0);
+    if (!had || rank(r) > rank(had)) best.set(r.at, r);
   }
   const lined = [...best.values()].sort((x, y) => x.at - y.at);
   const rows: TreeRow[] = [];

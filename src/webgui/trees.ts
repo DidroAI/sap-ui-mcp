@@ -40,8 +40,8 @@ export function childrenOf(rows: TreeRow[], parent: TreeRow | undefined, total =
 export function nodeNamed(pool: TreeRow[], text: string): TreeRow | TreeRow[] | undefined {
   const want = norm(text);
   for (const fits of [(t: string) => t === want, (t: string) => t.startsWith(want), (t: string) => t.includes(want)]) {
-    // Rows of one node (the same key) are that node once.
-    const hits = pool.filter((r, i) => (fits(norm(r.text)) || norm(r.key) === want) && !(r.key && pool.slice(0, i).some((x) => x.key === r.key)));
+    // Rows of one node (the same key and text) are that node once.
+    const hits = pool.filter((r, i) => (fits(norm(r.text)) || norm(r.key) === want) && !(r.key && pool.slice(0, i).some((x) => x.key === r.key && x.text === r.text)));
     if (hits.length === 1) return hits[0];
     if (hits.length > 1) return hits;
   }
