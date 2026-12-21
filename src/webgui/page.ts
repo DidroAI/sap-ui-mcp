@@ -205,19 +205,51 @@ export function extractLook(limits: {
       /Type:'GuiComboBox'/.test(el.getAttribute("data-ls") ?? "");
     return !list && i.readOnly === true;
   };
+  /**
+   * A tree node's state from its hierarchy cell: "+" collapsed, "-" expanded, "" a leaf, "?" not readable. Web GUI
+   * writes it in several places, and which ones a release and theme fill differs (GitHub #273): key 5 of the
+   * cell's lsdata, the action its expander runs (altaction, acf: HICEXP expands, HICCOL collapses), aria-expanded,
+   * the expander icon's class (urSTExpClo closed, urSTExpOp open), the cell's st ("-" closed, "+" open).
+   */
+  const nodeState = (hic: Element | undefined): string => {
+    if (!hic) return "?";
+    const ls = `${hic.getAttribute("data-ls") ?? ""} ${hic.getAttribute("lsdata") ?? ""}`;
+    const k5 = /[{,]\s*"?5"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
+    if (k5 === "EXPANDED") return "-";
+    if (k5 === "COLLAPSED") return "+";
+    if (k5 === "INDENT" || k5 === "LEAF") return "";
+    const inCell = [hic, ...Array.from(hic.querySelectorAll("[acf],[altaction],[aria-expanded],[class]"))];
+    const acts = inCell.map((e) => `${e.getAttribute("altaction") ?? ""} ${e.getAttribute("acf") ?? ""}`).join(" ");
+    if (/\bHICEXP\b/.test(acts)) return "+";
+    if (/\bHICCOL\b/.test(acts)) return "-";
+    const tr = hic.closest("tr");
+    const aria = [tr, ...inCell].map((e) => e?.getAttribute("aria-expanded")).find((v) => v === "true" || v === "false");
+    if (aria) return aria === "true" ? "-" : "+";
+    const cls = inCell.map((e) => e.getAttribute("class") ?? "").join(" ");
+    if (/\burSTExpClo\b|\blsSTStatusIcon--collapsed\b/.test(cls)) return "+";
+    if (/\burSTExpOp\b|\blsSTStatusIcon--expanded\b/.test(cls)) return "-";
+    const st = hic.getAttribute("st");
+    if (st === "-") return "+";
+    if (st === "+") return "-";
+    return "?";
+  };
   const scrollInfo = (domId: string) => {
-    // The scrollbar names its control's DOM id in key 6 (tree#105 written tree\x23105).
-    const sb = Array.from(document.querySelectorAll("[ct='SCB']")).find(
+    // The control names its vertical scrollbar (vsbid); else the scrollbar names its control's DOM id in key 6
+    // (tree#105 written tree\x23105), quoted either way (GitHub #273).
+    const named = document.getElementById(document.getElementById(domId)?.getAttribute("vsbid") ?? "");
+    const owner6 = (ls: string) => unesc(/[{,]\s*"?6"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls)?.slice(1).find((x) => x !== undefined) ?? "");
+    const sb = (named?.getAttribute("ct") === "SCB" ? named : undefined) ?? Array.from(document.querySelectorAll("[ct='SCB']")).find(
       (e) =>
-        prop(e.getAttribute("data-ls") ?? "", 6) === domId &&
-        !/5:'HORIZONTAL'/.test(e.getAttribute("data-ls") ?? ""),
+        owner6(e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "") === domId &&
+        !/HORIZONTAL/.test(e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? ""),
     );
-    const ls = sb?.getAttribute("data-ls") ?? "";
+    const ls = sb?.getAttribute("data-ls") ?? sb?.getAttribute("lsdata") ?? "";
+    const num = (k: number) => Number(new RegExp(`[{,]\\s*"?${k}"?\\s*:\\s*(\\d+)`).exec(ls)?.[1] ?? NaN);
     // Key 0 is the first row shown, counted from 1.
-    const pos = Number(/[{,]0:(\d+)/.exec(ls)?.[1] ?? NaN);
+    const pos = num(0);
     return {
-      total: Number(/[{,]10:(\d+)/.exec(ls)?.[1] ?? NaN),
-      visible: Number(/[{,]3:(\d+)/.exec(ls)?.[1] ?? NaN),
+      total: num(10),
+      visible: num(3),
       first: Number.isNaN(pos) ? 0 : Math.max(0, pos - 1),
     };
   };
@@ -955,6 +987,8 @@ export function extractLook(limits: {
         // scrollbar's lsdata keeps the line SAP drew first (bench 2026-12-12: SE80 and SM59 read "first 0" after a scroll).
         let firstShown = Infinity;
         let lastShown = -1;
+        // Whether any node's state could be read: when none could, the view says so instead of showing every node as a leaf.
+        let stateKnown = false;
         for (const [, row] of m.rows) {
           if (!inView(row.tr, m.box)) continue;
           const key =
@@ -965,9 +999,9 @@ export function extractLook(limits: {
             cells.find(([, td]) => td.getAttribute("subct") === "HIC")?.[1] ??
             cells[0]?.[1];
           const depth = Number(hier?.getAttribute("lv") ?? 0);
-          const st = prop(hier?.getAttribute("data-ls") ?? "", 5);
-          const state =
-            st === "EXPANDED" ? "[-] " : st === "COLLAPSED" ? "[+] " : "";
+          const st = nodeState(hier && hier.getAttribute("subct") === "HIC" ? hier : undefined);
+          if (st !== "?") stateKnown = true;
+          const state = st === "-" ? "[-] " : st === "+" ? "[+] " : "";
           let text: string;
           if (columns >= 0) {
             const vals: string[] = [];
@@ -1011,11 +1045,15 @@ export function extractLook(limits: {
           `${sid}  tree  ${nodes.length} nodes shown${(() => {
             // A tree longer than its frame: the scrollbar counts its lines. The nodes listed are the ones on screen.
             const sc = scrollInfo(el.id);
+            // Without a scrollbar that counts its lines, the nodes the tree indexes (nodeindexes) count them.
+            if (Number.isNaN(sc.total) && keyOf.size > nodes.length) sc.total = keyOf.size;
             const first = Number.isFinite(firstShown) ? firstShown : sc.first;
             return !Number.isNaN(sc.total) && sc.total > nodes.length
               ? ` of ${sc.total} (rows ${first} to ${lastShown >= first ? lastShown : first + nodes.length - 1} on screen; scroll for the others; an action on any node scrolls to it)`
               : "";
-          })()}${itemsNote}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}`,
+          })()}${itemsNote}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}${
+            nodes.length && !stateKnown ? `; which nodes have children cannot be read on this page (no [+]/[-]): "how":"expand" clicks a node's expander` : ""
+          }`,
         );
         for (const n of nodes.slice(0, limits.tree)) out(modal, n);
         break;
@@ -1987,9 +2025,23 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   cell!.setAttribute("data-sap-act", "cell");
   // Hierarchy cell: the expander icon and the node text.
   const hic = inRow.find((td) => td.getAttribute("subct") === "HIC");
-  const exp = hic?.querySelector(
-    "[acf*='EXP'],[acf*='COL'],[class*='Exp'],[class*='Col']",
-  );
+  // The icon itself where the page marks it (its class, its aria state), else what runs the expand or collapse
+  // (acf, the cell's altaction). Not [class*='Col']: urColorTxtStandard is the node's text, whose click only selects (#273).
+  const sized2 = (e: Element | null | undefined) => {
+    const r = e?.getBoundingClientRect();
+    return !!r && r.width > 0 && r.height > 0;
+  };
+  const exp = hic
+    ? ([
+        ".urSTExpClo,.urSTExpOp,[class*='urSTExp'],.lsSTStatusIcon--collapsed,.lsSTStatusIcon--expanded",
+        "[aria-expanded]",
+        "[acf='HICEXP'],[acf='HICCOL'],[acf*='EXP'],[acf*='COL']",
+      ]
+        .map((q) => Array.from(hic.querySelectorAll(q)).find(sized2))
+        .find(Boolean) ??
+      Array.from(hic.querySelectorAll(".lsSTStatusIcon,.lsSTStatusImg")).find(sized2) ??
+      (/HIC(EXP|COL)/.test(hic.getAttribute("altaction") ?? "") ? Array.from(hic.querySelectorAll(".lsSTHierarchicalSpace")).find(sized2) : undefined))
+    : undefined;
   exp?.setAttribute("data-sap-act", "expander");
   return "ok";
 }
@@ -2002,7 +2054,7 @@ export interface TreeRow {
   depth: number;
   /** The node's own text: its hierarchy cell's, without the texts of other columns. */
   text: string;
-  /** "+" collapsed, "-" expanded, "" a leaf. */
+  /** "+" collapsed, "-" expanded, "" a leaf, "?" not readable on this page (GitHub #273). */
   state: string;
   /** Drawn in the tree's frame (Web GUI keeps lines it scrolled away from in the page, without a size). */
   drawn: boolean;
@@ -2014,7 +2066,30 @@ export interface TreeRow {
  * has none). For a walk down a path of node texts and for what an expand
  * showed (reader.ts). A text when there is no such tree.
  */
-export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number } | string {
+export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; known: boolean } | string {
+  // The same reading as extractLook's (each page function closes over nothing).
+  const nodeState = (hic: Element | undefined): string => {
+    if (!hic) return "?";
+    const ls = `${hic.getAttribute("data-ls") ?? ""} ${hic.getAttribute("lsdata") ?? ""}`;
+    const k5 = /[{,]\s*"?5"?\s*:\s*['"]([A-Za-z_]+)['"]/.exec(ls)?.[1]?.toUpperCase();
+    if (k5 === "EXPANDED") return "-";
+    if (k5 === "COLLAPSED") return "+";
+    if (k5 === "INDENT" || k5 === "LEAF") return "";
+    const inCell = [hic, ...Array.from(hic.querySelectorAll("[acf],[altaction],[aria-expanded],[class]"))];
+    const acts = inCell.map((e) => `${e.getAttribute("altaction") ?? ""} ${e.getAttribute("acf") ?? ""}`).join(" ");
+    if (/\bHICEXP\b/.test(acts)) return "+";
+    if (/\bHICCOL\b/.test(acts)) return "-";
+    const tr = hic.closest("tr");
+    const aria = [tr, ...inCell].map((e) => e?.getAttribute("aria-expanded")).find((v) => v === "true" || v === "false");
+    if (aria) return aria === "true" ? "-" : "+";
+    const cls = inCell.map((e) => e.getAttribute("class") ?? "").join(" ");
+    if (/\burSTExpClo\b|\blsSTStatusIcon--collapsed\b/.test(cls)) return "+";
+    if (/\burSTExpOp\b|\blsSTStatusIcon--expanded\b/.test(cls)) return "-";
+    const st = hic.getAttribute("st");
+    if (st === "-") return "+";
+    if (st === "+") return "-";
+    return "?";
+  };
   const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
     const out: RegExpExecArray[] = [];
     const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
@@ -2037,7 +2112,6 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number }
     const at = Number(tr.getAttribute("iidx"));
     const hic = tr.querySelector("td[subct='HIC']");
     if (!hic || Number.isNaN(at)) continue;
-    const st = /[{,]5:'(EXPANDED|COLLAPSED)'/.exec(hic.getAttribute("data-ls") ?? "")?.[1];
     const r = hic.getBoundingClientRect();
     // The node's text: its text views and text links (S/4HANA's cell also holds hidden help for screen readers).
     const said = Array.from(hic.querySelectorAll("[ct='TV'],a[ct='LN']"))
@@ -2048,12 +2122,21 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number }
       key: strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "") || (keys[at] ?? ""),
       depth: Number(hic.getAttribute("lv") ?? 0),
       text: said.length ? said.join(" ") : strip(hic.textContent ?? ""),
-      state: st === "EXPANDED" ? "-" : st === "COLLAPSED" ? "+" : "",
+      state: nodeState(hic),
       drawn: r.height > 0 && r.bottom > box.top + 2 && r.top < box.bottom - 2,
     });
   }
   rows.sort((x, y) => x.at - y.at);
-  return { rows, total: Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0) };
+  // A node the page says nothing of: a leaf when the tree says it of other nodes; when it says it of none, a node
+  // whose next line is deeper is open (its children are drawn), and the others stay unknown ("?").
+  const known = rows.some((r) => r.state !== "?");
+  rows.forEach((r, i) => {
+    if (r.state !== "?") return;
+    const next = rows[i + 1];
+    if (next && next.at === r.at + 1 && next.depth > r.depth) r.state = "-";
+    else if (known) r.state = "";
+  });
+  return { rows, total: Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0), known };
 }
 
 /**
@@ -2431,17 +2514,32 @@ export function scrollControl(a: { sid: string; to: number | string; px?: number
   const unesc = (x: string) =>
     x.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
   const sideways = a.to === "right" || a.to === "left" || a.to === "leftmost" || a.to === "rightmost";
-  const bar = Array.from(document.querySelectorAll("[ct='SCB']")).find((e) => {
-    const ls = e.getAttribute("data-ls") ?? "";
-    const owner = unesc(/[{,]6:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "");
-    const horizontal = /5:'HORIZONTAL'/.test(ls);
-    return owner === root.id && horizontal === sideways && (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
-  });
+  const shown = (e: Element) => (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
+  const isTree = /Type:'GuiTree'/.test(root.getAttribute("data-ls") ?? "");
+  // The control names its scrollbars (vsbid, hsbid); else a scrollbar names its control in key 6, quoted either way.
+  // A tree's own vertical bar counts even when the theme hides it until hovered (GitHub #273).
+  const named = document.getElementById(root.getAttribute(sideways ? "hsbid" : "vsbid") ?? "");
+  const bar =
+    (named?.getAttribute("ct") === "SCB" && (shown(named) || (isTree && !sideways)) ? named : undefined) ??
+    Array.from(document.querySelectorAll("[ct='SCB']")).find((e) => {
+      const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
+      const m = /[{,]\s*"?6"?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(ls);
+      const owner = unesc(m?.[1] ?? m?.[2] ?? "");
+      const horizontal = /HORIZONTAL/.test(ls);
+      return owner === root.id && horizontal === sideways && shown(e);
+    });
   // A list's scrollbar that counts nothing (no key 10: the reader says "all rows shown") is drawn on a list that does
   // not scroll: VKM1 on S/4HANA, where "rows" failed with "the scrollbar could not be read" (SAP-127).
   const counts = (e: Element) => /[{,]"?10"?:\d/.test(e.getAttribute("data-ls") ?? "") || /[{,]"?10"?:\d/.test(e.getAttribute("lsdata") ?? "");
   if (!bar || (!sideways && /Type:'ABAPLIST'/.test(root.getAttribute("data-ls") ?? "") && !counts(bar))) {
     if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
+    // A tree that indexes more nodes than it draws has more lines: without its scrollbar that is said, not "nothing to scroll".
+    if (isTree) {
+      const indexed = (/nodeindexes:\[(.*?)\]\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "").split("],[").filter((x) => /'/.test(x)).length;
+      const cells = Array.from(root.querySelectorAll("td[subct='HIC']"));
+      const drawn = cells.filter((td) => td.getBoundingClientRect().height > 0).length;
+      if (indexed > drawn || cells.length > drawn) return `the scrollbar of ${a.sid} could not be found on this page, so it was not scrolled (${Math.max(indexed, cells.length)} nodes, ${drawn} drawn)`;
+    }
     // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
     // scrolled (FD10N, bench FIN-03). The row asked for is brought into the page's view, for a screenshot.
     const grid = /Type:'GuiGridView'/.test(root.getAttribute("data-ls") ?? "");
@@ -2498,7 +2596,7 @@ export function scrollControl(a: { sid: string; to: number | string; px?: number
     return moved;
   }
   const ls = bar.getAttribute("lsdata") ?? "";
-  const num = (k: number) => Number(new RegExp(`[{,]"?${k}"?:(-?\\d+)`).exec(ls)?.[1] ?? NaN);
+  const num = (k: number) => Number(new RegExp(`[{,]\\s*"?${k}"?\\s*:\\s*(-?\\d+)`).exec(ls)?.[1] ?? NaN);
   const asNumber = (f: (() => number) | undefined) => {
     try {
       const v = f?.call(live);
@@ -2616,4 +2714,26 @@ export function markWindowClose(): boolean {
   if (!x || x.offsetWidth <= 0) return false;
   x.setAttribute("data-sap-act", "close");
   return true;
+}
+
+/**
+ * The tree node that has the keyboard focus (a node just selected keeps it): the tree's id and the node's key,
+ * for Right and Left, which open and close a node in SAP GUI but do nothing in a Web GUI tree (GitHub #273).
+ * Undefined when the focus is not on a node of a tree.
+ */
+export function focusedTreeNode(): { sid: string; node: string } | undefined {
+  const a = document.activeElement;
+  const tree = a?.closest("[data-ls*=\"Type:'GuiTree'\"]");
+  const tr = a?.closest("tr[iidx]");
+  if (!tree || !tr || !tree.contains(tr)) return undefined;
+  const ls = tree.getAttribute("data-ls") ?? "";
+  const sid = (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
+  const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
+  const keys: string[] = [];
+  const g = /\['((?:[^'\\]|\\.)*)',/g;
+  const idx = /nodeindexes:\[(.*?)\]\]/.exec(ls)?.[1] ?? "";
+  for (let m = g.exec(idx); m; m = g.exec(idx)) keys.push(strip(m[1] ?? ""));
+  const at = Number(tr.getAttribute("iidx"));
+  const node = strip((tr.getAttribute("dddata") ?? "").split("#")[0] ?? "") || (keys[at] ?? "");
+  return sid && node ? { sid, node } : undefined;
 }

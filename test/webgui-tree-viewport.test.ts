@@ -126,7 +126,8 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
   test("expand of a node off screen: the tree scrolls to it and its expander is clicked", async () => {
     await show();
     await leave(0);
-    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K022", how: "expand" })).toContain("tree expand K022");
+    // The page's expander only notes the click (it does not open the node): the answer says so, and claims no expand.
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K022", how: "expand" })).toContain("clicked the expander of K022, but it still reads collapsed");
     expect(await logged()).toEqual(["scroll 22", "exp K022"]);
   });
 
