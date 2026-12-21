@@ -11,7 +11,7 @@ import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen, DiagTreeNode } from "../../src/diag/screen.js";
 import { MAX_TEXT } from "../../src/diag/text.js";
 import { diagView } from "../../src/diag/view.js";
-import { cpuMs } from "../cpu.js";
+import { cpuMs } from "../helpers/cpu.js";
 import { END, elem, elementList, idItem, message, Queue, queueAnswer, RESET, rfcCall, rfcItem, screenHead, sizedItem, title, u32 } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
@@ -249,7 +249,8 @@ describe("bounded work: what one message makes the decoder do", () => {
         [1, message([...screenHead({ title: "Tree" }), rfcItem(6, treeCall(chain(40_000, 80_000), "15")), END], { compress: true })],
       ]).screens;
     });
-    // Before, each node looked for its relative among all its siblings and moved the rest: 80,000 squared.
+    // Before, each node looked for its relative among all its siblings and moved the rest: 80,000 squared, 4-7 s of CPU on a dev box.
+    // Now about 0.4 s there (0.6 s with the machine loaded); CPU time leaves out a busy runner's descheduling.
     expect(ms).toBeLessThan(1500);
     const nodes = treeOf(screens[0]);
     expect(nodes.length).toBe(80_000);

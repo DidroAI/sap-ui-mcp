@@ -9,7 +9,7 @@
  * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count.
  *
  * Masking runs on what goes out, never on what the guard reads: a driver's `look` and `assess` are unchanged, so
- * every verdict is the same with and without the list (test/mask-guard.test.ts). The masker:
+ * every verdict is the same with and without the list (test/guard/mask.test.ts). The masker:
  * - replaces the value of a listed field, cell or column in each view line with MASKED (`text`);
  * - learns each value it hid (3 characters or longer) and hides it wherever it appears again: a window title, the
  *   status bar, a note, a list line it could not place;

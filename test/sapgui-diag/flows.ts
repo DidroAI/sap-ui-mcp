@@ -1,6 +1,6 @@
 /**
  * DIAG tasks as agents run them, end to end and without SAP, for the token
- * probe (test/dev/diag-tokens.ts) and the answer-shape tests
+ * probe (scripts/dev/diag-tokens.ts) and the answer-shape tests
  * (answer-shape.test.ts). The real decoder (src/diag) reads the screens of
  * synthetic traffic (test/diag/scenarios.ts), and some screens are given as
  * the decoder would; the real traffic tracker, driver and MCP server answer an

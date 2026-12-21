@@ -17,8 +17,9 @@ contract(webgui);
 
 const ENTRY = `wnd[0]/usr/ctxt${ORDER_EN.entry.field.name}`;
 
+// The tests below open a tab and a fake SAP of their own each (openWebGui): they run at once.
 describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
-  test("Enter is over when SAP's answer is drawn: the next look is the new screen, with no note that SAP still works", async () => {
+  test.concurrent("Enter is over when SAP's answer is drawn: the next look is the new screen, with no note that SAP still works", async () => {
     const world = new WebGuiWorld(ORDER_EN, "entry");
     world.answerMs = 900;
     const o = await openWebGui(ORDER_EN, "entry", world);
@@ -36,17 +37,20 @@ describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
     }
   }, 30_000);
 
-  test("a look while SAP still works on a step says the screen is from before it; the SDK reads again until it is over", async () => {
+  test.concurrent("a look while SAP still works on a step says the screen is from before it; the SDK reads again until it is over", async () => {
     const o = await openWebGui(ORDER_EN, "display");
     const sap = await connect(withPollMs({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 }, 5));
     try {
       await o.page.evaluate(() => {
         (window as unknown as { stuck: boolean }).stuck = true;
+      });
+      expect(await o.driver.look({ compact: true })).toEndWith(STILL_WORKING);
+      // The step ends 200 ms after that look, not 200 ms after it began: a look slowed by a loaded machine still sees it.
+      await o.page.evaluate(() => {
         setTimeout(() => {
           (window as unknown as { stuck: boolean }).stuck = false;
         }, 200);
       });
-      expect(await o.driver.look({ compact: true })).toEndWith(STILL_WORKING);
       const screen = await sap.screen();
       expect(screen.title).toBe(ORDER_EN.display.title);
       expect(screen.text).not.toContain(STILL_WORKING);
@@ -57,7 +61,7 @@ describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
   }, 30_000);
 });
 
-/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/webgui-table-rows.test.ts. */
+/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/webgui/table-rows.test.ts. */
 const T = "wnd[0]/usr/tblZITEMS";
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
 const VIRTUAL = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
@@ -105,7 +109,7 @@ describe.skipIf(!CHROME)("Web GUI: virtualized rows", () => {
   }
   const want = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => [from + i, String((from + i + 1) * 10), `M-${from + i}`]);
 
-  test("the view has the rows Web GUI drew, and says how many the table has", async () => {
+  test.concurrent("the view has the rows Web GUI drew, and says how many the table has", async () => {
     const o = await open();
     try {
       const g = parseGrid(await o.driver.look({ compact: true, id: "tblZITEMS" }), T);
@@ -117,7 +121,7 @@ describe.skipIf(!CHROME)("Web GUI: virtualized rows", () => {
     }
   }, 30_000);
 
-  test("rows beyond those drawn are read by scrolling, each once and in order; the table is left where it was", async () => {
+  test.concurrent("rows beyond those drawn are read by scrolling, each once and in order; the table is left where it was", async () => {
     const o = await open();
     try {
       await o.driver.act(normalizeAction({ do: "scroll", id: "tblZITEMS", to: 7 }));
@@ -129,7 +133,7 @@ describe.skipIf(!CHROME)("Web GUI: virtualized rows", () => {
     }
   }, 30_000);
 
-  test("the SDK reads a cell of a row that is not drawn", async () => {
+  test.concurrent("the SDK reads a cell of a row that is not drawn", async () => {
     const o = await open();
     const sap = await connect(withPollMs({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 }, 5));
     try {

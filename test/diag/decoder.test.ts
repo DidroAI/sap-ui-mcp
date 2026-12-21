@@ -1,6 +1,14 @@
+/**
+ * The DIAG decoder on synthetic traffic (./build.ts): a classic screen, steps and modes, function keys read whole,
+ * popups, lists and their pages, table controls, and the controls of SAP's control framework.
+ */
 import { describe, expect, test } from "bun:test";
+import { normalizeAction } from "../../src/core/action.js";
+import { layoutColumns } from "../../src/diag/classic.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
+import type { DiagScreen, DiagTable } from "../../src/diag/screen.js";
+import { assessDiag } from "../../src/sapgui-diag/index.js";
+import { position } from "../../src/sapgui-diag/plan.js";
 import { idItem, areaSize, elem, elementList, areaLevel, areaName, END, keys, listCell, listHead, menus, message, Queue, queueAnswer, sessionInfo, RESET, rfcCall, rfcItem, screenHead, scrollState, windowStart, tabList, tableControl, tabstripHeader, title } from "./build.js";
 
 /** A decoder fed with server messages (or [direction, bytes] pairs); the screens it gave. */
@@ -276,6 +284,51 @@ describe("DiagDecoder: steps and modes", () => {
   });
 });
 
+/**
+ * DIAG: the function keys are "read whole" (DiagWindow.keysRead) only when every entry of their item was read. The
+ * guard trusts a missing F8 as "not active" only then (sapgui-diag assessDiag). Synthetic traffic (build.ts).
+ */
+describe("DIAG: function keys read whole", () => {
+  function screens(...msgs: Buffer[][]): DiagScreen[] {
+    const decoder = new DiagDecoder();
+    const out: DiagScreen[] = [];
+    decoder.onScreen = (s) => void out.push(s);
+    for (const items of msgs) decoder.push(1, message(items));
+    return out;
+  }
+
+  const F8 = normalizeAction({ do: "key", key: 8 });
+  const KEYS: [number, string, string?][] = [
+    [3, "Back", "Back   (F3)"],
+    [5, "Refresh", "Refresh   (F5)"],
+  ];
+
+  test("every entry read: keysRead, and an F8 not among them is not active", () => {
+    const [s] = screens([...screenHead(), keys(4, KEYS), END]);
+    expect(s?.windows[0]?.keysRead).toBe(true);
+    expect(assessDiag(s as DiagScreen, F8).reason).toBe("key 8: F8 is not active on this screen");
+  });
+  test("a key item cut short (a damaged entry after F5): not read whole, and F8 with no words is a write", () => {
+    const whole = keys(4, KEYS);
+    // The same item with a broken entry at its end: the reader stops there.
+    const body = Buffer.concat([whole.subarray(7), Buffer.from([0x00, 0x05, 1, 2, 3])]);
+    const cut = idItem(0x0b, 4, body, true);
+    const [s] = screens([...screenHead(), cut, END]);
+    expect(s?.windows[0]?.keys.map((k) => k.vkey)).toEqual([3, 5]);
+    expect(s?.windows[0]?.keysRead).toBeUndefined();
+    expect(assessDiag(s as DiagScreen, F8).risk).toBe("commit");
+  });
+  test("only the toolbar read: F8 missing proves nothing", () => {
+    const [s] = screens([...screenHead(), keys(3, KEYS), END]);
+    expect(s?.windows[0]?.keysRead).toBeUndefined();
+    expect(assessDiag(s as DiagScreen, F8).risk).toBe("commit");
+  });
+  test("a window sent again without its keys keeps them and keysRead", () => {
+    const out = screens([...screenHead(), keys(4, KEYS), END], [windowStart({ update: true }), END]);
+    expect(out[1]?.windows[0]?.keysRead).toBe(true);
+  });
+});
+
 describe("DiagDecoder: popup, list, table control", () => {
   test("a modal popup with a list over the main window", () => {
     const popup = [
@@ -359,6 +412,42 @@ describe("DiagDecoder: popup, list, table control", () => {
     ]);
     expect(t?.rows[1]?.cells.map((c) => c.input)).toEqual([true, true, true, true, false]);
     expect(t?.rows[2]?.cells.every((c) => c.hidden && c.text === "")).toBe(true);
+  });
+});
+
+/**
+ * A classic list (ME2L, FBL5N) says with each page the line it starts at: ME2L's 54 lines came as pages
+ * from 0, 25 and 50 (captured 2026-11-25). The decoder read only the count, so every page looked like
+ * the first: a scroll answered "did not move with SAP's page key" while the list had moved, and a look
+ * with rows never got past the first page (S/4's P2P-05: 26 steps against scripting's 4).
+ */
+describe("a classic list's pages", () => {
+  const page = (first: number) => message([...screenHead({ tcode: "ME2L", program: "RM06EL00", dynpro: "0120" }), ...listHead(54, first, 25), ...listCell(1, 1, "PO"), ...listCell(3, 1, `line ${first}`), ...listCell(4, 1, `line ${first + 1}`), END]);
+
+  describe("a classic list's page", () => {
+    test("the first line on show and the lines on show are read", () => {
+      const d = new DiagDecoder();
+      d.push(1, page(25));
+      const list = d.screen()?.windows[0]?.list;
+      expect(list).toMatchObject({ totalRows: 54, firstRow: 25, visibleRows: 25 });
+      expect(position({ kind: "list", window: d.screen()?.windows[0] as never, id: "list" })).toEqual({ first: 25, visible: 25, total: 54 });
+    });
+    test("the next page moves it", () => {
+      const d = new DiagDecoder();
+      d.push(1, page(0));
+      expect(d.screen()?.windows[0]?.list?.firstRow).toBe(0);
+      d.push(1, page(50));
+      expect(d.screen()?.windows[0]?.list?.firstRow).toBe(50);
+    });
+  });
+
+  describe("the view of a list's later page", () => {
+    test("says the line it starts at", async () => {
+      const { diagView } = await import("../../src/diag/view.js");
+      const d = new DiagDecoder();
+      d.push(1, page(25));
+      expect(diagView(d.screen() as never).split("\n")).toContain("list  54 rows, 3 on show from line 25");
+    });
   });
 });
 
@@ -691,5 +780,31 @@ describe("table-control cells of a type that is not a field", () => {
       ["other", "Odd"],
     ]);
     expect(screens[0]?.unread?.some((u) => u.includes("table cell element type 119"))).toBe(true);
+  });
+});
+
+/**
+ * A table control scrolled sideways (FB50's items after the cursor moved right, 2026-11-25): SAP's scroll
+ * item names the first column on show after the fixed ones (9, Assignment), and the table's description
+ * the fixed columns (5: Status to Amount, left of SAP GUI's divider). The fixed ones stay where they were;
+ * the others start at that column; those between are out of view.
+ */
+describe("columns of a table control scrolled sideways", () => {
+  const widths = [1, 10, 10, 7, 17, 16, 2, 15, 1, 18, 10, 10, 3, 4, 6, 4, 4, 1, 10];
+  const table = (first?: number) =>
+    ({ name: "TABLE", program: "SAPLFSKB", title: "", row: 11, col: 1, width: 120, height: 8, columns: widths.map((w, i) => ({ index: i, position: i, name: `C${i}`, title: `T${i}`, width: w, col: 0, visible: false })), rows: [], fixedColumns: 5, ...(first ? { firstColumn: first } : {}), path: [] }) as unknown as DiagTable;
+  const shown = (t: DiagTable) => t.columns.filter((c) => c.visible).map((c) => `${c.name}@${c.col}`);
+
+  test("not scrolled: from the left edge, as far as the table's width", () => {
+    const t = table();
+    layoutColumns(t);
+    expect(shown(t)).toEqual(["C0@3", "C1@5", "C2@16", "C3@27", "C4@35", "C5@53", "C6@70", "C7@73", "C8@89", "C9@91", "C10@110"]);
+  });
+  test("scrolled to column 9: the fixed five on show, 9 on placed after them", () => {
+    const t = table(9);
+    layoutColumns(t);
+    // Only the fixed ones count as on show: where SAP GUI puts the others is not sure (ME21N).
+    expect(shown(t)).toEqual(["C0@3", "C1@5", "C2@16", "C3@27", "C4@35"]);
+    expect(t.columns[9]?.col).toBe(53);
   });
 });

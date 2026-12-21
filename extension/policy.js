@@ -1,6 +1,6 @@
 // The extension's policy: which CDP commands, sites and network events the
 // relay may reach. Plain functions, no chrome.* call, so that test/ can run
-// them (test/extension-policy.test.ts); background.js holds the state and
+// them (test/browser/extension/policy.test.ts); background.js holds the state and
 // calls them.
 
 // ---------------------------------------------------------------- commands

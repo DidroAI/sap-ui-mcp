@@ -8,10 +8,9 @@ import { describe, expect, test } from "bun:test";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { type Action, ActionError } from "../../src/core/types.js";
-import type { Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Screen } from "../../src/sapgui/facts.js";
 import { behindPopup } from "../../src/sapgui/popup.js";
+import { on } from "../helpers/sapgui-one-screen.js";
 
 const STRIP = "wnd[0]/usr/tabsTABSTRIP_HEAD";
 const TBL = "wnd[0]/usr/tblZITEMS";
@@ -57,24 +56,6 @@ function screen(popup: "modal" | "amodal" | "none"): Screen {
       ],
     });
   return s;
-}
-
-async function on(s: Screen) {
-  const acts: unknown[] = [];
-  const host: Transport = {
-    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
-      if (op === "screen") return structuredClone(s) as T;
-      if (op === "describe") return { found: false } as T;
-      if (op === "act") {
-        acts.push(params.action);
-        return { done: true } as T;
-      }
-      throw new HostError(`UNKNOWN_OP: ${op}`);
-    },
-    close() {},
-  };
-  const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
-  return { d, acts };
 }
 
 async function refusal(d: { act(a: Action): Promise<string> }, a: Action): Promise<string> {

@@ -108,6 +108,29 @@ describe("a set whose text cursor never came", () => {
   });
 });
 
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("a dropdown entry chosen without a function code", () => {
+  const dd = { kind: "dropdown", name: "ZHDR-TYPE", text: "", key: "", valueList: "0123456789ABCDEF0123456789ABCDEF", row: 3, col: 20, width: 12, input: true, hidden: false, path: [], etype: 130 } as never;
+  test("is kept as typed by its key, also a key with a space", async () => {
+    const f = fakeDriver(screen([win({ elements: [dd] })]), [{ key: "A 1", value: "Alpha" }, { key: "B", value: "Beta" }]);
+    await f.d.act({ do: "combo", id: "ZHDR-TYPE", key: "A 1" });
+    expect((f.typed.get(0) ?? []).map((t) => (t as { value: string }).value)).toEqual(["A 1"]);
+  });
+});
+
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("the input host's POPUP error", () => {
+  test("is told as a popup SAP GUI drew itself, by its code", async () => {
+    const { HostError } = await import("../../src/sapgui/host.js");
+    const f = fakeDriver(screen([win({ elements: [{ kind: "field", name: "ZHDR-NOTE", text: "", row: 1, col: 20, width: 10, input: true, hidden: false, path: [], etype: 130 } as never] })]), [], undefined, {
+      act: () => {
+        throw new HostError("POPUP: SAP GUI shows another window first");
+      },
+    });
+    await expect(f.d.act({ do: "set", id: "ZHDR-NOTE", value: "x" })).rejects.toThrow("a popup this reader did not get from the traffic");
+  });
+});
+
 describe("a caret on another row of the same table", () => {
   const [px, py] = at(12, 21, 13);
   const below = (y: number) => `the text cursor did not come to this point: nothing was typed (caret at ${px},${y + CELLS.ch})`;
@@ -194,6 +217,38 @@ describe("read-only refusals", () => {
     const err = await f.d.act({ do: "set", id: "ZPOS-LGORT[1]", value: "0002" }).catch((e: Error) => e.message);
     expect(err).not.toContain("status bar");
     expect(err).toContain("ZPOS-LGOBE");
+  });
+});
+
+/**
+ * MIGO keeps a key in a read-only field and takes it typed into the field beside it, which shows the text
+ * (GOITEM-LGORT "0001" read-only, GOITEM-LGOBE open: round 1, P2P-01, 2026-11-26: eight tries on LGORT, and S/4's
+ * INV-02 the same with GODYNPRO-MATNR). A set into a read-only field names the open field next to it.
+ */
+describe("set into a read-only field", () => {
+  const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: true, hidden: false, path: ["DETAIL"], etype: 130, ...e }) as DiagElement;
+  const w = { index: 0, modal: false, title: "Goods Receipt", program: "SAPLMIGO", dynpro: "0001", size: { rows: 20, cols: 124 }, menus: [], toolbar: [], keys: [], elements: [el({ kind: "label", name: "", text: "Stor. Location", row: 13, col: 2, input: false }), el({ name: "GOITEM-LGOBE", row: 13, col: 16, width: 16 }), el({ name: "GOITEM-LGORT", row: 13, col: 33, width: 4, input: false, text: "" }), el({ name: "GOITEM-WERKS", row: 12, col: 33, width: 4, input: false }), el({ name: "GODYNPRO-MAKTX", row: 15, col: 16, width: 40 }), el({ name: "GODYNPRO-MATNR", row: 16, col: 16, width: 18, input: false })], tabstrips: [], tables: [], controls: [], containers: [] } as unknown as DiagWindow;
+  const s = { mode: 0, step: 1, session: {}, windows: [w] } as DiagScreen;
+  const AREA: [number, number, number, number] = [8, 128, 1264, 571];
+  const CELLS = cellMetrics(AREA, { rows: 20, cols: 124 }, { cw: 8, ch: 27 });
+  const geo: Geometry = { at: (win, row, col, width = 1) => cellPoint(AREA, win.size, row, col, width, CELLS), cells: CELLS, controls: [] };
+
+  test("names the field beside it that takes input", () => {
+    const a = { do: "set", id: "GOITEM-LGORT", value: "0001" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow("field GOITEM-LGORT is read-only. The field beside it that takes input is GOITEM-LGOBE (SAP may take the key typed there)");
+  });
+  test("or the one right above it (S/4's MIGO)", () => {
+    const a = { do: "set", id: "GODYNPRO-MATNR", value: "RM20" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow("The field above it that takes input is GODYNPRO-MAKTX");
+  });
+  test("or on its row, one of the same structure whose name starts alike (MIGO's detail, laid out apart)", () => {
+    const far = { ...s, windows: [{ ...w, elements: [el({ name: "GOITEM-LGOBE", row: 20, col: 26, width: 16 }), el({ name: "GOITEM-LGORT", row: 20, col: 57, width: 4, input: false })] }] } as DiagScreen;
+    const a = { do: "set", id: "GOITEM-LGORT", value: "0001" };
+    expect(() => planPlain(far, a, resolveTarget(far, a), geo)).toThrow("The field beside it that takes input is GOITEM-LGOBE");
+  });
+  test("says nothing more when no open field is beside it", () => {
+    const a = { do: "set", id: "GOITEM-WERKS", value: "1000" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow(/^field GOITEM-WERKS is read-only\.$/);
   });
 });
 

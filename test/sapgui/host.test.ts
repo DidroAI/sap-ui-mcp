@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { HostError, HostTimeout, MAX_TIMEOUT_MS, parsePolicy, PsHost, READ_TIMEOUT_MS } from "../../src/sapgui/host.js";
 
@@ -164,9 +165,14 @@ describe("closing the host", () => {
   test("a free host exits by itself, without waiting for the grace", async () => {
     const host = newHost();
     const { pid } = await host.request<Pong>("ping");
+    const child = (host as unknown as { child: ChildProcess }).child;
     const t0 = Date.now();
-    await host.close(5000);
-    expect(Date.now() - t0).toBeLessThan(2000);
+    await host.close(20_000);
+    // It ended on its own once its stdin closed (exit code 0), not by the kill at the end of the grace.
+    expect(child.signalCode).toBeNull();
+    expect(child.exitCode).toBe(0);
+    // Well before the grace: a generous bound, as ending a bun child can take seconds when every core is busy.
+    expect(Date.now() - t0).toBeLessThan(10_000);
     expect(alive(pid)).toBe(false);
   }, START);
   test("closing a host never started is done at once", async () => {

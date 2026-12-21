@@ -79,3 +79,14 @@ describe("keyboard host: the wheel and the dropdown", () => {
     expect(lib).toContain("if ($null -ne $caret) { @{ done = $true; caret = $caret } } else { @{ done = $true } }");
   });
 });
+
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("input host", () => {
+  test("buttons reads the frame of a session window it checked (Session-Windows), as every other op", async () => {
+    const { readFileSync } = await import("node:fs");
+    const lib = readFileSync(new URL("../../src/sapgui-diag/ps/input-lib.ps1", import.meta.url), "utf8");
+    const op = lib.split("\n").find((l) => l.includes("$op -eq 'buttons'")) ?? "";
+    expect(op).toContain("Session-Windows ([long]$req['session'])");
+    expect(op).not.toContain("[IntPtr][long]$req['session']");
+  });
+});

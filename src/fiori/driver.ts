@@ -229,7 +229,7 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
     .replace(/^id=/, "");
   // biome-ignore lint/suspicious/noExplicitAny: UI5 controls
   type C = any;
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
@@ -2509,6 +2509,9 @@ export class FioriDriver implements Driver {
     }
   }
 
+  /** How long open with a key waits for the app to start (ui5DeepLink), then for its list's filter bar (ui5FilterList). Tests shorten them. */
+  keyWaitMs = { start: 20_000, filter: 10_000 };
+
   /**
    * After open with a key: the object's page, its route read from the app (ui5DeepLink), in display mode; else
    * the app's list filtered by the key (ui5FilterList). The address opened is judged again first: only navigation
@@ -2516,7 +2519,7 @@ export class FioriDriver implements Driver {
    */
   private async openObject(app: string, key: string | Record<string, string>): Promise<string> {
     const top = this.page.mainFrame();
-    const until = Date.now() + 20_000;
+    const until = Date.now() + this.keyWaitMs.start;
     let link: DeepLink = { wait: true };
     while ("wait" in link && Date.now() < until) {
       link = await within(top.evaluate(ui5DeepLink, { intent: app, key }), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
@@ -2546,7 +2549,7 @@ export class FioriDriver implements Driver {
     const values = "why" in link && link.values ? link.values : {};
     const search = typeof key === "string" ? key : undefined;
     let f: Awaited<ReturnType<typeof ui5FilterList>> = { wait: true };
-    const by = Date.now() + 10_000;
+    const by = Date.now() + this.keyWaitMs.filter;
     while ("wait" in f && Date.now() < by) {
       f = await within(top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) }), 15_000, { why: "the filter bar did not answer within 15 s" });
       if ("wait" in f) await this.page.waitForTimeout(500);

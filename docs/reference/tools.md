@@ -37,7 +37,7 @@ Source: [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/se
 [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts)
 and [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts).
 The parameter tables below are the tools' input schemas: a test
-([`test/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/docs-reference.test.ts))
+([`test/repo/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/repo/docs-reference.test.ts))
 compares this page with what the server lists over MCP, by default, with
 the extension, with `SAP_RECORD_TOOLS=on` and with `SAP_CODE_TOOLS=on`. Older clients can still call
 `sap_code_library`, `sap_code_save` and `sap_code_test`: they are the

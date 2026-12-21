@@ -8,7 +8,7 @@ Each SAP method has the same small contract here. Each business expectation is w
 | Windows scripting | [`methods/sapgui.ts`](methods/sapgui.ts): a fake of the PowerShell host. It answers with SAP GUI scripting facts and moves between screens. | `src/sapgui` driver, view and assess |
 | DIAG | [`methods/diag.ts`](methods/diag.ts): synthetic DIAG messages ([`../diag/build.ts`](../diag/build.ts)) and a fake input host. | `src/diag` decoder and view, `src/sapgui-diag` driver |
 | Web GUI | [`methods/webgui.ts`](methods/webgui.ts): synthetic Web GUI pages in headless Chrome, with a fake SAP behind their POSTs. | `src/webgui` reader, actions and waits |
-| Fiori | [`methods/fiori.ts`](methods/fiori.ts): a fake tab that runs the in-page functions on a stand-in for UI5 ([`../fiori-fixtures.ts`](../fiori-fixtures.ts)). | `src/fiori` driver, `ui5.ts` and risk rules |
+| Fiori | [`methods/fiori.ts`](methods/fiori.ts): a fake tab that runs the in-page functions on a stand-in for UI5 ([`../helpers/fiori-fixtures.ts`](../helpers/fiori-fixtures.ts)). | `src/fiori` driver, `ui5.ts` and risk rules |
 
 The business data is in [`scenario.ts`](scenario.ts): one sales order, in English and in German. It has
 header fields (one of them blank), a status message, items, the same items filtered, and the "save
@@ -108,10 +108,10 @@ Two wrong answers are not pinned yet:
   by message.
 
 Every other fixed wrong answer in `CHANGELOG.md` and the git log already has a test where it was
-fixed. For example: `test/sapgui/live-faults.test.ts`, `test/webgui-waits.test.ts`,
-`test/webgui-s4.test.ts`, `test/fiori-live2.test.ts`, `test/diag/*`, `test/sapgui-diag/*`,
-`test/rows-numbering.test.ts`, `test/bench-reading.test.ts`, `test/registry.test.ts` and
-`test/server.test.ts`.
+fixed. For example: `test/sapgui/table.test.ts`, `test/webgui/waits.test.ts`,
+`test/webgui/s4.test.ts`, `test/fiori/answers.test.ts`, `test/diag/*`, `test/sapgui-diag/*`,
+`test/core/rows-numbering.test.ts`, `test/webgui/lists.test.ts`, `test/core/registry.test.ts` and
+`test/server/server.test.ts`.
 
 ## Lab smoke set
 

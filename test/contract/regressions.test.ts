@@ -21,7 +21,7 @@ import { parseScreen } from "../../src/record/screen.js";
 import { parseGrid } from "../../src/sdk/locators.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { cookieIdentity } from "../../src/webgui/screen.js";
-import { devToolsActivePort } from "../devtools-port.js";
+import { devToolsActivePort } from "../helpers/devtools-port.js";
 import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, tableControl } from "../diag/build.js";
 import { openDiag } from "./methods/diag.js";
 import { SapGuiWorld } from "./methods/sapgui.js";

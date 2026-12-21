@@ -23,17 +23,19 @@ import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
 import { hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
-import { wdaIdle, wdaMark } from "./idle.js";
+import { wdaIdle, wdaMark, wdaPageWaits } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
 import { wdaFind } from "./view.js";
 
 /** How long a click or typing may wait for its element. */
 const CLICK_MS = 8000;
+/** CLICK_MS, or what a test set for its page (idle.ts wdaWait.pages). */
+const clickMs = (frame: Frame): number => wdaPageWaits(frame).clickMs ?? CLICK_MS;
 /**
  * Clicks do not wait for a navigation Playwright thinks they scheduled: the round trip is waited for by idle.ts,
  * which counts a navigation's request too (a click waited the whole CLICK_MS there under load in tests, and failed).
  */
-const CLICK = { timeout: CLICK_MS, noWaitAfter: true } as const;
+const clickOptions = (frame: Frame) => ({ timeout: clickMs(frame), noWaitAfter: true }) as const;
 /** The most rounds of wheel turns one scroll takes to reach its row. */
 const SCROLL_TURNS = 40;
 /** After wheel turns: the table moves in the page at once; a request for more rows leaves within this time. */
@@ -62,7 +64,7 @@ async function click(frame: Frame): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
   try {
-    await loc.click(CLICK);
+    await loc.click(clickOptions(frame));
   } catch (e) {
     throw new ActionError(clickFailed(e as Error));
   }
@@ -143,8 +145,8 @@ async function dropTokens(frame: Frame, t: WdaTarget, tokens: string[]): Promise
       await markPart(frame, t, "input");
       const mark = wdaMark(frame);
       const loc = marked(frame);
-      await loc.click(CLICK);
-      await loc.fill("", { timeout: CLICK_MS });
+      await loc.click(clickOptions(frame));
+      await loc.fill("", { timeout: clickMs(frame) });
       await frame.page().keyboard.press("Backspace");
       await frame.page().keyboard.press("Backspace");
       await wdaIdle(frame, mark);
@@ -242,10 +244,10 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       const typed = async () => {
         const mark = wdaMark(frame);
         const loc = marked(frame);
-        await loc.click(CLICK);
-        await loc.fill(text, { timeout: CLICK_MS });
+        await loc.click(clickOptions(frame));
+        await loc.fill(text, { timeout: clickMs(frame) });
         // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action.
-        await loc.press("Tab", { timeout: CLICK_MS }).catch(async () => frame.page().keyboard.press("Tab"));
+        await loc.press("Tab", { timeout: clickMs(frame) }).catch(async () => frame.page().keyboard.press("Tab"));
         return wdaIdle(frame, mark);
       };
       const idle = removed ? await afterFirst(removed, typed) : await typed();
@@ -267,7 +269,7 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       if (!c.states.includes("f4")) throw new ActionError(`${what} has no value help.`);
       await markPart(frame, t, "input");
       const mark = wdaMark(frame);
-      await marked(frame).click(CLICK);
+      await marked(frame).click(clickOptions(frame));
       await frame.page().keyboard.press("F4");
       return `f4 on ${quote(c.label)}; ${await wdaIdle(frame, mark)}`;
     }
@@ -319,7 +321,7 @@ async function combo(frame: Frame, t: WdaTarget, wanted: string): Promise<string
   if (t.c.states.includes("read-only")) throw new ActionError(`dropdown ${t.id} is read-only.`);
   await markPart(frame, t, "input");
   const mark = wdaMark(frame);
-  await marked(frame).click(CLICK);
+  await marked(frame).click(clickOptions(frame));
   const opened = await wdaIdle(frame, mark);
   const m = await markPart(frame, t, "entry", { name: wanted }).catch(async (e: Error) => {
     await frame.page().keyboard.press("Escape");
@@ -410,7 +412,7 @@ async function scroll(frame: Frame, t: WdaTarget, to: unknown): Promise<string> 
     await frame.page().mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
     // A turn of the wheel moves a row, turns in a row up to two each: as many as the way is, the next turn corrects.
     for (let i = 0; i < Math.max(1, Math.ceil(Math.abs(rows) / 2)); i++) await frame.page().mouse.wheel(0, Math.sign(rows) * 100);
-    const idle = await wdaIdle(frame, mark, undefined, WHEEL_LEAD_MS);
+    const idle = await wdaIdle(frame, mark, undefined, wdaPageWaits(frame).wheelLeadMs ?? WHEEL_LEAD_MS);
     if (idle !== "idle") return `scroll ${t.id}: ${idle}`;
     m = await markPart(frame, t, "table");
     const n = m.shown ?? s;

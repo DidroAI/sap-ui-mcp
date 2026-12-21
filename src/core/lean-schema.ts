@@ -8,7 +8,7 @@
  * An `anyOf` stays an `anyOf`: a type list (`"type":["number","string"]`) is shorter, but some clients turn MCP
  * schemas into function-schema formats that do not take one, or keep only its first type.
  *
- * A value is valid against the result exactly when it is valid against the schema given (test/tool-diet.test.ts
+ * A value is valid against the result exactly when it is valid against the schema given (test/server/tool-diet.test.ts
  * checks both with the same validator). The schema given is not changed.
  */
 type Schema = Record<string, unknown>;

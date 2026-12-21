@@ -13,7 +13,7 @@ import type { Action, Driver, SessionInfo } from "../../../src/core/types.js";
 import { webguiView } from "../../../src/webgui/index.js";
 import { act, assess } from "../../../src/webgui/reader.js";
 import { WebGuiSession } from "../../../src/webgui/session.js";
-import { fastWebGuiSession, sharedChrome } from "../../shared-chrome.js";
+import { fastWebGuiSession, sharedChrome } from "../../helpers/shared-chrome.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Field, Items, Place, Scenario } from "../scenario.js";
 

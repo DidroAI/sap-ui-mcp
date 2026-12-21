@@ -9,9 +9,8 @@ import { asJudged, decide, policyFromEnv, UNSURE } from "../../src/core/guard.js
 import { normalizeAction } from "../../src/core/action.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Control, Screen } from "../../src/sapgui/facts.js";
+import { on } from "../helpers/sapgui-one-screen.js";
 
 const STRIP = "wnd[0]/usr/subSUB0:ZPROG:0010/tabsITEM_DETAIL";
 
@@ -42,25 +41,6 @@ const SCREEN: Screen = {
 
 const strip = SCREEN.windows[0]?.controls.find((c) => c.id === STRIP) as Control;
 const OFF = policyFromEnv({ SAP_WRITE: "off" });
-
-/** A driver over a host that always shows `screen`, and the actions it was sent. */
-async function on(screen: Screen) {
-  const acts: unknown[] = [];
-  const host: Transport = {
-    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
-      if (op === "screen") return structuredClone(screen) as T;
-      if (op === "describe") return { found: false } as T;
-      if (op === "act") {
-        acts.push(params.action);
-        return { done: true } as T;
-      }
-      throw new HostError(`UNKNOWN_OP: ${op}`);
-    },
-    close() {},
-  };
-  const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
-  return { d, acts };
-}
 
 /** What the server does: assess, decide under writes off on a window the user sees, act with the action judged. */
 async function serve(action: Action) {

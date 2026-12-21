@@ -436,6 +436,8 @@ export class WebGuiSession {
   lateMs = LATE_MS;
   /** How long to wait for a late POST when Enter required one (ms). */
   requirePostMs = QUEUE_MAX_MS;
+  /** How long the first try of a click that sends a request waits for its control (ms); the second waits the page's default (`clickForRoundtrip`). */
+  firstClickMs = 3000;
   /** Quiet period after traffic ends in a foreground tab (ms). */
   baseQuietMs = QUIET_MS;
   /** Initial pause before polling for idle (ms). */
