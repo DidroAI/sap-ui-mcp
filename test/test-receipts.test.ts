@@ -103,6 +103,20 @@ describe("test receipts", () => {
     expect(await cli(dir, undefined)).toBe(0);
     expect(await readdir(testReceiptsDir(state)).catch(() => [])).toEqual([]);
   });
+
+  test("test.only that leaves tests out writes none; every test marked only is a full run", async () => {
+    const { dir, state } = await folder();
+    const file = join(dir, "only.sap.ts");
+    const some = `${head}test.only("a", async () => {});\ntest("b", async () => { throw new Error("b"); });\n`;
+    await writeFile(file, some);
+    expect(await cli(dir, state)).toBe(0);
+    expect(await readTestReceipt(state, file, some)).toBeUndefined();
+    const { dir: dir2, state: state2 } = await folder();
+    const all = `${head}test.only("a", async () => {});\n`;
+    await writeFile(join(dir2, "all.sap.ts"), all);
+    expect(await cli(dir2, state2)).toBe(0);
+    expect(await readTestReceipt(state2, join(dir2, "all.sap.ts"), all)).toMatchObject({ latest: { status: "passed" } });
+  });
 });
 
 describe("library status", () => {

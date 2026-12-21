@@ -128,7 +128,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
   }
 
   const reps = reporters(config, { print, ...(o.traceHtml ? { traceHtml: o.traceHtml } : {}) });
-  // A run of a part of each file (--grep, some projects) or one that compares nothing (--update-locks) gives no receipt.
+  // A run of a part of each file (--grep, some projects) or one that compares nothing (--update-locks) gives no receipt; nor does one test.only narrowed (run.only).
   const partial = !!args.grep || args.updateLocks || (args.projects.length > 0 && config.projects.some((p) => !args.projects.includes(p.name)));
   const sources = new Map<string, string>();
   if (o.state && !partial)
@@ -153,7 +153,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
     return 1;
   }
   for (const r of reps) for (const f of await r.onEnd(run)) print(`  report: ${f}`);
-  if (o.state && !partial)
+  if (o.state && !partial && !run.only)
     await writeTestReceipts(o.state, run, sources).catch((e: unknown) => print(`  The result could not be saved for the library in ${testReceiptsDir(o.state as string)}: ${(e as Error).message}`));
   return run.ok ? 0 : 1;
 }

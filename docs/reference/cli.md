@@ -394,7 +394,8 @@ result is saved for the [library](#library) page. A failed run also writes
 `error-context.md` for an agent, and prints its path: the failing step, the
 screen at the failure, expected and actual, `SAP_WRITE`, and the next command to
 try. It goes next to the result (`replays/<name>-<hash>.error-context.md`); a
-later pass or PREPARED run removes it. Guide:
+later pass or PREPARED run removes it. When the failing step may have written, it
+says to check in SAP first, then to go on with `--from <step> --verify`. Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export
@@ -512,4 +513,4 @@ exception: a verify run from the PREPARED step saves passed or failed.
 
 `test` saves the last result of each test file there too (`tests/`): passed,
 failed, drift, or prepared, when, `SAP_WRITE`, and how many tests passed. A
-run with `--grep`, `--update-locks` or a part of the projects saves none.
+run with `--grep`, `--update-locks`, `test.only` or a part of the projects saves none.

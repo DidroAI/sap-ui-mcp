@@ -101,12 +101,6 @@ function fromTrace(t: SapTest | undefined): Pick<FailureContext, "last" | "scree
   return { ...(last.length ? { last } : {}), ...(shown?.screen ? { screen: shown.screen } : {}), ...(status ? { status } : {}) };
 }
 
-/** `expect(field ZORD-KUNNR).toHaveValue("2200"): got "1000" (waited 5000 ms)` -> expected and actual. */
-function expectParts(message: string): { expected: string; actual: string } | undefined {
-  const m = /^(expect\(.*?\)(?:\.not)?\.[^:]+): (.*?)(?: \(waited \d+ ms\))?$/m.exec(message);
-  return m ? { expected: m[1] as string, actual: m[2] as string } : undefined;
-}
-
 export interface TestContextOptions {
   /** "orders.sap.ts:12:5", when the stack says. */
   at?: string;
@@ -126,6 +120,12 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
   const steps = o.tracePath ? [`Read its steps: \`sap-ui-automation trace steps ${quote(o.tracePath)}\`.`] : [];
   const rerun = `Run it again alone: \`sap-ui-automation test ${quote(r.file)} --grep ${quote(regex(r.titlePath.join(" ") || r.title))}\`.`;
   const look = "Read the screen as it is now: `sap-ui-automation look`.";
+  // The run may have written: a second run could save it twice, so no command here runs the test again.
+  const wrote = r.attempts.at(-1)?.noRetry;
+  const again = wrote ? [] : [rerun];
+  const first = wrote
+    ? [`Do not run this test again yet: ${wrote}. Check in SAP first whether it saved (the screen above, then display the document). If it did, a new run saves a second one: ask the person before running it.`]
+    : [];
   const d = r.drift;
   if (d) {
     const step = `sap.step ${d.step ? `"${d.step}"` : "(outside any sap.step)"}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1}: \`${d.code}\`${d.site ? ` at ${d.site}` : ""}`;
@@ -140,21 +140,22 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
       screen: d.screen,
       ...(st ? { status: st } : {}),
       next: [
+        ...first,
         look,
         ...steps,
-        `If this screen is right now (other data, a branch the lock has not seen), add it to the lock: \`sap-ui-automation test ${quote(r.file)} --update-locks\`. If not, fix the step at ${d.site ?? "the line above"}.`,
-        rerun,
+        ...(wrote ? [] : [`If this screen is right now (other data, a branch the lock has not seen), add it to the lock: \`sap-ui-automation test ${quote(r.file)} --update-locks\`.`]),
+        `If this screen is wrong, fix the step at ${d.site ?? "the line above"}.`,
+        ...again,
       ],
     };
   }
   if (kind === "Refused")
-    return { ...base, where: "refused by the guard", next: ["Read the guard's reason above: the action did not run.", "Change the test so it does not need that action, or ask the person to do it."] };
-  if (kind === "TimeoutError") return { ...base, where: "timeout", next: [`${look} SAP may still be busy with the last action: wait until it is not.`, rerun] };
+    return { ...base, where: "refused by the guard", next: [...first, "Read the guard's reason above: the action did not run.", "Change the test so it does not need that action, or ask the person to do it."] };
+  if (kind === "TimeoutError") return { ...base, where: "timeout", next: [...first, `${look} SAP may still be busy with the last action: wait until it is not.`, ...again] };
   if (kind === "ExpectError") {
-    const p = expectParts(r.error?.message ?? "");
-    return { ...base, where: "check", ...(p ?? {}), next: [look, ...steps, `If SAP is right, change the expected value${o.at ? ` at ${o.at}` : ""}; if not, fix the step before the check.`, rerun] };
+    return { ...base, where: "check", ...(r.error?.parts ?? {}), next: [...first, look, ...steps, `If SAP is right, change the expected value${o.at ? ` at ${o.at}` : ""}; if not, fix the step before the check.`, ...again] };
   }
-  return { ...base, where: "error", next: [look, ...steps, rerun] };
+  return { ...base, where: "error", next: [...first, look, ...steps, ...again] };
 }
 
 /** The context of a failed replay of a recording. */
@@ -168,7 +169,12 @@ export function replayFailureContext(file: string, test: SapTest, r: ReplayResul
     return { ...base, where: "before step 1", error: r.aborted ?? "failed", next: [look, `Open the screen the recording starts on, then: \`sap-ui-automation replay ${quote(file)}\`.`] };
   const after = recorded?.after;
   const expected = [screenLabel(after), after?.title && `"${after.title}"`, statusText(after?.status) && `status ${statusText(after?.status)}`].filter(Boolean).join(", ");
+  const missed = failed.missed?.length ? { expected: failed.missed.map((m) => m.expected).join("; "), actual: failed.missed.map((m) => m.actual).join("; ") } : undefined;
   const refused = failed.phase === "refused";
+  const replayIt = `sap-ui-automation replay ${quote(file)}`;
+  // Steps that may have written: sending one again could save it twice.
+  const before = r.steps.filter((s) => s.mayHaveWritten && s.n !== failed.n).map((s) => s.n);
+  const earlier = before.length ? [`Step ${before.join(", ")} may have written to SAP: do not replay the recording from the start again before you have checked there, it could save twice.`] : [];
   return {
     ...base,
     where: refused ? "refused by the guard" : (failed.phase ?? "step"),
@@ -176,9 +182,17 @@ export function replayFailureContext(file: string, test: SapTest, r: ReplayResul
     step: `Step ${failed.n}: \`${failed.action ?? "(check only)"}\`${recorded?.note ? ` (${recorded.note})` : ""}`,
     ...(expected ? { expected: `the recorded screen: ${expected}` } : {}),
     actual: failed.failures[0] ?? "failed",
-    next: refused
-      ? ["Read the guard's reason above: the action did not run.", "Re-record the step without that action, or leave it to the person."]
-      : [look, `Put the session on the screen step ${failed.n} expects, then resume there: \`sap-ui-automation replay ${quote(file)} --from ${failed.n}\` (writes no receipt).`, "If the recording is wrong, record it again or edit the step's checks."],
+    ...missed,
+    next: failed.mayHaveWritten
+      ? [
+          `Step ${failed.n} may have written to SAP. Check there first whether it saved (the screen above, then display the document). Do not send step ${failed.n} again, alone or by replaying the recording, before you know: it could save twice.`,
+          look,
+          `If it saved: put the session on the screen step ${failed.n} led to, then \`${replayIt} --from ${failed.n} --verify\` judges that step without sending it and runs the steps after it.`,
+          "If it did not save, ask the person before sending it again. If the recording is wrong, edit the step's checks.",
+        ]
+      : refused
+      ? [...earlier, "Read the guard's reason above: the action did not run.", "Re-record the step without that action, or leave it to the person."]
+      : [...earlier, look, `Put the session on the screen step ${failed.n} expects, then resume there: \`${replayIt} --from ${failed.n}\` (writes no receipt).`, "If the recording is wrong, record it again or edit the step's checks."],
   };
 }
 

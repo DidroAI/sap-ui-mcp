@@ -6,6 +6,8 @@ export interface Verdict {
   ok: boolean;
   /** One line: what was expected and what is there. */
   text: string;
+  /** When it does not hold: what was expected and what is there, apart. */
+  missed?: { expected: string; actual: string };
   /** The id the control was found under, when it is not the recorded one. */
   relocated?: string;
 }
@@ -28,7 +30,9 @@ const show = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}...` : s);
 export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, string>): Verdict {
   const s = subject(screen, c);
   const expected = fill(c.value, vars);
-  if (s.actual === undefined) return { ok: false, text: `${s.name} is not on the screen; expected it to ${c.op === "equals" ? "be" : c.op === "contains" ? "contain" : "match"} "${expected}"` };
+  const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
+  const want = `${s.name} ${verb} "${expected}"`;
+  if (s.actual === undefined) return { ok: false, text: `${s.name} is not on the screen; expected it to ${c.op === "equals" ? "be" : c.op === "contains" ? "contain" : "match"} "${expected}"`, missed: { expected: want, actual: "it is not on the screen" } };
   let ok: boolean;
   if (c.op === "equals") ok = s.actual.trim() === expected.trim();
   else if (c.op === "contains") ok = s.actual.includes(expected);
@@ -39,11 +43,11 @@ export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, st
       return { ok: false, text: `"${expected}" is not a regular expression (${(e as Error).message})` };
     }
   }
-  const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
   const actual = c.check === "text" ? "" : ok && c.op === "equals" ? "" : ` (it is "${show(s.actual)}")`;
   return {
     ok,
-    text: ok ? `${s.name} ${verb} "${expected}"${actual}` : `${s.name} ${c.op === "equals" ? "is not" : c.op === "contains" ? "does not contain" : "does not match"} "${expected}"${actual}`,
+    text: ok ? `${want}${actual}` : `${s.name} ${c.op === "equals" ? "is not" : c.op === "contains" ? "does not contain" : "does not match"} "${expected}"${actual}`,
+    ...(ok ? {} : { missed: { expected: want, actual: c.check === "text" ? "the screen does not hold it" : `"${show(s.actual)}"` } }),
     ...(s.relocated ? { relocated: s.relocated } : {}),
   };
 }

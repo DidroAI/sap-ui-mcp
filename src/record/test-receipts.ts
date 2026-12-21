@@ -11,7 +11,7 @@
  * one drifted from its lock), else prepared when one stopped before a write
  * with writes off (never a pass), else passed; a file whose tests were all
  * skipped gets none. A partial run (--grep, a part of the projects,
- * --update-locks) writes none: it did not run the file as it is.
+ * test.only, --update-locks) writes none: it did not run the file as it is.
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";

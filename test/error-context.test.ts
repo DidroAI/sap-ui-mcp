@@ -12,8 +12,8 @@ import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/fo
 import { fileKey, fullPath, receiptsDir } from "../src/record/receipts.js";
 import { testCommand } from "../src/runner/cli.js";
 import { configFor } from "../src/runner/config.js";
-import { errorContextMarkdown, NO_WORKAROUND } from "../src/runner/error-context.js";
-import { runTests } from "../src/runner/run.js";
+import { errorContextMarkdown, NO_WORKAROUND, testFailureContext } from "../src/runner/error-context.js";
+import { runTests, type TestResult } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 import { tempDirs } from "./tmp.js";
 
@@ -124,6 +124,83 @@ describe("a failed runner test", () => {
   });
 });
 
+const SAVE = `await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11);`;
+
+describe("a failed test that may have written", () => {
+  test("after a save (check, drift, refused): the file gives no command that runs the test again, and says to check SAP first", async () => {
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ expectTimeout: 100, use: { write: "on" } }),
+      "a.sap.ts": `${head}
+test("check", async ({ sap }) => { ${SAVE} await expect(sap.status()).toContainText("nope"); });
+test("refused", { use: { blockTcodes: ["ZA03"] } }, async ({ sap }) => { ${SAVE} await sap.okcode("/nZA03"); });
+test("throws", async ({ sap }) => { ${SAVE} throw new Error("later"); });`,
+    });
+    const fake = new FakeSap();
+    const orders = fake.orders.size;
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
+    expect(fake.orders.size).toBe(orders + 3);
+    for (const t of r.tests) {
+      expect(t.status).toBe("failed");
+      const md = await readFile(t.errorContext as string, "utf8");
+      expect(md).toContain("Do not run this test again yet: it sent sap.key(11), which may have written to SAP");
+      expect(md).toContain("Check in SAP first");
+      expect(md).not.toContain("sap-ui-automation test");
+      expect(md).not.toContain("--update-locks");
+    }
+  });
+
+  test("drift and timeout with noRetry: no rerun and no --update-locks", () => {
+    const drift = { step: "Save", ordinal: 1, actionIndex: 0, code: "await sap.key(11);", phase: "landing", expected: { after: { transaction: "ZA01" } }, actual: { after: { transaction: "ZA01" } }, screen: "x" };
+    for (const noRetry of ["it sent sap.key(11), which may have written to SAP", undefined]) {
+      const base = { title: "t", titlePath: ["t"], file: "a.sap.ts", project: undefined, status: "failed", ms: 1, attempts: [{ status: "failed", ms: 1, ...(noRetry ? { noRetry } : {}) }] };
+      for (const r of [
+        { ...base, error: { name: "Drift", message: "d" }, drift },
+        { ...base, error: { name: "TimeoutError", message: "t" } },
+      ]) {
+        const next = testFailureContext(r as unknown as TestResult).next.join("\n");
+        expect(next.includes("sap-ui-automation test")).toBe(!noRetry);
+        expect(next.includes("Do not run this test again yet")).toBe(!!noRetry);
+      }
+    }
+  });
+});
+
+describe("a later run", () => {
+  test("a test that passes, or fails on fewer retries, keeps no old error-context.md; another test's file stays", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 100 }), "a.sap.ts": `${head}test("t", async ({ sap }) => { await sap.okcode("/nZA03"); if (process.env.SAP_ERRCTX_FAIL) throw new Error("x"); });` });
+    const run = async (retries: number) => (await runTests({ config: await configFor(dir), surfaces: [new FakeSap()], retries })).tests[0];
+    const other = join(dir, "sap-results", "other", "error-context.md");
+    await mkdir(dirname(other), { recursive: true });
+    await writeFile(other, "other");
+    process.env.SAP_ERRCTX_FAIL = "1";
+    try {
+      const plain = (await run(0))?.errorContext as string;
+      const retried = (await run(1))?.errorContext as string;
+      expect(retried).toContain("-retry1");
+      expect(existsSync(plain)).toBe(false);
+      expect(existsSync(retried)).toBe(true);
+      delete process.env.SAP_ERRCTX_FAIL;
+      expect((await run(0))?.status).toBe("passed");
+      expect(existsSync(retried)).toBe(false);
+      expect(existsSync(other)).toBe(true);
+    } finally {
+      delete process.env.SAP_ERRCTX_FAIL;
+    }
+  });
+});
+
+describe("expected and actual", () => {
+  test("a value with a colon is not split, in a step too", async () => {
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ expectTimeout: 100 }),
+      "a.sap.ts": `${head}test("t", async ({ sap }) => { await sap.okcode("/nZA03"); await sap.set("ctxtZORD-VBELN", "5000"); await sap.key(0); await sap.step("S", async () => { await expect(sap.field("ZORD-KUNNR")).toHaveValue("Status: 10:30"); }); });`,
+    });
+    const r = await runTests({ config: await configFor(dir), surfaces: [new FakeSap()] });
+    const md = await readFile(r.tests[0]?.errorContext as string, "utf8");
+    expect(md).toContain('- Expected: expect(control ZORD-KUNNR).toHaveValue("Status: 10:30")\n- Actual: the value is "2200"\n');
+  });
+});
+
 describe("the markdown", () => {
   test("SAP text cannot close its code fence or add a heading", () => {
     const md = errorContextMarkdown({ title: "t", where: "check", error: "e", screen: "line\n````\n# Injected\n```", next: ["n"] });
@@ -167,7 +244,7 @@ describe("a failed replay", () => {
     expect(md).toStartWith("# Failed: Display order\n");
     expect(md).toContain("- SAP_WRITE: off");
     expect(md).toContain("Step 3: `");
-    expect(md).toContain("9999");
+    expect(md).toMatch(/- Expected: .*ZORD-KUNNR\) is "9999"\n- Actual: "2200"/);
     expect(md).toContain("## Screen at the failure");
     expect(md).toContain(`--from 3\``);
     expect(md).toContain(NO_WORKAROUND);
@@ -176,5 +253,54 @@ describe("a failed replay", () => {
     parseTest(await readFile(file, "utf8"));
     expect(await replayCommand([file], [new FakeSap()], off, () => {}, undefined, state)).toBe(0);
     expect(existsSync(ctx)).toBe(false);
+  });
+
+  /** Create an order and save it; `risk` of the save as recorded, and a check on it that does not hold unless `value` is in the message. */
+  const saving = (value: string, risk = "commit", more: SapTest["steps"] = []): SapTest => ({
+    ...recording(""),
+    start: { transaction: "ZA01" },
+    steps: [
+      { action: { do: "okcode", value: "/nZA01" }, risk: "navigate" },
+      { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, risk: "navigate" },
+      { action: { do: "key", key: 0 }, risk: "navigate" },
+      { action: { do: "key", key: 11 }, risk, expect: [{ check: "status", op: "contains", value }] },
+      ...more,
+    ],
+  });
+  const fail = async (t: SapTest, argv: string[] = [], fake = new FakeSap(), write = "on") => {
+    const dir = await tmp("sap-errctx-save-");
+    const file = join(dir, "save.saptest.json");
+    await writeFile(file, serializeTest(t));
+    const before = fake.orders.size;
+    expect(await replayCommand([file, ...argv], [fake], policyFromEnv({ SAP_WRITE: write }), () => {}, undefined, join(dir, "state"))).toBe(1);
+    const md = await readFile(join(receiptsDir(join(dir, "state")), `${fileKey(await fullPath(file))}.error-context.md`), "utf8");
+    return { md, saved: fake.orders.size - before };
+  };
+
+  test("a save that ran and failed on its check: check SAP first, then --verify; never a plain --from, whatever the recording called the step", async () => {
+    for (const risk of ["commit", "navigate"]) {
+      const { md, saved } = await fail(saving("nope", risk));
+      expect(saved).toBe(1);
+      expect(md).toContain("- Failed at: check");
+      expect(md).toContain('- Expected: the status bar contains "nope"');
+      expect(md).toContain('- Actual: "Order 5001 has been saved"');
+      expect(md).toContain("Step 4 may have written to SAP. Check there first");
+      expect(md).toContain("--from 4 --verify`");
+      expect(md).not.toMatch(/--from 4`/);
+    }
+  });
+
+  test("a save done by hand (--verify) that fails its check is not offered for sending either", async () => {
+    const { md, saved } = await fail(saving("nope"), ["--from", "4", "--verify"]);
+    expect(saved).toBe(0);
+    expect(md).toContain("Step 4 may have written to SAP");
+    expect(md).not.toMatch(/--from 4`/);
+  });
+
+  test("a later step that fails after the save: resume at that step, not from the start", async () => {
+    const { md, saved } = await fail(saving("saved", "commit", [{ expect: [{ check: "status", op: "contains", value: "nope" }] }]));
+    expect(saved).toBe(1);
+    expect(md).toContain("Step 4 may have written to SAP: do not replay the recording from the start again");
+    expect(md).toMatch(/--from 5`/);
   });
 });

@@ -17,6 +17,10 @@ import { Sap } from "./session.js";
 
 export class ExpectError extends Error {
   override name = "ExpectError";
+  /** `parts`: what was expected and what was there, apart: the message joins them, and SAP text may hold ": " too. */
+  constructor(message: string, readonly parts?: { expected: string; actual: string }) {
+    super(message);
+  }
 }
 
 export interface ExpectOptions {
@@ -54,7 +58,8 @@ async function poll<T>(subject: string, name: string, negate: boolean, timeout: 
     await new Promise((r) => setTimeout(r, 200));
   }
   const got = error ? `reading it failed: ${(error as Error).message}` : last !== undefined ? describe(last) : "nothing was read";
-  throw new ExpectError(`expect(${subject})${negate ? ".not" : ""}.${name}: ${got} (waited ${timeout} ms)`);
+  const expected = `expect(${subject})${negate ? ".not" : ""}.${name}`;
+  throw new ExpectError(`${expected}: ${got} (waited ${timeout} ms)`, { expected, actual: got });
 }
 
 class ControlAssertions {
@@ -224,7 +229,9 @@ class ValueAssertions {
     return new ValueAssertions(this.v, !this.negate);
   }
   private check(name: string, ok: boolean): void {
-    if (ok === this.negate) throw new ExpectError(`expect(${show(this.v)})${this.negate ? ".not" : ""}.${name} failed`);
+    if (ok !== this.negate) return;
+    const not = this.negate ? ".not" : "";
+    throw new ExpectError(`expect(${show(this.v)})${not}.${name} failed`, { expected: `expect(value)${not}.${name}`, actual: show(this.v) });
   }
   toBe(want: unknown) {
     this.check(`toBe(${show(want)})`, Object.is(this.v, want));

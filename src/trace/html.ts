@@ -144,7 +144,7 @@ var S=[].slice.call(document.querySelectorAll(".step")),i=-1;document.addEventLi
 /** What "Copy prompt" puts on the clipboard: a request an agent can act on. */
 function promptOf(title: string, f: TraceFailure): string {
   const what = f.errorContext ? `Read ${f.errorContext}: the error, the screen at the failure, expected and actual, and the next call to try.` : `The error:\n${f.text}`;
-  return `The SAP test "${title}" failed. ${what} Fix the test (or tell me what changed in SAP), then run it again. Never work around a refusal of the guard.`;
+  return `The SAP test "${title}" failed. ${what} Fix the test (or tell me what changed in SAP). Before you run it again, make sure the failed run saved nothing in SAP: a second run could save it twice. Never work around a refusal of the guard.`;
 }
 
 /** The page for one test, with its screenshots read from `baseDir`. */

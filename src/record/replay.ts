@@ -79,6 +79,10 @@ export interface StepResult {
   slower?: string;
   /** Why it failed. */
   failures: string[];
+  /** The checks that did not hold: what was expected and what is there, apart. */
+  missed?: { expected: string; actual: string }[];
+  /** The step sent an action that may write (or the person did it by hand, verify): sending it again could save twice. */
+  mayHaveWritten?: true;
   /** What differed without failing the step. */
   warnings: string[];
   /** Checks that held. */
@@ -149,9 +153,9 @@ export class GuardRefusal extends Error {
 /**
  * Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal.
  * `step`: the recorded step this is the action of; a write it reaches with writes off, that the recording marked as a
- * write too, is said as PREPARED (preparedStep).
+ * write too, is said as PREPARED (preparedStep). `onWrite`: called right before an action that may write is sent.
  */
-async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step): Promise<string> {
+async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void): Promise<string> {
   let action = asked;
   // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
   const refuse = (why: string, risk?: string, prepared?: string) => {
@@ -184,6 +188,8 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   const marked = step !== undefined && (step.risk === "commit" || step.wrote === "observed");
   const prepared = marked || step?.observed === true ? preparedStep(policy, action, assessment, marked) : undefined;
   if (!verdict.run) throw refuse(verdict.refused, assessment.risk, prepared);
+  // From here SAP has it: a write counts as sent even if the act then fails.
+  if (assessment.risk === "commit" || marked) onWrite?.();
   return driver.act(asJudged(action, assessment));
 }
 
@@ -355,7 +361,13 @@ async function undamaged(driver: Driver, screen: ParsedScreen, timeout: unknown,
 }
 
 const DAMAGED_TEXT =
-  "screen damaged in transit: bytes were lost on the connection while SAP sent it, and no whole screen came after it, so the step was not judged. Look at the screen (sap_look), then run the replay again from this step";
+  "screen damaged in transit: bytes were lost on the connection while SAP sent it, and no whole screen came after it, so the step was not judged. ";
+/** What to do then: a step that may have written is not sent again before somebody looked. */
+const damagedText = (r: StepResult) =>
+  DAMAGED_TEXT +
+  (r.mayHaveWritten
+    ? "The step may have written to SAP: check there whether it saved before running anything again"
+    : "Look at the screen (sap_look), then run the replay again from this step");
 
 /** At most this many unrecorded windows are answered after one step (VA02 shows two Information popups in a row). */
 const MAX_DETOURS = 5;
@@ -475,6 +487,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const repair = i === from - 1 ? options.repair : undefined;
     // The step the person did by hand (verify): not sent again, judged where it led.
     const byHand = options.verify === true && i === from - 1;
+    const onWrite = () => void (r.mayHaveWritten = true);
+    if (byHand) onWrite();
     let phase: Phase = "act";
     let added: Step[] = [];
     let captured: { now: string; recorded: string } | undefined;
@@ -490,7 +504,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (open?.kind === "choice" && options.choices !== "continue")
           throw new RepairRefused(`SAP shows ${a(open.what)} that offers a choice (${(open.ways ?? []).join("; ")}): which one is taken decides what is saved, so a repair does not take it. Record the test on data that shows this screen`);
         if (repair.actions?.length) {
-          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated), readNow, test.steps[i - 1], policy.write).catch((e) => {
+          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated, undefined, onWrite), readNow, test.steps[i - 1], policy.write).catch((e) => {
             // An action SAP did not take: the repair was tried and did not work.
             if (!(e instanceof RepairRefused) && !(e instanceof GuardRefusal) && r.repair) r.repair.outcome = "failed";
             throw e;
@@ -547,7 +561,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (byHand) r.warnings.push("done by hand before this run: not sent, judged where it led");
         if (runs) {
           const a0 = Date.now();
-          await guarded(driver, policy, action, undefined, step);
+          await guarded(driver, policy, action, undefined, step, onWrite);
           r.actMs = Date.now() - a0;
           screen = await readNow();
         }
@@ -555,7 +569,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // A screen with bytes lost on the way is not judged: the next whole one is waited for.
         const whole = await undamaged(driver, screen, action.timeout, options.pollMs);
         if (!whole) {
-          r.failures.push(DAMAGED_TEXT);
+          r.failures.push(damagedText(r));
           throw undefined;
         }
         screen = whole;
@@ -573,12 +587,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             );
             break;
           }
-          await guarded(driver, policy, d.action);
+          await guarded(driver, policy, d.action, undefined, undefined, onWrite);
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
           screen = await readNow();
           const after = await undamaged(driver, screen, action.timeout, options.pollMs);
           if (!after) {
-            r.failures.push(DAMAGED_TEXT);
+            r.failures.push(damagedText(r));
             throw undefined;
           }
           screen = after;
@@ -607,7 +621,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         screen = await readNow();
         const whole = await undamaged(driver, screen, undefined, options.pollMs);
         if (!whole) {
-          r.failures.push(DAMAGED_TEXT);
+          r.failures.push(damagedText(r));
           throw undefined;
         }
         screen = whole;
@@ -623,7 +637,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       // Captures first: a check on the same step may use what was captured.
       for (const c of step.capture ?? []) {
         const got = captureValue(screen, c);
-        if ("error" in got) r.failures.push(got.error);
+        if ("error" in got) {
+          r.failures.push(got.error);
+          (r.missed ??= []).push({ expected: `a value for \${${c.var}}${c.pattern ? ` that matches ${c.pattern}` : ""}`, actual: got.error });
+        }
         else {
           vars[c.var] = got.value;
           captured_.add(c.var);
@@ -633,6 +650,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       for (const c of step.expect ?? []) {
         const v = evaluate(screen, c, vars);
         (v.ok ? r.passed : r.failures).push(v.text);
+        if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);
       }
     } catch (e) {
