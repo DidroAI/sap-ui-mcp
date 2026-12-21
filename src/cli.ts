@@ -31,7 +31,7 @@ import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
 import { serveStdio } from "./stdio.js";
-import { showTraceCommand, TRACE_HELP } from "./trace/cli.js";
+import { showTraceCommand, TRACE_HELP, traceCommand } from "./trace/cli.js";
 import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 
@@ -154,11 +154,12 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "import") return importCommand(argv.slice(1));
   if (cmd === "checks") return checksCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
+  if (cmd === "trace") return traceCommand(argv.slice(1));
   if (cmd === "library") return (await import("./cli/library.js")).libraryCommand(argv.slice(1));
   if (cmd === "ledger") return ledgerCommand(argv.slice(1));
   if (cmd === "init") return await initCommand(argv.slice(1));
   if (cmd === "install") return installCommand(argv.slice(1));
-  if (cmd === "test") return testCommand(argv.slice(1));
+  if (cmd === "test") return testCommand(argv.slice(1), { state: stateHome() });
   if (cmd === "extension") return extensionCommand(argv.slice(1));
   if (cmd === "diag-router") return diagRouterCommand(argv.slice(1), { env: process.env, out: (l) => console.log(l), err: (l) => console.error(l) });
   const agent = { env: process.env, cwd: process.cwd(), out: (l: string) => console.log(l), err: (l: string) => console.error(l) };

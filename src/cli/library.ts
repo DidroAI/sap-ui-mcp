@@ -26,6 +26,7 @@ import { atomicWrite, readRegular } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
 import { proposalText } from "../record/propose.js";
 import { fileKey, fullPath, readReceipt } from "../record/receipts.js";
+import { readTestReceipt } from "../record/test-receipts.js";
 
 
 /** What the page says about one file. */
@@ -51,8 +52,11 @@ export interface LibraryEntry {
   writes?: "wrote" | "may write" | "unknown" | undefined;
   incomplete?: boolean;
   description?: string;
-  /** `prepared`: the step a PREPARED replay stopped before (receipts.ts). */
-  last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; lastPass?: string; prepared?: number };
+  /**
+   * `prepared`: the step a PREPARED replay stopped before (receipts.ts). A workflow's newest run: `via` "test"
+   * (`sap-ui-automation test`, record/test-receipts.ts, with its `tests` counts) or "sap_workflow_run".
+   */
+  last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; tests?: { passed: number; total: number }; lastPass?: string; prepared?: number; via?: "test" | "sap_workflow_run" };
   /** The trace page's file name, in the library folder. */
   trace?: string;
   /** Checks proposed when a person recording stopped, not added yet (record/propose.ts), one line each. */
@@ -97,14 +101,23 @@ async function recordingEntry(file: string, t: SapTest, state: string): Promise<
   };
 }
 
-async function workflowEntry(file: string, src: string, mtime: Date): Promise<LibraryEntry> {
+/** The newest run of a workflow: its last `sap-ui-automation test` (state folder) or its last sap_workflow_run (`.workflows/`). */
+async function workflowLast(file: string, src: string, state: string): Promise<LibraryEntry["last"]> {
+  const [mcp, cli] = await Promise.all([workflowResult(file, src), readTestReceipt(state, file, src)]);
+  const fromMcp = mcp && { status: mcp.latest.status, at: mcp.latest.at, via: "sap_workflow_run" as const, ...(mcp.latest.status !== "passed" && mcp.lastPass ? { lastPass: mcp.lastPass.at } : {}) };
+  const fromCli = cli && { status: cli.latest.status, at: cli.latest.at, via: "test" as const, tests: cli.latest.tests, ...(cli.latest.status !== "passed" && cli.lastPass ? { lastPass: cli.lastPass.at } : {}) };
+  if (!fromMcp || !fromCli) return fromMcp ?? fromCli;
+  return fromCli.at >= fromMcp.at ? fromCli : fromMcp;
+}
+
+async function workflowEntry(file: string, src: string, mtime: Date, state: string): Promise<LibraryEntry> {
   let description: string | undefined;
   try {
     description = workflowOf(src)?.description;
   } catch {
     description = undefined;
   }
-  const r = await workflowResult(file, src);
+  const last = await workflowLast(file, src, state);
   return {
     kind: "workflow",
     file,
@@ -115,7 +128,7 @@ async function workflowEntry(file: string, src: string, mtime: Date): Promise<Li
     // Code is never "reads only": a press of a popup's Yes (btnSPOP-OPTION1) saves, and a read of the code does not see it.
     writes: (await commitCalls(src)).length ? ("may write" as const) : ("unknown" as const),
     ...(description ? { description } : {}),
-    ...(r ? { last: { status: r.latest.status, at: r.latest.at, ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } } : {}),
+    ...(last ? { last } : {}),
   };
 }
 
@@ -154,7 +167,7 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
           e.trace = page;
         }
         out.push(e);
-      } else out.push(await workflowEntry(file, text, (await lstat(file)).mtime));
+      } else out.push(await workflowEntry(file, text, (await lstat(file)).mtime, state));
     } catch (e) {
       out.push({ ...base, error: (e as Error).message });
     }
@@ -206,23 +219,36 @@ input[type=search]{font:inherit;width:100%;padding:6px 8px;margin:8px 0 4px;bord
 .entry{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0}.entry.writes{border-left:4px solid var(--err)}.entry.bad{border-left:4px solid var(--warn)}
 .meta{color:var(--dim);display:flex;flex-wrap:wrap;gap:2px 14px;margin:4px 0}
 .badge{font-size:11px;padding:1px 6px;border-radius:9px;border:1px solid var(--line);color:var(--dim)}.b-write{color:var(--err);border-color:var(--err);font-weight:600}
-.last{margin:4px 0}.pass{color:var(--ok);font-weight:600}.fail{color:var(--err);font-weight:600}
+.last{margin:4px 0}.pass{color:var(--ok);font-weight:600}.fail{color:var(--err);font-weight:600}.prep{color:var(--warn);font-weight:600}
+.s-passed{color:var(--ok);border-color:var(--ok)}.s-failed,.s-drift{color:var(--err);border-color:var(--err)}.s-prepared{color:var(--warn);border-color:var(--warn)}
+.filters{display:flex;gap:8px;align-items:center}.filters input{flex:1}select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .cmd{display:flex;gap:6px;align-items:flex-start;margin:4px 0}.cmd code{flex:1;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
 .copy{font:inherit;font-size:12px;cursor:pointer;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:4px}
 summary{cursor:pointer;color:var(--dim);margin-top:4px}.err{color:var(--warn)}`;
 
 const JS = `document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(".copy");if(!b)return;var t=b.previousElementSibling.textContent;function done(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1500)}if(navigator.clipboard)navigator.clipboard.writeText(t).then(done,function(){sel(b.previousElementSibling)});else sel(b.previousElementSibling)});
 function sel(n){var r=document.createRange();r.selectNodeContents(n);var s=getSelection();s.removeAllRanges();s.addRange(r)}
-var q=document.getElementById("q"),E=[].slice.call(document.querySelectorAll(".entry"));q&&q.addEventListener("input",function(){var v=q.value.toLowerCase().trim();E.forEach(function(x){x.hidden=!!v&&x.textContent.toLowerCase().indexOf(v)<0})});`;
+var q=document.getElementById("q"),st=document.getElementById("st"),E=[].slice.call(document.querySelectorAll(".entry"));function f(){var v=q.value.toLowerCase().trim(),s=st.value;E.forEach(function(x){x.hidden=!!v&&x.textContent.toLowerCase().indexOf(v)<0||!!s&&x.getAttribute("data-status")!==s})}q&&q.addEventListener("input",f);st&&st.addEventListener("change",f);`;
 
 const cmd = (c: string) => `<div class="cmd"><code>${esc(c)}</code><button type="button" class="copy">Copy</button></div>`;
 
+/** The five statuses the page shows and filters by; a workflow run's incomplete or timeout is failed. */
+export const STATUSES = ["passed", "prepared", "failed", "drift", "never"] as const;
+export type LibraryStatus = (typeof STATUSES)[number];
+const STATUS_TEXT: Record<LibraryStatus, string> = { passed: "passed", prepared: "prepared", failed: "failed", drift: "drift", never: "never run" };
+
+export function statusOf(e: LibraryEntry): LibraryStatus {
+  const s = e.last?.status;
+  if (!s) return "never";
+  return s === "passed" || s === "prepared" || s === "drift" ? s : "failed";
+}
+
 function lastHtml(e: LibraryEntry): string {
   const l = e.last;
-  const what = e.kind === "workflow" ? "Last run (sap_workflow_run)" : "Last replay";
+  const what = e.kind === "workflow" ? `Last run${l?.via === "test" ? " (sap-ui-automation test)" : l?.via === "sap_workflow_run" ? " (sap_workflow_run)" : ""}` : "Last replay";
   if (!l) return `<div class="last dim">${what}: none yet</div>`;
-  const ok = l.status === "passed";
-  return `<div class="last">${what}: <span class="${ok ? "pass" : "fail"}">${esc(l.status)}</span> ${esc(l.at)}${l.system ? ` on ${esc(l.system)}` : ""}${l.steps ? `, ${l.steps.passed} of ${l.steps.total} steps passed` : ""}${l.prepared ? `. Stopped before the write at step ${l.prepared}: once the person saves, replay --verify` : ""}${l.lastPass ? `. Last passed ${esc(l.lastPass)}` : ""}</div>`;
+  const cls = { passed: "pass", prepared: "prep", failed: "fail", drift: "fail", never: "" }[statusOf(e)];
+  return `<div class="last">${what}: <span class="${cls}">${esc(l.status)}</span> ${esc(l.at)}${l.system ? ` on ${esc(l.system)}` : ""}${l.steps ? `, ${l.steps.passed} of ${l.steps.total} steps passed` : ""}${l.tests ? `, ${l.tests.passed} of ${l.tests.total} tests passed` : ""}${l.prepared ? `. Stopped before the write at step ${l.prepared}: once the person saves, replay --verify` : ""}${l.lastPass ? `. Last passed ${esc(l.lastPass)}` : ""}</div>`;
 }
 
 function entryHtml(e: LibraryEntry, linkDir: string, platform: NodeJS.Platform): string {
@@ -247,14 +273,21 @@ function entryHtml(e: LibraryEntry, linkDir: string, platform: NodeJS.Platform):
   const red = e.writes === "wrote" || e.writes === "may write";
   const c = commandsOf(e, platform);
   const trace = e.trace ? `<a href="${esc(`${linkDir}/${e.trace}`)}">Trace page</a>` : "";
-  return `<section class="entry${red ? " writes" : ""}">
-<h2>${esc(e.name)} <span class="badge">${e.kind}</span> <span class="badge">${by}</span> ${writes}${e.incomplete ? ' <span class="badge">incomplete</span>' : ""}</h2>
+  const status = statusOf(e);
+  return `<section class="entry${red ? " writes" : ""}" data-status="${status}">
+<h2>${esc(e.name)} <span class="badge s-${status}">${STATUS_TEXT[status]}</span> <span class="badge">${e.kind}</span> <span class="badge">${by}</span> ${writes}${e.incomplete ? ' <span class="badge">incomplete</span>' : ""}</h2>
 ${e.description ? `<div>${esc(e.description)}</div>` : ""}<div class="meta">${meta.join("")}</div>
 ${lastHtml(e)}${trace}
 ${e.proposed?.length ? `<details open><summary>${e.proposed.length} check${e.proposed.length === 1 ? "" : "s"} proposed, not added yet</summary><ol>${e.proposed.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>${c?.accept ? cmd(c.accept) : ""}</details>` : ""}
 ${c ? `${cmd(c.run)}${c.exports.length ? `<details><summary>Export</summary>${c.exports.map(cmd).join("")}</details>` : ""}` : `<div class="err">${esc(NO_COMMAND)}</div>`}
 <div class="dim"><code>${esc(e.file)}</code></div>
 </section>`;
+}
+
+function statusSelect(entries: LibraryEntry[]): string {
+  const listed = entries.filter((e) => !e.error);
+  const n = (s: LibraryStatus) => listed.filter((e) => statusOf(e) === s).length;
+  return `<select id="st" aria-label="status"><option value="">every status</option>${STATUSES.map((s) => `<option value="${s}">${STATUS_TEXT[s]} (${n(s)})</option>`).join("")}</select>`;
 }
 
 /** The library page. `linkDir`: the trace pages' folder, relative to the page. */
@@ -268,7 +301,7 @@ export function renderLibraryHtml(entries: LibraryEntry[], o: { dir: string; at:
 <title>SAP recordings and workflows</title><style>${CSS}</style></head><body>
 <h1>Recordings and workflows</h1>
 <div class="dim"><code>${esc(o.dir)}</code>: ${recordings} recording${recordings === 1 ? "" : "s"}, ${workflows} workflow${workflows === 1 ? "" : "s"}. Written ${esc(o.at.toISOString())}; run <code>sap-ui-automation library</code> again to update it.</div>
-${entries.length ? `<input type="search" id="q" placeholder="Filter: name, system, transaction, person, agent ..." aria-label="filter">\n${entries.map((e) => entryHtml(e, o.linkDir, platform)).join("\n")}` : `<p>No recordings or workflows here yet. You or the agent can start a recording: <code>sap-ui-automation record start --person</code>, or <code>sap_record</code> from the agent. Or set SAP_RECORD_DIR.</p>`}
+${entries.length ? `<div class="filters"><input type="search" id="q" placeholder="Filter: name, system, transaction, person, agent ..." aria-label="filter">${statusSelect(entries)}</div>\n${entries.map((e) => entryHtml(e, o.linkDir, platform)).join("\n")}` : `<p>No recordings or workflows here yet. You or the agent can start a recording: <code>sap-ui-automation record start --person</code>, or <code>sap_record</code> from the agent. Or set SAP_RECORD_DIR.</p>`}
 <script>${JS}</script></body></html>
 `;
 }

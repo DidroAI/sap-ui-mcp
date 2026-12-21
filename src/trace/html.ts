@@ -23,6 +23,15 @@ export interface TraceHtmlOptions {
   replay?: ReplayResult;
   /** The page title; default the test's name. */
   title?: string;
+  /** The run's failure (runner: the test's error and drift), shown above the steps. */
+  failure?: TraceFailure;
+}
+
+/** A failed (or PREPARED) run's words, as plain text, and its error-context.md. */
+export interface TraceFailure {
+  status: "failed" | "prepared";
+  text: string;
+  errorContext?: string;
 }
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -126,10 +135,17 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0;display:flex;gap:8px
 .ref,.target{margin:2px 0}.note{margin:4px 0;font-style:italic}ul{margin:4px 0;padding-left:20px}.fails{color:var(--err)}.warns{color:var(--warn)}
 summary{cursor:pointer;color:var(--dim);margin-top:6px}.tog{font:inherit;font-size:12px;margin:6px 0 0;cursor:pointer;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:4px}
 .da{background:var(--add)}.dd{background:var(--del)}.dc{background:var(--chg)}.dh{color:var(--dim)}img{max-width:100%;border:1px solid var(--line);border-radius:4px;margin-top:6px}
-.res{font-weight:600}.res.pass{color:var(--ok)}.res.fail{color:var(--err)}`;
+.res{font-weight:600}.res.pass{color:var(--ok)}.res.fail{color:var(--err)}
+.failure{border:2px solid var(--err);border-radius:8px;padding:8px 12px;margin:10px 0}.failure.prepared{border-color:var(--warn)}.failure h2{color:var(--err)}.failure.prepared h2{color:var(--warn)}`;
 
-const JS = `document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(".tog");if(!b)return;var d=b.nextElementSibling,f=d.nextElementSibling,on=d.hidden;d.hidden=!on;f.hidden=on;b.textContent=on?"full screen":"diff vs previous step"});
+const JS = `document.addEventListener("click",function(e){var c=e.target.closest&&e.target.closest(".copy-prompt");if(c){var t=c.previousElementSibling.textContent;if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){c.textContent="Copied";setTimeout(function(){c.textContent="Copy prompt"},1500)},function(){c.previousElementSibling.hidden=false});else c.previousElementSibling.hidden=false;return}var b=e.target.closest&&e.target.closest(".tog");if(!b)return;var d=b.nextElementSibling,f=d.nextElementSibling,on=d.hidden;d.hidden=!on;f.hidden=on;b.textContent=on?"full screen":"diff vs previous step"});
 var S=[].slice.call(document.querySelectorAll(".step")),i=-1;document.addEventListener("keydown",function(e){if(e.target.closest&&e.target.closest("input,textarea")||e.ctrlKey||e.metaKey||e.altKey)return;var k=e.key;if(k!=="j"&&k!=="k")return;if(i>=0)S[i].classList.remove("cur");i=Math.max(0,Math.min(S.length-1,i+(k==="j"?1:-1)));S[i].classList.add("cur");S[i].scrollIntoView({block:"start"})});`;
+
+/** What "Copy prompt" puts on the clipboard: a request an agent can act on. */
+function promptOf(title: string, f: TraceFailure): string {
+  const what = f.errorContext ? `Read ${f.errorContext}: the error, the screen at the failure, expected and actual, and the next call to try.` : `The error:\n${f.text}`;
+  return `The SAP test "${title}" failed. ${what} Fix the test (or tell me what changed in SAP). Before you run it again, make sure the failed run saved nothing in SAP: a second run could save it twice. Never work around a refusal of the guard.`;
+}
 
 /** The page for one test, with its screenshots read from `baseDir`. */
 export async function renderTraceHtml(test: SapTest, opts: TraceHtmlOptions): Promise<string> {
@@ -163,13 +179,18 @@ export async function renderTraceHtml(test: SapTest, opts: TraceHtmlOptions): Pr
     rp ? `<span class="res ${rp.passed ? "pass" : "fail"}">replay ${rp.passed ? "passed" : "failed"} in ${esc(formatMs(rp.ms))}${rp.aborted ? `: ${esc(rp.aborted)}` : ""}</span>` : "",
   ].filter(Boolean);
   const title = opts.title ?? test.name;
+  const f = opts.failure;
+  // The last step is where the run stopped: a link to it, as the run's own result is not in the trace.
+  const failure = f
+    ? `<section class="failure ${f.status}" id="failure"><h2>${f.status === "prepared" ? "PREPARED: stopped before a write (not passed)" : "Failed"}${test.steps.length ? ` <a href="#step-${test.steps.length}">after step ${test.steps.length}</a>` : ""}</h2><pre>${esc(f.text)}</pre>${f.errorContext ? `<div class="dim">For an agent: <code>${esc(f.errorContext)}</code></div>` : ""}${f.status === "failed" ? `<pre class="prompt" hidden>${esc(promptOf(title, f))}</pre><button type="button" class="copy-prompt">Copy prompt</button>` : ""}</section>\n`
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>${esc(title)}</title><style>${CSS}</style></head><body>
 <h1>${esc(title)}</h1>${test.description ? `<p>${esc(test.description)}</p>` : ""}
 <div class="meta">${meta.join("")}</div>
-${test.steps.length ? `<nav class="tl" aria-label="step durations">${timeline}</nav>` : "<p class=dim>No steps.</p>"}
+${failure}${test.steps.length ? `<nav class="tl" aria-label="step durations">${timeline}</nav>` : "<p class=dim>No steps.</p>"}
 ${steps.join("\n")}
 <p class="dim">j / k: next / previous step</p>
 <script>${JS}</script></body></html>

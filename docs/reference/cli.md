@@ -20,7 +20,7 @@ sap-ui-automation <command> [options]
 | (none) | starts the stdio MCP server: what MCP clients run | runs until the client closes it |
 | [`serve --http`](#serve) | starts the MCP server over HTTP on 127.0.0.1, for clients that take a server by URL | runs until stopped; 1 when the port is in use; 2 for an unknown option |
 | [`setup`](#setup) | sets up the coding agents found on this machine: the MCP server and the skills | 0; 1 when cancelled or an agent could not be set up; 2 for an unknown agent or option |
-| `init`, `install`, `test`, `show-trace`, `ledger`, agent CLI | see the table below | |
+| `init`, `install`, `test`, `show-trace`, `trace`, `ledger`, agent CLI | see the table below | |
 | [`doctor`](#doctor) | checks what the server can reach, and says what to change | 0 ready or no check failed; 1 a check shows ✗ and no route read a screen |
 | [`browser`](#browser) | opens the SAP window (the Chrome the server starts for Web GUI, Fiori and Web Dynpro) | 0; 1 when Chrome could not start |
 | [`extension`](#extension) | installs, pairs or removes the Chrome extension | 0 |
@@ -50,6 +50,7 @@ The following commands support project setup, testing, and interactive use:
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
 | `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
+| `trace summary\|steps\|step <n> <file> [--json]` | reads a trace as text: its summary, one line per step, or one step with its screen | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
 | `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
@@ -389,7 +390,12 @@ model, under the same guard as `sap_act`. It never logs on.
 Under `SAP_WRITE=off` a step that may write is refused, and the run stops
 there, PREPARED, on that screen
 ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Each recording's
-result is saved for the [library](#library) page. Guide:
+result is saved for the [library](#library) page. A failed run also writes
+`error-context.md` for an agent, and prints its path: the failing step, the
+screen at the failure, expected and actual, `SAP_WRITE`, and the next command to
+try. It goes next to the result (`replays/<name>-<hash>.error-context.md`); a
+later pass or PREPARED run removes it. When the failing step may have written, it
+says to check in SAP first, then to go on with `--from <step> --verify`. Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export
@@ -474,7 +480,9 @@ each one it shows:
   A workflow is never `reads only`: its code can save in ways a read of it
   does not see (a popup's Yes), so with no save call found it says
   `writes: unknown`;
-- the last replay (`replay`, `sap_replay`) or the last `sap_workflow_run`;
+- the last replay (`replay`, `sap_replay`), or a workflow's last run (`test` or
+  `sap_workflow_run`, the newer one), with a status badge: passed, prepared,
+  failed, drift or never run. A filter next to the search box shows one status;
 - a link to its trace page, and its replay and export commands, with a
   Copy button. On Windows a command must be safe in both cmd and
   PowerShell: a path with a `%`, or with one of `& | < > ^` and a `$` or
@@ -502,3 +510,7 @@ as it was: once the recording is recorded again or edited, it has no last
 replay until it is replayed. A run asked to resume (`from`) or to repair
 saves no result, even one that stops before its first step. The one
 exception: a verify run from the PREPARED step saves passed or failed.
+
+`test` saves the last result of each test file there too (`tests/`): passed,
+failed, drift, or prepared, when, `SAP_WRITE`, and how many tests passed. A
+run with `--grep`, `--update-locks`, `test.only` or a part of the projects saves none.

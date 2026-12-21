@@ -15,13 +15,15 @@
  * it was asked to stop at the write (`untilWrite`, `--until-write`).
  */
 import { readdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
 import { loadTestFilesAsModules } from "./esm.js";
 import type { Surface } from "../core/types.js";
-import { slug } from "../record/format.js";
+import { parseTest, slug } from "../record/format.js";
+import { clearErrorContext, ERROR_CONTEXT, testContextPath, testFailureContext, writeErrorContext } from "./error-context.js";
+import { failedAt } from "./reporters.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
 import { connect, type ConnectOptions, type Sap, withLedgerSecrets } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
@@ -31,6 +33,14 @@ import { withTestRegistry } from "./turn.js";
 
 export type Status = "passed" | "failed" | "skipped" | "flaky" | "prepared";
 
+export interface RunError {
+  name?: string;
+  message: string;
+  stack?: string;
+  /** A failed check: what was expected and what was there (sdk/expect.ts ExpectError). */
+  parts?: { expected: string; actual: string };
+}
+
 export interface Attempt {
   /** Named workflow results from a passing attempt. */
   outputs?: Record<string, string>;
@@ -38,7 +48,7 @@ export interface Attempt {
   /** PREPARED: what the person does, `press "Save" (key 11)` (sdk Refused.prepared). */
   prepared?: string;
   ms: number;
-  error?: { message: string; stack?: string };
+  error?: RunError;
   /** The `.saptest.json` this run wrote. */
   trace?: string;
   /** The drift it failed on, when that is why (sdk/verify.ts). */
@@ -47,6 +57,8 @@ export interface Attempt {
   lock?: LockReport;
   /** Why this run must not be run again, when it failed: it sent an action that may write, or timed out while SAP had one. */
   noRetry?: string;
+  /** SAP_WRITE of its session, when it connected one. */
+  write?: string;
 }
 
 /** The lock's part of a test result. */
@@ -76,9 +88,11 @@ export interface TestResult {
   /** All runs together. */
   ms: number;
   attempts: Attempt[];
-  /** The last run's error and trace. */
-  error?: { message: string; stack?: string };
+  /** The last run's error and trace. `name`: the error's class (Refused, Drift, ExpectError, TimeoutError, ...). */
+  error?: RunError;
   trace?: string;
+  /** A failed test: its error-context.md (error-context.ts), for an agent to fix it from. */
+  errorContext?: string;
   /** The last run's drift and lock. */
   drift?: DriftInfo;
   lock?: LockReport;
@@ -89,6 +103,8 @@ export interface RunResult {
   tests: TestResult[];
   stats: Record<Status, number>;
   ms: number;
+  /** test.only or describe.only left tests out: the run says nothing about them. */
+  only?: boolean;
   startedAt: string;
   /** No test failed (flaky ones passed in the end), and none is PREPARED unless `untilWrite`. */
   ok: boolean;
@@ -196,11 +212,13 @@ async function collectFiles(files: string[]): Promise<{ tests: TestCase[]; broke
   return { tests, broken };
 }
 
+const isOnly = (t: TestCase): boolean => t.mode === "only" || suitesOf(t).some((s) => s.mode === "only");
+
 /** The tests to run in order, after only, skip, grep and projects. */
 export function plan(tests: TestCase[], config: ResolvedConfig, o: Pick<RunOptions, "grep" | "projects" | "forbidOnly"> = {}): Planned[] {
-  const only = tests.some((t) => t.mode === "only" || suitesOf(t).some((s) => s.mode === "only"));
+  const only = tests.some(isOnly);
   if (only && o.forbidOnly) throw new Error("Remove test.only and test.describe.only before running a saved workflow so all its tests run.");
-  const kept = tests.filter((t) => !only || t.mode === "only" || suitesOf(t).some((s) => s.mode === "only"));
+  const kept = tests.filter((t) => !only || isOnly(t));
   let projects: (ProjectConfig | undefined)[] = config.projects.length ? config.projects : [undefined];
   if (o.projects?.length) {
     const missing = o.projects.filter((p) => !config.projects.some((c) => c.name === p));
@@ -246,7 +264,7 @@ class TimeoutSignal extends Error {
   }
 }
 
-const errorOf = (e: unknown) => (e instanceof Error ? { message: e.message, ...(e.stack ? { stack: e.stack.replace(/\?sap-revision=[0-9a-f]{64}(?=:\d+)/g, "") } : {}) } : { message: String(e) });
+const errorOf = (e: unknown): RunError => (e instanceof Error ? { ...(e.name && e.name !== "Error" ? { name: e.name } : {}), message: e.message, ...(e.stack ? { stack: e.stack.replace(/\?sap-revision=[0-9a-f]{64}(?=:\d+)/g, "") } : {}), ...(e.name === "ExpectError" && (e as RunError).parts ? { parts: (e as RunError).parts } : {}) } : { message: String(e) });
 
 /**
  * Does this test or hook function ask for the `sap` fixture? Read from its
@@ -464,7 +482,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const wrote = session?.mayHaveWritten;
   const noRetry =
     status !== "failed" ? undefined : wrote ? `it sent ${wrote}, which may have written to SAP; a retry could save it twice` : inFlightAtTimeout ? `it timed out while SAP was still working on ${inFlightAtTimeout}, which may still finish` : undefined;
-  return { status, ms, ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
+  const write = session?.policy.write;
+  return { status, ms, ...(write ? { write } : {}), ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
 /** Runs one planned test with its retries. */
@@ -538,19 +557,49 @@ async function run(o: RunOptions): Promise<RunResult> {
   }));
   for (const r of results) o.onTestEnd?.(r);
   const used = new Map<string, number>();
-  for (const p of planned) {
+  const dirs = planned.map((p) => {
     // The test's directory: unique, readable, stable across runs.
     let dir = slug([p.project?.name, p.file.replace(/\.sap\.[mc]?[jt]s$/, ""), ...p.titlePath].filter(Boolean).join(" ")) || "test";
     const n = (used.get(dir) ?? 0) + 1;
     used.set(dir, n);
-    if (n > 1) dir = `${dir}-${n}`;
+    return n > 1 ? `${dir}-${n}` : dir;
+  });
+  await clearContexts(config.outputDir, dirs);
+  for (const [i, p] of planned.entries()) {
+    const dir = dirs[i] as string;
     const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs);
+    if (r.status === "failed") {
+      const retry = r.attempts.length > 1 ? `-retry${r.attempts.length - 1}` : "";
+      const file = await failureFile(r, join(config.outputDir, `${dir}${retry}`), config.rootDir);
+      if (file) r.errorContext = file;
+    }
     results.push(r);
     o.onTestEnd?.(r);
   }
   const stats: Record<Status, number> = { passed: 0, failed: 0, flaky: 0, skipped: 0, prepared: 0 };
   for (const r of results) stats[r.status]++;
-  return { config, tests: results, stats, ms: Date.now() - t0, startedAt, ok: stats.failed === 0 && (stats.prepared === 0 || o.untilWrite === true) };
+  return { config, tests: results, stats, ms: Date.now() - t0, ...(tests.some(isOnly) && !tests.every(isOnly) ? { only: true } : {}), startedAt, ok: stats.failed === 0 && (stats.prepared === 0 || o.untilWrite === true) };
+}
+
+/** Removes the error-context.md an earlier run left for these tests, retries included: a passed test keeps none. */
+async function clearContexts(outputDir: string, dirs: string[]): Promise<void> {
+  const mine = new Set(dirs);
+  const there = await readdir(outputDir).catch(() => [] as string[]);
+  for (const d of there) if (mine.has(d) || mine.has(d.replace(/-retry\d+$/, ""))) await clearErrorContext(join(outputDir, d, ERROR_CONTEXT)).catch(() => {});
+}
+
+/** Writes a failed test's error-context.md; undefined when it cannot (the run goes on without it). */
+async function failureFile(r: TestResult, dir: string, rootDir: string): Promise<string | undefined> {
+  try {
+    const trace = r.trace ? await readFile(r.trace, "utf8").then(parseTest, () => undefined) : undefined;
+    const write = r.attempts.at(-1)?.write;
+    const at = failedAt(r, rootDir);
+    const c = testFailureContext(r, { ...(at ? { at } : {}), ...(write ? { write } : {}), ...(trace ? { trace } : {}), ...(r.trace ? { tracePath: relative(rootDir, r.trace) || r.trace } : {}) });
+    await mkdir(dir, { recursive: true });
+    return await writeErrorContext(testContextPath(r.trace, dir), c);
+  } catch {
+    return undefined;
+  }
 }
 
 function safeRegExp(s: string): RegExp | undefined {

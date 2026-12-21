@@ -26,7 +26,9 @@ import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js
 import { importVbs } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
-import { readReceipt, receiptWriter } from "./receipts.js";
+import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
+import { clearErrorContext, replayFailureContext, writeErrorContext } from "../runner/error-context.js";
+import { privateDir } from "../cli/local.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
 export const LIBRARY_HELP = `  sap-ui-automation library [--open] [--dir <folder>]
@@ -127,8 +129,21 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
     });
     const receipt = receiptWriter(state, policy.write);
     for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r, { from, verify });
+    // A failed run leaves error-context.md for an agent (SAP-42); a pass or PREPARED run removes a stale one.
+    const contexts: string[] = [];
+    if (state)
+      for (const [i, r] of results.entries()) {
+        const at = await errorContextPath(state, files[i] as string).catch(() => undefined);
+        if (!at) continue;
+        if (r.passed || r.prepared) await clearErrorContext(at).catch(() => {});
+        else {
+          privateDir(receiptsDir(state), process.platform);
+          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, policy.write)).catch(() => undefined);
+          if (written) contexts.push(written);
+        }
+      }
     if (json) out(JSON.stringify(results, null, 2));
-    else out(results.map(resultText).join("\n\n"));
+    else out([...results.map(resultText), ...contexts.map((c) => `error context: ${c}`)].join("\n\n"));
     const notRun = tests.length - results.length;
     const prepared = results.at(-1)?.prepared !== undefined;
     if (notRun && !json) out(`\n${notRun} test(s) after the ${prepared ? "PREPARED one" : "failure"} were not run${prepared ? ": not a pass. With --until-write, give the test that saves last, or one file per run" : ""}.`);

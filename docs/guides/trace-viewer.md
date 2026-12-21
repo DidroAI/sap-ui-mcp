@@ -53,6 +53,21 @@ through a link: when the page's path is a link, it stops and asks for
 the trace's folder, so a trace you were sent cannot pull your other files
 into the page.
 
+With the `html` reporter, the page of a failed test shows its error and drift
+above the steps, the path of its `error-context.md`, and a **Copy prompt**
+button that copies a request for your agent: read that file, fix the test,
+never work around a refusal.
+
+An agent can read a trace as text, a step at a time:
+
+```sh
+npx sap-ui-automation trace summary <trace>      # steps, time, the slowest steps
+npx sap-ui-automation trace steps <trace>        # one line per step: SDK line, time, screen, status bar
+npx sap-ui-automation trace step 3 <trace>       # one step, with the screen after it
+```
+
+Add `--json` for the same as data.
+
 ::: danger Traces hold business data
 Screens, screenshots and typed values are in the trace. Treat a trace like
 the system's data: keep it where that data may be kept, and do not attach

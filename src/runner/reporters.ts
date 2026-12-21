@@ -8,7 +8,7 @@
  *
  * junit, json and html write a file (`outputFile`, default in outputDir).
  */
-import { renderTraceHtml } from "../trace/html.js";
+import { renderTraceHtml, type TraceFailure } from "../trace/html.js";
 import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
@@ -18,8 +18,8 @@ import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
 import type { RunResult, Status, TestResult } from "./run.js";
 
-/** Writes a trace's HTML page next to it and returns its path, or undefined when it cannot. */
-export type TraceHtml = (tracePath: string) => Promise<string | undefined>;
+/** Writes a trace's HTML page next to it and returns its path, or undefined when it cannot. `failure`: the test's error and drift, shown on the page. */
+export type TraceHtml = (tracePath: string, failure?: TraceFailure) => Promise<string | undefined>;
 
 export interface ReportContext {
   /** Where `list` prints; default stdout. */
@@ -57,7 +57,7 @@ export function driftLines(r: TestResult): string[] {
 }
 
 /** The line of the stack that is in the test's file, if any: where it failed. */
-function where(r: TestResult, rootDir: string): string | undefined {
+export function failedAt(r: TestResult, rootDir: string): string | undefined {
   const file = r.file.split("/").join(sep);
   const line = r.error?.stack?.split("\n").find((l) => l.includes(file));
   const at = line === undefined ? undefined : stackPlace(line);
@@ -95,10 +95,11 @@ export function listSummary(run: RunResult): string {
   failed.forEach((t, i) => {
     out.push("", `  ${i + 1}) ${name(t)}${t.status === "prepared" ? "  PREPARED (not passed)" : ""}`, "");
     out.push(...(t.error?.message ?? "failed").split("\n").map((l) => `     ${l}`));
-    const at = where(t, run.config.rootDir);
+    const at = failedAt(t, run.config.rootDir);
     if (at) out.push(`     at ${at}`);
     for (const l of driftLines(t)) out.push(`     ${l}`);
     if (t.trace) out.push(`     trace: ${relative(process.cwd(), t.trace) || t.trace}`);
+    if (t.errorContext) out.push(`     error context: ${relative(process.cwd(), t.errorContext) || t.errorContext}`);
   });
   const s = run.stats;
   const counts = [s.passed && `${s.passed} passed`, s.failed && `${s.failed} failed`, s.prepared && `${s.prepared} prepared (not passed)`, s.flaky && `${s.flaky} flaky`, s.skipped && `${s.skipped} skipped`].filter(Boolean);
@@ -116,7 +117,7 @@ export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.pre
     const tests = run.tests.filter((t) => t.file === file);
     const cases = tests.map((t) => {
       const head = `    <testcase name="${xml([t.project && `[${t.project}]`, ...t.titlePath].filter(Boolean).join(" › ") || t.title)}" classname="${xml(file)}" time="${(t.ms / 1000).toFixed(3)}"`;
-      const said = [t.trace && `trace: ${t.trace}`, ...driftLines(t)].filter(Boolean).join("\n");
+      const said = [t.trace && `trace: ${t.trace}`, t.errorContext && `error context: ${t.errorContext}`, ...driftLines(t)].filter(Boolean).join("\n");
       const traceOut = said ? `<system-out>${xml(said)}</system-out>` : "";
       if (t.status === "skipped") return `${head}><skipped/></testcase>`;
       if (t.status === "prepared") {
@@ -143,9 +144,9 @@ export function jsonReport(run: RunResult): string {
 const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** The trace page of the trace viewer (src/trace/html.ts), written next to the trace as `<name>.saptest.html`; undefined when it cannot be made (the report then links the JSON). */
-export const defaultTraceHtml: TraceHtml = async (tracePath) => {
+export const defaultTraceHtml: TraceHtml = async (tracePath, failure) => {
   try {
-    const page = await renderTraceHtml(parseTest(await readFile(tracePath, "utf8")), { baseDir: dirname(tracePath) });
+    const page = await renderTraceHtml(parseTest(await readFile(tracePath, "utf8")), { baseDir: dirname(tracePath), ...(failure ? { failure } : {}) });
     const out = tracePath.replace(/\.json$/i, ".html");
     // A link there is replaced, never written through (core/files.ts).
     await atomicWrite(out, page);
@@ -155,13 +156,20 @@ export const defaultTraceHtml: TraceHtml = async (tracePath) => {
   }
 };
 
+/** What a test's trace page shows of its failure: the error and the drift, as plain text. */
+export function traceFailure(t: TestResult): TraceFailure | undefined {
+  if (!t.error || (t.status !== "failed" && t.status !== "prepared")) return undefined;
+  return { status: t.status, text: [t.error.message, ...driftLines(t)].join("\n"), ...(t.errorContext ? { errorContext: t.errorContext } : {}) };
+}
+
 /** One page: counts, then a row per test with status, duration, error and trace link. `links` maps a trace to the page to link. */
 export function htmlReport(run: RunResult, at: string, links: Map<string, string>): string {
   const href = (p: string) => relative(dirname(at), p).split(sep).map(encodeURIComponent).join("/");
   const rows = run.tests.map((t) => {
     const link = t.trace ? (links.get(t.trace) ?? t.trace) : undefined;
     const error = t.error ? `<pre>${html([t.error.message, ...driftLines(t)].join("\n"))}</pre>` : t.status === "flaky" ? `<pre class="flaky">${html(`passed on retry ${t.attempts.length - 1}; first: ${t.attempts[0]?.error?.message ?? ""}`)}</pre>` : "";
-    return `<tr class="${t.status}"><td class="st">${MARK[t.status]} ${t.status}</td><td><div class="t">${html(t.titlePath.join(" › ") || t.title)}</div><div class="f">${html([t.project && `[${t.project}]`, t.file].filter(Boolean).join(" "))}</div>${error}</td><td class="ms">${secs(t.ms)}</td><td>${link ? `<a href="${html(href(link))}">trace</a>` : ""}</td></tr>`;
+    const ctx = t.errorContext ? ` <a href="${html(href(t.errorContext))}">error context</a>` : "";
+    return `<tr class="${t.status}"><td class="st">${MARK[t.status]} ${t.status}</td><td><div class="t">${html(t.titlePath.join(" › ") || t.title)}</div><div class="f">${html([t.project && `[${t.project}]`, t.file].filter(Boolean).join(" "))}</div>${error}</td><td class="ms">${secs(t.ms)}</td><td>${link ? `<a href="${html(href(link))}">trace</a>` : ""}${ctx}</td></tr>`;
   });
   const s = run.stats;
   return `<!doctype html>
@@ -208,7 +216,7 @@ export function reporters(config: ResolvedConfig, ctx: ReportContext = {}): Repo
         const links = new Map<string, string>();
         for (const t of run.tests) {
           if (!t.trace) continue;
-          const page = await make(t.trace).catch(() => undefined);
+          const page = await make(t.trace, traceFailure(t)).catch(() => undefined);
           if (page) links.set(t.trace, page);
         }
         return [await write(file, htmlReport(run, file, links))];

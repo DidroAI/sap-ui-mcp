@@ -91,6 +91,11 @@ export interface RunAsked {
 export const partialRun = (result: ReplayResult, asked: RunAsked = {}): boolean =>
   asked.from !== undefined || asked.repair !== undefined || result.from !== undefined || result.steps.some((s) => s.repair !== undefined);
 
+/** Where a failed replay of a recording leaves its error-context.md (runner/error-context.ts): beside its receipt. */
+export async function errorContextPath(state: string, file: string): Promise<string> {
+  return join(receiptsDir(state), `${fileKey(await fullPath(file))}.error-context.md`);
+}
+
 /** The receipt file of a recording. */
 async function receiptOf(state: string, file: string): Promise<{ path: string; file: string }> {
   const full = await fullPath(file);
