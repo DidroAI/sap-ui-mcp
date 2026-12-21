@@ -2,12 +2,18 @@
  * The SDK, test runner and file-format reference pages name every public member, option, fixture, flag and
  * field the code has. Members are read from the source with the TypeScript parser (public only), the file
  * fields from the zod schemas. A failure lists what the page is missing: add it, or make it private.
+ *
+ * And the documentation's TypeScript (every ```ts block of docs/ and examples/sdk) compiles against the SDK's
+ * types. CI checks the same snippets against the packed tarball (scripts/check-doc-snippets.ts in ci.yml).
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
+import { blocksOf, explain, writeSnippets } from "../../scripts/check-doc-snippets.js";
 import { parseTest, testSchema } from "../../src/record/format.js";
 import { workflowOf } from "../../src/runner/workflow.js";
 import * as sdk from "../../src/sdk/index.js";
@@ -17,6 +23,7 @@ import { workflowSpec } from "../../src/runner/workflow.js";
 import { firstColumn, names, page, sections, sorted, tables } from "../helpers/docs-helpers.js";
 
 const SRC = resolve(import.meta.dir, "../../src");
+const REPO = resolve(import.meta.dir, "../..");
 
 /** The public members of a class or the members of an interface, by name, in one source file. */
 function members(file: string, name: string): string[] {
@@ -131,5 +138,38 @@ describe("docs/reference/file-formats.md", () => {
     const header = workflowOf(block("Workflow header (@sap-workflow)", "ts"));
     expect(header?.inputs).toEqual({ order: "Sales order number" });
     expect(Object.keys(header?.outputs ?? {})).toEqual(["soldTo"]);
+  });
+});
+
+describe("the docs' TypeScript and the SDK", () => {
+  test(
+    "every TypeScript block of the docs compiles against the SDK",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "sap-doc-snippets-"));
+      try {
+        // node_modules/sap-ui-automation as an installed package would be, its types from this checkout's source.
+        const pkg = join(root, "node_modules", "sap-ui-automation");
+        mkdirSync(pkg, { recursive: true });
+        const entry = (to: string) => ({ types: to, default: to });
+        writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "sap-ui-automation", type: "module", exports: { ".": entry("./index.ts"), "./test": entry("./test.ts") } }));
+        writeFileSync(join(pkg, "index.ts"), `export * from ${JSON.stringify(join(REPO, "src", "index.ts"))};\n`);
+        writeFileSync(join(pkg, "test.ts"), `export * from ${JSON.stringify(join(REPO, "src", "runner", "index.ts"))};\n`);
+        symlinkSync(join(REPO, "node_modules", "@types"), join(root, "node_modules", "@types"), "junction");
+        const dir = join(root, "doc-snippets");
+        const byFile = writeSnippets(REPO, dir, ["ES2023", "DOM", "DOM.Iterable"]);
+        expect(byFile.size).toBeGreaterThan(10);
+        const r = spawnSync(process.execPath, [join(REPO, "node_modules", "typescript-build", "bin", "tsc"), "-p", dir], { encoding: "utf8", cwd: dir });
+        expect(explain(`${r.stdout}${r.stderr}`, byFile)).toBe("");
+        expect(r.status).toBe(0);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    180_000,
+  );
+
+  test("a block marked typecheck: skip is left out", () => {
+    const md = "```ts\nconst a: number = 1;\n```\n\n<!-- typecheck: skip -->\n```ts\nnot TypeScript\n```\n";
+    expect(blocksOf(md).map((b) => b.code)).toEqual(["const a: number = 1;"]);
   });
 });
