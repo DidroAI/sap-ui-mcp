@@ -39,10 +39,11 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
   UCF_Scrollbar.prototype.onmouseup = function () {};
   UCF_Scrollbar.prototype.iGetFirstVisibleItem = function () { return this.pos; };
   UCF_Scrollbar.prototype.iGetMaxScrollTo = function () { return 26; };
-  // The rows of the new place come a moment after the request; until then the grid shows the rows it had.
+  // The rows of the new place come a moment after the request; until then the grid shows the rows it had. A quarter
+  // of a second: a read that does not wait for them comes some 20 ms after the scroll and gets the old rows.
   UCF_Scrollbar.prototype.scrollToPosition = function (n) {
     this.pos = n;
-    setTimeout(function () { draw(n - 1); }, 700);
+    setTimeout(function () { draw(n - 1); }, 250);
   };
   var bar = new UCF_Scrollbar();
   document.getElementById('grid-vscroll').addEventListener('mouseup', function (e) { bar.onmouseup(e); });
