@@ -23,7 +23,7 @@ import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
-import { tempDirs } from "../tmp.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 const off = policyFromEnv({ SAP_WRITE: "off" });
