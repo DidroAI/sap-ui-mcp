@@ -2,10 +2,14 @@
  * The reference pages say what the code does: each check reads a page and the code it describes, and
  * fails with what is missing or extra on the page. When one fails after a change to the code, the page is
  * what to update; when it fails after a change to the page, the page is wrong.
+ *
+ * The same holds for the names the code keeps in step across pages (the surfaces, SAP_RECORD_TOOLS, the
+ * Copilot CLI config). The checks of single sentences and names came from docs that drifted from the code
+ * (review of 75cc736, P3): each reads the code or a second page as the truth, so the drift cannot come back.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
@@ -14,6 +18,31 @@ import { AGENT_COMMANDS } from "../../src/cli/agent.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { createServer, type SystemsAccess } from "../../src/server.js";
 import { anchors, firstColumn, links, names, page, pages, sections, sorted, tables } from "../helpers/docs-helpers.js";
+
+const REPO = resolve(import.meta.dir, "../..");
+const BLOB = "https://github.com/DidroAI/sap-ui-mcp/blob/main/";
+/** Whitespace as one space: a quote may wrap where the file does not. */
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+/** A file of the repository, as text. */
+const read = (rel: string) => readFileSync(join(REPO, rel), "utf8");
+
+/** The markdown files of a folder, without build output. */
+function markdown(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (at: string) => {
+    for (const e of readdirSync(at, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name.startsWith(".") || e.name === "dist") continue;
+      const path = join(at, e.name);
+      if (e.isDirectory()) walk(path);
+      else if (e.name.endsWith(".md")) out.push(relative(REPO, path));
+    }
+  };
+  walk(join(REPO, dir));
+  return out;
+}
+
+/** The surface names of src/core/types.ts. */
+const SURFACES = [...(/export type SurfaceName = ([^;]+);/.exec(read("src/core/types.ts"))?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1] as string);
 
 interface Tool {
   name: string;
@@ -116,6 +145,32 @@ describe("docs/reference/tools.md and MCP discovery", async () => {
   });
 });
 
+describe("docs/reference/tools.md against the server's code", () => {
+  const tools = flat(read("docs/reference/tools.md"));
+  const server = read("src/server.ts");
+
+  test("every stopped.why the server sends is listed", () => {
+    const listed = /`stopped\.why` is one of (.+?)\. A single/.exec(tools)?.[1] ?? "";
+    const sent = new Set(
+      [server, read("src/batch-runner.ts"), read("src/batch.ts")].flatMap((src) => [...src.matchAll(/why: "(\w+)"/g)].map((m) => m[1] as string)),
+    );
+    // The batch's own stops (batch.ts) and the screen moving under the guard (sinceJudged).
+    for (const w of ["status", "popup", "screen", "expect"]) sent.add(w);
+    for (const w of sent) expect([w, listed.includes(`\`${w}\``)]).toEqual([w, true]);
+  });
+
+  test("sessionOpen is an object, as structured.ts declares it", () => {
+    expect(read("src/structured.ts")).toContain("sessionOpen: z.object(");
+    expect(tools).not.toContain("sessionOpen?: boolean");
+    expect(tools).toContain("sessionOpen?: {source, child?, outcome}");
+  });
+
+  test("rows or cols without id is not an error: the only table is read", () => {
+    expect(server).toContain(`is the only control with rows on this screen`);
+    expect(tools).not.toContain("without `id` is an error");
+  });
+});
+
 describe("docs/reference/actions.md and the verbs", () => {
   const md = page("reference/actions.md");
   test("one section per verb, and the support table has a row for each", () => {
@@ -125,6 +180,29 @@ describe("docs/reference/actions.md and the verbs", () => {
   });
   test("the concepts page's verb table names the same verbs", () => {
     expect(sorted(firstColumn(page("concepts/actions.md"), ["Verb"]))).toEqual(sorted(VERBS));
+  });
+});
+
+describe("docs/reference/actions.md against normalizeAction", () => {
+  const actions = flat(read("docs/reference/actions.md"));
+  const code = read("src/core/action.ts");
+
+  test("SAP's names for function keys are listed", () => {
+    const names = /SAP_FUNCTION_KEYS: Record<string, number> = \{([^}]+)\}/.exec(code)?.[1] ?? "";
+    for (const [, name] of names.matchAll(/(\w+): \d+/g)) {
+      const cap = `${name?.[0]?.toUpperCase()}${name?.slice(1)}`;
+      expect([cap, actions.includes(`\`${cap}\``)]).toEqual([cap, true]);
+    }
+  });
+
+  test("a command typed on the command field runs as okcode", () => {
+    expect(code).toContain("COMMAND = /^\\/[nNoO*]/");
+    expect(actions).toContain("runs as `okcode`");
+  });
+
+  test("config and the Web Dynpro menu button are fields of the action", () => {
+    expect(actions).toContain("| `config` | string |");
+    expect(actions).toMatch(/\| `button` \| string \| `toolbar`; `press` on a Web Dynpro menu button/);
   });
 });
 
@@ -144,6 +222,13 @@ describe("docs/reference/configuration.md and the settings the code reads", () =
   test("every row is a setting the source reads", () => {
     const tests = ["SAP_TEST_CHROME"]; // read by the repository's tests, not by src
     expect(documented.filter((n) => n.startsWith("SAP_") && !read.includes(n) && !read.includes(n.replace(/_$/, "")) && !tests.includes(n) && n !== "SAP_VAR_")).toEqual([]);
+  });
+});
+
+describe("docs/reference/configuration.md and the variables setup and the CLI read", () => {
+  test("configuration.md names the variables setup and the CLI read", () => {
+    const page = read("docs/reference/configuration.md");
+    for (const v of ["CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CLINE_MCP_SETTINGS_PATH", "NO_COLOR"]) expect([v, page.includes(`\`${v}\``)]).toEqual([v, true]);
   });
 });
 
@@ -167,12 +252,12 @@ describe("docs/reference/cli.md and the commands", () => {
     const shown = new Set(["replay", "export", "import", "checks"].flatMap((name) => firstColumn(s.get(name) ?? "", ["Option"])));
     expect(flags.filter((f) => !shown.has(f))).toEqual([]);
   });
+  test("the cli page names the sap-gui alias, and the export targets in the example name sap-ts", () => {
+    expect(Object.keys(JSON.parse(read("package.json")).bin)).toContain("sap-gui");
+    expect(read("docs/reference/cli.md")).toContain("`sap-gui`");
+    expect(read("examples/recorded-test/README.md")).toContain("`sap-ts`");
+  });
 });
-
-const REPO = resolve(import.meta.dir, "../..");
-const BLOB = "https://github.com/DidroAI/sap-ui-mcp/blob/main/";
-/** Whitespace as one space: a quote may wrap where the file does not. */
-const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 
 describe("docs/reference/capabilities.md: every claim has evidence", () => {
   const md = page("reference/capabilities.md");
@@ -267,5 +352,61 @@ describe("docs/faq.md: the SAP GUI symptoms are what doctor prints", () => {
       ...quoted.filter((q) => !ok(q.detail)).map((q) => `${q.check}: "${start(q.detail) || after(q.detail)}"`),
     ];
     expect(wrong).toEqual([]);
+  });
+});
+
+describe("the surfaces", () => {
+  test("there are four", () => expect(SURFACES).toEqual(["sapgui", "webgui", "webdynpro", "fiori"]));
+
+  test("every list of surface names has each of them", () => {
+    const manifest = JSON.parse(read("mcpb/manifest.json"));
+    const lists: [string, string][] = [
+      ["mcpb SAP_SURFACES", manifest.user_config.SAP_SURFACES.description],
+      ["file-formats surface", read("docs/reference/file-formats.md").split("\n").find((l) => l.startsWith("| `surface` |")) ?? ""],
+      ["file-formats latest.surface", read("docs/reference/file-formats.md").split("\n").find((l) => l.startsWith("| `latest.surface` |")) ?? ""],
+      ["test-runner surface", read("docs/reference/test-runner.md").split("\n").find((l) => l.startsWith("| `surface` |")) ?? ""],
+      ["first-session sap_use", flat(read("docs/getting-started/first-session.md"))],
+    ];
+    for (const [where, text] of lists) for (const s of SURFACES) expect([where, s, text.includes(s)]).toEqual([where, s, true]);
+  });
+
+  test("each surface's folder is in AGENTS.md and CONTRIBUTING.md, with the DIAG reader's", () => {
+    for (const p of ["AGENTS.md", "CONTRIBUTING.md"])
+      for (const dir of [...SURFACES.map((s) => `src/${s}`), "src/sapgui-diag", "src/diag"]) expect([p, dir, read(p).includes(dir)]).toEqual([p, dir, true]);
+  });
+
+  test("the comparison counts four surfaces, and the ledger is no longer something others have", () => {
+    const page = flat(read("docs/comparison.md"));
+    expect(page).not.toContain("Three surfaces");
+    expect(page).toContain("Four surfaces");
+    expect(page).not.toContain("an audit log (kts982)");
+  });
+});
+
+describe("SAP_RECORD_TOOLS", () => {
+  test("the mcpb bundle offers it, off by default", () => {
+    const manifest = JSON.parse(read("mcpb/manifest.json"));
+    expect(manifest.user_config.SAP_RECORD_TOOLS.default).toBe("off");
+  });
+
+  test("the install page and the README say the record tools are opt-in", () => {
+    for (const p of ["docs/getting-started/installation.md", "README.md", "docs/reference/configuration.md", "docs/reference/tools.md"])
+      expect([p, read(p).includes("SAP_RECORD_TOOLS=on") || read(p).includes("`SAP_RECORD_TOOLS`")]).toEqual([p, true]);
+  });
+
+  test("a client example that asks the agent to record names the flag", () => {
+    for (const p of markdown("examples/clients"))
+      if (/\brecord yourself|\breplay the test/i.test(read(p))) expect([p, read(p).includes("SAP_RECORD_TOOLS=on")]).toEqual([p, true]);
+  });
+});
+
+describe("Copilot CLI snippets", () => {
+  test("~/.copilot/mcp-config.json entries use \"type\": \"local\", as setup writes them", () => {
+    expect(read("src/cli/mcp-config.ts")).toContain(`if (shape === "copilot") return { type: "local"`);
+    for (const p of [...markdown("docs"), ...markdown("examples")]) {
+      const text = read(p);
+      for (const m of text.matchAll(/```json \[~\/\.copilot\/mcp-config\.json\]\n([\s\S]*?)```/g)) expect([p, m[1]?.includes('"type": "stdio"')]).toEqual([p, false]);
+    }
+    expect(read("examples/clients/vscode.md")).toContain("```json [~/.copilot/mcp-config.json]");
   });
 });
