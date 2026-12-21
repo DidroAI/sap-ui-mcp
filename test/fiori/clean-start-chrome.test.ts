@@ -1,9 +1,9 @@
 /**
  * SAP-230 in Chromium, on a synthetic launchpad: the clean start of a replay reloads the tab at the app's address (B5),
- * keeps input the launchpad knows of, and says when SAP Companion's tour covers the page (B9). With a UI5 CDN, the
- * structured screen on real OpenUI5 controls: an error message box, a filter's tokens, a field in error (B6 to B8).
+ * keeps input the launchpad knows of, sends a first open once, and says when SAP Companion's tour covers the page (B9).
+ * The structured screen on real OpenUI5 controls: scripts/dev/fiori-structured-screen-ui5.test.ts.
  *
- *   SAP_TEST_CHROME=/path/to/chrome [SAP_TEST_UI5_CDN=https://sdk.openui5.org/1.120.30] bun test test/fiori/clean-start-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/clean-start-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
@@ -11,13 +11,10 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { asFresh, policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { ui5Look } from "../../src/fiori/ui5.js";
 import type { SapTest } from "../../src/record/format.js";
 import { replay } from "../../src/record/replay.js";
-import { locate, parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/record/screen.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
-
-const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
 
 // window.typed: what an app would hold in its filters, gone only with the page. window.unsaved: the launchpad's dirty
 // flag. window.ask: the page asks before it goes and the launchpad's flag does not say so.
@@ -98,6 +95,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: the clean start of a repla
   }, 60_000);
 
   test("a key given with the open is used after the reload", async () => {
+    driver.keyWaitMs = { start: 500, filter: 500 };
     expect(await driver.act(asFresh(normalizeAction({ do: "open", app: "#Order-manage", key: "7000" })))).toContain("7000");
   }, 60_000);
 
@@ -116,65 +114,5 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: the clean start of a repla
     await expect(driver.act({ do: "press", id: "btnGo" })).rejects.toThrow("SAP Companion's Quick Tour covers the page. Ask the user to close it");
     await page.evaluate(() => document.querySelector(".help4-control-lightbox")?.remove());
     expect(await driver.look({ compact: true })).not.toContain("SAP Companion");
-  }, 30_000);
-});
-
-const UI5 = `<!doctype html><title>Orders (test)</title>
-<script id="sap-ui-bootstrap" src="${CDN}/resources/sap-ui-core.js" data-sap-ui-libs="sap.m" data-sap-ui-async="true" data-sap-ui-compatVersion="edge"></script>
-<body class="sapUiBody"><div id="content"></div><script>
-sap.ui.getCore().attachInit(() => sap.ui.require(["sap/m/MessageBox", "sap/m/MultiInput", "sap/m/Token", "sap/m/Label", "sap/m/Input", "sap/m/Select", "sap/ui/core/Item", "sap/m/Button", "sap/m/CheckBox"], (MB, MI, Token, Label, Input, Select, Item, Button, CheckBox) => {
-  const add = (l, c) => { new Label({ text: l, labelFor: c }).placeAt("content"); c.placeAt("content"); };
-  add("Order", new MI("v--order", { width: "20rem", tokens: [new Token({ text: "=7000" })] }));
-  add("Plant", new Input("v--plant", { value: "1710", valueState: "Error", valueStateText: 'Plant "1710" (US) is not known' }));
-  add("Status", new Select("v--status", { items: [new Item({ key: "A", text: "Open" })] }));
-  new CheckBox("v--blocked", { text: "Blocked", selected: true, editable: false }).placeAt("content");
-  new Button("v--go", { text: "Go" }).placeAt("content");
-  window.fail = () => MB.error("Inconsistent data.");
-  window.ask = () => MB.confirm("Go on?");
-  window.ready = true;
-}));
-</script></body>`;
-
-describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori: the structured screen on real OpenUI5", () => {
-  let context: BrowserContext;
-  let page: Page;
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    await page.route("https://ui5.test/**", (r) => r.fulfill({ contentType: "text/html", body: UI5 }));
-    await page.goto("https://ui5.test/#Order-manage");
-    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready && document.getElementById("v--go"), undefined, { timeout: 60_000 });
-  }, 90_000);
-  afterAll(async () => {
-    await context?.close();
-  });
-  const read = async () => parseScreen(`FIORI  Order-manage\n${await page.evaluate(ui5Look, { compact: false })}`);
-
-  test("fields, a dropdown, a checkbox, a button, the title, a field in error", async () => {
-    const s = await read();
-    const of = (id: string) => locate(s, id)?.control;
-    expect(s.title).toBe("Orders (test)");
-    expect(of("order")).toMatchObject({ type: "field", label: "Order", value: "=7000" });
-    expect(of("plant")).toMatchObject({ type: "field", label: "Plant", value: "1710" });
-    expect(of("status")).toMatchObject({ type: "dropdown", value: "Open" });
-    expect(of("blocked")).toMatchObject({ type: "checkbox", label: "Blocked", value: "true" });
-    expect(s.controls.filter((c) => c.type === "button" && c.label === "Go")).toHaveLength(1);
-    expect(s.errors).toEqual(['Plant: Plant "1710" (US) is not known']);
-  }, 30_000);
-
-  /** Until `n` dialogs are open, their animation over. */
-  const opened = async (n: number) => {
-    await page.waitForFunction((x) => (window as unknown as { sap: { ui: { require: (m: string) => { getOpenDialogs(): unknown[] } } } }).sap.ui.require("sap/m/InstanceManager").getOpenDialogs().length === x, n, { timeout: 5000 });
-    await page.waitForTimeout(500);
-  };
-  test("an error message box is an error; a question is a popup and no error", async () => {
-    for (const [f, title, errors] of [["ask", "Confirmation", 1], ["fail", "Error", 2]] as const) {
-      await page.evaluate((x) => (window as unknown as Record<string, () => void>)[x]?.(), f);
-      await opened(1);
-      const s = await read();
-      expect([s.title, s.windows.length, s.errors?.length]).toEqual([title, 2, errors]);
-      if (f === "fail") expect(s.errors?.[0]).toBe("Error: Inconsistent data.");
-      await page.keyboard.press("Escape");
-      await opened(0);
-    }
   }, 30_000);
 });
