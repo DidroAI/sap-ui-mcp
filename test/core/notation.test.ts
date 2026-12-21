@@ -1,6 +1,17 @@
+/**
+ * The user's notation (decimal sign, date format): what a screen tells of it, the note on a typed number that reads
+ * differently in it, and the NUMBERS line the answers carry (P1): unknown at first, then known for the session and
+ * for the sessions of the same logon. Synthetic views; the server on a fake surface.
+ */
 import { describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { policyFromEnv } from "../../src/core/guard.js";
 import { dateFormatOf, decimalOf, hasPointOrComma, notationIn, notationNote, withNumbers } from "../../src/core/notation.js";
+import { WHOLE_SCREEN } from "../../src/core/views.js";
 import { notationOfCodes } from "../../src/fiori/driver.js";
+import { createServer } from "../../src/server.js";
+import { FakeSurface } from "../helpers/fakes.js";
 
 const COMMA = ['wnd[0]/usr/txtNETWR  field  Net value = "1.250,00"  (read-only)', "wnd[0]/usr/tbl  table  rows 3; selected rows 0,7", "  row 0: Item=10; Quantity=1,000"].join("\n");
 const POINT = ["wnd[0]/usr/cntlG/shell  grid  2 rows; columns: A=Amount | B=Curr.", "  row 0: 422.94 | USD", "  row 1: 1,193.50 | USD"].join("\n");
@@ -66,6 +77,84 @@ describe("the session's notation, on every answer that shows such a number (P1)"
     expect(notationOfCodes(" ", "1")).toEqual({ sign: ",", date: "DD.MM.YYYY" });
     expect(notationOfCodes("Y", null)).toEqual({ sign: ",", spaced: true });
     expect(notationOfCodes(null, null)).toBeUndefined();
+  });
+});
+
+/** The server on one Web GUI surface, writes off: the NUMBERS line in its answers. */
+async function setup() {
+  const surface = new FakeSurface("webgui");
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], pollMs: 5 });
+  const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text?: string }[] };
+    return { error: r.isError === true, text: r.content.map((c) => c.text ?? `<${c.type}>`).join("\n") };
+  };
+  return { surface, call };
+}
+
+describe("the NUMBERS line on screens that do not show the notation (P1)", () => {
+  const VA03 = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001\nNUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312)\ntxtVBAK-NETWR  field  Net Value = "1.250,00"  (read-only)\nctxtVBAK-AUDAT  field  Doc. Date = "31.05.2018"  (read-only)';
+  const MB51 = 'TRANSACTION MB51  PROGRAM RM07DOCS  SCREEN 120\ncntlGRID1/shell  grid  2 rows; columns: BWART=MvT | MENGE=Qty\n  row 0: 561 | 1.000\n  row 1: 561 | 1-';
+  test("unknown at first, and said so; known for the session once a screen showed it", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA", transaction: "MB51" }, { view: MB51 });
+    const first = (await call("sap_look")).text.split("\n");
+    expect(first[1]).toStartWith("NUMBERS unknown");
+    s.view = VA03;
+    expect((await call("sap_look")).text).not.toContain("NUMBERS unknown");
+    s.view = MB51;
+    const later = (await call("sap_look")).text.split("\n");
+    expect(later[1]).toBe('NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312; as seen on an earlier screen; dates DD.MM.YYYY)');
+    // An act's answer that shows such a number says it too, under its header; one that shows none says nothing.
+    expect((await call("sap_act", { do: "key", key: 0 })).text).not.toContain("NUMBERS");
+    s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
+    const acted = (await call("sap_act", { do: "key", key: 0 })).text.split("\n");
+    expect(acted[2]).toBe(WHOLE_SCREEN);
+    expect(acted[3]).toStartWith("TRANSACTION MB51");
+    expect(acted[4]).toStartWith("NUMBERS 1.234,56");
+  });
+  test("whole once per session, then in brief while it stays the same; a new date format, or another session, whole again", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    const whole = 'NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312; as seen on an earlier screen)';
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(whole);
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // An act's answer too: the notation is in it, its examples are not.
+    s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
+    expect((await call("sap_act", { do: "key", key: 0 })).text.split("\n")[4]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // A date: the notation the session knows has changed, and is said whole.
+    s.view = VA03;
+    await call("sap_look");
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)");
+    surface.add({ id: "chrome:2", system: "XYZ", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    expect((await call("sap_look", { session: "chrome:2" })).text.split("\n")[1]).toBe(whole);
+    // The same session id with another logon is a new session: whole again.
+    s.info.user = "OTHER";
+    s.view = VA03.replace(/\nNUMBERS .*\n/, "\n");
+    expect((await call("sap_look", { session: "chrome:1" })).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
+  });
+  test("a session of the same logon (an /o session) takes the notation its sibling learnt; another user's does not", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA", client: "800", user: "U1", transaction: "VA03" }, { view: VA03 });
+    expect((await call("sap_look", { session: "chrome:1" })).text).toContain("NUMBERS 1.234,56");
+    surface.add({ id: "chrome:2", system: "ABA", client: "800", user: "U1", transaction: "MB51" }, { view: MB51 });
+    surface.add({ id: "chrome:3", system: "ABA", client: "800", user: "U2", transaction: "MB51" }, { view: MB51 });
+    surface.add({ id: "chrome:4", system: "ABA", client: "900", user: "U1", transaction: "MB51" }, { view: MB51 });
+    await call("sap_sessions");
+    expect((await call("sap_look", { session: "chrome:2" })).text.split("\n")[1]).toStartWith("NUMBERS 1.234,56  (decimal comma");
+    expect((await call("sap_look", { session: "chrome:3" })).text.split("\n")[1]).toStartWith("NUMBERS unknown");
+    expect((await call("sap_look", { session: "chrome:4" })).text.split("\n")[1]).toStartWith("NUMBERS unknown");
+  });
+  test("the user's setting, when the surface reads it, comes first", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "MB51" }, { view: MB51, notation: { sign: ".", date: "MM/DD/YYYY" } });
+    const v = (await call("sap_look")).text.split("\n");
+    expect(v[1]).toBe('NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one; the user\'s setting; dates MM/DD/YYYY)');
   });
 });
 
