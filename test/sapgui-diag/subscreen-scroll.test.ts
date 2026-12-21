@@ -488,7 +488,6 @@ describe("review fixes: where the wheel turns, and what a click needs", () => {
  *   taller than the window, where its fields are is known again after SAP's next screen.
  */
 describe("elements scrolled out of view, their scroll area not known", () => {
-  const PATH = ["SUBTAB:SAPLATAB:0100", "TABSTRIP100", "SUBSC", "ADDRESS:SAPLSZA1:0300"];
   const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: true, hidden: false, path: PATH, etype: 130, ...e }) as DiagElement;
   const w = {
     index: 0,
@@ -517,9 +516,6 @@ describe("elements scrolled out of view, their scroll area not known", () => {
     containers: [],
   } as unknown as DiagWindow;
   const s = { mode: 0, step: 1, session: { system: "ABA", client: "800", user: "U", language: "E" }, windows: [w] } as DiagScreen;
-  const AREA: [number, number, number, number] = [8, 128, 1264, 571];
-  const CELLS = cellMetrics(AREA, { rows: 20, cols: 156 }, { cw: 8, ch: 27 });
-  const geo: Geometry = { at: (win, row, col, width = 1) => cellPoint(AREA, win.size, row, col, width, CELLS), cells: CELLS, controls: [] };
   const plan = (a: Action) => planPlain(s, a, resolveTarget(s, a), geo);
 
   describe("an element of a subscreen scrolled out of view", () => {

@@ -421,10 +421,6 @@ describe("dropdowns", () => {
  * selection.
  */
 describe("check: to the state asked for", () => {
-  function el(e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement {
-    return { kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e } as DiagElement;
-  }
-
   const TABLE: DiagTable = {
     name: "TC",
     program: "ZPROG",
