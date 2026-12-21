@@ -1,3 +1,4 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "./browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "./core/guard.js";
@@ -15,8 +16,11 @@ export function confirmRemovedLogNote(env: Record<string, string | undefined>): 
   return policyFromEnv(env).confirmRemoved ? `${SERVER_NAME}: ${CONFIRM_REMOVED}` : undefined;
 }
 
-/** Runs the server on stdio until the client closes it. */
-export async function serveStdio(env: Record<string, string | undefined> = process.env): Promise<void> {
+/**
+ * The MCP server as an entry point runs it (stdio here, HTTP in http.ts): built from the environment, with
+ * the extension's relay started, and a close that ends the process. The caller connects the transport.
+ */
+export async function startServer(env: Record<string, string | undefined>): Promise<{ server: McpServer; close: () => Promise<void> }> {
   // SAP_BROWSER=extension: the systems registered in the extension, for sap_systems and sap_logon.
   const systems = extensionMode(env) ? (await import("./browser/extension/index.js")).systemsAccess : undefined;
   const surfaces = surfacesFromEnv(env);
@@ -49,7 +53,6 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
     })());
   process.on("SIGINT", close);
   process.on("SIGTERM", close);
-  process.stdin.on("close", close);
   // SAP_WRITE=confirm, removed and read as off: every write will be refused. Said in the client's server log.
   const note = confirmRemovedLogNote(env);
   if (note) process.stderr.write(`${note}\n`);
@@ -62,5 +65,12 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
         return m.extensionRelay(env);
       })
       .catch((e) => process.stderr.write(`${SERVER_NAME}: ${messageOf(e)}\n`));
+  return { server, close };
+}
+
+/** Runs the server on stdio until the client closes it. */
+export async function serveStdio(env: Record<string, string | undefined> = process.env): Promise<void> {
+  const { server, close } = await startServer(env);
+  process.stdin.on("close", close);
   await server.connect(new StdioServerTransport());
 }

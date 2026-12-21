@@ -93,6 +93,15 @@ each user their own `SAP_DIAG_PORT`.
 Recordings hold the values that were typed: treat them like the system's
 data.
 
+## Server over HTTP
+
+Read by `sap-ui-automation serve --http` ([MCP clients that take a URL](../guides/http.md)).
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `SAP_HTTP_PORT` | `39017` | the port on 127.0.0.1; `--port` wins |
+| `SAP_HTTP_TOKEN` | generated once, kept in `http-token` in the state folder (Windows `%LOCALAPPDATA%\sap-ui-automation`, macOS `~/Library/Logs/sap-ui-automation`, Linux `~/.local/state/sap-ui-automation`) | the bearer token every request must send; at least 16 characters |
+
 ## Agent CLI
 
 | Variable | Default | Effect |

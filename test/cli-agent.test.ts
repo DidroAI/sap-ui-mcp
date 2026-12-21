@@ -370,8 +370,8 @@ describe("the daemon's settings", () => {
       }
     };
     walk(join(import.meta.dir, "..", "src"));
-    // The CLI's own, the exported scripts' and the test runner's are not the server's settings.
-    const notSettings = /^SAP_(CLI_|VAR_|USER$|PASSWORD$|TEST_STRIP_TYPES$|TEST_OPEN_LOCK_SCOPE$)/;
+    // The CLI's own, serve --http's (read before the server starts), the exported scripts' and the test runner's are not the server's settings.
+    const notSettings = /^SAP_(CLI_|HTTP_|VAR_|USER$|PASSWORD$|TEST_STRIP_TYPES$|TEST_OPEN_LOCK_SCOPE$)/;
     const missing = [...seen].filter((n) => !notSettings.test(n) && !(SETTINGS as readonly string[]).includes(n));
     expect(missing).toEqual([]);
   });

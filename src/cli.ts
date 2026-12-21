@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  *   sap-ui-automation            the stdio MCP server (default)
+ *   sap-ui-automation serve --http   the MCP server over HTTP on 127.0.0.1, for clients that take a URL (src/http.ts)
  *   sap-ui-automation setup      sets up the coding agents found here: the MCP server and the skills (src/cli/agents.ts)
  *   sap-ui-automation init       sets a project up: sap.config.ts, an example test, skills, MCP clients
  *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global)
@@ -52,6 +53,10 @@ const HELP = `sap-ui-automation ${SERVER_VERSION}: an MCP server that sees and d
 
 Usage:
   sap-ui-automation            start the stdio server (what MCP clients run)
+  sap-ui-automation serve [--http [--port <n>]]
+                                --http: the server over Streamable HTTP on http://127.0.0.1:39017/mcp, for MCP clients
+                                that take a server by URL only (Joule Work Desktop). Every request needs the bearer
+                                token it prints; it runs until stopped. Without --http: stdio, as with no command
   sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension]
                                 set up the coding agents found on this machine: the MCP server in each one's config,
                                 the skills in its skills folder (one copy in ~/.agents/skills, linked). In a terminal
@@ -113,13 +118,37 @@ Environment:
   SAP_RECORD=on                         record every session from its first action, without sap_record start
   SAP_RECORD_TOOLS=on                   list sap_record, sap_replay and sap_history to the agent (off: fewer tokens per call)
   SAP_LEDGER=on|off                     a local log of every action sent to SAP or refused (on, the default); see ledger
+  SAP_HTTP_PORT=39017                   serve --http: the port on 127.0.0.1 (--port wins)
+  SAP_HTTP_TOKEN=...                    serve --http: the bearer token (default: generated once, kept in the state folder)
   SAP_LEDGER_DIR=/path                  where the ledger goes (default: the user's local state folder)`;
+
+/** serve: stdio, or --http [--port <n>]. Runs until stopped. */
+async function serveCommand(args: string[]): Promise<number> {
+  let http = false;
+  let port: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--http") http = true;
+    else if (a === "--port" && args[i + 1] !== undefined) port = args[++i];
+    else if (a.startsWith("--port=")) port = a.slice(7);
+    else return console.error(`serve: unknown argument "${a}". Usage: sap-ui-automation serve [--http [--port <n>]]`), 2;
+  }
+  if (port !== undefined && !http) return console.error("serve: --port goes with --http."), 2;
+  if (!http) return await serveStdio(), -1;
+  try {
+    await (await import("./http.js")).serveHttp(process.env, port);
+  } catch (e) {
+    return console.error(`serve --http: ${(e as Error).message}`), 1;
+  }
+  return -1;
+}
 
 async function main(argv: string[]): Promise<number> {
   const cmd = argv[0];
   if (cmd === "--version" || cmd === "-v") return console.log(SERVER_VERSION), 0;
   if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP), 0;
   if (!cmd) return await serveStdio(), -1;
+  if (cmd === "serve") return await serveCommand(argv.slice(1));
   if (cmd === "export") return exportCommand(argv.slice(1));
   if (cmd === "import") return importCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));

@@ -18,6 +18,7 @@ sap-ui-automation <command> [options]
 | Command | Does | Exit code |
 | --- | --- | --- |
 | (none) | starts the stdio MCP server: what MCP clients run | runs until the client closes it |
+| [`serve --http`](#serve) | starts the MCP server over HTTP on 127.0.0.1, for clients that take a server by URL | runs until stopped; 1 when the port is in use; 2 for an unknown option |
 | [`setup`](#setup) | sets up the coding agents found on this machine: the MCP server and the skills | 0; 1 when cancelled or an agent could not be set up; 2 for an unknown agent or option |
 | `init`, `install`, `test`, `show-trace`, agent CLI | see the table below | |
 | [`doctor`](#doctor) | checks what the server can reach, and says what to change | 0 ready or no check failed; 1 a check shows ✗ and no route read a screen |
@@ -62,6 +63,29 @@ Starts the MCP server on stdin and stdout. MCP clients run this; you do not
 normally run it yourself. It reads its settings once, at start. It stops
 when the client closes stdin, or on SIGINT or SIGTERM, and then disconnects
 from Chrome without closing it.
+
+## serve
+
+```sh
+sap-ui-automation serve --http [--port <n>]
+```
+
+Starts the same MCP server over Streamable HTTP on
+`http://127.0.0.1:39017/mcp`, for MCP clients that take a server by URL
+only, such as Joule Work Desktop ([MCP clients that take a URL](../guides/http.md)).
+The tools, the guard and `SAP_WRITE` are the same as on stdio.
+
+| Option | Effect |
+| --- | --- |
+| `--http` | serve over HTTP. Without it, `serve` is the stdio server |
+| `--port <n>` | the port on 127.0.0.1 (default `SAP_HTTP_PORT`, else 39017) |
+
+It listens on 127.0.0.1 only. Every request needs the header
+`Authorization: Bearer <token>`; the token is printed at start and kept
+in the state folder (or set `SAP_HTTP_TOKEN`). A request whose Host is not
+`127.0.0.1` or `localhost` is refused. One client session at a time: a
+client that connects again replaces the session before it. It runs until
+Ctrl+C, SIGINT or SIGTERM.
 
 ## setup
 
