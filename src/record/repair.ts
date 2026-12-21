@@ -34,8 +34,7 @@ import { safeWord } from "../core/words.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { captureValue } from "./checks.js";
 import { type Capture, fill, parametriseStep, type SapTest, type Step } from "./format.js";
-import { dialogOf } from "./replay.js";
-import { locate, type ParsedScreen, refOf } from "./screen.js";
+import { dialogOf, locate, type ParsedScreen, refOf } from "./screen.js";
 
 export const MAX_REPAIR_ACTIONS = 4;
 

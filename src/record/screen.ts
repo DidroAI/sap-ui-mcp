@@ -308,6 +308,16 @@ export function withoutUser(view: string): string {
   return head.replace(/ {2}USER \S*(?= {2}|$)/, "") + (nl < 0 ? "" : view.slice(nl));
 }
 
+/**
+ * Fiori: the dialog in front, as a step's `after` keeps it (`popup`): a sap.m.Dialog that reports no error. A popover or
+ * a list of suggestions asks nothing, and an error dialog is said as the error it is (replay.ts `implicit`).
+ */
+export const dialogOf = (s: ParsedScreen): { popup?: string } => {
+  const top = s.surface === "fiori" ? s.windows.at(-1) : undefined;
+  const id = top && isPopupId(top.id) && s.controls.some((c) => c.window === top.id && c.type === "popup" && c.ui5?.endsWith("Dialog") && !c.rest.includes("(error)")) ? top.id : undefined;
+  return id ? { popup: id } : {};
+};
+
 export const refOf = (s: ParsedScreen): ScreenRef => ({
   ...(s.transaction ? { transaction: s.transaction } : {}),
   ...(s.program ? { program: s.program } : {}),

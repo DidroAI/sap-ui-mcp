@@ -31,7 +31,7 @@ import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
-import { type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
+import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
 
 export interface ReplayOptions {
   /** Values for the test's variables; the file's defaults fill the rest. */
@@ -292,8 +292,7 @@ export function detour(screen: ParsedScreen): Detour | undefined {
   // Fiori: a dialog is never answered by the replay. A popover or a list of suggestions asks nothing, and an error
   // dialog is said as the error it is (`implicit`).
   if (screen.surface === "fiori") {
-    const dialog = pop && screen.controls.some((c) => c.window === pop.id && c.type === "popup" && c.ui5?.endsWith("Dialog") && !c.rest.includes("(error)"));
-    return dialog ? { kind: "stop", what: `popup "${pop.title}"` } : undefined;
+    return dialogOf(screen).popup && pop ? { kind: "stop", what: `popup "${pop.title}"` } : undefined;
   }
   if (pop) {
     const mine = screen.controls.filter((c) => c.window === pop.id);
@@ -324,12 +323,6 @@ export function detour(screen: ParsedScreen): Detour | undefined {
   }
   return undefined;
 }
-
-/** Fiori: the dialog in front that a replay would stop at (`detour`), as a step's `after` keeps it. */
-export const dialogOf = (screen: ParsedScreen): { popup?: string } => {
-  const id = screen.surface === "fiori" && detour(screen) ? popupOf(screen)?.id : undefined;
-  return id ? { popup: id } : {};
-};
 
 /** Is it the recorded title, but for its numbers ("Items (3)", "Items (4)")? True too when either is missing or was masked. */
 function sameButNumbers(recorded: string | undefined, now: string | undefined, vars: Record<string, string>): boolean {
