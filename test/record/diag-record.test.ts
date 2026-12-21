@@ -535,10 +535,12 @@ describe("replaying on the DIAG method", () => {
     (t.steps[2]?.action as Record<string, unknown>).timeout = 1;
     await writeFile(file, JSON.stringify(t, null, 2));
     sap.damageAfterEnter = 1000;
-    const t0 = Date.now();
     const bad = await json({ name: "diag display" });
-    expect(Date.now() - t0).toBeLessThan(4000);
     expect(bad.result.passed).toBe(false);
+    // The wait ends at the step's own timeout (1 s), not at DAMAGED_MS (5 s, record/replay.ts). The step's own time is
+    // read, not the whole call's: at least the 1 s waited, and short of the 5 s the step would wait without its timeout.
+    expect(bad.result.steps[2]?.ms).toBeGreaterThanOrEqual(1000);
+    expect(bad.result.steps[2]?.ms).toBeLessThan(5000);
     expect(bad.result.steps[2]?.phase).toBe("landing");
     expect(bad.result.steps[2]?.failures).toHaveLength(1);
     expect(bad.result.steps[2]?.failures[0]).toStartWith("screen damaged in transit:");
