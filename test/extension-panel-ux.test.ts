@@ -92,8 +92,9 @@ describe("the panel's status, drawn every second", () => {
 describe("the recording box, drawn every second", () => {
   test("only what changed is written", () => {
     const d = dom();
-    let view = { hidden: false, on: true, title: "Recording", detail: "4 steps", button: { label: "Stop", action: "stop", disabled: false } };
-    const renderRecord = new Function("$", "recordView", `let recordSaid = ""; let recordBusy = false;\n${slice("function put(", "function renderRecord(")}\nreturn renderRecord;`)(d.$, () => view) as (
+    let view: { hidden: boolean; on: boolean; title: string; detail: string; button: { label: string; action: string; disabled: boolean }; checks?: { n: number; text: string }[] } = { hidden: false, on: true, title: "Recording", detail: "4 steps", button: { label: "Stop", action: "stop", disabled: false } };
+    const el = () => ({ append: () => {} });
+    const renderRecord = new Function("$", "recordView", "document", `let recordSaid = ""; let recordBusy = false; let recordProposed = null; let recordChecksKey = "";\n${slice("function put(", "function renderRecord(")}\nreturn renderRecord;`)(d.$, () => view, { createElement: el, createTextNode: el }) as (
       s: object,
     ) => void;
     renderRecord({});
@@ -105,6 +106,13 @@ describe("the recording box, drawn every second", () => {
     renderRecord({});
     expect(d.$("record-detail").textContent).toBe("5 steps");
     expect(d.$("record-title").writes).toBe(1);
+    // The proposed checks after Stop: drawn once, so the boxes keep what the user ticked.
+    view = { hidden: false, on: false, title: "Recording saved", detail: "Saved.", button: { label: "Add checks", action: "accept", disabled: false }, checks: [{ n: 1, text: "the transaction is \"ZA03\"" }] };
+    renderRecord({});
+    const drawn = d.$("record-checks").writes;
+    renderRecord({});
+    renderRecord({});
+    expect(d.$("record-checks").writes).toBe(drawn);
   });
 });
 

@@ -883,3 +883,223 @@ describe("a cell in an ABAP list named by the text next to it", () => {
     expect(secretField(action, control && { ...control, label: rowLabel(two, control.id) ?? "" })).toBe("password");
   });
 });
+
+describe("checks proposed at Stop (SAP-225)", () => {
+  /** ZA01 by hand: an order saved (SAP numbers it 70001), then displayed in ZA03 with that number. */
+  async function createThenDisplay(person: ReturnType<typeof personSap>["person"]) {
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    await person([{ content: "2200", post: "value/wnd[0]/usr/ctxtZORD-KUNNR" }, enter, screen], { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 });
+    await person([{ post: "vkey/11/wnd[0]" }, screen], { do: "key", key: 11 });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await person([{ content: "70001", post: "value/wnd[0]/usr/ctxtZORD-VBELN" }, enter, screen], { do: "set", id: "ctxtZORD-VBELN", value: "70001" }, { do: "key", key: 0 });
+  }
+
+  async function stopped() {
+    const { recorder, read, dir } = await recorderIn();
+    const p = personSap();
+    p.sap.next = 70001;
+    await recorder.watch(p.driver, p.sap.info, "create and display", { busy: () => false });
+    await createThenDisplay(p.person);
+    const r = await recorder.stop();
+    return { ...r, recorder, read, dir, ...p };
+  }
+
+  test("Stop proposes a capture of the document number, the success message, the last title, transaction and fields; none is a check yet", async () => {
+    const { test: t, text, read } = await stopped();
+    expect(t.proposed?.map((p) => [p.step, p.capture?.var ?? p.expect?.check, p.capture?.pattern ?? p.expect?.value])).toEqual([
+      [4, "order", "Order (\\d+)"],
+      [4, "status", "^Order \\d+ has been saved$"],
+      [7, "title", "Display Order 70001: Overview"],
+      [7, "transaction", "ZA03"],
+      [7, "field", "70001"],
+      [7, "field", "2200"],
+    ]);
+    expect(t.proposed?.[0]?.value).toBe("70001");
+    expect(t.steps.every((s) => !s.expect && !s.capture)).toBe(true);
+    // Saved in the file, and said in the answer with how to accept them.
+    expect(parseTest(await read("create-and-display.saptest.json")).proposed).toHaveLength(6);
+    expect(text).toContain('1. capture ${order} from the status bar after step 4 (now "70001")');
+    expect(text).toContain('{"op":"assert","accept":"all"}');
+    // Proposed checks are not checks: no export shows them.
+    const without = { ...t, proposed: undefined };
+    for (const to of TARGET_NAMES) expect(exportTest(t, to).text).toBe(exportTest(without, to).text);
+  });
+
+  test("accepting all moves them into their steps; the values typed after the capture use ${order}; no action is added", async () => {
+    const { test: t, recorder, read } = await stopped();
+    const before = structuredClone(t.steps.map((s) => s.action));
+    const said = await recorder.accept("create and display", "all");
+    expect(said).toContain("6 checks added");
+    const saved = parseTest(await read("create-and-display.saptest.json"));
+    expect(saved.proposed).toBeUndefined();
+    expect(saved.steps[3]?.capture).toEqual([{ var: "order", from: "status", pattern: "Order (\\d+)" }]);
+    expect(saved.steps[3]?.expect).toEqual([{ check: "status", op: "matches", value: "^Order \\d+ has been saved$" }]);
+    expect(saved.variables.order?.value).toBe("70001");
+    expect(saved.steps[5]?.action).toEqual({ do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "${order}" });
+    expect(saved.steps[6]?.expect?.map((c) => [c.check, c.value])).toEqual([
+      ["title", "Display Order ${order}: Overview"],
+      ["transaction", "ZA03"],
+      ["field", "${order}"],
+      ["field", "2200"],
+    ]);
+    expect(saved.steps[6]?.expect?.[2]).toMatchObject({ id: "wnd[0]/usr/subHEAD:SAPMZA03:0301/ctxtZORD-VBELN", label: "Order" });
+    // No action was added; the only change is the number typed after the save, now ${order}.
+    expect(saved.steps.map((s) => s.action)).toEqual(before.map((a, i) => (i === 5 ? { ...a, value: "${order}" } : a)));
+    // Accepted checks are in every export.
+    expect(exportSapTs(saved)).toContain("has been saved");
+    expect(exportTest(saved, "calm").text).toContain("Display Order");
+  });
+
+  test("the accepted test replays with writes on against a new number; with writes off the save is refused (the guard decides, as before)", async () => {
+    const { recorder, read } = await stopped();
+    await recorder.accept("create and display", "all");
+    const saved = parseTest(await read("create-and-display.saptest.json"));
+    const on = new FakeSap();
+    on.next = 80001;
+    const r = await replay(on.driver(), policyFromEnv({ SAP_WRITE: "on" }), saved, { pollMs: 5 });
+    expect(r.passed).toBe(true);
+    expect(r.variables.order).toBe("80001");
+    const off = new FakeSap();
+    const refused = await replay(off.driver(), policyFromEnv({ SAP_WRITE: "off" }), saved, { pollMs: 5 });
+    expect(refused.passed).toBe(false);
+    expect(refused.steps[3]?.phase).toBe("refused");
+    expect(off.orders.size).toBe(1);
+  });
+
+  test("accepting some: the others stay proposed; a wrong number says which there are", async () => {
+    const { recorder, read } = await stopped();
+    await expect(recorder.accept("create and display", "9")).rejects.toThrow("No proposed check 9: \"create and display\" has 6 (1 to 6).");
+    await expect(recorder.accept("create and display", "first")).rejects.toThrow('"accept" takes "all" or the numbers');
+    expect(await recorder.accept("create and display", "3,4")).toContain("2 checks added");
+    const saved = parseTest(await read("create-and-display.saptest.json"));
+    expect(saved.proposed).toHaveLength(4);
+    // Without the capture, the number in the title differs at each replay: the check matches any number.
+    expect(saved.steps[6]?.expect?.map((c) => [c.op, c.value])).toEqual([
+      ["matches", "^Display Order \\d+: Overview$"],
+      ["equals", "ZA03"],
+    ]);
+    expect(saved.variables.order).toBeUndefined();
+    expect(saved.steps[5]?.action).toMatchObject({ value: "70001" });
+  });
+
+  test("a check on the document number accepted without its capture matches the new number of the next replay", async () => {
+    const { propose, acceptProposals } = await import("../src/record/propose.js");
+    const { evaluate } = await import("../src/record/checks.js");
+    const t: SapTest = {
+      format: FORMAT,
+      name: "s",
+      recorded: { at: "", surface: "webgui", actor: "person" },
+      start: {},
+      variables: {},
+      steps: [{ action: { do: "key", key: 11 }, risk: "commit", after: { transaction: "ZA02", title: "Change Order 70001", status: { type: "S", text: "Order 70001 has been saved" } } }],
+    };
+    const screen = (n: string) =>
+      ({
+        transaction: "ZA02",
+        title: `Change Order ${n}`,
+        windows: [],
+        logon: false,
+        text: "",
+        controls: [{ id: "wnd[0]/usr/txtZORD-VBELN", type: "field", rest: "(read-only)", label: "Order", value: n, window: "wnd[0]" }],
+      }) as ParsedScreen;
+    t.proposed = propose(t, screen("70001"));
+    expect(t.proposed.map((p) => p.capture?.var ?? p.expect?.check)).toEqual(["order", "status", "title", "transaction", "field"]);
+    acceptProposals(t, [3, 5]);
+    const checks = t.steps[0]?.expect ?? [];
+    expect(checks.map((c) => [c.op, c.value])).toEqual([
+      ["matches", "^Change Order \\d+$"],
+      ["matches", "^\\d+$"],
+    ]);
+    // The next replay saves order 80001: both checks still hold.
+    for (const c of checks) expect(evaluate(screen("80001"), c, {}).ok).toBe(true);
+    expect(t.variables.order).toBeUndefined();
+  });
+
+  test("the capture accepted first: the checks accepted later use ${order}", async () => {
+    const { recorder, read } = await stopped();
+    await recorder.accept("create and display", "1");
+    let saved = parseTest(await read("create-and-display.saptest.json"));
+    expect(saved.proposed?.find((p) => p.expect?.check === "title")?.expect?.value).toBe("Display Order ${order}: Overview");
+    await recorder.accept("create and display", "all");
+    saved = parseTest(await read("create-and-display.saptest.json"));
+    expect(saved.steps[6]?.expect?.map((c) => c.value)).toEqual(["Display Order ${order}: Overview", "ZA03", "${order}", "2200"]);
+    const on = new FakeSap();
+    on.next = 80001;
+    expect((await replay(on.driver(), policyFromEnv({ SAP_WRITE: "on" }), saved, { pollMs: 5 })).passed).toBe(true);
+  });
+
+  test("a recording that is on cannot be accepted into; an agent's recording gets no proposals", async () => {
+    const { recorder } = await recorderIn();
+    const p = personSap();
+    await recorder.watch(p.driver, p.sap.info, "still on", { busy: () => false });
+    await displayByHand(p.person);
+    await expect(recorder.accept("still on", "all")).rejects.toThrow("is still recording: stop it first");
+    await recorder.stop();
+    const sap = new FakeSap();
+    await recorder.start(sap.driver(), sap.info, "agent made");
+    await recorder.act(sap.driver(), normalizeAction({ do: "okcode", value: "/nZA03" }), "navigate", async () => sap.driver().act({ do: "okcode", value: "/nZA03" }));
+    const { test: t } = await recorder.stop();
+    expect(t.proposed).toBeUndefined();
+  });
+
+  test("never a secret: a status bar with one masked, a field named like one", async () => {
+    const { propose } = await import("../src/record/propose.js");
+    const t: SapTest = {
+      format: FORMAT,
+      name: "s",
+      recorded: { at: "", surface: "webgui", actor: "person" },
+      start: {},
+      variables: {},
+      steps: [{ action: { do: "key", key: 0 }, risk: "commit", after: { transaction: "ZCFG", title: "Settings", status: { type: "S", text: "Token *** saved as 123456" } } }],
+    };
+    const last = {
+      transaction: "ZCFG",
+      title: "Settings",
+      windows: [],
+      logon: false,
+      text: "",
+      controls: [
+        { id: "wnd[0]/usr/txtZCFG-API_TOKEN", type: "field", rest: "(read-only)", label: "Token", value: "abc", window: "wnd[0]" },
+        { id: "wnd[0]/usr/txtZCFG-NOTE", type: "field", rest: "(read-only)", label: "Note", value: "has sEcr3t", window: "wnd[0]" },
+        { id: "wnd[0]/usr/txtZCFG-USER", type: "field", rest: "(read-only)", label: "User", value: "BENCH", window: "wnd[0]" },
+      ],
+    } as ParsedScreen;
+    const got = propose(t, last, (x) => x.includes("sEcr3t"));
+    expect(got.map((p) => p.expect?.check ?? "capture")).toEqual(["title", "transaction", "field"]);
+    expect(got[2]?.expect?.value).toBe("BENCH");
+  });
+
+  test("sap_record assert with accept, after stop: the recording just stopped by default", async () => {
+    const dir = await tmp("sapperson-");
+    const p = personSap();
+    p.sap.next = 70001;
+    const surface: Surface = { name: "webgui", discover: async () => [{ ...p.sap.info }], open: async () => p.driver, doctor: async () => [] };
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "";
+    const person = p.person;
+    expect(await call("sap_record", { op: "watch", name: "by hand" })).toContain("Recording a person");
+    await createThenDisplay(person);
+    expect(await call("sap_record", { op: "stop" })).toContain("Proposed checks");
+    expect(await call("sap_record", { op: "assert", accept: "1,2" })).toContain("2 checks added to \"by hand\"");
+    const t = parseTest(await readFile(join(dir, "by-hand.saptest.json"), "utf8"));
+    expect(t.steps[3]?.capture?.[0]?.var).toBe("order");
+    expect(t.proposed).toHaveLength(4);
+  });
+
+  test("sap-ui-automation checks <file>: lists the proposals, --accept adds them", async () => {
+    const { dir } = await stopped();
+    const { checksCommand } = await import("../src/record/cli.js");
+    const file = join(dir, "create-and-display.saptest.json");
+    const out: string[] = [];
+    expect(await checksCommand([file], (l) => out.push(l))).toBe(0);
+    expect(out.join("\n")).toContain("6. field \"Customer\" is \"2200\" after step 7");
+    out.length = 0;
+    expect(await checksCommand([file, "--accept", "all"], (l) => out.push(l))).toBe(0);
+    expect(out.join("\n")).toContain("6 checks added");
+    expect(parseTest(await readFile(file, "utf8")).steps[6]?.expect).toHaveLength(4);
+    await expect(checksCommand([file, "--accept", "all"], () => {})).rejects.toThrow("has no proposed checks");
+  });
+});

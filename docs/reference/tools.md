@@ -448,6 +448,7 @@ must check. Explicit recording begins with `start`. Recent history is available 
 | `id` | string | `assert`, `capture` on a field | the control id from `sap_look` |
 | `equals`, `contains` | string | `assert` | the expected value |
 | `matches` | string | `assert` | a regular expression |
+| `accept` | string | `assert` after `stop` | `all`, or the numbers (`1,3`) of the checks `stop` proposed for a person recording; `name` for another recording than the one just stopped |
 | `value` | string | `variable` | the value it has in this recording |
 | `from` | `status`, `field`, `title` | `capture` | where the value is read |
 | `pattern` | string | `capture` | a regular expression whose first group is the value |
@@ -463,7 +464,7 @@ What each operation answers:
 | --- | --- |
 | `start` | that recording started; it needs `name`, and says so with an example |
 | `watch` | that a person recording started on the Web GUI session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). Without `name`, `person <time>`. On Fiori and SAP GUI: not yet |
-| `assert` | the check as stored. Tried on the screen as it is now and refused if it does not hold. A field check without `equals`, `contains` or `matches` takes the field's value now |
+| `assert` | the check as stored. Tried on the screen as it is now and refused if it does not hold. A field check without `equals`, `contains` or `matches` takes the field's value now. With `accept`: the proposed checks added, and those still proposed |
 | `capture` | the value read; refused if `pattern` finds nothing. Needs `name` and `from` |
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |
 | `note`, `undo` | the step it applied to. `undo` drops the last step from the file; SAP is not undone |

@@ -19,9 +19,9 @@
  * The DIAG method (SAP_GUI_METHOD=diag) has its own too, read in diag-screen.ts.
  */
 
-import { resolveWda } from "../webdynpro/ids.js";
+import { resolveWda, wdaHandles } from "../webdynpro/ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
-import { endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
+import { endsWithId, isTableCell, lastSegment, parentId, tailHandle } from "../core/ids.js";
 
 export interface ScreenRef {
   /** Transaction code, or on Fiori the app's intent. */
@@ -354,4 +354,15 @@ function locateWda(screen: ParsedScreen, id: string): Located | undefined {
   if (!("sid" in r)) return undefined;
   const c = cs.filter((x) => x.id.toLowerCase() === r.sid.toLowerCase()).at(-1);
   return c ? { control: c, by: "exact" } : undefined;
+}
+
+/**
+ * The shortest id that names a control on this screen alone, when it is shorter than its id: a tail of a SAP GUI
+ * path, a handle of a Web Dynpro stable id (a place id such as popup1/btn[0] has none).
+ */
+export function handleOn(screen: ParsedScreen, id: string): string | undefined {
+  if (screen.surface !== "webdynpro") return tailHandle(screen.controls.map((c) => c.id), id);
+  if (!id || /\[\d+\]$/.test(id)) return undefined;
+  const h = wdaHandles(screen.controls.map((c) => c.id).filter((x) => x && !/\[\d+\]$/.test(x))).get(id);
+  return h && h !== id ? h : undefined;
 }

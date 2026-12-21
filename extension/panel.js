@@ -1,6 +1,6 @@
 import { normalizeCode, CODE_LENGTH } from "./code.js";
 import { ICONS } from "./icons.js";
-import { recordView } from "./record.js";
+import { proposedOf, recordView } from "./record.js";
 
 const $ = (id) => document.getElementById(id);
 // The one add/edit form: moved under the row it edits, or under the list for a new system.
@@ -949,13 +949,15 @@ $("automation-close").addEventListener("click", () => {
 
 let recordSaid = ""; // the last answer to Start or Stop
 let recordBusy = false;
+let recordProposed = null; // the checks proposed at the last Stop: { name, checks: [{ n, text }] }
+let recordChecksKey = "";
 
 function put(node, key, value) {
   if (node[key] !== value) node[key] = value;
 }
 
 function renderRecord(s) {
-  const v = recordView(s, recordSaid);
+  const v = recordView(s, recordSaid, recordProposed);
   $("record").hidden = v.hidden;
   if (v.hidden) return;
   $("record").classList.toggle("on", v.on);
@@ -964,6 +966,27 @@ function renderRecord(s) {
   put($("record-title"), "textContent", v.title);
   put($("record-detail"), "textContent", v.detail);
   $("record-actions").hidden = !v.button;
+  // The proposed checks: drawn once per Stop, so the boxes keep what the user ticked.
+  const key = v.checks ? JSON.stringify(v.checks) : "";
+  if (key !== recordChecksKey) {
+    recordChecksKey = key;
+    const list = $("record-checks");
+    list.replaceChildren(
+      ...(v.checks || []).map((c) => {
+        const li = document.createElement("li");
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = true;
+        box.value = String(c.n);
+        label.append(box, document.createTextNode(c.text));
+        li.append(label);
+        return li;
+      }),
+    );
+  }
+  $("record-checks").hidden = !v.checks;
+  $("record-skip").hidden = !v.skip;
   if (v.button) {
     const b = $("record-btn");
     put(b, "textContent", v.button.label);
@@ -980,8 +1003,19 @@ $("record-btn").addEventListener("click", async () => {
   $("record-btn").disabled = true;
   $("record-error").hidden = true;
   try {
+    if (action === "accept") {
+      const accept = [...$("record-checks").querySelectorAll("input:checked")].map((b) => Number(b.value));
+      if (accept.length) {
+        const r = await send({ cmd: "record", action, name: recordProposed.name, accept });
+        recordSaid = r.message || "";
+        announce("Checks added");
+      }
+      recordProposed = null;
+      return;
+    }
     const r = await send({ cmd: "record", action, tabId: activeTabId });
     recordSaid = action === "stop" ? r.message || "" : "";
+    recordProposed = action === "stop" ? proposedOf(r) : null;
     announce(action === "stop" ? "Recording stopped" : "Recording started");
   } catch (e) {
     $("record-error").textContent = e.message;
@@ -990,6 +1024,12 @@ $("record-btn").addEventListener("click", async () => {
     recordBusy = false;
     refresh();
   }
+});
+
+// Skip: the proposed checks stay in the file; the agent or the CLI can still add them (sap-ui-automation checks).
+$("record-skip").addEventListener("click", () => {
+  recordProposed = null;
+  refresh();
 });
 
 // ---------------------------------------------------------------- loop

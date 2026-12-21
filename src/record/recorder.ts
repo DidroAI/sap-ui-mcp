@@ -12,8 +12,7 @@
  */
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { lastSegment, tailHandle } from "../core/ids.js";
-import { wdaHandles } from "../webdynpro/ids.js";
+import { lastSegment } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
 import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
@@ -22,7 +21,8 @@ import { captureValue, evaluate } from "./checks.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
 import { detour } from "./replay.js";
-import { type Control, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
+import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
+import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
@@ -68,16 +68,7 @@ export interface CaptureInput {
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
-/**
- * The shortest id that names a control on this screen alone, when it is shorter than its id: a tail of a SAP GUI
- * path, a handle of a Web Dynpro stable id (a place id such as popup1/btn[0] has none).
- */
-export function handleOn(screen: ParsedScreen, id: string): string | undefined {
-  if (screen.surface !== "webdynpro") return tailHandle(screen.controls.map((c) => c.id), id);
-  if (!id || /\[\d+\]$/.test(id)) return undefined;
-  const h = wdaHandles(screen.controls.map((c) => c.id).filter((x) => x && !/\[\d+\]$/.test(x))).get(id);
-  return h && h !== id ? h : undefined;
-}
+export { handleOn } from "./screen.js";
 
 /** The screen as it is, once the step before it is over: never one from before that step. */
 async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
@@ -182,6 +173,8 @@ export class Recorder {
   private readonly secretIds = new WeakMap<SapTest, Map<string, string>>();
   /** The secret values typed in each recording, kept in memory only: masked wherever SAP repeats them (a status bar, a screen). */
   private readonly secretValues = new WeakMap<SapTest, string[]>();
+  /** The screen the last step of each person recording led to: what Stop proposes checks from (propose.ts). */
+  private readonly lastScreens = new WeakMap<SapTest, ParsedScreen>();
   /** The watch of a person recording (`watch`), while one is on. */
   private watcher: PersonWatcher | undefined;
   /** A watch still starting: `stop` and `close` wait for it, so none is left running. */
@@ -458,6 +451,7 @@ export class Recorder {
     }
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
+    if (after) this.lastScreens.set(test, after);
     // Evidence of a write: a step that may write, answered with a success message.
     if (step.risk === "commit" && after?.status?.type === "S") step.wrote = "observed";
     test.steps.push(step);
@@ -725,6 +719,11 @@ export class Recorder {
       const w = this.watcher;
       this.watcher = undefined;
       await w?.stop().catch(() => {});
+      // A person recording: checks proposed from what it saw, for the person to accept (propose.ts).
+      if (test.recorded.actor === "person") {
+        const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text));
+        if (proposed.length) test.proposed = proposed;
+      }
       await this.save();
     } catch (e) {
       // Not stopped: the recording stays on, and a watch starting for it is kept.
@@ -739,6 +738,22 @@ export class Recorder {
     this.sessionId = undefined;
     this.notify(test, "off", session);
     const h = hints(test);
-    return { test, path, text: [summary, ...(h.length ? ["", ...h.map((x) => `Hint: ${x}`)] : []), "", `Replay it with sap_replay {"name":"${test.name}"}, or: sap-ui-automation replay ${path}`].join("\n") };
+    const proposed = test.proposed?.length ? ["", `Proposed checks, not added yet:\n${proposalList(test)}`, `Add them with sap_record {"op":"assert","accept":"all"} (or the numbers, "1,3"), or: sap-ui-automation checks ${path} --accept all`] : [];
+    return { test, path, text: [summary, ...(h.length ? ["", ...h.map((x) => `Hint: ${x}`)] : []), ...proposed, "", `Replay it with sap_replay {"name":"${test.name}"}, or: sap-ui-automation replay ${path}`].join("\n") };
+  }
+
+  /**
+   * Accepts checks proposed at Stop into a recording that is saved (propose.ts): "all", or their numbers. Only
+   * the file changes: no action is added, and SAP is not read.
+   */
+  async accept(name: string, given: string | number[]): Promise<string> {
+    const which = acceptWhich(given);
+    const path = this.pathOf(name);
+    if (this.test && this.path === path) throw new Error(`"${this.test.name}" is still recording: stop it first, then accept its proposed checks.`);
+    const test = await this.load(name);
+    const added = acceptProposals(test, which);
+    await this.save(test, path);
+    const left = test.proposed?.length ?? 0;
+    return [`${added.length} check${added.length === 1 ? "" : "s"} added to "${test.name}" (${path}):`, ...added.map((x) => `- ${x}`), ...(left ? [`${left} still proposed:\n${proposalList(test)}`] : [])].join("\n");
   }
 }

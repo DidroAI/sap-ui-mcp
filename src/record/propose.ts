@@ -1,0 +1,177 @@
+/**
+ * Checks proposed when a person recording stops: what the recording saw, for the person to accept in one click
+ * (the side panel, `sap_record {"op":"assert","accept":"all"}`, `sap-ui-automation checks <file> --accept all`).
+ *
+ *   capture      a document number in a success message: read at every replay, used by the steps after it
+ *   status       that success message (any long number matched as a number)
+ *   title        the last screen's window title
+ *   transaction  the last screen's transaction
+ *   field        a few labelled fields with a value on the last screen, read-only ones first
+ *
+ * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting adds
+ * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
+ * and a replay still sends every action, with its values filled in, through the guard.
+ */
+import { lastSegment } from "../core/ids.js";
+import { SECRET_NAME } from "../ledger.js";
+import { evaluate } from "./checks.js";
+import { type Check, parametriseStep, type Proposal, type SapTest, withVariable } from "./format.js";
+import { handleOn, type ParsedScreen } from "./screen.js";
+
+const MAX_FIELDS = 5;
+const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A number SAP makes for a document: five digits or more, standing alone. */
+const DOC = /(?<![A-Za-z0-9])\d{5,}(?![A-Za-z0-9])/;
+
+/** A variable name not taken yet: `base`, then base_2... */
+function freeVar(test: SapTest, base: string, taken: Set<string> = new Set()): string {
+  let name = base;
+  for (let n = 2; test.variables[name] || taken.has(name); n++) name = `${base}_${n}`;
+  return name;
+}
+
+/** "Order" -> "order"; a word that is no variable name -> "document". */
+const varFrom = (word: string | undefined): string => {
+  const w = (word ?? "").toLowerCase().replace(/[^a-z0-9_]/g, "");
+  return /^[a-z_]/.test(w) ? w : "document";
+};
+
+/**
+ * The proposals for a person recording that just stopped. `last`: the screen its last step led to.
+ * `holdsSecret`: true for a text with a secret typed in the recording; such a text is never proposed.
+ */
+export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecret: (text: string) => boolean = () => false): Proposal[] {
+  const n = test.steps.length;
+  if (!n) return [];
+  const out: Proposal[] = [];
+  const vars = Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value]));
+  const withVars = (value: string) => Object.entries(test.variables).reduce((t, [k, v]) => (v.secret ? t : withVariable(t, k, v.value)), value);
+  const safe = (text: string) => !!text.trim() && !text.includes("***") && !holdsSecret(text);
+  const marked = (i: number, kind: string) => (test.steps[i]?.expect ?? []).some((c) => c.check === kind);
+
+  // The last success message, preferably one a write led to: a capture of its document number, and a check.
+  const success = test.steps.map((s, i) => ({ s, i })).filter((x) => x.s.after?.status?.type === "S" && safe(x.s.after.status.text));
+  const msg = success.filter((x) => x.s.wrote === "observed" || x.s.risk === "commit").at(-1) ?? success.at(-1);
+  if (msg) {
+    const text = msg.s.after?.status?.text ?? "";
+    const m = DOC.exec(text);
+    if (m && !(msg.s.capture ?? []).length && !text.includes("${")) {
+      const word = /([A-Za-z][A-Za-z0-9]*)\s*$/.exec(text.slice(0, m.index))?.[1];
+      out.push({ step: msg.i + 1, capture: { var: freeVar(test, varFrom(word)), from: "status", pattern: word ? `${reEscape(word)} (\\d+)` : "(\\d{5,})" }, value: m[0] });
+    }
+    if (!marked(msg.i, "status")) {
+      const loose = DOC.test(text) && !text.includes("${");
+      out.push({ step: msg.i + 1, expect: loose ? { check: "status", op: "matches", value: `^${reEscape(text).replace(/\d{5,}/g, "\\d+")}$` } : { check: "status", op: "contains", value: text } });
+    }
+  }
+
+  // The last screen: its title, transaction and a few fields, each one that holds there.
+  const lastStep = test.steps[n - 1];
+  const title = last?.title ?? lastStep?.after?.title;
+  const transaction = last?.transaction ?? lastStep?.after?.transaction;
+  const capturedValue = out.find((p) => p.capture)?.value;
+  const holds = (c: Check) => !last || evaluate(last, c, vars).ok;
+  const screenCheck = (c: Check) => {
+    if (holds(c)) out.push({ step: n, expect: c });
+  };
+  if (title && safe(title) && !marked(n - 1, "title")) {
+    // A long number other than the captured one: any number, as it differs from run to run.
+    const other = [...title.matchAll(new RegExp(DOC.source, "g"))].some((x) => x[0] !== capturedValue);
+    screenCheck(other ? { check: "title", op: "matches", value: `^${reEscape(title).replace(/\d{5,}/g, "\\d+")}$` } : { check: "title", op: "equals", value: withVars(title) });
+  }
+  if (transaction && !HOME.has(transaction) && !marked(n - 1, "transaction")) screenCheck({ check: "transaction", op: "equals", value: transaction });
+  if (last) {
+    const fields = last.controls.filter((c) => {
+      if (c.type !== "field" || c.window !== "wnd[0]" || !c.label.trim() || !safe(c.value)) return false;
+      const seg = lastSegment(c.id);
+      return !/^pwd/i.test(seg) && !SECRET_NAME.test(seg) && !SECRET_NAME.test(c.label);
+    });
+    const readOnly = (c: { rest: string }) => /read-only/.test(c.rest);
+    const chosen = [...fields.filter(readOnly), ...fields.filter((c) => !readOnly(c))].slice(0, MAX_FIELDS);
+    for (const f of chosen) {
+      const c: Check = { check: "field", id: f.id, label: f.label, type: f.type, op: "equals", value: withVars(f.value) };
+      const handle = handleOn(last, f.id);
+      if (handle) c.handle = handle;
+      screenCheck(c);
+    }
+  }
+  return out;
+}
+
+/** One line for a proposal, as the stop answer, the side panel and the CLI show it. */
+export function proposalText(p: Proposal): string {
+  if (p.capture) return `capture \${${p.capture.var}} from the status bar after step ${p.step} (now "${p.value ?? ""}"): later steps use it`;
+  const c = p.expect as Check;
+  const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field "${c.label ?? c.id}"` : "the screen";
+  const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
+  return `${what} ${verb} "${c.value}" after step ${p.step}`;
+}
+
+/** The numbered list of a recording's proposals. */
+export const proposalList = (t: SapTest): string => (t.proposed ?? []).map((p, i) => `  ${i + 1}. ${proposalText(p)}`).join("\n");
+
+/** "all", "1,3", "1 3" or [1, 3]: the proposals to accept, 1-based. */
+export function acceptWhich(given: string | number[] | undefined): "all" | number[] {
+  if (Array.isArray(given)) return given;
+  const s = (given ?? "").trim().toLowerCase();
+  if (s === "all") return "all";
+  const parts = s.split(/[\s,]+/).filter(Boolean);
+  if (!parts.length || parts.some((x) => !/^\d+$/.test(x))) throw new Error(`"accept" takes "all" or the numbers of proposed checks, e.g. "1,3" (got "${given ?? ""}").`);
+  return parts.map(Number);
+}
+
+/**
+ * Moves the chosen proposals into their steps; the others stay proposed. A capture also becomes a variable, and
+ * the steps after it (and its own checks) use it where its value stood. Returns one line per check added.
+ */
+export function acceptProposals(test: SapTest, which: "all" | number[]): string[] {
+  const all = test.proposed ?? [];
+  if (!all.length) throw new Error(`"${test.name}" has no proposed checks. Add one by hand with sap_record {"op":"assert",...} while recording.`);
+  const picked = which === "all" ? all.map((_, i) => i + 1) : [...new Set(which)];
+  const wrong = picked.filter((k) => !Number.isInteger(k) || k < 1 || k > all.length);
+  if (wrong.length) throw new Error(`No proposed check ${wrong.join(", ")}: "${test.name}" has ${all.length} (1 to ${all.length}).`);
+  const done: string[] = [];
+  const taken = new Set<string>();
+  const captures: { at: number; var: string; value: string }[] = [];
+  // A document number whose capture stays proposed differs at every replay: a check on it matches any number.
+  const varying = all.filter((p, i) => p.capture && p.value && !picked.includes(i + 1)).map((p) => p.value as string);
+  const loosen = (c: Check): Check => {
+    if (c.op !== "equals" || typeof c.value !== "string") return c;
+    const v = c.value;
+    const hit = varying.filter((n) => new RegExp(`(?<![A-Za-z0-9])${n}(?![A-Za-z0-9])`).test(v));
+    if (!hit.length) return c;
+    const re = hit.reduce((t, n) => t.replace(new RegExp(`(?<![A-Za-z0-9])${n}(?![A-Za-z0-9])`, "g"), "\\d+"), reEscape(v));
+    return { ...c, op: "matches", value: `^${re}$` };
+  };
+  for (const k of picked.sort((a, b) => a - b)) {
+    const p = all[k - 1] as Proposal;
+    const step = test.steps[p.step - 1];
+    if (!step) continue;
+    if (p.capture) {
+      // A name taken since (a variable added by hand): the next free one.
+      const name = freeVar(test, p.capture.var, taken);
+      taken.add(name);
+      (step.capture ??= []).push({ ...p.capture, var: name });
+      test.variables[name] = { value: p.value ?? "", description: `read from the status bar after step ${p.step}` };
+      if (p.value) captures.push({ at: p.step - 1, var: name, value: p.value });
+      done.push(proposalText({ ...p, capture: { ...p.capture, var: name } }));
+    } else if (p.expect) {
+      const c = loosen({ ...p.expect });
+      (step.expect ??= []).push(c);
+      done.push(proposalText({ ...p, expect: c }));
+    }
+  }
+  // As a capture marked while recording: its own step still types what it typed; the steps after it use the variable.
+  for (const c of captures)
+    test.steps.forEach((s, i) => {
+      if (i >= c.at) parametriseStep(s, c.var, c.value, { actions: i > c.at });
+    });
+  const left = all.filter((_, i) => !picked.includes(i + 1));
+  // The checks still proposed after an accepted capture use its variable too, for when they are accepted later.
+  for (const c of captures)
+    for (const p of left) if (p.expect && p.step - 1 >= c.at && p.expect.op !== "matches") p.expect = { ...p.expect, value: withVariable(p.expect.value, c.var, c.value) };
+  if (left.length) test.proposed = left;
+  else delete test.proposed;
+  return done;
+}

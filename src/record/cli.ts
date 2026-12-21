@@ -4,6 +4,7 @@
  *   sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
  *   sap-ui-automation export <file> --to <target> [--out <file>] [--force]
  *   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
+ *   sap-ui-automation checks <file> [--accept all|1,3]
  *
  * `replay` runs on a session the user has open, as the server does: it
  * never logs on. Exit code 0 when every test passed, 1 otherwise.
@@ -17,6 +18,7 @@ import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
 import { importVbs } from "./import-vbs.js";
+import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
 import { receiptWriter } from "./receipts.js";
 import { junit, replayAll, resultText } from "./replay.js";
@@ -31,6 +33,8 @@ export const RECORD_HELP =`  sap-ui-automation replay <file>... [--var name=valu
                                 write a recorded test in another format; --force writes over a file there
   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
                                 turn a script of SAP GUI's recorder into a recorded test (${FILE_SUFFIX})
+  sap-ui-automation checks <file> [--accept all|1,3]
+                                the checks proposed when a person recording stopped; --accept adds them to the test
 ${LIBRARY_HELP}`;
 
 interface Args {
@@ -38,7 +42,7 @@ interface Args {
   flags: Map<string, string[]>;
 }
 
-const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name"]);
+const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name", "--accept"]);
 
 function parseArgs(argv: string[]): Args {
   const files: string[] = [];
@@ -178,5 +182,29 @@ export async function importCommand(argv: string[], out: (s: string) => void = c
     }
   for (const s of r.skipped) out(`not imported: ${s}`);
   out(`${path}: ${r.test.steps.length} steps`);
+  return 0;
+}
+
+/** `checks <file>`: the checks proposed at Stop (propose.ts); with --accept, adds them to the file. SAP is not read. */
+export async function checksCommand(argv: string[], out: (s: string) => void = console.log): Promise<number> {
+  const { files, flags } = parseArgs(argv);
+  const unknown = [...flags.keys()].filter((f) => f !== "--accept");
+  if (files.length !== 1 || unknown.length) throw new Error("checks takes one recorded test file: sap-ui-automation checks <file> [--accept all|1,3]");
+  const file = files[0] as string;
+  const t = await load(file);
+  const given = flags.get("--accept")?.[0];
+  if (given === undefined) {
+    out(t.proposed?.length ? `Proposed checks in ${file}:\n${proposalList(t)}\nAdd them with: sap-ui-automation checks ${file} --accept all (or the numbers, 1,3)` : `${file} has no proposed checks.`);
+    return 0;
+  }
+  let added: string[];
+  try {
+    added = acceptProposals(t, acceptWhich(given));
+  } catch (e) {
+    throw new Error(`${file}: ${(e as Error).message}`);
+  }
+  // Never through a link (core/files.ts).
+  await atomicWrite(file, serializeTest(t));
+  out([`${added.length} check${added.length === 1 ? "" : "s"} added to ${file}:`, ...added.map((x) => `- ${x}`), ...(t.proposed?.length ? [`Still proposed:\n${proposalList(t)}`] : [])].join("\n"));
   return 0;
 }

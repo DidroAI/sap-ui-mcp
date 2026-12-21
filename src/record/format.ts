@@ -103,6 +103,12 @@ const step = z.object({
   unmapped: z.string().optional(),
 });
 
+/**
+ * A check or capture proposed when a person recording stopped (propose.ts), not yet accepted: a replay does
+ * not run it. Accepting moves it into step `step` (1-based). `value`: for a capture, the value it read then.
+ */
+const proposal = z.object({ step: z.number().int().min(1), expect: check.optional(), capture: capture.optional(), value: z.string().optional() });
+
 /** `secret`: a password or other secret, never written to the file: its value is "" and a replay needs it given. */
 const variable = z.object({ value: z.string(), description: z.string().optional(), secret: z.boolean().optional() });
 
@@ -127,12 +133,15 @@ export const testSchema = z.object({
   start: screenRef,
   variables: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), variable),
   steps: z.array(step),
+  /** Checks proposed at Stop that nobody accepted yet (propose.ts). Not checks: a replay and the exports leave them out. */
+  proposed: z.array(proposal).optional(),
 });
 
 export type ScreenRefT = z.infer<typeof screenRef>;
 export type Check = z.infer<typeof check>;
 export type Capture = z.infer<typeof capture>;
 export type Step = z.infer<typeof step>;
+export type Proposal = z.infer<typeof proposal>;
 export type SapTest = z.infer<typeof testSchema>;
 
 export function parseTest(json: string): SapTest {
@@ -161,6 +170,10 @@ export function parseTest(json: string): SapTest {
       if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
       if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
+  });
+  r.data.proposed?.forEach((p, n) => {
+    if (!p.expect === !p.capture) throw new Error(`proposed.${n}: a proposal holds one "expect" or one "capture".`);
+    if (p.step > r.data.steps.length) throw new Error(`proposed.${n}: step ${p.step} is not in the recording (it has ${r.data.steps.length}). Remove the proposal.`);
   });
   return r.data;
 }

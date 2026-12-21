@@ -89,14 +89,16 @@ export interface LogonResult {
 }
 
 /** The side panel's Start or Stop recording, as the server handles it: Start names the tab's session. */
-export type PanelRecordRequest = { action: "start"; session: string; name?: string | undefined } | { action: "stop" };
+export type PanelRecordRequest = { action: "start"; session: string; name?: string | undefined } | { action: "stop" } | { action: "accept"; name: string; accept: number[] | "all" };
 
-/** What Start and Stop answer: the recording's state, and a line for the person. */
+/** What Start, Stop and Add checks answer: the recording's state, and a line for the person. */
 export interface PanelRecordResult {
   state: "on" | "off";
   name: string;
   steps: number;
   message: string;
+  /** Stop of a person recording: the checks proposed (record/propose.ts), numbered, for the person to tick. */
+  proposed?: { n: number; text: string }[];
 }
 
 /** A recording started, got a step, or ended (src/record/recorder.ts, RecordingNote). */
@@ -591,10 +593,18 @@ export class ExtensionRelay {
 
   private async panelRequest(msg: Params): Promise<PanelRecordResult> {
     if (msg.op !== "record") throw new CdpError(`Unknown request "${String(msg.op).slice(0, 40)}".`);
-    if (msg.action !== "start" && msg.action !== "stop") throw new CdpError('A record request says "start" or "stop".');
+    if (msg.action !== "start" && msg.action !== "stop" && msg.action !== "accept") throw new CdpError('A record request says "start", "stop" or "accept".');
     const handler = this.recordHandler;
     if (!handler) throw new CdpError("This agent cannot record from the side panel. Update sap-ui-automation, or run: sap-ui-automation record start --person.");
     if (msg.action === "stop") return handler({ action: "stop" });
+    // Add checks: only the recording's file changes (record/propose.ts), so the policy that refuses Start does not refuse it.
+    if (msg.action === "accept") {
+      if (typeof msg.name !== "string" || !msg.name.trim() || msg.name.length > 120) throw new CdpError("An accept request names the recording.");
+      const picked = msg.accept;
+      const ok = picked === "all" || (Array.isArray(picked) && picked.length > 0 && picked.length <= 50 && picked.every((n) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 50));
+      if (!ok) throw new CdpError('An accept request takes "all" or the numbers of the proposed checks.');
+      return handler({ action: "accept", name: msg.name.trim(), accept: picked === "all" ? "all" : (picked as number[]) });
+    }
     const refused = this.recordingRefused;
     if (refused) throw new CdpError(refused);
     if (typeof msg.tabId !== "number" || !Number.isInteger(msg.tabId)) throw new CdpError("A record request names its tab.");
