@@ -3,6 +3,7 @@
  * GUI, not the verb of the action: synthetic screens, no SAP GUI.
  */
 import { describe, expect, test } from "bun:test";
+import { normalizeAction } from "../../src/core/action.js";
 import type { Action } from "../../src/core/types.js";
 import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
 import { cellMetrics, cellPoint, type HostWindow, pickWindow } from "../../src/sapgui-diag/geometry.js";
@@ -12,6 +13,10 @@ import { DEFAULT_WAIT, Traffic, waitNote } from "../../src/sapgui-diag/traffic.j
 import { idItem, message, windowStart } from "../diag/build.js";
 import { type Geometry, namedControl, planGrid, planPage, planPlain, planToolbar } from "../../src/sapgui-diag/plan.js";
 import { TYPED_VKEYS } from "../../src/sapgui/keys.js";
+import { Recorder } from "../../src/record/recorder.js";
+import { tempDirs } from "../helpers/tmp.js";
+// The fake driver runs on this file's screen(), which for a list of windows is the fake driver's screen.
+import { fakeDriver, sent, win } from "./fake-driver.js";
 
 function el(e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement {
   return { kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e } as DiagElement;
@@ -482,6 +487,46 @@ describe("recheck: a loss is scoped to the session it hit", () => {
   });
 });
 
+/**
+ * SAP-10: the recorder used up the signal that SAP's answer was lost. On the DIAG method a look after a lost answer
+ * takes the last screen read as the state and says so once (a NOTE); the server stops the next action on it
+ * (batch.ts lostAnswer). The recorder reads the screen after each step: that look took the NOTE, so the agent's
+ * next action ran on a state nobody had seen. Its looks now keep it.
+ */
+const tmp = tempDirs();
+
+const NOTE = "NOTE SAP's answer to the last step was lost";
+
+describe("the recorder does not use up a lost answer (DIAG)", () => {
+  test("after a recorded step whose answer was lost, the next look still says so, and the next action is refused until then", async () => {
+    const f = fakeDriver(screen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
+    await f.d.refresh();
+    const recorder = new Recorder({ dir: await tmp("saplost-rec-"), auto: false, by: "test", trace: { screens: true } });
+    await recorder.start(f.d, f.d.info, "lost");
+    await recorder.act(f.d, normalizeAction({ do: "key", key: 0 }), "navigate", async () => {
+      // The step's request leaves and its answer is lost on the connection.
+      f.traffic.client(message([windowStart(), idItem(0x04, 0x26, [0, 0, 0, 1])], { info: 0 }));
+      f.traffic.trouble(0);
+      return "key Enter";
+    });
+    // The next action is refused: the state is not known.
+    await expect(f.d.act({ do: "key", key: 0 })).rejects.toThrow("any sap_look, with or without an id");
+    // The agent's look sees the NOTE once and takes that screen as the state.
+    expect(await f.d.look({ compact: true })).toContain(NOTE);
+    expect(await f.d.look({ compact: true })).not.toContain(NOTE);
+  });
+  test("a kept look says it and keeps it", async () => {
+    const f = fakeDriver(screen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
+    await f.d.refresh();
+    f.traffic.client(message([windowStart(), idItem(0x04, 0x26, [0, 0, 0, 1])], { info: 0 }));
+    f.traffic.trouble(0);
+    expect(await f.d.look({ compact: true, keep: true })).toContain(NOTE);
+    expect(f.traffic.troubled(0)).toBe(true);
+    expect(await f.d.look({ compact: true })).toContain(NOTE);
+    expect(f.traffic.troubled(0)).toBe(false);
+  });
+});
+
 describe("recheck: a box ticked and not sent is held back like a typed value", () => {
   test("after check on a box without a function code: the view marks it, scroll is refused, look with rows answers the page on show", async () => {
     const f = fake(screen());
@@ -532,6 +577,21 @@ describe("live 2026-11-20: a popup is found by its title among the session's win
     expect(click!.action.x).toBeGreaterThanOrEqual(POPUP[0]);
     expect(click!.action.x).toBeLessThan(POPUP[0] + POPUP[2]);
     expect(click!.action.y).toBeGreaterThanOrEqual(POPUP[1]);
+  });
+});
+
+/**
+ * A value help drawn by a control over the main dynpro gives the screen its caption as title ("Parameters
+ * Defining Scope of Purchasing Lists (1)"), while SAP GUI's window keeps the dynpro's own title. Round 1 on S/4
+ * (REP-02): every action failed with "No SAP GUI window titled ... is open", the run was stuck. The window is
+ * also looked for by the dynpro's title.
+ */
+describe("the session window under a value help's caption", () => {
+  test("is found by the dynpro's own title", async () => {
+    const s = screen([win({ title: "Parameters Defining Scope of Purchasing Lists (1)", dynproTitle: "Purchasing Documents per Document Number" })]);
+    const f = fakeDriver(s, [], "Purchasing Documents per Document Number");
+    await f.d.act({ do: "key", key: 12 });
+    expect(sent(f)).toEqual(["key"]);
   });
 });
 
