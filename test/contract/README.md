@@ -110,7 +110,7 @@ Two wrong answers are not pinned yet:
 Every other fixed wrong answer in `CHANGELOG.md` and the git log already has a test where it was
 fixed. For example: `test/sapgui/live-faults.test.ts`, `test/webgui/waits.test.ts`,
 `test/webgui/s4.test.ts`, `test/fiori/live2.test.ts`, `test/diag/*`, `test/sapgui-diag/*`,
-`test/core/rows-numbering.test.ts`, `test/webgui/bench-reading.test.ts`, `test/core/registry.test.ts` and
+`test/core/rows-numbering.test.ts`, `test/webgui/lists.test.ts`, `test/core/registry.test.ts` and
 `test/server/server.test.ts`.
 
 ## Lab smoke set
