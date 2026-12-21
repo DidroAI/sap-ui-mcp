@@ -2,6 +2,9 @@
 
 ```sh
 codex mcp add sap-ui-automation -- npx -y sap-ui-automation
+
+# read-only:
+codex mcp add sap-ui-automation --env SAP_WRITE=off -- npx -y sap-ui-automation
 ```
 
 Or in `~/.codex/config.toml`:
