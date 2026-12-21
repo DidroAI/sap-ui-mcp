@@ -6,19 +6,19 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { policyFromEnv } from "../src/core/guard.js";
-import { replayCommand } from "../src/record/cli.js";
-import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
-import { fileKey, fullPath, receiptsDir } from "../src/record/receipts.js";
-import { testCommand } from "../src/runner/cli.js";
-import { configFor } from "../src/runner/config.js";
-import { errorContextMarkdown, NO_WORKAROUND, testFailureContext } from "../src/runner/error-context.js";
-import { runTests, type TestResult } from "../src/runner/run.js";
-import { FakeSap } from "./record-fakes.js";
-import { tempDirs } from "./tmp.js";
+import { policyFromEnv } from "../../src/core/guard.js";
+import { replayCommand } from "../../src/record/cli.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { fileKey, fullPath, receiptsDir } from "../../src/record/receipts.js";
+import { testCommand } from "../../src/runner/cli.js";
+import { configFor } from "../../src/runner/config.js";
+import { errorContextMarkdown, NO_WORKAROUND, testFailureContext } from "../../src/runner/error-context.js";
+import { runTests, type TestResult } from "../../src/runner/run.js";
+import { FakeSap } from "../helpers/record-fakes.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
-const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
+const RUNNER = JSON.stringify(resolve(import.meta.dir, "../../src/runner/index.ts"));
 const head = `import { expect, test } from ${RUNNER};\n`;
 
 async function project(files: Record<string, string>): Promise<string> {

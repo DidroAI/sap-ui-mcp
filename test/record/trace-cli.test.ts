@@ -5,10 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { FORMAT, type SapTest, serializeTest } from "../src/record/format.js";
-import { traceCommand } from "../src/trace/cli.js";
-import { renderTraceHtml } from "../src/trace/html.js";
-import { tempDirs } from "./tmp.js";
+import { FORMAT, type SapTest, serializeTest } from "../../src/record/format.js";
+import { traceCommand } from "../../src/trace/cli.js";
+import { renderTraceHtml } from "../../src/trace/html.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 

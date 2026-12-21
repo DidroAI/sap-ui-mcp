@@ -5,15 +5,15 @@
 import { describe, expect, test } from "bun:test";
 import { readdir, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { renderLibraryHtml, scanLibrary, type LibraryEntry } from "../src/cli/library.js";
-import { FORMAT, serializeTest } from "../src/record/format.js";
-import { testCommand } from "../src/runner/cli.js";
-import { readTestReceipt, testReceiptsDir } from "../src/record/test-receipts.js";
-import { FakeSap } from "./record-fakes.js";
-import { tempDirs } from "./tmp.js";
+import { renderLibraryHtml, scanLibrary, type LibraryEntry } from "../../src/cli/library.js";
+import { FORMAT, serializeTest } from "../../src/record/format.js";
+import { testCommand } from "../../src/runner/cli.js";
+import { readTestReceipt, testReceiptsDir } from "../../src/record/test-receipts.js";
+import { FakeSap } from "../helpers/record-fakes.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
-const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
+const RUNNER = JSON.stringify(resolve(import.meta.dir, "../../src/runner/index.ts"));
 const head = `import { expect, test } from ${RUNNER};\n`;
 
 const DISPLAY = (kunnr: string) => `${head}
