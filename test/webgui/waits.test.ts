@@ -17,7 +17,7 @@ import { inPageOutcome } from "../../src/webgui/keys.js";
 import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
 import { topWindowOpen } from "../../src/webgui/page.js";
 import { concurrentTests } from "../helpers/concurrent.js";
-import { sharedChrome } from "../helpers/shared-chrome.js";
+import { openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -116,7 +116,8 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 
 describe.skipIf(!exe)("waits of a Web GUI action", () => {
   // Each test has a browser context of its own, its page and its session in it, so the tests run at once: each waits
-  // on its own page's round trips and the session's real (production) waits, which are what this file tests.
+  // on its own page's round trips and the session's production waits, which are what this file tests. A few lengthen
+  // the one wait they prove is skipped, and those that time a tab in front say it is one (inFront).
   type Tab = { context: BrowserContext; page: Page; session: WebGuiSession };
   const { test, current } = concurrentTests(
     async (): Promise<Tab> => ({ context: await (await sharedChrome()).newContext() }) as Tab,
@@ -131,6 +132,17 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   const inFront = (session: WebGuiSession): WebGuiSession => {
     session.framesSlow = async () => false;
     return session;
+  };
+
+  /** The late watches (sentLate) an action runs: one entry each, true for the long one (an Enter's request). */
+  const lateWatches = (session: WebGuiSession): boolean[] => {
+    const seen: boolean[] = [];
+    const real = session.sentLate.bind(session);
+    session.sentLate = (before, requirePost = false, beforeAll) => {
+      seen.push(requirePost);
+      return real(before, requirePost, beforeAll);
+    };
+    return seen;
   };
 
   /** A fresh page of the synthetic screen in the test's context, with a session of its own on it. */
@@ -221,11 +233,11 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   test("F4 that SAP answers with no window waits a moment only", async () => {
     const { session } = await open();
     await f4Answer(null);
-    const r = await timed(() => act(session, { do: "f4", id: "ctxtZ-ORDER" }));
+    const r = await timed(() => act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    // VALUE_HELP_MS (1.5 s) after the round trip, then one more look for a late request: 2.7 s alone, 3.2 s with three
-    // runs of this file at once (its tests run at once too). The bound: the wait ends, with room for a loaded machine.
-    expect(r.ms).toBeLessThan(6000);
+    // Measured from SAP's answer: VALUE_HELP_MS (1.5 s), then one more look for a late request (0.4 s). Under two such
+    // waits, so that a second one shows, with room for a loaded machine.
+    expect(r.end - (await answeredAt())).toBeLessThan(2 * VALUE_HELP_MS);
   });
 
   test("F4 that SAP answers with a status message in its round trip ends at once, without the wait for a window", async () => {
@@ -417,11 +429,14 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
 
   test("a key that sends nothing answers at once and says so", async () => {
     const { session } = await open();
+    const late = lateWatches(session);
     const r = await timed(() => act(inFront(session), { do: "key", key: 2 }));
     expect(r.note).toBe("key F2\nNothing was sent to SAP: this key does nothing on this screen (or the browser kept it). The screen is as it was.");
     // It waited 5 s before (SURE_START_MS, the wait for a key's request): the bound is that wait, not a speed. The answer
     // comes once the page has handled the key and the late watch is over: 1.2 s alone, up to 1.8 s under load.
     expect(r.ms).toBeLessThan(SURE_START_MS);
+    // One late watch, the short one: the long one is for an Enter.
+    expect(late).toEqual([false]);
   });
 
   test("a key whose request this session does not count as Web GUI's is never answered with \"Nothing was sent\" (a Web Dynpro frame, live 2026-12-06)", async () => {
@@ -572,12 +587,15 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     // The guess of how long a request may take to leave, made 3 s here (450 ms in production): a wait for it is told
     // from the looks at the page, which take 300 ms on a loaded machine.
     inFront(session).leaveMs = 3000;
+    const late = lateWatches(session);
     const r = await timed(() => act(session, { do: "key", key: 2 }));
     expect(r.note).toStartWith("key F2\nNothing was sent to SAP");
     // No guess of how long a request may take to leave: the queue is empty.
     expect(session.timing.start).toBeLessThan(1000);
-    // The whole action, as for a key that sends nothing where the queue is not watched: under the 5 s it waited before.
+    // The whole action, as for a key that sends nothing where the queue is not watched: under the 5 s it waited before,
+    // with one late watch, the short one.
     expect(r.ms).toBeLessThan(SURE_START_MS);
+    expect(late).toEqual([false]);
   });
 
   test("a request that leaves after the queue looked empty is not answered as 'nothing was sent'", async () => {
@@ -612,10 +630,12 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   test("a key that moves in the page is cheap and says that nothing went to SAP", async () => {
     const { page, session } = await open();
     await page.locator("#F1").focus();
+    const late = lateWatches(session);
     const r = await timed(() => act(session, { do: "key", key: "Tab" }));
     expect(r.note).toBe("key Tab\n(A key that moves in the page: nothing was sent to SAP.)");
-    // The note says it went the cheap way: no late watch for a request, no second read. The time is under the 5 s a key
-    // waited before (SURE_START_MS), not a speed: 0.56 s alone, 0.73 s under load.
+    // Cheap: no late watch for a request. The time is under the 5 s a key waited before (SURE_START_MS), not a speed:
+    // 0.56 s alone, 0.73 s under load.
+    expect(late).toEqual([]);
     expect(r.ms).toBeLessThan(SURE_START_MS);
   });
 
@@ -689,6 +709,27 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(await page.evaluate(() => (window as unknown as { posted: string[] }).posted)).toEqual([]);
     expect(await webguiView(session, { compact: true })).not.toContain(STILL_WORKING);
   });
+});
+
+describe.skipIf(!exe)("waits of a Web GUI action: a tab in front", () => {
+  // Not with the tests above, which draw many tabs at once. A tab in front may still draw late once on a loaded machine:
+  // it must be taken for one in front within a few actions. Taken for one in the background, every action waits 2.5 s more.
+  test("is not taken for a tab in the background", async () => {
+    const { context, page } = await openTestPage();
+    try {
+      await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
+      await page.goto(URL_);
+      const session = new WebGuiSession(page.mainFrame());
+      const slow: boolean[] = [];
+      do {
+        await act(session, { do: "key", key: "Tab" });
+        slow.push(session.slow);
+      } while (session.slow && slow.length < 6);
+      expect(slow.at(-1)).toBe(false);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });
 
 describe("what an action that sends nothing says", () => {
