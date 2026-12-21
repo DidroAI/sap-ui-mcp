@@ -115,11 +115,11 @@ and client. Replace them before you share an export as a template.
 | Artifact | Where | Can contain | Who reads it | When code runs |
 | --- | --- | --- | --- | --- |
 | Recording `<slug>.saptest.json` | `SAP_RECORD_DIR` (default `./sap-tests`) for the MCP tools. Any path on the CLI. | Name and description. Who recorded it, and the system and client. The start screen. Variables with the recorded values. For each step: the action with its typed values, the target id and label, a risk label, the screens before and after, the status bar text, checks and capture patterns, and a note. Labels and notes are the author's text. A step's target must name the control its action acts on, or the file is refused. | `sap_replay`, `sap_record` export and code, workflow commit parity, CLI `replay`, `export` and `show-trace`, and people it is shared with. | Never on load. The MCP tools read it only as a regular file, never through a link. Replay drives SAP: first a clean start, then each step. Each step is assessed again on the live screen, and the guard ignores the file's risk label. Patterns are compiled at replay, so a slow pattern stalls the server during that replay. An export turns it into a script or a test: read the export of a recording you were sent before you run it. |
-| Ledger `<YYYY-MM-DD>.jsonl` | `SAP_LEDGER_DIR`, default the user's local state folder (`ledger --path` prints it). Written by the MCP server, the agent CLI's daemon, `replay` and SDK scripts on the real surfaces. On by default; `SAP_LEDGER=off` writes nothing. | One line per action sent to SAP or refused by the guard: the time, the MCP client's name or `replay`/`sdk`, the session, system, client, SAP user and transaction, the action with its typed values (long texts cut at 300 characters; a value for a secret-named or password field or refused before the field was known, and any text equal to `SAP_PASSWORD`, a secret-named `SAP_VAR_*` or a secret-named replay, workflow or `test` variable, written as `***`; the folder is 0700 and the files 0600), the guard's rating, the driver's note or the refusal, SAP's status bar after it, the `SAP_WRITE` setting it ran under and the package version. | The `ledger` command and people. | Never. Nothing reads it back into SAP. |
+| Ledger `<YYYY-MM-DD>.jsonl` | `SAP_LEDGER_DIR`, default the user's local state folder (`ledger --path` prints it). Written by the MCP server, the agent CLI's daemon, `replay` and SDK scripts on the real surfaces. On by default; `SAP_LEDGER=off` writes nothing. | One line per action sent to SAP or refused by the guard: the time, the MCP client's name or `replay`/`sdk`, the session, system, client, SAP user and transaction, the action with its typed values (long texts cut at 300 characters; a value for a secret-named or password field or refused before the field was known, and any text equal to `SAP_PASSWORD`, a secret-named `SAP_VAR_*` or a secret-named replay, workflow or `test` variable, written as `***`, and the values of fields in `SAP_MASK_FIELDS` as `[masked]`; the folder is 0700 and the files 0600), the guard's rating, the driver's note or the refusal, SAP's status bar after it, the `SAP_WRITE` setting it ran under and the package version. | The `ledger` command and people. | Never. Nothing reads it back into SAP. |
 | HTTP bearer token `http-token` | The user's local state folder, next to the ledger (folder 0700, file 0600). Created on first `serve --http` when `SAP_HTTP_TOKEN` is unset. | A random 24-byte base64url bearer token required by `Authorization: Bearer <token>` on `http://127.0.0.1:<port>/mcp`. | `serve --http` and the user, who pastes it into the MCP client. | Never. |
 | Temp file `.<random>.tmp` | Next to a recording, a trace page, a screenshot or an export that replaces a file, for a moment on each write. | The whole file. | Nothing. It is renamed over the file. | Never. It is always a new file, so nothing is written through a link, and the rename replaces a link at the file's name instead of following it. |
-| Trace `<test>.saptest.json` | Runner: `<outputDir>/<test>/` (default `./sap-results`, which `init` git-ignores). SDK: `connect({ trace })`. `sap_workflow_run`: `SAP_RECORD_DIR/sap-results/`, which it refuses when that is a link. The runner follows a linked `outputDir`, which is your own setting. File modes follow the umask. | Everything a recording holds. Also, for each step: the compact screen after it (visible field values and table rows, with password fields empty or `***`), the SDK code line and a screenshot path. | `show-trace`, the html reporter, `replay` (a trace is also a valid recording), and people. | Never. Replaying it drives SAP through the guard. |
-| Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields masked. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
+| Trace `<test>.saptest.json` | Runner: `<outputDir>/<test>/` (default `./sap-results`, which `init` git-ignores), kept by default only for a run that failed or stopped PREPARED (`use.trace`: `on-failure`, `always`, `off`). SDK: `connect({ trace })`. `sap_workflow_run`: `SAP_RECORD_DIR/sap-results/`, which it refuses when that is a link. The runner follows a linked `outputDir`, which is your own setting. File modes follow the umask. | Everything a recording holds. Also, for each step: the compact screen after it (visible field values and table rows, with password fields empty or `***`), the SDK code line and a screenshot path. | `show-trace`, the html reporter, `replay` (a trace is also a valid recording), and people. | Never. Replaying it drives SAP through the guard. |
+| Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields boxed black. With `SAP_MASK_FIELDS`, none of a screen that shows a listed value. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
 | Trace page | `show-trace` writes `<name>.html` next to the JSON, or to `--out`, and replaces any file of that name. It refuses a link there. The html reporter writes `<trace>.saptest.html` next to each trace. | Everything in the trace, with its screenshots inlined. From the html reporter, also the test's error and drift. Only regular PNG, JPEG, GIF or WebP files inside the trace's folder are inlined, never a link. | The person who made it, and anyone they give it to. The guide suggests attaching it to a ticket. | When it is opened: only its own inline script (step keys, diff toggle, Copy prompt), under CSP `default-src 'none'`. No trace text runs. `--open` starts the system's file opener. |
 | Test reports | From the runner: `sap-results/index.html`, `junit.xml` and `results.json`. From replay: `replay --junit <file>`. | Test titles and files. Errors and stacks, which can quote SAP text and local paths. Times and trace links. `results.json` adds captured outputs. The replay JUnit file adds the compact screen at a failure. | People and CI servers. | Never. `index.html` has no script and no screenshots. |
 | Error context `error-context.md` | Runner: next to the failed test's trace in `<outputDir>/<test>/`, removed when the test runs again. CLI `replay`: `replays/<name>-<hash>.error-context.md` in the user's local state folder (file 0600), removed by a later pass. Never through a link. | The error, the failing step and its SDK line, expected and actual values, the compact screen and status bar at the failure (visible field values, password fields empty), the last SDK lines, file paths and `SAP_WRITE`. | The agent that fixes the test, and people. | Never. |
@@ -132,14 +132,14 @@ and client. Replace them before you share an export as a template.
 | SAP GUI script export `<slug>.vbs` | As for Cloud ALM. | Recorded values as `Var()` defaults, the system and client in the header, control ids and checks. | `cscript` and SAP GUI script playback. | When it is run, with Windows Script Host rights, outside the guard and outside `SAP_WRITE`. It attaches to the first SAP GUI connection without checking the system. |
 | Playwright export `<slug>.spec.ts`, `<slug>.psap.spec.ts` | As for Cloud ALM. | Recorded values as defaults, the system and client in comments, control ids and its own logon helper. | Playwright, run with `SAP_USER` and `SAP_PASSWORD` set. | When it is loaded and run, outside the guard and outside `SAP_WRITE`. |
 | SAP test export `<slug>.sap.ts`, and the `sap_record code` answer | `SAP_RECORD_DIR` (the same path as the library workflow of that name), the CLI output path, or the tool answer. | `const vars` with the recorded values. A header with the surface, system and client. The description, notes and TODO lines as comments; the TODO lines quote SAP popup titles and status texts. | `sap_library`, `sap_workflow_run`, `sap-ui-automation test` and the agent. | At import and when the test runs. An export does not replace a library workflow of the same name unless `"replace": true` is passed. |
-| Workflow `<slug>.sap.ts` | `SAP_RECORD_DIR`, which is also the folder that `init` makes the test folder. | Any TypeScript, with a first-line `// @sap-workflow {…}` header that gives the description, inputs, outputs and checks. | `sap_library` (the list shows the header; inspect sends the full text to the model), `sap_workflow_save`, `sap_workflow_run`, `sap-ui-automation test` and `test --list`, and SDK `runTests()`. | On import only. `sap_workflow_run` imports it after static checks, in a worker thread of the server process, with full Node APIs and only the guard's five settings in its environment (not the server's). `test` and `test --list` import it with no checks, and so does `runTests()`. Never at save, list, inspect or type check. The checks are best effort, not a sandbox: only the SAP actions the code sends through the SDK go through the guard. |
+| Workflow `<slug>.sap.ts` | `SAP_RECORD_DIR`, which is also the folder that `init` makes the test folder. | Any TypeScript, with a first-line `// @sap-workflow {…}` header that gives the description, inputs, outputs and checks. | `sap_library` (the list shows the header; inspect sends the full text to the model), `sap_workflow_save`, `sap_workflow_run`, `sap-ui-automation test` and `test --list`, and SDK `runTests()`. | On import only. `sap_workflow_run` imports it after static checks, in a worker thread of the server process, with full Node APIs and only the guard's five settings and `SAP_MASK_FIELDS` in its environment (not the server's). `test` and `test --list` import it with no checks, and so does `runTests()`. Never at save, list, inspect or type check. The checks are best effort, not a sandbox: only the SAP actions the code sends through the SDK go through the guard. |
 | Run copy `.sap-code-runs/<slug>-<uuid>.ts` or `.mjs` | `SAP_RECORD_DIR`, mode 0600. | The workflow with its imports pointed at this installation, plus variable overrides. | The workflow worker. | Imported during `sap_workflow_run`, then deleted. It stays on disk if the process dies. |
 | Workflow lock | MCP: `.workflows/<name>-<sha256>.sap.lock.json`. CLI and legacy: `<name>.sap.lock.json` next to the test, which is often committed. | For each step: control ids, screens, status messages, typed values, risk and repairs. Also the system, client and surface it was verified on. | The host before a run (target check) and the verifier. | Never runs code. On drift it applies up to 4 stored repair actions that are not in the reviewed source. Each one goes through the guard. |
 | Verification receipt `.workflows/<name>-<sha256>.status.json` (legacy `.passed`) | `SAP_RECORD_DIR`. | The latest attempt (time, surface, `SAP_WRITE`, status) and the last pass. | `sap_library`, which shows it as written. Nothing decides on it. | Never. |
 | History evidence `.workflows/<name>-<sha256>-<digest>.actions.json` | `SAP_RECORD_DIR/.workflows` (folder 0700, file 0600). Written on `sap_workflow_save` with a source. Server memory also keeps the last 200 actions of each session (`sap_history`). | The reviewed actions with typed values, screens, status texts and errors. | Nothing reads it back. People who have the folder. | Never. |
 | Test config `sap.config.ts`, `.js` or `.mjs` | The nearest one at or above the working directory. | Any module code, and `use` options, `write: 'on'` included. | `sap-ui-automation test` and `test --list`. MCP runs do not load it. | Imported on every `test` and `test --list`, even when it is in a parent folder. |
 | Type-check input (not a file) | Memory of the type-check worker. | The submitted code. | The TypeScript compiler. It reads only the workflow in memory, this package, the TypeScript lib files and `.d.ts` declarations in its `node_modules`; any other import fails as unresolved. | Never runs workflow code. |
-| Workflow worker environment (not a file) | The worker's `process.env`, built from the guard policy alone. | `SAP_WRITE`, `SAP_ALLOW_LOGOFF`, `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` (not `SAP_PASSWORD`, `SAP_VAR_*` or client tokens). | Any workflow code that gets past the checks. | Not applicable. |
+| Workflow worker environment (not a file) | The worker's `process.env`, built from the guard policy and the masked fields alone. | `SAP_WRITE`, `SAP_ALLOW_LOGOFF`, `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_MASK_FIELDS` (not `SAP_PASSWORD`, `SAP_VAR_*` or client tokens). | Any workflow code that gets past the checks. | Not applicable. |
 | Downloads | `SAP_DOWNLOAD_DIR` (default `downloads` in `SAP_RECORD_DIR` when set, else `./sap-downloads`). | Files Web GUI exports "to a local file", and browser downloads: whatever SAP exported. | People, and the agent: the action's answer names the file. | Never by the server. |
 | DIAG router `127.0.0.1:3298` (`SAP_DIAG_PORT`), not a file | On Windows, only with `SAP_GUI_METHOD=diag`. A background process of the user's own, one per port: the first MCP server, `doctor`, CLI daemon, SDK `connect()` or `test` that needs it starts it (or `diag-router start`), the others attach, and it outlives them all. It exits after `SAP_DIAG_IDLE` minutes with no connection and no reader, or on `diag-router stop`. | The traffic of every SAP GUI connection routed to it. It keeps up to 64 MB of each connection's traffic in memory, logon included, for a server that attaches later, and writes none of it to disk. That traffic becomes sessions and screens for each attached server's agent. | Any local program can connect to it. On Remote Desktop or Citrix hosts, so can any other user. Servers read through its control socket (below), after its token. | On each route request it dials the host and port the request names. Its sessions decide which SAP GUI window the input host acts on. |
 | DIAG capture `diag-<epoch ms>-<n>.bin` | The `SAP_DIAG_CAPTURE` folder, only when that variable is set. The DIAG router writes it; a relative path resolves against the working directory of the server that started the router. The folder gets default permissions. The file is mode 0600 on POSIX; on Windows `icacls` limits it to the user. | Every byte in both directions after the route request. That includes the logon with the user and password (compressed, so a text search finds nothing), every screen, table, grid and tree, file uploads and downloads, and other sessions on that connection. It does not hold the route request's hop passwords. On a shared host it can hold other users' traffic. | No shipped code. The dev scripts in `scripts/diag-dev/` read it, and so does anyone who can read the folder. | Never as data. Creating it on Windows runs `icacls`. |
@@ -167,6 +167,118 @@ starts the server. The `sap_screenshot` tool returns its image to the client;
 the agent CLI's `screenshot` saves it in `SAP_CLI_DIR`. Review traces, trace
 pages and exports before sharing them. Leave `SAP_DIAG_CAPTURE` unset
 outside debugging.
+
+## Masked fields
+
+`SAP_MASK_FIELDS` names fields whose values must not leave the screen:
+salaries, bank accounts, personal ids.
+
+```sh
+SAP_MASK_FIELDS=PA0008-BETRG,Q0008-BET*,BNKA-IBAN,"Annual Salary"
+```
+
+An entry names a field by its DDIC name (`PA0008-BETRG`, or the field
+alone, `BETRG`), its screen id or the handle the view shows, its label, or
+a table or grid column (title or id). `*` matches any characters. Case
+and spaces do not count. Press F1 on a field, then Technical Information,
+to read its DDIC name.
+
+The server still reads the screen as SAP shows it, and the guard judges
+that: masking runs on what goes out, after the verdict. With the list and
+without it, every action runs or is refused the same. A listed value reads
+`[masked]`. Once hidden, a value of 3 characters or more is hidden
+wherever it appears again: a window title, the status bar, a note. A value
+typed into a listed field is hidden the same way. Names stay: a field's
+label, a column title, a button.
+
+`[masked]` is never sent to SAP. A recording and its exports keep a hidden
+value as a variable with no value, which a replay asks for
+(`--var masked=...`), as for a password. An action whose value holds
+`[masked]` is refused on every surface, by the server, a replay and the SDK,
+with a list or without.
+
+| Sink | With `SAP_MASK_FIELDS` |
+| --- | --- |
+| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked |
+| Agent CLI: what it prints, `.sap-gui/screens` files | masked |
+| Ledger | masked |
+| Side panel activity | masked |
+| Recordings, traces, trace pages, the library's pages, the `trace` commands | masked, files written before the list too; no step screenshot of a screen with a listed value, and a trace page leaves out one that was not taken with the same list |
+| `error-context.md` of a failed test or replay | masked |
+| `sap_history` and history evidence (`.actions.json`) | masked |
+| Workflow locks | masked |
+| Test reports (list output, JUnit, `results.json`, `index.html`), `replay` output and `--junit` | masked |
+| Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value |
+| Workflow worker | gets `SAP_MASK_FIELDS`, so what it writes is masked |
+| `sap_screenshot`, CLI `screenshot`, SDK `screenshot()` | listed fields and their values boxed black, or no picture: see [Screenshots](#screenshots) |
+| Downloads, DIAG captures | not masked: SAP's own files and raw traffic |
+| Receipts of tests and replays | hold no field values; a recording's name is masked |
+| Logs (stderr), doctor output | hold no field values |
+
+**Limits**
+
+- A value shorter than 3 characters is hidden in its own field and column
+  only. An error message that quotes it can show it.
+- A value is found again as it was shown: `1.234,50` hides neither
+  `1234.50` nor `1,234.50`, and `0000004711` does not hide `4711`.
+- A value of one word without a digit (`Miller`) is not hidden inside a
+  name: a label, a button, a tab, a column title, a Fiori id.
+- A number stays where it names a place, so the agent can still act there:
+  a SAP GUI or Web GUI id, a screen or row number, a tree node's key
+  (unless it is the hidden value of that node).
+- `sap_sessions` shows each session's window title. A value in the title of
+  a session whose screen was not read yet is not known, and shows.
+- A classic list (`WRITE` output) has no columns the server can match: it
+  hides only values already seen in a listed field.
+- Checkboxes and radio buttons show their state.
+- A value help shows its own list: list its column titles too.
+- A Fiori binding path (`{ctx:...}`) is no name to list; secrets by name are
+  not covered.
+- SDK code that reads a field gets its value (the script is the user's own);
+  what the runner writes from it is masked.
+- A listed value that equals other text on the screen hides that text too,
+  and a row whose cells cannot be told apart is hidden whole.
+
+### Screenshots
+
+Password fields are boxed black in every screenshot, with a list or
+without. With `SAP_MASK_FIELDS`, so are:
+
+- each listed field, and each listed column down to the end of its table. In
+  SAP GUI for Windows a grid or tree with a listed column is boxed whole,
+  and so is a Fiori chart whose data has a listed property;
+- each other text that holds a listed value: a page or window title, the
+  same value in a field that is not listed, a status bar;
+- in SAP GUI for Windows, what the screen read does not give: HTML viewers,
+  charts, pictures, a control that could not be read, and a tree scrolled
+  past the nodes that were read.
+
+A password field that the page shows as text (a "show password" button) is
+known by its `autocomplete`, its name or its id. One that says none of these
+is not boxed.
+
+The boxes come from where the page's elements or SAP GUI's controls are.
+There is no screenshot, and the answer says why, when a list is set and
+
+- the session is read by the DIAG method, which knows no positions;
+- the page draws in a canvas, or has a chart whose data could not be read,
+  so a field cannot be found.
+
+There is none either, with a list or without, when
+
+- the page or a frame in view cannot be read, or does not answer in 8
+  seconds;
+- a field to box is on a page zoomed with two fingers, or in a frame that
+  CSS scales or turns (the browser's own zoom, Ctrl and +, is fine);
+- the screen changed under the picture twice;
+- the picture is of a kind that cannot be boxed.
+
+The first three limits above hold for pictures too: outside its own field
+a value under 3 characters, or written another way, can still show. So can
+a value inside an image of a web page. The answer says so in one line.
+
+Masking keeps values from the model and from files; the SAP user's
+authorisations still decide who can display them.
 
 ## What the agent can do
 
@@ -279,6 +391,8 @@ Start with a test or sandbox system. For a production system:
   under a data processing agreement that covers SAP data. Screen content
   reaches the provider; this is where personal data in SAP leaves the
   machine.
+- **`SAP_MASK_FIELDS`** with the fields the model must not read (salary,
+  bank details): see [Masked fields](#masked-fields).
 - **No other MCP servers that can send data out** (web, email, chat) in
   the same client session, if the data must not leave through them.
 - **Leave `SAP_DIAG_CAPTURE` unset**, and keep

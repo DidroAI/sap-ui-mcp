@@ -13,7 +13,8 @@ trust it with more.
 ## Making a trace
 
 - **Tests:** the [test runner](sdk-tests.md#the-test-runner) writes a trace
-  for each test to `sap-results/<test>/`.
+  to `sap-results/<test>/` for each run that fails (`--trace always` or
+  `use: { trace: "always" }` for every run).
 - **Scripts:** `connect({ trace: { dir, name, screenshots: true } })`; `sap.close()`
   returns the trace's path.
 - **Agents:** `sap_record` (with `SAP_RECORD_TOOLS=on`) and

@@ -106,7 +106,7 @@ Locators read the screen fresh each time, as Playwright's do.
 | `page.getByLabel("Order")`, `page.getByRole("textbox", { name: "Order" })` | `sap.field("VBAK-VBELN")`: the SAP field name, the handle (`ctxtVBAK-VBELN`) or the full id |
 | `page.locator("#M0:46:::1:34")`, `[lsdata*="..."]` | the SAP id the control carries: find it with `look` |
 | `page.getByRole("button", { name: "Continue" })` | `sap.button("Continue")`, or `sap.press("btn[0]")` |
-| rows of a table: `page.locator("tr")` | `sap.grid(id)`: `cell(row, col)`, `rowCount()`, `selectRow(row)` |
+| rows of a table: `page.locator("tr")` | `sap.grid(id)`: `cell(row, col)`, `rowCount()`, `selectRow(row)`; `row({ VBELN: "4711" })` for a row by its cells |
 | the message bar | `sap.status()`: `text()`, `type()` |
 | UI5 selectors on Fiori | `sap.field(id)` or `sap.click(id)` with the tail of the UI5 id |
 | `frameLocator(...)` | none needed: popups are windows, `wnd[1]` |
@@ -173,7 +173,7 @@ On a table control, SAP draws empty lines to fill the screen and
 | Playwright | Here |
 | --- | --- |
 | `npx playwright codegen` | record a run, then write it as a test: `record start`, the actions, `record stop`, then `export --to sap-ts` or the tidied code (below) |
-| trace viewer (`npx playwright show-trace`) | `npx sap-ui-automation show-trace <file> --open`. Every test writes a trace to `sap-results/<test>/`; `use: { screenshots: true }` adds a PNG per step ([Trace viewer](trace-viewer.md)) |
+| trace viewer (`npx playwright show-trace`) | `npx sap-ui-automation show-trace <file> --open`. A failed test keeps a trace in `sap-results/<test>/` (`use: { trace: "always" }` for every test, as `trace: "on"`); `use: { screenshots: true }` adds a PNG per step ([Trace viewer](trace-viewer.md)) |
 | `--reporter list,junit,json,html` | the same four. No `dot`, `line`, `github` or `blob` |
 | `--project`, `--grep`, `--retries`, `--list`, `--config` | the same flags |
 | `--update-snapshots` | `--update-locks`: rewrites lock files, not screenshots |

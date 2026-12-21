@@ -243,6 +243,12 @@ WScript.Echo "two: " & Err.Description
   check("a control that is not on the screen is named as missing", r.error && r.text.includes("No control"), r.text.split("\n")[0]);
   r = await call("sap_screenshot");
   check("sap_screenshot", !r.error && r.text.includes("image/png"), r.text);
+  // The ids beside a picture are this session's, short, also when the host's last request was another session's.
+  const listed = (await host.request("sessions", {}, 60_000)).connections.flatMap((c) => c.sessions.map((x) => x.id));
+  const [one, two] = listed;
+  await host.request("screen", { session: two }, 60_000);
+  const pictured = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask.controls.map((c) => c.id);
+  check("a screenshot after another session's read: short ids", !!two && one !== two && pictured.length > 0 && pictured.every((id) => id.startsWith("wnd[")), `${pictured.length} controls, ${pictured[0]}`);
 
   // The shipped host's reads on threads of their own (Start-Read, End-Read, Read-Places, Get-Session), each thread
   // binding a fake of its own: a session stopped in the ABAP Debugger answers nothing, the new debugger's session

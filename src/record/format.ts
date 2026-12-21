@@ -6,6 +6,7 @@
  * and the checks and captures marked on that result. Values that change
  * from run to run are variables, written `${name}` wherever they occur.
  */
+import { isVariable, MASKED, holdsPlaceholder, masker } from "../core/mask.js";
 import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import type { Action } from "../core/types.js";
@@ -26,15 +27,28 @@ const statusMessage = z.object({ type: z.string().optional(), text: z.string() }
 
 const OPS = ["equals", "contains", "matches"] as const;
 export type Op = (typeof OPS)[number];
-const SUBJECTS = ["status", "field", "title", "transaction", "text"] as const;
+const SUBJECTS = ["status", "field", "title", "transaction", "text", "visible", "editable", "checked", "statusType", "cell"] as const;
 export type Subject = (typeof SUBJECTS)[number];
+/** Checks whose value is "true" or "false", with "equals". */
+export const YES_NO_CHECKS: ReadonlySet<string> = new Set(["visible", "editable", "checked"]);
+/** Checks that name a control by "id". */
+export const CONTROL_CHECKS: ReadonlySet<string> = new Set(["field", "visible", "editable", "checked", "cell"]);
+/** A row named by its cells: column id or title -> the cell's text; may hold `${variables}`. */
+const rowKey = z.record(z.string().min(1), z.string());
 
 /** One thing that must hold on the screen a step leads to. */
 const check = z.object({
-  /** status: the status bar text. field: a control's value. title: the top window's title. transaction: the code. text: the whole view. */
+  /**
+   * status: the status bar text. field: a control's value. title: the top window's title. transaction: the code.
+   * text: the whole view. visible, editable, checked: "true" or "false" for the control. statusType: the status
+   * bar's message type (S, I, W, E, A). cell: one cell of a grid or table, its row named by `row`, its column by `col`.
+   */
   check: z.enum(SUBJECTS),
-  /** For field: the control's SAP id, and what it was called when recorded. */
+  /** For a control (field, visible, editable, checked, cell): its SAP id, and what it was called when recorded. */
   id: z.string().optional(),
+  /** For cell: the row, by its cells (`{"VBELN": "4711"}`), and the column, by id or title. */
+  row: rowKey.optional(),
+  col: z.string().optional(),
   label: z.string().optional(),
   type: z.string().optional(),
   op: z.enum(OPS),
@@ -91,6 +105,8 @@ const step = z.object({
   screen: z.string().optional(),
   /** Trace only: a screenshot of the screen the action led to, a path relative to the test file. */
   shot: z.string().optional(),
+  /** Trace only, with SAP_MASK_FIELDS: a hash of the list `shot` was boxed by. Under another list the trace page leaves the picture out. */
+  shotMask: z.string().optional(),
   /** Trace only: the SDK line that repeats this action. */
   code: z.string().optional(),
   /** A person did this step (a person recording): it had already happened, so the guard did not decide it. `risk` is advice. */
@@ -101,6 +117,11 @@ const step = z.object({
   prefilled: z.boolean().optional(),
   /** What the surface sent that this version cannot turn into an action (Web GUI: "action/12/wnd[0]/usr/cntlGRID/shell"). A replay stops at this step. */
   unmapped: z.string().optional(),
+  /**
+   * The row of a grid or table the action is on, by its cells when recorded (`key`, column id or title -> text): a
+   * replay acts on the row these cells name then (record/rows.ts), and fails, sending nothing, when none or several do.
+   */
+  row: z.object({ table: z.string().min(1), key: rowKey.refine((k) => Object.keys(k).length > 0, "a row key names at least one cell") }).optional(),
 });
 
 /**
@@ -160,7 +181,8 @@ export function parseTest(json: string): SapTest {
     // Every action must be one the server accepts today.
     if (s.action)
       try {
-        normalizeAction(s.action);
+        // A trace may hold "[masked]" (core/mask.ts): it can be read, and a replay refuses it before its first step.
+        normalizeAction(holdsPlaceholder(s.action) ? (JSON.parse(JSON.stringify(s.action).replaceAll(MASKED, "masked")) as unknown) : s.action);
       } catch (e) {
         throw new Error(`step ${n + 1}: ${(e as Error).message}`);
       }
@@ -170,12 +192,29 @@ export function parseTest(json: string): SapTest {
       if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
       if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
+    if (s.row && !s.action) throw new Error(`step ${n + 1}: "row" names the row an action is on, and the step has no action. Remove row.`);
+    s.expect?.forEach((c, k) => {
+      const bad = checkProblem(c);
+      if (bad) throw new Error(`step ${n + 1}: expect.${k}: ${bad}`);
+    });
   });
   r.data.proposed?.forEach((p, n) => {
+    const bad = p.expect && checkProblem(p.expect);
+    if (bad) throw new Error(`proposed.${n}: ${bad}`);
     if (!p.expect === !p.capture) throw new Error(`proposed.${n}: a proposal holds one "expect" or one "capture".`);
     if (p.step > r.data.steps.length) throw new Error(`proposed.${n}: step ${p.step} is not in the recording (it has ${r.data.steps.length}). Remove the proposal.`);
   });
   return r.data;
+}
+
+/** What is wrong with a check, or undefined: what each kind needs (id, row and col, a yes or no, a message type). */
+export function checkProblem(c: Check): string | undefined {
+  if (CONTROL_CHECKS.has(c.check) && !c.id) return `a ${c.check} check needs "id", the control's id.`;
+  if (YES_NO_CHECKS.has(c.check) && (c.op !== "equals" || (c.value !== "true" && c.value !== "false"))) return `a ${c.check} check is "op": "equals" with "value" "true" or "false".`;
+  if (c.check === "statusType" && (c.op !== "equals" || !/^[SIWEA]$/.test(c.value))) return 'a statusType check is "op": "equals" with "value" S, I, W, E or A.';
+  if (c.check === "cell" && (!c.col || !c.row || !Object.keys(c.row).length)) return 'a cell check needs "row" (the row\'s cells, {"VBELN": "4711"}) and "col".';
+  if (c.check !== "cell" && (c.row || c.col)) return `"row" and "col" go with a cell check, not ${c.check}.`;
+  return undefined;
 }
 
 /** A screen of one control: what locate() finds on it is that control. */
@@ -197,7 +236,80 @@ export const sameControl = (a: string, b: string): boolean => !!locate(only(a), 
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-export const serializeTest = (t: SapTest): string => `${JSON.stringify(t, null, 2)}\n`;
+/** The file's text, without the values of fields in SAP_MASK_FIELDS (maskTest). */
+export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(t), null, 2)}\n`;
+
+/**
+ * A copy of the test without the values of fields in SAP_MASK_FIELDS (core/mask.ts), one that can still be replayed:
+ * a hidden value that is typed or checked becomes a secret variable, which a replay asks for, never "[masked]". So
+ * does one that an earlier version wrote as "[masked]". Screens, titles and messages say [masked].
+ */
+export function maskTest(given: SapTest): SapTest {
+  const m = masker();
+  if (!m.on && !JSON.stringify(given).includes(MASKED)) return given;
+  // Every typed value first: it is hidden wherever it stands.
+  m.json(given);
+  const t = structuredClone(given);
+  const hidden = (v: unknown) => typeof v === "string" && (v.includes(MASKED) || m.hides(v));
+  const captured = new Set(t.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
+  const names = new Map<string, string>();
+  const variable = (where: string): string => {
+    const known = names.get(where);
+    if (known) return known;
+    let name = "masked";
+    for (let n = 2; t.variables[name]; n++) name = `masked_${n}`;
+    t.variables[name] = { value: "", secret: true, description: `${where}, a value SAP_MASK_FIELDS hides: never recorded. Give it at replay (--var ${name}=...).` };
+    names.set(where, name);
+    return name;
+  };
+  // A variable that holds such a value, or is typed into such a field, keeps its name and loses its value.
+  const empty = (name: string) => {
+    const v = t.variables[name];
+    if (v && !v.secret) t.variables[name] = { ...v, value: "", ...(captured.has(name) ? {} : { secret: true }) };
+  };
+  // ... and one read from such a field: a pattern takes a part of the value, which is not hidden by itself.
+  const read = new Set(t.steps.flatMap((s) => (s.capture ?? []).filter((c) => m.listed(c.id, c.label)).map((c) => c.var)));
+  for (const [name, v] of Object.entries(t.variables)) if (hidden(v.value) || read.has(name)) empty(name);
+  for (const s of t.steps) {
+    const a = s.action;
+    if (a) {
+      const shown: Record<string, unknown> = m.action({ ...a, ...(s.target?.label ? { label: s.target.label } : {}) });
+      const listed = m.listed(typeof a.id === "string" ? a.id : undefined, s.target?.label) || m.listedId(s.target?.id) || m.listedCell(typeof a.id === "string" ? a.id : undefined, a.col) || m.listedCell(s.target?.id, a.col);
+      for (const k of ACTION_TEXT_KEYS) {
+        const v = a[k];
+        if (typeof v === "string" && isVariable(v)) {
+          if (listed && k !== "node") empty(v.slice(2, -1));
+        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && (typeof v === "string" || typeof v === "number"))) {
+          a[k] = `\${${variable(`typed into ${String(a.id ?? s.target?.id ?? "the command field")}`)}}`;
+          delete s.code;
+        }
+      }
+      // open: the parameters of the app's address, and the key by its properties.
+      if (typeof shown.app === "string" && hidden(shown.app)) {
+        a.app = m.text(shown.app).replaceAll(MASKED, (_all, at: number, app: string) => `\${${variable(`the ${/([\w.-]+)='?$/.exec(app.slice(0, at))?.[1] ?? "address"} of the app opened`)}}`);
+        delete s.code;
+      }
+      if (a.key && typeof a.key === "object") {
+        const key = { ...(a.key as Record<string, unknown>) };
+        const said = shown.key as Record<string, unknown>;
+        for (const k of Object.keys(key)) if (said[k] === MASKED || hidden(key[k])) (key[k] = `\${${variable(`the ${k} of the app opened`)}}`), delete s.code;
+        a.key = key;
+      }
+    }
+    // A row's cells: one that is hidden names no row (record/rows.ts HIDDEN_CELL).
+    const cells = (id: string | undefined, key: Record<string, string>) => Object.fromEntries(Object.entries(key).map(([k, v]) => [k, !isVariable(v) && (m.listedCell(id, k) || hidden(v)) ? MASKED : v]));
+    if (s.row) s.row.key = cells(s.row.table, s.row.key);
+    if (!s.expect) continue;
+    // A pattern has no place for a variable: that check goes.
+    s.expect = s.expect.filter((c) => !(c.op === "matches" && hidden(c.value)));
+    for (const c of s.expect) {
+      if (c.row) c.row = cells(c.id, c.row);
+      if (typeof c.value !== "string" || isVariable(c.value)) continue;
+      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${c.label || c.id || "the screen"}`)}}`;
+    }
+  }
+  return m.json(t);
+}
 
 /** "VA03 display order" -> "va03-display-order": a file name with nothing a path could use. */
 export function slug(name: string): string {
@@ -239,20 +351,43 @@ export function withVariable(text: string, name: string, value: string): string 
   return text.replace(new RegExp(`(?<![A-Za-z0-9])${reEscape(value)}(?![A-Za-z0-9])`, "g"), `\${${name}}`);
 }
 
+/**
+ * A row's key with a value SAP produced (a captured document number, 5 characters or more) as `${name}`, where it is
+ * the whole cell. A typed value is never put in a key: item 10 with quantity 10 would be looked for as item 20 when
+ * the quantity is 20, and another row would be changed. Whoever means it writes `${name}` in the cell.
+ */
+export function capturedKey(key: Record<string, string>, name: string, value: string): Record<string, string> {
+  if (value.length < 5) return key;
+  return Object.fromEntries(Object.entries(key).map(([k, v]) => [k, v.trim() === value ? `\${${name}}` : v]));
+}
+
+/** The variables a step of the test captures: values SAP produced, not typed ones. */
+export const capturedIn = (t: SapTest): ReadonlySet<string> => new Set(t.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
+
 const ACTION_TEXT_KEYS = ["value", "key", "node"] as const;
+
+/** The action with `f` on each text a variable may stand in: what is typed or chosen, an app's address and its key. */
+function mapTexts(action: Record<string, unknown>, f: (text: string) => string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...action };
+  for (const k of [...ACTION_TEXT_KEYS, "app"]) if (typeof out[k] === "string") out[k] = f(out[k]);
+  if (out.key && typeof out.key === "object") out.key = Object.fromEntries(Object.entries(out.key).map(([k, v]) => [k, typeof v === "string" ? f(v) : v]));
+  return out;
+}
 
 /** The action with its variables filled in, normalised as `sap_act` would. */
 export function actionWith(action: Record<string, unknown>, vars: Record<string, string>): NormalizedAction {
-  const out: Record<string, unknown> = { ...action };
-  for (const k of ACTION_TEXT_KEYS) if (typeof out[k] === "string") out[k] = fill(out[k], vars);
-  return normalizeAction(out);
+  return normalizeAction(mapTexts(action, (text) => fill(text, vars)));
 }
 
 /** Writes `${name}` for `value` in one step: what is typed, what is expected, and the recorded status bar and titles. */
-export function parametriseStep(s: Step, name: string, value: string, opts: { actions: boolean } = { actions: true }): void {
+export function parametriseStep(s: Step, name: string, value: string, opts: { actions: boolean; captured?: boolean } = { actions: true }): void {
   const sub = (t: string) => withVariable(t, name, value);
   if (s.action && opts.actions) for (const k of ACTION_TEXT_KEYS) if (typeof s.action[k] === "string") s.action[k] = sub(s.action[k]);
-  for (const c of s.expect ?? []) if (c.op !== "matches") c.value = sub(c.value);
+  for (const c of s.expect ?? []) {
+    if (c.op !== "matches") c.value = sub(c.value);
+    if (c.row && opts.captured) c.row = capturedKey(c.row, name, value);
+  }
+  if (s.row && opts.actions && opts.captured) s.row.key = capturedKey(s.row.key, name, value);
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);
   if (s.on?.title && opts.actions) s.on.title = sub(s.on.title);
@@ -266,10 +401,14 @@ export function inputsOf(t: SapTest): string[] {
     const use = (x: unknown) => {
       if (typeof x === "string") for (const v of usedIn(x)) if (!captured.has(v)) need.add(v);
     };
-    for (const k of ACTION_TEXT_KEYS) use(s.action?.[k]);
+    if (s.action) mapTexts(s.action, (text) => (use(text), text));
+    for (const v of Object.values(s.row?.key ?? {})) use(v);
     // A step's captures are read before its checks, so a check may use them.
     for (const c of s.capture ?? []) captured.add(c.var);
-    for (const c of s.expect ?? []) use(c.value);
+    for (const c of s.expect ?? []) {
+      use(c.value);
+      for (const v of Object.values(c.row ?? {})) use(v);
+    }
   }
   return [...need];
 }

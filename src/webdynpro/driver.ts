@@ -14,7 +14,7 @@ import type { Frame, Page } from "playwright-core";
 import { stillOwned } from "../browser/chrome.js";
 import { isWebdynproUrl, tabWhere } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
-import { screenshotTab } from "../browser/window.js";
+import { maskedScreenshotTab } from "../browser/mask.js";
 import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
@@ -363,7 +363,7 @@ export class WebDynproDriver implements Driver {
   }
 
   screenshot(): Promise<Buffer> {
-    return screenshotTab(this.page);
+    return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
   /** Nothing to release: the tab is the user's, and the Chrome connection is shared with the other surfaces. */

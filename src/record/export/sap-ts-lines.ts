@@ -5,7 +5,8 @@
  * other.
  */
 import { literal, templateSafe } from "../../sdk/code.js";
-import type { Check, SapTest } from "../format.js";
+import type { Action } from "../../core/types.js";
+import type { Check, SapTest, Step } from "../format.js";
 import { envName, oneLine } from "./words.js";
 
 const q = literal;
@@ -98,6 +99,27 @@ export function reading(c: { check?: string; from?: string; id?: string | undefi
   return "(await sap.screen()).text";
 }
 
+/** The SDK matcher of a yes-or-no check. */
+const YES_NO_MATCHER: Readonly<Record<string, string>> = { visible: "toBeVisible", checked: "toBeChecked" };
+
+/**
+ * A step on a row named by its cells (`step.row`): the action on `sap.grid(table).row(key)`, which finds the row
+ * again each time; undefined for any other step.
+ */
+export function rowLine(s: Step, refs: Refs): string | undefined {
+  if (!s.row || !s.action) return undefined;
+  const { row: _row, ...rest } = s.action as Action;
+  const on = `sap.grid(${q(s.row.table)}).row(${q(s.row.key)})`;
+  const a: Action = rest.id === s.row.table ? (({ id: _id, ...x }) => x as Action)(rest) : rest;
+  const only = (...keys: string[]) => Object.keys(a).every((k) => k === "do" || keys.includes(k));
+  let call: string;
+  if (a.do === "grid" && a.how === "double" && typeof a.col === "string" && only("how", "col")) call = `${on}.double(${q(a.col)})`;
+  else if (a.do === "select" && only()) call = `${on}.select()`;
+  else if (a.do === "set" && typeof a.col === "string" && typeof a.value === "string" && only("col", "value")) call = `${on}.setCell(${q(a.col)}, ${q(a.value)})`;
+  else call = `${on}.act(${q(a)})`;
+  return withRefs(`await ${call};`, refs);
+}
+
 /** One check as an `expect` line. */
 export function checkLine(c: Check, refs: Refs): string {
   const v = c.op === "matches" ? regex(c.value, refs) : str(c.value, refs);
@@ -112,6 +134,18 @@ export function checkLine(c: Check, refs: Refs): string {
       return `await expect(sap).toHaveTitle(${c.op === "contains" ? part() : v});`;
     case "transaction":
       return c.op === "equals" ? `await expect(sap).toHaveTransaction(${v});` : `expect(${reading(c)}).toMatch(${c.op === "contains" ? part() : v});`;
+    case "editable":
+      // toBeReadOnly, not ".not.toBeEditable": that passes too when the screen does not say.
+      return `await expect(sap.field(${q(c.id ?? "")})).${c.value === "true" ? "toBeEditable" : "toBeReadOnly"}();`;
+    case "visible":
+    case "checked":
+      return `await expect(sap.field(${q(c.id ?? "")}))${c.value === "true" ? "" : ".not"}.${YES_NO_MATCHER[c.check]}();`;
+    case "statusType":
+      return `await expect(sap.status()).toHaveType(${q(c.value)});`;
+    case "cell": {
+      const cell = withRefs(`await sap.grid(${q(c.id ?? "")}).row(${q(c.row ?? {})}).cell(${q(c.col ?? "")})`, refs);
+      return `expect(${c.op === "equals" ? `(${cell}).trim()` : cell}).${c.op === "equals" ? "toBe" : c.op === "contains" ? "toContain" : "toMatch"}(${c.op === "equals" ? str(c.value.trim(), refs) : v});`;
+    }
     default:
       return `await expect(sap).toContainText(${v});`;
   }

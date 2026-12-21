@@ -22,7 +22,7 @@ import type { NormalizedAction } from "../../core/action.js";
 import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import type { Capture, SapTest, Step } from "../format.js";
 import { inputsOf } from "../format.js";
-import { checkLine, comment, groups, reading, type Refs, regex, secretChecks, startLine, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
+import { checkLine, comment, groups, reading, type Refs, regex, rowLine, secretChecks, startLine, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { exportTidy } from "./sap-ts-tidy.js";
 import { oneLine, refuseUnmapped } from "./words.js";
 
@@ -43,7 +43,7 @@ function captureLines(c: Capture, refs: Refs, local: Set<string>): string[] {
 /** The SDK line(s) of a step's action, guarded when it confirms a popup SAP may not show again. */
 function actionLines(s: Step, refs: Refs): string[] {
   if (!s.action) return [];
-  const line = withRefs(codeOf(s.action as NormalizedAction), refs);
+  const line = rowLine(s, refs) ?? withRefs(codeOf(s.action as NormalizedAction), refs);
   if (!s.on?.message || !s.on.popup) return [line];
   const id = typeof s.action.id === "string" ? s.action.id : "";
   const there = id.startsWith(`${s.on.popup}/`) ? `await sap.control(${q(id)}).exists()` : `(await sap.screen()).windows.some((w) => w.id === ${q(s.on.popup)})`;

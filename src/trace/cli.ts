@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve, win32 } from "node:path";
 import { atomicWrite, isLink } from "../core/files.js";
-import { parseTest } from "../record/format.js";
+import { maskTest, parseTest } from "../record/format.js";
 import { renderTraceHtml } from "./html.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";
 
@@ -98,7 +98,8 @@ export async function traceCommand(argv: string[], out: (s: string) => void = co
   if (!file || rest.length > 1 || file.startsWith("--")) return err(`Give one trace file. ${usage}`), 2;
   let test;
   try {
-    test = parseTest(await readFile(file, "utf8"));
+    // SAP_MASK_FIELDS: a trace written before the list is read without its values too (core/mask.ts).
+    test = maskTest(parseTest(await readFile(file, "utf8")));
   } catch (e) {
     return err(`${file}: ${(e as Error).message}`), 1;
   }

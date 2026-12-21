@@ -21,8 +21,10 @@
  *   lines and writes a space in its place into a field that has one
  *   (`oneLine`), never the Enter key: "OR\n/nSE38" must not run a command;
  * - `value` and `key` are a string, a number, a boolean or absent (open's `key` as above).
- * Anything else is refused with an ActionError.
+ * Anything else is refused with an ActionError, and so is a value that holds "[masked]" (core/mask.ts): the
+ * placeholder of a hidden value, never the value.
  */
+import { refusePlaceholder } from "./mask.js";
 import { type Action, ActionError } from "./types.js";
 
 /** Every `do` the server accepts. Each surface supports a subset and says so when it does not. */
@@ -417,6 +419,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   // guard judges (transaction lists, function codes), never typed text (bench FIN-01, FIN-02: refused, 1 turn each).
   // A batch's Enter right after it does not run (batch.ts): the okcode submits.
   if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
+    refusePlaceholder(out);
     const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
     FROM_SET.add(okcode);
     return okcode;
@@ -455,6 +458,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
   }
+  refusePlaceholder(out);
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
 }
 

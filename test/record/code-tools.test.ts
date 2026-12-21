@@ -414,7 +414,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     await check({ task: "types", code: wrap("") });
   }, 60_000);
 
-  test("save, then run on the active session: pass, with the trace; variables override", async () => {
+  test("save, then run on the active session: pass, no trace kept for a pass; variables override", async () => {
     const fake = quirkyFake();
     const { dir, call } = await tools(fake);
     const t = await messyRun(quirkyFake());
@@ -429,7 +429,8 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const run = await call("sap_workflow_run", { name: "messy create" });
     expect(run.error).toBe(false);
     expect(run.text).toMatch(/^PASS {2}messy create/);
-    expect(run.text).toMatch(/trace: .*\.saptest\.json/);
+    // Traces are kept for failed runs by default (use.trace "on-failure").
+    expect(run.text).not.toMatch(/trace: .*\.saptest\.json/);
     expect(fake.orders.get("5001")?.quantity).toBe("50");
     const five = await call("sap_workflow_run", { name: "messy create", variables: { quantity: "5" } });
     expect(five.error).toBe(false);
@@ -774,7 +775,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
     const outside = await tmp("sap-external-");
     await symlink(outside, join(dir, "sap-results"), "dir");
-    const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    const code = `${HEAD}\ntest.use({ screenshots: true, trace: "always" });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
     expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
     const linked = await call("sap_workflow_run", { name: "look" });
     expect(linked.error).toBe(true);

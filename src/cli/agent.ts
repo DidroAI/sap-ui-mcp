@@ -474,6 +474,8 @@ function present(call: Call, result: CallToolResult, ctx: AgentContext): number 
   if (image && image.type === "image") {
     const path = writeAnswer(screensDir(ctx), call.tag, "png", Buffer.from(image.data, "base64"));
     ctx.out(`screenshot: ${shown(path, ctx.cwd)}`);
+    // SAP_MASK_FIELDS: what the boxes may miss.
+    for (const c of result.content) if (c.type === "text") ctx.out(c.text);
     return 0;
   }
   const text = result.content

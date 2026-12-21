@@ -1,5 +1,6 @@
 /** The export targets of a recorded test. Each is a pure function from the test to a file's text. */
-import type { SapTest } from "../format.js";
+import { masker } from "../../core/mask.js";
+import { maskTest, type SapTest } from "../format.js";
 import { exportCalm } from "./calm.js";
 import { exportGherkin } from "./gherkin.js";
 import { exportPlaywright } from "./playwright.js";
@@ -21,7 +22,8 @@ export const TARGET_NAMES = Object.keys(TARGETS) as Target[];
 export function exportTest(test: SapTest, to: string): { text: string; suffix: string } {
   const target = TARGETS[to as Target];
   if (!target) throw new Error(`Unknown export target "${to}". Use one of: ${TARGET_NAMES.join(", ")}.`);
-  return { text: target.run(test), suffix: target.suffix };
+  // SAP_MASK_FIELDS: a recording written before the list still exports no listed value, and asks for each (maskTest).
+  return { text: masker().text(target.run(maskTest(test))), suffix: target.suffix };
 }
 
 export { exportCalm, toCalm } from "./calm.js";

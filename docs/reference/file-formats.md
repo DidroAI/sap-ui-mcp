@@ -110,8 +110,8 @@ a longer word or number).
 | `description` | string | no | what the value is; a capture writes `read from the field Customer after step 3` |
 | `secret` | boolean | no | `true` for a value typed into a password field or a field whose name looks secret. Its `value` is `""`: the value is never written, and where SAP repeats it (a status bar, a trace screen) the file has `***`. Replay needs it given (`--var password=...`); an export reads it from `SAP_VAR_<NAME>` |
 
-Replay fills `${name}` in an action's `value`, `key` and `node`, in check
-values, and in the status texts and titles it compares; a name with no value
+Replay fills `${name}` in an action's `value`, `key` and `node`, in a row's
+cells, in check values, and in the status texts and titles it compares; a name with no value
 is an error. `replay --var name=value` gives another value; an unknown name
 is refused.
 
@@ -121,6 +121,7 @@ is refused.
 | --- | --- | --- | --- |
 | `action` | object | no | the action as `sap_act` takes it, `do` first. Absent for a step that only checks |
 | `target` | object | no | the control the action was done on ([below](#target)) |
+| `row` | object | no | the row of a grid or table the action is on, by its cells ([below](#row)) |
 | `risk` | string | no | `read`, `navigate` or `commit`, as the surface rated the action when recorded. Informational: a replay assesses every step again on the live screen, and the guard ignores this label |
 | `note` | string | no | what the step is for (`sap_record {"op":"note"}`); replay's output and most exports show it. The author's text, as are the labels: not checked against SAP |
 | `group` | string | no | the `sap.step(name, ...)` block the action ran in, from SDK code; nested blocks joined with ` › ` |
@@ -132,6 +133,7 @@ is refused.
 | `at` | string, ISO time | no | when the step started; written with `ms` |
 | `screen` | string | no | [trace](#traces) only: the compact screen the action led to, as an agent reads it |
 | `shot` | string | no | trace only: a screenshot of that screen, a path relative to the file |
+| `shotMask` | string | no | trace only, with `SAP_MASK_FIELDS`: a hash of the list the screenshot was boxed by. With another list, trace pages leave the picture out |
 | `code` | string | no | trace only: the SDK line that repeats the action |
 | `observed` | boolean | no | `true` when a person did the step. It had already happened, so the guard did not decide it, and `risk` is advice. Replay decides every step live, as for any step |
 | `wrote` | `"observed"` | no | the step left evidence of a write: it was rated `commit` and SAP answered with a success message |
@@ -146,6 +148,19 @@ is refused.
 | `type` | string | no | its type (`field`, `button`, `checkbox`, `tab`...) |
 | `label` | string | no | its label |
 | `handle` | string | no | the shortest tail of the id that named this control alone on that screen. Never for a numbered control (`btn[0]`). Tidy uses it for short ids |
+
+### `row`
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `table` | string | yes | the grid's or table's id |
+| `key` | object, at least one cell | yes | column id or title → the cell's text, may hold `${variables}`: `{"VBELN": "4711"}` |
+
+Replay acts on the one row that has these cells, whatever its number is then,
+and fails the step when no row or several rows have them
+([how](../concepts/recording.md#rows-of-a-grid-or-table)). A cell the recording
+does not keep (a secret) is `[masked]`: replay then stops at the step. Without
+`row`, a step acts on the row by the action's own number.
 
 ### `on` and `after`
 
@@ -166,10 +181,12 @@ unless `after.status` has the same type and text, and when `transaction`,
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `check` | `status`, `field`, `title`, `transaction`, `text` | yes | what is checked: the status bar text, a control's value, the top window's title, the transaction code, or the whole screen |
+| `check` | `status`, `field`, `title`, `transaction`, `text`, `visible`, `editable`, `checked`, `statusType`, `cell` | yes | what is checked: the status bar text, a control's value, the top window's title, the transaction code, the whole screen; whether a control is on the screen, takes input or is ticked (`value` is `true` or `false`); the status bar's message type (`S`, `I`, `W`, `E`, `A`); or a cell of a grid or table |
 | `op` | `equals`, `contains`, `matches` | yes | `equals` compares trimmed texts; `matches` takes a regular expression |
 | `value` | string | yes | what is expected; may hold `${variables}` |
-| `id` | string | no | for `field`: the control's full SAP id when recorded |
+| `id` | string | for a control | for `field`, `visible`, `editable`, `checked` and `cell`: the control's full SAP id when recorded |
+| `row` | object | for `cell` | the row, by its cells, as in [`row.key`](#row) |
+| `col` | string | for `cell` | the column, by id or title |
 | `label` | string | no | for `field`: the control's label |
 | `type` | string | no | for `field`: the control's type; exports read a `checkbox` or `radio` as ticked or not |
 | `handle` | string | no | for `field`: the shortest unique id, as in `target.handle` |

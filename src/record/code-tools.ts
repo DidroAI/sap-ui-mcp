@@ -27,6 +27,7 @@
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
  * workflow's worker gets only the guard's settings as its environment.
  */
+import { masker } from "../core/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
@@ -417,7 +418,8 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         if (a.source) {
           const selected = selectedHistory(a.source.session, await history(a.source.session), a.source.lastSteps);
           if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review sap_history on the same session and pass its new source reference.");
-          const evidence = JSON.stringify(selected, null, 2);
+          // SAP_MASK_FIELDS: the evidence keeps no listed value (core/mask.ts).
+          const evidence = JSON.stringify(masker().json(selected), null, 2);
           await ensurePrivateDirectory(stateDir);
           await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence, 0o600);
         }

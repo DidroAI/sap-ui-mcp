@@ -1,6 +1,6 @@
 /**
  *   sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit]
- *                           [--var name=value] [--grep re] [--retries n] [--list] [--update-locks] [--until-write]
+ *                           [--var name=value] [--grep re] [--retries n] [--trace mode] [--list] [--update-locks] [--until-write]
  *
  * Exit code 0 when no test failed (flaky ones count as passed), 1 otherwise. A test
  * stopped before a write with writes off is PREPARED: exit code 1 unless --until-write.
@@ -11,20 +11,21 @@
  */
 import { spawnSync } from "node:child_process";
 import type { Surface } from "../core/types.js";
-import { configFor, type ReporterName, type ResolvedConfig } from "./config.js";
+import { configFor, type ReporterName, type ResolvedConfig, TRACE_MODES, type TraceMode } from "./config.js";
 import { reporters, type TraceHtml } from "./reporters.js";
 import { collect, plan, runTests, selectFiles } from "./run.js";
 import { testReceiptsDir, writeTestReceipts } from "../record/test-receipts.js";
 import { readRegular } from "../core/files.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
-                         [--var name=value] [--grep re] [--retries n] [--list] [--update-locks] [--until-write]
+                         [--var name=value] [--grep re] [--retries n] [--trace always|on-failure|off] [--list] [--update-locks] [--until-write]
                                 run *.sap.ts tests (sap.config.ts) on open sessions; exit code 1 on a failure.
+                                A trace is kept for a run that failed (use.trace, --trace).
                                 With writes off a test that reaches a write stops there, PREPARED: exit code 1, 0 with --until-write.
                                 Passing runs write a lock beside the test, or in .workflows/ per workflow revision;
                                 --update-locks compares nothing and adds this run's screens to the locks`;
 
-const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var"]);
+const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var", "--trace"]);
 const BOOL_FLAGS = new Set(["--list", "--update-locks", "--until-write"]);
 
 export interface TestArgs {
@@ -40,6 +41,8 @@ export interface TestArgs {
   updateLocks: boolean;
   /** --until-write: a PREPARED test leaves the exit code 0. */
   untilWrite?: boolean;
+  /** --trace: when traces are kept, over every use.trace. */
+  trace?: TraceMode;
 }
 
 export function parseTestArgs(argv: string[]): TestArgs {
@@ -70,6 +73,10 @@ export function parseTestArgs(argv: string[]): TestArgs {
     else if (a === "--project") out.projects.push(...v.split(",").filter(Boolean));
     else if (a === "--reporter") out.reporters.push(...(v.split(",").filter(Boolean) as ReporterName[]));
     else if (a === "--grep") out.grep = new RegExp(v);
+    else if (a === "--trace") {
+      if (!TRACE_MODES.includes(v as TraceMode)) throw new Error(`--trace takes ${TRACE_MODES.join(", ")}`);
+      out.trace = v as TraceMode;
+    }
     else if (a === "--retries") {
       out.retries = Number(v);
       if (!Number.isInteger(out.retries) || out.retries < 0) throw new Error("--retries needs a whole number");
@@ -145,6 +152,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
     ...(args.retries !== undefined ? { retries: args.retries } : {}),
     ...(args.updateLocks ? { lock: "write" as const } : {}),
     ...(args.untilWrite ? { untilWrite: true } : {}),
+    ...(args.trace ? { clamp: { trace: args.trace } } : {}),
     ...(o.surfaces ? { surfaces: o.surfaces } : {}),
     onTestEnd: (r) => reps.forEach((x) => x.onTestEnd?.(r)),
   });

@@ -12,14 +12,17 @@
  */
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { lastSegment } from "../core/ids.js";
+import { isTableCell, lastSegment } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
 import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
-import { captureValue, evaluate } from "./checks.js";
+import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
+import { gridIn, keyOf, rowTarget } from "./rows.js";
+import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
+import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
+import { type Capture, capturedIn, capturedKey, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour } from "./replay.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
 import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
@@ -53,6 +56,9 @@ export function recorderOptionsFromEnv(env: Env, by: string, cwd = process.cwd()
 export interface AssertInput {
   check: Subject;
   id?: string | undefined;
+  /** For cell: the row, by number now (the recorder keeps the cells that name it) or by its cells. */
+  row?: number | RowKey | undefined;
+  col?: string | undefined;
   equals?: string | undefined;
   contains?: string | undefined;
   matches?: string | undefined;
@@ -78,11 +84,18 @@ async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> 
 
 /**
  * Is this a value that must never be written? "password": a password field (an id segment "pwd...", type
- * GuiPasswordField, or a value the view hides as "***"); "secret": a field whose id or label looks secret.
+ * GuiPasswordField, or a value the view hides as "***"); "secret": a field whose id or label looks secret; "masked":
+ * a field SAP_MASK_FIELDS lists.
  */
-export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | undefined {
-  if (action.do !== "set" || typeof action.value !== "string" || action.value.startsWith("${")) return undefined;
+export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | "masked" | undefined {
   const id = String(action.id ?? "");
+  // SAP_MASK_FIELDS: a listed field's value is never kept either, nor one that is hidden and typed elsewhere (core/mask.ts).
+  const m = masker();
+  if (m.on && (action.do === "set" || action.do === "combo")) {
+    const typed = [action.value, action.key].filter((v) => typeof v === "number" || (typeof v === "string" && v && !isVariable(v))).map(String);
+    if (typed.length && (m.listed(id, control?.label) || m.listedCell(id, action.col) || typed.some((v) => m.hides(v)))) return "masked";
+  }
+  if (action.do !== "set" || typeof action.value !== "string" || action.value.startsWith("${")) return undefined;
   const segment = lastSegment(id);
   if (password || /^pwd/i.test(segment) || /password/i.test(control?.type ?? "") || (control?.value === "***" && control.type === "field")) return "password";
   if (SECRET_NAME.test(segment) || SECRET_NAME.test(control?.label ?? "")) return /passw|pwd|kennwort/i.test(`${segment} ${control?.label ?? ""}`) ? "password" : "secret";
@@ -107,6 +120,25 @@ export function rowLabel(screen: ParsedScreen, id: string): string | undefined {
   return left.length ? left.sort((p, q) => p[0] - q[0]).map(([, t]) => t).join(" ") : undefined;
 }
 
+/**
+ * The rows around the row an action names by number ("row") that the screen before does not show (a Fiori table
+ * shows none in the full view; a grid scrolled elsewhere): read so the recorder can name the row by its cells. A read
+ * of a range scrolls the control and back; never for a table control's cell named by its place on the screen.
+ */
+async function rowsAround(driver: Driver, action: NormalizedAction, before: ParsedScreen): Promise<GridState | undefined> {
+  const placed = typeof action.row === "number" ? rowTarget(action, locate(before, String(action.id ?? ""))?.control.id, before.text) : undefined;
+  if (placed?.row === undefined || gridIn(before.text, placed.table)?.rows.some((r) => r.n === placed.row)) return undefined;
+  const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true }).catch(() => undefined);
+  const g = text === undefined ? undefined : parseGrid(text, placed.table);
+  return g?.found ? g : undefined;
+}
+
+/** The column of a grid or table a step types into, by its id. */
+function typedColumn(action: Record<string, unknown>, cell: string): string | undefined {
+  if (!/^(set|check|combo)$/.test(String(action.do))) return undefined;
+  return typeof action.col === "string" ? action.col : isTableCell(cell) ? lastSegment(cell).split("[", 1)[0] : undefined;
+}
+
 /** One line per step, for the agent to read back what it recorded. */
 export function stepLine(s: Step, i: number): string {
   const a = s.action ? JSON.stringify(s.action) : "(check only)";
@@ -114,7 +146,8 @@ export function stepLine(s: Step, i: number): string {
   const st = s.after?.status ? `  -> status ${s.after.status.type ? `${s.after.status.type}: ` : ""}${s.after.status.text}` : "";
   const sc = s.after?.program ? `  -> ${s.after.transaction ?? ""} ${s.after.program}/${s.after.screen ?? ""}` : "";
   const more = [
-    ...(s.expect ?? []).map((c) => `     expect ${c.check}${c.id ? ` ${c.id}` : ""} ${c.op} "${c.value}"`),
+    ...(s.row ? [`     row: ${keyText(s.row.key)}`] : []),
+    ...(s.expect ?? []).map((c) => `     expect ${c.check}${c.id ? ` ${c.id}` : ""}${c.row ? ` row ${keyText(c.row)} col ${c.col ?? ""}` : ""} ${c.op} "${c.value}"`),
     ...(s.capture ?? []).map((c) => `     capture \${${c.var}} from ${c.from}${c.id ? ` ${c.id}` : ""}${c.pattern ? ` /${c.pattern}/` : ""}`),
     ...(s.note ? [`     note: ${s.note}`] : []),
   ];
@@ -175,6 +208,8 @@ export class Recorder {
   private readonly secretValues = new WeakMap<SapTest, string[]>();
   /** The screen the last step of each person recording led to: what Stop proposes checks from (propose.ts). */
   private readonly lastScreens = new WeakMap<SapTest, ParsedScreen>();
+  /** The steps on a row that no cells the recording keeps name alone: `stop` says so. */
+  private readonly unnamed = new WeakSet<Step>();
   /** The watch of a person recording (`watch`), while one is on. */
   private watcher: PersonWatcher | undefined;
   /** A watch still starting: `stop` and `close` wait for it, so none is left running. */
@@ -326,6 +361,7 @@ export class Recorder {
     const done = (async () => {
       // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
       const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
+      const rows = before ? await rowsAround(driver, action, before) : undefined;
       const started = this.options.now?.() ?? new Date();
       const t0 = performance.now();
       const note = await run();
@@ -335,7 +371,7 @@ export class Recorder {
       const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
       this.last = { before, after };
       // Into the recording the action started in, even if it was stopped meanwhile.
-      const step = this.buildStep(test, action, before, after, risk, started, ms);
+      const step = this.buildStep(test, action, before, after, risk, started, ms, false, rows);
       // A handle the agent wrote stays as written: generated parts of a whole id (`__xmlview3--`) change from load to load.
       if (typeof written === "string" && written !== action.id && step.action) {
         step.target ??= { id: String(action.id) };
@@ -360,7 +396,7 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false): Step {
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false, rows?: GridState): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
@@ -374,6 +410,18 @@ export class Recorder {
       // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
       // replay finds the control by it first (replay.ts).
       if (wda && step.action) step.action.id = handle ?? found.control.id;
+    }
+    // A row of a grid or table: the cells that name it, so a replay finds it again after sorting or new lines.
+    const placed = before ? rowTarget(action, found?.control.id, before.text) : undefined;
+    // A button in a table control's row is judged by its own text, row by row: it is acted on where it was.
+    if (placed?.row !== undefined && found?.control.type !== "button") {
+      const g = (rows?.id === placed.table ? rows : undefined) ?? gridIn(before?.text ?? "", placed.table);
+      const cell = found?.control.id ?? "";
+      // The columns the recording types into: their cells change with the data of a run, so they name no row when others do.
+      const acts = [typedColumn(action, cell), ...test.steps.flatMap((s) => (s.row?.table === placed.table && s.action ? [typedColumn(s.action, s.target?.id ?? "")] : []))].filter((c) => c !== undefined);
+      const named = g && keyOf(g, placed.row, { hidden: this.hiddenCell(test), acts });
+      if (named) step.row = { table: placed.table, key: named.key };
+      if (named && !named.alone) this.unnamed.add(step);
     }
     if (this.group) step.group = this.group;
     if (risk) step.risk = risk;
@@ -397,10 +445,13 @@ export class Recorder {
         const known = this.secretValues.get(test) ?? [];
         if (!known.includes(action.value)) this.secretValues.set(test, [...known, action.value]);
       }
-      step.action.value = `\${${name}}`;
+      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
+      if (action.do === "combo") for (const k of ["key", "value"]) if (k !== said) delete step.action[k];
+      step.action[said] = `\${${name}}`;
     }
     if (after) step.after = this.afterOf(test, after);
-    for (const [name, v] of Object.entries(test.variables)) if (!v.secret) parametriseStep(step, name, v.value);
+    const captured = capturedIn(test);
+    for (const [name, v] of Object.entries(test.variables)) if (!v.secret) parametriseStep(step, name, v.value, { actions: true, captured: captured.has(name) });
     return step;
   }
 
@@ -414,20 +465,33 @@ export class Recorder {
     return (this.secretValues.get(test) ?? []).some((v) => text.includes(v));
   }
 
+  /**
+   * The cells a row's key must not hold: a secret typed in this recording, a column whose name looks secret, and a
+   * column or value SAP_MASK_FIELDS hides.
+   */
+  private hiddenCell(test: SapTest): (column: string, title: string, value: string) => boolean {
+    return (column, title, value) => SECRET_NAME.test(column) || SECRET_NAME.test(title) || masker().listedColumn(title, column) || this.holdsSecret(test, value) || this.holdsMasked(value);
+  }
+
+  /** True when a text holds a value of a field SAP_MASK_FIELDS lists: the file would keep it as [masked]. */
+  private holdsMasked(text: string): boolean {
+    return masker().hides(text);
+  }
+
   /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
     return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
-  private secretVariable(test: SapTest, id: string, kind: "password" | "secret"): string {
+  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked"): string {
     let ids = this.secretIds.get(test);
     if (!ids) this.secretIds.set(test, (ids = new Map()));
     const known = ids.get(id);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
-    test.variables[name] = { value: "", secret: true, description: `typed into ${id}: never recorded. Give it at replay (--var ${name}=...).` };
+    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? ", a field in SAP_MASK_FIELDS" : ""}: never recorded. Give it at replay (--var ${name}=...).` };
     ids.set(id, name);
     return name;
   }
@@ -439,6 +503,8 @@ export class Recorder {
   async observe(info: SessionInfo, o: ObservedStep): Promise<Step | undefined> {
     const test = this.test;
     if (!test || info.id !== this.sessionId) return undefined;
+    // The watch reads the page itself, not through the driver's look: the masker learns its views here (SAP_MASK_FIELDS).
+    for (const view of [o.before, o.after]) if (view) masker().learnView(view);
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
@@ -566,10 +632,13 @@ export class Recorder {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
     // The view without the logon user: a recording is shared and committed.
     const screen = withoutUser(await driver.look({ compact: true, keep: true }));
-    step.screen = this.hide(test, screen);
+    // SAP_MASK_FIELDS: the listed values too, and then no screenshot either.
+    step.screen = masker().text(this.hide(test, screen));
     // A picture cannot be masked: none of a screen that shows a secret, or of the step that typed one.
-    const secret = step.screen !== screen || (typeof step.action?.value === "string" && /^\$\{[^}]+\}$/.test(step.action.value) && test.variables[step.action.value.slice(2, -1)]?.secret === true);
+    const secret = step.screen !== screen || [step.action?.value, step.action?.key].some((v) => typeof v === "string" && isVariable(v) && test.variables[v.slice(2, -1)]?.secret === true);
     if (!this.options.trace?.screenshots || !path || secret) return;
+    // The compact view leaves lines out (behind a popup, long lists) that the picture shows: the full view decides.
+    if (masker().on && masker().hides(await driver.look({ compact: false, keep: true }))) return;
     const png = await driver.screenshot().catch(() => undefined);
     if (!png) return;
     const dir = `${path.replace(/\.saptest\.json$/, "")}.trace`;
@@ -578,6 +647,16 @@ export class Recorder {
     if (!(await lstat(dir)).isDirectory()) return;
     await atomicWrite(join(dir, `step-${n}.png`), png);
     step.shot = `${basename(dir)}/step-${n}.png`;
+    if (masker().on) step.shotMask = masker().listHash;
+  }
+
+  /** The cells that name row `n` of a grid or table now, read as a replay reads them. `checked`: the column a check reads, no part of the name. */
+  private async rowKey(driver: Driver, screen: ParsedScreen, id: string, n: number, checked: string): Promise<RowKey> {
+    const g = gridIn(screen.text, id) ?? parseGrid(await driver.look({ compact: true, id, rows: { from: Math.max(0, n - 25), to: n + 25 }, keep: true }), id);
+    if (!g.found) throw new Error(`No grid or table ${id} on this screen. Take the id from sap_look.`);
+    const key = keyOf(g, n, { hidden: this.hiddenCell(this.need()), acts: [checked] });
+    if (!key?.alone) throw new Error(`Row ${n} of ${id} ${g.rows.some((r) => r.n === n) ? "has no cells a recording may keep that name it alone" : "was not read"}: name it by its cells, "row": {"<column>": "<value>"}.`);
+    return key.key;
   }
 
   /** The last step, or a new step without an action when nothing was recorded yet. */
@@ -594,25 +673,57 @@ export class Recorder {
     const given = (["equals", "contains", "matches"] as Op[]).filter((op) => input[op] !== undefined);
     if (given.length > 1) throw new Error("Give one of equals, contains or matches.");
     const c: Check = { check: input.check, op: given[0] ?? "equals", value: given[0] ? String(input[given[0]]) : "" };
-    if (input.check === "field") {
-      if (!input.id) throw new Error('A field check needs "id", the control\'s id from sap_look.');
-      const found = locate(screen, input.id);
-      if (!found) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.`);
-      c.id = found.control.id;
-      c.type = found.control.type;
-      if (found.control.label) c.label = found.control.label;
-      const handle = handleOn(screen, c.id);
-      if (handle) c.handle = handle;
-      // "This field, as it is now."
-      if (!given.length) c.value = found.control.value;
-    } else if (!given.length) {
-      if (input.check === "text") throw new Error('A text check needs "contains" or "matches".');
-      c.value = (input.check === "status" ? screen.status?.text : input.check === "title" ? screen.title : screen.transaction) ?? "";
-      if (!c.value) throw new Error(`There is no ${input.check} on this screen to check.`);
+    if (YES_NO_CHECKS.has(input.check) || input.check === "statusType") {
+      if (c.op !== "equals") throw new Error(`A ${input.check} check takes "equals" (${input.check === "statusType" ? "S, I, W, E or A" : '"true" or "false"'}), or nothing for how it is now.`);
+      if (input.check === "statusType") c.value = c.value.toUpperCase();
     }
-    if (c.op !== "matches") for (const [name, v] of Object.entries(test.variables)) c.value = withVariable(c.value, name, v.value);
-    if (this.holdsSecret(test, c.value)) throw new Error('Not recorded: this check holds a secret typed in this recording, and a recording never keeps one. Check a part without it, with "contains" or "matches".');
-    const v = evaluate(screen, c, this.vars());
+    if (input.check !== "cell" && (input.row !== undefined || input.col !== undefined)) throw new Error(`"row" and "col" go with check "cell", not "${input.check}".`);
+    if (CONTROL_CHECKS.has(input.check)) {
+      if (!input.id) throw new Error(`A ${input.check} check needs "id", the control's id from sap_look.`);
+      const found = locate(screen, input.id);
+      // "Not visible" is about a control that is not there: kept as written.
+      if (!found && !(input.check === "visible" && given.length && c.value === "false")) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.`);
+      c.id = found?.control.id ?? input.id;
+      if (found) {
+        c.type = found.control.type;
+        // A grid's line holds its rows and columns, not a name.
+        if (found.control.label && input.check !== "cell") c.label = found.control.label;
+        const handle = handleOn(screen, c.id);
+        if (handle) c.handle = handle;
+      }
+      if (input.check === "cell") {
+        if (!input.col) throw new Error('A cell check needs "col", the column\'s id or title, and "row": its number now, or its cells ({"VBELN":"4711"}).');
+        c.col = input.col;
+        if (SECRET_NAME.test(c.col)) throw new Error(`Not recorded: column ${c.col} looks secret, and a recording never keeps such a value. Check another column.`);
+        c.row = typeof input.row === "number" ? await this.rowKey(driver, screen, c.id, input.row, input.col) : { ...input.row };
+        if (!c.row || !Object.keys(c.row).length) throw new Error('A cell check needs "row": the row\'s number now, or its cells ({"VBELN":"4711"}).');
+      }
+    }
+    // "This control, as it is now."
+    if (!given.length) {
+      if (input.check === "text") throw new Error('A text check needs "contains" or "matches".');
+      if (input.check === "cell") {
+        const cell = await readCell((o) => driver.look({ ...o, keep: true }), c, this.vars());
+        if ("error" in cell) throw new Error(`Not recorded: ${cell.error}.`);
+        c.value = cell.actual;
+      } else if (CONTROL_CHECKS.has(input.check)) {
+        const now = nowOf(screen, c);
+        // "editable" on a control that does not say: refused with the reason, not kept as "not editable".
+        if (now === undefined) throw new Error(`Not recorded: ${evaluate(screen, { ...c, value: "true" }, {}).text}.`);
+        c.value = now;
+      }
+      else {
+        c.value = (input.check === "status" ? screen.status?.text : input.check === "title" ? screen.title : input.check === "statusType" ? screen.status?.type : screen.transaction) ?? "";
+        if (!c.value) throw new Error(`There is no ${input.check === "statusType" ? "status bar message" : input.check} on this screen to check.`);
+      }
+    }
+    if (c.op !== "matches" && !YES_NO_CHECKS.has(c.check) && c.check !== "statusType") for (const [name, v] of Object.entries(test.variables)) c.value = withVariable(c.value, name, v.value);
+    for (const name of capturedIn(test)) if (c.row) c.row = capturedKey(c.row, name, test.variables[name]?.value ?? "");
+    if (this.holdsSecret(test, c.value) || Object.values(c.row ?? {}).some((x) => this.holdsSecret(test, x))) throw new Error('Not recorded: this check holds a secret typed in this recording, and a recording never keeps one. Check a part without it, with "contains" or "matches".');
+    if ((input.check === "field" && masker().listed(c.id, c.label)) || (c.check === "cell" && masker().listedCell(c.id, c.col)) || [c.value, ...Object.values(c.row ?? {})].some((x) => this.holdsMasked(x)) || Object.keys(c.row ?? {}).some((k) => masker().listedCell(c.id, k))) throw new Error("Not recorded: this check holds a value of a field in SAP_MASK_FIELDS, and a recording never keeps one. Check another field, or capture this one into a variable.");
+    const bad = checkProblem(c);
+    if (bad) throw new Error(`Not recorded: ${bad}`);
+    const v = c.check === "cell" ? await evaluateCell((o) => driver.look({ ...o, keep: true }), c, this.vars()) : evaluate(screen, c, this.vars());
     if (!v.ok) throw new Error(`Not recorded: this check does not hold on the screen now: ${v.text}.`);
     const { step, index } = this.lastStep(screen);
     (step.expect ??= []).push(c);
@@ -641,7 +752,7 @@ export class Recorder {
     (step.capture ??= []).push(c);
     test.variables[input.name] = { value: got.value, description: `read from the ${input.from === "field" ? `field ${c.label ?? c.id}` : input.from === "status" ? "status bar" : "window title"} after step ${index + 1}` };
     // The step that produced the value still types what it typed; what it shows is the variable.
-    parametriseStep(step, input.name, got.value, { actions: false });
+    parametriseStep(step, input.name, got.value, { actions: false, captured: true });
     await this.save();
     return `\${${input.name}} = "${got.value}", read after step ${index + 1} at every replay. Later steps that use "${got.value}" will use the variable.`;
   }
@@ -655,7 +766,9 @@ export class Recorder {
     for (const s of test.steps) parametriseStep(s, name, value);
     const changed = test.steps.filter((s, i) => JSON.stringify(s) !== JSON.stringify((JSON.parse(before) as Step[])[i])).length;
     await this.save();
-    return `\${${name}} = "${value}" by default; ${changed} recorded step(s) now use it, and so will later ones. A replay can give another value.`;
+    const rows = test.steps.flatMap((s, i) => (Object.values(s.row?.key ?? {}).includes(value) ? [i + 1] : []));
+    const kept = rows.length ? ` The row of step ${rows.join(", ")} has a cell "${value}" and keeps it: if that is the same value, write \${${name}} there in the file ("row").` : "";
+    return `\${${name}} = "${value}" by default; ${changed} recorded step(s) now use it, and so will later ones. A replay can give another value.${kept}`;
   }
 
   async note(text: string): Promise<string> {
@@ -721,7 +834,7 @@ export class Recorder {
       await w?.stop().catch(() => {});
       // A person recording: checks proposed from what it saw, for the person to accept (propose.ts).
       if (test.recorded.actor === "person") {
-        const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text));
+        const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text) || this.holdsMasked(text));
         if (proposed.length) test.proposed = proposed;
       }
       await this.save();
@@ -738,6 +851,8 @@ export class Recorder {
     this.sessionId = undefined;
     this.notify(test, "off", session);
     const h = hints(test);
+    const unnamed = test.steps.flatMap((s, i) => (this.unnamed.has(s) ? [i + 1] : []));
+    if (unnamed.length) h.push(`step${unnamed.length > 1 ? "s" : ""} ${unnamed.join(", ")}: no cells the recording keeps name the row alone, so a replay stops there unless one row has them. Add a column to "row" in the file, or remove "row" to act on the row by its number.`);
     const proposed = test.proposed?.length ? ["", `Proposed checks, not added yet:\n${proposalList(test)}`, `Add them with sap_record {"op":"assert","accept":"all"} (or the numbers, "1,3"), or: sap-ui-automation checks ${path} --accept all`] : [];
     return { test, path, text: [summary, ...(h.length ? ["", ...h.map((x) => `Hint: ${x}`)] : []), ...proposed, "", `Replay it with sap_replay {"name":"${test.name}"}, or: sap-ui-automation replay ${path}`].join("\n") };
   }

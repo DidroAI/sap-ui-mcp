@@ -4,7 +4,7 @@
  * tests take with the test registry.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseTest } from "../../src/record/format.js";
@@ -188,6 +188,7 @@ test("uses the fixture", async ({ sap, info }) => {
 describe("retries and timeouts", () => {
   test("a test that passes on a retry is flaky; each run has its own trace", async () => {
     const dir = await project({
+      "sap.config.json": JSON.stringify({ use: { trace: "always" } }),
       "a.sap.ts": `${head}
 let n = 0;
 test("flaky one", async ({ sap, info }) => {
@@ -302,14 +303,43 @@ describe("a run that may have written is not run again (SAP-41, 2026-12-06)", ()
 });
 
 describe("traces", () => {
-  test("every test leaves a .saptest.json trace named after the test", async () => {
-    const dir = await project({ "orders.sap.ts": head + DISPLAY });
+  test("with trace always, every test leaves a .saptest.json trace named after the test", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { trace: "always" } }), "orders.sap.ts": head + DISPLAY });
     const r = await run(dir);
     const trace = r.tests[0]?.trace as string;
     expect(trace).toBe(join(dir, "sap-results", "orders-displays-order-5000", "displays-order-5000.saptest.json"));
     const t = parseTest(await readFile(trace, "utf8"));
     expect(t.name).toBe("displays order 5000");
     expect(t.steps.map((s) => s.code)).toEqual(['await sap.okcode("/nZA03");', 'await sap.set("ctxtZORD-VBELN", "5000");', "await sap.key(0);"]);
+  });
+
+  test("by default only a failed run keeps its trace; a passing one leaves no folder", async () => {
+    const dir = await project({ "orders.sap.ts": `${head}${DISPLAY}test("fails", async ({ sap }) => { await sap.okcode("/nZA03"); throw new Error("no"); });` });
+    const r = await run(dir);
+    const [passed, failed] = r.tests;
+    expect(passed?.status).toBe("passed");
+    expect(passed?.trace).toBeUndefined();
+    expect(existsSync(join(dir, "sap-results", "orders-displays-order-5000"))).toBe(false);
+    expect(failed?.trace).toBe(join(dir, "sap-results", "orders-fails", "fails.saptest.json"));
+    expect(existsSync(failed?.trace as string)).toBe(true);
+  });
+
+  test("--trace always keeps a passing run's trace, over the config", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { trace: "off" } }), "orders.sap.ts": head + DISPLAY });
+    const { code } = await cli(dir, ["--trace", "always"]);
+    expect(code).toBe(0);
+    expect(existsSync(join(dir, "sap-results", "orders-displays-order-5000", "displays-order-5000.saptest.json"))).toBe(true);
+    expect(() => parseTestArgs(["--trace", "on"])).toThrow("--trace takes always, on-failure, off");
+  });
+
+  test("trace off keeps none, a failure included; an unknown mode is refused", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { trace: "off" } }), "orders.sap.ts": `${head}test("fails", async ({ sap }) => { await sap.okcode("/nZA03"); throw new Error("no"); });` });
+    const r = await run(dir);
+    expect(r.tests[0]?.status).toBe("failed");
+    expect(r.tests[0]?.trace).toBeUndefined();
+    // Only its error-context.md, which needs no trace.
+    expect(readdirSync(join(dir, "sap-results", "orders-fails"))).toEqual(["error-context.md"]);
+    expect(() => resolveConfig({ use: { trace: "sometimes" as never } }, "/r")).toThrow('use.trace must be always, on-failure, off, not "sometimes".');
   });
 });
 
@@ -333,6 +363,7 @@ describe("reporters", () => {
     "sap.config.ts": `import { defineConfig } from ${RUNNER};
 export default defineConfig({
   expectTimeout: 100,
+  use: { trace: "always" },
   reporter: ["list", ["junit", { outputFile: "out/junit.xml" }], "json", "html"],
 });`,
     "orders.sap.ts":
@@ -420,7 +451,7 @@ test.skip("skipped", async () => {});`,
 describe("config", () => {
   test("found by walking up; testDir and outputDir relative to it", async () => {
     const dir = await project({
-      "sap.config.mjs": `export default { testDir: "tests", outputDir: "results", retries: 3, use: { system: "ABA" } };`,
+      "sap.config.mjs": `export default { testDir: "tests", outputDir: "results", retries: 3, use: { system: "ABA", trace: "always" } };`,
       "tests/deep/a.sap.ts": `${head}test("x", async ({ sap }) => { void sap; });`,
     });
     const c = await configFor(join(dir, "tests/deep"));

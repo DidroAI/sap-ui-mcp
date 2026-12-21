@@ -8,6 +8,7 @@
  * The server does nothing in such a tab: every action is refused. When the
  * launchpad comes up, the tab is the Fiori driver's (same session id).
  */
+import { maskedShot } from "../browser/mask.js";
 import { classify, isLaunchpadUrl, tabSigns } from "../browser/classify.js";
 import type { ChromeTab } from "../browser/chrome.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo } from "../core/types.js";
@@ -124,7 +125,8 @@ export class PendingTab implements Driver {
     return this.refuse();
   }
   async screenshot(): Promise<Buffer> {
-    return this.tab.page.screenshot({ type: "png", timeout: 8000 });
+    // A logon page may be on show: its password field boxed, as on every tab.
+    return maskedShot(this.tab.page, () => this.tab.page.screenshot({ type: "png", timeout: 8000 }));
   }
   async close(): Promise<void> {}
 }

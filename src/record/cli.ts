@@ -16,6 +16,7 @@
  * the PREPARED step is not sent again, its screen and checks are judged.
  */
 import { readFile, stat } from "node:fs/promises";
+import { masker } from "../core/mask.js";
 import { basename } from "node:path";
 import type { Policy } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
@@ -142,13 +143,14 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
           if (written) contexts.push(written);
         }
       }
-    if (json) out(JSON.stringify(results, null, 2));
-    else out([...results.map(resultText), ...contexts.map((c) => `error context: ${c}`)].join("\n\n"));
+    // SAP_MASK_FIELDS: what is printed and the JUnit file hide the listed values (core/mask.ts).
+    if (json) out(JSON.stringify(masker().json(results), null, 2));
+    else out([masker().text(results.map(resultText).join("\n\n")), ...contexts.map((c) => `error context: ${c}`)].join("\n\n"));
     const notRun = tests.length - results.length;
     const prepared = results.at(-1)?.prepared !== undefined;
     if (notRun && !json) out(`\n${notRun} test(s) after the ${prepared ? "PREPARED one" : "failure"} were not run${prepared ? ": not a pass. With --until-write, give the test that saves last, or one file per run" : ""}.`);
     const report = flags.get("--junit")?.[0];
-    if (report) await atomicWrite(report, junit(results, { untilWrite }));
+    if (report) await atomicWrite(report, junit(masker().json(results), { untilWrite }));
     // PREPARED is never a pass: exit code 0 for it only when --until-write asked to stop at the write, and every file ran.
     const ok = results.length === tests.length && results.every((r) => r.passed || (untilWrite && r.prepared));
     return ok ? 0 : 1;
@@ -238,7 +240,7 @@ export async function checksCommand(argv: string[], out: (s: string) => void = c
   const t = await load(file);
   const given = flags.get("--accept")?.[0];
   if (given === undefined) {
-    out(t.proposed?.length ? `Proposed checks in ${file}:\n${proposalList(t)}\nAdd them with: sap-ui-automation checks ${file} --accept all (or the numbers, 1,3)` : `${file} has no proposed checks.`);
+    out(t.proposed?.length ? `Proposed checks in ${file}:\n${masker().text(proposalList(t))}\nAdd them with: sap-ui-automation checks ${file} --accept all (or the numbers, 1,3)` : `${file} has no proposed checks.`);
     return 0;
   }
   let added: string[];
@@ -249,6 +251,6 @@ export async function checksCommand(argv: string[], out: (s: string) => void = c
   }
   // Never through a link (core/files.ts).
   await atomicWrite(file, serializeTest(t));
-  out([`${added.length} check${added.length === 1 ? "" : "s"} added to ${file}:`, ...added.map((x) => `- ${x}`), ...(t.proposed?.length ? [`Still proposed:\n${proposalList(t)}`] : [])].join("\n"));
+  out([`${added.length} check${added.length === 1 ? "" : "s"} added to ${file}:`, ...added.map((x) => `- ${masker().text(x)}`), ...(t.proposed?.length ? [`Still proposed:\n${masker().text(proposalList(t))}`] : [])].join("\n"));
   return 0;
 }

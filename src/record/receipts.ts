@@ -25,6 +25,7 @@ import { z } from "zod";
 import { privateDir } from "../cli/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { readRegular } from "../core/files.js";
+import { masker } from "../core/mask.js";
 import { slug } from "./format.js";
 import type { SapTest } from "./format.js";
 import type { ReplayResult } from "./replay.js";
@@ -127,7 +128,7 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
       // A pass of another revision is not a pass of this one.
       const lastPass = passed ? context : (await readAt(path, full, revision))?.lastPass;
       const latest = { ...context, status, ...(status === "prepared" && result.prepared ? { prepared: result.prepared.step } : {}) } as const;
-      const receipt: ReplayReceipt = { file: full, revision, name: result.name, latest, ...(lastPass ? { lastPass } : {}) };
+      const receipt: ReplayReceipt = { file: full, revision, name: masker().text(result.name), latest, ...(lastPass ? { lastPass } : {}) };
       return `${JSON.stringify(receipt, null, 2)}\n`;
     },
     0o600,

@@ -18,6 +18,7 @@
  * busy indicators, a page that redraws). Assertions (`expect`) retry on top
  * of that until their timeout.
  */
+import { useMasker } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
@@ -230,6 +231,8 @@ async function surfacesOf(o: ConnectOptions): Promise<{ surfaces: Surface[]; our
 /** Attaches to an SAP session that is open now (it never logs on). */
 export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const policy = policyOf(options);
+  // SAP_MASK_FIELDS of the script's environment: its traces, locks and ledger hide the listed values (core/mask.ts).
+  useMasker({ ...process.env, ...(options.env ?? {}) });
   const { surfaces, ours } = await surfacesOf(options);
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;

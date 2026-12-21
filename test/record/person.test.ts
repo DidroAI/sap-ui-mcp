@@ -139,7 +139,7 @@ function personSap() {
   /** Steps the recorder is still taking. A person does not act again within the milliseconds that takes; the fake waits. */
   let taking = 0;
   const taken = async () => {
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 40));
     for (let i = 0; taking && i < 400; i++) await new Promise((r) => setTimeout(r, 5));
   };
   const rate = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });

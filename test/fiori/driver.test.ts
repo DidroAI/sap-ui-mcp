@@ -11,6 +11,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError, type SessionInfo } from "../../src/core/types.js";
 import { FioriDriver, fioriGridOp, fioriIntentOfOkcode, focusIn, HOME_INTENT, ui5RowOf } from "../../src/fiori/driver.js";
 import { ui5Control, ui5Logon } from "../../src/fiori/ui5.js";
+import { maskCandidates } from "../../src/browser/mask.js";
 import { createServer } from "../../src/server.js";
 import { onFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
@@ -32,10 +33,12 @@ interface Fake {
 function fakeTab(fake: Fake): ChromeTab {
   const frame = (i: number) => ({
     isDetached: () => false,
+    parentFrame: () => null,
     url: () => "https://host/sap/bc/ui2/flp",
     evaluate: async (fn: (...a: unknown[]) => unknown) => {
       fake.ran.push(fn.name || "inline");
       if (fn === (ui5Logon as unknown)) return fake.logon[i] ?? false;
+      if (fn === (maskCandidates as unknown)) return { items: [], texts: [], groups: [], canvas: 0, vw: 100 };
       return undefined;
     },
     waitForLoadState: async () => {},

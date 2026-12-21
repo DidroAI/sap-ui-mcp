@@ -15,6 +15,7 @@ import { workflowRevisionPath } from "../../src/runner/workflow.js";
 import { esc } from "../../src/trace/html.js";
 import type { ReplayResult } from "../../src/record/replay.js";
 import { tempDirs } from "../helpers/tmp.js";
+import { Masker, masker, resetMasker, setMasker } from "../../src/core/mask.js";
 
 const tmp = tempDirs();
 
@@ -411,6 +412,19 @@ describe("the server's answer to Stop", () => {
     });
     expect(await stop({ action: "stop" })).toEqual({ state: "off", name: "by hand", steps: 2, message: "Saved 2 steps to /rec/sap-tests/by-hand.saptest.json.", library: "file:///state/library.html" });
     expect(folders).toEqual(["/rec/sap-tests"]);
+  });
+
+  test("SAP_MASK_FIELDS: a hidden value is not in what the panel shows, and the link stays", async () => {
+    setMasker(new Masker(["customer"]));
+    try {
+      masker().learn("CUST-7781-X");
+      const t = { current: { name: "for CUST-7781-X", recorded: { actor: "person" }, steps: [{}], proposed: [] }, file: "/rec/a.saptest.json" };
+      const stop = panelRecorder({ target: async () => ({}) as never }, t as never, controls as never, async () => "file:///state/library.html");
+      const r = await stop({ action: "stop" });
+      expect(r).toMatchObject({ name: "for [masked]", library: "file:///state/library.html" });
+    } finally {
+      resetMasker();
+    }
   });
 
   test("no writer, or one that fails: no link, the recording is still saved", async () => {

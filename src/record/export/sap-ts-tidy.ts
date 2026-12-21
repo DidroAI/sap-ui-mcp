@@ -19,7 +19,7 @@ import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import { bareLabel } from "../../sdk/locators.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
-import { checkLine, comment, groups, HOME, reading, type Refs, regex, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
+import { checkLine, comment, groups, HOME, reading, type Refs, regex, rowLine, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { oneLine, refuseUnmapped } from "./words.js";
 
 const q = literal;
@@ -103,7 +103,7 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
       out.push(`if (await sap.at(${q(`${s.on.program}${s.on.screen ? `/${s.on.screen}` : ""}`)})) await sap.button(${q(label)}).press(); // ${oneLine(o.what)}: SAP shows it for some data only`);
     else if (a.do === "press" && typeof a.id === "string" && numbered(a.id) && label) out.push(`await sap.button(${q(label)}).press();`);
     else if (a.do === "key" && Object.keys(a).every((k) => k === "do" || k === "key")) out.push(`await sap.key(${q(keyName(a.key))});`);
-    else out.push(withRefs(codeOf(a as NormalizedAction), refs));
+    else out.push(rowLine(s, refs) ?? withRefs(codeOf(a as NormalizedAction), refs));
     for (const x of steps.slice(i, i + used)) {
       // Captures first, as a replay reads them: a check of the same step may use one.
       for (const c of x.capture ?? []) {

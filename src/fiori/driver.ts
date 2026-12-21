@@ -19,7 +19,8 @@ import type { Dialog, Frame, Page } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
-import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
+import { maskedScreenshotTab } from "../browser/mask.js";
+import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
@@ -2619,7 +2620,7 @@ export class FioriDriver implements Driver {
   }
 
   screenshot(): Promise<Buffer> {
-    return screenshotTab(this.page);
+    return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
   /** Nothing to release: the tab and the browser are the user's. */

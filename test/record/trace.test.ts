@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Masker, parseMaskFields, resetMasker, setMasker } from "../../src/core/mask.js";
 import { FORMAT, parseTest, type SapTest } from "../../src/record/format.js";
 import type { ReplayResult } from "../../src/record/replay.js";
 import { connect } from "../../src/sdk/index.js";
@@ -137,6 +138,35 @@ describe("trace page", () => {
     // The same image as a regular file of the trace is inlined.
     await writeFile(join(dir, "order.trace", "step-3.png"), FAKE_PNG);
     expect(await renderTraceHtml(bare([{ shot: "order.trace/step-3.png" }]), { baseDir: dir })).toContain(`data:image/png;base64,${FAKE_PNG.toString("base64")}`);
+  });
+
+  test("SAP_MASK_FIELDS: a step's picture is shown only when it was boxed by this list", async () => {
+    const dir = await tmp("trace-");
+    await mkdir(join(dir, "o.trace"));
+    await writeFile(join(dir, "o.trace", "step-1.png"), FAKE_PNG);
+    const step = { screen: "txtVBAK-VBELN  field  Order = \"1\"", shot: "o.trace/step-1.png" };
+    const m = new Masker(parseMaskFields("Net Value"));
+    const other = new Masker(parseMaskFields("Net Value, IBAN"));
+    const shown = async (s: SapTest["steps"][number]) => {
+      const html = await renderTraceHtml(bare([s]), { baseDir: dir });
+      expect(html.includes("Screenshot left out")).toBe(!html.includes("data:image"));
+      return html.includes("data:image");
+    };
+    try {
+      setMasker(m);
+      // Written before the list; under another list; boxed by this one; boxed, but its screen shows a listed value after all.
+      expect([await shown(step), await shown({ ...step, shotMask: other.listHash }), await shown({ ...step, shotMask: m.listHash }), await shown({ ...step, screen: 'txtA-B  field  Net Value = "4711.25"', shotMask: m.listHash })]).toEqual([false, false, true, false]);
+      setMasker(new Masker([]));
+      expect(await shown(step)).toBe(true);
+      // The recorder says by which list it took the picture.
+      const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "listed", screenshots: true }, env: { SAP_MASK_FIELDS: "Net Value" } });
+      await sap.okcode("/nZA03");
+      const { trace } = await sap.close();
+      const made = JSON.parse(await readFile(trace as string, "utf8")) as SapTest;
+      expect(made.steps[0]).toMatchObject({ shotMask: m.listHash });
+    } finally {
+      resetMasker();
+    }
   });
 
   test("old recordings without times, screens or code still render", async () => {
