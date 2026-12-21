@@ -48,7 +48,7 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
   });
 
   // Each test has a context and page of its own on the shared Chrome, so the tests run at once.
-  const { test: own, current: S } = concurrentTests(() => openTestPage({ viewport: { width: 1400, height: 2400 } }), (s: { context: BrowserContext }) => s.context.close(), 30_000);
+  const { test: own, current: S } = concurrentTests(() => openTestPage({ viewport: { width: 1400, height: 2400 } }), (s: { context: BrowserContext }) => s.context.close());
   const page = (): Page => S().page;
   /** The tests of a group, each on a page of its own at `path`. */
   const on = (path: string) => (name: string, fn: () => Promise<unknown>) =>

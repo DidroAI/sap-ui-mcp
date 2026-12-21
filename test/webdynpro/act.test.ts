@@ -81,7 +81,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
   // Each test has a context and page of its own on the shared Chrome, so the tests run at once. A test that shortens a
   // wait does it for its page alone (wdaWait.pages).
-  const { test: own, current: S } = concurrentTests(() => ({}) as { context?: BrowserContext; page?: Page }, (s) => s.context?.close(), 30_000);
+  const { test: own, current: S } = concurrentTests(() => ({}) as { context?: BrowserContext; page?: Page }, (s) => s.context?.close());
   /** The test's page. */
   const pg = (): Page => {
     const p = S().page;

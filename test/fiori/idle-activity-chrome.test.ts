@@ -218,6 +218,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
       return st;
     },
     (st: { context: BrowserContext }) => st.context.close(),
+    // These only wait, for timers of a second and more: they take little of the machine.
+    { atOnce: 16 },
   );
 
   /** A fresh page with this SessionHandler; the mouse moved away first, so that no activity timer runs. */
