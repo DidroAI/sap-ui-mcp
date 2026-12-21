@@ -740,6 +740,40 @@ describe.skipIf(!exe)("waits of a Web GUI action: a tab in front", () => {
   }, 60_000);
 });
 
+describe.skipIf(!exe)("a press on a tab that freezes after it sent its request", () => {
+  // The button's handler sends the request, then the page draws for 4 s: the click's first try (3 s) times out though
+  // the click went to SAP. It was clicked once more, and a Save was sent twice.
+  const FROZEN = (event: "mousedown" | "click") => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Synthetic\\x20screen'}">Synthetic screen</div>
+<div id="SAVE" title="Save (Ctrl+S)" lsdata="{0:'Save',19:'Ctrl+S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<script>
+  window.oLS = { n: 0, bLocked: function () { return this.n > 0; } };
+  document.getElementById('SAVE').addEventListener('${event}', function () {
+    window.oLS.n++;
+    fetch('/sap/bc/gui/sap/its/webgui/post', { method: 'POST', body: JSON.stringify([{ post: 'vkey/11/ses[0]' }]) }).then(function () { window.oLS.n--; });
+    var t = Date.now(); while (Date.now() - t < 4000) {}
+  });
+</script></body></html>`;
+
+  for (const event of ["mousedown", "click"] as const)
+    test(`Save is sent once, when the page answers its ${event} late`, async () => {
+      const { context, page } = await openTestPage();
+      try {
+        let posts = 0;
+        await page.route("**/*", (r) => {
+          if (r.request().method() !== "POST") return r.fulfill({ contentType: "text/html", body: FROZEN(event) });
+          posts++;
+          return r.fulfill({ contentType: "text/plain", body: "ok" });
+        });
+        await page.goto(URL_);
+        expect(await act(new WebGuiSession(page.mainFrame()), { do: "press", id: "btn[11]" })).toStartWith("pressed wnd[0]/tbar[0]/btn[11]");
+        expect(posts).toBe(1);
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
+});
+
 describe("what an action that sends nothing says", () => {
   test("by kind of action", () => {
     expect(nothingSent({ do: "set", id: "x", value: "1" })).toBeUndefined();
