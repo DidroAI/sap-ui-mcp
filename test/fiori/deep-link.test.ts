@@ -327,8 +327,11 @@ describe("ui5DeepLink reads the route from the running app", () => {
         sap: { ushell: { Container: { getServiceAsync: async () => ({ getCurrentApplication: () => ({ applicationType, getIntent: async () => ({ semanticObject: "Customer", action: "display" }) }) }) } } },
       });
       const t0 = Date.now();
+      // The answer is the mechanism: a reason and "framed", not {wait:true}, on which the driver would wait (up to 20 s)
+      // for a Fiori elements page that never comes. The bound only catches a wait inside the read; under load a tight
+      // one fails without cause.
       expect(await ui5DeepLink({ intent: "#Customer-display", key: "1000" })).toEqual({ why: `the app is a ${applicationType} app, not a Fiori elements page: enter the key on its screen`, framed: true });
-      expect(Date.now() - t0).toBeLessThan(500);
+      expect(Date.now() - t0).toBeLessThan(5000);
     }
   });
   test("V4: the route of the manifest, its entity set from the target; one key alone", async () => {
@@ -410,6 +413,8 @@ describe("the driver opens the object, and judges the address it built", () => {
     const { o, opened } = await driver({ why: "the app is a TR app, not a Fiori elements page: enter the key on its screen", framed: true });
     const t0 = Date.now();
     const said = await o.driver.act(normalizeAction({ do: "open", app: "#Customer-display", key: "1000" }));
+    // The answer is the mechanism: "key 1000 not used" comes before the wait for a filter bar (10 s). The bound, half of
+    // that wait, only says that wait did not run.
     expect(said).toStartWith("open #Customer-display; key 1000 not used (the app is a TR app, not a Fiori elements page: enter the key on its screen); ");
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(opened).toEqual(["#Customer-display"]);
