@@ -99,6 +99,44 @@ in `surfacesFromEnv`.
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 
+## Where tests go
+
+`test/` has a folder per module, as `src/` has: `guard`, `core`, `server`,
+`batch`, `browser` (with `browser/extension`), `cli`, `record`, `runner`,
+`sdk`, one per surface (`sapgui`, `sapgui-diag`, `diag`, `webgui`,
+`webdynpro`, `fiori`), `contract` (one scenario on every method) and
+`repo` (the docs, CI pins and packaging against the code). Shared fakes and
+helpers are in `test/helpers`, fixture files in `test/fixtures`.
+Development-only scripts are in `scripts/dev`, not in `test/`.
+
+- A new test goes into the file of the module and topic it tests, next to
+  the tests of the same behaviour: a fix to how Web GUI reads a table goes
+  with the Web GUI table tests in `test/webgui/`. Never a file per ticket,
+  date, release or round of fixes: put the ticket or the date in the test's
+  or the describe's name, as in `test("rows past the first page are read (SAP-172)", ...)`.
+- `test/repo/layout.test.ts` fails on a test file directly in `test/`, in a
+  folder not in its list, or named after a ticket (`sap97`), an issue
+  number (`-236`), a date (`1214`), a version (`0-8-2`) or a round (`round2`,
+  `gaps`). A new `src/` module that needs a folder of its own: add it to
+  `FOLDERS` there and to the list above.
+- Tests that wait on real time (a page's timers, a timeout of the product)
+  run at once with `concurrentTests` from `test/helpers/concurrent.ts`: the
+  file then takes as long as its slowest test, not the sum. Each test there
+  has state of its own. Leave room in an upper bound on time: under load a
+  test takes longer.
+
+Run one folder, or only the tests in it whose name matches:
+
+```sh
+bun test ./test/webgui
+bun test ./test/webgui -t "radio"
+SAP_TEST_CHROME=/path/to/chrome bun test ./test/webdynpro
+```
+
+A new, moved or renamed file runs at once; `test/timings.json`, which
+orders the files for `--parallel`, catches up at the next release
+(`bun run test:timings`, below).
+
 ## Run it without an SAP system
 
 The Linux Node 24 check installs the Chromium version pinned by Playwright and runs the browser tests. All CI tests run without a live SAP system or SAP GUI:
@@ -106,7 +144,7 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | What | How | Needs |
 | --- | --- | --- |
 | Unit tests: view, ids, diff, guard and the commit rule, registry, server, record and replay, DIAG decoder and router | `bun run test` | nothing |
-| Web GUI reader and actions in a browser, on synthetic pages (`test/webgui-*.test.ts`, `test/browser/chrome.test.ts`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
+| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
 | The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
@@ -183,7 +221,7 @@ npm package; the server itself makes no such call.
 - Safe and commit words in another logon language (`src/core/words.ts`),
   with a test.
 - A docs page that was wrong or unclear for your setup. Docs-only changes
-  need `bun run docs:build` and `bun run test` (which includes `test/docs*.test.ts`) to pass.
+  need `bun run docs:build` and `bun run test` (which includes `test/repo/docs*.test.ts`) to pass.
 
 Issues labelled
 [good first issue](https://github.com/DidroAI/sap-ui-mcp/labels/good%20first%20issue)
