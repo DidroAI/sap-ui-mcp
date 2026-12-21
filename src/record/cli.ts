@@ -131,11 +131,11 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
     else out(results.map(resultText).join("\n\n"));
     const notRun = tests.length - results.length;
     const prepared = results.at(-1)?.prepared !== undefined;
-    if (notRun && !json) out(`\n${notRun} test(s) after the ${prepared ? "PREPARED one" : "failure"} were not run.`);
+    if (notRun && !json) out(`\n${notRun} test(s) after the ${prepared ? "PREPARED one" : "failure"} were not run${prepared ? ": not a pass. With --until-write, give the test that saves last, or one file per run" : ""}.`);
     const report = flags.get("--junit")?.[0];
     if (report) await atomicWrite(report, junit(results, { untilWrite }));
-    // PREPARED is never a pass: exit code 0 for it only when --until-write asked to stop at the write.
-    const ok = results.every((r) => r.passed || (untilWrite && r.prepared)) && (results.length === tests.length || (untilWrite && prepared));
+    // PREPARED is never a pass: exit code 0 for it only when --until-write asked to stop at the write, and every file ran.
+    const ok = results.length === tests.length && results.every((r) => r.passed || (untilWrite && r.prepared));
     return ok ? 0 : 1;
   } finally {
     await registry.closeAll();

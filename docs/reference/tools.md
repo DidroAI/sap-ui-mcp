@@ -632,6 +632,8 @@ On success, the text includes an `Outputs` JSON object for workflows with declar
 Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
+A test the guard stopped before its write with writes off is `PREPARED`:
+not a pass and no error; the answer names the control the user presses.
 
 - Save type-checks the submitted code and flags discarded promise calls. Await actions and screen assertions so their results count toward the run. Run reads the current file and repeats the syntax, import and write checks before execution.
 - Each MCP workflow runs in its own worker. The 120-second limit covers loading the module, running its tests and cleanup. A shorter test deadline also stops the worker. Runs on different sessions can overlap.

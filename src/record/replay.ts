@@ -199,6 +199,17 @@ function implicit(step: Step, screen: ParsedScreen, strict: boolean, r: StepResu
   if (moved.length) (strict ? r.failures : r.warnings).push(`landed on another screen: ${where(screen)}${screen.title ? ` "${screen.title}"` : ""}, recorded ${where(was)}`);
 }
 
+/** Does SAP show the success message the recording had after this step? Numbers and variables may differ (a new document). */
+function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
+  const was = step.after?.status;
+  if (was?.type !== "S" || screen.status?.type !== "S" || !was.text.trim()) return false;
+  const shape = was.text
+    .split(/(\$\{[^}]+\}|\d+)/)
+    .map((part, k) => (k % 2 ? (part.startsWith("$") ? ".+" : "\\d+") : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    .join("");
+  return new RegExp(`^${shape}$`).test(screen.status.text ?? "");
+}
+
 /** Does a recorded text, its variables filled in, say what SAP says now? */
 function sameText(recorded: string, now: string, vars: Record<string, string>): boolean {
   try {
@@ -584,6 +595,14 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           if (j > i + 1 && last && asRecorded(last, screen, vars)) judged = { ...step, ...(last.after ? { after: last.after } : {}) };
         }
         if (!r.failures.length) implicit(judged, screen, strict, r, vars);
+        // The step the person did: the screen it led to is no proof of a save (Back leads there too). A check of the
+        // step's own, or the success message the recording had, is.
+        if (byHand && !r.failures.length && !step.expect?.length && !step.capture?.length && !savedAsRecorded(judged, screen)) {
+          const was = judged.after?.status;
+          r.failures.push(
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no check. Save it and verify again, or replay with writes on`,
+          );
+        }
       } else if (!repair) {
         screen = await readNow();
         const whole = await undamaged(driver, screen, undefined, options.pollMs);

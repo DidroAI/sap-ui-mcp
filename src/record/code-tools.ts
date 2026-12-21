@@ -276,7 +276,8 @@ export function tidyAnswer(test: SapTest): string {
 // stay out of library search results. A later failed run retains the previous pass.
 // "confirm": a write mode removed since; receipts saved under it still read.
 const receiptContext = z.object({ at: z.string().datetime(), surface: z.enum(["sapgui", "webgui", "webdynpro", "fiori"]), write: z.enum(["off", "confirm", "on"]) });
-const attemptStatus = z.enum(["passed", "failed", "drift", "incomplete", "timeout"]);
+// "prepared": a test stopped before its write with writes off (SAP-224); never a pass.
+const attemptStatus = z.enum(["passed", "failed", "drift", "incomplete", "timeout", "prepared"]);
 const receiptSchema = z.object({
   latest: receiptContext.extend({ status: attemptStatus }),
   lastPass: receiptContext.optional(),
@@ -522,6 +523,12 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               }
               const missing = Object.keys(spec.outputs ?? {}).filter(name => !outputs.has(name));
               if (missing.length) return fail(lines.concat(`Missing workflow outputs: ${missing.join(", ")}. Call output(name, value) for each declared result.`).join("\n"));
+            }
+            // PREPARED: stopped before a write with writes off, the rest passed. Not a pass, and no error: the user's turn.
+            const handed = result.tests.filter(t => t.status === "prepared");
+            if (handed.length && result.tests.every(t => t.status === "passed" || t.status === "prepared" || t.status === "skipped")) {
+              outcome = "prepared";
+              return text(lines.concat(`Not a pass: stopped before the write, which writes off does not send. Left to the user: ${handed.map(t => t.prepared ?? "the write").join("; ")}.`).join("\n"));
             }
             if (allPassed) outcome = "passed";
             else if (result.ok) outcome = "incomplete";

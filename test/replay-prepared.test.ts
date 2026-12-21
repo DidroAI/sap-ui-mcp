@@ -13,7 +13,7 @@ import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv, preparedStep } from "../src/core/guard.js";
 import type { Assessment } from "../src/core/types.js";
 import { replayCommand } from "../src/record/cli.js";
-import { parseTest, type SapTest } from "../src/record/format.js";
+import { parseTest, type SapTest, serializeTest } from "../src/record/format.js";
 import { readReceipt } from "../src/record/receipts.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { junit, replay, resultText } from "../src/record/replay.js";
@@ -135,6 +135,35 @@ describe("replay up to the write (writes off)", () => {
     expect(sap.orders.size).toBe(orders + 1);
   });
 
+  test("verify needs proof of the save: Back to the same screen fails and the receipt stays PREPARED; the recorded success message is proof", async () => {
+    const { sap, path, dir, test: t } = await recorded();
+    const state = join(dir, "state");
+    // The save step with no check or capture of its own, and the last step: only its screen and status bar judge it.
+    const bare: SapTest = structuredClone(t);
+    bare.steps = bare.steps.slice(0, 5);
+    delete bare.steps[4]!.capture;
+    delete bare.steps[4]!.expect;
+    bare.steps[4]!.after!.status = { type: "S", text: "Order 5001 has been saved" };
+    await writeFile(path, serializeTest(bare));
+    const orders = sap.orders.size;
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    const prepared = await readReceipt(state, path, bare);
+    expect(prepared?.latest.status).toBe("prepared");
+    // The person presses Back, not Save: the screen the save leads to, nothing saved.
+    await sap.driver().act(normalizeAction({ do: "key", key: 3 }));
+    const out: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => out.push(s), undefined, state)).toBe(1);
+    expect(out.join("\n")).toContain("nothing shows that step 5 was saved");
+    expect(await readReceipt(state, path, bare)).toEqual(prepared);
+    expect(sap.orders.size).toBe(orders);
+    // Saved now (a new number): the success message the recording had is the proof.
+    await replay(sap.driver(), off, bare, { pollMs: 5 });
+    await personSaves(sap);
+    expect(await replayCommand([path, "--verify"], [sap], off, () => {}, undefined, state)).toBe(0);
+    expect(await readReceipt(state, path, bare)).toMatchObject({ latest: { status: "passed", steps: { passed: 5, total: 5 } } });
+    expect(sap.orders.size).toBe(orders + 1);
+  });
+
   test("verify goes through the same guard: a later write is PREPARED again and the steps between it run", async () => {
     const { sap, test: t } = await recorded();
     const twice: SapTest = structuredClone(t);
@@ -216,6 +245,16 @@ describe("the replay command", () => {
     expect(await readFile(report, "utf8")).toContain('<skipped message="PREPARED: ');
     // A failure is still exit code 1 with --until-write.
     expect(await replayCommand([path, "--until-write"], [sap], policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "ZA01" }), () => {})).toBe(1);
+  });
+
+  test("--until-write with several files: 0 only when every file ran; a PREPARED one before others is exit code 1", async () => {
+    const { sap, path, dir } = await recorded();
+    const display = join(dir, "display.saptest.json");
+    const t = parseTest(await readFile(path, "utf8"));
+    await writeFile(display, serializeTest({ ...t, name: "Display", steps: t.steps.slice(5).map((s) => ({ ...s })) }));
+    const out: string[] = [];
+    expect(await replayCommand([path, display, "--until-write"], [sap], policyFromEnv({ SAP_WRITE: "off" }), (s) => out.push(s), undefined, undefined)).toBe(1);
+    expect(out.join("\n")).toContain("1 test(s) after the PREPARED one were not run: not a pass");
   });
 
   test("--verify after the person saved: resumes at the PREPARED step from the receipt; the receipt becomes passed", async () => {

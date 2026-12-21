@@ -15,7 +15,8 @@
  * PREPARED (SAP-224): a run that stopped before its write with writes off is
  * `prepared`, with that step; never a pass, and `lastPass` stays. Only a
  * verify run from that step ("from" + "verify"), after the person saved,
- * turns it into `passed` (or `failed`): the one resumed run with a receipt.
+ * turns it into `passed` (or `failed` after it): the one resumed run with a
+ * receipt. A verify run that cannot show the save leaves it `prepared`.
  */
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -107,7 +108,8 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
   const { path, file: full } = await receiptOf(state, file);
   const revision = revisionOf(test);
   const before = verify ? await readAt(path, full, revision) : undefined;
-  if (verify && (before?.latest.status !== "prepared" || before.latest.prepared !== asked.from || result.aborted)) return;
+  // The step the person did, not shown to be saved (replay.ts): the receipt stays PREPARED, to verify again.
+  if (verify && (before?.latest.status !== "prepared" || before.latest.prepared !== asked.from || result.aborted || result.steps[0]?.outcome !== "pass")) return;
   privateDir(receiptsDir(state), process.platform);
   const passed = result.passed && !result.aborted;
   const status = passed ? "passed" : result.prepared ? "prepared" : "failed";

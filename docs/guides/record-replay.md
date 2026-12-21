@@ -149,7 +149,7 @@ Options:
 | `--stay` | (always) | stay on the failing screen; the command line otherwise leaves with `/n` |
 | `--json` | `"format":"json"` | the result as data |
 | `--junit <file>` | | JUnit XML, one case per step |
-| `--until-write` | | exit code 0 for a PREPARED run (still not a pass) |
+| `--until-write` | | exit code 0 for a PREPARED run (still not a pass), when every file ran |
 | `--verify` | `"from"` + `"verify"` | after the person saved: go on from the PREPARED step ([below](#prepared-replay-up-to-the-write)) |
 | `--session <ref>` | `"session"` | the session to run on |
 | several files | | run in order on one session, handing variables on |
@@ -202,8 +202,11 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   you give it with `--from <step>`. With `sap_replay`, give `"from"` and
   `"verify": true`. The PREPARED step is not sent again. Its screen, its
   checks and its captures (the new document number) are judged, and the
-  steps after it run as recorded. The receipt is `passed` only after this
-  verify run passes.
+  steps after it run as recorded. The screen alone does not show a save
+  (Back leads there too): the step needs a check or capture of its own, or
+  SAP must show the success message it showed when recorded (numbers may
+  differ). Otherwise the step fails and the receipt stays `prepared`. The
+  receipt is `passed` only after this verify run passes.
 - Give the same `--var` values again: the receipt keeps no values.
 - Only a write is PREPARED: a step the recording marked as a write, or in
   a person recording a write the server knows. And only when the guard
