@@ -1,8 +1,13 @@
+/**
+ * The test runs are hermetic: no SAP_* setting from the shell reaches them (the test/setup.ts preload,
+ * helpers/env-scrub.ts), and no temp dir a block made outlives its tests (helpers/tmp.ts).
+ */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keepsSapVar } from "../helpers/env-scrub.js";
+import { tempDirs } from "../helpers/tmp.js";
 
 const root = join(import.meta.dir, "../..");
 
@@ -54,4 +59,26 @@ describe("which SAP_* settings the preload keeps", () => {
   test("a bun test run with SAP_CONTRACT_LAB keeps the connection settings", () => {
     expect(seen({ SAP_CONTRACT_LAB: "sapgui", SAP_CONTRACT_LAB_FAMILY: "SAP ECC 6.0", SAP_URL: "https://sap.invalid" })).toEqual(["SAP_CONTRACT_LAB", "SAP_CONTRACT_LAB_FAMILY", "SAP_URL"]);
   }, 60_000);
+});
+
+// The temp dirs helper (tmp.ts): the dirs a block made are gone after its tests.
+const made: string[] = [];
+
+describe("tempDirs, in a block", () => {
+  const tmp = tempDirs();
+  test("makes dirs under the temp folder, with the prefix", async () => {
+    const a = await tmp("sap-tmp-test-");
+    const b = tmp.sync("sap-tmp-test-");
+    const c = tmp.track(join(tmpdir(), `sap-tmp-test-tracked-${process.pid}`));
+    mkdirSync(join(c, "sub"), { recursive: true });
+    made.push(a, b, c);
+    for (const d of [a, b, c]) expect(existsSync(d)).toBe(true);
+    expect(a).not.toBe(b);
+    expect(a.startsWith(join(tmpdir(), "sap-tmp-test-"))).toBe(true);
+  });
+});
+
+test("removes them after the block's tests", () => {
+  expect(made.length).toBe(3);
+  for (const d of made) expect(existsSync(d)).toBe(false);
 });
