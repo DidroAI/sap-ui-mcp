@@ -431,7 +431,8 @@ sap-ui-automation checks <file> [--accept all|1,3]
 Lists the checks proposed when a person recording stopped
 ([Record a person](../guides/record-a-person.md#checks-proposed-at-stop)).
 `--accept` adds them to the file: `all`, or their numbers. The others stay
-proposed. SAP is not read, and no step's action changes.
+proposed. SAP is not read, and no action is added; an accepted capture
+makes the values typed after it `${var}`.
 
 | Option | Effect |
 | --- | --- |

@@ -101,8 +101,11 @@ Accept them in one click:
 - the [library](#see-all-your-recordings) page lists them with the
   `checks` command to copy.
 
-Accepting adds checks and captures to the steps. It changes no action, so
-the guard decides a replay as before.
+Accepting adds checks and captures to the steps; it adds no action. An
+accepted capture makes the values typed after it `${order}`, and a replay
+still sends every action, with that value filled in, through the guard. A
+check on the document number accepted without its capture matches any
+number.
 
 ## What is recorded
 

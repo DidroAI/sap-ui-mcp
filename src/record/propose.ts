@@ -8,8 +8,9 @@
  *   transaction  the last screen's transaction
  *   field        a few labelled fields with a value on the last screen, read-only ones first
  *
- * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting only
- * adds checks and captures to steps: no action is added or changed, so it changes nothing the guard decides.
+ * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting adds
+ * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
+ * and a replay still sends every action, with its values filled in, through the guard.
  */
 import { lastSegment } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
@@ -133,6 +134,16 @@ export function acceptProposals(test: SapTest, which: "all" | number[]): string[
   const done: string[] = [];
   const taken = new Set<string>();
   const captures: { at: number; var: string; value: string }[] = [];
+  // A document number whose capture stays proposed differs at every replay: a check on it matches any number.
+  const varying = all.filter((p, i) => p.capture && p.value && !picked.includes(i + 1)).map((p) => p.value as string);
+  const loosen = (c: Check): Check => {
+    if (c.op !== "equals" || typeof c.value !== "string") return c;
+    const v = c.value;
+    const hit = varying.filter((n) => new RegExp(`(?<![A-Za-z0-9])${n}(?![A-Za-z0-9])`).test(v));
+    if (!hit.length) return c;
+    const re = hit.reduce((t, n) => t.replace(new RegExp(`(?<![A-Za-z0-9])${n}(?![A-Za-z0-9])`, "g"), "\\d+"), reEscape(v));
+    return { ...c, op: "matches", value: `^${re}$` };
+  };
   for (const k of picked.sort((a, b) => a - b)) {
     const p = all[k - 1] as Proposal;
     const step = test.steps[p.step - 1];
@@ -146,8 +157,9 @@ export function acceptProposals(test: SapTest, which: "all" | number[]): string[
       if (p.value) captures.push({ at: p.step - 1, var: name, value: p.value });
       done.push(proposalText({ ...p, capture: { ...p.capture, var: name } }));
     } else if (p.expect) {
-      (step.expect ??= []).push({ ...p.expect });
-      done.push(proposalText(p));
+      const c = loosen({ ...p.expect });
+      (step.expect ??= []).push(c);
+      done.push(proposalText({ ...p, expect: c }));
     }
   }
   // As a capture marked while recording: its own step still types what it typed; the steps after it use the variable.
@@ -156,6 +168,9 @@ export function acceptProposals(test: SapTest, which: "all" | number[]): string[
       if (i >= c.at) parametriseStep(s, c.var, c.value, { actions: i > c.at });
     });
   const left = all.filter((_, i) => !picked.includes(i + 1));
+  // The checks still proposed after an accepted capture use its variable too, for when they are accepted later.
+  for (const c of captures)
+    for (const p of left) if (p.expect && p.step - 1 >= c.at && p.expect.op !== "matches") p.expect = { ...p.expect, value: withVariable(p.expect.value, c.var, c.value) };
   if (left.length) test.proposed = left;
   else delete test.proposed;
   return done;
