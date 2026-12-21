@@ -1,6 +1,7 @@
 /**
  * The extension's service worker (extension/background.js), a function at a time, with stand-ins
- * for chrome.*: how it boots after a restart and how often it asks a relay that said no.
+ * for chrome.*: how it boots after a restart, how often it asks a relay that said no, the tabs it holds
+ * back, and how a logon watches its tab.
  * browser/extension/chrome.test.ts runs the whole worker in Chromium.
  */
 import { describe, expect, test } from "bun:test";
@@ -577,6 +578,32 @@ describe("a logon looks at a tab the relay is still attaching", () => {
     end();
     expect(await seen).toBe("multi");
     expect(log).toEqual(["attach", "probe", "detach"]);
+  });
+});
+
+// Log on from the side panel: the panel keeps the window's focus, so the logon page never has it
+// (document.hasFocus() is false) and the extension refused to type ("The logon page looks different
+// from SAP's"). The logon turns on focus emulation in its own tab before it types.
+//
+// The real-Chrome tests cannot show this: Playwright turns focus emulation on in every page it sees.
+describe("a logon from the side panel types into a page that has no focus", () => {
+  const start = bg.indexOf("async function doLogonSteps(");
+  /** The logon itself (doLogonSteps), up to the next top-level function. */
+  const logon = bg.slice(start, bg.slice(start + 1).search(/\n(async )?function /) + start + 1);
+
+  test("the logon tab gets focus emulation after attaching, before anything is typed", () => {
+    const attach = logon.indexOf('chrome.debugger.attach({ tabId }, "1.3")');
+    const emulate = logon.indexOf('"Emulation.setFocusEmulationEnabled", { enabled: true }');
+    const typed = logon.indexOf("typeInto(");
+    expect(attach).toBeGreaterThan(0);
+    expect(emulate).toBeGreaterThan(attach);
+    expect(typed).toBeGreaterThan(emulate);
+  });
+
+  test("typing still needs the field focused in the system's own top page", () => {
+    const focus = bg.slice(bg.indexOf("const FOCUS ="), bg.indexOf("})()`;", bg.indexOf("const FOCUS =")));
+    expect(focus).toContain("window.top !== window");
+    expect(focus).toContain("document.activeElement === e && document.hasFocus()");
   });
 });
 
