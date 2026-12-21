@@ -229,7 +229,10 @@ describe.skipIf(!exe)("actions on a control behind a popup, in a browser", () =>
       expect(r.message).toContain('wnd[1] "Exit delivery processing" (its buttons: btnSPOP-OPTION1 "Yes", btnSPOP-OPTION2 "No")');
       expect(r.message).not.toContain("Timeout");
       expect(r.message).not.toContain("read-only");
-      expect(r.ms).toBeLessThan(3000);
+      // Refused from the view, before any click: a click the popup's layer takes would wait for Playwright's whole
+      // action timeout (10 s, webgui/session.ts) and end in "Timeout" (checked above). The bound is generous for a
+      // busy machine and still below that wait.
+      expect(r.ms).toBeLessThan(8000);
     }
     expect(await page.evaluate(() => (window as unknown as { saved?: number }).saved)).toBeUndefined();
     expect(await page.inputValue("#F1")).toBe("16.11.2026");
@@ -241,7 +244,8 @@ describe.skipIf(!exe)("actions on a control behind a popup, in a browser", () =>
     expect(await page.evaluate(markControl, "wnd[1]/tbar[0]/btnSPOP-OPTION2")).toMatchObject({ sid: "wnd[1]/usr/btnSPOP-OPTION2" });
     const r = await refused({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" });
     expect(r.message).toContain('No control "wnd[1]/tbar[0]/btn[12]" on this screen');
-    expect(r.ms).toBeLessThan(3000);
+    // Refused before any click, as above: generous, and below the 10 s a click would wait.
+    expect(r.ms).toBeLessThan(8000);
     expect(await page.evaluate(() => (window as unknown as { cancelled?: number }).cancelled)).toBeUndefined();
   });
 

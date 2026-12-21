@@ -1,20 +1,124 @@
 /**
- * The Web GUI reader on long lists, dropdowns and handles, on a synthetic
- * page that uses Web GUI's markup: a classic list with its scrollbar, a
- * dropdown with its list box, two controls that share a last id segment.
- * It needs a Chrome to run in:
+ * Classic lists (ABAP lists) in Web GUI: read page by page and numbered, scrolled, acted on by line, and their
+ * input fields. The pure part reads lists rebuilt from the Haiku benchmark of 2026-11-23 (test/fixtures/lists.ts);
+ * the browser part runs on synthetic pages in Web GUI's markup (no SAP data: the pages are made up) and needs a
+ * Chrome:
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/lists.test.ts
  *
- * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
+ * Without SAP_TEST_CHROME the browser tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
+import { compact } from "../../src/core/compact.js";
+import { decimalOf, numbersLine } from "../../src/core/notation.js";
+import { pageOf, readRows, titleRowsOf } from "../../src/core/rows.js";
 import type { Driver } from "../../src/core/types.js";
+import { aTypeName, isListInput, setRefusal } from "../../src/webgui/controls.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
+import type { MarkedControl } from "../../src/webgui/page.js";
 import { view } from "../../src/webgui/reader.js";
+import { FBL5N, listSource, listView, ME2L } from "../fixtures/lists.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
+// Screen-reading bugs found by the Haiku benchmark of 2026-11-23 (its items 1, 3 and 5), each of which gave a
+// silent wrong answer, on lists rebuilt from the runs' tool outputs (test/fixtures/lists.ts).
+const rowLines = (out: string) => out.split("\n").filter((l) => /^ {2}row \d+/.test(l));
+const numberOf = (l: string) => Number(/^ {2}row (\d+)/.exec(l)?.[1]);
+
+describe("classic lists read page by page: every line once, title rows once, a true count", () => {
+  // SAP GUI numbers a list's rows as the screen does with the list at its top (line 0 is row 5), Web GUI by line (SAP-143).
+  for (const [name, f, at] of [
+    ["SAP GUI", ME2L, 5],
+    ["Web GUI", { ...ME2L, webgui: true }, 0],
+  ] as const)
+    test(`ME2L (P2P-05, ${name}): PO 4500001184 (lines 16 to 20) is read, the open quantity in pieces is 3090`, async () => {
+      const out = await readRows(listSource(f), "usr", 0, 46 + at);
+      const rows = rowLines(out);
+      expect(rows.map(numberOf)).toEqual(Array.from({ length: 46 }, (_, i) => i + at));
+      expect(rows[16]).toBe(`  row ${16 + at}: 4500001184 {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | 05/12/2021 {69}`);
+      // The title rows once, as titles; never among the rows.
+      expect(out.split("\n").filter((l) => l.includes("PO         Type Supplier"))).toEqual(["  title 1: PO         Type Supplier   Name                                 PGp Order Date {1}"]);
+      // Every PO once.
+      const pos = rows.map((l) => /: (45\d{8}) \{1\}/.exec(l)?.[1]).filter(Boolean);
+      expect(pos).toEqual(["4500000028", "4500000613", "4500000614", "4500001184", "4500001264", "4500001265", "4500001385", "4500001456", "4500001762"]);
+      const open = rows.filter((l) => l.includes("Still to be delivered") && l.includes("PC {45}")).reduce((n, l) => n + Number((/\| ([\d,]+) \{27\}/.exec(l)?.[1] ?? "0").replace(/,/g, "")), 0);
+      expect(open).toBe(3090);
+      expect(out.split("\n").at(-1)).toStartWith(at ? "  (rows 1 to 50 of 52; the control is now scrolled there." : "  (rows 0 to 45 of 47; the control is now scrolled there.");
+    });
+
+  test("ME2L: the last lines, read from the end of the list, keep their numbers", async () => {
+    const out = await readRows(listSource(ME2L), "usr", 50, 51);
+    expect(rowLines(out)).toEqual(["  row 50: Still to be invoiced {6} | 99 {27} | EA {45} | 9,900.00 {48} | USD {65} | 99.00 {70} | % {78}"]);
+    expect(out.split("\n").at(-1)).toStartWith("  (rows 50 to 50 of 52;");
+  });
+
+  test("FBL5N (REP-06, ECC SAP GUI): 34 items, the customer header once, rows 17 to 72 of 73 (56 lines below 17 title rows)", async () => {
+    const out = await readRows(listSource(FBL5N), "usr", 0, 80);
+    const rows = rowLines(out);
+    const items = rows.filter((l) => l.includes("EUR {72} | "));
+    expect(items.length).toBe(34);
+    expect(items.map(numberOf)).toEqual(Array.from({ length: 34 }, (_, i) => i + 17));
+    expect(new Set(items.map((l) => /\| (\d+) \{78\}$/.exec(l)?.[1])).size).toBe(34);
+    // The header block of the customer: titles, once.
+    expect(out.split("\n").filter((l) => l.includes("Example Trading Ltd"))).toEqual(["  title 2: Name {0} | Example Trading Ltd {26}"]);
+    expect(rows.some((l) => l.includes("2004 {26}"))).toBe(false);
+    expect(Math.max(...rows.map(numberOf))).toBe(72);
+    expect(rows.find((l) => l.includes("***"))).toStartWith("  row 72: ");
+    expect(out.split("\n").at(-1)).toStartWith("  (rows 1 to 72 of 73; the control is now scrolled there. Rows are numbered as the screen shows them with the list at its top (rows 0 to 16 are its title rows).");
+  });
+
+  test("the title rows are measured on two pages one line apart, also when SAP GUI's page size is one off", () => {
+    const a = pageOf(listView(FBL5N, 0, 0));
+    const b = pageOf(listView(FBL5N, 1, 1));
+    // One page alone guesses from the page size: 17 with it right, 18 with it one off.
+    expect([a.titleRows, b.titleRows]).toEqual([17, 18]);
+    for (const hint of [0, 16, 17, 18, 30]) expect(titleRowsOf([a, b], hint)).toBe(17);
+    expect(titleRowsOf([pageOf(listView(ME2L, 0)), pageOf(listView(ME2L, 1))], 0)).toBe(5);
+    expect(titleRowsOf([a], 17)).toBeUndefined();
+  });
+});
+
+describe("rows have one number, the one rows= and actions take; the list's line says how a cell id counts", () => {
+  test("Web GUI ME2L, first page: lines 0 to 15 on screen rows 5 to 20, so the next range starts at 16", () => {
+    const lines = compact(listView({ ...ME2L, webgui: true }, 0)).split("\n");
+    const head = lines.find((l) => l.startsWith("usr  list  ")) ?? "";
+    expect(head).toContain('rows numbered in the whole list below its 5 title rows: "rows" and "row" in actions take these numbers');
+    expect(head).toContain("row N is usr/lbl[col,N+5] now");
+    expect(lines).toContain("  title 1: PO         Type Supplier   Name                                 PGp Order Date {1}");
+    expect(lines.filter((l) => l.startsWith("  row ")).at(-1)).toBe("  row 15: Still to be invoiced {6} | 910 {27} | PC {45} | 2,730.00 {48} | USD {65} | 100.00 {70} | % {78}");
+  });
+  test("SAP GUI says no title rows: its rows keep the numbers the screen gives them at the top, which rows= takes too (SAP-143)", () => {
+    const head = compact(listView(FBL5N, 0)).split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    expect(head).toStartWith('usr  list  56 lines below its title rows (visible 13; all rows in one read: sap_look {"id":"usr","rows":"0-84"})');
+    expect(head).toContain('rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers');
+  });
+});
+
+describe("the user's number notation, once, under the header", () => {
+  test("NUMBERS for a decimal comma (FBL5N, ECC) and a decimal point (ME2L, S/4)", () => {
+    const fbl5n = compact(listView(FBL5N, 0)).split("\n");
+    expect(fbl5n[1]).toBe('NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312)');
+    expect(fbl5n.filter((l) => l.startsWith("NUMBERS ")).length).toBe(1);
+    expect(compact(listView(ME2L, 0)).split("\n")[1]).toBe('NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)');
+  });
+  test("list cells are values: their column in braces is not part of the number", () => {
+    expect(decimalOf("  row 17: [ ] {1} | RV {11} | 130.005,98 {53} | EUR {72}")).toEqual({ sign: ",", example: "130.005,98" });
+  });
+  test("a screen without an amount says nothing, unless the surface knows the user's setting", () => {
+    // MB51 (INV-06): quantities "1-" and "1.000" alone do not tell the notation.
+    const mb51 = ["TRANSACTION MB51  PROGRAM SAPLSLVC_FULLSCREEN  SCREEN 500", 'WINDOW wnd[0]  "Material Document List"', "cntlGRID1/shell  grid  2 rows; columns: BWART=MvT | ERFMG=Qty in unit of entry", "  row 0: 601 | 1-", "  row 1: 561 | 1.000"].join("\n");
+    expect(compact(mb51)).not.toContain("NUMBERS");
+    expect(compact(mb51, { decimal: "," }).split("\n")[1]).toBe(numbersLine(","));
+    expect(compact(listView(FBL5N, 0), { numbers: false })).not.toContain("NUMBERS");
+  });
+  test("a grouping by spaces is shown as such", () => {
+    expect(numbersLine(",", "1 250,00")).toStartWith("NUMBERS 1 234,56  (decimal comma");
+  });
+});
+
+// The Web GUI reader on long lists, dropdowns and handles, on a synthetic page that uses Web GUI's markup: a
+// classic list with its scrollbar, a dropdown with its list box, two controls that share a last id segment.
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
 const cell = (c: number, r: number, text: string) => `<div ct="ALT" lsdata="{2:${sid(`wnd[0]/usr/lbl[${c},${r}]`, "ABAPLISTTEXT")}}">${text}</div>`;
@@ -223,3 +327,208 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
     expect(await refusal(look({ compact: true, id: "cntlNONE/shell" }))).toContain('No control "cntlNONE/shell" on this screen');
   });
 });
+
+// SAP-127: on Web GUI (S/4HANA), "rows" and "scroll" on a classic list that fits on the screen failed with "the
+// scrollbar of wnd[0]/usr could not be read" (VKM1 "SD Documents", MI24, release checks 0.7.2 and 0.7.4: most of
+// O2C-04's failed calls). SAP draws a scrollbar there that counts nothing (no key 10: the reader says "all rows
+// shown"). Now the list reads what is shown; a scrollbar that counts rows but cannot be read says what to do
+// instead, and "rows" reads the rows on show. A synthetic page in Web GUI's markup: no SAP data.
+const line = (r: number, cells: [number, string][]) => `<tr><td>${cells.map(([c, t]) => cell(c, r, t)).join("")}</td></tr>`;
+
+/** A blocked-documents list: a heading at row 1 and four documents at rows 3 to 6, with the scrollbar `bar` draws. */
+const page = (bar: string) => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Blocked\\x20documents'}">Blocked documents</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Back (F3)" lsdata="{0:'Back',19:'F3',28:${sid("wnd[0]/tbar[0]/btn[3]", "GuiButton")}}">Back</div>
+<table id="userarealist0" ct="AL" lsdata="{4:7,5:1,10:${sid("wnd[0]/usr", "ABAPLIST")}}"><tbody>
+${line(1, [[16, "Document"], [41, "SOrg."], [55, "Cred. Acct"]])}
+${line(3, [[16, "9001"], [41, "1000"], [55, "50000001"]])}
+${line(4, [[16, "9002"], [41, "1000"], [55, "50000001"]])}
+${line(5, [[16, "9003"], [41, "2000"], [55, "50000001"]])}
+${line(6, [[16, "9004"], [41, "2000"], [55, "50000001"]])}
+</tbody></table>
+${bar}
+<div id="msgarea"><span ct="TV">XYZ (100)</span></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_SYSTEM" lsdata="{0:'abc',1:'System',13:'XYZ\\x20(100)'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'ZBLK'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'SAPMSSY0/0120'}"></div>
+</body></html>`;
+
+/** The scrollbar SAP draws on a list that fits: it names its list and counts nothing. */
+const IDLE_BAR = `<div id="userarealist0-scrollV" ct="SCB" style="width:16px;height:60px" lsdata="{6:'userarealist0',8:'ROW'}">&nbsp;</div>`;
+/** A scrollbar that counts 40 rows but says neither where it is nor its page, and has no object to ask. */
+const MUTE_BAR = `<div id="userarealist0-scrollV" ct="SCB" style="width:16px;height:60px" lsdata="{6:'userarealist0',8:'ROW',10:40}">&nbsp;</div>`;
+
+const ROWS = ["  row 1: Document | SOrg. | Cred. Acct", "  row 3: 9001 | 1000 | 50000001", "  row 4: 9002 | 1000 | 50000001", "  row 5: 9003 | 2000 | 50000001", "  row 6: 9004 | 2000 | 50000001"];
+const rowsOf = (out: string) => out.split("\n").filter((l) => l.startsWith("  row ")).map((l) => l.replace(/ \{\d+\}/g, ""));
+
+describe.skipIf(!exe)("SAP-127: Web GUI rows and scroll on a classic list with a scrollbar that cannot be read", () => {
+  let context: BrowserContext;
+  let tab: Page;
+  const look: Driver["look"] = (options) => view(webguiSessionOf(tab.mainFrame()), options);
+  beforeAll(async () => {
+    ({ context, page: tab } = await openTestPage());
+    fastWebGuiFrame(tab.mainFrame());
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("a list that fits, with a scrollbar that counts nothing: rows reads what is shown, numbered as the view numbers it", async () => {
+    await tab.setContent(page(IDLE_BAR));
+    const whole = (await webguiLookInFrame(tab.mainFrame(), true)) ?? "";
+    expect(whole).toContain("usr  list  all rows shown");
+    expect(rowsOf(whole)).toEqual(ROWS);
+    const all = await look({ compact: true, id: "usr", rows: { from: 0, to: 200 } });
+    expect(rowsOf(all)).toEqual(ROWS);
+    // Nothing scrolled: the read says no word of a scroll.
+    expect(all.split("\n").at(-1)).toStartWith("  (rows 1 to 6 of 7. ");
+    // The batch's "rows":"0-0" after F8: no error, row 0 is the list's blank first line.
+    const first = await look({ compact: true, id: "usr", rows: { from: 0, to: 0 } });
+    expect(first).not.toContain("could not be read");
+    expect(first.split("\n").at(-1)).toStartWith("  (no rows 0 to 0");
+    const cols = await look({ compact: true, id: "usr", rows: { from: 0, to: 200 }, cols: ["Document", "Cred. Acct"] });
+    expect(cols).not.toContain("could not be read");
+    expect(cols).toContain("9004");
+    expect(await webguiActInFrame(tab.mainFrame(), { do: "scroll", id: "usr", to: "last" })).toBe("all rows of wnd[0]/usr are drawn and in the view: nothing to scroll");
+  });
+
+  test("a scrollbar that counts rows but cannot be read: rows reads the rows on show and says so; scroll says what to do instead", async () => {
+    await tab.setContent(page(MUTE_BAR));
+    const out = await look({ compact: true, id: "usr", rows: { from: 0, to: 200 } });
+    expect(rowsOf(out)).toEqual(ROWS);
+    expect(out).toContain("(not scrolled: the scrollbar of usr could not be read; only the rows on show were read)");
+    expect(out).not.toContain("now scrolled there");
+    const err = await webguiActInFrame(tab.mainFrame(), { do: "scroll", id: "usr", to: "last" }).then(
+      () => "",
+      (e: unknown) => (e as Error).message,
+    );
+    expect(err).toBe('The scrollbar of wnd[0]/usr could not be read, so wnd[0]/usr was not scrolled. sap_look with id "wnd[0]/usr" (no "rows") shows its rows on the screen now.');
+  });
+});
+
+// An input field of a classic list (FORMAT INPUT: the target line of SE63's translation editor, GitHub #138). Web
+// GUI draws it as an <input ct="ALT">; ECC types it ABAPLISTTEXT in its lsdata, S/4HANA 2025 gives only its id.
+// The reader shows it as a field, and "set" types into it as into one.
+//
+// On a fresh screen Ctrl+A in such a field selects nothing and Delete takes one character away (live, SE63 on
+// S/4HANA, 2026-12-11): the page's script stands in for that, so a set that empties the field as an ordinary
+// field leaves the old text behind. Values made up, no SAP data.
+const control = (c: Partial<MarkedControl>): MarkedControl => ({
+  sid: "wnd[0]/usr/txt[0,4]",
+  type: "ABAPLISTTEXT",
+  modal: 0,
+  checked: false,
+  readonly: false,
+  tag: "INPUT",
+  inputType: "text",
+  overflow: "",
+  dom: "",
+  drawnAsText: false,
+  disabled: false,
+  face: "",
+  ...c,
+});
+
+describe("setRefusal: an input field of a classic list", () => {
+  test("an <input> or <textarea> of a list takes set", () => {
+    expect(setRefusal(control({}))).toBeUndefined();
+    expect(setRefusal(control({ tag: "TEXTAREA" }))).toBeUndefined();
+    expect(isListInput(control({}))).toBe(true);
+  });
+  test("a list text drawn as text (a div or span) is refused, with the type named in plain words", () => {
+    for (const tag of ["DIV", "SPAN"]) {
+      const r = setRefusal(control({ sid: "wnd[0]/usr/lbl[0,4]", tag }));
+      expect(r).toBe('wnd[0]/usr/lbl[0,4] is a list text, not a field: "set" types into fields only. Use "press" for a button, "select" for a tab or a menu entry.');
+      expect(isListInput(control({ tag }))).toBe(false);
+    }
+  });
+  test("a password input of a list is still refused", () => {
+    expect(setRefusal(control({ inputType: "password" }))).toContain("this server never types a password");
+  });
+  test("other list cells are not fields; names take the right article", () => {
+    expect(setRefusal(control({ type: "ABAPLISTCHECKBOX", tag: "INPUT" }))).toContain("is a list checkbox, not a field");
+    expect(setRefusal(control({ type: "ABAPLISTIMAGE", tag: "DIV" }))).toContain("is a list icon, not a field");
+    expect(aTypeName("GuiTab")).toBe("a tab");
+    expect(aTypeName("GuiOKCodeField")).toBe("an okcode field");
+    expect(aTypeName("ABAPLIST")).toBe("a list");
+  });
+});
+
+/** An lsdata attribute value as S/4HANA 2025 writes it: JSON, quotes escaped for HTML. */
+const ls = (o: unknown) => JSON.stringify(o).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+const OLD = "Texte de la traduction";
+/** The list: a label on line 4 and the input after it, typed (ECC) or not (S/4HANA 2025). */
+const inputList = (typed: boolean) => {
+  const cell = (id: string) => (typed ? `{2:{ModalNo:0,SID:'${id}',Type:'ABAPLISTTEXT'}}` : ls({ "2": { SID: id } }));
+  return `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Synthetic\\x20translation'}">Synthetic translation</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:{ModalNo:0,SID:'wnd[0]/tbar[0]/okcd',Type:'GuiOKCodeField'}}">
+<table id="userarealist0" ct="AL" lsdata="{4:5,5:0,6:5,10:{ModalNo:0,SID:'wnd[0]/usr',Type:'ABAPLIST'}}"><tr><td>
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,2]")}">Source</div>
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[10,2]")}">Translation text</div>
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,4]")}">Target</div>
+  <input id="IN" ct="ALT" value="${OLD}" lsdata="${cell("wnd[0]/usr/txt[10,4]")}">
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,5]")}">Empty</div>
+  <input id="EMPTY" ct="ALT" value="" lsdata="${cell("wnd[0]/usr/txt[10,5]")}">
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,6]")}">Fixed</div>
+  <input id="RO" ct="ALT" value="Fixe" readonly lsdata="${cell("wnd[0]/usr/txt[10,6]")}">
+</td></tr></table>
+<script>
+  // As Web GUI's list input on a fresh screen: the first Ctrl+A selects nothing, and Delete takes one character.
+  var first = true;
+  document.getElementById('IN').addEventListener('keydown', function (e) {
+    if (first && (e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); first = false; this.setSelectionRange(0, 0); }
+  });
+</script>
+</body></html>`;
+};
+
+for (const [name, typed] of [
+  ["ECC: typed ABAPLISTTEXT", true],
+  ["S/4HANA 2025: no Type, ct=ALT only", false],
+] as const) {
+  describe.skipIf(!exe)(`Web GUI: set on an input field of a classic list (${name})`, () => {
+    let context: BrowserContext;
+    let p: Page;
+    beforeAll(async () => {
+      ({ context, page: p } = await openTestPage());
+      fastWebGuiFrame(p.mainFrame());
+      await p.setContent(inputList(typed));
+    });
+    afterAll(async () => {
+      await context?.close();
+    });
+
+    test("the view shows it as a field, and the compact view names its id", async () => {
+      expect(await webguiLookInFrame(p.mainFrame(), false)).toContain(`wnd[0]/usr/txt[10,4]  field   = "${OLD}"  (edit)`);
+      const compact = (await webguiLookInFrame(p.mainFrame(), true)) ?? "";
+      expect(compact).toContain(`row 4: Target | "${OLD}" {txt[10,4]}`);
+      expect(compact).toMatch(/row 6: Fixed \| "Fixe"$/m);
+      expect(compact).toContain("a cell that takes input has its id in braces");
+    });
+    test("set leaves exactly the value typed, though Ctrl+A selects nothing there", async () => {
+      const answer = await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/txt[10,4]", value: "Test" });
+      expect(answer).toStartWith("set wnd[0]/usr/txt[10,4]");
+      expect(answer).not.toContain("holds");
+      expect(await p.locator("#IN").inputValue()).toBe("Test");
+    });
+    test("an empty list input takes set; a read-only one is refused as read-only", async () => {
+      await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/txt[10,5]", value: "Neu" });
+      expect(await p.locator("#EMPTY").inputValue()).toBe("Neu");
+      const r = await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/txt[10,6]", value: "x" }).then(
+        () => "",
+        (e: unknown) => (e as Error).message,
+      );
+      expect(r).toContain("is read-only");
+      expect(await p.locator("#RO").inputValue()).toBe("Fixe");
+    });
+    test("a label of the list is still refused", async () => {
+      const r = await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/lbl[0,4]", value: "x" }).then(
+        () => "",
+        (e: unknown) => (e as Error).message,
+      );
+      expect(r).toContain("is a list text, not a field");
+    });
+  });
+}

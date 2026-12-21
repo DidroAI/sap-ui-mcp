@@ -1,17 +1,20 @@
 /**
- * A Web GUI grid with no scrollbar of its own, half below the bottom of the
- * page (bench FIN-03, S/4HANA Web GUI, 2026-12-06: FD10N's balance grid of
+ * What part of a Web GUI grid is in view, on synthetic grids. Needs a Chrome:
+ *
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/grid-viewport.test.ts
+ *
+ * A grid with no scrollbar of its own, half below the bottom of the page
+ * (bench FIN-03, S/4HANA Web GUI, 2026-12-06: FD10N's balance grid of
  * 18 rows showed rows 0 to 13; the view's hint "rows 14-17 reads them" was
  * answered "no rows 14 to 17: the control has 18 rows", and "scroll" said
  * "nothing to scroll"). SAP drew every row: the page, not the grid, hides
  * the last ones. The reader reads every row in the grid's box. A synthetic
- * grid of 18 rows under a block that pushes it down. Needs a Chrome:
- *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/grid-below-page.test.ts
+ * grid of 18 rows under a block that pushes it down.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
+import { gridColumns } from "../../src/webgui/observe.js";
 import { view } from "../../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
@@ -129,5 +132,53 @@ describe.skipIf(!exe)("Web GUI grid with no scrollbar and more rows than the vie
     const answer = await webguiActInFrame(p.mainFrame(), { do: "scroll", id: "cntlZBAL/shell", to: 125 });
     expect(answer).not.toContain("in the view");
     expect(answer).toStartWith(`all rows of ${G} are drawn (0 to 129): nothing to scroll; sap_look {"id":"${G}","rows":"120-129"} reads the rest`);
+  });
+});
+
+/**
+ * A grid scrolled sideways: SAP draws a fixed key column and the columns
+ * scrolled to, and a cell Web GUI sends names its column by place
+ * (lsmatrixcolindex). The grid's line says the places of the columns it lists,
+ * so that a person's double-click there is recorded on its own column
+ * (SAP-177).
+ */
+const WIDE = "wnd[0]/usr/cntlZW/shell";
+
+const grid = (cols: [number, string][]) => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Wide'}">Wide</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<table id="grid#3" ct="STCS" lsdata="{29:{${sid(WIDE, "GuiGridView").slice(1)}}">
+  <thead><tr>${cols.map(([c, n]) => `<th lsmatrixrowindex="0" lsmatrixcolindex="${c}" lsdata="{17:${sid(`${WIDE}/col${n}`, "GuiTableColumn")}}">${n}</th>`).join("")}</tr></thead>
+  <tbody><tr>${cols.map(([c, n]) => `<td lsmatrixrowindex="1" lsmatrixcolindex="${c}">${n.toLowerCase()}</td>`).join("")}</tr></tbody>
+</table>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'ZW'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'ZW/0100'}"></div>
+</body></html>`;
+
+describe.skipIf(!exe)("Web GUI grid scrolled sideways, in a browser", () => {
+  const G = WIDE;
+  let context: BrowserContext;
+  let p: Page;
+  beforeAll(async () => {
+    ({ context, page: p } = await openTestPage({ viewport: { width: 1000, height: 600 } }));
+    fastWebGuiFrame(p.mainFrame());
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("the first columns: the line lists them, no places", async () => {
+    await p.setContent(grid([[1, "KEY"], [2, "B"], [3, "C"]]));
+    const v = await view(webguiSessionOf(p.mainFrame()), { compact: false });
+    expect(v).not.toContain("columns on screen");
+    expect(gridColumns(v, G)).toEqual(["KEY", "B", "C"]);
+  });
+
+  test("a fixed key column, then columns 7 and 8: the line gives their places, the recorder reads them", async () => {
+    await p.setContent(grid([[1, "KEY"], [7, "G"], [8, "H"]]));
+    const v = await view(webguiSessionOf(p.mainFrame()), { compact: false });
+    expect(v).toContain("; columns on screen: 0,6-7; columns: ");
+    expect(gridColumns(v, G)?.[7]).toBe("H");
+    expect(gridColumns(v, G)?.[0]).toBe("KEY");
   });
 });
