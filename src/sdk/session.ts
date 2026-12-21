@@ -104,6 +104,15 @@ export interface ConnectOptions {
 }
 
 const pollOverrides = new WeakMap<ConnectOptions, number>();
+const resets = new WeakMap<ConnectOptions, (sap: Sap) => void>();
+/**
+ * The test runner's `use.reset`: connect() then runs `Sap.reset` before the trace and the lock begin. `started` gets
+ * the session first, as a reset that fails leaves connect() with nothing to return.
+ */
+export function withReset<T extends ConnectOptions>(options: T, started: (sap: Sap) => void): T {
+  resets.set(options, started);
+  return options;
+}
 const ledgerSecrets = new WeakMap<ConnectOptions, Record<string, string>>();
 /** Masks the secret-named ones of these variables in the ledger (the runner's --var inputs), without extending ConnectOptions. */
 export function withLedgerSecrets<T extends ConnectOptions>(options: T, vars: Record<string, string>): T {
@@ -155,6 +164,11 @@ export interface Done {
   /** The `sap.step` block it ran in. */
   step?: string;
 }
+
+/** Where /n leads: nothing to leave there. */
+const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+/** At most this many popups are cancelled by one reset. */
+const MAX_POPUPS = 5;
 
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 
@@ -256,7 +270,10 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   }
   registry.active = info.id;
   const sap = new Sap(registry, info.id, policy, options, ours);
-  await sap.attach();
+  await sap.attach(resets.get(options)).catch(async (e: unknown) => {
+    await sap.close().catch(() => {});
+    throw e;
+  });
   return sap;
 }
 
@@ -264,7 +281,7 @@ export class Sap {
   /** Every action run so far, in order. */
   readonly history: Done[] = [];
   /**
-   * The first action this session sent to SAP that may write (the guard rated it a commit and let it run), as
+   * The first action this session sent to SAP that may write (the guard rated it a commit, or it changed a draft, and let it run), as
    * text; undefined while none was sent. The test runner does not retry an attempt that may have written: a
    * second run would save a second document (runner/run.ts).
    */
@@ -289,16 +306,51 @@ export class Sap {
     this.pollMs = pollOverrides.get(options);
   }
 
-  /** Opens the driver and, when asked, starts the trace. */
-  async attach(): Promise<void> {
+  /** Opens the driver and, when asked, resets the session (withReset) and starts the trace. */
+  async attach(resetting?: (sap: Sap) => void): Promise<void> {
     const { driver, info } = await this.registry.session(this.sessionId);
     this.driverInfo = info;
+    if (resetting) {
+      resetting(this);
+      await this.reset().catch((e: unknown) => {
+        // A plain error: a refusal here is no write of the test left to the person (PREPARED).
+        throw new Error(`Reset before the test: ${(e as Error).message}`, { cause: e });
+      });
+    }
     const t = this.options.trace;
     if (t) {
       this.recorder = new Recorder({ dir: t.dir, auto: false, by: `sap-ui-automation sdk ${SDK_VERSION}`, trace: { screens: true, screenshots: t.screenshots ?? false }, ...(this.pollMs !== undefined ? { pollMs: this.pollMs } : {}) });
       await this.recorder.start(driver, info, t.name, undefined, true);
     }
     if (this.options.verify) await this.useLock(this.options.verify);
+  }
+
+  /**
+   * Leaves what an earlier test left open: cancels the popups in front, then /n, which drops unsaved input. Popups are
+   * only cancelled, never confirmed, an Information popup neither: its Continue can carry a save on. Each action goes
+   * through the guard, and none that may write is sent, writes on or off. Fiori and Web Dynpro have no /n: left as they are.
+   */
+  private async reset(): Promise<void> {
+    if (this.info.surface !== "sapgui" && this.info.surface !== "webgui") return;
+    const send = (a: Action) => this.perform(normalizeAction(a), undefined, true);
+    const clear = async (): Promise<ParsedScreen> => {
+      let s = await this.host.screen();
+      for (let i = 0; popupOf(s) && i < MAX_POPUPS; i++) {
+        await send({ do: "key", key: 12 });
+        s = await this.host.screen();
+      }
+      const left = popupOf(s);
+      if (left) throw new Error(`the popup "${left.title}" is still open after Cancel, and the reset confirms none. Close it in SAP, then run the test again.`);
+      return s;
+    };
+    const s = await clear();
+    if (s.logon) throw new Error("the session is on the logon screen: log on first.");
+    if (!HOME.has((s.transaction ?? "").toUpperCase())) {
+      await send({ do: "okcode", value: "/n" });
+      await clear();
+    }
+    // Not the test's actions.
+    this.history.length = 0;
   }
 
   /** Turns verified mode on (or off with undefined) from the next action on; a Verifier puts back one that was on. */
@@ -438,8 +490,8 @@ export class Sap {
     }
   }
 
-  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. */
-  private async perform(asked: NormalizedAction, rated?: Assessment): Promise<Performed> {
+  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. `noWrite`: refused when it may write, with writes on too (reset). */
+  private async perform(asked: NormalizedAction, rated?: Assessment, noWrite = false): Promise<Performed> {
     let action = asked;
     const field = commandFieldRefusal(action);
     if (field) {
@@ -492,8 +544,13 @@ export class Sap {
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro" && !(info.surface === "webgui" && opensWdaInWebgui(action))) throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     // A repair's rating was of the press: a press made a toolbar action is rated again (ratedAgain).
-    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: this.policy.write }) : (rated ?? (await driver.assess(action, { writes: this.policy.write })));
+    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: this.policy.write }) : (rated ?? (await driver.assess(action, { writes: noWrite ? "off" : this.policy.write })));
     stay(assessment);
+    if (noWrite && assessment.risk === "commit") {
+      const why = `it may write (${assessment.reason}), and the reset before a test never sends such an action`;
+      refusedOn(driver, action, why, assessment.risk);
+      throw new Refused(`${actionText(action)}: ${why}. Close what is open in SAP, then run the test again.`);
+    }
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
@@ -549,7 +606,8 @@ export class Sap {
       // From here SAP has it: a write counts as sent even if the act then fails or the test times out.
       // Said as the test wrote it: sap.key(11).
       const call = codeOf(action).replace(/^await /, "").replace(/;$/, "");
-      if (assessment.risk === "commit") this.mayHaveWritten ??= call;
+      // A changed Fiori draft is on the server at once: it counts too, as in the ledger (ledger.ts mayHaveWritten).
+      if (assessment.risk === "commit" || assessment.changesDraft) this.mayHaveWritten ??= call;
       this.inFlight = call;
       try {
         return await driver.act(acting);

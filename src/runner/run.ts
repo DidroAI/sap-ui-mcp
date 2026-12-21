@@ -10,6 +10,9 @@
  * hooks are skipped (they would act while it runs) and the next test may
  * find SAP still busy.
  *
+ * The tests of a `test.describe.serial` are a chain (SAP-46): values go from one to the next, the rest is not run after
+ * one that failed or is PREPARED, and once one may have written none of them is run again.
+ *
  * A test the guard stops at a write the server knows, with writes off, is
  * PREPARED (SAP-224): not passed, not retried, and the run is not ok unless
  * it was asked to stop at the write (`untilWrite`, `--until-write`).
@@ -25,9 +28,9 @@ import { parseTest, slug } from "../record/format.js";
 import { clearErrorContext, ERROR_CONTEXT, testContextPath, testFailureContext, writeErrorContext } from "./error-context.js";
 import { failedAt } from "./reporters.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
-import { connect, type ConnectOptions, type Sap, withLedgerSecrets } from "../sdk/session.js";
+import { connect, type ConnectOptions, type Sap, withLedgerSecrets, withReset } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
-import { beginFile, endFile, isSkip, registry, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
+import { beginFile, chainOf, endFile, isSkip, registry, type Suite, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
 import { withTestRegistry } from "./turn.js";
 
@@ -57,6 +60,8 @@ export interface Attempt {
   lock?: LockReport;
   /** Why this run must not be run again, when it failed: it sent an action that may write, or timed out while SAP had one. */
   noRetry?: string;
+  /** The first action it sent that may have written to SAP, passed or not (Sap.mayHaveWritten). */
+  wrote?: string;
   /** SAP_WRITE of its session, when it connected one. */
   write?: string;
 }
@@ -75,7 +80,7 @@ export interface LockReport {
 }
 
 export interface TestResult {
-  /** Named workflow results from the successful final attempt. */
+  /** Named workflow results from the successful final attempt; in a chain, the values it gave the tests after it. */
   outputs?: Record<string, string>;
   title: string;
   titlePath: string[];
@@ -83,6 +88,10 @@ export interface TestResult {
   file: string;
   project: string | undefined;
   status: Status;
+  /** Why a test of a chain was skipped: what stopped the chain before it. */
+  reason?: string;
+  /** The title path of its chain (test.describe.serial), when it is in one. */
+  chain?: string[];
   /** PREPARED: what the person does (Attempt.prepared). */
   prepared?: string;
   /** All runs together. */
@@ -357,21 +366,34 @@ interface Locking {
   file?: ((testFile: string) => string) | undefined;
 }
 
+/** A chain (test.describe.serial) as it runs in one project. */
+interface Chain {
+  suite: Suite;
+  project: ProjectConfig | undefined;
+  titlePath: string[];
+  /** What its tests gave with output() so far. */
+  values: Record<string, string>;
+  /** The first action of any of its tests that may have written, and who sent it: no test of the chain is retried after. */
+  wrote?: string;
+  /** What stopped it: the tests after are not run. */
+  stopped?: string;
+}
+
 /** The options of `use` that go to connect. */
 const PASSED = ["surface", "system", "session", "write", "allowTcodes", "blockTcodes"] as const satisfies readonly (keyof UseOptions & keyof ConnectOptions)[];
 
 /** One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. */
-async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}): Promise<Attempt> {
+async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain): Promise<Attempt> {
   const outputs = new Map<string, string>();
   const output = (name: string, value: string): void => {
-    if (!Object.hasOwn(p.test.workflow?.spec.outputs ?? {}, name)) throw new Error(`Unknown workflow output "${name}". Declare its name and description in workflow.outputs.`);
+    if ((p.test.workflow || !chain) && !Object.hasOwn(p.test.workflow?.spec.outputs ?? {}, name)) throw new Error(`Unknown workflow output "${name}". Declare its name and description in workflow.outputs.`);
     if (typeof value !== "string") throw new Error(`Workflow output "${name}" must be a string. Read the displayed field value before returning it.`);
     if (outputs.has(name)) throw new Error(`Duplicate workflow output "${name}". Emit each output once.`);
     outputs.set(name, value);
   };
   const input = (name: string): string => {
     const value = Object.hasOwn(values, name) ? values[name] : undefined;
-    if (value === undefined) throw new Error(`Missing input "${name}".`);
+    if (value === undefined) throw new Error(`Missing input "${name}".${chain ? ` An earlier test of this chain gives it with output("${name}", value): run the whole chain, or give it with --var ${name}=<value>.` : ""}`);
     return value;
   };
   const suites = suitesOf(p.test);
@@ -393,16 +415,19 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const r = registry();
   r.running = { info, setTimeout: (ms) => deadline.reset(ms) };
   const needed = [p.test.fn, ...suites.flatMap((s) => [...s.beforeEach, ...s.afterEach])].some(wantsSap);
+  // The session, once connected: what it sent decides whether a failed run may run again (runOne).
+  let session: Sap | undefined;
+  const reset = <T extends ConnectOptions>(o: T): T => (use.reset === false ? o : withReset(o, (sap) => (session = sap)));
   const sapP: Promise<Sap> = needed
     ? connect(
         withLedgerSecrets(
-          {
+          reset({
             ...connectUse,
             timeout: config.expectTimeout,
             ...(traceMode !== "off" ? { trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false } } : {}),
             ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
             ...(surfaces ? { surfaces } : {}),
-          },
+          }),
           values,
         ),
       )
@@ -411,8 +436,6 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   let error: unknown;
   let skipped = false;
   let timedOut = false;
-  // The session, once connected: what it sent decides whether a failed run may run again (runOne).
-  let session: Sap | undefined;
   let inFlightAtTimeout: string | undefined;
   const body = (async () => {
     const sap = await sapP;
@@ -493,13 +516,14 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const noRetry =
     status !== "failed" ? undefined : wrote ? `it sent ${wrote}, which may have written to SAP; a retry could save it twice` : inFlightAtTimeout ? `it timed out while SAP was still working on ${inFlightAtTimeout}, which may still finish` : undefined;
   const write = session?.policy.write;
-  return { status, ms, ...(write ? { write } : {}), ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
+  return { status, ms, ...(wrote ? { wrote } : {}), ...(write ? { write } : {}), ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
 /** Runs one planned test with its retries. */
-async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}): Promise<TestResult> {
-  const base = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name };
+async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}, chain?: Chain): Promise<TestResult> {
+  const base = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name, ...(chain ? { chain: chain.titlePath } : {}) };
   if (p.skip) return { ...base, status: "skipped", ms: 0, attempts: [] };
+  if (chain?.stopped) return { ...base, status: "skipped", reason: chain.stopped, ms: 0, attempts: [] };
   try {
     if (p.test.workflow) validateInputs(p.test.workflow.spec, inputs);
   } catch (error) {
@@ -507,8 +531,11 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
   }
   const attempts: Attempt[] = [];
   for (let retry = 0; retry <= retries; retry++) {
-    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, inputs);
+    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, chain ? { ...inputs, ...chain.values } : inputs, chain);
     attempts.push(a);
+    // An earlier test of the chain may have written: this one is not run again either, though it only reads.
+    if (a.status === "failed" && !a.noRetry && chain?.wrote) a.noRetry = chain.wrote;
+    if (chain && a.wrote) chain.wrote ??= `an earlier test of its chain ("${p.test.title}") sent ${a.wrote}, which may have written to SAP`;
     if (a.status !== "failed") break;
     // A run that may have written is not run again: a second VA01 would post a second order.
     if (a.noRetry && retry < retries) {
@@ -518,6 +545,10 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
   }
   const last = attempts[attempts.length - 1] as Attempt;
   const status: Status = last.status === "failed" ? "failed" : last.status === "passed" && attempts.length > 1 ? "flaky" : last.status;
+  if (chain) {
+    Object.assign(chain.values, last.outputs);
+    if (status === "failed" || status === "prepared") chain.stopped = `not run: "${p.test.title}", before it in the chain, ${status === "failed" ? "failed" : "is PREPARED (stopped before a write)"}`;
+  }
   const failed = [...attempts].reverse().find((a) => a.error);
   return {
     ...base,
@@ -575,9 +606,14 @@ async function run(o: RunOptions): Promise<RunResult> {
     return n > 1 ? `${dir}-${n}` : dir;
   });
   await clearContexts(config.outputDir, dirs);
+  let chain: Chain | undefined;
   for (const [i, p] of planned.entries()) {
     const dir = dirs[i] as string;
-    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs);
+    // The tests of a chain follow each other in the plan, one project after the other.
+    const suite = chainOf(p.test);
+    if (!suite) chain = undefined;
+    else if (chain?.suite !== suite || chain.project !== p.project) chain = { suite, project: p.project, titlePath: p.titlePath.slice(0, suitesOf(p.test).filter((s) => s.title).indexOf(suite) + 1), values: {} };
+    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs, chain);
     if (r.status === "failed") {
       const retry = r.attempts.length > 1 ? `-retry${r.attempts.length - 1}` : "";
       const file = await failureFile(r, join(config.outputDir, `${dir}${retry}`), config.rootDir);

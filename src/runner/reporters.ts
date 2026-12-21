@@ -39,7 +39,7 @@ const secs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}
 const name = (r: TestResult) => [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ");
 
 export function listLine(r: TestResult): string {
-  return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${r.status === "prepared" ? ` PREPARED: stopped before a write (writes off); left to the person: ${r.prepared}` : ""}${lockNote(r)}`;
+  return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${r.status === "prepared" ? ` PREPARED: stopped before a write (writes off); left to the person: ${r.prepared}` : ""}${r.reason ? ` (${r.reason})` : ""}${lockNote(r)}`;
 }
 
 /** What the lock said, when it says something worth a look: a repair it applied, actions it had not seen. */
@@ -120,7 +120,7 @@ export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.pre
       const head = `    <testcase name="${xml([t.project && `[${t.project}]`, ...t.titlePath].filter(Boolean).join(" › ") || t.title)}" classname="${xml(file)}" time="${(t.ms / 1000).toFixed(3)}"`;
       const said = [t.trace && `trace: ${t.trace}`, t.errorContext && `error context: ${t.errorContext}`, ...driftLines(t)].filter(Boolean).join("\n");
       const traceOut = said ? `<system-out>${xml(said)}</system-out>` : "";
-      if (t.status === "skipped") return `${head}><skipped/></testcase>`;
+      if (t.status === "skipped") return `${head}><skipped${t.reason ? ` message="${xml(t.reason)}"` : ""}/></testcase>`;
       if (t.status === "prepared") {
         const why = `PREPARED: stopped before a write (writes off), not sent. Left to the person: ${t.prepared ?? "the write"}`;
         return untilWrite ? `${head}><skipped message="${xml(why)}"/>${traceOut}</testcase>` : `${head}><failure type="prepared" message="${xml(why)}">${xml(t.error?.message ?? why)}</failure>${traceOut}</testcase>`;
@@ -168,7 +168,7 @@ export function htmlReport(run: RunResult, at: string, links: Map<string, string
   const href = (p: string) => relative(dirname(at), p).split(sep).map(encodeURIComponent).join("/");
   const rows = run.tests.map((t) => {
     const link = t.trace ? (links.get(t.trace) ?? t.trace) : undefined;
-    const error = t.error ? `<pre>${html([t.error.message, ...driftLines(t)].join("\n"))}</pre>` : t.status === "flaky" ? `<pre class="flaky">${html(`passed on retry ${t.attempts.length - 1}; first: ${t.attempts[0]?.error?.message ?? ""}`)}</pre>` : "";
+    const error = t.error ? `<pre>${html([t.error.message, ...driftLines(t)].join("\n"))}</pre>` : t.status === "flaky" ? `<pre class="flaky">${html(`passed on retry ${t.attempts.length - 1}; first: ${t.attempts[0]?.error?.message ?? ""}`)}</pre>` : t.reason ? `<div class="f">${html(t.reason)}</div>` : "";
     const ctx = t.errorContext ? ` <a href="${html(href(t.errorContext))}">error context</a>` : "";
     return `<tr class="${t.status}"><td class="st">${MARK[t.status]} ${t.status}</td><td><div class="t">${html(t.titlePath.join(" › ") || t.title)}</div><div class="f">${html([t.project && `[${t.project}]`, t.file].filter(Boolean).join(" "))}</div>${error}</td><td class="ms">${secs(t.ms)}</td><td>${link ? `<a href="${html(href(link))}">trace</a>` : ""}${ctx}</td></tr>`;
   });

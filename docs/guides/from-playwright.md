@@ -86,6 +86,7 @@ Every field: [defineConfig](../reference/test-runner.md#defineconfig).
 | --- | --- |
 | `import { test, expect } from "@playwright/test"` | `import { expect, test } from "sap-ui-automation/test"` |
 | `test`, `test.describe`, `test.only`, `test.skip`, `test.beforeEach`, `test.afterEach`, `test.use`, `test.setTimeout`, `test.info()` | the same |
+| `test.describe.serial` | the same, but a retry runs only the failing test, and none once a test of the group may have written. Values pass with `output(name, value)` and `input(name)` ([Chains](../reference/test-runner.md#chains)) |
 | `test.step(name, fn)` | `sap.step(name, fn)`: the name goes into the trace and into errors |
 | `{ page }` | `{ sap }`: the session the test drives |
 | `testInfo` | the `info` fixture, or `test.info()` |

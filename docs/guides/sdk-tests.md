@@ -263,7 +263,11 @@ test("order 4711 is complete", async ({ sap }) => {
 
 `test.describe`, `test.skip`, `test.only`, `test.beforeEach`,
 `test.afterEach` and `test.use` work as in Playwright; there is no
-`beforeAll` or `afterAll`. A `sap.config.ts` sets the defaults:
+`beforeAll` or `afterAll`. `test.describe.serial` is a chain: one test creates
+a document, the next gets its number
+([Chains](../reference/test-runner.md#chains)). Before each test the runner
+cancels popups left open and sends `/n`, which drops unsaved input
+([Reset](../reference/test-runner.md#reset)). A `sap.config.ts` sets the defaults:
 
 ```ts
 import { defineConfig } from "sap-ui-automation/test";

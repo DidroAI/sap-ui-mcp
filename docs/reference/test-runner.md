@@ -59,6 +59,7 @@ in file order. Calling `test()` outside the runner throws: run the file with
 | `test.describe(title, body)` | groups tests: its title goes into each test's title path, and its hooks and `use` apply to them |
 | `test.describe.only(title, body)` | a group that is `only` |
 | `test.describe.skip(title, body)` | a group whose tests are skipped |
+| `test.describe.serial(title, body)` | a [chain](#chains): its tests pass values on, and the rest does not run after a failure |
 | `test.beforeEach(fn)` | runs before each test of this file or describe, with the test's fixtures. Outer ones first |
 | `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout. An error in it fails a test that passed |
 | `test.use(options)` | [`use` options](#use) for the tests of this file or describe, over the config's and the project's |
@@ -70,6 +71,45 @@ then each describe's from the outside in, then its own `details.use`: the last o
 wins. Its timeout is `details.timeout`, else the innermost `test.setTimeout`, else the
 config's `timeout`; it covers the hooks.
 
+## Chains
+
+`test.describe.serial(title, body)` runs its tests as one chain, in order. What a test
+gives with `output(name, value)` is `input(name)` of the tests after it:
+
+```ts
+import { expect, test } from "sap-ui-automation/test";
+
+test.describe.serial("order, then display", () => {
+  test("creates an order", { use: { write: "on" } }, async ({ sap, output }) => {
+    await sap.okcode("/nVA01");
+    // ... fill the order ...
+    await sap.save({ acceptWarnings: true });
+    output("order", await expect(sap.status()).capture(/Order (\d+)/));
+  });
+
+  test("displays it", { use: { write: "off" } }, async ({ sap, input }) => {
+    await sap.okcode("/nVA03");
+    await sap.set("ctxtVBAK-VBELN", input("order"));
+    await sap.key("Enter");
+    await expect(sap).toHaveTitle(new RegExp(input("order")));
+  });
+});
+```
+
+- After a test that failed or is `prepared`, the rest of the chain is skipped, and the
+  reports say after which test.
+- Once any test of the chain has sent an action that may write, no test of the chain is
+  retried, not even one that only reads. A changed Fiori draft counts too. Before that,
+  `retries` runs only the failing test again, not the chain.
+- Values are strings, and stay in the chain and the project. `--var order=4711` gives one from
+  outside, to run a later test alone with `--grep`.
+- A test skipped with `test.skip` does not stop the chain.
+- A chain gives no permission to write: under `SAP_WRITE=off` the first test above stops at the save,
+  is `prepared`, and the second is skipped.
+- In a file with a `@sap-workflow` header, every name given to `output` must be declared in
+  its `outputs`, and `sap_workflow_save` takes only declared inputs in `input`: keep a value
+  for the next test in a variable of the file.
+
 ## Fixtures
 
 A test or hook function gets one object, `{ sap, input, output, info }`.
@@ -77,8 +117,8 @@ A test or hook function gets one object, `{ sap, input, output, info }`.
 | Fixture | Type | Meaning |
 | --- | --- | --- |
 | `sap` | `Sap` | the session the test drives, connected from its `use`, with `expectTimeout` as its timeout, a trace in `info.outputDir`, and its [lock](#lock-files). Closed after the test; the SAP session stays open where it is |
-| `input(name)` | `(name: string) => string` | the value the caller gave for `name`: `--var name=value`, or `variables` of `sap_workflow_run`. Throws `Missing input "name".` when there is none |
-| `output(name, value)` | `(name: string, value: string) => void` | returns a named string to the caller when the test passes. The name must be declared in the file's `@sap-workflow` header, under `outputs`; each name once |
+| `input(name)` | `(name: string) => string` | the value the caller gave for `name`: `--var name=value`, or `variables` of `sap_workflow_run`. In a [chain](#chains), also what an earlier test gave. Throws `Missing input "name".` when there is none |
+| `output(name, value)` | `(name: string, value: string) => void` | returns a named string to the caller when the test passes. The name must be declared in the file's `@sap-workflow` header, under `outputs`; each name once. In a [chain](#chains) it gives the value to the tests after it, and needs no header |
 | `info` | `TestInfo` | about the test that runs, below |
 
 The runner connects to SAP only when the test, or a hook of its file or describes, names
@@ -96,7 +136,7 @@ name it in the test's parameters.
 | `outputDir` | this run's own folder: its trace is written there |
 | `timeout` | the test's timeout, in ms |
 
-`input` and `output` are for saved workflows: a file whose first line is a
+Outside a chain, `input` and `output` are for saved workflows: a file whose first line is a
 `// @sap-workflow` header with its `description`, `inputs`, `verifies` and, optionally,
 `outputs`. In such a file every declared input must be given, not empty, and no other:
 else the test fails before it connects.
@@ -173,7 +213,26 @@ come from the environment ([Configuration](configuration.md)).
 | `blockTcodes` | `SAP_BLOCK_TCODES` | transactions the test may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `screenshots` | `false` | keep a PNG of each step in the trace |
 | `trace` | `"on-failure"` | when a test's trace is kept: `"on-failure"` for a run that failed or stopped PREPARED, `"always"` for every run, `"off"` never |
+| `reset` | `true` | leave what an earlier test left open, before each test: see [Reset](#reset) |
 | `lock` | `"verify"` | `"verify"`, `"write"` or `"off"`: see [Lock files](#lock-files) |
+
+### Reset
+
+Before each test that takes `sap`, and before its hooks, the runner leaves what is open on the session, so
+that one broken test does not break the next: it cancels open popups (F12), then sends `/n`
+when the session is not on SAP Easy Access. **Unsaved input on that session is dropped.**
+
+- It only cancels popups. It never confirms one, not even a plain information popup, as its Continue
+  can carry a save on. A popup still open after Cancel fails the test, with its title.
+- Its actions go through the guard, and one that may write is refused, with writes on too.
+- It also drops what a `prepared` test left on the screen for the person to save: run such a
+  test alone.
+- It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in
+  the trace or the lock.
+- SAP GUI and Web GUI only. Fiori and Web Dynpro have no `/n`: a test starts on the page that is open.
+- `reset: false` starts the test on the screen as it is, such as a test of a chain that
+  goes on where the one before ended.
+- `sap_workflow_run` does not reset: the session is the agent's.
 
 ### projects
 
@@ -227,7 +286,7 @@ use Node 22.18. Test files and configs load as ES modules, even when the project
 | --- | --- | --- |
 | `list` | one line per test as it ends, then each failure with its error, where it failed, the drift, the trace and its `error-context.md`, then the counts | none: prints to the terminal |
 | `junit` | JUnit XML for CI servers: one suite per file, one case per test and project. A flaky test passes, with a note; a `prepared` one is a failure, or skipped with `--until-write`; the trace and drift go into `system-out` | `<outputDir>/junit.xml` |
-| `json` | the whole result: `rootDir`, `config`, `outputDir`, `tests`, `stats`, `ms`, `startedAt`, `ok`. Each test has its `status`, `attempts`, `error`, `trace`, `errorContext`, `drift`, `lock` and `outputs` | `<outputDir>/results.json` |
+| `json` | the whole result: `rootDir`, `config`, `outputDir`, `tests`, `stats`, `ms`, `startedAt`, `ok`. Each test has its `status`, `reason` and `chain` (in a [chain](#chains)), `attempts`, `error`, `trace`, `errorContext`, `drift`, `lock` and `outputs` | `<outputDir>/results.json` |
 | `html` | one self-contained page: the counts, then a row per test with its status, time, error and links to its trace page and `error-context.md`. Each trace page is written next to its trace and shows the test's error and drift above the steps | `<outputDir>/index.html` |
 
 `outputFile` is relative to the config's folder. `--reporter` on the command line uses the
