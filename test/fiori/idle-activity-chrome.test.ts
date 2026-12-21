@@ -21,11 +21,12 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/idle-activity-chrome.test.ts
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
+import type { BrowserContext } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5Idle, ui5Info } from "../../src/fiori/ui5.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 
 /** UI5's autowaiter, its rules kept: timeoutWaiter, promiseWaiter and xhrWaiter, RecordReplay, sap/base/Log. */
@@ -204,47 +205,47 @@ const page = (handler: string) => `<!doctype html><title>Customer</title>
 <script>${AUTOWAITER}</script><script>${handler}</script><script>${APP}</script></body>`;
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activity timer and the driver's own promises (SAP-205)", () => {
-  let context: BrowserContext;
-  let p: Page;
-  let html = page(SESSION_HANDLER);
-  beforeAll(async () => {
-    ({ context, page: p } = await openTestPage());
-    await p.route("**/*", (r) => {
-      const u = new URL(r.request().url());
-      if (u.pathname === "/slow") return new Promise<void>((done) => setTimeout(() => void r.fulfill({ body: "ok" }).then(done, done), Number(u.searchParams.get("ms") ?? 1200)));
-      return r.fulfill({ contentType: "text/html", body: html });
-    });
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
+  // Each test has a context and page of its own, so the tests run at once: each waits on the timers of its own page.
+  const { test, current: S } = concurrentTests(
+    async () => {
+      const { context, page: p } = await openTestPage();
+      const st = { context, p, html: page(SESSION_HANDLER) };
+      await p.route("**/*", (r) => {
+        const u = new URL(r.request().url());
+        if (u.pathname === "/slow") return new Promise<void>((done) => setTimeout(() => void r.fulfill({ body: "ok" }).then(done, done), Number(u.searchParams.get("ms") ?? 1200)));
+        return r.fulfill({ contentType: "text/html", body: st.html });
+      });
+      return st;
+    },
+    (st: { context: BrowserContext }) => st.context.close(),
+  );
 
   /** A fresh page with this SessionHandler; the mouse moved away first, so that no activity timer runs. */
   async function open(handler = SESSION_HANDLER) {
-    html = page(handler);
-    await p.goto("about:blank");
-    await p.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Customer-manage");
-    await p.waitForTimeout(1100);
+    S().html = page(handler);
+    await S().p.goto("about:blank");
+    await S().p.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Customer-manage");
+    await S().p.waitForTimeout(1100);
     // The driver's wait before the action (each look and each act waits): what began before it is not the action's.
-    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
-    await p.waitForTimeout(400);
+    await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await S().p.waitForTimeout(400);
   }
   /** Presses Go (a mouse click: mousemove, mousedown, click), then waits for UI5 as the driver does; the note and the ms. */
   async function pressAndWait(onPress: string, o: { diagnose?: boolean } = {}) {
-    await p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
-    await p.click("#go");
+    await S().p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
+    await S().p.click("#go");
     const t0 = Date.now();
-    const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, ...o });
-    return { note, ms: Date.now() - t0, text: await p.evaluate(() => document.getElementById("t1")?.textContent) };
+    const note = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, ...o });
+    return { note, ms: Date.now() - t0, text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
   }
-  const autowaiterWaits = () => p.evaluate(() => (window as unknown as { sap: { ui: { require: (n: string) => { hasToWait: () => boolean } } } }).sap.ui.require("sap/ui/test/autowaiter/_autoWaiter").hasToWait());
+  const autowaiterWaits = () => S().p.evaluate(() => (window as unknown as { sap: { ui: { require: (n: string) => { hasToWait: () => boolean } } } }).sap.ui.require("sap/ui/test/autowaiter/_autoWaiter").hasToWait());
 
   test("the stand-in: a click starts the activity timer, and UI5's autowaiter waits on it", async () => {
     await open();
     expect(await autowaiterWaits()).toBe(false);
-    await p.click("#go");
+    await S().p.click("#go");
     expect(await autowaiterWaits()).toBe(true);
-    await p.waitForTimeout(1100);
+    await S().p.waitForTimeout(1100);
     expect(await autowaiterWaits()).toBe(false);
   });
 
@@ -306,7 +307,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
 
   test("FIN-08: a request of the page, not the press's, answered just after it; the dialog on the fourth tick: the dialog is read", async () => {
     await open();
-    await p.evaluate(() => {
+    await S().p.evaluate(() => {
       const x = new XMLHttpRequest();
       x.open("GET", "/slow?ms=120");
       x.send();
@@ -328,14 +329,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   // driver's own pending promises held every wait for a second, so the count came in it.
   /** Moves the mouse onto the page (the activity timer starts), and presses Go `afterMs` later: the press starts none. */
   async function pressAfterMove(onPress: string, afterMs = 700) {
-    await p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
-    await p.mouse.move(400, 300);
-    await p.mouse.move(410, 310);
-    await p.waitForTimeout(afterMs);
-    await p.click("#go");
+    await S().p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
+    await S().p.mouse.move(400, 300);
+    await S().p.mouse.move(410, 310);
+    await S().p.waitForTimeout(afterMs);
+    await S().p.click("#go");
     const t0 = Date.now();
-    const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
-    return { note, ms: Date.now() - t0, text: await p.evaluate(() => document.getElementById("t1")?.textContent) };
+    const note = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    return { note, ms: Date.now() - t0, text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
   }
   /** Reverse: its dialog at once; `ms` later, on a tick UI5 does not count, a request whose answer redraws the page. */
   const reverse = (ms: number) => `document.getElementById("t1").textContent = "Status: dialog";
@@ -374,10 +375,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
 
   test("a key: held as a press is", async () => {
     await open();
-    await p.focus("#go");
-    await p.keyboard.press("Shift");
+    await S().p.focus("#go");
+    await S().p.keyboard.press("Shift");
     const t0 = Date.now();
-    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
     expect(Date.now() - t0).toBeGreaterThanOrEqual(850);
   });
 
@@ -385,38 +386,38 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   // it as the listeners mark a press (test/fiori/act-hold.test.ts), and the wait after it holds the same.
   test("a choice made through a control's API (marked by ui5Control, no mouse, no key): held as a press; the page's request 1,100 ms later is waited for", async () => {
     await open();
-    await p.evaluate((src) => {
+    await S().p.evaluate((src) => {
       const w = window as unknown as { __sapMcpInput?: { at: number } };
       (w.__sapMcpInput ??= { at: 0 }).at = Date.now();
       new Function(src)();
     }, reverse(1100));
     const t0 = Date.now();
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(1150);
-    expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: dialog; attachments 0");
+    expect(await S().p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: dialog; attachments 0");
   });
 
   test("a look with no action before it is not held", async () => {
     await open();
-    await p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: changed"));
+    await S().p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: changed"));
     const t0 = Date.now();
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
     expect(Date.now() - t0).toBeLessThan(600);
   });
 
   test("the quick look: within a press's hold the page is not taken as unchanged, though no activity timer runs; after it, idle", async () => {
     await open();
-    await p.mouse.move(400, 300);
-    await p.waitForTimeout(700);
-    await p.click("#go");
-    await p.waitForTimeout(350);
+    await S().p.mouse.move(400, 300);
+    await S().p.waitForTimeout(700);
+    await S().p.click("#go");
+    await S().p.waitForTimeout(350);
     expect(await autowaiterWaits()).toBe(false);
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
     // 1,150 ms after the press: still in its hold (ACT_HOLD_MS, 1,500).
-    await p.waitForTimeout(800);
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    await p.waitForTimeout(500);
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
+    await S().p.waitForTimeout(800);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    await S().p.waitForTimeout(500);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 
   test("diagnose: a wait held only by the hold after the press says so", async () => {
@@ -460,7 +461,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
 
   test("a size change that ResizeHandler calls back on, on IntervalTrigger's next tick: waited for", async () => {
     await open();
-    await p.evaluate(() =>
+    await S().p.evaluate(() =>
       (window as unknown as { ResizeHandler: { register: (e: Element, f: (e: { size: { width: number } }) => void) => void } }).ResizeHandler.register(document.getElementById("box") as Element, (e) => {
         if (e.size.width > 150) (document.getElementById("t1") as HTMLElement).textContent = "Status: wide";
       }),
@@ -501,27 +502,27 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
 
   test("the quick look: the activity timer still running is a wait (the page may not have reacted yet); after it, idle", async () => {
     await open();
-    await p.click("#go");
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    await p.waitForTimeout(1600);
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
+    await S().p.click("#go");
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
+    await S().p.waitForTimeout(1600);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
   });
 
   test("the driver's own read of the launchpad (ui5Info) leaves nothing for UI5 to wait on", async () => {
     await open();
-    const info = await p.evaluate(ui5Info);
+    const info = await S().p.evaluate(ui5Info);
     expect(info.launchpad).toBe(true);
     expect(info.user).toBe("USER1");
     expect(info.appId).toBe("F0001");
     expect(await autowaiterWaits()).toBe(false);
     const t0 = Date.now();
-    expect(await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
     expect(Date.now() - t0).toBeLessThan(600);
   });
 
   /** The driver on this tab, with RecordReplay's autowaiter as on a launchpad. */
-  const driverOf = () => new FioriDriver({ id: "T1", title: "Customer", url: p.url(), page: p } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: true, idleTimeoutMs: 5000 });
-  const reads = () => p.evaluate(() => (window as unknown as { reads: number }).reads);
+  const driverOf = () => new FioriDriver({ id: "T1", title: "Customer", url: S().p.url(), page: S().p } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: true, idleTimeoutMs: 5000 });
+  const reads = () => S().p.evaluate(() => (window as unknown as { reads: number }).reads);
 
   test("driver: the same look again on an unchanged launchpad page is given again at once, not read again", async () => {
     await open();
@@ -539,9 +540,9 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await open();
     const d = driverOf();
     await d.look({ compact: true });
-    await p.evaluate(() => ((window as unknown as { onPress: () => void }).onPress = () => void setTimeout(() => ((document.getElementById("t1") as HTMLElement).textContent = "Status: posted"), 1000)));
-    await p.click("#go");
-    await p.waitForTimeout(850);
+    await S().p.evaluate(() => ((window as unknown as { onPress: () => void }).onPress = () => void setTimeout(() => ((document.getElementById("t1") as HTMLElement).textContent = "Status: posted"), 1000)));
+    await S().p.click("#go");
+    await S().p.waitForTimeout(850);
     expect(await d.look({ compact: true })).toContain('Text #t1 "Status: posted"');
   }, 20_000);
 
