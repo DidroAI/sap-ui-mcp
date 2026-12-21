@@ -15,9 +15,11 @@ SAP_ALLOW_SYSTEMS=ABA/800 npx -y sap-ui-automation sessions
 
 A value the server cannot read (`SAP_WRITE=yes`, an unknown surface, an
 origin that is not `http` or `https`) is an error with a message that
-names the variable. `SAP_WRITE`, `SAP_ALLOW_LOGOFF`, `SAP_SURFACES`,
-`SAP_VIEW` and `SAP_RECORD` are read when the server starts: a wrong value
-there stops it.
+names the variable. `SAP_WRITE`, `SAP_ALLOW_LOGOFF`, `SAP_ALLOW_SYSTEMS`,
+`SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES`, `SAP_SURFACES`, `SAP_GUI_METHOD`,
+`SAP_VIEW`, `SAP_RECORD`, `SAP_LEDGER`, and (with `serve --http`)
+`SAP_HTTP_PORT` and `SAP_HTTP_TOKEN` are read when the server starts: a
+wrong value there stops it.
 
 Lists are separated by commas or spaces and are not case-sensitive.
 
@@ -131,7 +133,10 @@ You do not normally set them for this server.
 
 | Variable | Used for |
 | --- | --- |
-| `LOCALAPPDATA` (Windows), `XDG_CONFIG_HOME`, `CHROME_CONFIG_HOME` (Linux) | where Chrome's profile, and so its `DevToolsActivePort` file, is |
+| `LOCALAPPDATA` (Windows), `XDG_CONFIG_HOME`, `CHROME_CONFIG_HOME` (Linux) | where Chrome's profile, and so its `DevToolsActivePort` file, is (and `XDG_CONFIG_HOME` for the extension pairing file and native-host manifests) |
+| `XDG_STATE_HOME` (Linux) | where the local state folder (`ledger`, `replays`, `library.html`, `http-token`) is (default `~/.local/state`) |
+| `XDG_DATA_HOME` (Linux) | where the launched SAP window's Chrome profile is (default `~/.local/share`) |
+| `XDG_RUNTIME_DIR` (Linux) | where the CLI daemon and DIAG router sockets and tokens live (falls back to the temp folder) |
 | `SystemRoot`, `windir` | the path to Windows PowerShell (`powershell.exe`) |
 | `APPDATA` | `setup`: where Claude Desktop's config is on Windows |
 | `CODEX_HOME` | `setup`: where Codex's `config.toml` is (default `~/.codex`) |

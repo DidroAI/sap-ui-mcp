@@ -66,10 +66,13 @@ With `SAP_ALLOW_SYSTEMS` set, sessions of other systems are hidden, and
 
 The view and the actions are the same; a few things belong to one surface:
 
-- `okcode`, `tree`, `grid` and `toolbar` need an SAP GUI screen: SAP GUI,
-  Web GUI, or a Web GUI app opened inside the Fiori launchpad. On a plain
-  Fiori app they are refused with the actions that work there. A Web
-  Dynpro app takes `tree` by row, and refuses the other three.
+- `okcode`, `grid` and `toolbar` need an SAP GUI screen: SAP GUI,
+  Web GUI, or a Web GUI app opened inside the Fiori launchpad (on a plain
+  Fiori app, `/n<intent>` opens that app and `grid` selects or presses a
+  table row; other uses are refused). `tree` works on SAP GUI and Web GUI
+  (including inside the launchpad), expands and collapses UI5 `TreeTable`
+  and `sap.m.Tree` nodes on plain Fiori, and acts by row on Web Dynpro.
+  Web Dynpro refuses `okcode`, `grid` and `toolbar`.
 - `open` opens a launchpad app by its intent on Fiori, and an application
   by its name on Web Dynpro (`/SCMTMS/FRE_ORDER`). `click` works
   on Fiori (and SAP GUI) as another name for `press`.

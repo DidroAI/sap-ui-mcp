@@ -42,11 +42,11 @@ type-check workflow saves offline on plain Node.
 ## How it fits together
 
 ```
-MCP client (Claude Code, Codex, Cursor, ...)
-   │  stdio, JSON-RPC
+MCP client (Claude Code, Codex, Cursor, Joule Work Desktop, ...)
+   │  stdio (src/stdio.ts) or Streamable HTTP on 127.0.0.1 (src/http.ts)
    ▼
 src/server.ts        the MCP tools: sap_sessions, sap_look, sap_act, sap_screenshot, ...
-   │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act
+   │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act; logged to src/ledger.ts
    ▼
 src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
    │
@@ -92,7 +92,7 @@ in `surfacesFromEnv`.
 | `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome |
 | `src/record/` | record, replay, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
-| `src/server.ts`, `src/surfaces.ts` | the MCP tools, and which surfaces run on this machine |
+| `src/server.ts`, `src/stdio.ts`, `src/http.ts`, `src/surfaces.ts`, `src/ledger.ts` | the MCP tools, stdio and local Streamable HTTP transports, which surfaces run on this machine, and the action ledger |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
@@ -183,7 +183,7 @@ npm package; the server itself makes no such call.
 - Safe and commit words in another logon language (`src/core/words.ts`),
   with a test.
 - A docs page that was wrong or unclear for your setup. Docs-only changes
-  need `bun run docs:build` to pass, nothing else.
+  need `bun run docs:build` and `bun run test` (which includes `test/docs*.test.ts`) to pass.
 
 Issues labelled
 [good first issue](https://github.com/DidroAI/sap-ui-mcp/labels/good%20first%20issue)
@@ -234,9 +234,9 @@ with `rows` works.
 
 ### 3. The action driver
 
-Take the normalised actions of `src/core/action.ts` (`set`, `press`,
+Take the normalised actions of `src/core/action.ts` (`set`, `press`, `click`,
 `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`,
-`tree`, `grid`, `toolbar`, `scroll`). Resolve ids with `resolveId` from
+`tree`, `grid`, `toolbar`, `scroll`, `open`). Resolve ids with `resolveId` from
 `src/core/ids.ts`: a handle that names several controls, or none, is an
 error that lists what the screen holds, never a guess. An action returns
 when the front end has finished the round trip to SAP, not after a timer.

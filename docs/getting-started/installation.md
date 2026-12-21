@@ -5,7 +5,7 @@ description: "Add the sap-ui-automation MCP server to your client with npx -y sa
 
 # Install in your client
 
-The server is the npm package `sap-ui-automation`. Every client starts it
+The server is the npm package `sap-ui-automation`. Most clients start it
 the same way, as a local (stdio) MCP server:
 
 ```sh
@@ -217,10 +217,10 @@ destructive, so Codex asks before each call.
 
 ## Cursor
 
-**[Add `sap-ui-automation` to Cursor ↗](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D)**
+**[Add `sap-ui-automation` to Cursor ↗](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19)**
 
 The link opens Cursor and asks you to confirm. Its deeplink is
-`cursor://anysphere.cursor-deeplink/mcp/install?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19==`,
+`cursor://anysphere.cursor-deeplink/mcp/install?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19`,
 where `config` is the base64 of `{"command":"npx","args":["-y","sap-ui-automation"]}`.
 
 By hand, add it to `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json`
@@ -346,6 +346,10 @@ Most clients take the same JSON block as Claude Desktop and Cursor:
 To skip the `npx` download at each start, install it once with
 `npm i -g sap-ui-automation` and use `sap-ui-automation` as the command,
 with no arguments.
+
+For clients that connect to a server by URL and bearer token only (such as
+SAP Joule Work Desktop), run `npx -y sap-ui-automation serve --http` on your
+machine: see [MCP clients that take a URL](../guides/http.md).
 
 ## Docker
 

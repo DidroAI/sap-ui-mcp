@@ -26,7 +26,7 @@ features:
   - title: Record, replay, SDK tests and workflows
     details: Record an agent's run, replay it with no model, write parameterised TypeScript tests and reusable workflows, inspect HTML traces, or export to Cloud ALM, Playwright, VBS and Gherkin.
   - title: Every MCP client, plus an agent CLI
-    details: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code and any stdio MCP client — plus a fast daemonised CLI for coding agents without MCP.
+    details: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code, any stdio MCP client, or Streamable HTTP on 127.0.0.1 (`serve --http`) for URL-only clients — plus a fast daemonised CLI for coding agents without MCP.
 ---
 
 <div class="launch-video">

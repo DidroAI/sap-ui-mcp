@@ -402,7 +402,7 @@ async function live(): Promise<number> {
       return `SAP GUI stayed connected; reader B now sees "${titles(seen)}"`;
     });
     await check("an MCP client quits; the router and the logon stay", async () => {
-      await person("If an MCP client runs with this server and SAP_GUI_METHOD diag or auto (Claude Desktop, ...), make it read SAP once (sap_sessions), then quit it completely, tray icon too. Is SAP GUI still connected?");
+      await person("If an MCP client runs with this server and SAP_GUI_METHOD=diag (Claude Desktop, ...), make it read SAP once (sap_sessions), then quit it completely, tray icon too. Is SAP GUI still connected?");
       const s = await statusOf(env);
       expect(s, "no router answers");
       expect((s?.connections.length ?? 0) > 0, "the router lists no connection");

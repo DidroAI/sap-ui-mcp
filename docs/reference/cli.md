@@ -20,9 +20,9 @@ sap-ui-automation <command> [options]
 | (none) | starts the stdio MCP server: what MCP clients run | runs until the client closes it |
 | [`serve --http`](#serve) | starts the MCP server over HTTP on 127.0.0.1, for clients that take a server by URL | runs until stopped; 1 when the port is in use; 2 for an unknown option |
 | [`setup`](#setup) | sets up the coding agents found on this machine: the MCP server and the skills | 0; 1 when cancelled or an agent could not be set up; 2 for an unknown agent or option |
-| `init`, `install`, `test`, `show-trace`, agent CLI | see the table below | |
+| `init`, `install`, `test`, `show-trace`, `ledger`, agent CLI | see the table below | |
 | [`doctor`](#doctor) | checks what the server can reach, and says what to change | 0 ready or no check failed; 1 a check shows ✗ and no route read a screen |
-| [`browser`](#browser) | opens the SAP window (the Chrome the server starts for Web GUI and Fiori) | 0; 1 when Chrome could not start |
+| [`browser`](#browser) | opens the SAP window (the Chrome the server starts for Web GUI, Fiori and Web Dynpro) | 0; 1 when Chrome could not start |
 | [`extension`](#extension) | installs, pairs or removes the Chrome extension | 0 |
 | [`sessions`](#sessions) | lists the SAP sessions found now | 0; 1 when every surface failed |
 | [`diag-router`](#diag-router) | the network reader's router (SAP GUI without scripting): `status`, `start`, `stop`, `run` | 0; 1 when it cannot listen or answers an error; 2 for an unknown subcommand |
@@ -283,8 +283,8 @@ Every failed check, its cause and its fix: [FAQ and troubleshooting](../faq.md).
 sap-ui-automation browser [--wait]
 ```
 
-Opens the SAP window: the Chrome window the server starts for Web GUI and
-Fiori in the default browser mode (`SAP_BROWSER=launch`), with a profile of
+Opens the SAP window: the Chrome window the server starts for Web GUI,
+Fiori and Web Dynpro in the default browser mode (`SAP_BROWSER=launch`), with a profile of
 its own. Open your SAP address there and log on once. If the window is
 already open, it says so. The agent opens the same window by itself when
 it needs SAP, so this command is optional. See

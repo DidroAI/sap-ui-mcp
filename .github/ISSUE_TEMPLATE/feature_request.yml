@@ -22,6 +22,7 @@ body:
         - SAP GUI for Windows (scripting)
         - SAP GUI for Windows, network reader (SAP_GUI_METHOD=diag)
         - Web GUI (SAP GUI for HTML)
+        - Web Dynpro (ABAP / FPM)
         - Fiori
         - Record and replay, or export
         - Command line (setup, doctor, sessions)

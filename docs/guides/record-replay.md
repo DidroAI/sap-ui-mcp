@@ -319,6 +319,7 @@ and fro) becomes 13 steps; its code passes through the runner on a system
 with the availability screen, the save warning and the popup, and on one
 without them. The step-for-step export fails on the second.
 
+Internally (`src/record/tidy.ts`, not a public package export),
 `verifyTidy(sapOrDriver, recording)` checks the removals on a system: it
 replays the tidied recording and, when a step fails, puts back the last
 removal before it and runs again (at most 4 runs). Each run is a whole

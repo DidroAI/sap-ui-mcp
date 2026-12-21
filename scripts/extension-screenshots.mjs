@@ -136,7 +136,7 @@ const STUB = `(() => {
   const ev = { addListener() {} };
   window.chrome = {
     runtime: { sendMessage: (m) => ok(m && m.cmd === "state" ? state : { ok: true }), getManifest: () => ({ version: state.version }), id: "store" },
-    storage: { local: { get: () => ok({ "notice-seen": true }), set: () => ok() }, onChanged: ev },
+    storage: { local: { get: () => ok({ automationNoticeDismissed: true }), set: () => ok() }, onChanged: ev },
     tabs: { query: () => ok([]), create: () => ok({}), onActivated: ev, onUpdated: ev },
     permissions: { contains: () => ok(true), request: () => ok(true) },
   };

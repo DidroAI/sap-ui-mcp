@@ -1,7 +1,8 @@
 # Chrome Web Store: listing and release notes
 
 What to paste into the developer dashboard, and what to do once per release.
-The extension is distributed unpacked until the first store release.
+The extension is published on the Chrome Web Store and can also be loaded
+unpacked.
 
 ## Listing
 

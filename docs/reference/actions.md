@@ -32,7 +32,7 @@ level of the call, beside `session` and `full`:
 | `node` | string | `tree` (a number is turned into text) |
 | `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts from the top down to the node |
 | `how` | string | `tree`, `grid` |
-| `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid, `dblclick` |
+| `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid or ABAP editor (line from 1), `dblclick`, `tree` on Fiori and Web Dynpro |
 | `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
 | `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
@@ -46,7 +46,9 @@ Before anything reads it, the server brings the action to one shape
 
 - `do` is one of the 16 verbs below, trimmed and lower-cased. Any other
   word is refused with the list of verbs.
-- Field values must be a string, a number or a boolean. Objects and arrays
+- Field values must be a string, a number or a boolean, except `key` on
+  `open` (which also accepts an object of key properties) and `path` on
+  `tree` (which also accepts an array of strings). Other objects and arrays
   are refused.
 - Line breaks are removed from every string, except the `value` of a
   `set`: a text editor has lines. A one-line field gets a space for each
@@ -478,12 +480,18 @@ part of the app's address after `#`, with parameters if needed.
   error popup.
 - On a Web Dynpro tab, opens an application by its name at its first
   screen, with `config` for its configuration:
-  `{"do": "open", "app": "/SCMTMS/FRE_ORDER", "config": "/SCMTMS/FRE_ORDER_CFG"}`.
-  The server builds the address on the tab's own host, with its client
-  and language; an address, a path or a parameter is refused. Navigation
+  `{"do": "open", "app": "/SCMTMS/FRE_ORDER", "config": "/SCMTMS/FRE_ORDER_CFG"}`,
+  or by a `/sap/bc/webdynpro/...` address carrying only safe query
+  parameters (`sap-wd-configid`, `sap-client`, `sap-language`,
+  `sap-ui-language`); other parameters are refused. The server builds the
+  address on the tab's own host, with its client and language. Navigation
   for the guard; the transaction lists judge the application. Inside a
-  launchpad it is refused: use the intent.
-- On any other surface it is refused: open a transaction with `okcode`.
+  Fiori launchpad, `open` opens a Web Dynpro app by name or address via
+  `#Shell-startWDA` (when the launchpad supports it).
+- On Web GUI, `open` with a Web Dynpro application name or
+  `/sap/bc/webdynpro/...` address opens it in a new tab. On SAP GUI and
+  Web GUI, `open` with a transaction code is rewritten to `okcode /n<tcode>`;
+  any other app is refused (use `okcode` for transactions).
 
 ## Support by surface
 
@@ -491,7 +499,7 @@ part of the app's address after `#`, with parameters if needed.
 | --- | --- | --- | --- | --- | --- |
 | `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
 | `press` | buttons | buttons, toolbar keys | yes | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
-| `click` | as `press` | yes | no: use `press` | as `press` | as `press` |
+| `click` | as `press` | yes | buttons, tabs, radio buttons, read-only table cells, classic list lines, HTML viewer elements, browser dialogs; other controls refuse it | as `press` | as `press` |
 | `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |
@@ -504,7 +512,7 @@ part of the app's address after `#`, with parameters if needed.
 | `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
-| `open` | no | no | no | yes | yes, by the application's name |
+| `open` | transaction code rewritten to `okcode /n<tcode>`; other apps no | transaction code rewritten to `okcode /n<tcode>`; other apps no | Web Dynpro app in a new tab; transaction code rewritten to `okcode /n<tcode>` | yes (intents, titles, transactions, Web Dynpro via `#Shell-startWDA`) | yes, by application name or `/sap/bc/webdynpro/...` address |
 
 Web Dynpro's verbs are explained in [Web Dynpro](../guides/web-dynpro.md#actions).
 

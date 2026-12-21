@@ -78,7 +78,9 @@ describe("tools.md against the server", () => {
 
   test("every stopped.why the server sends is listed", () => {
     const listed = /`stopped\.why` is one of (.+?)\. A single/.exec(tools)?.[1] ?? "";
-    const sent = new Set([...server.matchAll(/why: "(\w+)"/g)].map((m) => m[1] as string));
+    const sent = new Set(
+      [server, read("src/batch-runner.ts"), read("src/batch.ts")].flatMap((src) => [...src.matchAll(/why: "(\w+)"/g)].map((m) => m[1] as string)),
+    );
     // The batch's own stops (batch.ts) and the screen moving under the guard (sinceJudged).
     for (const w of ["status", "popup", "screen", "expect"]) sent.add(w);
     for (const w of sent) expect([w, listed.includes(`\`${w}\``)]).toEqual([w, true]);

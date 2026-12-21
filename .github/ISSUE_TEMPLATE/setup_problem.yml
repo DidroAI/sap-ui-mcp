@@ -12,9 +12,9 @@ body:
       label: What you are setting up
       multiple: true
       options:
-        - Web GUI or Fiori, SAP window (SAP_BROWSER=launch, the default)
-        - Web GUI or Fiori, my Chrome with remote debugging (SAP_BROWSER=attach)
-        - Web GUI or Fiori, the Chrome extension (SAP_BROWSER=extension)
+        - Web GUI, Fiori or Web Dynpro, SAP window (SAP_BROWSER=launch, the default)
+        - Web GUI, Fiori or Web Dynpro, my Chrome with remote debugging (SAP_BROWSER=attach)
+        - Web GUI, Fiori or Web Dynpro, the Chrome extension (SAP_BROWSER=extension)
         - SAP GUI for Windows, scripting
         - SAP GUI for Windows, network reader (DIAG)
         - The sap-ui-automation command line for agents
@@ -67,7 +67,7 @@ body:
     id: browser
     attributes:
       label: Browser and version
-      description: For Web GUI and Fiori. For example "Chrome 146". With the extension, also its version from chrome://extensions.
+      description: For Web GUI, Fiori and Web Dynpro. For example "Chrome 146". With the extension, also its version from chrome://extensions.
   - type: input
     id: gui
     attributes:

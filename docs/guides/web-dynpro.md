@@ -129,7 +129,7 @@ prints every id whole. Every action takes a handle or the whole id.
 | `tree` | a tree row by `"row"`, `"how"` expand (default), collapse or select |
 | `scroll` | a table or tree, `"to"` a row from 0, `next`, `prev`, `first` or `last` |
 | `key` | to the focused control: Enter, Space, Escape, Tab, Shift+Tab, F4, the arrows, the page keys, Delete, Backspace; and a button's hotkey (`Ctrl+F`), which presses that button |
-| `open` | an application by its name, at its first screen: `{"do":"open","app":"/SCMTMS/FRE_ORDER"}`, with `"config"` for its configuration |
+| `open` | an application by its name (`{"do":"open","app":"/SCMTMS/FRE_ORDER"}`, optional `"config"`) or `/sap/bc/webdynpro/...` address with safe query parameters only (`sap-wd-configid`, `sap-client`, `sap-language`, `sap-ui-language`), at its first screen |
 
 `okcode`, `grid`, `toolbar` and `focus` belong to SAP GUI screens and are
 refused with the actions above. After each action the answer waits for
@@ -137,10 +137,14 @@ Web Dynpro's round trip: until no request of the app is in flight, its
 busy indicator is hidden and nothing has moved for a moment.
 
 `open` builds the address itself, on the tab's own host, with its client
-and language: it takes a name (`/NS/APP` or `APP`; `/APP` is read as `APP`), never an address or
-parameters. Unsaved input of the app on screen is dropped, as `/n` drops
-it in SAP GUI. Inside a launchpad, `open` is refused: open apps there by
-their intent.
+and language: it takes a name (`/NS/APP` or `APP`; `/APP` is read as `APP`)
+with optional `config`, or a `/sap/bc/webdynpro/...` address carrying only
+safe query parameters (`sap-wd-configid`, `sap-client`, `sap-language`,
+`sap-ui-language`); other parameters are refused. Unsaved input of the app on
+screen is dropped, as `/n` drops it in SAP GUI. Inside a Fiori launchpad,
+`open` opens a Web Dynpro app by name or address via `#Shell-startWDA` (when
+the launchpad supports it); on Web GUI, it opens the Web Dynpro app in a new
+tab.
 
 A good order for a display app: `set` the object's number on the initial
 screen, press its Continue (or Go), then select tabs and read. Press the

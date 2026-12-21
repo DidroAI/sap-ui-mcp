@@ -68,7 +68,7 @@ check its sold-to party (system and numbers are samples).
 | `name` | string, at least one character | yes | the test's name; the file name is its slug (`display-order.saptest.json`) |
 | `description` | string | no | what the test is for, from `sap_record {"op":"start","description":...}` |
 | `recorded` | object | yes | where and when it was recorded ([below](#recorded)) |
-| `start` | screen reference | yes | the screen the recording started on ([below](#screen-references)). When the first step is not an okcode `/n<transaction>`, replay opens `/n<start.transaction>` first (not `SMEN`, `S000`, `SESSION_MANAGER`, nor on Fiori) and, in strict mode, stops if `program` and `screen` differ |
+| `start` | screen reference | yes | the screen the recording started on ([below](#screen-references)). When the first step is not an okcode `/n<transaction>` (or `open` on Web Dynpro), replay opens `/n<start.transaction>` first on SAP GUI / Web GUI (not `SMEN`, `S000`, `SESSION_MANAGER`, nor on Fiori) or `open` on `start.transaction` (with `start.program` as `config`, if present) on Web Dynpro, and in strict mode stops if `program` and `screen` differ |
 | `variables` | object: name → variable | yes, may be `{}` | values that change from run to run ([below](#variables)) |
 | `steps` | array of steps | yes, may be `[]` | the actions in order ([below](#steps)); replay refuses a test without steps |
 
@@ -78,7 +78,7 @@ check its sold-to party (system and numbers are samples).
 | --- | --- | --- | --- |
 | `at` | string, ISO time | yes | when the recording started |
 | `by` | string | no | what wrote it: `sap-ui-automation <version>`, `... (cli)` from the agent CLI, `sap-ui-automation sdk <version>` from the SDK and runner. No user name |
-| `surface` | string | yes | `sapgui`, `webgui`, `webdynpro` or `fiori`. Replay refuses a session of another surface |
+| `surface` | string | yes | `sapgui`, `webgui`, `webdynpro` or `fiori`. SAP GUI (scripting) and Web GUI name controls alike, so a recording of one replays on the other; any other cross-surface replay is refused |
 | `method` | string | no | how the surface was read when it is not the usual way: `diag` for the network reader. Absent for SAP GUI scripting and the other surfaces. On SAP GUI, replay refuses a session read another way, and `vbs` refuses a `diag` recording |
 | `system` | string | no | the system id |
 | `client` | string | no | the client |
@@ -434,7 +434,7 @@ Source: [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/s
 | Target | File | For | Cannot express |
 | --- | --- | --- | --- |
 | `calm` | `.calm.json` | an SAP Cloud ALM manual test case, as the input of a Cloud ALM MCP server's `calm_create_test_case` tool | nothing runs: actions, checks and captures are words for a tester. Over 30 activities (screens plus Preparation) is refused; titles and texts are cut at Cloud ALM's limits |
-| `vbs` | `.vbs` | SAP GUI scripting (VBScript), for SAP GUI for Windows | a Fiori or `diag` recording is refused. Keys without a virtual key number, steps with a short id only, `click`, `scroll`, `open`, `text` checks and field checks without a full id become `' TODO` lines. It answers no popup the recording does not have |
+| `vbs` | `.vbs` | SAP GUI scripting (VBScript), for SAP GUI for Windows | a Fiori, Web Dynpro or `diag` recording is refused. Keys without a virtual key number, steps with a short id only, `click`, `scroll`, `open`, `text` checks and field checks without a full id become `' TODO` lines. It answers no popup the recording does not have |
 | `playwright` | `.spec.ts` | a Playwright test for Web GUI (`@playwright/test`) | a Web Dynpro or `diag` recording is refused. `click`, `combo`, `tree`, `grid`, `toolbar`, `scroll`, `open`, menu entries, keys with no browser key and short ids become `test.fixme`. Fiori output takes `set`, `press`, `click`, `select` and named keys only, has no field, status or transaction checks, and has not been run against a launchpad |
 | `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` | as `playwright` |
 | `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API | the checks replay makes after every step (no error, the recorded screen); a lock adds them when the test runs. Popups and screens SAP shows for some data only, beyond a recorded information popup: [tidied code](../guides/record-replay.md#tidy-code-from-a-recording) (`sap_record {"op":"code","tidy":true}`, an answer, not a file) writes them as conditions |

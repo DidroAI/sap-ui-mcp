@@ -192,8 +192,8 @@ The action's fields go at the top level of the call:
 | `do` | one of `set`, `press`, `click`, `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar`, `scroll`, `open`, `look` | the verb. Needed for one action; left out with `actions`. `look` is not an action: the answer is the screen |
 | `id` | string | the control, from the view |
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row` |
-| `key` | number or string | `key`, `combo` |
-| `row` | number | a row of a grid or table, counted from 0 |
+| `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
+| `row` | number | a row of a grid, table, list or Fiori/Web Dynpro tree (from 0); an ABAP editor line for `set` (from 1) |
 | `col` | string | a grid column, a tree item |
 | `how` | string | `grid`, `tree` |
 | `node` | string | `tree` |
@@ -607,7 +607,7 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 
 A successful save returns `Saved <path>` with the checks performed. A rejected save returns
 `isError` with diagnostics and preserves the previous file. The checks: syntax, imports
-(`expect`, `test`, `ExpectError`, `Refused`, and `type` imports from `sap-ui-automation/test`), forbidden words, computed member access, and
+(`expect`, `test`, `ExpectError`, and `type` imports from `sap-ui-automation/test`; `expect`, `ExpectError`, `Refused`, and `type` imports from `sap-ui-automation`), forbidden words, computed member access, and
 commit parity (a call that may write only when the recording of the same
 name has a write). Save also checks the workflow against the installed SDK types. Details and the risk:
 [Reusable workflows](../guides/workflows.md).
