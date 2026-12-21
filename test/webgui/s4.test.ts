@@ -16,9 +16,9 @@
  *
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import { describe, expect } from "bun:test";
 import { webguiActInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -182,26 +182,27 @@ const LIST_POPUP = `${HEAD}
 </body></html>`;
 
 describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a browser", () => {
-  let context: BrowserContext;
-  let page: Page;
-  const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
-  const compactView = async () => (await webguiLookInFrame(page.mainFrame(), true)) ?? "";
+  // Each test loads its own page: they run at once, each in a browser context of its own.
+  const { test, current } = concurrentTests(
+    async () => {
+      const opened = await openTestPage({ viewport: { width: 1200, height: 900 } });
+      fastWebGuiFrame(opened.page.mainFrame(), { uiScale: 0.1 });
+      return opened;
+    },
+    (s) => s.context.close(),
+  );
+  const fullView = async () => ((await webguiLookInFrame(current().page.mainFrame(), false)) ?? "").split("\n");
+  const compactView = async () => (await webguiLookInFrame(current().page.mainFrame(), true)) ?? "";
   const NOTHING_SENT = /\nNothing was sent to SAP[^\n]*$/;
-  const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await webguiActInFrame(page.mainFrame(), a)).replace(NOTHING_SENT, "");
+  const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await webguiActInFrame(current().page.mainFrame(), a)).replace(NOTHING_SENT, "");
   const load = async (html: string) => {
+    const { page } = current();
     await page.setContent(html);
     await page.evaluate(() => {
       (window as unknown as { pressed?: string[] }).pressed = [];
     });
   };
-  const pressed = () => page.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
-    fastWebGuiFrame(page.mainFrame(), { uiScale: 0.1 });
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
+  const pressed = () => current().page.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
 
   test("a popup (ct PW_standards, controls without ModalNo) is a window with its title", async () => {
     await load(POPUP);
@@ -219,6 +220,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   });
 
   test("a classic list in a popup, whose cells S/4HANA 2025 does not type: its rows are read, and a row is chosen by its cell", async () => {
+    const { page } = current();
     await page.setContent(LIST_POPUP);
     const full = await webguiLookInFrame(page.mainFrame(), false);
     expect(full).toContain('WINDOW wnd[1]  "Sales area for customer"');
@@ -308,6 +310,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   });
 
   test("the value help dialog is used: a filter is typed into, a row selected, OK pressed", async () => {
+    const { page } = current();
     await load(VALUE_HELP);
     expect(await act({ do: "set", id: "crit1806", value: "1000002" })).toBe("set wnd[2]/shell/critcol/crit1806");
     expect(await page.locator("[id='NSHHI2_1-input']").inputValue()).toBe("1000002");
@@ -343,8 +346,10 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     );
     expect(await refusal(act({ do: "press", id: "btnCOPY" }))).toStartWith(`${G}/tbar/btnCOPY is greyed out, so nothing was clicked. This value help only shows values`);
     expect(await pressed()).toEqual([]);
-    // Said at once: no click waited for the button.
-    expect(Date.now() - t0).toBeLessThan(2500);
+    // Said at once: no click waited for the button. A click on a greyed-out button waits Playwright's whole action
+    // timeout (10 s, ACTION_TIMEOUT_MS in src/webgui/session.ts) before it fails, so one such click alone passes 8 s;
+    // the three steps take about 0.2 s, and the room above that is for a loaded machine.
+    expect(Date.now() - t0).toBeLessThan(8000);
     expect(await act({ do: "press", id: "btnCLOSE" })).toBe("pressed wnd[2]/shell/tbar/btnCLOSE");
     expect(await pressed()).toEqual(["Cancel"]);
   });
@@ -360,6 +365,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   });
 
   test("a filter that holds a token: set removes the token and types the new value", async () => {
+    const { page } = current();
     await load(VALUE_HELP);
     expect(await act({ do: "set", id: "crit1805", value: "*ALPHA*" })).toBe("set wnd[2]/shell/critcol/crit1805");
     expect(await fullView()).toContain('wnd[2]/shell/critcol/crit1805  field  Name = "*ALPHA*"  (edit)');
@@ -367,6 +373,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   });
 
   test("a menu: an entry with a submenu opens it; the next select goes on in the open menu; Escape closes all of it", async () => {
+    const { page } = current();
     await load(MENU);
     expect(await act({ do: "select", id: "menu[1]" })).toBe("menu wnd[0]/mbar/menu[1] opened: its entries are in the view, choose one by its id (the menu stays open until then or Escape; nothing was sent to SAP)");
     expect(await fullView()).toContain("wnd[0]/mbar/menu[1]/menu[0]  menu  Status...");
@@ -386,6 +393,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   }, 30_000);
 
   test("a menu whose first level stays after Escape (ECC) is closed with its Menu button", async () => {
+    const { page } = current();
     await load(MENU);
     await page.evaluate(() => {
       (window as unknown as { keepFirstLevel?: boolean }).keepFirstLevel = true;
@@ -398,23 +406,28 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   test("a menu behind a popup is refused at once", async () => {
     // The popup of S/4HANA 2025 and the layer Web GUI draws over the window behind it.
     await load(POPUP.replace('<div id="webguiPopups">', '<div id="urPopupWindowBlockLayer" style="position:fixed;inset:0"></div><div id="webguiPopups" style="position:relative">'));
-    const t0 = Date.now();
     // (The page was swapped under the server: a look reads the new one, as after any step.)
     expect(await fullView()).toContain('WINDOW wnd[1]  "Exit Order Processing"');
+    const t0 = Date.now();
     const said = await refusal(act({ do: "select", id: "menu[1]/menu[0]" }));
     expect(said).toContain("is behind a popup");
     expect(said).toContain('"Exit Order Processing"');
-    expect(Date.now() - t0).toBeLessThan(2000);
+    // At once: a select that went on to the menu would first wait up to 5 s for a click on the Menu button behind the
+    // popup (chooseMenu in src/webgui/reader.ts). The refusal takes about 0.1 s; the room above that is for a loaded machine.
+    expect(Date.now() - t0).toBeLessThan(4000);
   });
 
   test("a menu entry the menu bar does not have is said at once", async () => {
+    const { page } = current();
     await load(MENU);
-    const t0 = Date.now();
     expect(await refusal(act({ do: "select", id: "menu[1]/menu[7]" }))).toContain('No menu entry "menu[1]/menu[7]" on this screen');
-    expect(Date.now() - t0).toBeLessThan(2000);
+    // At once, from the menu bar's templates: the Menu button was never clicked, so no menu was opened and nothing
+    // waited for the entry to be drawn (MENU_ROW_MS, 3 s, in src/webgui/reader.ts). Checked by that, not by a clock.
+    expect(await page.evaluate(() => (window as unknown as { toggled?: number }).toggled)).toBeUndefined();
   });
 
   test("SAP opens another browser window: the answer says so, and the command field still takes a command", async () => {
+    const { page } = current();
     await load(`${HEAD}${button("B9", "wnd[0]/usr/btnOPEN", "Open")}<script>document.getElementById('B9').addEventListener('click', function () { window.open('about:blank'); });</script></body></html>`);
     const said = await webguiActInFrame(page.mainFrame(), { do: "press", id: "btnOPEN" });
     expect(said).toContain("SAP opened another browser window");
