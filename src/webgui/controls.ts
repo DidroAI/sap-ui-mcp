@@ -135,8 +135,8 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
     // first, but only when it covers this control: an Escape SAP gets is Cancel (SE38 popup, GitHub #80).
     if (await session.frame.evaluate(listOverMarked).catch(() => false)) await closeListOver(session);
     try {
-      // The first try waits 3 s, not 10: a list that opens meanwhile covers the control for good.
-      await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: 3000 } : {}), sure ? SURE_START_MS : 1200);
+      // The first try waits 3 s (firstClickMs), not 10: a list that opens meanwhile covers the control for good.
+      await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: session.firstClickMs } : {}), sure ? SURE_START_MS : 1200);
     } catch (e) {
       // An ActionError comes from the wait after the click: the click reached SAP (the step still runs, failed
       // on the network, or the session ended). Clicking again would send it twice.
