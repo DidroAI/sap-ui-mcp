@@ -214,6 +214,7 @@ function sources(dir = resolve(import.meta.dir, "../../src")): string[] {
 describe("docs/reference/configuration.md and the settings the code reads", () => {
   // Names that look like settings and are not: a table of keys, SAP's session cookie, the CLI's prefix.
   const NOT_SETTINGS = new Set(["SAP_FUNCTION_KEYS"]);
+  // In this block `read` is the settings the source reads, not the file reader at the top.
   const read = sorted(sources().flatMap((s) => [...s.matchAll(/\bSAP_[A-Z][A-Z0-9_]*[A-Z0-9]\b/g)].map((m) => m[0])).filter((n) => !NOT_SETTINGS.has(n)));
   const documented = sorted(firstColumn(page("reference/configuration.md"), ["Variable"]).map((n) => n.replace(/<.*$/, "")));
   test("every SAP_* setting in the source has a row", () => {
