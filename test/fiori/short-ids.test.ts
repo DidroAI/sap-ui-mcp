@@ -22,6 +22,7 @@ import { createServer } from "../../src/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { soListAfterTile } from "../fixtures/fiori-views.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -119,6 +120,37 @@ describe("the compact view writes the shortest tail that names the control", () 
     const look = block("../../src/fiori/ui5.ts", "ui5Look");
     expect(block("../../src/fiori/ui5.ts", "ui5Control")).toBe(look);
     expect(block("../../src/fiori/driver.ts", "ui5RowOf")).toBe(look);
+  });
+});
+
+// The Go button's short id changed after a value help closed (btnGo -> listReportFilter-btnGo; field test 2026-12-13).
+describe("a short id stays the control's own while a popup's control shares it for a while", () => {
+  test("the list report's Go is #btnGo before, and again after, a value help with its own Go", () => {
+    const go = button("app--listReportFilter-btnGo", "Go");
+    const trigger = button("app--vm-trigger", "Standard");
+    const popupGo = button("app--valueHelpDialog-smartFilterBar-btnGo", "Go");
+    const popupTrigger = button("app--__select0-trigger", "Search Template");
+    const [goDom, triggerDom] = [popupGo.dom, popupTrigger.dom];
+    popupGo.dom = null;
+    popupTrigger.dom = null;
+    installPage([go, trigger, popupGo, popupTrigger], { hash: "#Customer-displayBalances" });
+    const before = ui5Look({ compact: true });
+    expect(before).toContain('Button #btnGo "Go"');
+    expect(before).toContain('Button #trigger "Standard"');
+    // The value help is open: "btnGo" names two buttons, so each gets a longer handle meanwhile.
+    popupGo.dom = goDom;
+    popupTrigger.dom = triggerDom;
+    const during = ui5Look({ compact: true });
+    expect(during).toContain('Button #listReportFilter-btnGo "Go"');
+    expect(during).not.toContain('Button #btnGo "Go"');
+    // Closed: the page's Go is #btnGo again, as the agent read it before the popup.
+    popupGo.dom = null;
+    popupTrigger.dom = null;
+    const after = ui5Look({ compact: true });
+    expect(after).toContain('Button #btnGo "Go"');
+    expect(after).toContain('Button #trigger "Standard"');
+    expect(after).not.toContain("listReportFilter-btnGo");
+    expect(ui5Control({ handle: "btnGo", op: "facts" }).id).toBe("app--listReportFilter-btnGo");
   });
 });
 
@@ -224,6 +256,23 @@ test("a batch goes on to a step whose id the next screen shows, short or whole",
   const view = `FIORI  App-display  system S4D/100  user U\nPAGE Items (#App-display)\nButton #btnGo "Go"\nInput #Customer "Customer":`;
   for (const id of ["btnGo", "#btnGo", GO, "SmartFilterBar-btnGo", `${LR}.SmartFilterBar-filterItemControl_BASIC-Customer`]) expect([id, idOn(view, id)]).toEqual([id, true]);
   for (const id of ["tnGo", "Go", "Customers"]) expect([id, idOn(view, id)]).toEqual([id, false]);
+});
+
+/** The view of the live test of 2026-11-23 (S/4 2025) after its call 48, laid out as it was (test/fixtures/fiori-views.ts). */
+const VIEWS: Record<string, string> = { "048": soListAfterTile };
+const live = (n: string): string => VIEWS[n] ?? "";
+
+describe("Batch: an id of a Fiori view, sent without #", () => {
+  test("after a tile press the next step's id is on the new app (live #48)", () => {
+    const v = live("048");
+    expect(idOn(v, "SalesOrder-inner")).toBe(true);
+    expect(idOn(v, "#SalesOrder-inner")).toBe(true);
+    expect(idOn(v, "SalesOrderManage-btnSearch")).toBe(true);
+    // The full id, or a longer tail of it, names the same control (the driver finds it by any tail).
+    expect(idOn(v, "cus.sd.salesorderv2.manage::SalesOrderManageList--fe::FilterBar::SalesOrderManage::FilterField::SalesOrder-inner")).toBe(true);
+    expect(idOn(v, "Supplier-inner")).toBe(false);
+    expect(idOn(v, "Order-inner")).toBe(false);
+  });
 });
 
 /** A list report's table with rows and their cells; `tables` of them, each with its own rows. */

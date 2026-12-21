@@ -313,7 +313,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
 });
 
 describe("the driver: a key goes to the first Web GUI frame wherever the focus is (SAP-10)", () => {
-  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori/key-frame-chrome.test.ts
+  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori/launchpad-frames-chrome.test.ts
   // shows it in Chromium), so the key is judged and pressed in the same frame: the first Web GUI frame, whether the
   // focus was in another Web GUI frame or in none. A Web Dynpro frame with the focus is the Web Dynpro driver's. Each
   // fake frame names itself when it is read or acted on.

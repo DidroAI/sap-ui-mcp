@@ -1,12 +1,15 @@
 /**
- * Object-page steps in one call (bench 2026-12-07: every Fiori edit spent a turn after Edit only to read the ids of
- * the fields it opened, and a turn after each section select to find the section in the view):
- * - a field's wrapper id (as the display view shows it) takes set, combo and check once Edit ran, and says what to
- *   do while the page is in display mode;
- * - a row id the view showed stays good after the table draws its rows anew (Edit binds it to the draft);
- * - Edit is waited for until the page is in edit mode; a section select until the section stays where it was put;
- * - the view leaves out what an object page's sticky title covers;
- * - the guard still judges Edit and Save as writes: refused with writes off, in a batch as alone.
+ * A Fiori object page: its sections, its edit mode, and the steps on it in one call.
+ * - Sections (the live test of 2026-11-23 on S/4 2025, F8): every section's title on one line, also those behind the
+ *   overflow; a section is selected, and read, by its title.
+ * - Object-page steps in one call (bench 2026-12-07: every Fiori edit spent a turn after Edit only to read the ids of
+ *   the fields it opened, and a turn after each section select to find the section in the view):
+ *   - a field's wrapper id (as the display view shows it) takes set, combo and check once Edit ran, and says what to
+ *     do while the page is in display mode;
+ *   - a row id the view showed stays good after the table draws its rows anew (Edit binds it to the draft);
+ *   - Edit is waited for until the page is in edit mode; a section select until the section stays where it was put;
+ *   - the view leaves out what an object page's sticky title covers;
+ *   - the guard still judges Edit and Save as writes: refused with writes off, in a batch as alone.
  * Synthetic UI5 (fiori-fixtures) and a fake launchpad tab; no SAP.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -382,4 +385,64 @@ describe("the guard: Edit and Save in one call are writes, refused with writes o
     expect(assessAction({ do: "press", id: "edit" }, facts("edit", "Edit")).risk).toBe("commit");
     expect(assessAction({ do: "press", id: "save" }, facts("save", "Save")).risk).toBe("commit");
   });
+});
+
+// ---- Sections (the live test of 2026-11-23, F8): tabs behind the overflow, and the SECTIONS line's titles.
+
+/** An object page with two sections; the second one's tab is in the overflow. */
+function objectPage() {
+  const calls: string[] = [];
+  let selected = "po::Item--General::Section";
+  const opl: FakeControl = new FakeControl({
+    type: "sap.uxap.ObjectPageLayout",
+    id: "po::Item--objectPage",
+    methods: {
+      getAggregation: ((n: string) => (n === "_anchorBar" ? bar : null)) as never,
+      getSelectedSection: () => selected,
+      setSelectedSection: ((s: FakeControl) => {
+        selected = s.getId();
+        calls.push(`select ${s.getId()}`);
+      }) as never,
+      scrollToSection: ((id: string) => calls.push(`scroll ${id}`)) as never,
+    },
+  });
+  const barControl = new FakeControl({ type: "sap.m.IconTabHeader", id: "po::Item--objectPage-anchBar", parent: opl });
+  const section = (key: string, title: string) => new FakeControl({ type: "sap.uxap.ObjectPageSection", id: `po::Item--${key}::Section`, isA: ["sap.uxap.ObjectPageSectionBase"], props: { title }, parent: opl });
+  const general = section("General", "General Information");
+  const flow = section("ProcessFlow", "Process Flow");
+  const anchor = (s: FakeControl, hidden = false) =>
+    new FakeControl({ type: "sap.m.IconTabFilter", id: `po::Item--objectPage-anchBar-${s.getId()}-anchor`, isA: ["sap.m.IconTabFilter"], props: { text: String(s.props.title) }, parent: barControl, hidden, methods: { getKey: () => s.getId() } });
+  const anchors = [anchor(general), anchor(flow, true)];
+  const bar = { getItems: () => anchors };
+  return { controls: [opl, barControl, ...anchors, general, flow], calls };
+}
+
+describe("F8: object-page sections", () => {
+  test("all section titles on one line, also those behind the overflow; no line per tab", () => {
+    const { controls } = objectPage();
+    installPage(controls);
+    const view = ui5Look({ compact: true });
+    expect(view).toContain('SECTIONS General Information (selected) | Process Flow  (select one by its title: {"do":"select","id":"Process Flow"})');
+    expect(view).not.toContain("IconTabFilter");
+  });
+  test("select by title or by the tab's id goes through the layout, not a click", () => {
+    const { controls, calls } = objectPage();
+    installPage(controls);
+    const facts = ui5Control({ handle: "Process Flow", op: "facts" }).facts;
+    expect(facts?.type).toBe("sap.uxap.ObjectPageSection");
+    expect(assessAction({ do: "select", id: "Process Flow" }, facts).risk).toBe("navigate");
+    expect(ui5Control({ handle: "Process Flow", op: "select" })).toMatchObject({ status: "DONE", note: 'section "Process Flow" of the object page' });
+    expect(calls).toEqual(["select po::Item--ProcessFlow::Section", "scroll po::Item--ProcessFlow::Section"]);
+    // The tab sits in the overflow (not drawn): still selected (live #26: "covered, hidden or not ready").
+    expect(ui5Control({ handle: "ProcessFlow::Section-anchor", op: "select" }).status).toBe("DONE");
+    expect(marked(controls)).toBeUndefined();
+  });
+});
+
+test("an object-page section is read by the title the SECTIONS line names", () => {
+  const sec = new FakeControl({ type: "sap.uxap.ObjectPageSection", id: "app::Obj--fe::FacetSection::GeneratedFacet3", props: { title: "Messages" }, methods: { getVisible: () => true } });
+  installPage([sec]);
+  expect(ui5Look({ compact: true, id: "Messages" })).toBe(ui5Look({ compact: true, id: "GeneratedFacet3" }));
+  expect(ui5Look({ compact: true, id: "Messages" })).not.toBe("");
+  expect(ui5Look({ compact: true, id: "Notes" })).toBe("");
 });

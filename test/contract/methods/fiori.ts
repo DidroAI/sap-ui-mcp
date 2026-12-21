@@ -32,7 +32,7 @@ function labelled(f: Field, editable: boolean, parent?: FakeControl, path?: stri
   return [label, input];
 }
 
-/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori/live2.test.ts; `bound` false: its binding gives no length. */
+/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori/table-rows.test.ts; `bound` false: its binding gives no length. */
 function table(name: string, t: Items, bound = true): FakeControl[] {
   const columns = t.columns.map((title) => ({ getVisible: () => true, getHeader: () => ({ getText: () => title }) }));
   const items: FakeControl[] = [];

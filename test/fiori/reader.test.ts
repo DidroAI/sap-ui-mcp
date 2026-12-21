@@ -1,6 +1,18 @@
+/**
+ * The Fiori reader in the page (src/fiori/ui5.ts): ui5Look writes the view, ui5Control finds a control, reads its
+ * facts for the guard and acts on it (a dropdown entry, a check box, a value help, the focus). Synthetic controls
+ * (test/helpers/fiori-fixtures.ts) on a fake page: no SAP data.
+ */
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { normalizeAction } from "../../src/core/action.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
+import { openFiori } from "../contract/methods/fiori.js";
+import { ORDER_EN } from "../contract/scenario.js";
 import { FakeControl, FakeEl, installPage, item, marked, removePage } from "../helpers/fiori-fixtures.js";
+import { texts, withTexts } from "../helpers/shown-text.js";
+
+const off = policyFromEnv({ SAP_WRITE: "off" });
 
 const VIEW = "app.demo::ObjectPage--";
 let controls: FakeControl[];
@@ -398,5 +410,125 @@ describe("ui5Look: the required mark a label carries (audit 2026-12-11)", () => 
     expect(lines).toContain('Input #Shown "Company Code": "1710" (read-only)');
     expect(lines).toContain('Input #in-Plant "Plant": "1710" (required)');
     expect(lines).toContain('SearchField #search "Plant":');
+  });
+});
+
+// ---- Findings of the live test of 2026-11-23 (S/4 2025, purchase and sales orders): an error's details, one line per
+// smart field. Synthetic pages for the reader.
+
+const inside = (child: FakeControl, parent: FakeControl) => {
+  (child.dom as FakeEl).parentElement = parent.dom;
+};
+
+describe("F3: an error's View Details", () => {
+  test("a formatted text is written as its text without the tags", () => {
+    const dialog = new FakeControl({ type: "sap.m.Dialog", id: "__dialog45", props: { title: "Error" } });
+    const details = new FakeControl({
+      type: "sap.m.FormattedText",
+      id: "__text857",
+      parent: dialog,
+      methods: { getHtmlText: () => "<p>Could not open app &quot;nonexistentApp&quot;.</p><ul><li>Reason: <strong>no target mapping</strong></li></ul>" },
+    });
+    inside(details, dialog);
+    installPage([dialog, details]);
+    expect(ui5Look({ compact: true })).toContain('FormattedText #__text857 "Could not open app "nonexistentApp". - Reason: no target mapping"');
+  });
+});
+
+describe("F6: a smart field in display mode is one line", () => {
+  test("its text, key, amount and unit on the field's line; its parts have none", () => {
+    const sf = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "po::Details--Supplier::Field", props: { value: "17300001" } });
+    const txt = new FakeControl({ type: "sap.m.Text", id: "po::Details--Supplier::Field-text", props: { text: "Example Supplies Ltd (SUPP-01)" }, parent: sf });
+    inside(txt, sf);
+    const label = new FakeControl({ type: "sap.m.Label", id: "po::Details--Supplier::Field-label", isA: ["sap.m.Label"], props: { text: "Supplier" }, methods: { getLabelFor: () => "po::Details--Supplier::Field" } });
+    const amount = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "po::Details--NetAmount::Field", props: { value: "420.00" } });
+    const unit = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "po::Details--NetAmount::Field-sfDisp", props: { value: "USD" }, parent: amount });
+    inside(unit, amount);
+    installPage([label, sf, txt, amount, unit]);
+    withTexts();
+    texts(sf, "Example Supplies Ltd (SUPP-01)");
+    texts(amount, "420.00", "USD");
+    const view = ui5Look({ compact: true });
+    expect(view).toContain('SmartField #Supplier::Field "Supplier": "Example Supplies Ltd (SUPP-01)"');
+    expect(view).toContain('SmartField #NetAmount::Field "420.00 USD"');
+    expect(view).not.toContain("Field-text");
+    expect(view).not.toContain("sfDisp");
+  });
+  test("a binding path alone is not written; a row's or field's context is", () => {
+    const filter = new FakeControl({
+      type: "sap.ui.comp.smartfilterbar.SFBMultiInput",
+      id: "lr--listReportFilter-filterItemControl_BASIC-Supplier",
+      isA: ["sap.m.InputBase"],
+      props: { value: "" },
+      methods: { getBindingInfo: ((p: string) => (p === "value" ? { parts: [{ path: "/Supplier/value", model: "fi1t3rM0d31" }] } : undefined)) as never },
+    });
+    installPage([filter]);
+    expect(ui5Look({ compact: true })).not.toContain("fi1t3rM0d31");
+    expect(ui5Look({ compact: false })).toContain("fi1t3rM0d31");
+  });
+});
+
+// ---- f4 on a field without value help answered "f4 value help of X" and NO CHANGE (field test 2026-12-13).
+
+describe("f4 on a field without value help says so and does nothing", () => {
+  const input = (id: string, help: boolean, parts: string[] = []) =>
+    new FakeControl({ type: "sap.m.Input", id, isA: ["sap.m.InputBase", "sap.m.Input"], props: { value: "", editable: true }, methods: { getShowValueHelp: () => help }, parts });
+  test("an input with value help off, a search field: NOTFIT with what to do; nothing marked", () => {
+    const plain = input("app--DocumentNumber-input", false);
+    const search = new FakeControl({ type: "sap.m.SearchField", id: "app--sTableSearch", props: { value: "" } });
+    installPage([plain, search]);
+    for (const [id, what] of [
+      ["input", "Input #input"],
+      ["sTableSearch", "SearchField #sTableSearch"],
+    ] as const) {
+      const r = ui5Control({ handle: id, op: "f4" });
+      expect([id, r.status]).toEqual([id, "NOTFIT"]);
+      expect(r.note).toBe(`${what} has no value help (a field that has one shows "(f4)"); nothing was done. Type the value: {"do":"set","id":"${id}","value":"..."}.`);
+    }
+    expect(marked([plain, search])).toBeUndefined();
+  });
+  test("a field with a value-help icon, or one that does not say (a date, a dropdown): opened as before", () => {
+    const helped = input("app--MaterialInput", true, ["vhi"]);
+    const date = new FakeControl({ type: "sap.m.DatePicker", id: "app--PostingDate", isA: ["sap.m.InputBase"], props: { value: "", editable: true } });
+    installPage([helped, date]);
+    expect(ui5Control({ handle: "MaterialInput", op: "f4" }).status).toBe("TARGET");
+    expect(marked([helped])).toBe("app--MaterialInput-vhi");
+    expect(ui5Control({ handle: "PostingDate", op: "f4" }).status).toBe("TWOSTEP");
+  });
+  test("a smart field whose input has no value help: NOTFIT; the driver sends no key", async () => {
+    const inner = input("app--houseBankInput-input", false);
+    const smart = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "app--fin.ar.payment.post.houseBankInput", props: { value: "", editable: true }, methods: { getInnerControls: () => [inner] } });
+    installPage([smart, inner]);
+    expect(ui5Control({ handle: "houseBankInput", op: "f4" }).status).toBe("NOTFIT");
+    removePage();
+    const o = await openFiori(ORDER_EN, "display");
+    o.world.controls = [smart, inner];
+    o.world.draw = () => {};
+    const action = normalizeAction({ do: "f4", id: "houseBankInput" });
+    expect(decide(off, action, await o.driver.assess(action)).run).toBe(true);
+    const err = await o.driver.act(action).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(err).toContain("has no value help");
+    expect(o.sent()).toEqual([]);
+  });
+});
+
+// ---- "focus" was unknown on Fiori (bench 2026-12-07, 4 runs).
+
+describe("focus", () => {
+  test("puts the focus on the control's input: a read, and the driver does it", async () => {
+    const input = new FakeControl({ type: "sap.m.Input", id: "app--MaterialInput", isA: ["sap.m.InputBase"], props: { value: "", editable: true } });
+    installPage([input]);
+    expect(ui5Control({ handle: "MaterialInput", op: "focus" }).status).toBe("TARGET");
+    expect(marked([input])).toBe("app--MaterialInput");
+    removePage();
+    const o = await openFiori(ORDER_EN, "display");
+    o.world.controls = [input];
+    o.world.draw = () => {};
+    const action = normalizeAction({ do: "focus", id: "MaterialInput" });
+    expect(decide(off, action, await o.driver.assess(action)).run).toBe(true);
+    expect(await o.driver.act(action)).toStartWith("focus Input #MaterialInput");
   });
 });
