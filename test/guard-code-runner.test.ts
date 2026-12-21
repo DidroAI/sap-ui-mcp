@@ -214,6 +214,9 @@ describe("code runners: Execute is the user's step with writes off", () => {
     const menu: Spec = { tcode: "SESSION_MANAGER", program: "SAPLSMTR_NAVIGATION", dynpro: "0100", title: "SAP Easy Access", buttons: [], fields: [] };
     for (const t of ["SA38", "START_REPORT", "SAT", "SE30", "sa38"]) {
       refused(rated(menu, { do: "okcode", value: `/*${t}` }), `/*${t}`);
+      refused(rated(menu, { do: "okcode", value: `/* ${t}` }), `/* ${t}`);
+      refused(rated(menu, { do: "okcode", value: `/n/*${t}` }), `/n/*${t}`);
+      refused(rated(menu, { do: "okcode", value: `/o /* ${t}` }), `/o /* ${t}`);
       runs(rated(menu, { do: "okcode", value: `/n${t}` }), `/n${t}`);
     }
     const [[, a, r]] = rated(menu, { do: "okcode", value: "/*SA38" }) as [[string, Action, Assessment]];

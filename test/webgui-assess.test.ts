@@ -1216,3 +1216,76 @@ describe("assess: reads refused by their labels in the field test run under writ
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[9]" }, display)).toBe("navigate");
   });
 });
+
+describe("assess: combined write+logoff controls and updating popup selection screens (SAP-222)", () => {
+  test("buttons and menu entries that both save and log off are refused via ActionError", () => {
+    const view = [
+      "TRANSACTION ZTEST  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Edit Order"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      "wnd[0]/tbar[0]/btn[11]  button  Log Off (Ctrl+S)",
+      "wnd[0]/tbar[1]/btn[20]  button  Save and Log Off",
+      "wnd[0]/tbar[1]/btn[21]  button  Save and Log Off (Ctrl+S)",
+      "wnd[0]/tbar[1]/btn[22]  button  Log Off",
+    ].join("\n");
+    const menus = [
+      { sid: "wnd[0]/mbar/menu[5]", text: "System", key: "" },
+      { sid: "wnd[0]/mbar/menu[5]/menu[0]", text: "Save and Log Off", key: "" },
+      { sid: "wnd[0]/mbar/menu[5]/menu[1]", text: "Log Off", key: "Ctrl+S" },
+      { sid: "wnd[0]/mbar/menu[5]/menu[2]", text: "Log Off", key: "" },
+    ];
+    for (const id of ["wnd[0]/tbar[0]/btn[11]", "wnd[0]/tbar[1]/btn[20]", "wnd[0]/tbar[1]/btn[21]"]) {
+      expect(() => assessAction({ do: "press", id }, view, menus, EN)).toThrow(/separate steps/);
+    }
+    expect(assessAction({ do: "press", id: "wnd[0]/tbar[1]/btn[22]" }, view, menus, EN)).toMatchObject({ risk: "commit", closes: true });
+    expect(() => assessAction({ do: "select", id: "wnd[0]/mbar/menu[5]/menu[0]" }, view, menus, EN)).toThrow(/separate steps/);
+    expect(() => assessAction({ do: "select", id: "wnd[0]/mbar/menu[5]/menu[1]" }, view, menus, EN)).toThrow(/separate steps/);
+    expect(assessAction({ do: "select", id: "wnd[0]/mbar/menu[5]/menu[2]" }, view, menus, EN)).toMatchObject({ risk: "commit", closes: true });
+
+    const popup = [
+      "TRANSACTION ZTEST  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Edit Order"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      'WINDOW wnd[1]  "Confirm"',
+      'wnd[1]/usr/txtMSG  label  "Save changes and log off?"',
+      "wnd[1]/usr/btnYES  button  Yes",
+      "wnd[1]/usr/btnNO  button  Cancel",
+    ].join("\n");
+    expect(() => assessAction({ do: "press", id: "wnd[1]/usr/btnYES" }, popup, [], EN)).toThrow(/separate steps/);
+    expect(() => assessAction({ do: "key", key: "Enter" }, popup, [], EN)).toThrow(/separate steps/);
+  });
+
+  test("updating popup selection screen: F8 button/key and Enter button/key are commit", () => {
+    const withButtons = [
+      "TRANSACTION ZUPD  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Display Overview"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      'WINDOW wnd[1]  "Update Material Prices"',
+      'wnd[1]/usr/btn%_P_MAT_%_APP_%-VALU_PUSH  button  Multiple Selection',
+      'wnd[1]/usr/ctxtP_MAT-LOW  field  Material = "MAT1"  (edit)',
+      'wnd[1]/usr/chkP_TEST  checkbox  [ ] Test run',
+      "wnd[1]/tbar[0]/btn[8]  button  Execute (F8)",
+      "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)",
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+    const noButtons = [
+      "TRANSACTION ZUPD  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Display Overview"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      'WINDOW wnd[1]  "Update Material Prices"',
+      'wnd[1]/usr/btn%_P_MAT_%_APP_%-VALU_PUSH  button  Multiple Selection',
+      'wnd[1]/usr/ctxtP_MAT-LOW  field  Material = "MAT1"  (edit)',
+      'wnd[1]/usr/chkP_TEST  checkbox  [ ] Test run',
+    ].join("\n");
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[8]" }, withButtons)).toBe("commit");
+    expect(risk({ do: "key", key: "F8" }, withButtons)).toBe("commit");
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, withButtons)).toBe("commit");
+    expect(risk({ do: "key", key: "F8" }, noButtons)).toBe("commit");
+    expect(risk({ do: "key", key: "Enter" }, noButtons)).toBe("commit");
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, withButtons)).toBe("navigate");
+    // Read-only test run checked on a benign popup selection still runs.
+    const testRun = withButtons.replace('WINDOW wnd[1]  "Update Material Prices"', 'WINDOW wnd[1]  "Find Materials"').replace("[ ] Test run", "[x] Test run");
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[8]" }, testRun)).toBe("navigate");
+    expect(risk({ do: "key", key: "F8" }, testRun)).toBe("navigate");
+  });
+});

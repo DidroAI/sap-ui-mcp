@@ -24,7 +24,7 @@
  * Only the main window: a popup over these screens (Program Attributes, Register Developer) is judged as any popup.
  */
 import type { Action, Assessment } from "./types.js";
-import { visible } from "./words.js";
+import { okcodeStart, visible } from "./words.js";
 
 /** Programs that run code, and whether their F8 with no words is Execute (not on SE24's and SE80's, where it may only open a test screen). */
 const PROGRAMS: Readonly<Record<string, { where: string; f8: boolean }>> = {
@@ -123,8 +123,8 @@ export function runsCode(s: RunnerScreen, inv: Invoked, action?: Action): boolea
  */
 export function codeRun(s: RunnerScreen, action: Action, inv: Invoked | undefined): Assessment | undefined {
   if (action.do === "okcode") {
-    const t = /^\/\*([A-Z0-9_]+)$/.exec(up(visible(String(action.value ?? ""))))?.[1];
-    const where = t ? SKIP_RUNS[t] : undefined;
+    const { starts, name } = okcodeStart(String(action.value ?? ""));
+    const where = starts.includes("/*") ? SKIP_RUNS[name] : undefined;
     if (where) return { risk: "commit", reason: `"/*" skips ${where} with Enter, which runs ABAP code (the program named there) the server cannot judge, which may write`, editing: false };
   }
   const where = codeRunner(s);
