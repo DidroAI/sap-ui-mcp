@@ -251,7 +251,9 @@ read them offline.
 - Setup does not work: run `npx -y sap-ui-automation doctor`, read the
   [FAQ](docs/faq.md), then open a
   [setup problem](https://github.com/DidroAI/sap-ui-mcp/issues/new?template=setup_problem.yml).
-- Bugs and ideas: [issues](https://github.com/DidroAI/sap-ui-mcp/issues/new/choose).
+- Bugs and feature requests: [issues](https://github.com/DidroAI/sap-ui-mcp/issues/new/choose).
+- Ideas, questions and feedback:
+  [discussions](https://github.com/DidroAI/sap-ui-mcp/discussions).
   Leave real SAP data out.
 - Security issues: privately, as [SECURITY.md](SECURITY.md) says.
 - Code: [CONTRIBUTING.md](CONTRIBUTING.md). The tests run without an SAP
