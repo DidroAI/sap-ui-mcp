@@ -159,8 +159,8 @@ async function walk(dir: string, bad: LibraryEntry[], found: { dir: string; d: D
     if (kindOf(d.name)) found.push({ dir, d });
     if (!d.isDirectory() || SKIP_DIRS.has(d.name) || kindOf(d.name)) continue;
     // Its real place too: a folder made a link since it was listed, or a Windows junction, leads elsewhere.
-    const next = join(dir, d.name);
-    if ((await fullPath(next)) === join(real, d.name)) await walk(next, bad, found, true);
+    const next = join(real, d.name);
+    if ((await fullPath(next)) === next) await walk(next, bad, found, true);
   }
   return found;
 }
