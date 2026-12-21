@@ -1,3 +1,8 @@
+/**
+ * The SAP GUI scripting surface against a fake host: discovery, the look, actions and their time limits, the
+ * guard in front, doctor and closing; a radio button and F4, fields SAP keeps closed, typing without reading the
+ * screen again, and an ABAP editor. No SAP GUI and no SAP data.
+ */
 import { describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
@@ -6,6 +11,7 @@ import type { DoctorEngine, DoctorLocal, Transport } from "../../src/sapgui/fact
 import { HostError } from "../../src/sapgui/host.js";
 import type { Screen, SessionsFacts } from "../../src/sapgui/facts.js";
 import { actTimeoutMs, doctor, policyCheck, sapguiSurface, SCRIPTING_OFF } from "../../src/sapgui/index.js";
+import { on, one } from "../helpers/sapgui-one-screen.js";
 import { expected, fakeHost, sessions } from "./fixtures.js";
 
 /** A host with one session that shows `screen`; it records what it was asked, with the time limit. */
@@ -447,5 +453,223 @@ describe("closing the surface", () => {
   });
   test("a host never started: nothing to do", async () => {
     await sapguiSurface({}, { platform: "win32" }).close?.();
+  });
+});
+
+// Two cells of the coverage matrix (docs/reference/coverage.md) that had no test of what the driver sends on SAP GUI
+// scripting: choosing a radio button, and F4 on a field. A synthetic screen and a host that records what it is
+// asked; the host itself needs SAP GUI and is checked live.
+describe("SAP GUI scripting: a radio button and F4 on a field", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+
+  /** An initial screen with a field that has a value help and two radio buttons, Gross chosen. */
+  const SCREEN: Screen = {
+    transaction: "ZRADIO",
+    program: "SAPMZRADIO",
+    screen: "0100",
+    language: "EN",
+    activeWindow: "wnd[0]",
+    windows: [
+      {
+        id: "wnd[0]",
+        title: "Test Report: Initial Screen",
+        controls: [
+          { id: "wnd[0]/usr/ctxtZHDR-PLANT", type: "GuiCTextField", name: "ZHDR-PLANT", text: "", label: "Plant", changeable: true },
+          { id: "wnd[0]/usr/radZHDR-GROSS", type: "GuiRadioButton", name: "ZHDR-GROSS", text: "Gross", selected: true, changeable: true },
+          { id: "wnd[0]/usr/radZHDR-NET", type: "GuiRadioButton", name: "ZHDR-NET", text: "Net", selected: false, changeable: true },
+        ],
+      },
+    ],
+  };
+
+  function host() {
+    const asked: { op: string; params: Record<string, unknown> }[] = [];
+    const transport: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        asked.push({ op, params });
+        if (op === "screen") return SCREEN as T;
+        if (op === "describe") return { found: false } as T;
+        return { done: true } as T;
+      },
+      close() {},
+    };
+    const surface = sapguiSurface({}, { platform: "win32", transport });
+    const acts = () => asked.filter((x) => x.op === "act").map((x) => x.params.action);
+    return { acts, open: () => surface.open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" }) };
+  }
+
+  describe("a radio button", () => {
+    test("the view says which radio button is chosen", async () => {
+      const d = await host().open();
+      const view = await d.look({ compact: false });
+      expect(view).toContain("wnd[0]/usr/radZHDR-GROSS  radio  [x] Gross");
+      expect(view).toContain("wnd[0]/usr/radZHDR-NET  radio  [ ] Net");
+    });
+
+    test("select on a radio button goes to the host for its full id; check with true too", async () => {
+      const { acts, open } = host();
+      const d = await open();
+      await d.act({ do: "select", id: "radZHDR-NET" });
+      expect(acts().at(-1)).toEqual({ do: "select", id: "wnd[0]/usr/radZHDR-NET" });
+      await d.act({ do: "check", id: "radZHDR-NET", value: true });
+      expect(acts().at(-1)).toMatchObject({ do: "check", id: "wnd[0]/usr/radZHDR-NET" });
+    });
+
+    test("the guard: choosing a radio button runs with writes off; Save on the same screen does not", async () => {
+      const d = await host().open();
+      const pick = { do: "select", id: "radZHDR-NET" } as const;
+      expect(decide(off, pick, await d.assess(pick)).run).toBe(true);
+      const save = { do: "key", key: 11 } as const;
+      expect(decide(off, save, await d.assess(save)).run).toBe(false);
+    });
+  });
+
+  describe("F4 on a field", () => {
+    test("f4 goes to the host for the field's full id, and is judged a read", async () => {
+      const { acts, open } = host();
+      const d = await open();
+      const f4 = { do: "f4", id: "ZHDR-PLANT" } as const;
+      const a = await d.assess(f4);
+      expect(a.risk).toBe("read");
+      expect(decide(off, f4, a).run).toBe(true);
+      await d.act(f4);
+      expect(acts().at(-1)).toEqual({ do: "f4", id: "wnd[0]/usr/ctxtZHDR-PLANT" });
+    });
+  });
+});
+
+// The three blocks below: faults first seen on a real SAP GUI (ECC 6.0, SAP GUI 8.00), played with made-up screens
+// of the same shape.
+describe("sapgui: a field SAP keeps closed is refused with the reason (FB50, live 2026-11-25)", () => {
+  const closed = (type: string, text: string) =>
+    one([
+      { id: "wnd[0]/usr/ctxtACGL_HEAD-BLDAT", type: "GuiCTextField", name: "ACGL_HEAD-BLDAT", text: "", label: "Document Date", changeable: true },
+      { id: "wnd[0]/usr/txtACGL_HEAD-BKTXT", type: "GuiTextField", name: "ACGL_HEAD-BKTXT", text: "", label: "Doc.Header Text", changeable: false },
+      { id: "wnd[0]/sbar", type: "GuiStatusbar", name: "sbar", text, messageType: type },
+    ]);
+  test("after an error: correct the field it names, then Enter; nothing is sent", async () => {
+    const { d, acts } = await on(closed("E", "Enter valid date"));
+    await expect(d.act({ do: "set", id: "txtACGL_HEAD-BKTXT", value: "X" })).rejects.toThrow('read-only now: after the error "Enter valid date" SAP keeps the other fields closed. Correct the field the message names, then Enter');
+    expect(acts).toEqual([]);
+  });
+  test("after a warning: Enter accepts it", async () => {
+    const { d } = await on(closed("W", "Check the tax code"));
+    await expect(d.act({ do: "set", id: "txtACGL_HEAD-BKTXT", value: "X" })).rejects.toThrow("Enter accepts the warning");
+  });
+  test("without a message: a display field", async () => {
+    const { d } = await on(closed("", ""));
+    await expect(d.act({ do: "set", id: "txtACGL_HEAD-BKTXT", value: "X" })).rejects.toThrow("read-only on this screen");
+  });
+  test("a field that takes input is set as before", async () => {
+    const { d, acts } = await on(closed("E", "Enter valid date"));
+    await d.act({ do: "set", id: "ctxtACGL_HEAD-BLDAT", value: "25.11.2026" });
+    expect(acts).toEqual([{ do: "set", id: "wnd[0]/usr/ctxtACGL_HEAD-BLDAT", value: "25.11.2026" }]);
+  });
+});
+
+describe("sapgui: typing into fields does not read the screen again (FB50, live 2026-11-25: 23 s for 7 cells)", () => {
+  /** A host that counts screen reads; acts change nothing it shows. */
+  async function counting(screen: Screen) {
+    let reads = 0;
+    const acts: unknown[] = [];
+    const host: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        if (op === "screen") {
+          reads++;
+          return structuredClone(screen) as T;
+        }
+        if (op === "describe") return { found: false } as T;
+        if (op === "act") acts.push(params.action);
+        return { done: true } as T;
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+    return { d, acts, reads: () => reads };
+  }
+  const form = one([
+    { id: "wnd[0]/tbar[0]/btn[11]", type: "GuiButton", name: "btn[11]", text: "Save", tip: "Save (Ctrl+S)", changeable: true },
+    { id: "wnd[0]/usr/ctxtZ-A", type: "GuiCTextField", name: "Z-A", text: "", label: "A", changeable: true },
+    { id: "wnd[0]/usr/txtZ-B", type: "GuiTextField", name: "Z-B", text: "", label: "B", changeable: true },
+  ]);
+  test("assess, set, look: one read, and the view shows what was typed", async () => {
+    const { d, reads } = await counting(form);
+    await d.assess({ do: "set", id: "ctxtZ-A", value: "1000" });
+    await d.act({ do: "set", id: "ctxtZ-A", value: "1000" });
+    const view = await d.look({ compact: true });
+    expect(view).toContain('ctxtZ-A  field  A = "1000"');
+    await d.assess({ do: "set", id: "txtZ-B", value: "x" });
+    await d.act({ do: "set", id: "txtZ-B", value: "x" });
+    expect(await d.look({ compact: true })).toContain('txtZ-B  field  B = "x"');
+    expect(reads()).toBe(1);
+  });
+  test("after a key or a button the screen is read again", async () => {
+    const { d, reads } = await counting(form);
+    await d.act({ do: "set", id: "ctxtZ-A", value: "1000" });
+    await d.act({ do: "key", key: 0 });
+    await d.look({ compact: true });
+    expect(reads()).toBe(2);
+    // The fake shows the field empty: the view is SAP's, not what was typed.
+    expect(await d.look({ compact: true })).toContain('ctxtZ-A  field  A = ""');
+  });
+  test("a plain look after a while reads again", async () => {
+    const { d, reads } = await counting(form);
+    await d.look({ compact: true });
+    await d.look({ compact: true });
+    expect(reads()).toBe(2);
+  });
+});
+
+describe("sapgui: an ABAP editor", () => {
+  const E = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+  const screen = one([
+    {
+      id: E,
+      type: "GuiShell",
+      name: "shell",
+      sub: "AbapEditor",
+      editor: { lineCount: 2400, first: 120, last: 121, cursorLine: 13, cursorCol: 1, lines: ["PROCESS BEFORE OUTPUT.", "MODULE x."] },
+    },
+  ]);
+  test("the editor prints line N", async () => {
+    const { d } = await on(screen);
+    const view = await d.look({ compact: false });
+    expect(view).toContain(`${E}  abap-editor  2400 lines, cursor 13:1; lines 120 to 121 of 2400`);
+    expect(view).toContain("  line 120: PROCESS BEFORE OUTPUT.");
+    expect(view).toContain("  line 121: MODULE x.");
+    expect(view).toContain("  ... 2279 more lines (shown: 120 to 121; scroll for the others)");
+  });
+  test("a whole source window does not say of itself", async () => {
+    const short = one([
+      {
+        id: E,
+        type: "GuiShell",
+        name: "shell",
+        sub: "AbapEditor",
+        editor: { lineCount: 2, first: 1, last: 2, cursorLine: 1, cursorCol: 1, lines: ["REPORT z.", "WRITE 'hi'."] },
+      },
+    ]);
+    const { d } = await on(short);
+    const view = await d.look({ compact: false });
+    expect(view).toContain(`${E}  abap-editor  2 lines, cursor 1:1; lines 1 to 2`);
+    expect(view).not.toContain("of 2");
+    expect(view).toContain("  line 1: REPORT z.");
+    expect(view).toContain("  line 2: WRITE 'hi'.");
+  });
+  test("set of a line, typing at the cursor, and scroll go to the editor", async () => {
+    const { d, acts } = await on(screen);
+    await d.act({ do: "set", id: E, row: 120, value: "MODULE y." });
+    await d.act({ do: "set", id: E, value: "DATA x TYPE i." });
+    await d.act({ do: "scroll", id: E, to: 200 });
+    expect(acts).toEqual([
+      { do: "editor", id: E, row: 120, value: "MODULE y." },
+      { do: "editor", id: E, value: "DATA x TYPE i." },
+      { do: "scroll", id: E, to: 200 },
+    ]);
+  });
+  test("a line number of 0 is refused before the host", async () => {
+    const { d, acts } = await on(screen);
+    await expect(d.act({ do: "set", id: E, row: 0, value: "x" })).rejects.toThrow("the line number from 1");
+    expect(acts).toEqual([]);
   });
 });
