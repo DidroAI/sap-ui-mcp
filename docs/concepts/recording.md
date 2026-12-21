@@ -81,6 +81,8 @@ without recording.
 | `{"op":"assert","check":"status","contains":"has been saved"}` | the status bar after the last step |
 | `{"op":"assert","check":"field","id":"txtVBAK-NETWR","equals":"2.500,00"}` | a control's value. Without `equals`, `contains` or `matches`: its value now |
 | `{"op":"assert","check":"title","contains":"Overview"}` | also `transaction`, and `text` (anywhere on the screen) |
+| `{"op":"assert","check":"editable","id":"ctxtVBAK-VBELN","equals":"false"}` | also `visible` and `checked`; `statusType` is `S`, `I`, `W`, `E` or `A` |
+| `{"op":"assert","check":"cell","id":"cntlGRID1/shell","row":3,"col":"NETWR"}` | a cell of a grid or table; the recorder keeps the row by its cells, not its number |
 | `{"op":"variable","name":"order","value":"19097"}` | a value that changes between runs |
 | `{"op":"capture","name":"order","from":"status","pattern":"Order (\\d+)"}` | a value SAP produced at the last step; also from a `field` or the `title` |
 | `{"op":"note","text":"..."}` | what the last step is for (used by the exports) |
@@ -173,6 +175,44 @@ Controls that are numbered, not named (`btn[8]`, `menu[1]`, `lbl[1,13]`,
 `shell`), are never looked for elsewhere: the same number in another toolbar
 is another button. Labels are never used either: two fields can share a
 label, and acting on the wrong one is worse than failing.
+
+## Rows of a grid or table
+
+A step on a row of an ALV grid, a table control or a Fiori table keeps the
+cells that name the row (`"row": {"table": "...", "key": {"VBELN": "4711"}}`):
+up to three, enough to tell it from the other rows on show. Columns with
+another text in every row, such as a document number, come first, then the
+leftmost ones. A blank cell or a checkbox is kept only when nothing else tells
+the row apart. Columns the recording types into are left out. A replay reads
+the list and acts on the row that has those cells then, so sorting and new
+lines do not matter. The guard judges the row found.
+
+Look at `key` in the file: a row counts as the recorded one when it has these
+cells. If they miss the column that names it, add that column. If one of them
+changes from day to day (a status, an amount), take it out.
+
+A variable is not put into a row by itself, because equal text is not the same
+thing: item 10 with quantity 10. Write `${name}` in the cell when you mean it.
+Only a captured document number of five or more characters is put there for you.
+
+It never guesses. The step fails, and nothing is sent, when
+
+- no row has the cells;
+- several rows have them: add a column to `key` in the file;
+- not every row could be read (over 1,000 rows, or SAP holds the screen), so
+  another row may have them too: filter the list in a step before.
+
+Reading a table control past the rows on show scrolls it, and a scroll sends
+what was typed. So right after a step that typed a value, a replay takes the
+row where the recorded cell is, if it is the only row on show with the cells.
+Else it reads on.
+
+A secret typed in the recording, and a column whose name looks secret, are
+never in the key. When no other cells name the row, the key says `[masked]`
+for them and a replay stops at the step; `stop` says so too.
+
+Still by number: a blank row (a new line to fill), a row of a classic list
+without named columns, a button in a table row, and steps recorded before this.
 
 ## Data
 
@@ -346,11 +386,9 @@ Not run:
    that are missing, but does not propose steps to drop.
 3. **Dates and other computed values.** `${today}` and the like are not
    variables yet; a recorded date is a fixed value.
-4. **Checks on tables and lists.** A cell is checked by position (`[1,0]`).
-   "The row whose material is M-08" needs a way to name a row.
-5. **Fiori.** Field checks need the reader of the file to understand the
+4. **Fiori.** Field checks need the reader of the file to understand the
    Fiori view, or the Fiori view to move towards the common format.
-6. **Format of the view.** Replay reads facts from the text view
+5. **Format of the view.** Replay reads facts from the text view
    ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)).
    If the view changes, that file changes. A structured screen from the
    drivers would be firmer, and is a larger change to the `Driver`

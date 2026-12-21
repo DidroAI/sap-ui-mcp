@@ -88,8 +88,21 @@ sap_record {"op":"assert","session":"<test-session-id>","check":"title","contain
 ```
 
 `check` is `status`, `field`, `title`, `transaction` or `text` (anywhere on
-the screen); the value is `equals`, `contains` or `matches` (a regular
-expression). A field check without one of them takes the field's value now.
+the screen). `visible`, `editable` and `checked` are `"true"` or `"false"` for
+a control, `statusType` is the message type (`S`, `I`, `W`, `E`, `A`), and
+`cell` is one cell of a grid or table:
+
+```
+sap_record {"op":"assert","session":"<test-session-id>","check":"cell","id":"cntlGRID1/shell","row":{"VBELN":"4711"},"col":"NETWR","equals":"2.500,00"}
+```
+
+`"row"` can also be the row's number now: the recording keeps the cells that
+name it. Steps on a row do the same, so a replay finds the row after sorting
+or new lines, and fails when no row or several rows match
+([how](../concepts/recording.md#rows-of-a-grid-or-table)).
+
+The value is `equals`, `contains` or `matches` (a regular
+expression). A check on a control without one of them takes what it is now.
 A check is tried at once and refused if it does not hold, so a recording
 cannot contain a check that was false when it was made.
 
@@ -509,6 +522,11 @@ arguments (`cscript //nologo test.vbs /order:4711`), `Landed` after each step
 (no `E` or `A` message, the recorded program and screen number), `Expect` for
 each check, `Capture` for each capture, exit code 1 at the first failure.
 
+A row of an ALV grid is found by its cells (`RowOf`). A row of a table control
+is acted on where it was when recorded, and a comment says so. With a row
+number of the whole table (`"row": 12`), it is a TODO in VBS and `test.fixme`
+in Playwright.
+
 A Web GUI recording exports to VBS as well, because Web GUI carries the same
 scripting ids. A Fiori or Web Dynpro recording does not.
 
@@ -534,7 +552,7 @@ Covered: command field, typing, keys, buttons, tabs, radio buttons,
 checkboxes, double-click and value help on a control with an id. Tree nodes,
 ALV grid cells, toolbars inside controls and dropdown entries have no id of
 their own in the page (the server's driver reaches them by node key, row and column);
-those steps are written as `test.fixme` with the reason, never as a guessed
+those steps, and rows of any list, are written as `test.fixme` with the reason, never as a guessed
 click. For such tests, `replay` is the runner.
 
 **playwright-sap** ([playwright-sap.dev](https://playwright-sap.dev/)) is an

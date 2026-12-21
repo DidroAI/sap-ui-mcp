@@ -56,9 +56,32 @@ function fullId(s: Step): string | undefined {
   return id?.startsWith("wnd[") ? id : undefined;
 }
 
-function actionLines(s: Step, known: ReadonlySet<string>): string[] {
+/** `Array("VBELN", "POSNR"), Array("4711", "10")`: a row's key cells as RowOf takes them. */
+const keyArrays = (key: Record<string, string>, known: ReadonlySet<string>) =>
+  `Array(${Object.keys(key).map((k) => vbsText(k)).join(", ")}), Array(${Object.values(key).map((v) => vbsString(v, known)).join(", ")})`;
+
+/** A grid of SAP GUI (an ALV shell), whose rows RowOf reads by GetCellValue; a table control's cell is not one. */
+const isShell = (id: string) => /\/shell$/.test(id);
+
+function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
   const a = s.action;
   if (!a) return [];
+  // A row of an ALV grid named by its cells: found by them (RowOf), not by its recorded number.
+  const id0 = fullId(s);
+  if (s.row && id0 && isShell(id0) && s.row.table === id0 && (a.do === "grid" || a.do === "select" || a.do === "set")) {
+    const o = find(id0, known);
+    const row = `RowOf(${n}, ${o}, ${keyArrays(s.row.key, known)})`;
+    const col = vbsString(String(a.col ?? ""), known);
+    if (a.do === "select") return [`${o}.selectedRows = CStr(${row})`];
+    if (a.do === "set") return [`${o}.modifyCell ${row}, ${col}, ${vbsString(String(a.value ?? ""), known)}`];
+    const cell = `${o}.setCurrentCell ${row}, ${col}`;
+    if (a.how === "cell") return [cell];
+    if (a.how === "context") return [cell, `${o}.contextMenu`];
+    return [cell, a.how === "select" ? `${o}.selectedRows = CStr(${o}.currentCellRow)` : `${o}.doubleClickCurrentCell`];
+  }
+  // "row" counts in the whole table and goes before the row in the id: that cell may not be on the screen.
+  if (typeof a.row === "number" && /\[\d+,\d+\]$/.test(id0 ?? String(a.id ?? ""))) return [oneLine(`' TODO: ${human(doing(s))}: it is on row ${a.row} of the whole table, which this script does not scroll to. Replay the recording with sap-ui-automation, or write the step by hand`)];
+  if (s.row) return [oneLine(`' The recording names this row by its cells (${Object.entries(s.row.key).map(([k, v]) => `${k}=${v}`).join(", ")}); this script acts on the row where it was when recorded.`), ...actionLines({ ...s, row: undefined }, known, n)];
   if (a.do === "okcode") return [`${find("wnd[0]/tbar[0]/okcd")}.text = ${vbsString(String(a.value ?? ""), known)}`, `${find("wnd[0]")}.sendVKey 0`];
   if (a.do === "key") {
     const n = vkeyNumber(a.key);
@@ -123,9 +146,15 @@ function actionLines(s: Step, known: ReadonlySet<string>): string[] {
   }
 }
 
-function actual(c: Check | Capture, known: ReadonlySet<string>): string | undefined {
+function actual(c: Check | Capture, known: ReadonlySet<string>, n = 0): string | undefined {
   const what = "check" in c ? c.check : c.from;
   if (what === "status") return `${find("wnd[0]/sbar")}.Text`;
+  if (what === "statusType") return `${find("wnd[0]/sbar")}.MessageType`;
+  const full = c.id?.startsWith("wnd[") ? c.id : undefined;
+  if (what === "visible" && full) return `LCase(CStr(Not (session.findById(${vbsString(full, known)}, False) Is Nothing)))`;
+  if (what === "editable" && full) return `LCase(CStr(${find(full, known)}.Changeable))`;
+  if (what === "checked" && full) return `LCase(CStr(${find(full, known)}.Selected))`;
+  if (what === "cell") return full && isShell(full) && "row" in c && c.row ? `${find(full, known)}.GetCellValue(RowOf(${n}, ${find(full, known)}, ${keyArrays(c.row, known)}), ${vbsString(c.col ?? "", known)})` : undefined;
   if (what === "title") return "session.ActiveWindow.Text";
   if (what === "transaction") return "session.Info.Transaction";
   if (what === "field" && c.id?.startsWith("wnd[")) return "type" in c && (c.type === "checkbox" || c.type === "radio") ? `LCase(CStr(${find(c.id, known)}.Selected))` : `${find(c.id, known)}.Text`;
@@ -242,13 +271,38 @@ Function NodeText(tree, k)
    On Error GoTo 0
 End Function
 
-Function NodeKey(tree, wanted)
+__ROWOF__Function NodeKey(tree, wanted)
    NodeKey = wanted
    For Each k In tree.GetAllNodeKeys
       If Trim(k) = Trim(wanted) Then NodeKey = k
    Next
 End Function
 `;
+
+/** Finds the one row of an ALV grid whose cells are these: every row read (shown a page at a time, so it loads), none or several fails the step. */
+const ROW_OF = `Function RowOf(n, grid, cols, vals)
+   RowOf = -1
+   hits = 0
+   For i = 0 To grid.RowCount - 1
+      If grid.VisibleRowCount > 0 Then
+         If i Mod grid.VisibleRowCount = 0 Then grid.firstVisibleRow = i
+      End If
+      ok = True
+      For k = 0 To UBound(cols)
+         If Trim(grid.GetCellValue(i, cols(k))) <> Trim(vals(k)) Then ok = False
+      Next
+      If ok Then
+         hits = hits + 1
+         RowOf = i
+      End If
+   Next
+   If hits <> 1 Then Fail n, hits & " rows of the grid have " & Join(cols, ", ") & " = " & Join(vals, ", ") & ", one expected"
+End Function
+
+`;
+
+/** Does the script find a grid row by its cells? */
+const usesRowOf = (test: SapTest) => test.steps.some((s) => (s.row && isShell(s.row.table)) || (s.expect ?? []).some((c) => c.check === "cell" && isShell(c.id ?? "")));
 
 export function exportVbs(test: SapTest): string {
   refuseUnmapped(test);
@@ -262,7 +316,7 @@ export function exportVbs(test: SapTest): string {
     `' Run in SAP GUI (Customize Local Layout > Script Recording and Playback), or:`,
     `'   cscript //nologo this.vbs${Object.keys(test.variables).map((k) => ` /${k}:<value>`).join("")}`,
     "",
-    HEADER,
+    HEADER.replace("__ROWOF__", usesRowOf(test) ? ROW_OF : ""),
   ];
   const vars = Object.entries(test.variables);
   // The names a text may read: the variables, then each value once a step has captured it.
@@ -282,7 +336,7 @@ export function exportVbs(test: SapTest): string {
   test.steps.forEach((s, i) => {
     const n = i + 1;
     out.push(oneLine(`' ${n}. ${human(doing(s))}${s.note ? ` (${s.note})` : ""}`));
-    out.push(...actionLines(s, known));
+    out.push(...actionLines(s, known, n));
     if (s.action) out.push(`Landed ${n}, ${vbsText(s.after?.program ?? "")}, ${vbsText(s.after?.screen ?? "")}`);
     for (const c of s.capture ?? []) {
       const a = actual(c, known);
@@ -290,8 +344,8 @@ export function exportVbs(test: SapTest): string {
       if (a) known.add(c.var);
     }
     for (const c of s.expect ?? []) {
-      const a = actual(c, known);
-      const name = c.check === "field" ? (c.label ?? c.id ?? "field") : c.check;
+      const a = actual(c, known, n);
+      const name = c.check === "field" || c.check === "visible" || c.check === "editable" || c.check === "checked" ? `${c.label ?? c.id ?? "field"}${c.check === "field" ? "" : ` ${c.check}`}` : c.check === "cell" ? `column ${c.col ?? ""}` : c.check;
       out.push(a ? `Expect ${n}, ${vbsString(name, known)}, ${a}, ${vbsText(c.op)}, ${vbsString(c.value, known)}` : oneLine(`' TODO: check not exported (${c.check} ${c.op} "${c.value}"): SAP GUI scripting has no equivalent, or the id is not a full id`));
     }
     out.push("");

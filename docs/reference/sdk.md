@@ -186,6 +186,8 @@ counted from 0.
 | `state(range?)` | `Promise<GridState>` | the rows on screen, or rows `from` to `to` (the control is scrolled there): `{ found, id, columns, titles, total?, rows, text }`, each row `{ n, cells, text }`. A missing control (`ActionError` starting with `No control `) returns `found: false`; other errors (`Drift`, a closed session) are rethrown |
 | `rowCount()` | `Promise<number \| undefined>` | the number of rows the control says it has; undefined when it does not say |
 | `cell(row, col)` | `Promise<string>` | one cell's text, by row and column id or title. A row not on screen is scrolled to. Throws an `Error` for a row or column it does not have; the message lists the columns |
+| `row(key)` | `RowLocator` | the row whose cells are these ([below](#rowlocator)): `sap.grid(id).row({ VBELN: "4711" })` |
+| `where(key)` | `Promise<RowsFound>` | the numbers of every row with these cells: `{ found, rows, read, total?, complete }`; `complete` is `false` when not every row could be read |
 | `selectRow(row)` | `Promise<string>` | selects a row |
 | `double(row, col)` | `Promise<string>` | double-clicks a cell; on most reports it opens the document behind it |
 | `setCell(row, col, value)` | `Promise<string>` | types into a cell of a grid that takes input |
@@ -193,6 +195,30 @@ counted from 0.
 
 On a table control, SAP draws empty lines to fill the visible area, and the count may
 include them. Check the rows you expect with `cell` or `toContainText` instead.
+
+## RowLocator
+
+What `sap.grid(id).row({ VBELN: "4711", POSNR: "10" })` returns: a row named by
+its cells, by column id or title. The text is the whole cell as the view shows
+it. The row is looked for each time it is used, so it is the same row after
+sorting or new lines. No row, several rows, or a list too long to read whole
+(the first 1,000 rows): an `Error` that says so, and nothing is done. Looking
+for a row reads the whole list. In a table control that scrolls it, which sends
+what was typed before.
+
+| Member | Returns | Does |
+| --- | --- | --- |
+| `kind` | `"row"` | what kind of locator it is |
+| `grid` | `GridLocator` | the grid or table it is a row of |
+| `key` | object | the cells it was given |
+| `toString()` | string | `row VBELN=4711 of grid <id>` |
+| `index()` | `Promise<number>` | the row's number now |
+| `count()` | `Promise<number>` | how many of the rows read have these cells |
+| `cell(col)` | `Promise<string>` | one cell of the row |
+| `select()` | `Promise<string>` | selects the row |
+| `double(col)` | `Promise<string>` | double-clicks one of its cells |
+| `setCell(col, value)` | `Promise<string>` | types into one of its cells |
+| `act(action)` | `Promise<string>` | any action on the row, through the guard: `id` defaults to the grid's, `row` is the row's number now |
 
 ## StatusLocator
 

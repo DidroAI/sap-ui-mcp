@@ -217,15 +217,15 @@ export function tidy(original: SapTest, options: TidyOptions = {}): TidyResult {
     const st = x.s.after?.status?.text ?? "";
     for (const m of st.matchAll(/(?<![A-Za-z0-9])\d{5,}(?![A-Za-z0-9])/g)) {
       const n = m[0];
-      const uses = (y: Step) => JSON.stringify(y.action ?? {}).includes(n) || (y.expect ?? []).some((c) => c.value.includes(n));
+      const uses = (y: Step) => JSON.stringify(y.action ?? {}).includes(n) || Object.values(y.row?.key ?? {}).includes(n) || (y.expect ?? []).some((c) => c.value.includes(n));
       if (!items.slice(i + 1).some((y) => uses(y.s))) continue;
       const word = /([A-Za-z][A-Za-z0-9]*)\s*$/.exec(st.slice(0, m.index))?.[1];
       const name = nameFrom(word, undefined, taken);
       const pattern = word ? `${reEscape(word)} (\\d+)` : "(\\d{5,})";
       (x.s.capture ??= []).push({ var: name, from: "status", pattern });
       test.variables[name] = { value: n, description: `read from the status bar after this step at every run (tidy)` };
-      parametriseStep(x.s, name, n, { actions: false });
-      for (const y of items.slice(i + 1)) parametriseStep(y.s, name, n);
+      parametriseStep(x.s, name, n, { actions: false, captured: true });
+      for (const y of items.slice(i + 1)) parametriseStep(y.s, name, n, { actions: true, captured: true });
       log.push(`step ${x.n}: captured \${${name}} from the status bar (/${pattern}/): later steps use ${n}, a number SAP made`);
       todo.push(`\${${name}} is read from the status bar after step ${x.n} with /${pattern}/: check that the pattern holds for the messages SAP gives there.`);
     }

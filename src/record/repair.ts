@@ -284,8 +284,8 @@ export function applyCapture(test: SapTest, index: number, repair: Repair, scree
   (step.capture ??= []).push(capture);
   test.variables[c.var] = { value: recorded, description: `read from the ${c.from === "field" ? `field ${capture.label ?? capture.id}` : c.from === "status" ? "status bar" : "window title"} after step ${index + 1} (added by a repair)` };
   // The step that produced the value still types what it typed; what it shows is the variable.
-  parametriseStep(step, c.var, recorded, { actions: false });
-  for (const later of test.steps.slice(index + 1)) parametriseStep(later, c.var, recorded);
+  parametriseStep(step, c.var, recorded, { actions: false, captured: true });
+  for (const later of test.steps.slice(index + 1)) parametriseStep(later, c.var, recorded, { actions: true, captured: true });
   return { now: got.value, recorded };
 }
 

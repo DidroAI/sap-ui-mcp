@@ -26,7 +26,8 @@ import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
-import { captureValue, evaluate } from "./checks.js";
+import { captureValue, evaluate, evaluateCell } from "./checks.js";
+import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
 import { type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
@@ -473,6 +474,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     return finish(e instanceof Abort ? e.message : `could not start: ${first(e)}`);
   }
   let failed = false;
+  // The step before typed a value and nothing sent it yet (rows.ts PlaceOptions).
+  let typed = false;
   for (const [i, step] of test.steps.entries()) {
     if (i < from - 1) continue;
     const r: StepResult = { n: i + 1, outcome: "pass", ms: 0, failures: [], warnings: [], passed: [], ...(step.note ? { note: step.note } : {}) };
@@ -538,6 +541,19 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             action = normalizeAction({ ...action, id: found.control.id });
           }
         }
+        // A row by its recorded cells: the row they name now (sorted, new lines). None or several: nothing is sent.
+        if (runs && step.row) {
+          try {
+            const placed = await placeRow((o) => driver.look(o), step, action, vars, { screen, typed });
+            action = placed.action;
+            if (placed.moved) r.warnings.push(placed.moved);
+          } catch (e) {
+            if (!(e instanceof RowNotFound)) throw e;
+            r.action = actionText(action);
+            r.failures.push(e.message);
+            throw undefined;
+          }
+        }
         r.action = actionText(screen.surface === "webdynpro" ? written : action);
         // The recording confirmed an Information popup here that SAP did not show this time: nothing to answer.
         const confirms = confirming(step, diag);
@@ -562,6 +578,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (runs) {
           const a0 = Date.now();
           await guarded(driver, policy, action, undefined, step, onWrite);
+          typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
           screen = await readNow();
         }
@@ -588,6 +605,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             break;
           }
           await guarded(driver, policy, d.action, undefined, undefined, onWrite);
+          typed = false;
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
           screen = await readNow();
           const after = await undamaged(driver, screen, action.timeout, options.pollMs);
@@ -648,7 +666,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
       }
       for (const c of step.expect ?? []) {
-        const v = evaluate(screen, c, vars);
+        const v = c.check === "cell" ? await evaluateCell((o) => driver.look(o), c, vars) : evaluate(screen, c, vars);
         (v.ok ? r.passed : r.failures).push(v.text);
         if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);

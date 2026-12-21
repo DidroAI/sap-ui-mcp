@@ -3,8 +3,10 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
+import { MAX_READ_ROWS } from "../core/reads.js";
+import { SEARCH_ROWS } from "../core/rowsearch.js";
 import type { Action } from "../core/types.js";
-import { type Control, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
+import { type Control, editableOf, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
 import type { Sap } from "./session.js";
 
 /** What a control looks like now; `found` false when it is not on the screen. */
@@ -21,10 +23,8 @@ export interface ControlState {
 
 function stateOf(c: Control | undefined, id: string): ControlState {
   if (!c) return { found: false, id };
-  // The full view ends a field's line with "(edit)" or "(read-only)"; other states follow in the same parentheses.
-  const ro = /\(read-only\b|\(disabled\b|\bread-only\)/.test(c.rest);
-  const ed = /\(edit\b/.test(c.rest);
-  return { found: true, id: c.id, type: c.type, label: c.label, value: c.value, ...(ro || ed ? { editable: ed && !ro } : {}), rest: c.rest };
+  const editable = editableOf(c);
+  return { found: true, id: c.id, type: c.type, label: c.label, value: c.value, ...(editable !== undefined ? { editable } : {}), rest: c.rest };
 }
 
 export class ControlLocator {
@@ -268,12 +268,29 @@ export class GridLocator {
    * screen is `found: false`; any other failure (Drift, a closed session) throws: it says nothing about the grid.
    */
   async state(range?: { from: number; to: number }): Promise<GridState> {
-    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
+    return parseGrid(await this.text(range), this.id);
+  }
+
+  /** The control's text as sap.look gives it; a grid not on the screen reads as the error that says so. */
+  private text(range?: { from: number; to: number }): Promise<string> {
+    return this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
       // By name: an isolated workflow gets host errors back as plain Errors that keep only name and message.
       if ((e as Error)?.name === "ActionError" && /^No control /.test((e as Error).message)) return (e as Error).message;
       throw e;
     });
-    return parseGrid(text, this.id);
+  }
+
+  /**
+   * The row whose cells are these (`{ VBELN: "4711" }`, column ids or titles), found again each time it is used:
+   * after sorting or new lines it is still that row. Several rows with these cells: refused, never a guess.
+   */
+  row(key: RowKey): RowLocator {
+    return new RowLocator(this, key);
+  }
+
+  /** The numbers of the rows whose cells are these (see rowsWhere). */
+  where(key: RowKey): Promise<RowsFound> {
+    return rowsWhere((range) => this.text(range), this.id, key);
   }
 
   async rowCount(): Promise<number | undefined> {
@@ -285,15 +302,20 @@ export class GridLocator {
     // A row already on screen is read as it is: asking for a range scrolls, a round trip of seconds on Web GUI.
     let g = await this.state();
     let r = g.rows.find((x) => x.n === row);
+    const asked = !r;
     if (!r) {
       g = await this.state({ from: row, to: row });
       r = g.rows.find((x) => x.n === row);
     }
     if (!r) throw new Error(`${this} has no row ${row}.`);
-    const want = col.toLowerCase();
-    let i = g.columns.findIndex((c) => c.toLowerCase() === want || c.toLowerCase() === want.replace(/^[a-z]+/, ""));
-    if (i < 0) i = g.titles.findIndex((c) => c.toLowerCase() === want);
+    const i = columnOf(g, col);
     if (i >= 0) return r.cells[i] ?? "";
+    // A compact view leaves out columns (past the first 15, blank in the rows shown): a read of rows has them all.
+    if (!asked) {
+      g = await this.state({ from: row, to: row });
+      const j = columnOf(g, col);
+      if (j >= 0) return g.rows.find((x) => x.n === row)?.cells[j] ?? "";
+    }
     throw new Error(`${this} has no column "${col}" (columns: ${[...g.columns, ...g.titles].join(", ") || "none named"}).`);
   }
 
@@ -314,6 +336,185 @@ export class GridLocator {
   }
   scroll(to: number | string): Promise<string> {
     return this.sap.scroll(this.id, to);
+  }
+}
+
+/** A row named by its cells: column id or title -> the cell's whole text. */
+export type RowKey = Record<string, string>;
+
+/** `VBELN=4711, POSNR=10`: a key as the answers say it. */
+export const keyText = (key: RowKey): string =>
+  Object.entries(key)
+    .map(([k, v]) => `${k}=${v || '""'}`)
+    .join(", ");
+
+/** The column a name means: its id (a table control's with or without the cell's type prefix), else its title; -1 for none. */
+export function columnOf(g: GridState, col: string): number {
+  const want = col.toLowerCase();
+  const bare = col.replace(/^[a-z]+(?=[A-Z0-9_])/, "").toLowerCase();
+  const i = g.columns.findIndex((c) => !!c && (c.toLowerCase() === want || c.toLowerCase() === bare));
+  return i >= 0 ? i : g.titles.findIndex((c) => c.toLowerCase() === want);
+}
+
+/** What rowsWhere read: the rows whose cells are the key's, and whether every row of the control was read. */
+export interface RowsFound {
+  /** False when the control is not on the screen. */
+  found: boolean;
+  /** The numbers of the rows that match, from 0 as the view numbers them (in the whole control). */
+  rows: number[];
+  /** How many rows were read. */
+  read: number;
+  /** How many rows the control has, when it says so. */
+  total?: number;
+  /** Every row was read: no match, or one, says so of the whole control. */
+  complete: boolean;
+}
+
+/** How rowsWhere reads. */
+export interface RowsOptions {
+  /**
+   * The row an action names by its place, from the first read, while a value typed before it is not sent yet. When it
+   * is the only row on show that matches, it is the answer: reading on would scroll, and the scroll would send the value.
+   */
+  at?: (text: string) => number | undefined;
+}
+
+/** The rows a view says are blank: a table control's "rows 4 to 9: (empty)", and "Rows 4 to 29 hold nothing" under a read of rows. */
+function blankRows(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/^ {2}rows? (\d+)(?: to (\d+))?: \(empty\)$|\brows (\d+) to (\d+) hold nothing/gim)) {
+    const from = Number(m[1] ?? m[3]);
+    for (let n = from; n <= Number(m[2] ?? m[4] ?? from) && n < SEARCH_ROWS; n++) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * The rows of control `id` whose cells are the key's (whole text, blanks around ignored). Reads the rows on the
+ * screen, then on from the first row not read yet (a read scrolls the control; a table control goes back) until
+ * every row is read, or SEARCH_ROWS of them, or a read gives no new row (SAP held the screen). `read(range)` reads
+ * the control, as sap.look with "id" and "rows" does. Throws when the key names a column the control does not have.
+ */
+export async function rowsWhere(read: (range?: { from: number; to: number }) => Promise<string>, id: string, key: RowKey, options: RowsOptions = {}): Promise<RowsFound> {
+  const text = await read();
+  const first = parseGrid(text, id);
+  if (!first.found) return { found: false, rows: [], read: 0, complete: false };
+  const want = Object.entries(key);
+  const match = new Set<number>();
+  const seen = new Set<number>();
+  const had = new Set<string>();
+  let total = first.total;
+  // Each page by its own columns: a view leaves out a column that is empty in the rows it shows.
+  const take = (g: GridState, ranged: boolean): number => {
+    const idx = want.map(([col, v]) => [columnOf(g, col), v.trim()] as const);
+    // A column a page before had, and this one names no cell of, is blank in its rows.
+    const missing = want.find(([col], k) => (idx[k]?.[0] ?? -1) < 0 && !had.has(col))?.[0];
+    want.forEach(([col], k) => (idx[k]?.[0] ?? -1) >= 0 && had.add(col));
+    if (missing !== undefined && ranged && g.rows.length) throw new Error(`${id} has no column "${missing}" (columns: ${[...g.columns, ...g.titles].filter(Boolean).join(", ") || "none named"})`);
+    const before = seen.size;
+    // Rows shown without a column of the key are not read yet: a read of rows shows every column.
+    if (missing === undefined)
+      for (const r of g.rows) {
+        seen.add(r.n);
+        if (idx.every(([i, v]) => (r.cells[i] ?? "").trim() === v)) match.add(r.n);
+      }
+    const blank = blankRows(g.text);
+    for (const n of blank) seen.add(n);
+    return seen.size - before;
+  };
+  take(first, false);
+  const place = options.at?.(text);
+  if (place !== undefined && match.size === 1 && match.has(place)) return { found: true, rows: [place], read: seen.size, ...(total !== undefined ? { total } : {}), complete: true };
+  const next = () => {
+    let n = 0;
+    while (seen.has(n)) n++;
+    return n;
+  };
+  const all = () => total !== undefined && next() >= total;
+  let ended = false;
+  for (let from = next(); !all() && from < SEARCH_ROWS; from = next()) {
+    const text = await read({ from, to: Math.min(from + MAX_READ_ROWS, SEARCH_ROWS) - 1 });
+    const page = parseGrid(text, id);
+    if (!page.found) break;
+    total ??= page.total;
+    const got = take(page, true);
+    if (got && seen.has(from)) continue;
+    // Nothing more came, and nothing said not read: the end of the control, when it gives no count, or when its count
+    // is over the rows read by the total lines it draws (a Fiori analytical table counts them).
+    const totals = page.text.match(/^ {2}total\b/gm)?.length ?? 0;
+    ended = !got && !/\bnot read\b/.test(text) && (total === undefined || total - next() <= totals);
+    break;
+  }
+  return { found: true, rows: [...match].sort((x, y) => x - y), read: seen.size, ...(total !== undefined ? { total } : {}), complete: ended || all() };
+}
+
+/**
+ * The one row a key names, or an error that says why there is none: no row, several, or rows that could not be read
+ * (another one may have the same cells). Never a guess.
+ */
+export function oneRow(f: RowsFound, id: string, key: RowKey): number {
+  const k = keyText(key);
+  const [n] = f.rows;
+  if (!f.found) throw new Error(`${id} is not on the screen, so the row with ${k} could not be looked for`);
+  if (f.rows.length > 1) throw new Error(`rows ${f.rows.slice(0, 10).join(", ")}${f.rows.length > 10 ? ", ..." : ""} of ${id} all have ${k}: one row is needed. Add a column to the cells that name it`);
+  if (n !== undefined && f.complete) return n;
+  const some = `${f.read}${f.total !== undefined ? ` of its ${f.total}` : ""} rows`;
+  if (n === undefined) throw new Error(`no row of ${id} has ${k}${f.complete ? "" : ` among the ${some} that could be read. Narrow the list first (a filter, the selection)`}`);
+  throw new Error(`row ${n} of ${id} has ${k}, but only ${some} could be read and another may have them too. Narrow the list first (a filter, the selection)`);
+}
+
+/**
+ * A row of a grid or table named by its cells (`sap.grid(id).row({ MATNR: "M-08" })`). Found fresh each time it is
+ * used, so it is the same row after sorting or new lines; an action on it runs through the guard with that row's
+ * number. No row or several rows with these cells: an error, nothing is done.
+ */
+export class RowLocator {
+  readonly kind = "row";
+  constructor(
+    readonly grid: GridLocator,
+    readonly key: RowKey,
+  ) {}
+
+  toString(): string {
+    return `row ${keyText(this.key)} of ${this.grid}`;
+  }
+
+  /** The row's number now (from 0, in the whole control). Throws when no row or several rows have these cells. */
+  async index(): Promise<number> {
+    const f = await this.grid.where(this.key);
+    try {
+      return oneRow(f, `${this.grid}`, this.key);
+    } catch (e) {
+      throw new Error(`${(e as Error).message}. Nothing was done.`);
+    }
+  }
+
+  /** How many rows have these cells (among the rows read: see rowsWhere). */
+  async count(): Promise<number> {
+    return this.grid.sap.asks(async () => (await this.grid.where(this.key)).rows.length);
+  }
+
+  /** One cell of the row, by column id or title. */
+  async cell(col: string): Promise<string> {
+    return this.grid.cell(await this.index(), col);
+  }
+
+  /** Any action on the row: `id` defaults to the grid's; "row" is the row's number now. */
+  async act(action: Action): Promise<string> {
+    const row = await this.index();
+    return this.grid.sap.act({ ...action, id: action.id ?? this.grid.id, row });
+  }
+  /** Selects the row. */
+  select(): Promise<string> {
+    return this.act({ do: "select" });
+  }
+  /** Double-clicks one of its cells (opens the document behind it on most reports). */
+  double(col: string): Promise<string> {
+    return this.act({ do: "grid", col, how: "double" });
+  }
+  /** Types into one of its cells. */
+  setCell(col: string, value: string): Promise<string> {
+    return this.act({ do: "set", col, value });
   }
 }
 

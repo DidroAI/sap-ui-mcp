@@ -123,6 +123,10 @@ the real number of rows. For a table control, check the rows you expect
 instead, with `cell(row, col)` or `toContainText`.
 :::
 
+`sap.grid(id).row({ VBELN: "4711" })` names a row by its cells instead of its
+number: `.cell(col)`, `.select()`, `.double(col)`. No row or several rows with
+those cells is an error, and nothing is done.
+
 ## Steps, and screens SAP shows for some data only
 
 These helpers make a script read like the test a person would write. The

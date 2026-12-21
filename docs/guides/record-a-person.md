@@ -135,9 +135,10 @@ before and after each step is read as for an agent's step.
 
 Each step is marked `"observed": true`.
 
-A grid cell is recorded by its row (from 0) and its column id, read from
-the screen before the step (on a grid scrolled sideways, by the column's
-place). Scrolling a grid is not a step: the replay scrolls to the row it
+A grid cell is recorded by its row and its column id, read from the screen
+before the step (on a grid scrolled sideways, by the column's place). The row
+is kept [by its cells](../concepts/recording.md#rows-of-a-grid-or-table), so a
+replay finds it after sorting or new lines. Scrolling a grid is not a step: the replay scrolls to the row it
 acts on. With writes off, a replay opens a context menu and chooses an
 entry of a grid's menu by ALV's own function code for showing something
 (`&FIND`, `&FILTER`, `&SORT_ASC`) when its text does not write; any other
