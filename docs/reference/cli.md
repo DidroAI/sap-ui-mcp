@@ -29,6 +29,7 @@ sap-ui-automation <command> [options]
 | [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
 | [`export`](#export) | writes a recorded test in another format | 0 |
 | [`import`](#import) | turns a SAP GUI recorder script (`.vbs`) into a recorded test | 0; 1 for a line it cannot map |
+| [`checks`](#checks) | lists the checks proposed when a person recording stopped; `--accept` adds them | 0 |
 | [`library`](#library) | writes one HTML page that lists your recordings and workflows | 0; 2 for an unknown option |
 | `--help`, `-h`, `help` | the usage and the main settings | 0 |
 | `--version`, `-v` | the version | 0 |
@@ -420,6 +421,21 @@ A line it cannot map stops the import with its line number. A loop or an
 `If` block is left out, and the command prints its lines (on stderr with
 `--out -`). It prints the path written and the number of steps. A
 password is never imported.
+
+## checks
+
+```sh
+sap-ui-automation checks <file> [--accept all|1,3]
+```
+
+Lists the checks proposed when a person recording stopped
+([Record a person](../guides/record-a-person.md#checks-proposed-at-stop)).
+`--accept` adds them to the file: `all`, or their numbers. The others stay
+proposed. SAP is not read, and no step's action changes.
+
+| Option | Effect |
+| --- | --- |
+| `--accept all\|1,3` | add these proposed checks to the file: all, or their numbers as listed |
 
 ## library
 

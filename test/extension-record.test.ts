@@ -27,7 +27,8 @@ const record = (await import(resolve(ext, "record.js"))) as {
   RECORDING_OFF: string;
   SERVER_TOO_OLD: string;
   recordingOf(m: unknown): { state: string; name: string; steps: number; actor: string; tabId: number | null } | null;
-  recordView(s: unknown, said?: string): { hidden: boolean; on: boolean; title: string; detail: string; button: { label: string; action: string; disabled: boolean } | null };
+  recordView(s: unknown, said?: string, proposed?: unknown): { hidden: boolean; on: boolean; title: string; detail: string; button: { label: string; action: string; disabled: boolean } | null; checks?: { n: number; text: string }[]; skip?: boolean };
+  proposedOf(r: unknown): { name: string; checks: { n: number; text: string }[] } | null;
 };
 
 const WEBGUI: ExtensionTab = { tabId: 5, targetId: "T5", url: "https://sap.example/sap/bc/gui/sap/its/webgui", title: "SAP Easy Access" };
@@ -116,13 +117,26 @@ describe("the extension asks, the server answers", () => {
     expect(calls).toEqual([{ action: "stop" }]);
   });
 
+  test("accept names the recording and the checks; anything else is refused before the server sees it", async () => {
+    const { calls, ask } = await panelSetup(async () => ({ state: "off", name: "by hand", steps: 7, message: "2 checks added." }));
+    expect((await ask({ op: "record", action: "accept", name: "by hand", accept: [1, 3] })).result).toMatchObject({ message: "2 checks added." });
+    expect((await ask({ op: "record", action: "accept", name: "by hand", accept: "all" })).result).toMatchObject({ state: "off" });
+    expect((await ask({ op: "record", action: "accept", accept: "all" })).error.message).toContain("names the recording");
+    expect((await ask({ op: "record", action: "accept", name: "by hand", accept: [0] })).error.message).toContain('"all" or the numbers');
+    expect((await ask({ op: "record", action: "accept", name: "by hand", accept: "1; rm" })).error.message).toContain('"all" or the numbers');
+    expect(calls).toEqual([
+      { action: "accept", name: "by hand", accept: [1, 3] },
+      { action: "accept", name: "by hand", accept: "all" },
+    ]);
+  });
+
   test("what the server cannot do comes back as an error that says what to do", async () => {
     const { ask } = await panelSetup(async () => {
       throw new Error("Not yet: recording works in Web GUI only. This tab is Fiori.");
     });
     expect((await ask({ op: "record", action: "start", tabId: 5 })).error.message).toContain("Not yet");
     expect((await ask({ op: "record", action: "start", tabId: 9 })).error.message).toContain("not shared with the agent");
-    expect((await ask({ op: "record", action: "pause", tabId: 5 })).error.message).toContain('"start" or "stop"');
+    expect((await ask({ op: "record", action: "pause", tabId: 5 })).error.message).toContain('"start", "stop" or "accept"');
     expect((await ask({ op: "record", action: "start" })).error.message).toContain("names its tab");
     expect((await ask({ op: "logon", system: "ECC" })).error.message).toContain('Unknown request "logon"');
   });
@@ -312,6 +326,27 @@ describe("Start and Stop on the server", () => {
     ]);
   });
 
+  test("Stop answers with the proposed checks; Add checks puts the ticked ones into the file (SAP-225)", async () => {
+    const { panelRecord, person, dir } = await serverWith("webgui", false);
+    await panelRecord({ action: "start", session: "chrome:T5", name: "by hand" });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await person([{ content: "5000", post: "value/wnd[0]/usr/ctxtZORD-VBELN" }, enter, screen], { do: "set", id: "ctxtZORD-VBELN", value: "5000" }, { do: "key", key: 0 });
+    const off = await panelRecord({ action: "stop" });
+    expect(off.proposed?.map((p) => p.text)).toEqual([
+      'the window title is "Display Order 5000: Overview" after step 3',
+      'the transaction is "ZA03" after step 3',
+      'field "Order" is "5000" after step 3',
+      'field "Customer" is "2200" after step 3',
+    ]);
+    expect(off.message).toContain("Tick the checks");
+    const added = await panelRecord({ action: "accept", name: "by hand", accept: [1, 4] });
+    expect(added).toMatchObject({ state: "off", name: "by hand", steps: 3 });
+    expect(added.message).toContain("2 checks added");
+    const t = parseTest(await readFile(join(dir, "by-hand.saptest.json"), "utf8"));
+    expect(t.steps[2]?.expect?.map((c) => c.check)).toEqual(["title", "field"]);
+    expect(t.proposed).toHaveLength(2);
+  });
+
   test("with the record tools off (the default), Start and Stop record and save as before", async () => {
     const { panelRecord, person, dir, client } = await serverWith("webgui", false);
     expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("sap_record");
@@ -491,6 +526,22 @@ describe("the side panel", () => {
     expect(record.recordView({ ...base, recording, recordingDisabled: true })).toMatchObject({ on: true, button: { action: "stop", disabled: false } });
   });
 
+  test("after Stop: the proposed checks, each with a box, and one button that adds the ones ticked (SAP-225)", () => {
+    const proposed = record.proposedOf({ name: "by hand", proposed: [{ n: 1, text: "the status bar contains \"saved\"" }, { n: 2, text: "x".repeat(400) }, { n: "3", text: 4 }] });
+    expect(proposed?.checks.map((c) => c.n)).toEqual([1, 2]);
+    expect(proposed?.checks[1]?.text.length).toBeLessThanOrEqual(300);
+    expect(record.proposedOf({ name: "by hand", proposed: [] })).toBeNull();
+    expect(record.proposedOf({ name: "", proposed: [{ n: 1, text: "a" }] })).toBeNull();
+    const v = record.recordView(base, "Saved 7 steps.", proposed);
+    expect(v).toMatchObject({ hidden: false, on: false, title: "Recording saved", button: { label: "Add checks", action: "accept", disabled: false }, skip: true });
+    expect(v.detail).toContain("Saved 7 steps.");
+    expect(v.checks).toHaveLength(2);
+    // On any tab, as the answer it follows.
+    expect(record.recordView({ ...base, currentTab: null }, "Saved.", proposed).checks).toHaveLength(2);
+    // A recording started since (the agent's, perhaps) comes first.
+    expect(record.recordView({ ...base, recording: { state: "on", name: "a", steps: 0, actor: "person", tabId: 5 } }, "", proposed).button?.action).toBe("stop");
+  });
+
   test("the agent's own recording: shown, Stop left to the agent", () => {
     expect(record.recordView({ ...base, recording: { state: "on", name: "a", steps: 2, actor: "agent", tabId: 5 } })).toMatchObject({ on: true, title: "The agent is recording", button: null });
   });
@@ -517,7 +568,9 @@ describe("the side panel", () => {
 
   test("the panel draws the view, the badge follows the note, and the version is 0.5.3", () => {
     const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
-    expect(panel).toContain("recordView(s, recordSaid)");
+    expect(panel).toContain("recordView(s, recordSaid, recordProposed)");
+    // Add checks sends the ticked boxes for the recording the Stop named.
+    expect(panel).toContain('send({ cmd: "record", action, name: recordProposed.name, accept })');
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId })');
     const bg = readFileSync(resolve(ext, "background.js"), "utf8");
     expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');

@@ -49,6 +49,7 @@ export function recordHelp(): string {
   {"op":"start","name":"VA03 display order"}  from now on each sap_act that works is a step; begin with an okcode such as /nVA03. Also "description"; "replace":true records over a recording of the same name
   {"op":"watch","name":"VA03 by hand"}  records what the user does by hand in the Web GUI session, until stop: use it when the user wants to show a flow
   {"op":"assert","check":"status","contains":"saved"}  checks the screen after the last step. check: status, field (with "id"), title, transaction, text (anywhere on the screen); with "equals", "contains" or "matches" (a regular expression), or none of them: the value it has now
+  {"op":"assert","accept":"all"}  after stop: adds the checks stop proposed for a person recording ("1,3": those only); "name": another recording
   {"op":"variable","name":"order","value":"19097"}  a value that changes between runs: written \${order} wherever it was typed or expected; "description" says what it is
   {"op":"capture","name":"order","from":"status","pattern":"Order (\\\\d+)"}  a value SAP produced at the last step (a document number), for the steps after it. from: status, field (with "id"), title; the pattern's first group is the value
   {"op":"note","text":"Open the order"}  what the last step is for
@@ -162,6 +163,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         equals: z.string().optional().describe("Assert an exact match."),
         contains: z.string().optional().describe("Assert a substring match."),
         matches: z.string().optional().describe("a regular expression"),
+        accept: z.string().optional().describe('assert after stop: "all" or numbers of the checks stop proposed'),
         value: z.string().optional().describe("Recorded value to replace with the named variable."),
         from: z.enum(["status", "field", "title"]).optional(),
         pattern: z.string().optional().describe("regular expression; its first group is the value"),
@@ -218,7 +220,12 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return text(draftTest({ name: "draft", lines: done.filter(e => !("error" in e.outcome)).map(e => codeOf(e.action)) }));
             }
             case "assert": {
-              if (!a.check) return fail('assert needs "check": status, field, title, transaction or text.');
+              if (a.accept !== undefined) {
+                const name = a.name ?? last;
+                if (!name) return fail('assert with "accept" needs "name", the recording stopped (see {"op":"list"}).');
+                return text(await recorder.accept(name, a.accept));
+              }
+              if (!a.check) return fail('assert needs "check": status, field, title, transaction or text; or, after stop, "accept": "all" or the numbers of the checks stop proposed.');
               const check = a.check;
               return serial(a.session, "sap_record assert", async (at) => text(await recorder.assert(await registry.driver(at), { check, id: a.id, equals: a.equals, contains: a.contains, matches: a.matches })), READS);
             }

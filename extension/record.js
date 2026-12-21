@@ -19,11 +19,23 @@ export function recordingOf(m) {
 
 const steps = (n) => `${n} step${n === 1 ? "" : "s"}`;
 
+// The checks the server proposed at Stop ({name, proposed: [{n, text}]}, a Stop or accept reply), checked:
+// null when there are none.
+export function proposedOf(r) {
+  if (!r || typeof r.name !== "string" || !r.name || !Array.isArray(r.proposed)) return null;
+  const checks = r.proposed
+    .filter((c) => c && Number.isInteger(c.n) && c.n > 0 && typeof c.text === "string")
+    .slice(0, 20)
+    .map((c) => ({ n: c.n, text: c.text.slice(0, 300) }));
+  return checks.length ? { name: r.name.slice(0, 120), checks } : null;
+}
+
 // What the panel's recording box shows for the panel state `s` (background.js panelState).
 // `said`: the last answer to Start or Stop, shown until the next one, but never over a recording that
 // runs (the agent may have started it since).
-// Returns { hidden, on, title, detail, button: { label, action, disabled } | null }.
-export function recordView(s, said = "") {
+// `proposed`: the checks proposed at the last Stop (proposedOf), shown with a box each until added or skipped.
+// Returns { hidden, on, title, detail, button: { label, action, disabled } | null, checks?, skip? }.
+export function recordView(s, said = "", proposed = null) {
   const r = s && s.recording;
   const tab = s && s.currentTab;
   const connected = !!s && s.status === "connected";
@@ -38,6 +50,9 @@ export function recordView(s, said = "") {
       button: { label: "Stop recording", action: "stop", disabled: false },
     };
   }
+  // After Stop: the proposed checks, on any tab, as the answer they came with.
+  if (proposed && proposed.checks.length)
+    return { hidden: false, on: false, title: "Recording saved", detail: said, button: { label: "Add checks", action: "accept", disabled: false }, checks: proposed.checks, skip: true };
   // Nothing to record here: a tab that is not a shared SAP system.
   if (!tab || !tab.shared || !tab.system) return said ? { hidden: false, on: false, title: "Recording saved", detail: said, button: null } : { hidden: true, on: false, title: "", detail: "", button: null };
   const title = "Record what you do";

@@ -6,6 +6,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PanelRecordRequest, PanelRecordResult } from "../browser/extension/relay.js";
 import type { Registry } from "../core/registry.js";
+import { proposalText } from "./propose.js";
 import type { Recorder } from "./recorder.js";
 import type { RecordControls } from "./tools.js";
 
@@ -17,7 +18,7 @@ const said = (r: CallToolResult): string =>
 
 const SURFACE_NAME: Record<string, string> = { fiori: "Fiori", sapgui: "SAP GUI for Windows", webdynpro: "Web Dynpro" };
 
-/** Answers the side panel's Start and Stop. Errors say what to do instead. */
+/** Answers the side panel's Start, Stop and Add checks. Errors say what to do instead. */
 export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls): (req: PanelRecordRequest) => Promise<PanelRecordResult> {
   return async (req) => {
     if (req.action === "stop") {
@@ -27,7 +28,16 @@ export function panelRecorder(registry: Pick<Registry, "target">, recorder: Reco
       const path = recorder.file;
       const r = await controls.stop();
       if (r.isError) throw new Error(said(r));
-      return { state: "off", name: t.name, steps: t.steps.length, message: `Saved ${t.steps.length} step${t.steps.length === 1 ? "" : "s"} to ${path ?? t.name}.` };
+      const saved = `Saved ${t.steps.length} step${t.steps.length === 1 ? "" : "s"} to ${path ?? t.name}.`;
+      // The checks proposed at Stop (propose.ts), as the file holds them.
+      const proposed = (t.proposed ?? []).map((p, i) => ({ n: i + 1, text: proposalText(p) }));
+      if (!proposed.length) return { state: "off", name: t.name, steps: t.steps.length, message: saved };
+      return { state: "off", name: t.name, steps: t.steps.length, message: `${saved} Tick the checks the test should verify, then Add checks.`, proposed };
+    }
+    if (req.action === "accept") {
+      const message = await recorder.accept(req.name, req.accept);
+      const t = await recorder.load(req.name);
+      return { state: recorder.recording ? "on" : "off", name: t.name, steps: t.steps.length, message: message.split("\n")[0] ?? message };
     }
     const info = await registry.target(req.session);
     if (info.surface !== "webgui") throw new Error(`Not yet: recording works in Web GUI only. This tab is ${SURFACE_NAME[info.surface] ?? info.surface}.`);

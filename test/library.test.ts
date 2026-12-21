@@ -148,6 +148,22 @@ describe("library", () => {
     expect((await readdir(join(state, "library"))).length).toBe(1);
   });
 
+  test("checks proposed at Stop: listed with the command that adds them (SAP-225)", async () => {
+    const { dir, state } = await folder();
+    const t = recording("By hand", { actor: "person" });
+    t.proposed = [{ step: 3, expect: { check: "transaction", op: "equals", value: "ZA03" } }, { step: 3, expect: { check: "title", op: "equals", value: "<b>Display</b>" } }];
+    await writeFile(join(dir, "by-hand.saptest.json"), serializeTest(t));
+    await writeFile(join(dir, "plain.saptest.json"), serializeTest(recording("Plain")));
+    const [a, b] = (await scanLibrary(dir, state)).sort((x, y) => x.name.localeCompare(y.name));
+    expect(a?.proposed).toEqual(['the transaction is "ZA03" after step 3', 'the window title is "<b>Display</b>" after step 3']);
+    expect(b?.proposed).toBeUndefined();
+    const html = renderLibraryHtml([a as LibraryEntry, b as LibraryEntry], { dir, at: new Date(0), linkDir: "library", platform: "linux" });
+    expect(html).toContain("2 checks proposed, not added yet");
+    expect(html).toContain(esc(`sap-ui-automation checks ${shellArg(a?.file ?? "", "linux")} --accept all`));
+    expect(html).toContain("&lt;b&gt;Display&lt;/b&gt;");
+    expect(html.match(/checks proposed/g)?.length).toBe(1);
+  });
+
   test("every text from a file is escaped: a name with <script> stays text", async () => {
     const { dir, state } = await folder();
     const evil = `<script>alert("x")</script><img src=x onerror=alert(1)>`;

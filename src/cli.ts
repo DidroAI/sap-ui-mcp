@@ -27,7 +27,7 @@ import { useColor } from "./cli/style.js";
 import { installSkills, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { hiddenLines, Registry } from "./core/registry.js";
-import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
+import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
 import { serveStdio } from "./stdio.js";
@@ -151,6 +151,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "serve") return await serveCommand(argv.slice(1));
   if (cmd === "export") return exportCommand(argv.slice(1));
   if (cmd === "import") return importCommand(argv.slice(1));
+  if (cmd === "checks") return checksCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
   if (cmd === "library") return (await import("./cli/library.js")).libraryCommand(argv.slice(1));
   if (cmd === "ledger") return ledgerCommand(argv.slice(1));

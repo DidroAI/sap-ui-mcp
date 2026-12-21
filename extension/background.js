@@ -25,7 +25,7 @@ import {
   siteUrls,
   webPattern,
 } from "./policy.js";
-import { RECORDING_OFF, SERVER_TOO_OLD, recordingOf } from "./record.js";
+import { RECORDING_OFF, SERVER_TOO_OLD, proposedOf, recordingOf } from "./record.js";
 
 const NATIVE_HOST = "ai.didro.sap_ui_automation";
 const PORT_FIRST = 47823;
@@ -2452,13 +2452,21 @@ async function handlePanel(msg) {
       return { ok: true };
     // Start or Stop recording what the user does in the tab in front; the server holds the recording.
     case "record": {
-      const action = msg.action === "stop" ? "stop" : "start";
-      // The policy refuses Start only: a recording still on can always be stopped.
+      const action = msg.action === "stop" || msg.action === "accept" ? msg.action : "start";
+      // The policy refuses Start only: a recording still on can always be stopped, and its checks added.
       if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);
       if (action === "start" && !(Number.isInteger(msg.tabId) && (await computeAllowed()).allowed.has(msg.tabId))) throw new Error("This tab is not shared with the agent. Add its SAP system first.");
+      // Add checks: the recording's name as the server gave it, and the checks the user ticked (PROTOCOL.md, "Recording").
+      if (action === "accept") {
+        const accept = Array.isArray(msg.accept) ? msg.accept.filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) : [];
+        if (typeof msg.name !== "string" || !msg.name || !accept.length) throw new Error("Tick a check first.");
+        const r = await serverRequest("record", { action, name: msg.name.slice(0, 120), accept });
+        return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600) };
+      }
       const name = typeof msg.name === "string" ? msg.name.trim().slice(0, 80) : "";
       const r = await serverRequest("record", { action, ...(action === "start" ? { tabId: msg.tabId } : {}), ...(name ? { name } : {}) });
-      return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600) };
+      const proposed = proposedOf(r);
+      return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600), ...(proposed ? { name: proposed.name, proposed: proposed.checks } : {}) };
     }
     case "clearActivity":
       activity = [];

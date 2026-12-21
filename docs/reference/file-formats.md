@@ -71,6 +71,7 @@ check its sold-to party (system and numbers are samples).
 | `start` | screen reference | yes | the screen the recording started on ([below](#screen-references)). When the first step is not an okcode `/n<transaction>` (or `open` on Web Dynpro), replay opens `/n<start.transaction>` first on SAP GUI / Web GUI (not `SMEN`, `S000`, `SESSION_MANAGER`, nor on Fiori) or `open` on `start.transaction` (with `start.program` as `config`, if present) on Web Dynpro, and in strict mode stops if `program` and `screen` differ |
 | `variables` | object: name → variable | yes, may be `{}` | values that change from run to run ([below](#variables)) |
 | `steps` | array of steps | yes, may be `[]` | the actions in order ([below](#steps)); replay refuses a test without steps |
+| `proposed` | array | no | checks proposed when a person recording stopped, not accepted yet: each `{"step", "expect"}` or `{"step", "capture", "value"}`, `step` counted from 1. Not checks: a replay and the exports leave them out ([accept them](../guides/record-a-person.md#checks-proposed-at-stop)) |
 
 ### `recorded`
 

@@ -128,7 +128,8 @@ sap-ui-automation. A request still without a reply after 90 s fails.
 | Ext → relay | Result |
 |---|---|
 | `{"type":"request","rid","op":"record","action":"start","tabId","name"?}` | `{"state":"on","name","steps","message"}`: a person recording on the tab's session (`chrome:<targetId>`), the same as `sap_record {"op":"watch"}`. `name` at most 80 characters; without it, `person <date and time>` |
-| `{"type":"request","rid","op":"record","action":"stop"}` | `{"state":"off","name","steps","message"}`: the person recording is saved; `message` says where |
+| `{"type":"request","rid","op":"record","action":"stop"}` | `{"state":"off","name","steps","message","proposed"?}`: the person recording is saved; `message` says where; `proposed`: the checks proposed from what it saw, `[{"n","text"}]` |
+| `{"type":"request","rid","op":"record","action":"accept","name","accept"}` | `{"state","name","steps","message"}`: the proposed checks numbered in `accept` (`"all"` or 1 to 50 numbers) are added to the recording `name`; only its file changes |
 
 ### Recording
 
@@ -140,6 +141,10 @@ sap-ui-automation. A request still without a reply after 90 s fails.
   Fiori tab gets "Not yet: recording works in Web GUI only." A tab that
   is not shared, a recording already on, or a session outside
   `SAP_ALLOW_SYSTEMS` gets an error that says what to do.
+- After **Stop**, the panel lists the proposed checks, each ticked, with
+  **Add checks** and **Skip**. Skipped ones stay proposed in the file
+  (`sap-ui-automation checks <file>`). `recordingDisabled` does not refuse
+  Add checks: it only changes the file.
 - **Stop** stops a person recording only. When the agent recorded on its
   own (`sap_record start`), Stop is refused: the agent stops it.
 - A recording only reads: the server watches the requests the tab sends

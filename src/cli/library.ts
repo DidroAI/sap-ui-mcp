@@ -24,6 +24,7 @@ import { CODE_SUFFIX, commitCalls, workflowResult } from "../record/code-tools.j
 import { TARGET_NAMES } from "../record/export/index.js";
 import { atomicWrite, readRegular } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
+import { proposalText } from "../record/propose.js";
 import { fileKey, fullPath, readReceipt } from "../record/receipts.js";
 
 
@@ -53,6 +54,8 @@ export interface LibraryEntry {
   last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; lastPass?: string };
   /** The trace page's file name, in the library folder. */
   trace?: string;
+  /** Checks proposed when a person recording stopped, not added yet (record/propose.ts), one line each. */
+  proposed?: string[];
   /** Why the file could not be read. */
   error?: string;
 }
@@ -86,6 +89,7 @@ async function recordingEntry(file: string, t: SapTest, state: string): Promise<
     ...(writesOf(t) ? { writes: writesOf(t) } : {}),
     ...(r0.incomplete ? { incomplete: true } : {}),
     ...(t.description ? { description: t.description } : {}),
+    ...(t.proposed?.length ? { proposed: t.proposed.map(proposalText) } : {}),
     ...(r
       ? { last: { status: r.latest.status, at: r.latest.at, system: r.latest.system, steps: r.latest.steps, ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } }
       : {}),
@@ -185,11 +189,11 @@ export const NO_COMMAND =
   "No command shown: cmd or PowerShell could run part of this path as a command (it has a %, or one of & | < > ^ with a $ or backtick). Rename the file or its folder to get one.";
 
 /** The commands shown for an entry: how to run it, and (a recording) how to export it; none when its path cannot be quoted safely. */
-export function commandsOf(e: LibraryEntry, platform: NodeJS.Platform = process.platform): { run: string; exports: string[] } | undefined {
+export function commandsOf(e: LibraryEntry, platform: NodeJS.Platform = process.platform): { run: string; exports: string[]; accept?: string } | undefined {
   const f = shellArg(e.file, platform);
   if (f === undefined) return undefined;
   if (e.kind === "workflow") return { run: `sap-ui-automation test ${f}`, exports: [] };
-  return { run: `sap-ui-automation replay ${f}`, exports: TARGET_NAMES.map((t) => `sap-ui-automation export ${f} --to ${t}`) };
+  return { run: `sap-ui-automation replay ${f}`, exports: TARGET_NAMES.map((t) => `sap-ui-automation export ${f} --to ${t}`), ...(e.proposed?.length ? { accept: `sap-ui-automation checks ${f} --accept all` } : {}) };
 }
 
 const CSS = `:root{--bg:#fff;--fg:#1d1f23;--dim:#6a6f78;--line:#e3e5e8;--card:#f7f8fa;--acc:#2b6cb0;--ok:#1f7a3a;--warn:#a46500;--err:#c0262d}
@@ -246,6 +250,7 @@ function entryHtml(e: LibraryEntry, linkDir: string, platform: NodeJS.Platform):
 <h2>${esc(e.name)} <span class="badge">${e.kind}</span> <span class="badge">${by}</span> ${writes}${e.incomplete ? ' <span class="badge">incomplete</span>' : ""}</h2>
 ${e.description ? `<div>${esc(e.description)}</div>` : ""}<div class="meta">${meta.join("")}</div>
 ${lastHtml(e)}${trace}
+${e.proposed?.length ? `<details open><summary>${e.proposed.length} check${e.proposed.length === 1 ? "" : "s"} proposed, not added yet</summary><ol>${e.proposed.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>${c?.accept ? cmd(c.accept) : ""}</details>` : ""}
 ${c ? `${cmd(c.run)}${c.exports.length ? `<details><summary>Export</summary>${c.exports.map(cmd).join("")}</details>` : ""}` : `<div class="err">${esc(NO_COMMAND)}</div>`}
 <div class="dim"><code>${esc(e.file)}</code></div>
 </section>`;

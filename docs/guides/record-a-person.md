@@ -74,6 +74,36 @@ idle while a recording runs. If the server ends while the recording is on
 (the MCP client quits, the daemon is stopped), the file is closed and
 marked `"incomplete": true`. The steps until then are all in it.
 
+## Checks proposed at Stop
+
+A replay checks only what you tell it to. At Stop, the server proposes
+checks from what the recording saw:
+
+- a document number in the success message after a save, captured as a
+  variable (`${order}`): the steps after it use the number SAP makes at
+  each replay;
+- that success message (a long number in it matches any number);
+- the last screen's title and transaction;
+- up to five labelled fields with a value on the last screen, read-only
+  ones first.
+
+A value with a password or a secret in it is never proposed. Proposals are
+saved in the file under `proposed`, and are not checks until you accept
+them: a replay and the exports leave them out.
+
+Accept them in one click:
+
+- in the side panel: Stop lists them, each ticked; press **Add checks**
+  (or **Skip**);
+- from the CLI: `sap-ui-automation checks <file>` lists them, `--accept all`
+  (or `--accept 1,3`) adds them;
+- the agent: `sap_record {"op": "assert", "accept": "all"}` after `stop`;
+- the [library](#see-all-your-recordings) page lists them with the
+  `checks` command to copy.
+
+Accepting adds checks and captures to the steps. It changes no action, so
+the guard decides a replay as before.
+
 ## What is recorded
 
 The server reads what the Web GUI page sends SAP at each step (one small
@@ -164,9 +194,10 @@ The [ledger](../concepts/safety.md#the-ledger) lists your steps with
 SAP_WRITE=off sap-ui-automation replay va03-by-hand.saptest.json
 ```
 
-or `sap_replay {"name": "VA03 by hand"}`. Add checks with
-[tidy](record-replay.md#tidy-code-from-a-recording) or by editing the
-file: a person recording has none of its own.
+or `sap_replay {"name": "VA03 by hand"}`. A person recording has only the
+checks you accepted at Stop ([above](#checks-proposed-at-stop)). Add more
+with [tidy](record-replay.md#tidy-code-from-a-recording) or by editing the
+file.
 
 Checked live on 2026-12-06, in a browser the server attached to
 (`SAP_CHROME_CDP`), on SAP ECC and S/4HANA Web GUI: VA03 done by
