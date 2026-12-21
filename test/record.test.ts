@@ -530,15 +530,17 @@ describe("replay", () => {
     expect(r.steps[7]?.warnings[0]).toContain("was found as wnd[0]/usr/subNEW:SAPMZA03:0310/ctxtZORD-KUNNR");
   });
 
-  test("a step that may write is refused unless writes are on", async () => {
+  test("a step that may write is refused unless writes are on: the run is PREPARED there, never passed", async () => {
     const { test: t, sap } = await recordCreateAndDisplay();
     const before = sap.orders.size;
     const r = await replay(sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), t);
-    expect(r.steps[4]?.outcome).toBe("fail");
-    expect(r.steps[4]?.failures[0]).toContain("writes are off");
+    expect(r.steps[4]?.outcome).toBe("prepared");
+    expect(r.passed).toBe(false);
     expect(sap.orders.size).toBe(before);
+    // SAP_WRITE=confirm is read as off: the same.
     const c = await replay(sap.driver(), policyFromEnv({ SAP_WRITE: "confirm" }), t);
-    expect(c.steps[4]?.failures[0]).toContain("SAP_WRITE=on");
+    expect(c.steps[4]?.outcome).toBe("prepared");
+    expect(c.passed).toBe(false);
     expect(sap.orders.size).toBe(before);
   });
 
@@ -1148,10 +1150,9 @@ describe("command line", () => {
     expect(await replayCommand([path], [sap], policyFromEnv({ SAP_WRITE: "off" }), () => {}, ledger)).toBe(1);
     const lines = (await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.every((l) => l.via === "replay")).toBe(true);
-    // The refused save, then the /n the replay leaves the transaction with: both are in the ledger.
-    expect(lines.at(-2)).toMatchObject({ outcome: "refused", action: { do: "key", key: 11 }, risk: "commit" });
-    expect(lines.at(-2).note).toContain("writes are off");
-    expect(lines.at(-1)).toMatchObject({ outcome: "ran", action: { do: "okcode", value: "/n" } });
+    // The refused save is the last line: a PREPARED run stays on the screen, it sends no /n (SAP-224).
+    expect(lines.at(-1)).toMatchObject({ outcome: "refused", action: { do: "key", key: 11 }, risk: "commit" });
+    expect(lines.at(-1).note).toContain("writes are off");
     expect(lines.filter((l) => l.outcome === "ran").length).toBeGreaterThan(0);
   });
 
@@ -1197,10 +1198,10 @@ describe("command line", () => {
     expect(raw).not.toContain("2200");
     expect(raw).not.toContain("saved");
     if (process.platform !== "win32") expect((await lstat(join(state, "replays"))).mode & 0o077).toBe(0);
-    // The same file fails (writes off refuse the save): the last pass stays.
+    // The same file with writes off stops before the save, PREPARED: not a pass, and the last pass stays.
     expect(await replayCommand([path], [sap], policyFromEnv({ SAP_WRITE: "off" }), () => {}, undefined, state)).toBe(1);
     const fail = await readReceipt(state, path);
-    expect(fail).toMatchObject({ latest: { status: "failed", steps: { total: 9 } }, lastPass: pass?.lastPass });
+    expect(fail).toMatchObject({ latest: { status: "prepared", prepared: 5, steps: { total: 9 } }, lastPass: pass?.lastPass });
     expect(fail?.latest.steps.passed).toBeLessThan(9);
     // The file changed: the old receipt is not for it, and a failure of the new content has no last pass.
     t.steps[7]!.expect![0]!.value = "nope";
@@ -1212,12 +1213,12 @@ describe("command line", () => {
     expect(edited?.lastPass).toBeUndefined();
   });
 
-  test("replay with writes off: the refused save is a failed receipt, with SAP_WRITE=off in it", async () => {
+  test("replay with writes off: the refused save is a PREPARED receipt, with SAP_WRITE=off in it and no pass", async () => {
     const { sap, dir } = await recordCreateAndDisplay();
     const path = join(dir, "create-and-display.saptest.json");
     const state = join(dir, "state");
     expect(await replayCommand([path], [sap], policyFromEnv({ SAP_WRITE: "off" }), () => {}, undefined, state)).toBe(1);
-    expect(await readReceipt(state, path)).toMatchObject({ latest: { status: "failed", write: "off", steps: { passed: 4, total: 9 } } });
+    expect(await readReceipt(state, path)).toMatchObject({ latest: { status: "prepared", prepared: 5, write: "off", steps: { passed: 4, total: 9 } } });
     expect((await readReceipt(state, path))?.lastPass).toBeUndefined();
   });
 

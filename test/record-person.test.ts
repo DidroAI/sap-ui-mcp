@@ -564,7 +564,9 @@ describe("replaying what a person did", () => {
     const sap = new FakeSap();
     const r = await replay(sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(t)), { pollMs: 5 });
     expect(r.passed).toBe(false);
-    expect(r.steps[3]?.phase).toBe("refused");
+    // A save the guard knows, with writes off: PREPARED there (SAP-224), whatever the person recording's advice said.
+    expect(r.steps[3]?.outcome).toBe("prepared");
+    expect(r.prepared?.step).toBe(4);
     expect(sap.orders.size).toBe(1);
   });
 

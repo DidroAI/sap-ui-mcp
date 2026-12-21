@@ -2,12 +2,18 @@
  * The command line of record and replay:
  *
  *   sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
+ *                            [--until-write] [--verify [--from <step>]]
  *   sap-ui-automation export <file> --to <target> [--out <file>] [--force]
  *   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
  *   sap-ui-automation checks <file> [--accept all|1,3]
  *
  * `replay` runs on a session the user has open, as the server does: it
  * never logs on. Exit code 0 when every test passed, 1 otherwise.
+ *
+ * PREPARED (SAP-224): with writes off a test that reaches its write stops
+ * there, on that screen, for the person to save. Exit code 1, as a failure,
+ * unless --until-write asked for that stop. --verify then runs the rest:
+ * the PREPARED step is not sent again, its screen and checks are judged.
  */
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
@@ -20,7 +26,7 @@ import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js
 import { importVbs } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
-import { receiptWriter } from "./receipts.js";
+import { readReceipt, receiptWriter } from "./receipts.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
 export const LIBRARY_HELP = `  sap-ui-automation library [--open] [--dir <folder>]
@@ -28,7 +34,9 @@ export const LIBRARY_HELP = `  sap-ui-automation library [--open] [--dir <folder
                                 who made each, when, where, steps, writes, last replay; --open shows it`;
 
 export const RECORD_HELP =`  sap-ui-automation replay <file>... [--var name=value] [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
-                                run recorded tests (${FILE_SUFFIX}) on an open session, with no model; exit code 1 on a failure
+                                run recorded tests (${FILE_SUFFIX}) on an open session, with no model; exit code 1 on a failure.
+                                With writes off a test stops before its write: PREPARED, exit code 1 (0 with --until-write);
+                                after the person saves, --verify runs the rest from that step (--from <step> to name it)
   sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>] [--force]
                                 write a recorded test in another format; --force writes over a file there
   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
@@ -42,7 +50,7 @@ interface Args {
   flags: Map<string, string[]>;
 }
 
-const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name", "--accept"]);
+const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name", "--accept", "--from"]);
 
 function parseArgs(argv: string[]): Args {
   const files: string[] = [];
@@ -83,6 +91,22 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
     variables[v.slice(0, i)] = v.slice(i + 1);
   }
   const tests = await Promise.all(files.map(load));
+  const verify = flags.has("--verify");
+  const untilWrite = flags.has("--until-write");
+  const fromFlag = flags.get("--from")?.[0];
+  let from: number | undefined;
+  if (fromFlag !== undefined) {
+    from = Number(fromFlag);
+    if (!Number.isInteger(from) || from < 1) throw new Error(`--from takes a step number, from 1 (got "${fromFlag}")`);
+  }
+  if ((verify || from !== undefined) && files.length !== 1) throw new Error(`${verify ? "--verify" : "--from"} takes one recorded test file`);
+  if (verify && from === undefined) {
+    // The step the last run of this file stopped at, PREPARED.
+    const r = state ? await readReceipt(state, files[0] as string, tests[0] as SapTest) : undefined;
+    if (r?.latest.status !== "prepared" || r.latest.prepared === undefined)
+      throw new Error(`${files[0]} has no PREPARED run to verify${r ? ` (its last run ${r.latest.status})` : ""}: replay it first with writes off, let the person save, then run --verify. Or name the step the person did: --verify --from <step>`);
+    from = r.latest.prepared;
+  }
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
   if (unknown.length) throw new Error(`no test has a variable ${unknown.join(", ")} (they have: ${[...known].join(", ") || "none"})`);
@@ -98,16 +122,21 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       screens: flags.has("--loose") ? "loose" : "strict",
       ...(flags.has("--continue") ? { choices: "continue" as const } : {}),
       leaveOnFailure: !flags.has("--stay"),
+      ...(from !== undefined ? { from } : {}),
+      ...(verify ? { verify } : {}),
     });
     const receipt = receiptWriter(state, policy.write);
-    for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r);
+    for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r, { from, verify });
     if (json) out(JSON.stringify(results, null, 2));
     else out(results.map(resultText).join("\n\n"));
     const notRun = tests.length - results.length;
-    if (notRun && !json) out(`\n${notRun} test(s) after the failure were not run.`);
+    const prepared = results.at(-1)?.prepared !== undefined;
+    if (notRun && !json) out(`\n${notRun} test(s) after the ${prepared ? "PREPARED one" : "failure"} were not run.`);
     const report = flags.get("--junit")?.[0];
-    if (report) await atomicWrite(report, junit(results));
-    return results.length === tests.length && results.every((r) => r.passed) ? 0 : 1;
+    if (report) await atomicWrite(report, junit(results, { untilWrite }));
+    // PREPARED is never a pass: exit code 0 for it only when --until-write asked to stop at the write.
+    const ok = results.every((r) => r.passed || (untilWrite && r.prepared)) && (results.length === tests.length || (untilWrite && prepared));
+    return ok ? 0 : 1;
   } finally {
     await registry.closeAll();
   }

@@ -26,7 +26,7 @@ sap-ui-automation <command> [options]
 | [`extension`](#extension) | installs, pairs or removes the Chrome extension | 0 |
 | [`sessions`](#sessions) | lists the SAP sessions found now | 0; 1 when every surface failed |
 | [`diag-router`](#diag-router) | the network reader's router (SAP GUI without scripting): `status`, `start`, `stop`, `run` | 0; 1 when it cannot listen or answers an error; 2 for an unknown subcommand |
-| [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
+| [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise (a PREPARED run is 0 only with `--until-write`) |
 | [`export`](#export) | writes a recorded test in another format | 0 |
 | [`import`](#import) | turns a SAP GUI recorder script (`.vbs`) into a recorded test | 0; 1 for a line it cannot map |
 | [`checks`](#checks) | lists the checks proposed when a person recording stopped; `--accept` adds them | 0 |
@@ -48,7 +48,7 @@ The following commands support project setup, testing, and interactive use:
 | --- | --- | --- |
 | `init [--yes] [--force] [--dry-run]` | sets a project up: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients, `.gitignore` | [Writing tests](../guides/sdk-tests.md) |
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
-| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks]` | runs `*.sap.ts` tests | [Writing tests](../guides/sdk-tests.md) |
+| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
@@ -366,6 +366,7 @@ unknown subcommand, exit with 2.
 
 ```sh
 sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
+                         [--until-write] [--verify] [--from <step>]
 ```
 
 Runs recorded tests (`.saptest.json`) on a session you have open, with no
@@ -381,8 +382,13 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped) |
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
+| `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass |
+| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; its screen and checks are judged |
+| `--from <step>` | one file: start at this step, on the screen as it is. With `--verify`, the step the person did |
 
-Under `SAP_WRITE=off` a step that may write is refused. Each recording's
+Under `SAP_WRITE=off` a step that may write is refused, and the run stops
+there, PREPARED, on that screen
+([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Each recording's
 result is saved for the [library](#library) page. Guide:
 [Recording and replay](../guides/record-replay.md).
 
@@ -489,9 +495,10 @@ A link, a folder or a file that is not a valid recording is listed as
 and every text from a file is shown as text.
 
 `replay` and `sap_replay` save the last result of each recording there
-(`replays/`): passed or failed, when, the system, the surface,
+(`replays/`): passed, failed or prepared (with its step), when, the system, the surface,
 `SAP_WRITE`, and how many steps passed. A later failure keeps the time of
 the last pass. Nothing else from the run is kept. A result is for the file
 as it was: once the recording is recorded again or edited, it has no last
 replay until it is replayed. A run asked to resume (`from`) or to repair
-saves no result, even one that stops before its first step.
+saves no result, even one that stops before its first step. The one
+exception: a verify run from the PREPARED step saves passed or failed.

@@ -285,6 +285,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         choices: z.enum(["stop", "continue"]).optional().describe("a choice screen the recording lacks: stop (default) fails the step; continue presses its neutral Continue"),
         // A whole number: .int() would put the safe-integer bounds into tools/list.
         from: z.number().min(1).refine(Number.isInteger, "a whole number").optional().describe("resume at this step on the screen as it is, after a failure there, with that run's variables"),
+        verify: z.boolean().optional().describe('with "from": the user did that step (a PREPARED save); not sent, its screen and checks judged'),
         // Its shape is checked here, not in tools/list: the failure answer that asks for it says the shape (goOnText),
         // and the full schema cost about 200 tokens in every conversation for a field few calls use.
         repair: z.record(z.string(), z.unknown()).optional().describe('with "from": a fix for that one step; a failure answer says its shape'),
@@ -310,14 +311,15 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           const ledger = ledgerOf(driver);
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
           ledger?.hide(a.variables ?? {});
-          const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
-          // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end.
-          await receipt(recorder.pathOf(name), test, r, { from: a.from, repair: a.repair });
+          const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
+          // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end. A verify run ends a PREPARED one.
+          await receipt(recorder.pathOf(name), test, r, { from: a.from, repair: a.repair, verify: a.verify });
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${goOnText(failed.n)}` : ""}`;
           const out = a.format === "json" ? JSON.stringify({ ...r, text: said }) : said;
-          return withData(r.passed ? text(out) : fail(out), structured ? replayData(r) : undefined);
+          // PREPARED is no error: the run did what writes off allow and hands the write over (never a pass either).
+          return withData(r.passed || r.prepared ? text(out) : fail(out), structured ? replayData(r) : undefined);
         });
       }),
   );

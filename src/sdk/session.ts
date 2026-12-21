@@ -21,7 +21,7 @@
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, preparedStep, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
@@ -56,9 +56,15 @@ const named = new WeakSet<object>();
 
 export const SDK_VERSION = "0.8.4";
 
-/** The guard said no: the action did not run. */
+/**
+ * The guard said no: the action did not run. `prepared`: refused only because writes are off, a write the server
+ * knows (SAP-224): what the person does, `press "Save" (key 11)`. A test that ends on it is PREPARED, not failed.
+ */
 export class Refused extends Error {
   override name = "Refused";
+  constructor(message: string, readonly prepared?: string) {
+    super(message);
+  }
 }
 
 export interface ConnectOptions {
@@ -488,7 +494,7 @@ export class Sap {
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
-      throw new Refused(`${actionText(action)}: ${verdict.refused}`);
+      throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(this.policy, action, assessment));
     }
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);

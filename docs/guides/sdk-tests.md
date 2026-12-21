@@ -292,6 +292,10 @@ npx sap-ui-automation test --list                # what would run
   Tests run one at a time: one SAP session is one user's screen.
 - A test that passes on a retry is reported as flaky; finding no tests
   exits with 1.
+- A test the guard stops at a write the server knows, with writes off, is
+  `prepared`: the write is left to the person. It is not passed and not
+  retried, and the run exits with 1 unless `--until-write`
+  ([PREPARED](record-replay.md#prepared-replay-up-to-the-write)).
 - `--var name=value` gives a workflow's inputs (a file with a
   `@sap-workflow` header): a missing or unknown one fails before the
   runner connects. A test that keeps its values in `const vars`, as

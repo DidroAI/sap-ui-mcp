@@ -578,6 +578,22 @@ export function merelyUnknown(assessment: Assessment): boolean {
 }
 
 /**
+ * The step a person does for an action refused only because writes are off (SAP-224: a replay or test that reaches
+ * its write ends PREPARED there): `press "Save" (key 11)`. Only for a write the server knows, or one only not known to
+ * be safe that the recording marked as its write (`marked`). Undefined for every other refusal: a list, the system, an
+ * action the server cannot judge, no write to save, an address that writes, writes on. Text only: the verdict is
+ * decide's, unchanged.
+ */
+export function preparedStep(policy: Policy, action: Action, assessment: Assessment, marked = false): string | undefined {
+  // An address that writes (an "open" whose URL carries a function code) is no control to hand over: it stays a refusal.
+  if (policy.write === "on" || action.do === "open" || assessment.risk !== "commit" || assessment.closes || assessment.refusal || unknownEffect(assessment)) return undefined;
+  if (!marked && (unclassified(assessment) || /is not a key the server knows/.test(assessment.reason))) return undefined;
+  // Refused now, and run with writes on: the refusal is the write setting's alone.
+  if (decide(policy, action, assessment).run || !decide({ ...policy, write: "on" }, action, assessment).run) return undefined;
+  return stepOf(action, assessment);
+}
+
+/**
  * Said for an action refused only because nothing says it is safe (bench P2P-06: a tab strip's select was refused, and
  * "do not look for another way" stopped an agent whose tab was one press away). Every other action is judged on its own.
  */

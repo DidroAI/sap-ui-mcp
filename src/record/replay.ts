@@ -21,7 +21,7 @@
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, decide, type Policy, preparedStep, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -50,6 +50,11 @@ export interface ReplayOptions {
   from?: number;
   /** A repair for step `from` (see repair.ts). */
   repair?: Repair;
+  /**
+   * With `from`: that step was done by hand (the person saved after a PREPARED run). Its action is not sent; the
+   * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
+   */
+  verify?: boolean;
   /** After a failure, leave the transaction with /n (default true). Unsaved input is dropped. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
@@ -60,7 +65,8 @@ export interface ReplayOptions {
 
 export interface StepResult {
   n: number;
-  outcome: "pass" | "fail" | "skipped";
+  /** prepared: the step is a write and writes are off, so it was not sent: the run stopped before it (ReplayResult.prepared). */
+  outcome: "pass" | "fail" | "skipped" | "prepared";
   /** The action as it ran, variables filled in. */
   action?: string;
   note?: string;
@@ -81,11 +87,20 @@ export interface StepResult {
   phase?: Phase;
   /** What a repair did at this step. A step that passed with one is not the recorded step. */
   repair?: RepairRecord;
+  /** On a prepared step: what the person does, `press "Save" (key 11)`. */
+  prepared?: string;
 }
 
 export interface ReplayResult {
   name: string;
+  /** Every step passed. Never true for a PREPARED run. */
   passed: boolean;
+  /**
+   * PREPARED (SAP-224): with writes off the run reached a step that writes, sent every step before it and stopped
+   * there, on that screen. `press`: what the person does. Not a pass: once they have saved, a run with
+   * `from: step, verify: true` judges the rest.
+   */
+  prepared?: { step: number; press: string };
   /** Where it ran. */
   system: string;
   surface: string;
@@ -123,18 +138,25 @@ async function read(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
 /** The run cannot start, for a reason said as it is. */
 class Abort extends Error {}
 
-/** The guard said no. Not drift: a repair is never asked for. */
+/** The guard said no. Not drift: a repair is never asked for. `prepared`: refused only because writes are off (preparedStep). */
 export class GuardRefusal extends Error {
   override name = "GuardRefusal";
+  constructor(message: string, readonly prepared?: string) {
+    super(message);
+  }
 }
 
-/** Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal. */
-async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment): Promise<string> {
+/**
+ * Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal.
+ * `step`: the recorded step this is the action of; a write it reaches with writes off, that the recording marked as a
+ * write too, is said as PREPARED (preparedStep).
+ */
+async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step): Promise<string> {
   let action = asked;
   // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
-  const refuse = (why: string, risk?: string) => {
+  const refuse = (why: string, risk?: string, prepared?: string) => {
     refusedOn(driver, action, why, risk);
-    return new GuardRefusal(`refused: ${why}`);
+    return new GuardRefusal(`refused: ${why}`, prepared);
   };
   const field = commandFieldRefusal(action);
   if (field) throw refuse(field);
@@ -156,7 +178,12 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   const stays = stayRefusal(policy, info, action, assessment);
   if (stays) throw refuse(stays);
   const verdict = decide(policy, action, assessment);
-  if (!verdict.run) throw refuse(verdict.refused, assessment.risk);
+  // PREPARED only where the recording agrees the step is a write. An agent's step recorded as anything else that is
+  // judged a write now is no write to hand over: it fails as refused. A person's step (`observed`) has advice only as
+  // its risk: PREPARED there for a write the server knows.
+  const marked = step !== undefined && (step.risk === "commit" || step.wrote === "observed");
+  const prepared = marked || step?.observed === true ? preparedStep(policy, action, assessment, marked) : undefined;
+  if (!verdict.run) throw refuse(verdict.refused, assessment.risk, prepared);
   return driver.act(asJudged(action, assessment));
 }
 
@@ -326,7 +353,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   const t0 = Date.now();
   // The replay's own copy: a capture added by a repair changes the steps after it.
   const test = structuredClone(recorded);
-  const resumed = options.from !== undefined || options.repair !== undefined;
+  const resumed = options.from !== undefined || options.repair !== undefined || options.verify === true;
   const from = options.from ?? 1;
   // Only the test's own variables: an unknown name is refused below, not shown as a value.
   const given = Object.fromEntries(Object.entries(options.variables ?? {}).filter(([k]) => k in test.variables));
@@ -357,6 +384,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   if (missing.length) return finish(`no value for ${missing.map((k) => `\${${k}}`).join(", ")}`);
   if (!test.steps.length) return finish("the recording has no steps");
   if (options.repair && options.from === undefined) return finish('a repair needs "from", the step it is for');
+  if (options.verify && options.from === undefined) return finish('"verify" needs "from", the step the person did by hand (the PREPARED step)');
+  if (options.verify && options.repair) return finish('"verify" and "repair" do not go together: verify judges the step the person did, a repair changes it');
   if (!Number.isInteger(from) || from < 1 || from > test.steps.length) return finish(`"from" is a step of the test, 1 to ${test.steps.length} (got ${from})`);
   if (resumed) result.from = from;
   // SAP GUI (scripting) and Web GUI name a screen's controls alike: a recording of one replays on the other
@@ -433,12 +462,14 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const s0 = Date.now();
     // The repair, when this is the step the run resumed at with one.
     const repair = i === from - 1 ? options.repair : undefined;
+    // The step the person did by hand (verify): not sent again, judged where it led.
+    const byHand = options.verify === true && i === from - 1;
     let phase: Phase = "act";
     let added: Step[] = [];
     let captured: { now: string; recorded: string } | undefined;
     try {
-      // Does the recorded action run? Not when a repair stands in for it, or it ran before the run resumed.
-      let runs = true;
+      // Does the recorded action run? Not when a repair stands in for it, or the person did it (verify).
+      let runs = !byHand;
       if (repair) {
         r.repair = { why: repair.why, outcome: "refused", did: [], ...(repair.place ? { place: repair.place } : {}) };
         const no = repairRefusal(step, repair, test);
@@ -502,9 +533,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           );
           throw undefined;
         }
+        if (byHand) r.warnings.push("done by hand before this run: not sent, judged where it led");
         if (runs) {
           const a0 = Date.now();
-          await guarded(driver, policy, action);
+          await guarded(driver, policy, action, undefined, step);
           r.actMs = Date.now() - a0;
           screen = await readNow();
         }
@@ -586,7 +618,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       }
     } catch (e) {
       if (e instanceof GuardRefusal && !r.repair) phase = "refused";
-      if (e instanceof RepairRefused) {
+      // A write with writes off: the run is PREPARED here, not failed. The rest is the person's (and a verify run's).
+      if (e instanceof GuardRefusal && e.prepared && !r.repair && !r.failures.length) {
+        r.outcome = "prepared";
+        r.prepared = e.prepared;
+        result.prepared = { step: i + 1, press: e.prepared };
+      } else if (e instanceof RepairRefused) {
         if (r.repair) r.repair.outcome = "refused";
         r.failures.push(`the repair was refused: ${e.message}`);
       }
@@ -605,9 +642,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         result.proposal = propose(recorded, test, i, repair as Repair, added, captured);
       }
     }
-    if (r.failures.length) {
-      r.outcome = "fail";
-      r.phase = phase;
+    if (r.failures.length || r.outcome === "prepared") {
+      if (r.outcome !== "prepared") {
+        r.outcome = "fail";
+        r.phase = phase;
+      }
       failed = true;
       const full = await driver.look({ compact: false }).catch(() => undefined);
       if (full) {
@@ -617,7 +656,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     options.onStep?.(r);
   }
-  if (failed && (options.leaveOnFailure ?? true) && info.surface !== "fiori" && info.surface !== "webdynpro")
+  // PREPARED stays on the write screen: its input is what the person saves.
+  if (failed && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "fiori" && info.surface !== "webdynpro")
     await guarded(driver, policy, normalizeAction({ do: "okcode", value: "/n" })).catch(() => {});
   return finish();
 }
@@ -673,18 +713,22 @@ export function resultText(r: ReplayResult): string {
   const notes = noted.length + (r.before?.length ? 1 : 0);
   const repaired = r.steps.filter((s) => s.repair?.outcome === "repaired").map((s) => s.n);
   const lines = [
-    `${r.passed ? "PASS" : "FAIL"}  ${r.name}  on ${r.surface} ${r.system}  (${r.steps.filter((s) => s.outcome === "pass").length}/${r.steps.length} steps, ${(r.ms / 1000).toFixed(1)} s)${
+    `${r.passed ? "PASS" : r.prepared ? "PREPARED" : "FAIL"}  ${r.name}  on ${r.surface} ${r.system}  (${r.steps.filter((s) => s.outcome === "pass").length}/${r.steps.length} steps, ${(r.ms / 1000).toFixed(1)} s)${
       r.passed && repaired.length ? `  REPAIRED at step ${repaired.join(", ")}: this run is not the recorded one (see "repaired:" and the proposed change below)` : ""
     }${
       r.passed && notes ? `  WITH NOTES: this run differed from the recording${noted.length ? ` at step${noted.length > 1 ? "s" : ""} ${noted.join(", ")}` : " before step 1"} (see "note:" below)` : ""
     }`,
   ];
   if (r.aborted) lines.push(`Not run: ${r.aborted}.`);
+  if (r.prepared)
+    lines.push(
+      `Stopped before the write at step ${r.prepared.step}: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: ${r.prepared.press}. Once it is saved, verify the rest: replay from step ${r.prepared.step} with "verify" (CLI: --verify).`,
+    );
   if (r.from !== undefined) lines.push(`Resumed at step ${r.from}, on the screen as it was.`);
   for (const b of r.before ?? []) lines.push(`Before step 1: ${b}.`);
   for (const s of r.steps) {
     const took = s.outcome === "skipped" ? "" : `  (${duration(s.ms)}${s.recordedMs !== undefined ? `; recorded ${duration(s.recordedMs)}` : ""})`;
-    lines.push(`${s.outcome === "pass" ? "ok  " : s.outcome === "fail" ? "FAIL" : "skip"} ${s.n}. ${s.action ?? "(check only)"}${s.note ? `  — ${s.note}` : ""}${took}`);
+    lines.push(`${s.outcome === "pass" ? "ok  " : s.outcome === "fail" ? "FAIL" : s.outcome === "prepared" ? "PREP" : "skip"} ${s.n}. ${s.action ?? "(check only)"}${s.note ? `  — ${s.note}` : ""}${took}`);
     if (s.slower) lines.push(`       slower: ${s.slower}`);
     for (const f of s.failures) lines.push(`       failed${s.phase ? ` (${s.phase})` : ""}: ${f}`);
     if (s.repair) lines.push(`       ${s.repair.outcome === "repaired" ? "repaired" : `repair ${s.repair.outcome}`}: ${s.repair.why}${s.repair.did.length ? `  did: ${s.repair.did.join(", ")}${s.repair.place ? ` (${s.repair.place})` : ""}` : ""}${s.repair.captured ? `  ${s.repair.captured}` : ""}`);
@@ -695,18 +739,25 @@ export function resultText(r: ReplayResult): string {
   const vars = Object.entries(r.variables);
   if (vars.length) lines.push(`Variables: ${vars.map(([k, v]) => (missed.has(k) ? `\${${k}} not captured in this run (recorded "${v}")` : `\${${k}} = "${v}"`)).join(", ")}`);
   if (r.proposal) lines.push("", "Proposed change to the test (nothing was saved):", ...r.proposal.changes.map((c) => `  ${c}`));
-  if (r.screen) lines.push("", "Screen at the failure:", r.screen);
+  if (r.screen) lines.push("", r.prepared ? "Screen left for the person:" : "Screen at the failure:", r.screen);
   return lines.join("\n");
 }
 
 export const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** JUnit XML, the format CI servers read: one suite per test, one case per step. */
-export function junit(results: ReplayResult[]): string {
+/**
+ * JUnit XML, the format CI servers read: one suite per test, one case per step. A PREPARED step is a failure, so CI
+ * never reads it as a pass; with `untilWrite` (the run asked to stop at the write) it is skipped, with the reason.
+ */
+export function junit(results: ReplayResult[], options: { untilWrite?: boolean } = {}): string {
   const suites = results.map((r) => {
     const cases = r.steps.map((s) => {
       const head = `    <testcase name="${xml(`${s.n}. ${s.action ?? "check"}`)}" classname="${xml(r.name)}" time="${(s.ms / 1000).toFixed(3)}"`;
       if (s.outcome === "skipped") return `${head}><skipped/></testcase>`;
+      if (s.outcome === "prepared") {
+        const why = `PREPARED: a write with writes off, not sent. Left to the person: ${s.prepared ?? "the write"}`;
+        return options.untilWrite ? `${head}><skipped message="${xml(why)}"/></testcase>` : `${head}><failure type="prepared" message="${xml(why)}">${xml([why, "", r.screen ?? ""].join("\n"))}</failure></testcase>`;
+      }
       // The recorded time, and a step much slower than recorded: said in the case's output.
       const said = [s.recordedMs !== undefined ? `recorded ${(s.recordedMs / 1000).toFixed(3)} s` : "", s.slower ? `slower: ${s.slower}` : ""].filter(Boolean).join("\n");
       const out = said ? `<system-out>${xml(said)}</system-out>` : "";
@@ -714,8 +765,9 @@ export function junit(results: ReplayResult[]): string {
       return out ? `${head}>${out}</testcase>` : `${head}/>`;
     });
     if (r.aborted) cases.unshift(`    <testcase name="start" classname="${xml(r.name)}"><error message="${xml(r.aborted)}"/></testcase>`);
-    const fails = r.steps.filter((s) => s.outcome === "fail").length;
-    return `  <testsuite name="${xml(r.name)}" tests="${cases.length}" failures="${fails}" errors="${r.aborted ? 1 : 0}" skipped="${r.steps.filter((s) => s.outcome === "skipped").length}" time="${(r.ms / 1000).toFixed(3)}">\n${cases.join("\n")}\n  </testsuite>`;
+    const prep = r.steps.filter((s) => s.outcome === "prepared").length;
+    const fails = r.steps.filter((s) => s.outcome === "fail").length + (options.untilWrite ? 0 : prep);
+    return `  <testsuite name="${xml(r.name)}" tests="${cases.length}" failures="${fails}" errors="${r.aborted ? 1 : 0}" skipped="${r.steps.filter((s) => s.outcome === "skipped").length + (options.untilWrite ? prep : 0)}" time="${(r.ms / 1000).toFixed(3)}">\n${cases.join("\n")}\n  </testsuite>`;
   });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n${suites.join("\n")}\n</testsuites>\n`;
 }

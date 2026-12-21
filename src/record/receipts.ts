@@ -11,6 +11,11 @@
  * recorded again or edited at the same path has no last replay until it is
  * replayed. A resumed or repaired run ("from", "repair") writes no receipt:
  * it did not run the file as saved from start to end.
+ *
+ * PREPARED (SAP-224): a run that stopped before its write with writes off is
+ * `prepared`, with that step; never a pass, and `lastPass` stays. Only a
+ * verify run from that step ("from" + "verify"), after the person saved,
+ * turns it into `passed` (or `failed`): the one resumed run with a receipt.
  */
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -39,7 +44,7 @@ const receiptSchema = z.object({
   /** revisionOf the recording that ran. */
   revision: z.string(),
   name: z.string(),
-  latest: run.extend({ status: z.enum(["passed", "failed"]) }),
+  latest: run.extend({ status: z.enum(["passed", "failed", "prepared"]), prepared: z.number().int().positive().optional() }),
   lastPass: run.optional(),
 });
 
@@ -73,6 +78,8 @@ export const revisionOf = (test: SapTest): string => createHash("sha256").update
 export interface RunAsked {
   from?: number | undefined;
   repair?: unknown;
+  /** A verify run: "from" is the step the person did by hand. */
+  verify?: boolean | undefined;
 }
 
 /**
@@ -94,24 +101,26 @@ async function receiptOf(state: string, file: string): Promise<{ path: string; f
  * A resumed or repaired run (`asked`, or the result) writes none. Throws when it cannot: the caller says so and goes on.
  */
 export async function writeReceipt(state: string, file: string, test: SapTest, result: ReplayResult, write: string, now: Date = new Date(), asked: RunAsked = {}): Promise<void> {
-  if (partialRun(result, asked)) return;
+  // A verify run: partial, yet it ends a PREPARED run of the same content at the same step (checked below).
+  const verify = asked.verify === true && asked.from !== undefined && asked.repair === undefined && !result.steps.some((s) => s.repair !== undefined);
+  if (partialRun(result, asked) && !verify) return;
   const { path, file: full } = await receiptOf(state, file);
   const revision = revisionOf(test);
+  const before = verify ? await readAt(path, full, revision) : undefined;
+  if (verify && (before?.latest.status !== "prepared" || before.latest.prepared !== asked.from || result.aborted)) return;
   privateDir(receiptsDir(state), process.platform);
   const passed = result.passed && !result.aborted;
-  const context: ReceiptRun = {
-    at: now.toISOString(),
-    system: result.system,
-    surface: result.surface,
-    write,
-    steps: { passed: result.steps.filter((s) => s.outcome === "pass").length, total: test.steps.length },
-  };
+  const status = passed ? "passed" : result.prepared ? "prepared" : "failed";
+  // A verify run counts the steps the PREPARED run passed before it.
+  const done = result.steps.filter((s) => s.outcome === "pass").length + (verify ? (asked.from as number) - 1 : 0);
+  const context: ReceiptRun = { at: now.toISOString(), system: result.system, surface: result.surface, write, steps: { passed: done, total: test.steps.length } };
   await updateFileExclusive(
     path,
     async () => {
       // A pass of another revision is not a pass of this one.
       const lastPass = passed ? context : (await readAt(path, full, revision))?.lastPass;
-      const receipt: ReplayReceipt = { file: full, revision, name: result.name, latest: { ...context, status: passed ? "passed" : "failed" }, ...(lastPass ? { lastPass } : {}) };
+      const latest = { ...context, status, ...(status === "prepared" && result.prepared ? { prepared: result.prepared.step } : {}) } as const;
+      const receipt: ReplayReceipt = { file: full, revision, name: result.name, latest, ...(lastPass ? { lastPass } : {}) };
       return `${JSON.stringify(receipt, null, 2)}\n`;
     },
     0o600,

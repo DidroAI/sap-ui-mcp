@@ -54,7 +54,7 @@ Set these in the job's environment, not in the tests:
 
 | Setting | Why |
 | --- | --- |
-| `SAP_WRITE=off` | unless the test system is meant to change: a step that may write then fails with that reason instead of saving |
+| `SAP_WRITE=off` | unless the test system is meant to change: a test that reaches a write stops there, `prepared`, instead of saving. That is exit code 1, not a pass; `--until-write` makes it 0 |
 | `SAP_ALLOW_SYSTEMS=QAS/100` | only the test system's sessions are seen, even if the runner has others open |
 | `SAP_ALLOW_TCODES=VA03,MM03` | the transactions the tests may use, and no others |
 | `SAP_SURFACES=webgui` | look only where the tests run; no SAP GUI search on a Windows runner that has none |

@@ -51,7 +51,8 @@ export interface LibraryEntry {
   writes?: "wrote" | "may write" | "unknown" | undefined;
   incomplete?: boolean;
   description?: string;
-  last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; lastPass?: string };
+  /** `prepared`: the step a PREPARED replay stopped before (receipts.ts). */
+  last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; lastPass?: string; prepared?: number };
   /** The trace page's file name, in the library folder. */
   trace?: string;
   /** Checks proposed when a person recording stopped, not added yet (record/propose.ts), one line each. */
@@ -91,7 +92,7 @@ async function recordingEntry(file: string, t: SapTest, state: string): Promise<
     ...(t.description ? { description: t.description } : {}),
     ...(t.proposed?.length ? { proposed: t.proposed.map(proposalText) } : {}),
     ...(r
-      ? { last: { status: r.latest.status, at: r.latest.at, system: r.latest.system, steps: r.latest.steps, ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } }
+      ? { last: { status: r.latest.status, at: r.latest.at, system: r.latest.system, steps: r.latest.steps, ...(r.latest.prepared ? { prepared: r.latest.prepared } : {}), ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } }
       : {}),
   };
 }
@@ -221,7 +222,7 @@ function lastHtml(e: LibraryEntry): string {
   const what = e.kind === "workflow" ? "Last run (sap_workflow_run)" : "Last replay";
   if (!l) return `<div class="last dim">${what}: none yet</div>`;
   const ok = l.status === "passed";
-  return `<div class="last">${what}: <span class="${ok ? "pass" : "fail"}">${esc(l.status)}</span> ${esc(l.at)}${l.system ? ` on ${esc(l.system)}` : ""}${l.steps ? `, ${l.steps.passed} of ${l.steps.total} steps passed` : ""}${l.lastPass ? `. Last passed ${esc(l.lastPass)}` : ""}</div>`;
+  return `<div class="last">${what}: <span class="${ok ? "pass" : "fail"}">${esc(l.status)}</span> ${esc(l.at)}${l.system ? ` on ${esc(l.system)}` : ""}${l.steps ? `, ${l.steps.passed} of ${l.steps.total} steps passed` : ""}${l.prepared ? `. Stopped before the write at step ${l.prepared}: once the person saves, replay --verify` : ""}${l.lastPass ? `. Last passed ${esc(l.lastPass)}` : ""}</div>`;
 }
 
 function entryHtml(e: LibraryEntry, linkDir: string, platform: NodeJS.Platform): string {
