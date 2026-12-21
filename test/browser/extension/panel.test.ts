@@ -1,8 +1,9 @@
 /**
- * The side panel as a person uses it: the status and the recording box are drawn every second, and only
- * what changed is written (a button keeps the keyboard focus; a live region is not read again); a note says
- * what went wrong in the user's words, not the agent's; grey text is readable (WCAG AA); a disabled
- * primary button looks disabled; a command is shown whole.
+ * The side panel as a person uses it (extension/panel.js, and the parts of background.js it reads), a
+ * function at a time: the status and the recording box are drawn every second, and only what changed is
+ * written (a button keeps the keyboard focus; a live region is not read again); a note says what went wrong
+ * in the user's words, not the agent's; one state request at a time; the steps it shows; an open form that
+ * follows the helper. Its look is in panel-style.test.ts.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import { resolve } from "node:path";
 const dir = resolve(import.meta.dir, "../../../extension");
 const js = readFileSync(resolve(dir, "panel.js"), "utf8");
 const css = readFileSync(resolve(dir, "panel.css"), "utf8");
+const bg = readFileSync(resolve(dir, "background.js"), "utf8");
 
 /** The source from `from` to the end of the function `fn` (a top-level function ends at "\n}\n"). */
 function slice(from: string, fn: string): string {
@@ -213,49 +215,140 @@ describe("the status when the agent already has another Chrome", () => {
   });
 });
 
-// WCAG 2 contrast of two #rrggbb colours.
-function contrast(a: string, b: string): number {
-  const lum = (h: string) => {
-    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
-  };
-  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
-  return (hi! + 0.05) / (lo! + 0.05);
+// The panel polls the extension's state every second and on tab events and actions: one request at a
+// time, the last state drawn last. A row's note stays its full time when a newer one replaces it.
+describe("the panel's refresh", () => {
+  test("one state request at a time; a refresh asked meanwhile runs once after it, and draws the last state", async () => {
+    const answers: ((s: number) => void)[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const drawn: number[] = [];
+    const send = () =>
+      new Promise<number>((r) => {
+        most = Math.max(most, ++inFlight);
+        answers.push((s) => {
+          inFlight--;
+          r(s);
+        });
+      });
+    const refresh = new Function("send", "render", "showView", "setStatus", `let activeTabId = 1;\n${slice("let refreshing = null;", "function refresh(")}\nreturn refresh;`)(
+      send,
+      (s: number) => drawn.push(s),
+      () => {},
+      () => {},
+    ) as () => Promise<void>;
+    const first = refresh();
+    const second = refresh();
+    const third = refresh();
+    expect(answers).toHaveLength(1);
+    answers[0]!(1);
+    await Bun.sleep(0);
+    expect(answers).toHaveLength(2);
+    answers[1]!(2);
+    await Promise.all([first, second, third]);
+    expect(most).toBe(1);
+    expect(drawn).toEqual([1, 2]);
+    // Idle again: the next one asks at once.
+    const fourth = refresh();
+    expect(answers).toHaveLength(3);
+    answers[2]!(3);
+    await fourth;
+    expect(drawn).toEqual([1, 2, 3]);
+  });
+});
+
+describe("the panel's notes", () => {
+  test("a newer note on the same row is not taken away by the older note's timer", async () => {
+    const notes = new Map<string, { text: string }>();
+    const flash = new Function("notes", "announce", "render", `let state = null; let editing = null;\n${slice("const noteTimers = new Map();", "function flash(")}\nreturn flash;`)(
+      notes,
+      () => {},
+      () => {},
+    ) as (id: string, note: { text: string }, ms: number) => void;
+    flash("s1", { text: "Opened." }, 20);
+    await Bun.sleep(10);
+    const newer = { text: "Logged on." };
+    flash("s1", newer, 60);
+    await Bun.sleep(25);
+    expect(notes.get("s1")).toBe(newer);
+    await Bun.sleep(50);
+    expect(notes.has("s1")).toBe(false);
+  });
+});
+
+// The side panel shows two kinds of step: one that ran and one the server refused. Confirm mode is
+// gone from the server, so a step in any other state (an older server's `waiting` or `declined`)
+// is never recorded: shown as a plain row, it would say a save ran that did not.
+
+/** background.js's onServerNote, run on its own with a stand-in for chrome.storage.session. */
+function notes() {
+  const start = bg.indexOf("function onServerNote(");
+  const fn = bg.slice(start, bg.indexOf("\n}\n", start) + 2);
+  const str = bg.match(/^const str = .*$/m)![0];
+  const chrome = { storage: { session: { set: () => Promise.resolve() } } };
+  return new Function(
+    "chrome",
+    `const ACTIVITY_MAX = 80; let panelInfo = null; let activity = []; ${str}\n${fn}
+     return { note: onServerNote, activity: () => activity, panelInfo: () => panelInfo };`,
+  )(chrome) as { note: (m: unknown) => void; activity: () => { state: string; do: string }[]; panelInfo: () => { policy: { write: string } } | null };
 }
 
-describe("the panel's look, read by a person", () => {
-  const darkAt = css.indexOf("@media (prefers-color-scheme: dark)");
-  const light = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
-  const dark = css.slice(darkAt, css.indexOf("}", darkAt));
-  const token = (block: string, name: string) => block.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))![1]!;
-  const rule = (sel: string) => css.slice(css.indexOf(`\n${sel}`), css.indexOf("}", css.indexOf(`\n${sel}`)));
-
-  test("grey text reads at WCAG AA (4.5:1) on the canvas, surfaces and wells, light and dark", () => {
-    for (const [mode, block] of [
-      ["light", light],
-      ["dark", dark],
-    ] as const)
-      for (const on of ["bg", "surface", "well"]) {
-        const ratio = contrast(token(block, "muted"), token(block, on));
-        expect({ mode, on, ok: ratio >= 4.5 }).toEqual({ mode, on, ok: true });
-      }
+describe("the panel's steps", () => {
+  test("a step that ran or was refused is kept; any other state is dropped", () => {
+    const n = notes();
+    n.note({ type: "activity", state: "ran", do: "set", label: "Order", value: "4711" });
+    n.note({ type: "activity", state: "refused", do: "key", value: "11" });
+    for (const state of ["waiting", "declined", undefined, "", 1]) n.note({ type: "activity", state, do: "key", value: "11" });
+    expect(n.activity().map((e) => e.state)).toEqual(["ran", "refused"]);
   });
 
-  test("text a person reads is muted at the faintest: activity times and placeholders", () => {
-    expect(rule(".act-time {")).toContain("color: var(--muted)");
-    expect(rule(".input::placeholder")).toContain("color: var(--muted)");
+  test("the write policy is on or off; an older server's confirm says nothing", () => {
+    const n = notes();
+    for (const [write, shown] of [["on", "on"], ["off", "off"], ["confirm", ""], [undefined, ""]] as const) {
+      n.note({ type: "panel", agent: "Codex", policy: { write } });
+      expect(n.panelInfo()!.policy.write).toBe(shown);
+    }
   });
 
-  test("a disabled primary button loses its dark fill", () => {
-    const r = rule(".btn.primary:disabled");
-    expect(r).toContain("background: var(--well)");
-    expect(r).toContain("color: var(--faint)");
+  test("the panel has no row, status or setting left from confirm mode", () => {
+    for (const gone of ['"waiting"', '"declined"', "WAIT_MS", "say yes", "wants to save", "confirm: "]) expect(js).not.toContain(gone);
+    expect(css).not.toMatch(/\.act-row\.(waiting|declined)/);
+  });
+});
+
+// First run: the extension comes from the store, then `setup --extension` installs the helper. The
+// first system's form is open before the helper exists, and its password field (keychain only) used to
+// stay off until the form was closed and opened again. The panel refreshes every second: an open form
+// now follows the helper.
+describe("first run: the helper installed while a system's form is open", () => {
+  const body = (name: string) => {
+    const start = js.indexOf(`function ${name}(`);
+    return js.slice(start, js.indexOf("\n}\n", start));
+  };
+
+  test("render re-checks the password field while a form is open", () => {
+    const render = body("render");
+    expect(render).toContain("if (editing) updateCredFields();");
+    // Only in the main view, after the rows: the form lives there.
+    expect(render.indexOf("if (editing) updateCredFields();")).toBeGreaterThan(render.indexOf("renderSystems(s)"));
   });
 
-  test("a command to copy is shown whole: wrapped, not cut with an ellipsis", () => {
-    const r = rule(".copy-line code {");
-    expect(r).not.toContain("ellipsis");
-    expect(r).not.toContain("nowrap");
-    expect(r).toContain("overflow-wrap: anywhere");
+  test("the field follows the helper's state, and its note is rewritten only when it changes", () => {
+    const f = body("updateCredFields");
+    expect(f).toContain('$("f-password").disabled = !can;');
+    expect(f).toContain("const can = !!(h && h.ok && h.keychain);");
+    expect(f).toContain('if ($("pw-where").textContent !== text) $("pw-where").textContent = text;');
+    // It never clears what the user typed.
+    expect(f).not.toContain('$("f-password").value');
+  });
+
+  test("the background asks again for a missing helper after a short while", () => {
+    expect(bg).toMatch(/helper\.ok \|\| Date\.now\(\) - helper\.at < 15000/);
+  });
+
+  test("pairing through the helper refreshes what the extension knows about it", () => {
+    const start = bg.indexOf("async function pairWithHelper(");
+    const pair = bg.slice(start, bg.indexOf("\n}\n", start));
+    expect(pair.lastIndexOf("await helperInfo(true);")).toBeGreaterThan(pair.indexOf("pairingCode: code"));
   });
 });
