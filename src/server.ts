@@ -234,6 +234,8 @@ export interface ServerOptions {
   hints?: boolean;
   /** Poll pause for discovery and busy-screen waits, in ms (tests). Default: 500 ms / 250 ms. */
   pollMs?: number;
+  /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
+  busyWaitMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
   /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
@@ -317,7 +319,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env), sayWrites = false }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false }: ServerOptions) {
   ledger?.runsUnder(policy.write, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
@@ -1231,7 +1233,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 
   /** The screen once SAP is done with the step before it (at most 15 s), as the compact view. `first`: a view just read. */
   async function settled(d: Driver, first?: string): Promise<string> {
-    const until = Date.now() + 15_000;
+    const until = Date.now() + busyWaitMs;
     let view = first ?? (await d.look({ compact: true }));
     while (stillWorking(view) && Date.now() < until) {
       await new Promise((r) => setTimeout(r, pollMs ?? 250));
