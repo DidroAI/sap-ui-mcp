@@ -218,6 +218,8 @@ with a list or without.
 
 **Limits**
 
+- A person recorded in SAP GUI for Windows: the script has no labels, so
+  every value typed into a field is kept back, listed or not.
 - A value shorter than 3 characters is hidden in its own field and column
   only. An error message that quotes it can show it.
 - A value is found again as it was shown: `1.234,50` hides neither

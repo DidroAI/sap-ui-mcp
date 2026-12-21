@@ -4,7 +4,9 @@
  * rules, each removal or addition with a reason in the log:
  *
  *   abandoned  a visit opened with /n<tcode> where nothing was saved, checked,
- *              captured or noted, and that the next /n left: dropped;
+ *              captured or noted, and that the next /n left: dropped, unless
+ *              a person's recording has a step there that nothing rated (SAP
+ *              GUI's script: it may have saved);
  *   error      a key or button that only raised an error (E/A) and stayed on
  *              the screen, with steps after it: dropped (the steps after it
  *              are the correction);
@@ -153,7 +155,8 @@ export function tidy(original: SapTest, options: TidyOptions = {}): TidyResult {
       while (j < items.length && !isOpen((items[j] as Item).s)) j++;
       const seg = items.slice(i, j);
       const head = (seg[0] as Item).s;
-      const dead = j < items.length && isOpen(head) && !seg.some((x) => x.s.risk === "commit" || marked(x.s) || keep.has(x.n));
+      const unrated = (s: Step) => test.recorded.actor === "person" && s !== head && !s.risk;
+      const dead = j < items.length && isOpen(head) && !seg.some((x) => x.s.risk === "commit" || isSave(x.s) || unrated(x.s) || marked(x.s) || keep.has(x.n));
       if (dead) drop("abandoned", seg, `a visit to ${String(head.action?.value ?? head.action?.app)} where nothing was saved, checked, captured or noted before the next /n`);
       else out.push(...seg);
       i = j;

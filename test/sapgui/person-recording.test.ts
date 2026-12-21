@@ -15,7 +15,9 @@ import { Ledger, type LedgerEntry } from "../../src/ledger.js";
 import { parseTest } from "../../src/record/format.js";
 import { importVbs } from "../../src/record/import-vbs.js";
 import { Recorder } from "../../src/record/recorder.js";
+import { checkCode } from "../../src/record/code-tools.js";
 import { replay } from "../../src/record/replay.js";
+import { tidy } from "../../src/record/tidy.js";
 import { refuseUnmapped } from "../../src/record/export/words.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
@@ -244,6 +246,95 @@ describe("a person recording in SAP GUI", () => {
     }
   });
 
+  test("a field SAP_MASK_FIELDS lists by its label, which the script does not have: the value is in no file, answer or ledger line", async () => {
+    const TYPED = "Miller-77";
+    // With the field on the last screen (the label is read then), and with the screen left before stop.
+    for (const leave of [true, false]) {
+      useMasker({ SAP_MASK_FIELDS: "Customer" });
+      try {
+        const w = world();
+        const { dir, recorder } = await recorderIn();
+        const ledgerDir = await tmp("saprec-sapgui-ledger-");
+        const d = new Ledger(ledgerDir, "mcp", undefined, {}).watch(await w.open());
+        await recorder.watch(d, w.info, "label", { busy: () => false });
+        w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+        w.person({ do: "set", value: TYPED }, line(KUNNR, `text = "${TYPED}"`));
+        w.person(undefined, line("wnd[0]/usr/cmbZORD-LAND", `key = "${TYPED}"`), line("wnd[0]/usr/ctxtZORD-VKORG", 'text = ""'));
+        w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+        if (leave) w.person({ do: "okcode", value: "/n" }, line(OKCD, 'text = "/n"'), line("wnd[0]", "sendVKey 0"));
+        const { test: t, text } = await recorder.stop();
+        for (const out of [everything(dir), text, everything(ledgerDir)]) expect(out).not.toContain(TYPED);
+        expect(t.steps[1]?.action?.value).toBe("${masked}");
+        expect(t.steps[2]?.action?.key).toBe("${masked_2}");
+        // Clearing a field types nothing.
+        expect(t.steps[3]?.action?.value).toBe("");
+        if (leave) expect(t.variables.masked?.description).toContain("may list by its label");
+      } finally {
+        resetMasker();
+      }
+    }
+  });
+
+  test("without SAP_MASK_FIELDS typed values stay as typed", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "plain", { busy: () => false });
+    saveByHand(w);
+    expect((await recorder.stop()).test.steps[1]?.action?.value).toBe("2200");
+  });
+
+  test("the cursor on a row is a step before the button or key that acts there", () => {
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "", recorded: true }).test.steps.map((s) => s.unmapped ?? s.action);
+    const CELL = "wnd[0]/usr/tblSAPMZA01TC/ctxtZORD-MATNR[1,3]";
+    const LIST = "wnd[1]/usr/lbl[5,12]";
+    const DELE = "wnd[0]/usr/btnBT_DELE";
+    const focus = (id: string) => ({ do: "focus", id });
+    expect(actions(line(CELL, "setFocus"), line(CELL, "caretPosition = 2"), line(DELE, "press"))).toEqual([focus(CELL), { do: "press", id: DELE }]);
+    // A hit list: Enter takes the row the cursor is on.
+    expect(actions(line(LIST, "setFocus"), line("wnd[1]", "sendVKey 0"))).toEqual([focus(LIST), { do: "key", key: 0 }]);
+    expect(actions(line(LIST, "setFocus"), line(OKCD, 'text = "=DELE"'), line("wnd[0]", "sendVKey 0"))).toEqual([focus(LIST), { do: "okcode", value: "=DELE" }]);
+    // Not needed: F2 and F4 name the cell; a value goes to its own field; /n leaves the screen; a field is no row.
+    expect(actions(line(LIST, "setFocus"), line("wnd[1]", "sendVKey 2"))).toEqual([{ do: "dblclick", id: LIST }]);
+    expect(actions(line(CELL, "setFocus"), line(KUNNR, 'text = "1"'))).toEqual([{ do: "set", id: KUNNR, value: "1" }]);
+    expect(actions(line(CELL, "setFocus"), line(OKCD, 'text = "/n"'), line("wnd[0]", "sendVKey 0"))).toEqual([{ do: "okcode", value: "/n" }]);
+    expect(actions(line(KUNNR, "setFocus"), line(DELE, "press"))).toEqual([{ do: "press", id: DELE }]);
+  });
+
+  test("a grid's new row without its column keeps the column; a cursor half known stops the replay", () => {
+    const G = "wnd[0]/usr/cntlG/shellcont/shell";
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "", recorded: true }).test.steps.map((s) => s.unmapped ?? s.action);
+    const cell = (row: number) => ({ do: "grid", id: G, row, col: "VBELN", how: "cell" });
+    const button = (b: string) => ({ do: "toolbar", id: G, button: b });
+    const DELE = line(G, 'pressToolbarButton "DELE"');
+    expect(actions(line(G, 'setCurrentCell 1,"VBELN"'), line(G, 'pressToolbarButton "DETAIL"'), line(G, "currentCellRow = 4"), DELE)).toEqual([cell(1), button("DETAIL"), cell(4), button("DELE")]);
+    expect(actions(line(G, "currentCellRow = 4"), DELE)).toEqual([`the cursor on ${G}, its column not said`, button("DELE")]);
+    expect(actions(line(G, 'currentCellColumn = "VBELN"'), DELE)).toEqual([`the cursor on ${G}, its row not said`, button("DELE")]);
+    // Another transaction's grid may have the same id: its column is not taken.
+    expect(actions(line(G, 'setCurrentCell 1,"VBELN"'), line(OKCD, 'text = "/nZA02"'), line("wnd[0]", "sendVKey 0"), line(G, "currentCellRow = 4"), DELE).slice(2)).toEqual([`the cursor on ${G}, its column not said`, button("DELE")]);
+    // Moved last, and nothing done there.
+    expect(actions(line("wnd[0]", "sendVKey 8"), line(G, "currentCellRow = 4"))).toEqual([{ do: "key", key: 8 }]);
+  });
+
+  test("a save by hand is known as one: tidy keeps its visit, and code may hold it", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "kept", { busy: () => false });
+    saveByHand(w);
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    const { test: t } = await recorder.stop();
+    expect(t.steps.map((s) => s.risk)).toEqual([undefined, undefined, undefined, "commit", undefined]);
+    // Only the last screen is known: that it was saved is not said.
+    expect(t.steps.some((s) => s.wrote !== undefined)).toBe(false);
+    expect(tidy(t).removed).toEqual([]);
+    const code = 'import { test } from "sap-ui-automation/test";\ntest("t", async ({ sap }) => {\n  await sap.key(11);\n});\n';
+    expect((await checkCode(code, t)).problems.join()).not.toContain("may write");
+    // A recording with no save still has no write.
+    const none = { ...t, steps: t.steps.filter((s) => s.risk !== "commit") };
+    expect((await checkCode(code, none)).problems.join()).toContain("has no write");
+    // A save by a menu is not known as one: the visit is kept, as nothing rated its steps.
+    expect(tidy({ ...t, steps: t.steps.map((s) => (s.risk ? { action: { do: "select", id: "wnd[0]/mbar/menu[0]/menu[3]" }, observed: true as const } : s)) }).removed).toEqual([]);
+  });
+
   test("a password typed last, with no step after it, is noted on the step before", () => {
     const { test: t } = importVbs([line("wnd[0]", "sendVKey 0"), line("wnd[0]/usr/pwdZPW", `text = "${SECRET}"`)].join("\n"), { name: "x", at: "", recorded: true });
     expect(t.steps).toHaveLength(1);
@@ -347,6 +438,21 @@ describe("a person recording in SAP GUI", () => {
     const { text } = await recorder.stop();
     expect(text).toContain("%APPDATA%\\SAP\\SAP GUI\\Scripts\\SAPUI1X0A1B2C3D.VBS");
     expect(text).toContain("already been stopped");
+  });
+
+  test("SAP GUI's recorder stopped by hand: the screen of what was done since is not the last step's", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "early", { busy: () => false });
+    const vbs = Buffer.from([line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0")].join("\r\n")).toString("base64");
+    w.answerStop(() => ({ lost: false, early: true, vbs }));
+    saveByHand(w);
+    const { test: t, text } = await recorder.stop();
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0]?.after).toBeUndefined();
+    expect(t.proposed).toBeUndefined();
+    expect(text).not.toContain("50001");
+    expect(text).toContain("no check is proposed");
   });
 
   test("while it records: no action of the agent, and no mark, is taken; a look is", async () => {

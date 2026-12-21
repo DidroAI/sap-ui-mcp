@@ -416,7 +416,7 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState): Step {
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState, unlabelled = false): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
@@ -457,9 +457,12 @@ export class Recorder {
     }
     const near = found?.control && !found.control.label && before ? rowLabel(before, found.control.id) : undefined;
     const control = found?.control && near ? { ...found.control, label: near } : found?.control;
-    const secret = secretField(action, control, password);
+    const known = secretField(action, control, password);
+    // SAP_MASK_FIELDS may list the field by a label nobody can see here: kept back, and the variable says why.
+    const unsure = !known && unlabelled && masker().on && (action.do === "set" || action.do === "combo") && [action.value, action.key].some((v) => typeof v === "number" || (typeof v === "string" && !!v && !isVariable(v)));
+    const secret = known ?? (unsure ? "masked" : undefined);
     if (secret && step.action) {
-      const name = this.secretVariable(test, String(action.id), secret);
+      const name = this.secretVariable(test, String(action.id), secret, unsure);
       // As the ledger's mask: shorter than 3 characters, not looked for in other text.
       if (typeof action.value === "string" && action.value.length >= 3) {
         const known = this.secretValues.get(test) ?? [];
@@ -498,20 +501,23 @@ export class Recorder {
     return masker().hides(text);
   }
 
-  /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
+  /** The screen after a step as the file keeps it: where, and the status bar, with no secret in them. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
-    return { ...refOf(after), ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
+    const ref = refOf(after);
+    // A title is compared at replay: left out, not starred, when it repeats a secret.
+    if (ref.title && this.holdsSecret(test, ref.title)) delete ref.title;
+    return { ...ref, ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
-  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked"): string {
+  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked", unsure = false): string {
     let ids = this.secretIds.get(test);
     if (!ids) this.secretIds.set(test, (ids = new Map()));
     const known = ids.get(id);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
-    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? ", a field in SAP_MASK_FIELDS" : ""}: never recorded. Give it at replay (--var ${name}=...).` };
+    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? (unsure ? ", a field SAP_MASK_FIELDS may list by its label" : ", a field in SAP_MASK_FIELDS") : ""}: never recorded. Give it at replay (--var ${name}=...).` };
     ids.set(id, name);
     return name;
   }
@@ -528,7 +534,7 @@ export class Recorder {
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
-    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password);
+    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password, undefined, o.unlabelled);
     else {
       step = { ...(o.at ? { at: o.at.toISOString() } : {}), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `${info.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;

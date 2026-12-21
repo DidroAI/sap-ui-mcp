@@ -15,6 +15,7 @@ import { normalizeAction } from "../core/action.js";
 import { entryCode } from "../sapgui/assess.js";
 import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "./format.js";
 import { lastSegment } from "../core/ids.js";
+import { isSave } from "./tidy.js";
 
 export class VbsImportError extends Error {
   override name = "VbsImportError";
@@ -220,7 +221,7 @@ function text(v: Value | undefined): string {
 const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext", "keytext"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
-/** What the recorder writes that does not change what SAP does: the cursor, the window. */
+/** What the recorder writes that is no step of its own: the cursor (kept in Pending, a step after it may act on its row), the window. */
 const NOISE = new Set(["caretposition", "setfocus", "setselectionindexes", "maximize", "resizeworkingpane", "restore", "iconify", "topnode", "firstvisiblecolumn", "currentcellrow", "currentcellcolumn"]);
 
 const BLOCK_START: [RegExp, string, RegExp][] = [
@@ -241,6 +242,10 @@ const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
 /** A password field: its id starts with "pwd" (as sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
 const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
+/** A cell of a table control or a classic list: what a button or a key after it does depends on the row the cursor is on. */
+const ROW_CELL = /\[\d+,\d+\]$/;
+/** Actions that do not depend on where the cursor was. */
+const ENTRY = new Set(["set", "check", "combo", "focus"]);
 const isPasswordId = (id: string): boolean => PASSWORD_ID.test(id) || /^pwd/i.test(lastSegment(id));
 
 interface Pending {
@@ -286,7 +291,8 @@ function lineName(code: string): string {
  *
  * `recorded`: the script SAP GUI just wrote for a person recording (sapgui/person.ts), deleted since: nobody can
  * correct it and import again, so nothing stops the import. A line that cannot be mapped is a step `unmapped`, where
- * a replay stops; a password line is dropped with a note on the step after it; a grid's scrolling is no step.
+ * a replay stops; a password line is dropped with a note on the step after it; a grid's scrolling is no step. The
+ * cursor on a row is kept: a "focus" step before the step that acts there.
  */
 export function importVbs(source: string, opts: { name: string; at: string; file?: string; recorded?: boolean }): VbsImport {
   const live = opts.recorded === true;
@@ -300,6 +306,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
   let start: string | undefined;
   let cleanStart: string | undefined;
   const p: Pending = {};
+  /** The column the cursor was last on in each grid: the recorder writes only what changed, so a new row can come alone. */
+  const columns = new Map<string, string>();
   let n = 0;
 
   const fail = (line: number, code: string, why: string, todo = HINT): never => {
@@ -327,7 +335,12 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         // Not one the server takes: the reason could repeat a typed value.
         return unmapped(`${String(action.do)}${action.id ? ` on ${String(action.id)}` : ""}`);
       }
+    const cell = p.focus;
+    const leaves = action.do === "okcode" && /^\/[no]/i.test(String(action.value));
+    if (live && cell && ROW_CELL.test(cell) && cell !== action.id && !leaves && !ENTRY.has(String(action.do))) add({ action: { do: "focus", id: cell } });
     const s: Step = { action };
+    // The script has no screens to rate a step on: a save by its key or button is known all the same.
+    if (isSave(s)) s.risk = "commit";
     add(s);
     unnumbered.add(s);
     p.focus = undefined;
@@ -356,7 +369,9 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     if (p.cell) {
       const c = p.cell;
       p.cell = undefined;
-      if (c.row !== undefined && c.col !== undefined) push({ do: "grid", id: c.id, row: c.row, col: c.col, how: "cell" });
+      const col = c.col ?? (live && c.row !== undefined ? columns.get(c.id) : undefined);
+      if (c.row !== undefined && col !== undefined) push({ do: "grid", id: c.id, row: c.row, col, how: "cell" });
+      else if (live) unmapped(`the cursor on ${c.id}, its ${c.row === undefined ? "row" : "column"} not said`);
     }
   };
   const variable = (line: number, code: string) => (name: string) => {
@@ -468,6 +483,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       }
     }
   }
+  // The cursor moved, and nothing was done there.
+  if (live && (p.cell?.row === undefined || p.cell.col === undefined)) p.cell = undefined;
   flush();
   const lastStep = steps[steps.length - 1];
   if (passwords.length && lastStep) lastStep.note = [lastStep.note, passwordNote("after")].filter(Boolean).join(" ");
@@ -553,7 +570,10 @@ export function importVbs(source: string, opts: { name: string; at: string; file
           p.cell = { id, line };
         }
         if (p.cell && member === "currentcellrow") p.cell.row = num(v, line, code);
-        if (p.cell && member === "currentcellcolumn") p.cell.col = text(v);
+        if (p.cell && member === "currentcellcolumn") {
+          p.cell.col = text(v);
+          columns.set(id, p.cell.col);
+        }
       }
       return;
     }
@@ -569,7 +589,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         if (isPasswordId(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
         if (OKCODE_FIELD.test(id)) {
           p.okcode = { id, value: text(st.assign), line };
-          p.focus = undefined;
+          if (!live) p.focus = undefined;
         }
         else push({ do: "set", id, value: text(st.assign) });
         return;
@@ -604,6 +624,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         const row = num(args[0], line, code);
         if (row < 0) fail(line, code, "a click on a column header has no action in a recorded test");
         p.cell = { id, row, col: text(args[1]), line };
+        columns.set(id, text(args[1]));
         p.focus = undefined;
         return;
       }
@@ -695,6 +716,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     }
     cleanStart = undefined;
     push({ do: "okcode", value: o.value });
+    // Another transaction's grid can have the same id.
+    columns.clear();
   }
 
   function vkey(k: number, line: number, code: string): void {

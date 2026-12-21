@@ -299,6 +299,8 @@ export interface ObservedStep {
   prefilled?: boolean;
   /** The control is a password field: its value is never kept. */
   password?: boolean;
+  /** The surface cannot say the field's label (SAP GUI's script has none): with SAP_MASK_FIELDS set, which can list a label, a typed value is not kept. */
+  unlabelled?: boolean;
 }
 
 /** One setup check: a short name, what was found, and (when not ok) the one thing to do. */

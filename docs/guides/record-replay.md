@@ -347,7 +347,7 @@ the one last stopped). Each rule logs a line with its reason:
 
 | Rule | What it does |
 | --- | --- |
-| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it |
+| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it. A visit in a person's recording with a step that has no rating is kept: it may have saved |
 | error | drops a key or button that only raised E (or A) and stayed on the screen, when steps follow |
 | repeat | keeps the last set, check or dropdown of a control, or tab of a tab strip, before any round trip |
 | capture | captures a 5+ digit number of a status bar that later steps type or expect |

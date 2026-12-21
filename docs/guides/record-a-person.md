@@ -99,12 +99,19 @@ Web GUI:
 - **The agent does not act in that session** while it is recorded: SAP GUI
   would record its steps as yours, so they are refused. It can look, and
   act in other sessions.
-- **No rating per step.** The script holds no screens, so the steps have no
-  `risk`, time or label, and a grid row is recorded by its number. The
-  ledger lists them at stop as `not rated`.
+- **No rating per step**, except a Save by Ctrl+S or its button, which is
+  marked as a write. The script holds no screens, so the other steps have
+  no `risk` (a save through a menu too), none has a time or label, and the
+  ledger lists them at stop as `not rated`. [Tidy](record-replay.md#tidy-code-from-a-recording)
+  therefore keeps every visit, and a workflow may hold a save only when the
+  recording has a marked one.
+- **Rows are recorded by number.** The cursor on a row of a table or list is
+  a step before the button or key that acts there. When the script does not
+  say the whole cell of a grid, the replay stops at that step.
 - **Checks** are proposed from the last screen: stop while the result is
   still on the screen. A document number is captured when the status bar
-  shows it then.
+  shows it then. None is proposed when SAP GUI's recorder was stopped by
+  hand before `record stop`.
 - **One session.** A window you open meanwhile (`/o`) is not recorded.
 
 **The raw script is deleted.** SAP GUI writes the script to
@@ -119,6 +126,11 @@ into a list cell (which has no name), becomes `${password}` or `${secret}`,
 which the replay asks for. The script has no labels: a secret typed into a
 field that only its label gives away is written as typed, so check the file
 before you share it.
+
+With [`SAP_MASK_FIELDS`](../security.md#masked-fields) set, every value typed
+into a field becomes `${masked}`, `${masked_2}` and so on, listed or not: the
+list may name a field by its label, which the script does not have. The
+replay asks for each.
 
 **If the PowerShell host restarts** while a recording runs, SAP GUI ends the
 recording. `stop` then says that it is lost: start it again.
