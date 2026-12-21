@@ -98,7 +98,7 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
     pool = seen;
     const where = parent ? `under "${parent.text}"` : "at the top of the tree";
     if (!hit) {
-      const blind = parent && opened && !pool.length ? ` The page shows no nodes below it after its expander was clicked, and it does not show nodes' expand state: sap_look shows the tree as it is now.` : "";
+      const blind = parent && opened && !pool.length ? ` The page shows no nodes below it, and it does not show nodes' expand state: sap_look shows the tree as it is now.` : "";
       throw new ActionError(`tree path: no node "${text}" ${where}${pool.length ? `; its nodes are ${listed(pool)}` : ""}.${i ? ` Expanded so far: ${steps.slice(0, i).join(" > ")}.` : ""}${blind}`);
     }
     if (Array.isArray(hit)) throw new ActionError(`tree path: "${text}" fits ${hit.length} nodes ${where}: ${listed(hit)}. Write the whole text of the one meant.`);
@@ -133,7 +133,8 @@ export async function showChildren(session: WebGuiSession, sid: string, node: st
   const want = norm(node);
   const at = rows.findIndex((r) => norm(r.key) === want);
   const self = rows[at];
-  if (!self || !self.drawn || self.state !== "-") return "";
+  // An open node, or one whose state the page does not show and whose next line it does not hold (GitHub #273).
+  if (!self || !self.drawn || (self.state !== "-" && !(self.state === "?" && !self.shut))) return "";
   const drawn = rows.filter((r) => r.drawn);
   const first = drawn[0]?.at ?? 0;
   const lastDrawn = drawn.at(-1)?.at ?? self.at;

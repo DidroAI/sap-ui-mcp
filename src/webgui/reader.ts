@@ -864,8 +864,24 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (r === "ok" && a.do === "tree" && (a.how === "expand" || a.how === "collapse") && a.node !== undefined) {
         const node = String(a.node).replace(/^ +| +$/g, "");
         before = await treeNode(session, id, node);
+        // A node whose state the page does not show, and whose next line it does not hold: the expander toggles it, so
+        // an expand could close it. The tree is scrolled so that the node is its top line and the line below is read.
+        if (before?.state === "?" && !before.shut) {
+          const moved = await scrollTo(session, id, before.at).catch(() => "");
+          if (typeof moved !== "string") {
+            before = await treeNode(session, id, node);
+            r = await evalLs(session, markRow, target);
+            scrolled ||= ` (scrolled ${id}: rows ${moved.first} to ${Math.min(moved.first + moved.visible, moved.total) - 1} of ${moved.total} on screen)`;
+          }
+          if (r === "ok" && before?.state === "?" && !before.shut)
+            throw new ActionError(
+              `node ${node}: this page does not show its expand state, nor the line below it, so its expander (which toggles) was not clicked. {"do":"scroll","id":"${id}","to":${before.at}} shows it with the lines below it: deeper lines under it mean it is open.`,
+            );
+        }
         // A leaf only when the page says so; a state it does not show is not read as "no children" (GitHub #273).
         if (before?.state === "") throw new ActionError(`node ${node} has no children: there is nothing to ${a.how}.`);
+        // Not open: the line below it is not deeper (or there is none). Whether it has children the page does not say.
+        if (before?.state === "?" && before.shut && a.how === "collapse") return `node ${node} is not expanded (this page does not show whether it has children): nothing changed${scrolled}`;
         if (before && before.state === (a.how === "expand" ? "-" : "+")) return `node ${node} is already ${a.how === "expand" ? "expanded" : "collapsed"}: nothing changed${scrolled}`;
         if (before?.state === "?" && !(await f.locator("[data-sap-act='expander']").count()))
           throw new ActionError(`node ${node}: this page shows neither its expand state nor an expander to click. Double-click it ({"do":"tree","id":"${id}","node":"${node}","how":"double"}), or select it and use the screen's Expand button.`);
@@ -908,9 +924,15 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const want = how === "expand" ? "-" : "+";
         if (after && after.state === before.state && before.state !== "?")
           return `${a.do} clicked the expander of ${node}, but it still reads ${before.state === "+" ? "collapsed" : "expanded"}: look at the screen (a popup or a message may hold it)${scrolled}`;
-        if (after && after.state !== want && before.state === "?") {
-          const kids = after.state === "-" ? "" : " This page does not show nodes' expand state: sap_look shows what the tree holds now.";
-          return `${a.do} clicked the expander of ${node}${kids}${scrolled}`;
+        if (before.state === "?") {
+          // Its new lines may start below the frame: scrolled so that the node is the top line, then read again.
+          if (how === "expand") scrolled += await showChildren(session, id, node).catch(() => "");
+          const now = await treeNode(session, id, node).catch(() => undefined);
+          if (now && now.state !== want) {
+            const kids = how === "expand" ? " No nodes show below it, and this page does not show nodes' expand state: it may have none. sap_look shows the tree as it is now." : "";
+            return `${a.do} clicked the expander of ${node}${kids}${scrolled}`;
+          }
+          return `${a.do} ${how} ${node}${scrolled}`;
         }
       }
       // An expand whose new nodes run past the bottom of the tree: scrolled so that the answer shows them.

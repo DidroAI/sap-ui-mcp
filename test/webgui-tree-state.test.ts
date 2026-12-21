@@ -209,6 +209,47 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(await logged()).toContain("exp 03 7 2");
   });
 
+  test("icon: an open node whose children are below the held lines is not closed by an expand (review of #274)", async () => {
+    await show("icon");
+    expect(await act({ do: "tree", node: "02 1 6", how: "expand" })).toContain("02 1 6");
+    expect(await logged()).toEqual(["exp 02 1 6"]);
+    // Area 6 open on the bottom line, its children past the lines the page holds: its state cannot be read there.
+    await act({ do: "scroll", to: "first" });
+    expect(await act({ do: "tree", node: "02 1 6", how: "expand" })).toContain("already expanded");
+    // The last node of the tree: an expand opens it and scrolls so that its children show; a second one leaves it.
+    expect(await act({ do: "tree", node: "02 1 12", how: "expand" })).toContain("scrolled");
+    expect(await look()).toContain("Sub 12.3");
+    expect(await act({ do: "tree", node: "02 1 12", how: "expand" })).toContain("already expanded");
+    // A node that is not open is not toggled by a collapse.
+    expect(await act({ do: "tree", node: "02 1 11", how: "collapse" })).toContain("not expanded");
+    expect(await logged()).toEqual(["exp 02 1 6", "exp 02 1 12"]);
+  });
+
+  test("icon: a path through an open node whose children are below the held lines walks on, without closing it", async () => {
+    await show("icon");
+    await act({ do: "tree", node: "02 1 6", how: "expand" });
+    await act({ do: "scroll", to: "first" });
+    expect(await act({ do: "tree", path: ["Implementation Guide", "Area 6", "Sub 6.2"], how: "select" })).toContain("Sub 6.2");
+    expect(await logged()).toEqual(["exp 02 1 6"]);
+  });
+
+  test("no scrollbar found, rows held past the tree's frame: scroll says so, not 'nothing to scroll' (review of #274)", async () => {
+    await show("s4");
+    await page.evaluate(() => {
+      const w = window as unknown as { SHOW: number; draw: () => void };
+      w.SHOW = 100;
+      w.draw();
+      const tree = document.getElementById("tree#C9") as HTMLElement;
+      tree.removeAttribute("vsbid");
+      tree.removeAttribute("hsbid");
+      for (const id of ["tree#C9_vscroll", "tree#C9_hscroll"]) document.getElementById(id)?.removeAttribute("ct");
+    });
+    expect(await look()).toContain("nodes shown of 12");
+    const r = await act({ do: "scroll", to: "next" }).catch((e: Error) => e.message);
+    expect(r).not.toContain("nothing to scroll");
+    expect(r).toContain("could not be found");
+  });
+
   test("none: no state and no expander: never 'no children'; the answer says what to do instead", async () => {
     await show("none");
     const e = await act({ do: "tree", node: "02 1 4", how: "expand" }).catch((x: Error) => x.message);

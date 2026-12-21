@@ -2058,6 +2058,8 @@ export interface TreeRow {
   state: string;
   /** Drawn in the tree's frame (Web GUI keeps lines it scrolled away from in the page, without a size). */
   drawn: boolean;
+  /** State "?" and not open: the line below it is held and not deeper, or it is the tree's last line. */
+  shut?: boolean;
 }
 
 /**
@@ -2129,14 +2131,18 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
   rows.sort((x, y) => x.at - y.at);
   // A node the page says nothing of: a leaf when the tree says it of other nodes; when it says it of none, a node
   // whose next line is deeper is open (its children are drawn), and the others stay unknown ("?").
+  // A node whose next line the page does not hold may be open: its state stays unknown, and not "shut".
   const known = rows.some((r) => r.state !== "?");
+  const total = Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0);
   rows.forEach((r, i) => {
     if (r.state !== "?") return;
     const next = rows[i + 1];
-    if (next && next.at === r.at + 1 && next.depth > r.depth) r.state = "-";
+    const held = !!next && next.at === r.at + 1;
+    if (held && next.depth > r.depth) r.state = "-";
     else if (known) r.state = "";
+    else if (held || r.at + 1 >= total) r.shut = true;
   });
-  return { rows, total: Math.max(keys.length, rows.length ? (rows[rows.length - 1] as TreeRow).at + 1 : 0), known };
+  return { rows, total, known };
 }
 
 /**
@@ -2537,7 +2543,12 @@ export function scrollControl(a: { sid: string; to: number | string; px?: number
     if (isTree) {
       const indexed = (/nodeindexes:\[(.*?)\]\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "").split("],[").filter((x) => /'/.test(x)).length;
       const cells = Array.from(root.querySelectorAll("td[subct='HIC']"));
-      const drawn = cells.filter((td) => td.getBoundingClientRect().height > 0).length;
+      // Drawn: inside the tree's frame, as the view and treeRows count them (rows clipped by the frame are not).
+      const box = root.getBoundingClientRect();
+      const drawn = cells.filter((td) => {
+        const r = td.getBoundingClientRect();
+        return r.height > 0 && r.bottom > box.top + 2 && r.top < box.bottom - 2;
+      }).length;
       if (indexed > drawn || cells.length > drawn) return `the scrollbar of ${a.sid} could not be found on this page, so it was not scrolled (${Math.max(indexed, cells.length)} nodes, ${drawn} drawn)`;
     }
     // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
