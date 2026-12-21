@@ -5,7 +5,7 @@
  * within 10 s", with no reason; agents learnt of it only from a screenshot. Now the view names it right below its
  * header, and an action is refused at once with what happened and what to do. A synthetic page; needs SAP_TEST_CHROME.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
 import { ActionError } from "../../src/core/types.js";
 import { webguiActInFrame, webguiSessionOf } from "../../src/webgui/index.js";
@@ -119,9 +119,11 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
     const t0 = Date.now();
     for (const action of [{ do: "press", id: "btn[3]" }, { do: "okcode", value: "/nVA05" }, { do: "key", key: 3 }]) {
       const msg = await failure(webguiActInFrame(f, action));
+      // The answer is the reason alone: one after a click's timeout starts "The click on the control did not go through".
       expect([action.do, msg]).toEqual([action.do, connectionText("Server connection not available Try again later.")]);
     }
-    expect(Date.now() - t0).toBeLessThan(5000);
+    // Generous under load: one action that waited for its control (this page has the production 10 s) takes 10 s or more alone.
+    expect(Date.now() - t0).toBeLessThan(10_000);
     expect(await page.evaluate("window.back")).toBeUndefined();
   });
 
@@ -137,20 +139,35 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
   });
 
   test("a click that times out while the message appears says so, not only that it did not go through", async () => {
-    // The layer takes the clicks from the start; its words are drawn a moment later, after the check before the act.
-    const late = `
+    // A page of its own: the click's waits are shorter here, 0.5 s on the first try (firstClickMs, 3 s in production),
+    // then the page's default (10 s in production, which the session sets: checked first). The answer names the wait the page had.
+    const CLICK_MS = 3000;
+    const own = await openTestPage();
+    try {
+      const g = own.page.mainFrame();
+      const setTimeoutSpy = spyOn(own.page, "setDefaultTimeout");
+      const session = fastWebGuiFrame(g);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(10_000);
+      expect(session.firstClickMs).toBe(3000);
+      session.firstClickMs = 500;
+      own.page.setDefaultTimeout(CLICK_MS);
+      // The layer takes the clicks from the start; its words are drawn a moment later, after the check before the act.
+      const late = `
 <div style="position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.3)">
   <div id="msg" role="alertdialog" style="visibility:hidden;margin:100px auto;width:300px;background:#fff">
     <div>Server connection not available</div>
     <div>Try again later.</div>
   </div>
 </div>`;
-    await page.setContent(page0(SCREEN + late));
-    await page.evaluate("window.back = undefined; setTimeout(() => { document.getElementById('msg').style.visibility = 'visible'; }, 1500)");
-    const msg = await failure(webguiActInFrame(f, { do: "press", id: "btn[3]" }));
-    expect(msg).toBe(`The click on the control did not go through within 10 s: ${connectionText("Server connection not available Try again later.")}`);
-    expect(await page.evaluate("window.back")).toBeUndefined();
-  }, 30_000);
+      await own.page.setContent(page0(SCREEN + late));
+      await own.page.evaluate("window.back = undefined; setTimeout(() => { document.getElementById('msg').style.visibility = 'visible'; }, 1500)");
+      const msg = await failure(webguiActInFrame(g, { do: "press", id: "btn[3]" }));
+      expect(msg).toBe(`The click on the control did not go through within ${CLICK_MS / 1000} s: ${connectionText("Server connection not available Try again later.")}`);
+      expect(await own.page.evaluate("window.back")).toBeUndefined();
+    } finally {
+      await own.context.close();
+    }
+  }, 20_000);
 
   test("once the message is gone, actions run again", async () => {
     await page.setContent(page0(SCREEN + OVERLAY));

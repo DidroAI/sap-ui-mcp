@@ -5,7 +5,7 @@
  * it back; the extension, which has no Browser domain, keeps the old behaviour with a hint. A fake CDP for the
  * decisions, and Chromium (headless keeps a window state too) for the calls themselves.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { COVERED, MINIMISED, screenshotTab, WINDOW_HINT, type WindowAccess, windowAccess, windowCheck, windowNote } from "../../src/browser/window.js";
 import { ActionError } from "../../src/core/types.js";
@@ -200,15 +200,27 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI: a click that does not go
 <div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'SMEN'}"></div>
 <div id="layer" style="position:fixed;inset:0;z-index:1000"></div></body></html>`;
 
+  /**
+   * A click over the layer waits for its control: 3 s on the first try (firstClickMs), then the page's default, 10 s
+   * (WebGuiSession). The test checks both values, then shortens them; the answer names the wait the page had.
+   */
+  const CLICK_MS = 2000;
+
   test("the user's window: said, nothing clicked; the server's own: restored, and the click runs", async () => {
     const { context, page } = await openTestPage();
     try {
       const f = page.mainFrame();
-      fastWebGuiFrame(f);
+      // The production waits, read without waiting them: the session gives the page 10 s, the first try 3 s.
+      const setTimeoutSpy = spyOn(page, "setDefaultTimeout");
+      const session = fastWebGuiFrame(f);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(10_000);
+      expect(session.firstClickMs).toBe(3000);
+      session.firstClickMs = 500;
+      page.setDefaultTimeout(CLICK_MS);
       await page.setContent(SCREEN);
       await page.evaluate("window.back = undefined");
       const msg = await withAccess(fake("other", "minimized").access, () => failure(webguiActInFrame(f, { do: "press", id: "btn[3]" })));
-      expect(msg).toBe(`The click on the control did not go through within 10 s. ${MINIMISED}`);
+      expect(msg).toBe(`The click on the control did not go through within ${CLICK_MS / 1000} s. ${MINIMISED}`);
       expect(await page.evaluate("window.back")).toBeUndefined();
       // The server's own window: restoring it is what lets the click through (here: the layer goes with it).
       const own = fake("own", "minimized");
@@ -225,5 +237,5 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI: a click that does not go
     } finally {
       await context.close();
     }
-  }, 40_000);
+  }, 20_000);
 });
