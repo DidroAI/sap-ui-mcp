@@ -486,16 +486,16 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: a page whose positions 
 
   test("a chart drawn as SVG: boxed when a listed property is in its data, left when none is, refused when its data is not known", async () => {
     // UI5's part the page asks: a registry with one chart.
-    const chart = `<div id="c1" style="position:absolute;left:50px;top:50px;width:200px;height:100px"><svg width="200" height="100"><rect x="20" y="20" width="60" height="20" fill="#f00"></rect></svg></div>
-<script>window.sap={ui:{require:()=>({registry:{all:()=>({c1:{isA:(t)=>[].concat(t).includes("sap.viz.ui5.controls.VizFrame"),getDomRef:()=>document.getElementById("c1")}})}})}}</script>`;
+    const chart = `<div id="c1" style="position:absolute;left:50px;top:50px;width:200px;height:100px"><svg width="200" height="100"><rect x="20" y="20" width="60" height="20" fill="#f00"></rect></svg></div>`;
+    const ui5 = `<script>window.sap={ui:{require:()=>({registry:{all:()=>({c1:{isA:(t)=>[].concat(t).includes("sap.viz.ui5.controls.VizFrame"),getDomRef:()=>document.getElementById("c1")}})}})}}</script>`;
     const view = "sap.viz.ui5.controls.VizFrame id=c1 data: 1 points: Region=EMEA, NetAmount=4711.25 | labels: 4711.25";
-    expect(await red(chart, "NetAmount", view)).toBe(0);
-    expect(await red(chart, "Supplier", view)).toBe(1200);
-    expect(await red(chart, "NetAmount")).toBe(CANVAS_REFUSAL);
-    expect(await red(chart, "NetAmount", "sap.viz.ui5.controls.VizFrame id=c1 data:  | labels: 4711.25")).toBe(CANVAS_REFUSAL);
-    expect(await red(chart)).toBe(1200);
+    expect(await red(chart + ui5, "NetAmount", view)).toBe(0);
+    expect(await red(chart + ui5, "Supplier", view)).toBe(1200);
+    expect(await red(chart + ui5, "NetAmount")).toBe(CANVAS_REFUSAL);
+    expect(await red(chart + ui5, "NetAmount", "sap.viz.ui5.controls.VizFrame id=c1 data:  | labels: 4711.25")).toBe(CANVAS_REFUSAL);
+    expect(await red(chart + ui5)).toBe(1200);
     // Found by the view's id where UI5 does not answer.
-    expect(await red(chart.replace(/<script>.*/s, ""), "NetAmount", view)).toBe(0);
+    expect(await red(chart, "NetAmount", view)).toBe(0);
   }, 40_000);
 
   test("a frame that never answers: refused in time when it is in view, left out when it is not", async () => {
