@@ -64,6 +64,19 @@ function withoutEnd(s: string, chars: string): string {
   return s.slice(0, end);
 }
 
+/** The text without "*" and closing brackets that nothing opens at its end: "4711)" is "4711", "Supplies Ltd (SUPP-01)" keeps its own. */
+function withoutOpenEnd(s: string): string {
+  const unopened = new Set<number>();
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") depth ? depth-- : unopened.add(i);
+  }
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === "*" || unopened.has(end - 1))) end--;
+  return s.slice(0, end);
+}
+
 /** An id without its cell index: "txtX-Y[2,0]" is "txtX-Y". */
 function withoutCell(id: string): string {
   const at = id.endsWith("]") ? id.lastIndexOf("[") : -1;
@@ -247,9 +260,7 @@ export class Masker {
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */
   private learnToken(v: string): void {
     this.learn(v);
-    // The bracket of "!(...)" only: "Example Supplies Ltd (SUPP-01)" ends with its own.
-    const token = v.startsWith("!(") && v.endsWith(")") ? v.slice(2, -1) : v;
-    for (const part of token.split("...")) this.learn(withoutEnd(part.replace(/^[!(=<>*]+/, ""), "*"));
+    for (const part of v.split("...")) this.learn(withoutOpenEnd(part.replace(/^[!(=<>*]+/, "")));
   }
 
   private forget(v: string): void {

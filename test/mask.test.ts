@@ -433,7 +433,15 @@ describe("a currency or a unit is no secret of its own", () => {
     expect(k.text('Field "United States Dollar (USD)"')).toBe('Field "United States Dollar (USD)"');
   });
 
-  test("a text with its key is still learned in both parts, also when the key looks like a code", () => {
+  test("a value in brackets is hidden without them too: a negative amount, a filter's token", () => {
+    for (const [value, bare] of [["(1,234.50)", "1,234.50"], ["(71.00 USD)", "71.00"], ["(4711)", "4711"], ["(Miller)", "Miller"], ["=(4711)", "4711"], ["!(=(4711))", "4711"], ["!(=*Alpha*)", "Alpha"], ["(Alpha)*", "Alpha"], ["!(=a) Alpha (B-01))", "a) Alpha (B-01)"]] as const) {
+      const k = m("Net Value");
+      k.text(view(value));
+      expect({ value, out: k.text(`by ${bare} x`) }).toEqual({ value, out: `by ${MASKED} x` });
+    }
+  });
+
+  test("a text with its key is learned whole and by its name; the key alone too, unless it is a currency's or unit's code", () => {
     for (const [text, key] of [["Example Supplies Ltd", "SUPP-01"], ["Smith Holdings", "ALL"], ["Swiss Trading", "CHF"], ["12 Main Street", "NYC"], ["Miller", "BOX"]] as const) {
       const k = m("Net Value");
       k.text(view(`${text} (${key})`));
@@ -443,6 +451,10 @@ describe("a currency or a unit is no secret of its own", () => {
     const k = m("Net Value");
     k.text(view("12 Main Street (NYC)"));
     expect(k.text("in NYC")).toBe(`in ${MASKED}`);
+    // The documented limit (docs/security.md): such a code is hidden in the listed field only.
+    k.text(view("Miller (BOX)"));
+    k.text(view("TOP"));
+    expect(k.text("Plant BOX, user TOP")).toBe("Plant BOX, user TOP");
   });
 });
 
