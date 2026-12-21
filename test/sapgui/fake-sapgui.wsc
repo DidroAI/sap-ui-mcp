@@ -196,7 +196,8 @@ function control(node, ses, index) {
 
 function session(spec) {
   var index = {}, wins = [], i;
-  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped };
+  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped,
+    Record: false, RecordFile: "" };
   ses.find = function (id) { return index[id.charAt(0) == "/" ? id : spec.Id + "/" + id] || null; };
   ses.say = function (text) {
     var bar = ses.find("wnd[0]/sbar");

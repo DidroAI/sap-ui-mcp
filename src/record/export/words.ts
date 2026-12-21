@@ -24,7 +24,7 @@ const techOf = (id: string) => {
 export function refuseUnmapped(test: SapTest): void {
   const i = test.steps.findIndex((s) => s.unmapped && !s.action);
   if (i < 0) return;
-  throw new Error(`step ${i + 1} was recorded from what Web GUI sent (${test.steps[i]?.unmapped}), which no export can write: the exported test would skip it. Record the transaction again without that step, or let the agent do that part with sap_act while the recording runs`);
+  throw new Error(`step ${i + 1} was recorded from what ${test.recorded.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} (${test.steps[i]?.unmapped}), which no export can write: the exported test would skip it. Record the transaction again without that step, or let the agent do that part with sap_act while the recording runs`);
 }
 
 /**

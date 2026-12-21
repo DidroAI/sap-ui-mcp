@@ -24,7 +24,7 @@ import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
-import { importVbs } from "./import-vbs.js";
+import { importVbs, scriptText } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
 import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
@@ -184,17 +184,6 @@ export async function exportCommand(argv: string[], out: (s: string) => void = c
   return 0;
 }
 
-/** A .vbs as SAP GUI saved it: UTF-8, UTF-16 with its byte order mark, or the Windows code page. */
-function vbsText(bytes: Buffer): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
-  }
-}
-
 /** `err`: where the lines left out are told when the test goes to stdout (`--out -`). */
 export async function importCommand(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   const { files, flags } = parseArgs(argv);
@@ -205,7 +194,7 @@ export async function importCommand(argv: string[], out: (s: string) => void = c
   if (!bytes) throw new Error(`${file}: no such file`);
   let r;
   try {
-    r = importVbs(vbsText(bytes), { name: flags.get("--name")?.[0] ?? basename(file).replace(/\.vbs$/i, ""), at: (await stat(file)).mtime.toISOString(), file: basename(file) });
+    r = importVbs(scriptText(bytes), { name: flags.get("--name")?.[0] ?? basename(file).replace(/\.vbs$/i, ""), at: (await stat(file)).mtime.toISOString(), file: basename(file) });
   } catch (e) {
     throw new Error(`${file}: ${(e as Error).message}`);
   }

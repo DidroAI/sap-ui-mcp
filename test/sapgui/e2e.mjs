@@ -258,6 +258,76 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   const pictured = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask.controls.map((c) => c.id);
   check("a screenshot after another session's read: short ids", !!two && one !== two && pictured.length > 0 && pictured.every((id) => id.startsWith("wnd[")), `${pictured.length} controls, ${pictured[0]}`);
 
+  // SAP GUI's own recorder, for a person recording (host-lib.ps1 record-start, record-stop): the person's steps are
+  // lines this test adds to the script the fake wrote. The script holds a password, so what counts is that it is gone.
+  {
+    const { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { Recorder } = await import(dist("record/recorder.js"));
+    const hosts = await import(dist("sapgui/host.js"));
+    const { sapguiSurface } = await import(dist("sapgui/index.js"));
+    const dir = mkdtempSync(join(tmpdir(), "sapgui-recorder-"));
+    const scripts = join(dir, "scripts");
+    mkdirSync(scripts);
+    const newHost = () =>
+      new hosts.PsHost({ ...process.env, SAPGUI_MCP_FAKE_SCRIPTS: scripts }, { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] });
+    const files = () => readdirSync(scripts).sort();
+    const sid = "/app/con[0]/ses[0]";
+    const typed = 'session.findById("wnd[0]/tbar[0]/okcd").text = "/nVA03"\r\nsession.findById("wnd[0]").sendVKey 0\r\nsession.findById("wnd[0]/usr/pwdDEMO-SECRET").text = "Synthetic-Pw-1"\r\nsession.findById("wnd[0]").sendVKey 0\r\n';
+    // Left by a host that is gone; by this running process, older than its file; and a script of the user's own.
+    writeFileSync(join(scripts, "SAPUI999999999XAAAAAAAA.VBS"), typed);
+    writeFileSync(join(scripts, `SAPUI${process.pid}XBBBBBBBB.VBS`), typed);
+    writeFileSync(join(scripts, "SCRIPT1.VBS"), typed);
+    const kept = [`SAPUI${process.pid}XBBBBBBBB.VBS`, "SCRIPT1.VBS"].sort();
+    let rec = newHost();
+    try {
+      await rec.request("ping", {}, 60_000);
+      check("recorder: a host that starts deletes the script of a host that is gone, and no other", JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
+      const surface = sapguiSurface({}, { transport: rec, watchTransport: rec });
+      const info = { id: `sapgui:${sid}`, surface: "sapgui", where: "fake" };
+      const d = await surface.open(info);
+      const recorder = new Recorder({ dir: join(dir, "tests"), auto: false, by: "e2e" });
+      const said = await recorder.watch(d, info, "by hand", { busy: () => false });
+      const script = files().find((f) => !kept.includes(f)) ?? "";
+      check("recorder: SAP GUI's recorder is on, under a name of letters and digits", said.startsWith("Recording a person") && /^SAPUI\d+X[0-9A-F]{8}\.VBS$/.test(script), script);
+      const twice = await rec.request("record-start", { session: sid }, 60_000).catch((x) => x);
+      check("recorder: a session that records already is refused", twice instanceof hosts.HostError && twice.code === "RECORDING", String(twice?.message));
+      const acted = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+      check("recorder: no action of the server while it records", acted instanceof hosts.HostError && acted.code === "RECORDING", String(acted?.message));
+      appendFileSync(join(scripts, script), typed);
+      const { test, text } = await recorder.stop();
+      check("recorder: the script became the steps", JSON.stringify(test.steps.map((s) => s.action?.do)) === '["okcode","key"]' && /pwdDEMO-SECRET/.test(test.steps[1]?.note ?? ""), JSON.stringify(test.steps.map((s) => s.action)));
+      check("recorder: the script is deleted, the password nowhere", !existsSync(join(scripts, script)) && !JSON.stringify(test).includes("Synthetic-Pw-1") && !text.includes("Synthetic-Pw-1"));
+      const again = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000);
+      check("recorder: actions run again after stop", again.done === true);
+
+      // The host is killed while it records: the next one deletes the script and says the recording is lost.
+      const { file } = await rec.request("record-start", { session: sid }, 60_000);
+      appendFileSync(join(scripts, file), typed);
+      // An idle host does not keep this process alive (PsHost idle): it must, until its end is seen.
+      const dying = rec.child;
+      dying.ref();
+      const died = new Promise((r) => dying.once("exit", r));
+      dying.kill();
+      await died;
+      check("recorder: a killed host leaves its script", existsSync(join(scripts, file)));
+      rec.close();
+      rec = newHost();
+      const lost = await rec.request("record-stop", { session: sid, file }, 60_000);
+      check("recorder: the next host says lost, and the script is gone", lost.lost === true && lost.vbs === undefined && !existsSync(join(scripts, file)));
+      const bad = await rec.request("record-stop", { session: sid, file: "..\\scripts\\SCRIPT1.VBS" }, 60_000).catch((x) => x);
+      check("recorder: only this server's scripts are ever read or deleted", bad instanceof hosts.HostError && existsSync(join(scripts, "SCRIPT1.VBS")));
+
+      // The server ends while it records.
+      const last = await rec.request("record-start", { session: sid }, 60_000);
+      const there = existsSync(join(scripts, last.file));
+      await rec.close(10_000);
+      check("recorder: a host that ends deletes its script", there && !existsSync(join(scripts, last.file)) && JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
+    } finally {
+      await rec.close();
+    }
+  }
+
   // The shipped host's reads on threads of their own (Start-Read, End-Read, Read-Places, Get-Session), each thread
   // binding a fake of its own: a session stopped in the ABAP Debugger answers nothing, the new debugger's session
   // says where it stopped, the classic debugger answers in the debugged session's own window.

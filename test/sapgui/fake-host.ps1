@@ -28,4 +28,17 @@ function Get-SapGui {
   , $script:fake
 }
 
+# SAP GUI's own recorder: turned on, it writes its script's first lines (a property set cannot run code in the fake).
+# The scripts go to a folder of the test (SAPGUI_MCP_FAKE_SCRIPTS), never to the user's own.
+if (-not $env:SAPGUI_MCP_FAKE_SCRIPTS) { $env:SAPGUI_MCP_FAKE_SCRIPTS = Join-Path ([System.IO.Path]::GetTempPath()) 'sapgui-mcp-fake-scripts' }
+[void][System.IO.Directory]::CreateDirectory($env:SAPGUI_MCP_FAKE_SCRIPTS)
+function Rec-Folder { $env:SAPGUI_MCP_FAKE_SCRIPTS }
+$script:realSet = ${function:S}
+function S($o, [string]$name, $v) {
+  & $script:realSet $o $name $v
+  if ($name -eq 'Record' -and $v) {
+    [System.IO.File]::WriteAllText((Join-Path (Rec-Folder) ([string](T $o 'RecordFile'))), "If Not IsObject(application) Then`r`n   Set SapGuiAuto  = GetObject(`"SAPGUI`")`r`nEnd If`r`n")
+  }
+}
+
 Start-Host

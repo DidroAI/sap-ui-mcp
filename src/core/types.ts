@@ -251,8 +251,8 @@ export interface Driver {
   screenshot(): Promise<Buffer>;
   close(): Promise<void>;
   /**
-   * Web GUI only: watch what a person does in this session, one observed
-   * step at a time (record/recorder.ts `watch`). `busy` says when this
+   * Web GUI, and SAP GUI through scripting: watch what a person does in this
+   * session, one observed step at a time (record/recorder.ts `watch`). `busy` says when this
    * server acts on the session itself: what is sent then is not the
    * person's. Resolves once the watch runs; `stop` flushes and ends it.
    * `typed` tells it a value this server typed, which Web GUI may send later.
@@ -262,9 +262,20 @@ export interface Driver {
 
 /** A watch of what a person does (Driver `watchPerson`). */
 export interface PersonWatcher {
-  stop(): Promise<void>;
+  /**
+   * Ends the watch, once every step is handed on. Answers what the person should know about it, if anything. Throws
+   * RecordingLost when nothing can be read any more; another error of an `atStop` watch: it still runs.
+   */
+  stop(): Promise<string | void>;
+  /** SAP GUI records by itself, and its script is read at `stop`: no step is known before. */
+  atStop?: true;
   /** This server typed a value (set, combo): when Web GUI sends it, it is not the person's. */
   typed?(action: Action): void;
+}
+
+/** A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded. */
+export class RecordingLost extends Error {
+  override name = "RecordingLost";
 }
 
 /** One step a person did, as a surface saw it: it had already happened when it was seen. */
@@ -278,13 +289,18 @@ export interface ObservedStep {
   after?: string;
   /** The surface's rating of the action on the screen before it: advice only, the guard did not decide it. */
   risk?: Risk;
-  at: Date;
+  /** When it was done; absent when that is not known (read at stop). */
+  at?: Date;
+  /** What the person should know about the step. */
+  note?: string;
   /** How long SAP took to answer the step; absent for a step that sent nothing of its own (a value typed before the key). */
   ms?: number;
   /** A value SAP had filled in that the person left as it was (`set` on a transaction's first screen). */
   prefilled?: boolean;
   /** The control is a password field: its value is never kept. */
   password?: boolean;
+  /** The surface cannot say the field's label (SAP GUI's script has none): with SAP_MASK_FIELDS set, which can list a label, a typed value is not kept. */
+  unlabelled?: boolean;
 }
 
 /** One setup check: a short name, what was found, and (when not ok) the one thing to do. */

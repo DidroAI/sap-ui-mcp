@@ -622,7 +622,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       }
       // A person did something here that this version cannot turn into an action: never skipped silently.
       if (step.unmapped && !step.action) {
-        r.failures.push(`step ${i + 1} was recorded from what Web GUI sent (${step.unmapped}), which this version cannot replay. Do that part by hand and run the replay again from the next step ("from"), or record it again without it`);
+        r.failures.push(`step ${i + 1} was recorded from what ${test.recorded.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} (${step.unmapped}), which this version cannot replay. Do that part by hand and run the replay again from the next step ("from"), or record it again without it`);
         throw undefined;
       }
       if (step.action) {

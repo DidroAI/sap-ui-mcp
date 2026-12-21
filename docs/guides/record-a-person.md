@@ -1,6 +1,6 @@
 ---
-title: "Record a person doing a transaction in Web GUI"
-description: "Do a transaction by hand in Web GUI while sap-ui-automation records it, then replay the file as a test with no model."
+title: "Record a person doing a transaction in Web GUI or SAP GUI"
+description: "Do a transaction by hand in Web GUI or SAP GUI for Windows while sap-ui-automation records it, then replay the file as a test with no model."
 ---
 
 # Record a person
@@ -10,8 +10,9 @@ step you take and writes the same `.saptest.json` file an agent's
 recording gives. You then replay it, export it or tidy it as any
 [recording](record-replay.md).
 
-A person can be recorded in Web GUI (SAP GUI for HTML) only. Fiori is in
-progress for 1.0; Fiori, SAP GUI for Windows and Web Dynpro say "not yet"
+A person can be recorded in Web GUI (SAP GUI for HTML) and in
+[SAP GUI for Windows](#in-sap-gui-for-windows) through scripting. Fiori is in
+progress for 1.0; Fiori, Web Dynpro and the network reader say "not yet"
 today. Status on 2026-12-21, by surface and mode, with dates:
 [Capabilities](../reference/capabilities.md#recording-and-replay).
 
@@ -77,6 +78,71 @@ idle while a recording runs. If the server ends while the recording is on
 (the MCP client quits, the daemon is stopped), the file is closed and
 marked `"incomplete": true`. The steps until then are all in it.
 
+## In SAP GUI for Windows
+
+The same commands record a person in a SAP GUI window, read through
+scripting:
+
+```sh
+sap-ui-automation record start --person "VA03 by hand"
+# now work in the SAP GUI window: /nVA03, the order, Enter, Back ...
+sap-ui-automation record stop
+```
+
+The server turns on SAP GUI's own script recorder (the one behind Script
+Recording and Playback) in the active session, and reads its script at
+stop. Nothing in SAP or in SAP GUI's settings changes. What differs from
+Web GUI:
+
+- **The steps come at stop.** Until then `record status` shows none, and a
+  check, a note or a variable cannot be added.
+- **The agent does not act in that session** while it is recorded: SAP GUI
+  would record its steps as yours, so they are refused. It can look, and
+  act in other sessions.
+- **No rating per step**, except a Save by Ctrl+S or its button, which is
+  marked as a write. The script holds no screens, so the other steps have
+  no `risk` (a save through a menu too), none has a time or label, and the
+  ledger lists them at stop as `not rated`. [Tidy](record-replay.md#tidy-code-from-a-recording)
+  therefore keeps every visit, and a workflow may hold a save only when the
+  recording has a marked one.
+- **Rows are recorded by number.** The cursor on a row of a table or list is
+  a step before the button or key that acts there. When the script does not
+  say the whole cell of a grid, the replay stops at that step.
+- **Checks** are proposed from the last screen: stop while the result is
+  still on the screen. A document number is captured when the status bar
+  shows it then. None is proposed when SAP GUI's recorder was stopped by
+  hand before `record stop`.
+- **One session.** A window you open meanwhile (`/o`) is not recorded.
+
+**The raw script is deleted.** SAP GUI writes the script to
+`%APPDATA%\SAP\SAP GUI\Scripts`, with everything you type in it, a
+password too. The server deletes it at stop, when recording fails, and when
+the server ends. If the server's PowerShell host was killed, the next one
+deletes it when it starts. When it cannot be deleted, `stop` names the file.
+
+A password typed into a password field is dropped, with a note on the step
+after it. A value typed into a field whose technical name looks secret, or
+into a list cell (which has no name), becomes `${password}` or `${secret}`,
+which the replay asks for. The script has no labels: a secret typed into a
+field that only its label gives away is written as typed, so check the file
+before you share it.
+
+With [`SAP_MASK_FIELDS`](../security.md#masked-fields) set, every value typed
+into a field becomes `${masked}`, `${masked_2}` and so on, listed or not: the
+list may name a field by its label, which the script does not have. The
+replay asks for each.
+
+**If the PowerShell host restarts** while a recording runs, SAP GUI ends the
+recording. `stop` then says that it is lost: start it again.
+
+The replay is the same as for any recording: with `SAP_WRITE=off` it stops at
+your Save as [PREPARED](record-replay.md), for you to save.
+
+SAP GUI's recorder was started and stopped through scripting on a real
+system on 2026-12-21 (SAP GUI 8.00, SAP ECC), and the script of a VA03 done
+by keyboard, imported, replayed with `SAP_WRITE=off`. `record start --person`
+itself is tested on a made-up SAP GUI only, not yet live.
+
 ## Checks proposed at Stop
 
 A replay checks only what you tell it to. At Stop, the server proposes
@@ -112,7 +178,7 @@ number.
 
 ## What is recorded
 
-The server reads what the Web GUI page sends SAP at each step (one small
+In Web GUI, the server reads what the page sends SAP at each step (one small
 JSON request per round trip, with SAP's control ids). It adds nothing to
 the page and reads no keystrokes. Each request becomes steps: the values
 you typed, then what sent them (Enter, a button, a key, a tab). The screen

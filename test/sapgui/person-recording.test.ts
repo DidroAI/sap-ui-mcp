@@ -1,0 +1,534 @@
+/**
+ * Recording a person in SAP GUI for Windows (SAP-67): SAP GUI's own recorder, turned on by the host (ps/host-lib.ps1
+ * record-start) and read at stop (record-stop), then imported. Here a small made-up SAP GUI plays the host; the
+ * PowerShell side runs on the Windows CI job (e2e.mjs). No SAP GUI and no SAP data.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { policyFromEnv } from "../../src/core/guard.js";
+import { resetMasker, useMasker } from "../../src/core/mask.js";
+import { RecordingLost } from "../../src/core/types.js";
+import { Ledger, type LedgerEntry } from "../../src/ledger.js";
+import { parseTest } from "../../src/record/format.js";
+import { importVbs } from "../../src/record/import-vbs.js";
+import { Recorder } from "../../src/record/recorder.js";
+import { checkCode } from "../../src/record/code-tools.js";
+import { replay } from "../../src/record/replay.js";
+import { tidy } from "../../src/record/tidy.js";
+import { refuseUnmapped } from "../../src/record/export/words.js";
+import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../src/sapgui/host.js";
+import { sapguiSurface } from "../../src/sapgui/index.js";
+import { createServer } from "../../src/server.js";
+import { tempDirs } from "../helpers/tmp.js";
+
+const tmp = tempDirs();
+const off = policyFromEnv({ SAP_WRITE: "off" });
+const SECRET = "Synthetic-Pw-1";
+
+/** The lines SAP GUI's recorder starts every script with. */
+const HEADER = [
+  "If Not IsObject(application) Then",
+  '   Set SapGuiAuto  = GetObject("SAPGUI")',
+  "   Set application = SapGuiAuto.GetScriptingEngine",
+  "End If",
+  "If Not IsObject(connection) Then",
+  "   Set connection = application.Children(0)",
+  "End If",
+  "If Not IsObject(session) Then",
+  "   Set session    = connection.Children(0)",
+  "End If",
+  "If IsObject(WScript) Then",
+  '   WScript.ConnectObject session,     "on"',
+  '   WScript.ConnectObject application, "on"',
+  "End If",
+  'session.findById("wnd[0]").resizeWorkingPane 89,13,false',
+];
+const line = (id: string, what: string) => `session.findById("${id}").${what}`;
+const OKCD = "wnd[0]/tbar[0]/okcd";
+const KUNNR = "wnd[0]/usr/ctxtZORD-KUNNR";
+
+/** ZA01: screen 100 (customer) -> Enter -> 200 -> Ctrl+S saves and is back on 100. */
+function world() {
+  const s = { transaction: "SESSION_MANAGER", screen: "100", customer: "", status: "", saved: 0 };
+  const asked: string[] = [];
+  /** The script SAP GUI writes: on disk from record-start to record-stop, as in %APPDATA%. */
+  const disk = new Map<string, string[]>();
+  let on: string | undefined;
+  let stopAnswer: (() => unknown) | undefined;
+  const screen = (): Screen => {
+    const f = (id: string, label: string, text: string, changeable: boolean): Control => ({ id, type: "GuiCTextField", name: id.slice(id.lastIndexOf("ctxt") + 4), label, text, changeable });
+    const controls: Control[] = [{ id: OKCD, type: "GuiOkCodeField", name: "okcd", text: "", changeable: true }];
+    if (s.transaction === "ZA01") controls.push(f(KUNNR, "Customer", s.customer, s.screen === "100"));
+    if (s.transaction === "ZA01" && s.screen === "200") controls.push({ id: "wnd[0]/tbar[0]/btn[11]", type: "GuiButton", name: "btn[11]", text: "Save", tip: "Save   (Ctrl+S)", changeable: true });
+    controls.push({ id: "wnd[0]/sbar", type: "GuiStatusbar", name: "sbar", text: s.status, messageType: s.status ? "S" : "" });
+    return {
+      transaction: s.transaction, program: s.transaction === "ZA01" ? "SAPMZA01" : "SAPLSMTR_NAVIGATION", screen: s.screen, system: "ABA", client: "800", language: "EN", activeWindow: "wnd[0]",
+      windows: [{ id: "wnd[0]", title: s.transaction === "ZA01" ? (s.screen === "100" ? "Create Order: Initial Screen" : "Create Order: Overview") : "SAP Easy Access", controls }],
+    };
+  };
+  const run = (a: Record<string, unknown>) => {
+    s.status = "";
+    if (a.do === "okcode") Object.assign(s, { transaction: String(a.value).slice(2).toUpperCase() || "SESSION_MANAGER", screen: "100", customer: "" });
+    else if (a.do === "set") s.customer = String(a.value);
+    else if (a.do === "key" && a.key === 0) s.screen = "200";
+    else if (a.do === "key" && a.key === 3) s.screen = "100";
+    else if (a.do === "key" && a.key === 11) Object.assign(s, { screen: "100", customer: "", status: `Order ${50000 + ++s.saved} has been saved` });
+  };
+  const host: Transport = {
+    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+      asked.push(op);
+      if (op === "screen") return screen() as T;
+      if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1, windows: [{ id: "wnd[0]", title: "t" }] } as T;
+      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1 }] }] } as T;
+      if (op === "describe") return { found: false } as T;
+      if (op === "record-start") {
+        if (on) throw new HostError("RECORDING: SAP GUI already records a script in this session");
+        on = "SAPUI1X0A1B2C3D.VBS";
+        disk.set(on, [...HEADER]);
+        return { file: on } as T;
+      }
+      if (op === "record-stop") {
+        const file = String(params.file);
+        if (stopAnswer) {
+          const r = stopAnswer();
+          if (r !== undefined) return r as T;
+        }
+        const vbs = disk.get(file);
+        disk.delete(file);
+        const mine = on === file;
+        on = undefined;
+        return (mine && vbs ? { lost: false, vbs: Buffer.from(vbs.join("\r\n")).toString("base64") } : { lost: true }) as T;
+      }
+      if (op === "act") {
+        if (on) throw new HostError("RECORDING: SAP GUI is recording a person in this session");
+        run(params.action as Record<string, unknown>);
+        return { done: true } as T;
+      }
+      throw new HostError(`UNKNOWN_OP: ${op}`);
+    },
+    close() {},
+  };
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  const info = { id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui" as const, where: "test", system: "ABA", client: "800", transaction: "SESSION_MANAGER" };
+  /** The person does `a`; SAP GUI writes `lines`. */
+  const person = (a: Record<string, unknown> | undefined, ...lines: string[]) => {
+    if (a) run(a);
+    disk.get(on ?? "")?.push(...lines);
+  };
+  return {
+    s, asked, disk, person, surface, info,
+    open: () => surface.open(info),
+    /** The host was killed: its successor knows no recording. SAP GUI stopped with it; the file stays. */
+    restart: () => (on = undefined),
+    answerStop: (f: () => unknown) => (stopAnswer = f),
+  };
+}
+
+/** ZA01 by hand, saved. */
+function saveByHand(w: ReturnType<typeof world>) {
+  w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+  w.person({ do: "set", value: "2200" }, line(KUNNR, 'text = "2200"'), line(KUNNR, "caretPosition = 4"));
+  w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+  w.person({ do: "key", key: 11 }, line("wnd[0]", "sendVKey 11"));
+}
+
+async function recorderIn() {
+  const dir = await tmp("saprec-sapgui-");
+  return { dir, recorder: new Recorder({ dir, auto: false, by: "test", pollMs: 5 }) };
+}
+const everything = (dir: string) => readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join("\n");
+const failed = async (p: Promise<unknown>): Promise<Error> => p.then(() => { throw new Error("did not fail"); }, (e: Error) => e);
+
+describe("a person recording in SAP GUI", () => {
+  test("SAP GUI's recorder is on from start to stop; its script becomes the steps, and is gone", async () => {
+    const w = world();
+    const { dir, recorder } = await recorderIn();
+    const d = await w.open();
+    const said = await recorder.watch(d, w.info, "by hand", { busy: () => false });
+    expect(said).toContain("Recording a person on sapgui ABA/800");
+    expect(said).toContain("in the SAP GUI window");
+    expect(said).not.toContain("browser");
+    expect(recorder.watching).toBe(true);
+    expect(recorder.status()).toContain("read at stop");
+    saveByHand(w);
+    const r = await recorder.stop();
+    expect(w.disk.size).toBe(0);
+    const t = parseTest(readFileSync(join(dir, "by-hand.saptest.json"), "utf8"));
+    expect(t.recorded).toMatchObject({ actor: "person", surface: "sapgui" });
+    expect(t.steps.map((s) => s.action)).toEqual([
+      { do: "okcode", value: "/nza01" },
+      { do: "set", id: KUNNR, value: "2200" },
+      { do: "key", key: 0 },
+      { do: "key", key: 11 },
+    ]);
+    expect(t.steps.every((s) => s.observed === true)).toBe(true);
+    // When each step was done is not known: not said.
+    expect(t.steps.some((s) => s.at !== undefined)).toBe(false);
+    expect(t.steps.at(-1)?.after).toMatchObject({ transaction: "ZA01", screen: "100", status: { type: "S", text: "Order 50001 has been saved" } });
+    expect(r.text).toContain('Recorded "by hand" (4 steps)');
+    expect(recorder.watching).toBe(false);
+  });
+
+  test("checks are proposed at stop from the last screen, the document number too", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "checks", { busy: () => false });
+    saveByHand(w);
+    const { test: t, text } = await recorder.stop();
+    expect(t.proposed).toContainEqual({ step: 4, capture: { var: "order", from: "status", pattern: "Order (\\d+)" }, value: "50001" });
+    expect(t.proposed).toContainEqual({ step: 4, expect: { check: "transaction", op: "equals", value: "ZA01" } });
+    expect(text).toContain("Proposed checks, not added yet");
+    await recorder.accept("checks", "all");
+    expect((await recorder.load("checks")).steps[3]?.capture).toHaveLength(1);
+  });
+
+  test("the save recorded stops the replay as PREPARED with writes off, and runs with writes on", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    const d = await w.open();
+    await recorder.watch(d, w.info, "save", { busy: () => false });
+    saveByHand(w);
+    const { test: t } = await recorder.stop();
+    const saved = w.s.saved;
+    const r = await replay(d, off, t, { pollMs: 5 });
+    expect(r.steps.map((s) => s.outcome)).toEqual(["pass", "pass", "pass", "prepared"]);
+    expect(r.prepared?.step).toBe(4);
+    expect(r.passed).toBe(false);
+    expect(w.s.saved).toBe(saved);
+    const on = await replay(d, policyFromEnv({ SAP_WRITE: "on" }), t, { pollMs: 5 });
+    expect(on.steps.at(-1)?.outcome).toBe("pass");
+    expect(w.s.saved).toBe(saved + 1);
+  });
+
+  test("a password typed while recording is in no file, answer or ledger line; its step says so", async () => {
+    const w = world();
+    const { dir, recorder } = await recorderIn();
+    const ledgerDir = await tmp("saprec-sapgui-ledger-");
+    const d = new Ledger(ledgerDir, "mcp", undefined, {}).watch(await w.open());
+    await recorder.watch(d, w.info, "pw", { busy: () => false });
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    // A password field; one with a namespace in its name; a line that cannot be read; a field named as a secret; a list cell.
+    w.person(undefined, line("wnd[0]/usr/pwdZPW-NEW", `text = "${SECRET}"`), line("wnd[0]/usr/pwd/ZNS/PW", `text = "${SECRET}"`), line("wnd[0]/usr/pwdZPW-OLD", `text = "${SECRET}" <> 2`));
+    w.person(undefined, line("wnd[0]/usr/txtZ-TOKEN", `text = "${SECRET}"`), line("wnd[0]/usr/txt[34,10]", `text = "${SECRET}"`));
+    w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+    const { text } = await recorder.stop();
+    const t = await recorder.load("pw");
+    const ledger = everything(ledgerDir);
+    for (const out of [everything(dir), text, ledger]) expect(out).not.toContain(SECRET);
+    expect(JSON.stringify(t.steps)).toContain("wnd[0]/usr/pwdZPW-NEW");
+    expect(t.steps.find((s) => s.note?.includes("password"))?.note).toContain("not recorded");
+    expect(t.steps.some((s) => s.action?.do === "set" && /pwd/.test(String(s.action.id)))).toBe(false);
+    expect(t.steps.filter((s) => s.action?.do === "set").map((s) => /^\$\{\w+\}$/.test(String(s.action?.value)))).toEqual([true, true]);
+    const lines = ledger.trim().split("\n").map((l) => JSON.parse(l) as LedgerEntry);
+    expect(lines.every((l) => l.via === "person")).toBe(true);
+    // Not rated and not placed: the ledger says neither.
+    expect(lines.some((l) => l.risk !== undefined || l.transaction !== undefined)).toBe(false);
+  });
+
+  test("a value typed into a field SAP_MASK_FIELDS lists is a variable the replay asks for", async () => {
+    useMasker({ SAP_MASK_FIELDS: "ZORD-KUNNR" });
+    try {
+      const w = world();
+      const { dir, recorder } = await recorderIn();
+      await recorder.watch(await w.open(), w.info, "mask", { busy: () => false });
+      w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+      w.person({ do: "set", value: "Miller-77" }, line(KUNNR, 'text = "Miller-77"'));
+      w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+      const { test: t } = await recorder.stop();
+      expect(t.steps[1]?.action?.value).toBe("${masked}");
+      expect(everything(dir)).not.toContain("Miller-77");
+    } finally {
+      resetMasker();
+    }
+  });
+
+  test("a field SAP_MASK_FIELDS lists by its label, which the script does not have: the value is in no file, answer or ledger line", async () => {
+    const TYPED = "Miller-77";
+    // With the field on the last screen (the label is read then), and with the screen left before stop.
+    for (const leave of [true, false]) {
+      useMasker({ SAP_MASK_FIELDS: "Customer" });
+      try {
+        const w = world();
+        const { dir, recorder } = await recorderIn();
+        const ledgerDir = await tmp("saprec-sapgui-ledger-");
+        const d = new Ledger(ledgerDir, "mcp", undefined, {}).watch(await w.open());
+        await recorder.watch(d, w.info, "label", { busy: () => false });
+        w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+        w.person({ do: "set", value: TYPED }, line(KUNNR, `text = "${TYPED}"`));
+        w.person(undefined, line("wnd[0]/usr/cmbZORD-LAND", `key = "${TYPED}"`), line("wnd[0]/usr/ctxtZORD-VKORG", 'text = ""'));
+        w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+        if (leave) w.person({ do: "okcode", value: "/n" }, line(OKCD, 'text = "/n"'), line("wnd[0]", "sendVKey 0"));
+        const { test: t, text } = await recorder.stop();
+        for (const out of [everything(dir), text, everything(ledgerDir)]) expect(out).not.toContain(TYPED);
+        expect(t.steps[1]?.action?.value).toBe("${masked}");
+        expect(t.steps[2]?.action?.key).toBe("${masked_2}");
+        // Clearing a field types nothing.
+        expect(t.steps[3]?.action?.value).toBe("");
+        if (leave) expect(t.variables.masked?.description).toContain("may list by its label");
+      } finally {
+        resetMasker();
+      }
+    }
+  });
+
+  test("without SAP_MASK_FIELDS typed values stay as typed", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "plain", { busy: () => false });
+    saveByHand(w);
+    expect((await recorder.stop()).test.steps[1]?.action?.value).toBe("2200");
+  });
+
+  test("the cursor on a row is a step before the button or key that acts there", () => {
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "", recorded: true }).test.steps.map((s) => s.unmapped ?? s.action);
+    const CELL = "wnd[0]/usr/tblSAPMZA01TC/ctxtZORD-MATNR[1,3]";
+    const LIST = "wnd[1]/usr/lbl[5,12]";
+    const DELE = "wnd[0]/usr/btnBT_DELE";
+    const focus = (id: string) => ({ do: "focus", id });
+    expect(actions(line(CELL, "setFocus"), line(CELL, "caretPosition = 2"), line(DELE, "press"))).toEqual([focus(CELL), { do: "press", id: DELE }]);
+    // A hit list: Enter takes the row the cursor is on.
+    expect(actions(line(LIST, "setFocus"), line("wnd[1]", "sendVKey 0"))).toEqual([focus(LIST), { do: "key", key: 0 }]);
+    expect(actions(line(LIST, "setFocus"), line(OKCD, 'text = "=DELE"'), line("wnd[0]", "sendVKey 0"))).toEqual([focus(LIST), { do: "okcode", value: "=DELE" }]);
+    // Not needed: F2 and F4 name the cell; a value goes to its own field; /n leaves the screen; a field is no row.
+    expect(actions(line(LIST, "setFocus"), line("wnd[1]", "sendVKey 2"))).toEqual([{ do: "dblclick", id: LIST }]);
+    expect(actions(line(CELL, "setFocus"), line(KUNNR, 'text = "1"'))).toEqual([{ do: "set", id: KUNNR, value: "1" }]);
+    expect(actions(line(CELL, "setFocus"), line(OKCD, 'text = "/n"'), line("wnd[0]", "sendVKey 0"))).toEqual([{ do: "okcode", value: "/n" }]);
+    expect(actions(line(KUNNR, "setFocus"), line(DELE, "press"))).toEqual([{ do: "press", id: DELE }]);
+  });
+
+  test("a grid's new row without its column keeps the column; a cursor half known stops the replay", () => {
+    const G = "wnd[0]/usr/cntlG/shellcont/shell";
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "", recorded: true }).test.steps.map((s) => s.unmapped ?? s.action);
+    const cell = (row: number) => ({ do: "grid", id: G, row, col: "VBELN", how: "cell" });
+    const button = (b: string) => ({ do: "toolbar", id: G, button: b });
+    const DELE = line(G, 'pressToolbarButton "DELE"');
+    expect(actions(line(G, 'setCurrentCell 1,"VBELN"'), line(G, 'pressToolbarButton "DETAIL"'), line(G, "currentCellRow = 4"), DELE)).toEqual([cell(1), button("DETAIL"), cell(4), button("DELE")]);
+    expect(actions(line(G, "currentCellRow = 4"), DELE)).toEqual([`the cursor on ${G}, its column not said`, button("DELE")]);
+    expect(actions(line(G, 'currentCellColumn = "VBELN"'), DELE)).toEqual([`the cursor on ${G}, its row not said`, button("DELE")]);
+    // Another transaction's grid may have the same id: its column is not taken.
+    expect(actions(line(G, 'setCurrentCell 1,"VBELN"'), line(OKCD, 'text = "/nZA02"'), line("wnd[0]", "sendVKey 0"), line(G, "currentCellRow = 4"), DELE).slice(2)).toEqual([`the cursor on ${G}, its column not said`, button("DELE")]);
+    // Moved last, and nothing done there.
+    expect(actions(line("wnd[0]", "sendVKey 8"), line(G, "currentCellRow = 4"))).toEqual([{ do: "key", key: 8 }]);
+  });
+
+  test("a save by hand is known as one: tidy keeps its visit, and code may hold it", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "kept", { busy: () => false });
+    saveByHand(w);
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    const { test: t } = await recorder.stop();
+    expect(t.steps.map((s) => s.risk)).toEqual([undefined, undefined, undefined, "commit", undefined]);
+    // Only the last screen is known: that it was saved is not said.
+    expect(t.steps.some((s) => s.wrote !== undefined)).toBe(false);
+    expect(tidy(t).removed).toEqual([]);
+    const code = 'import { test } from "sap-ui-automation/test";\ntest("t", async ({ sap }) => {\n  await sap.key(11);\n});\n';
+    expect((await checkCode(code, t)).problems.join()).not.toContain("may write");
+    // A recording with no save still has no write.
+    const none = { ...t, steps: t.steps.filter((s) => s.risk !== "commit") };
+    expect((await checkCode(code, none)).problems.join()).toContain("has no write");
+    // A save by a menu is not known as one: the visit is kept, as nothing rated its steps.
+    expect(tidy({ ...t, steps: t.steps.map((s) => (s.risk ? { action: { do: "select", id: "wnd[0]/mbar/menu[0]/menu[3]" }, observed: true as const } : s)) }).removed).toEqual([]);
+  });
+
+  test("a password typed last, with no step after it, is noted on the step before", () => {
+    const { test: t } = importVbs([line("wnd[0]", "sendVKey 0"), line("wnd[0]/usr/pwdZPW", `text = "${SECRET}"`)].join("\n"), { name: "x", at: "", recorded: true });
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0]?.note).toContain("wnd[0]/usr/pwdZPW");
+    expect(JSON.stringify(t)).not.toContain(SECRET);
+  });
+
+  test("a double-click after a line that cannot be mapped is not joined to the row selected before it", () => {
+    const G = "wnd[0]/usr/cntlG/shellcont/shell";
+    const vbs = [line(G, 'setCurrentCell 1,"A"'), line(G, 'selectedRows = "1"'), line(G, "contextMenu"), line(G, "doubleClickCurrentCell"), line(G, 'pressToolbarContextButton "&X"'), line(OKCD, 'text = "/n"')];
+    const { test: t } = importVbs(vbs.join("\n"), { name: "x", at: "", recorded: true });
+    expect(t.steps.map((s) => s.unmapped ?? s.action)).toEqual([
+      { do: "grid", id: G, row: 1, col: "A", how: "select" },
+      `contextMenu on ${G}`,
+      `doubleClickCurrentCell on ${G}`,
+      `pressToolbarContextButton on ${G}, no entry chosen`,
+      "a command typed into the command field and not sent with Enter",
+    ]);
+  });
+
+  test("what cannot be mapped is a step a replay and an export stop at, without its content", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    const d = await w.open();
+    await recorder.watch(d, w.info, "grid", { busy: () => false });
+    const GRID = "wnd[0]/usr/cntlG/shellcont/shell";
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    w.person(undefined, line(GRID, "firstVisibleRow = 12"), line(GRID, 'modifyCell 0,"NAME","Private text"'), line("wnd[0]", "sendVKey 0"));
+    const { test: t, text } = await recorder.stop();
+    // A grid's scrolling is no step, as in Web GUI: the replay scrolls to the row it acts on (a look may scroll it too).
+    expect(t.steps.map((s) => s.action?.do ?? s.unmapped)).toEqual(["okcode", `modifyCell on ${GRID}`, "key"]);
+    expect(t.steps[1]?.note).toContain("SAP GUI");
+    expect(JSON.stringify(t) + text).not.toContain("Private text");
+    const r = await replay(d, off, t, { pollMs: 5 });
+    expect(r.steps[1]?.outcome).toBe("fail");
+    expect(r.steps[1]?.failures.join()).toContain("SAP GUI's recorder wrote");
+    expect(() => refuseUnmapped(t)).toThrow("SAP GUI's recorder wrote");
+  });
+
+  test("a host that restarted meanwhile: the recording is lost, said so, and the raw script is deleted", async () => {
+    const w = world();
+    const { dir, recorder } = await recorderIn();
+    const d = await w.open();
+    const notes: string[] = [];
+    recorder.onChange((n) => notes.push(n.state));
+    await recorder.watch(d, w.info, "lost", { busy: () => false });
+    w.person(undefined, line("wnd[0]/usr/pwdZPW", `text = "${SECRET}"`));
+    w.restart();
+    const e = await failed(recorder.stop());
+    expect(e).toBeInstanceOf(RecordingLost);
+    expect(e.message).toContain('"lost" is lost');
+    expect(e.message).toContain("restarted");
+    expect(e.message).toContain("Start it again");
+    expect(e.message).not.toContain(SECRET);
+    expect(w.disk.size).toBe(0);
+    // The recording is over: no empty file under its name, and a new one can start.
+    expect(recorder.recording).toBe(false);
+    expect(recorder.watching).toBe(false);
+    expect(notes).toEqual(["on", "off"]);
+    expect(existsSync(join(dir, "lost.saptest.json"))).toBe(false);
+    await recorder.watch(d, w.info, "lost", { busy: () => false });
+    expect(recorder.recording).toBe(true);
+  });
+
+  test("a stop SAP GUI does not answer: asked again, so the new host deletes the script; the recording is lost", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "hang", { busy: () => false });
+    let n = 0;
+    w.answerStop(() => {
+      if (n++) return undefined;
+      w.restart();
+      throw new HostTimeout("SAP GUI did not answer within 60 s");
+    });
+    expect(await failed(recorder.stop())).toBeInstanceOf(RecordingLost);
+    expect(n).toBe(2);
+    expect(w.disk.size).toBe(0);
+  });
+
+  test("a session that is busy or stopped at a breakpoint: not stopped, the recording stays on", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "busy", { busy: () => false });
+    saveByHand(w);
+    let busy = true;
+    w.answerStop(() => {
+      if (busy) throw new HostError("BUSY: the session is still busy with its last step");
+      return undefined;
+    });
+    expect((await failed(recorder.stop())).message).toContain("busy");
+    expect(recorder.watching).toBe(true);
+    busy = false;
+    expect((await recorder.stop()).test.steps).toHaveLength(4);
+  });
+
+  test("a script the host could not delete, or a recorder stopped by hand, is said", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "left", { busy: () => false });
+    w.answerStop(() => ({ lost: false, early: true, left: true, vbs: Buffer.from(line("wnd[0]", "sendVKey 3")).toString("base64") }));
+    const { text } = await recorder.stop();
+    expect(text).toContain("%APPDATA%\\SAP\\SAP GUI\\Scripts\\SAPUI1X0A1B2C3D.VBS");
+    expect(text).toContain("already been stopped");
+  });
+
+  test("SAP GUI's recorder stopped by hand: the screen of what was done since is not the last step's", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "early", { busy: () => false });
+    const vbs = Buffer.from([line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0")].join("\r\n")).toString("base64");
+    w.answerStop(() => ({ lost: false, early: true, vbs }));
+    saveByHand(w);
+    const { test: t, text } = await recorder.stop();
+    expect(t.steps).toHaveLength(1);
+    expect(t.steps[0]?.after).toBeUndefined();
+    expect(t.proposed).toBeUndefined();
+    expect(text).not.toContain("50001");
+    expect(text).toContain("no check is proposed");
+  });
+
+  test("while it records: no action of the agent, and no mark, is taken; a look is", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    const d = await w.open();
+    await recorder.watch(d, w.info, "marks", { busy: () => false });
+    expect((await failed(recorder.act(d, { do: "key", key: 0 }, "navigate", () => d.act({ do: "key", key: 0 })))).message).toContain("recording a person in this session");
+    await expect(recorder.assert(d, { check: "title" })).rejects.toThrow("read at stop");
+    await expect(recorder.note("x")).rejects.toThrow("read at stop");
+    await expect(recorder.undo()).rejects.toThrow("read at stop");
+    expect(await d.look({ compact: true })).toContain("SAP Easy Access");
+    expect(recorder.current?.steps).toHaveLength(0);
+  });
+
+  test("SAP GUI refuses to record: no recording is on, and no empty file is left", async () => {
+    const w = world();
+    const { dir, recorder } = await recorderIn();
+    const d = await w.open();
+    // The person's own script recording runs in that session.
+    await d.watchPerson?.(() => false, () => {});
+    expect((await failed(recorder.watch(d, w.info, "twice", { busy: () => false }))).message).toContain("already records a script");
+    expect(recorder.recording).toBe(false);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("the server ends: what was recorded is saved, marked incomplete, and the script is gone", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "ended", { busy: () => false });
+    saveByHand(w);
+    await recorder.close();
+    expect(w.disk.size).toBe(0);
+    const t = await recorder.load("ended");
+    expect(t.recorded.incomplete).toBe(true);
+    expect(t.steps).toHaveLength(4);
+  });
+
+  test("through sap_record watch and stop", async () => {
+    const w = world();
+    const dir = await tmp("saprec-sapgui-tool-");
+    const { server } = createServer({ policy: off, surfaces: [w.surface], record: { dir, auto: false, by: "test", pollMs: 5 }, recordTools: true });
+    const client = new Client({ name: "t", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => (await client.callTool({ name: "sap_record", arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    const start = await call({ op: "watch", name: "tool" });
+    expect(start.content[0]?.text).toContain("Recording a person");
+    const act = (await client.callTool({ name: "sap_act", arguments: { action: { do: "key", key: 0 } } })) as { isError?: boolean; content: { text: string }[] };
+    expect(act.isError).toBe(true);
+    expect(act.content[0]?.text).toContain("recording a person");
+    saveByHand(w);
+    const stop = await call({ op: "stop" });
+    expect(stop.content[0]?.text).toContain('Recorded "tool" (4 steps)');
+    await client.close();
+  });
+});
+
+describe("host-lib.ps1: the recorder", () => {
+  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const fn = (name: string) => {
+    const at = lib.indexOf(`function ${name}`);
+    expect(at).toBeGreaterThan(0);
+    return lib.slice(at, lib.indexOf("\n}\n", at));
+  };
+  test("the script is deleted in a finally, at the host's end, and a dead host's at the next start", () => {
+    expect(fn("Rec-End")).toMatch(/finally \{[^}]*Rec-Delete/);
+    expect(fn("Op-RecordStart")).toMatch(/catch \{\s*\[void\]\(Rec-End/);
+    const loop = lib.slice(lib.indexOf("function Start-Host"));
+    expect(loop.indexOf("Rec-Sweep")).toBeGreaterThan(0);
+    expect(loop.indexOf("Rec-Sweep")).toBeLessThan(loop.indexOf("ReadLine"));
+    expect(loop.slice(loop.indexOf("$writer.WriteLine"))).toContain("Rec-End");
+  });
+  test("an action is refused before anything is sent while the session is recorded", () => {
+    const act = fn("Op-Act");
+    expect(act.indexOf("RECORDING:")).toBeGreaterThan(0);
+    expect(act.indexOf("RECORDING:")).toBeLessThan(act.indexOf("'SendVKey'"));
+  });
+});
