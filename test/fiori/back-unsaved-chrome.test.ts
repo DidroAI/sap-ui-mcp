@@ -8,12 +8,13 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/back-unsaved-chrome.test.ts
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver, leaveText } from "../../src/fiori/driver.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 import { FAKE_LS, WDA_MIN } from "../helpers/webdynpro-fixtures.js";
 
@@ -50,22 +51,22 @@ const WDA = WDA_MIN.replace("</body>", FIELD);
 const QUESTION = "This page contains unsaved data. Do you really want to exit?";
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsaved input leaves the decision to the user (SAP-176)", () => {
-  let context: BrowserContext;
-  let page: Page;
-  let driver: FioriDriver;
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    // The user's browser: dialogs stay for the user to answer (chrome.ts keepDialogs).
-    context.on("dialog", () => {});
-    await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.startsWith("/sap/bc/webdynpro/") ? WDA : SHELL }));
-    await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
-    const tab = { id: "T1", title: "App", url: page.url(), page } as unknown as ChromeTab;
-    driver = new FioriDriver(tab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
+  // Each test has a launchpad tab of its own (a context, a page, a driver), so the tests run at once.
+  const { test, current: S } = concurrentTests(
+    async (): Promise<{ context: BrowserContext; page: Page; driver: FioriDriver }> => {
+      const { context, page } = await openTestPage();
+      // The user's browser: dialogs stay for the user to answer (chrome.ts keepDialogs).
+      context.on("dialog", () => {});
+      await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.startsWith("/sap/bc/webdynpro/") ? WDA : SHELL }));
+      await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
+      const tab = { id: "T1", title: "App", url: page.url(), page } as unknown as ChromeTab;
+      const driver = new FioriDriver(tab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+      return { context, page, driver };
+    },
+    (s) => s.context.close(),
+  );
   const inApp = async (state: { unsaved: boolean; flag: boolean; notice?: string; wda?: boolean }) => {
+    const { page, driver } = S();
     await page.evaluate((s) => {
       location.hash = s.wda ? "#Shell-startWDA?sap-ui2-wd-app-id=ZTEST_ORDER" : "#Order-display";
       Object.assign(window, { notice: "" }, s, { asked: 0 });
@@ -83,6 +84,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
     } else await page.waitForFunction(() => location.hash === "#Order-display");
   };
   const run = async (raw: Record<string, unknown>) => {
+    const { driver } = S();
     const action = normalizeAction(raw);
     const a = await driver.assess(action);
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), action, a).run).toBe(true);
@@ -91,12 +93,13 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
       (e: Error) => e.message,
     );
   };
-  const asked = () => page.evaluate(() => (window as unknown as { asked: number }).asked);
-  const hash = () => page.evaluate(() => location.hash);
+  const asked = () => S().page.evaluate(() => (window as unknown as { asked: number }).asked);
+  const hash = () => S().page.evaluate(() => location.hash);
   const back = normalizeAction({ do: "key", key: "Back" });
-  const tabAnswers = () => Promise.race([page.evaluate(() => 1 + 1), new Promise((r) => setTimeout(() => r("no answer"), 3000))]);
+  const tabAnswers = () => Promise.race([S().page.evaluate(() => 1 + 1), new Promise((r) => setTimeout(() => r("no answer"), 3000))]);
 
   test("the launchpad's dirty flag on: nothing is pressed, and the answer says the user decides", async () => {
+    const { page, driver } = S();
     await inApp({ unsaved: true, flag: true });
     const a = await driver.assess(back);
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), back, a).run).toBe(true);
@@ -112,12 +115,15 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
   }, 30_000);
 
   test("the question comes with no dirty flag: answered Cancel, the app stays, the tab answers, the user decides", async () => {
+    const { page, driver } = S();
     await inApp({ unsaved: true, flag: false });
     const started = Date.now();
     const said = await driver.act(asJudged(back, await driver.assess(back))).then(
       (s) => s,
       (e: Error) => e.message,
     );
+    // The field's Back hung more than 90 s. It answers in under a second here; 20 s leaves room for a loaded machine,
+    // and the answer below says the question was answered Cancel, which ended the wait.
     expect(Date.now() - started).toBeLessThan(20_000);
     expect(said).toBe(leaveText("key Back", [QUESTION]));
     expect(said).toContain("the server answered Cancel, so the app stays as it was and nothing was lost");
@@ -129,6 +135,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
   }, 30_000);
 
   test("no unsaved input: Back goes back, as before", async () => {
+    const { page, driver } = S();
     await inApp({ unsaved: false, flag: false });
     const said = await driver.act(asJudged(back, await driver.assess(back)));
     expect(said).toStartWith("key Back: the launchpad's back button; ");
@@ -146,12 +153,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
     }, 30_000);
 
   test("press #homeBtn on no unsaved input goes home, as before", async () => {
+    const { page } = S();
     await inApp({ unsaved: false, flag: false });
     expect(await run({ do: "press", id: "#homeBtn" })).not.toContain("not done");
     await page.waitForFunction(() => location.hash === "#Shell-home");
   }, 30_000);
 
   test("an alert on the way out is no leave question: Back went through, and the answer says so", async () => {
+    const { page } = S();
     await inApp({ unsaved: false, flag: false, notice: "Your session will expire in 5 minutes" });
     const said = await run({ do: "key", key: "Back" });
     expect(said).toStartWith("key Back: the launchpad's back button; ");
@@ -168,6 +177,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: Back from an app with unsa
   }, 30_000);
 
   test("input the session set alone in a Web Dynpro app: Back answers the question OK, leaves, and says the input was discarded", async () => {
+    const { page } = S();
     await inApp({ unsaved: false, flag: true, wda: true });
     await run({ do: "set", id: "note", value: "FO 1" });
     expect(await page.evaluate(() => (window as unknown as { unsaved: boolean }).unsaved)).toBe(true);

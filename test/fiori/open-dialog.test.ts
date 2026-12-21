@@ -8,11 +8,12 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/open-dialog.test.ts
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { ActionError } from "../../src/core/types.js";
 import { FIORI_LOGGED_OFF, FioriDriver, openDialogText } from "../../src/fiori/driver.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 
 const SHELL = `<!doctype html><title>Home</title><body><div id="home">Home</div><script>
@@ -38,25 +39,24 @@ const GUI = (tcode: string) => `<!doctype html><body>${
 }</body>`;
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers with a browser dialog", () => {
-  let context: BrowserContext;
-  let page: Page;
-  let driver: FioriDriver;
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    // As the server's connection to the user's Chrome: a listener that leaves dialogs to the user, so Playwright does not close them.
-    context.on("dialog", () => {});
-    await page.route("**/*", (r) => {
-      const u = new URL(r.request().url());
-      const body = u.pathname.includes("/its/webgui") ? GUI(u.searchParams.get("~transaction") ?? "") : SHELL;
-      return r.fulfill({ contentType: "text/html", body });
-    });
-    await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
-    const tab = { id: "T1", title: "Home", url: page.url(), page } as unknown as ChromeTab;
-    driver = new FioriDriver(tab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 3000 });
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
+  // Each test has a launchpad tab of its own (a context, a page, a driver), so the tests run at once.
+  const { test, current: S } = concurrentTests(
+    async (): Promise<{ context: BrowserContext; page: Page; driver: FioriDriver }> => {
+      const { context, page } = await openTestPage();
+      // As the server's connection to the user's Chrome: a listener that leaves dialogs to the user, so Playwright does not close them.
+      context.on("dialog", () => {});
+      await page.route("**/*", (r) => {
+        const u = new URL(r.request().url());
+        const body = u.pathname.includes("/its/webgui") ? GUI(u.searchParams.get("~transaction") ?? "") : SHELL;
+        return r.fulfill({ contentType: "text/html", body });
+      });
+      await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home");
+      const tab = { id: "T1", title: "Home", url: page.url(), page } as unknown as ChromeTab;
+      const driver = new FioriDriver(tab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 3000 });
+      return { context, page, driver };
+    },
+    (s) => s.context.close(),
+  );
 
   const answer = (p: Promise<string>) =>
     Promise.race([
@@ -68,9 +68,12 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     ]);
 
   test("no transaction: the dialog is closed, the answer quotes SAP and says nothing was opened, within seconds", async () => {
+    const { page, driver } = S();
     const t0 = Date.now();
     const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=S_EPM_FPM_PO" }));
     expect(r).not.toHaveProperty("hang");
+    // The field's call never answered (900 s). The answer comes about a second after the dialog; 12 s, the bound of
+    // `answer`, leaves room for a loaded machine, and the message below says the dialog ended the wait.
     expect(Date.now() - t0).toBeLessThan(12_000);
     expect("error" in r && r.error instanceof ActionError).toBe(true);
     expect(String((r as { error: Error }).error.message)).toBe(
@@ -82,6 +85,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
   }, 20_000);
 
   test("an alert that comes after the page looked idle (0.6 s, as in the lab) is the open's too; the next open works", async () => {
+    const { driver } = S();
     const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=LATE" }));
     expect(String((r as { error: Error }).error?.message)).toContain('"Invalid transaction code LATE Start of transaction failed (rc=1)." (closed by the server), and nothing was opened.');
     const next = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" }));
@@ -89,6 +93,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
   }, 30_000);
 
   test("a question: answered Cancel, so nothing is left or confirmed, and said", async () => {
+    const { page, driver } = S();
     const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=ASK" }));
     expect(r).not.toHaveProperty("hang");
     expect(String((r as { error: Error }).error?.message)).toContain('SAP answered in a browser dialog "Leave this page? Data you entered is lost." (closed by the server), and nothing was opened.');
@@ -97,12 +102,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
   }, 20_000);
 
   test("a transaction: opened as before, no dialog; afterwards the user's dialogs are the user's again", async () => {
+    const { page, driver } = S();
     const said = await driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" });
     expect(said).toStartWith("open #Shell-startGUI?sap-ui2-tcode=MMBE; ");
     expect((page as unknown as { listenerCount: (e: string) => number }).listenerCount("dialog")).toBe(0);
   }, 20_000);
 
   test("the wait's own error (the logon expired) is said as it is, not as a busy note", async () => {
+    const { driver } = S();
     const d = driver as unknown as { idle: () => Promise<string> };
     const idle = d.idle;
     d.idle = async () => {
