@@ -1,7 +1,9 @@
+/** The extension command (cli/extension.ts): the helper for the Chrome Web Store extension, and install and uninstall of a copy. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installNativeHost } from "../../src/browser/extension/native.js";
 import { bundledExtensionDir, extensionCommand } from "../../src/cli/extension.js";
 
 // Every test gets its own home and config folder: nothing here touches the real
@@ -28,6 +30,30 @@ describe("extension helper (the Chrome Web Store extension)", () => {
     expect(out.join("\n")).toContain("Installed the extension's helper");
     expect(out.join("\n")).toContain("Pair in the side panel");
     expect(existsSync(join(o.home, "sap-ui-automation-extension"))).toBe(false);
+  });
+});
+
+// The install-smoke workflow (a fresh-machine install as the docs say): a Chromium or Brave that was installed but
+// never started has no profile folder yet, and got no helper.
+describe("SAP-96: the helper is registered for a Chromium or Brave that was never started (Linux)", () => {
+  // This test's home folder (the beforeEach above makes it).
+  let home: string;
+  beforeEach(() => (home = o.home));
+
+  test("its program file is enough; Chrome and Edge keep their fallback", () => {
+    const config = join(root, "config");
+    const programs = new Set(["/usr/bin/chromium", "/opt/brave.com/brave/brave"]);
+    const r = installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, exists: (p) => programs.has(p) || existsSync(p) });
+    const dirs = r.registered.map((f) => f.slice(config.length + 1).split("/NativeMessagingHosts/")[0]);
+    expect(dirs).toEqual(["google-chrome", "microsoft-edge", "chromium", "BraveSoftware/Brave-Browser"]);
+    for (const f of r.registered) expect(existsSync(f)).toBe(true);
+  });
+
+  test("with Chrome's folder there and Chromium installed: both, and no Edge", () => {
+    const config = join(root, "config");
+    mkdirSync(join(config, "google-chrome"), { recursive: true });
+    const r = installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config }, exists: (p) => p === "/snap/bin/chromium" || existsSync(p) });
+    expect(r.registered.map((f) => f.slice(config.length + 1).split("/NativeMessagingHosts/")[0])).toEqual(["google-chrome", "chromium"]);
   });
 });
 

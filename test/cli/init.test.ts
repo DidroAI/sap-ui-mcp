@@ -1,10 +1,13 @@
+/** init, install --skills, and what setup writes besides the server: the skills, and each agent's own file (Cursor, Windsurf, VS Code). */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENTS, type Ctx, detectAgents } from "../../src/cli/agents.js";
 import { configFile, exampleTest, init } from "../../src/cli/init.js";
 import { codexTable, detectClients, setup } from "../../src/cli/setup.js";
 import { cursorRule, installSkills, packageRoot, readIfThere, shippedSkills } from "../../src/cli/skills.js";
+import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder, and sees no command on PATH:
 // nothing here may touch the real ~/.claude, ~/.codex or run `claude mcp add`.
@@ -13,6 +16,7 @@ let home: string;
 let cwd: string;
 const none = () => false;
 const base = () => ({ cwd, home, env: {}, platform: "linux" as const, onPath: none });
+const ctx = (over: Partial<Ctx> = {}): Ctx => ({ home, cwd, env: {}, platform: "linux", has: none, ...over });
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "sap-init-"));
@@ -485,5 +489,46 @@ describe("setup: Cursor, Windsurf, VS Code", () => {
     expect(text).toContain("// mine");
     expect(text).toContain('"type": "stdio"');
     expect(existsSync(join(home, ".copilot", "skills", "sap-ui-automation", "SKILL.md"))).toBe(true);
+  });
+});
+
+// Found on fresh machines (setup 0.7.1, 2026-12-12): VS Code was never found, and 0.7.1 wrote ~/.vscode/mcp.json, a
+// file VS Code reads only as a project's.
+describe("SAP-93: VS Code is found, and gets the Copilot user file", () => {
+  test("from the home folder, ~/.vscode/mcp.json (where 0.7.1 wrote) is no project file", () => {
+    mkdirSync(join(home, ".vscode"));
+    const stale = '{\n  "servers": {\n    "sap-ui-automation": { "type": "stdio", "command": "npx", "args": ["-y", "sap-ui-automation"] }\n  }\n}\n';
+    writeFileSync(join(home, ".vscode", "mcp.json"), stale);
+    const r = setup({ dryRun: false, only: ["vscode"], cwd: home, onPath: none, skills: false, verbose: true }, {}, "linux", home);
+    expect(r.lines.some((l) => l.includes(`server added to ${join("~", ".copilot", "mcp-config.json")}`))).toBe(true);
+    expect(JSON.parse(read(join(home, ".copilot", "mcp-config.json"))).mcpServers["sap-ui-automation"].type).toBe("local");
+    expect(read(join(home, ".vscode", "mcp.json"))).toBe(stale);
+  });
+  test("found by the code command, code-insiders, or its user folder", () => {
+    const vscode = AGENTS.find((a) => a.id === "vscode");
+    expect(vscode?.detect(ctx())).toBe(false);
+    expect(vscode?.detect(ctx({ has: (c) => c === "code" }))).toBe(true);
+    expect(vscode?.detect(ctx({ has: (c) => c === "code-insiders" }))).toBe(true);
+    mkdirSync(join(home, ".config", "Code"), { recursive: true });
+    expect(detectAgents(ctx())).toEqual(["vscode"]);
+    rmSync(join(home, ".config"), { recursive: true });
+    mkdirSync(join(home, "AppData", "Roaming", "Code"), { recursive: true });
+    expect(detectAgents(ctx({ platform: "win32", env: { APPDATA: join(home, "AppData", "Roaming") } }))).toEqual(["vscode"]);
+  });
+
+  test("writes ~/.copilot/mcp-config.json, not a project file", () => {
+    const r = viaNpx(() => setup({ verbose: true, dryRun: false, cwd, onPath: (c) => c === "code", skills: false }, {}, "linux", home));
+    expect(r.changed).toBe(1);
+    expect(JSON.parse(read(join(home, ".copilot", "mcp-config.json"))).mcpServers["sap-ui-automation"]).toEqual({ type: "local", command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"], tools: ["*"] });
+    expect(() => read(join(cwd, ".vscode", "mcp.json"))).toThrow();
+  });
+
+  test("COPILOT_HOME moves it; a project that has .vscode/mcp.json keeps getting that file", () => {
+    setup({ dryRun: false, only: ["vscode"], cwd, onPath: none, skills: false }, { COPILOT_HOME: join(root, "cp") }, "linux", home);
+    expect(JSON.parse(read(join(root, "cp", "mcp-config.json"))).mcpServers["sap-ui-automation"]).toBeDefined();
+    mkdirSync(join(cwd, ".vscode"));
+    writeFileSync(join(cwd, ".vscode", "mcp.json"), "{}");
+    setup({ dryRun: false, only: ["vscode"], cwd, onPath: none, skills: false }, {}, "linux", home);
+    expect(JSON.parse(read(join(cwd, ".vscode", "mcp.json"))).servers["sap-ui-automation"].type).toBe("stdio");
   });
 });

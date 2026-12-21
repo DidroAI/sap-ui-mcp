@@ -1,3 +1,4 @@
+/** The agent CLI (cli/agent.ts, cli/daemon.ts): look, act, sessions and use, the daemon's settings and life, screenshot and record. */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -322,6 +323,20 @@ describe("sessions and use", () => {
     await run(["sessions"]);
     expect(await daemonRunning({ env: base, cwd: dir })).toBe(true);
   });
+});
+
+describe("sessions without a daemon", () => {
+  // A cold `bun src/cli.ts` is slow when every core is busy: the test waits as long as the spawn may.
+  test("an extra argument is refused, as with a daemon, before any SAP is read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sap-ui-sessions-"));
+    try {
+      const r = spawnSync(process.execPath, [join(import.meta.dir, "../..", "src", "cli.ts"), "sessions", "2"], { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir, XDG_STATE_HOME: dir }, encoding: "utf8", timeout: 30_000 });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('sessions takes no arguments, not "2"; to pick one: sap-ui-automation use <number>.');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("the daemon's settings", () => {
