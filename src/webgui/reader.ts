@@ -687,6 +687,12 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     await session.page.waitForTimeout(300);
     return `pressed ${id} "${text}" (a button of Web GUI's own dialog${/reload|neu laden|aktualis/i.test(text) ? ": the page is loaded again, and shows the logon page when the SAP session has ended" : ""})`;
   }
+  // A right-click opens an ALV grid's context menu; nothing else here has one this way.
+  if (a.how === "context") {
+    const kind = kindIn(await freshView(session), id);
+    if (a.do !== "grid" || kind !== "grid" || a.row === undefined)
+      throw new ActionError(`"how":"context" opens the context menu of an ALV grid's cell: {"do":"grid","id":"<grid>","row":N,"col":"<column>","how":"context"}, then {"do":"select","id":"<menu entry>"}. ${id} is ${kind ? `a ${kind}` : "not on this screen"}${a.row === undefined ? ', and "row" is missing' : ""}. Nothing was done.`);
+  }
   const placed = await cellRowAction(session, a);
   if (placed !== undefined) return placed;
   const onRow = await rowCellAction(session, a);
@@ -910,8 +916,10 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           if (await exp.count()) await exp.first().click();
           else await cell.click();
         } else if (how === "double") await cell.dblclick({ timeout: 5000 }).catch(() => cell.dispatchEvent("dblclick"));
+        else if (how === "context") await cell.click({ button: "right", timeout: 5000 });
         else await cell.click({ timeout: 5000 }).catch(() => cell.dispatchEvent("click"));
       }, 1200);
+      if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
       // A column and no row: the column's header was clicked (it selects the column, for the toolbar's sort or total).
       if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;

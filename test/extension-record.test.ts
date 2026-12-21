@@ -568,10 +568,10 @@ describe("the side panel", () => {
 
   test("the panel draws the view, the badge follows the note, and the version is 0.5.3", () => {
     const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
-    expect(panel).toContain("recordView(s, recordSaid, recordProposed)");
+    expect(panel).toContain("recordView(s, recordSaid, recordProposed, recordLibrary)");
     // Add checks sends the ticked boxes for the recording the Stop named.
     expect(panel).toContain('send({ cmd: "record", action, name: recordProposed.name, accept })');
-    expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId })');
+    expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) })');
     const bg = readFileSync(resolve(ext, "background.js"), "utf8");
     expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);

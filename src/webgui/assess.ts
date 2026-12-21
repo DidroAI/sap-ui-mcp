@@ -1546,6 +1546,10 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       if (control.kind === "menu") {
         const entry = menus.find((m) => m.sid === control.id);
         if (entry) return assessMenu(entry, menus, ctx, scene);
+        // An entry of a grid's context menu named by ALV's own function code (&FIND, &FILTER): judged as that code
+        // on the grid's toolbar (SAFE_CODES). Any other entry is judged by its text below.
+        const code = /\/shell\/mnu\/menu([^/]+)$/.exec(control.id)?.[1];
+        if (code && safeCode(code)) return navigate(`context menu entry ${quote(control.text)} is ALV's own ${code}`);
       }
       return assessFunction(FUNCTION_KINDS.has(control.kind) ? (control.kind === "menu" ? "menu entry" : control.kind) : control.kind, control.text, control, scene, ctx);
     }

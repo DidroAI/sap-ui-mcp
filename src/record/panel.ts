@@ -3,6 +3,8 @@
  * recording on the tab's session, through the same code as sap_record watch and stop (tools.ts). A recording
  * only reads: it never acts on SAP, so it changes nothing the guard decides.
  */
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PanelRecordRequest, PanelRecordResult } from "../browser/extension/relay.js";
 import type { Registry } from "../core/registry.js";
@@ -18,8 +20,19 @@ const said = (r: CallToolResult): string =>
 
 const SURFACE_NAME: Record<string, string> = { fiori: "Fiori", sapgui: "SAP GUI for Windows", webdynpro: "Web Dynpro" };
 
-/** Answers the side panel's Start, Stop and Add checks. Errors say what to do instead. */
-export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls): (req: PanelRecordRequest) => Promise<PanelRecordResult> {
+/** Writes the library page of a recordings folder; its file:// URL. */
+export type LibraryWriter = (folder: string) => Promise<string>;
+
+/** The library page in the state folder `state` (`<state>/library.html`), as `sap-ui-automation library` writes it. */
+export const libraryWriter =
+  (state: string): LibraryWriter =>
+  async (folder) => {
+    const { writeLibrary } = await import("../cli/library.js");
+    return pathToFileURL((await writeLibrary(folder, state)).page).href;
+  };
+
+/** Answers the side panel's Start, Stop and Add checks. Errors say what to do instead. `library`: none, no link after Stop. */
+export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls, library?: LibraryWriter): (req: PanelRecordRequest) => Promise<PanelRecordResult> {
   return async (req) => {
     if (req.action === "stop") {
       const t = recorder.current;
@@ -29,10 +42,13 @@ export function panelRecorder(registry: Pick<Registry, "target">, recorder: Reco
       const r = await controls.stop();
       if (r.isError) throw new Error(said(r));
       const saved = `Saved ${t.steps.length} step${t.steps.length === 1 ? "" : "s"} to ${path ?? t.name}.`;
+      // The library page, written again so that it lists this recording: the panel links it. None when it fails.
+      const page = path && library ? await library(dirname(path)).catch(() => undefined) : undefined;
+      const lib = page ? { library: page } : {};
       // The checks proposed at Stop (propose.ts), as the file holds them.
       const proposed = (t.proposed ?? []).map((p, i) => ({ n: i + 1, text: proposalText(p) }));
-      if (!proposed.length) return { state: "off", name: t.name, steps: t.steps.length, message: saved };
-      return { state: "off", name: t.name, steps: t.steps.length, message: `${saved} Tick the checks the test should verify, then Add checks.`, proposed };
+      if (!proposed.length) return { state: "off", name: t.name, steps: t.steps.length, message: saved, ...lib };
+      return { state: "off", name: t.name, steps: t.steps.length, message: `${saved} Tick the checks the test should verify, then Add checks.`, proposed, ...lib };
     }
     if (req.action === "accept") {
       const message = await recorder.accept(req.name, req.accept);

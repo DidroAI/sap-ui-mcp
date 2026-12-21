@@ -34,8 +34,15 @@ export function proposedOf(r) {
 // `said`: the last answer to Start or Stop, shown until the next one, but never over a recording that
 // runs (the agent may have started it since).
 // `proposed`: the checks proposed at the last Stop (proposedOf), shown with a box each until added or skipped.
-// Returns { hidden, on, title, detail, button: { label, action, disabled } | null, checks?, skip? }.
-export function recordView(s, said = "", proposed = null) {
+// `library`: Stop gave the library page that lists the recording.
+// Returns { hidden, on, title, detail, button: { label, action, disabled } | null, checks?, skip?, name, library }:
+// `name` shows the field that names the recording, `library` the link to the library page.
+export function recordView(s, said = "", proposed = null, library = false) {
+  const v = recordBox(s, said, proposed);
+  return { ...v, name: !!v.button && v.button.action === "start" && !v.button.disabled, library: !!library && !!said && !v.on && !v.hidden };
+}
+
+function recordBox(s, said, proposed) {
   const r = s && s.recording;
   const tab = s && s.currentTab;
   const connected = !!s && s.status === "connected";

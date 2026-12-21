@@ -13,6 +13,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type BrowserContext, chromium, type Worker } from "playwright-core";
 import { ExtensionRelay, type PanelRecordRequest } from "../src/browser/extension/relay.js";
 
@@ -43,7 +44,9 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
     await relay.start();
     relay.onRecord(async (req) => {
       asked.push(req);
-      return req.action === "start" ? { state: "on", name: "by hand", steps: 0, message: "Recording." } : { state: "off", name: "by hand", steps: 2, message: "Saved 2 steps to /tmp/by-hand.saptest.json." };
+      return req.action === "start"
+        ? { state: "on", name: req.name ?? "by hand", steps: 0, message: "Recording." }
+        : { state: "off", name: "by hand", steps: 2, message: "Saved 2 steps to /tmp/by-hand.saptest.json.", library: pathToFileURL(join(dir, "library.html")).href };
     });
     const r = relay as unknown as { onExtensionMessage(m: Record<string, any>): void };
     const onExt = r.onExtensionMessage.bind(relay);
@@ -107,9 +110,22 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
     expect(await waitBadge("REC")).toBe("REC");
 
     const stopped = await worker.evaluate(() => bridge.command({ cmd: "record", action: "stop" }));
-    expect(stopped).toMatchObject({ ok: true, state: "off", message: "Saved 2 steps to /tmp/by-hand.saptest.json." });
+    expect(stopped).toMatchObject({ ok: true, state: "off", message: "Saved 2 steps to /tmp/by-hand.saptest.json.", library: true });
     relay.recording({ state: "off", name: "by hand", steps: 2, actor: "person" });
     expect(await waitBadge("")).toBe("");
+  }, 40_000);
+
+  test("the name typed in the panel goes to the server; after Stop, the library page opens in a tab", async () => {
+    const tabId = await appTab();
+    await worker.evaluate((id) => bridge.command({ cmd: "record", action: "start", tabId: id, name: "  VA03 by hand  " }), tabId);
+    expect(asked.at(-1)).toMatchObject({ action: "start", name: "VA03 by hand" });
+    writeFileSync(join(dir, "library.html"), "<!doctype html><title>Library</title>");
+    await worker.evaluate(() => bridge.command({ cmd: "record", action: "stop" }));
+    const opened = context.waitForEvent("page", { timeout: 10_000 });
+    expect(await worker.evaluate(() => bridge.command({ cmd: "openLibrary" }))).toEqual({ ok: true });
+    const page = await opened;
+    expect(page.url()).toBe(pathToFileURL(join(dir, "library.html")).href);
+    await page.close();
   }, 40_000);
 
   test("a tab that is not shared is refused before the server is asked", async () => {

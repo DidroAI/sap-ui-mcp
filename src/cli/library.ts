@@ -284,6 +284,23 @@ export interface LibraryOptions {
   now?: Date;
 }
 
+/**
+ * Writes the library page of the recordings and workflows in `folder` to `<state>/library.html` (and their trace
+ * pages to `<state>/library/`): the page `library` writes, and the one the side panel links after Stop.
+ */
+export async function writeLibrary(folder: string, stateDir: string, now: Date = new Date()): Promise<{ page: string; count: number }> {
+  const state = privateDir(stateDir, process.platform);
+  const traces = privateDir(join(state, "library"), process.platform);
+  const entries = await scanLibrary(folder, state, traces);
+  // Trace pages of recordings no longer there.
+  const kept = new Set(entries.flatMap((e) => (e.trace ? [e.trace] : [])));
+  for (const f of await readdir(traces, { withFileTypes: true }))
+    if (f.isFile() && f.name.endsWith(".html") && !kept.has(f.name)) await rm(join(traces, f.name), { force: true });
+  const page = join(state, "library.html");
+  await atomicWrite(page, renderLibraryHtml(entries, { dir: folder, at: now, linkDir: relative(state, traces).split("\\").join("/") }), 0o600);
+  return { page, count: entries.filter((e) => !e.error).length };
+}
+
 export async function libraryCommand(argv: string[], o: LibraryOptions = {}): Promise<number> {
   const env = o.env ?? process.env;
   const out = o.out ?? ((s: string) => console.log(s));
@@ -299,16 +316,7 @@ export async function libraryCommand(argv: string[], o: LibraryOptions = {}): Pr
     } else return err(`Unknown option ${a}.\n${LIBRARY_HELP}`), 2;
   }
   const folder = resolve(o.cwd ?? process.cwd(), dir ?? (env.SAP_RECORD_DIR || "sap-tests"));
-  const state = privateDir(o.state ?? stateHome(env), process.platform);
-  const traces = privateDir(join(state, "library"), process.platform);
-  const entries = await scanLibrary(folder, state, traces);
-  // Trace pages of recordings no longer there.
-  const kept = new Set(entries.flatMap((e) => (e.trace ? [e.trace] : [])));
-  for (const f of await readdir(traces, { withFileTypes: true }))
-    if (f.isFile() && f.name.endsWith(".html") && !kept.has(f.name)) await rm(join(traces, f.name), { force: true });
-  const page = join(state, "library.html");
-  await atomicWrite(page, renderLibraryHtml(entries, { dir: folder, at: o.now ?? new Date(), linkDir: relative(state, traces).split("\\").join("/") }), 0o600);
-  const n = entries.filter((e) => !e.error).length;
+  const { page, count: n } = await writeLibrary(folder, o.state ?? stateHome(env), o.now);
   out(page);
   if (!n) err(`No recordings or workflows in ${folder}. Pass --dir <folder> or set SAP_RECORD_DIR.`);
   if (doOpen) (o.open ?? openInBrowser)(page);

@@ -39,7 +39,7 @@ import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
-import { panelRecorder } from "./record/panel.js";
+import { libraryWriter, panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
 import { intentOf } from "./fiori/risk.js";
@@ -1552,7 +1552,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   withoutSdkDefaults(server, recordTools ? [] : RECORD_TOOLS);
 
   // The extension's Start/Stop recording button: the same person recording as sap_record watch.
-  return { server, registry, recorder, panelRecord: panelRecorder(registry, recorder, recordControls) };
+  return { server, registry, recorder, panelRecord: panelRecorder(registry, recorder, recordControls, state ? libraryWriter(state) : undefined) };
 }
 
 type ListTools = (request: unknown, extra: unknown) => Promise<{ tools: { inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; execution?: { taskSupport?: string } }[] }>;

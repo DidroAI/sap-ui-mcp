@@ -41,10 +41,11 @@ another).
 ### From the Chrome extension
 
 With the [Chrome extension](chrome.md) (`SAP_BROWSER=extension`), open
-the side panel in the Web GUI tab and press **Start recording**. Do the
-transaction in that tab, then press **Stop recording**. The panel shows
-the number of steps while it records, and the toolbar icon shows
-**REC**. Stop says where the file was saved.
+the side panel in the Web GUI tab, give the recording a name if you like,
+and press **Start recording**. Do the transaction in that tab, then press
+**Stop recording**. The panel shows the number of steps while it records,
+and the toolbar icon shows **REC**. Stop says where the file was saved,
+and **Open the library** shows it in the [library page](#see-all-your-recordings).
 
 The button needs your agent app running: its server holds the recording
 and writes the file. The panel says so when no agent is connected, and
@@ -128,12 +129,20 @@ before and after each step is read as for an agent's step.
 | a dropdown entry | `combo` |
 | F4 on a field | `f4` |
 | a tree node, selected or double-clicked | `tree` |
+| a grid cell double-clicked | `grid` with `"how": "double"` |
+| a right-click on a grid cell, then an entry of its menu | `grid` with `"how": "context"`, then `select` of the entry |
 | a button of a grid's own toolbar | `toolbar` |
 
 Each step is marked `"observed": true`.
 
-Something the server cannot map yet (a grid's context menu, for example)
-is kept as a step with `unmapped` and a note. A replay stops there and says
+A grid cell is recorded by its row (from 0) and its column id, read from
+the screen before the step. Scrolling a grid is not a step: the replay
+scrolls to the row it acts on. With writes off, a replay opens a context
+menu and chooses an entry ALV knows to only show something (Find, Filter,
+Sort); any other entry is judged by its text, as for an agent.
+
+Something the server cannot map yet is kept as a step with `unmapped` and
+a note. A replay stops there and says
 so: do that part by hand, then go on with `"from"`. An export refuses such
 a recording: the exported test would skip the step.
 
@@ -209,6 +218,16 @@ Checked live on 2026-12-06, in a browser the server attached to
 keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
 Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
 passed. A person's recording replayed with writes on: unverified.
+
+Checked live on 2026-12-21 on SAP ECC and S/4HANA Web GUI, in the Chrome
+the server starts (`SAP_BROWSER=launch`) and through the extension
+(`SAP_BROWSER=extension`, Start and Stop in the side panel, the name
+field, Open the library): SE16N on a table, a grid cell double-clicked,
+Escape, a right-click on a cell and Find in its menu, Escape, Back; 11
+steps, none unmapped, each replayed with `SAP_WRITE=off`, all steps
+passed. Through the extension, the replay runs once the agent's server
+that held the recording has ended: the extension talks to one server at a
+time.
 
 ## See all your recordings
 

@@ -103,7 +103,7 @@ Shorthands for the common ones: `act set <id> <value>`, `press <id>`,
 {"do":"combo","id":"...","key":"PROG"}              dropdown entry; without key: lists the entries
 {"do":"okcode","value":"/nVA03"}                    the command field (the only way to type into it)
 {"do":"f4","id":"..."}                              value help
-{"do":"grid","id":"...","row":0,"col":"VBELN","how":"double|select|cell"}
+{"do":"grid","id":"...","row":0,"col":"VBELN","how":"double|select|cell|context"}
 {"do":"tree","id":"...","node":"<key>","how":"double|select|expand|collapse"}
 {"do":"toolbar","id":"...","button":"<id>"}         <id> is the {id} on that grid's toolbar line
 {"do":"scroll","id":"...","to":120}                 a row from 0, or next/prev/first/last/left/right/leftmost/rightmost

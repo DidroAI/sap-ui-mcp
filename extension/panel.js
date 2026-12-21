@@ -948,6 +948,7 @@ $("automation-close").addEventListener("click", () => {
 // ---------------------------------------------------------------- recording what the user does
 
 let recordSaid = ""; // the last answer to Start or Stop
+let recordLibrary = false; // Stop gave the library page that lists the recording
 let recordBusy = false;
 let recordProposed = null; // the checks proposed at the last Stop: { name, checks: [{ n, text }] }
 let recordChecksKey = "";
@@ -957,9 +958,11 @@ function put(node, key, value) {
 }
 
 function renderRecord(s) {
-  const v = recordView(s, recordSaid, recordProposed);
+  const v = recordView(s, recordSaid, recordProposed, recordLibrary);
   $("record").hidden = v.hidden;
   if (v.hidden) return;
+  put($("record-name"), "hidden", !v.name);
+  put($("record-library"), "hidden", !v.library);
   $("record").classList.toggle("on", v.on);
   // Drawn every second, and a live region: only what changed is written, so screen readers hear it once.
   put($("record-dot"), "className", v.on ? "dot danger" : "dot");
@@ -1013,9 +1016,12 @@ $("record-btn").addEventListener("click", async () => {
       recordProposed = null;
       return;
     }
-    const r = await send({ cmd: "record", action, tabId: activeTabId });
+    const name = action === "start" ? $("record-name").value.trim() : "";
+    const r = await send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) });
     recordSaid = action === "stop" ? r.message || "" : "";
     recordProposed = action === "stop" ? proposedOf(r) : null;
+    recordLibrary = action === "stop" && r.library === true;
+    if (action === "start") $("record-name").value = "";
     announce(action === "stop" ? "Recording stopped" : "Recording started");
   } catch (e) {
     $("record-error").textContent = e.message;
@@ -1030,6 +1036,17 @@ $("record-btn").addEventListener("click", async () => {
 $("record-skip").addEventListener("click", () => {
   recordProposed = null;
   refresh();
+});
+
+// The library page Stop wrote: every recording and workflow, this one with them.
+$("record-library").addEventListener("click", async () => {
+  $("record-error").hidden = true;
+  try {
+    await send({ cmd: "openLibrary" });
+  } catch (e) {
+    $("record-error").textContent = e.message;
+    $("record-error").hidden = false;
+  }
 });
 
 // ---------------------------------------------------------------- loop

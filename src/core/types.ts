@@ -56,7 +56,7 @@ export interface SessionInfo {
  *   {"do": "f4", "id": "..."}                               value help on a field
  *   {"do": "dblclick", "id": "..."}                         list entry or label
  *   {"do": "tree", "id": "...", "node": "<key>", "how": "double|select|expand|collapse"}
- *   {"do": "grid", "id": "...", "row": 0, "col": "VBELN", "how": "double|select|cell"}
+ *   {"do": "grid", "id": "...", "row": 0, "col": "VBELN", "how": "double|select|cell|context"}
  *   {"do": "select", "id": "<table or grid>", "row": 2}          select a row by its row selector
  *   {"do": "toolbar", "id": "...", "button": "<button id>"}
  *   {"do": "scroll", "id": "...", "to": 120}                grid, table control, tree or list: to a row (from 0), "next", "prev", "first" or "last"
