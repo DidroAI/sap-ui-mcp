@@ -26,6 +26,7 @@ import type { Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
+import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../ledger.js";
 import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
@@ -84,6 +85,7 @@ export const SETTINGS = [
   "SAP_GUI_METHOD",
   "SAP_LEDGER",
   "SAP_LEDGER_DIR",
+  "SAP_MASK_FIELDS",
   "SAP_RECORD",
   "SAP_RECORD_DIR",
   "SAP_RECORD_TOOLS",
@@ -228,6 +230,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     hints: false,
     // sap-ui-automation record and replay call sap_record and sap_replay; no model reads this tools/list.
     recordTools: true,
+    mask: useMasker(o.env),
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
   if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);

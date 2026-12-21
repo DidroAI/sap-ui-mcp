@@ -3,7 +3,7 @@
  * the error and drift. Synthetic sessions only (FakeSap): no SAP system, values made up.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { policyFromEnv } from "../src/core/guard.js";
@@ -58,7 +58,9 @@ describe("a failed runner test", () => {
     const passed = r.tests.find((t) => t.status === "passed");
     expect(failed?.errorContext).toBe(join(dirname(failed?.trace as string), "error-context.md"));
     expect(passed?.errorContext).toBeUndefined();
-    expect(existsSync(join(dirname(passed?.trace as string), "error-context.md"))).toBe(false);
+    // A run that passed keeps no trace (use.trace "on-failure"), and no folder.
+    expect(passed?.trace).toBeUndefined();
+    expect(readdirSync(join(dir, "sap-results")).length).toBe(1);
     expect(out).toMatch(/error context: .*shows-the-sold-to-party[/\\]error-context\.md/);
     const md = await readFile(failed?.errorContext as string, "utf8");
     expect(md).toStartWith("# Failed: orders.sap.ts › shows the sold-to party\n");
@@ -109,7 +111,7 @@ describe("a failed runner test", () => {
   });
 
   test("the HTML report links it, and the trace page shows the error and drift above the steps", async () => {
-    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 200, reporter: [["html", {}]] }), "orders.sap.ts": CHECK });
+    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 200, reporter: [["html", {}]], use: { trace: "always" } }), "orders.sap.ts": CHECK });
     await cli(dir);
     const report = await readFile(join(dir, "sap-results", "index.html"), "utf8");
     expect(report).toContain(">error context</a>");

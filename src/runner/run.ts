@@ -15,7 +15,7 @@
  * it was asked to stop at the write (`untilWrite`, `--until-write`).
  */
 import { readdirSync } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
@@ -380,6 +380,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const outputDir = join(config.outputDir, retry ? `${slugDir}-retry${retry}` : slugDir);
   const info: TestInfo = { title: p.test.title, titlePath: p.titlePath, file: p.test.file, project: p.project?.name, retry, outputDir, timeout };
   const { screenshots, lock: lockUse } = use;
+  // When the trace is kept (config.ts TraceMode): by default only for a run that failed or stopped PREPARED.
+  const traceMode = use.trace ?? "on-failure";
   // Only what UseOptions names reaches connect: a test's test.use({ allowLogoff, allowSystems, env })
   // would undo the clamp (its policy is the server's).
   const connectUse: Pick<ConnectOptions, (typeof PASSED)[number]> = {};
@@ -397,7 +399,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
           {
             ...connectUse,
             timeout: config.expectTimeout,
-            trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false },
+            ...(traceMode !== "off" ? { trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false } } : {}),
             ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
             ...(surfaces ? { surfaces } : {}),
           },
@@ -478,6 +480,14 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const prepared = !timedOut && error instanceof Error && error.name === "Refused" ? (error as { prepared?: unknown }).prepared : undefined;
   const status = typeof prepared === "string" ? "prepared" : error ? "failed" : skipped ? "skipped" : "passed";
   const drift = driftOf(error);
+  // A run that passed or was skipped leaves no trace with "on-failure": its folder goes, with its screenshots.
+  if (trace && traceMode === "on-failure" && (status === "passed" || status === "skipped")) {
+    await rm(trace, { force: true }).catch(() => {});
+    await rm(trace.replace(/\.json$/, ".html"), { force: true }).catch(() => {});
+    await rm(`${trace.replace(/\.saptest\.json$/, "")}.trace`, { recursive: true, force: true }).catch(() => {});
+    await rmdir(outputDir).catch(() => {});
+    trace = undefined;
+  }
   // Read after the afterEach hooks, which may have written too.
   const wrote = session?.mayHaveWritten;
   const noRetry =

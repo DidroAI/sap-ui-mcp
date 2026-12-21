@@ -28,6 +28,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { masker } from "./core/mask.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
@@ -218,7 +219,7 @@ export class Ledger {
     const agent = via === "person" ? undefined : this.agent?.();
     // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
     const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
-    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...(this.writes ? { write: this.writes } : {}), ...(this.version ? { version: this.version } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
+    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...(this.writes ? { write: this.writes } : {}), ...(this.version ? { version: this.version } : {}), ...cutEntry(masker().json(mask(e, this.env, this.secrets, { blind, learn }))) };
     try {
       // Owner only, as the other local state: it holds typed values, the SAP user and system.
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });

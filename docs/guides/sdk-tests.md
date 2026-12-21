@@ -309,7 +309,7 @@ npx sap-ui-automation test --list                # what would run
   re-runs itself with `--experimental-strip-types`, and below that it
   says to use 22.18.
 
-Each test's trace goes to `sap-results/<test>/`; open it with the
+A failed test's trace goes to `sap-results/<test>/` (`use: { trace: "always" }` keeps every test's); open it with the
 [trace viewer](trace-viewer.md). Two things to know about the output in
 this version:
 

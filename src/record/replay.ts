@@ -18,6 +18,7 @@
  * steps after it run as recorded. The result then holds what the repair did
  * and a proposed test. No model is called here.
  */
+import { holdsPlaceholder, MASKED } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
@@ -406,6 +407,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   // A secret (a password typed in a person recording) is never in the file: the run must give it.
   const missing = inputsOf(test).filter((k) => vars[k] === undefined || (test.variables[k]?.secret === true && given[k] === undefined));
   if (missing.length) return finish(`no value for ${missing.map((k) => `\${${k}}`).join(", ")}`);
+  const hidden = test.steps.findIndex((s) => holdsPlaceholder(s.action));
+  if (hidden >= 0) return finish(`step ${hidden + 1} holds "${MASKED}" in place of a value that SAP_MASK_FIELDS hid: it is not the value and is never sent to SAP. Record the test again, or write a variable (\${name}) there and give it at replay`);
   if (!test.steps.length) return finish("the recording has no steps");
   if (options.repair && options.from === undefined) return finish('a repair needs "from", the step it is for');
   if (options.verify && options.from === undefined) return finish('"verify" needs "from", the step the person did by hand (the PREPARED step)');

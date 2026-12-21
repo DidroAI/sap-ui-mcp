@@ -89,11 +89,12 @@ each user their own `SAP_DIAG_PORT`.
 | `SAP_RECORD` | `off` | `off`, `on` | `on`: record every session from its first action, without `sap_record start` |
 | `SAP_LEDGER` | `on` | `on`, `off` | a local log of every action sent to SAP or refused, one JSON line each: see [The ledger](../concepts/safety.md#the-ledger). `off`: nothing is written |
 | `SAP_LEDGER_DIR` | Windows `%LOCALAPPDATA%\sap-ui-automation\ledger`, macOS `~/Library/Logs/sap-ui-automation/ledger`, Linux `~/.local/state/sap-ui-automation/ledger` | a folder | where the ledger is written, one file per day (`2026-12-05.jsonl`) |
+| `SAP_MASK_FIELDS` | none | fields, by DDIC name (`PA0008-BETRG`, or `BETRG`), screen id, label or table column, separated by commas; `*` matches any characters; `"..."` keeps a comma | their values read `[masked]` in answers, the CLI's files, the ledger, recordings, traces, exports, reports, locks and the side panel. The guard still reads the screen as it is. See [Masked fields](../security.md#masked-fields) |
 | `SAP_DOWNLOAD_DIR` | `downloads` in `SAP_RECORD_DIR` when that is set, else `./sap-downloads` | a folder | Web GUI: where a file SAP writes "to a local file" (List > Export > Local File) is copied. Web GUI keeps such a file inside the browser; the action's answer names the copy |
 | `SAP_CODE_TOOLS` | `off` | `on` | enables `sap_library`, `sap_workflow_save` and `sap_workflow_run`: the agent can save a `*.sap.ts` test in `SAP_RECORD_DIR` and run it on this machine. Only `on` turns them on. Read [Reusable workflows](../guides/workflows.md) first |
 
-Recordings hold the values that were typed: treat them like the system's
-data.
+Recordings hold the values that were typed (but those of fields in
+`SAP_MASK_FIELDS`): treat them like the system's data.
 
 ## Server over HTTP
 

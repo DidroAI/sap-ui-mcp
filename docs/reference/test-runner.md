@@ -172,6 +172,7 @@ come from the environment ([Configuration](configuration.md)).
 | `allowTcodes` | `SAP_ALLOW_TCODES` | the only transactions the test may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | `SAP_BLOCK_TCODES` | transactions the test may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `screenshots` | `false` | keep a PNG of each step in the trace |
+| `trace` | `"on-failure"` | when a test's trace is kept: `"on-failure"` for a run that failed or stopped PREPARED, `"always"` for every run, `"off"` never |
 | `lock` | `"verify"` | `"verify"`, `"write"` or `"off"`: see [Lock files](#lock-files) |
 
 ### projects
@@ -199,6 +200,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--var <name=value>` | a value for `input(name)`; repeat for several. Values stay strings |
 | `--grep <re>` | keeps only tests whose title path, joined with spaces, matches this regular expression |
 | `--retries <n>` | how often a failing test runs again, instead of the config's `retries`. A whole number, 0 or more. A run that may have written is not run again |
+| `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
 | `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)) |
@@ -301,7 +303,7 @@ or of earlier retries, stay. Delete the folder first when you want only this run
 sap-results/
   junit.xml, results.json, index.html     reports, with their default files
   <test>/                                 one folder per test and project
-    <title>.saptest.json                  the trace
+    <title>.saptest.json                  the trace (by default only of a run that failed)
     <title>.saptest.html                  its page, with the html reporter
     <title>.trace/step-1.png              with use.screenshots
     error-context.md                      a failed test: what an agent needs to fix it

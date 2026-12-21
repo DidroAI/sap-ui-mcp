@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PanelRecordRequest, PanelRecordResult } from "../browser/extension/relay.js";
+import { masker } from "../core/mask.js";
 import type { Registry } from "../core/registry.js";
 import { proposalText } from "./propose.js";
 import type { Recorder } from "./recorder.js";
@@ -33,7 +34,7 @@ export const libraryWriter =
 
 /** Answers the side panel's Start, Stop and Add checks. Errors say what to do instead. `library`: none, no link after Stop. */
 export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls, library?: LibraryWriter): (req: PanelRecordRequest) => Promise<PanelRecordResult> {
-  return async (req) => {
+  const answer = async (req: PanelRecordRequest): Promise<PanelRecordResult> => {
     if (req.action === "stop") {
       const t = recorder.current;
       if (!t) throw new Error("No recording is on.");
@@ -61,5 +62,10 @@ export function panelRecorder(registry: Pick<Registry, "target">, recorder: Reco
     if (r.isError) throw new Error(said(r));
     const t = recorder.current;
     return { state: "on", name: t?.name ?? req.name ?? "", steps: t?.steps.length ?? 0, message: "Recording. Do the transaction in this tab, starting with /n and the transaction code. Press Stop when you are done." };
+  };
+  // SAP_MASK_FIELDS: the panel shows what the answers show (core/mask.ts); the library's link stays.
+  return async (req) => {
+    const r = await answer(req);
+    return masker().on ? { ...masker().json(r), ...(r.library ? { library: r.library } : {}) } : r;
   };
 }

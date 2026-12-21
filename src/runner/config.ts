@@ -38,6 +38,11 @@ export interface UseOptions {
   /** Keep a PNG of each step in the trace. Default false. */
   screenshots?: boolean;
   /**
+   * When a test's trace is kept: "on-failure" (default) for a run that failed or stopped PREPARED, "always" for every
+   * run, "off" never. A trace holds every screen of the test.
+   */
+  trace?: TraceMode;
+  /**
    * The lock file next to each test file (`x.sap.ts` -> `x.sap.lock.json`, sdk/lock.ts):
    * verify (default) compares each action with it, throws Drift where SAP answers otherwise,
    * and a passing test adds what the lock does not have yet (all of it when there is none);
@@ -45,6 +50,9 @@ export interface UseOptions {
    */
   lock?: "verify" | "write" | "off";
 }
+
+export type TraceMode = "always" | "on-failure" | "off";
+export const TRACE_MODES: readonly TraceMode[] = ["always", "on-failure", "off"];
 
 export type ReporterName = "list" | "junit" | "json" | "html";
 export interface ReporterOptions {
@@ -185,6 +193,8 @@ export function resolveConfig(config: SapConfig, rootDir: string, file?: string)
   if (config.workers !== undefined && config.workers !== 1) throw new Error("workers must be 1: one SAP session cannot be driven by two tests at once.");
   const reporter = ([] as ReporterSpec[]).concat(config.reporter ?? "list").map((r): [ReporterName, ReporterOptions] => (typeof r === "string" ? [r, {}] : [r[0], r[1] ?? {}]));
   for (const [r] of reporter) if (!REPORTERS.includes(r)) throw new Error(`Unknown reporter "${r}": use ${REPORTERS.join(", ")}.`);
+  for (const u of [config.use, ...(config.projects ?? []).map((p) => p.use)])
+    if (u?.trace !== undefined && !TRACE_MODES.includes(u.trace)) throw new Error(`use.trace must be ${TRACE_MODES.join(", ")}, not "${String(u.trace)}".`);
   const names = (config.projects ?? []).map((p) => p.name);
   if (new Set(names).size !== names.length) throw new Error("Project names must differ.");
   return {
