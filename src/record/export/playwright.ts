@@ -171,6 +171,10 @@ async function logon(page: Page) {
 }
 `;
 
+/** A step on a row of a grid, table or list named by its number: its rows have no id of their own in the page. */
+const onRow = (s: Step) => typeof s.action?.row === "number" && !/\[\d+,\d+\]$/.test(s.target?.id ?? String(s.action.id ?? ""));
+const NO_ROW_ID = "a row of a list has no id of its own in the page: replay the recording with sap-ui-automation";
+
 const fixme = (s: Step, why: string) => [oneLine(`// FIXME not exported: ${human(doing(s))} — ${why}`), `test.fixme(true, ${q(`step not exported: ${why}`)});`];
 
 function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
@@ -183,6 +187,9 @@ function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
   }
   const id = s.target?.id ?? (typeof a.id === "string" ? a.id : "");
   if (!id.startsWith("wnd[")) return fixme(s, `recorded with the short id "${id}" and no full id`);
+  // A row named by its cells: this spec acts on the row by its place on the screen, as recorded.
+  if (s.row && /\[\d+,\d+\]$/.test(id)) return [oneLine(`// The recording names this row by its cells (${Object.entries(s.row.key).map(([k, v]) => `${k}=${v}`).join(", ")}); this spec acts on the row where it was when recorded. sap-ui-automation replay finds it by its cells.`), ...webguiAction({ ...s, row: undefined }, known)];
+  if (onRow(s) && a.do !== "grid") return fixme(s, NO_ROW_ID);
   const loc = `sid(page, ${tsString(id, known)})`;
   switch (a.do) {
     case "set":
@@ -209,6 +216,7 @@ function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
 function fioriAction(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
+  if (onRow(s)) return fixme(s, NO_ROW_ID);
   const loc = `ui5(page, ${tsString(String(a.id ?? ""), known)})`;
   switch (a.do) {
     case "set":
@@ -238,7 +246,41 @@ function subject(c: Check | Capture, fiori: boolean, known: ReadonlySet<string>)
   return undefined;
 }
 
+/** The helpers a check of these kinds reads with, added to a Web GUI spec only when one uses them. */
+const HELPER_EDITABLE = `
+/** Whether a field takes input: an input or text area that is neither read-only nor disabled. */
+async function editable(field: Locator): Promise<boolean> {
+  return field.evaluate((e) => (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && !e.readOnly && !e.disabled);
+}
+`;
+const HELPER_STATUS_TYPE = `
+/** The status bar's message type (S, I, W, E, A), from what Web GUI writes into its lsdata; "" without a message. */
+async function statusType(page: Page): Promise<string> {
+  if (!(await statusBar(page).count())) return "";
+  const ls = (await statusBar(page).getAttribute("lsdata").catch(() => null)) ?? "";
+  const kind = (/['"]?1['"]?:['"]([A-Za-z]+)['"]/.exec(ls)?.[1] ?? "").toUpperCase();
+  return ({ ERROR: "E", WARNING: "W", SUCCESS: "S", OK: "S", INFO: "I", INFORMATION: "I", ABORT: "A", STOP: "A" } as Record<string, string>)[kind] ?? "";
+}
+`;
+
+/** A check of a kind the value reading does not cover (visible, editable, checked, statusType): its lines, or undefined. */
+function kindLines(c: Check, fiori: boolean, known: ReadonlySet<string>): string[] | undefined {
+  const yes = c.value === "true";
+  const what = q(c.label ?? c.id ?? c.check);
+  const loc = c.id && (fiori ? `ui5(page, ${tsString(c.id, known)})` : c.id.startsWith("wnd[") ? `sid(page, ${tsString(c.id, known)})` : undefined);
+  if (c.check === "visible" && loc) return [`await expect(${loc}, ${what}).${yes ? "toBeVisible" : "toBeHidden"}();`];
+  if (fiori) return undefined;
+  if (c.check === "editable" && loc) return [`expect(await editable(${loc}), ${what}).toBe(${yes});`];
+  if (c.check === "checked" && loc) return [`expect((await ${loc}.getAttribute("aria-checked")) === "true", ${what}).toBe(${yes});`];
+  if (c.check === "statusType") return [`expect(await statusType(page), "status bar message type").toBe(${q(c.value)});`];
+  return undefined;
+}
+
 function checkLines(c: Check, fiori: boolean, known: ReadonlySet<string>): string[] {
+  if (c.check === "cell") return [oneLine(`// FIXME check not exported: cell ${c.col ?? ""} of the row with ${Object.entries(c.row ?? {}).map(([k, v]) => `${k}=${v}`).join(", ")} in ${c.id ?? ""} ${c.op} ${JSON.stringify(c.value)} — grid cells have no id of their own in the page; replay the recording with sap-ui-automation`)];
+  const kind = kindLines(c, fiori, known);
+  if (kind) return kind;
+  if (c.check === "visible" || c.check === "editable" || c.check === "checked" || c.check === "statusType") return [oneLine(`// FIXME check not exported: ${c.check} ${c.id ?? ""} ${c.op} ${JSON.stringify(c.value)}`)];
   const s = subject(c, fiori, known);
   if (!s) return [oneLine(`// FIXME check not exported: ${c.check} ${c.id ?? ""} ${c.op} ${JSON.stringify(c.value)}`)];
   const what = q(c.check === "field" ? (c.label ?? c.id ?? "field") : c.check);
@@ -253,6 +295,9 @@ function captureLines(c: Capture, fiori: boolean, known: ReadonlySet<string>): s
   if (!c.pattern) return [`vars.${c.var} = (${s.read}).trim();`, `expect(vars.${c.var}, "captured ${c.var}").not.toBe("");`];
   return ["{", `  const m = new RegExp(${q(c.pattern)}).exec(${s.read});`, `  expect(m, "captured ${c.var}").not.toBeNull();`, `  vars.${c.var} = m![1] ?? m![0];`, "}"];
 }
+
+/** Does a check of this kind come in the test? */
+const uses = (test: SapTest, kind: string) => test.steps.some((s) => (s.expect ?? []).some((c) => c.check === kind));
 
 export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {}): string {
   if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording cannot be exported for Playwright yet: export it as sap-ts, which runs on the same guard");
@@ -270,7 +315,7 @@ export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {})
     "",
     "// Test data: the defaults are the recorded values.",
     `const vars: Record<string, string> = {${vars.map(([k, v]) => `\n  ${k}: process.env.${envName(k)} ?? ${q(v.value)},${v.description ? ` // ${oneLine(v.description)}` : ""}`).join("")}${vars.length ? "\n" : ""}};`,
-    fiori ? HELPERS_FIORI : `${psap ? SID_PSAP : SID_PLAIN}${HELPERS_WEBGUI}
+    fiori ? HELPERS_FIORI : `${psap ? SID_PSAP : SID_PLAIN}${HELPERS_WEBGUI}${uses(test, "editable") ? HELPER_EDITABLE : ""}${uses(test, "statusType") ? HELPER_STATUS_TYPE : ""}
 /** The value of a field: an input's value, or the text of a read-only one. */
 async function value(field: Locator): Promise<string> {
   return field.evaluate((e) => ("value" in e ? String((e as HTMLInputElement).value) : (e as HTMLElement).innerText));

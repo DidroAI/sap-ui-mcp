@@ -26,15 +26,28 @@ const statusMessage = z.object({ type: z.string().optional(), text: z.string() }
 
 const OPS = ["equals", "contains", "matches"] as const;
 export type Op = (typeof OPS)[number];
-const SUBJECTS = ["status", "field", "title", "transaction", "text"] as const;
+const SUBJECTS = ["status", "field", "title", "transaction", "text", "visible", "editable", "checked", "statusType", "cell"] as const;
 export type Subject = (typeof SUBJECTS)[number];
+/** Checks whose value is "true" or "false", with "equals". */
+export const YES_NO_CHECKS: ReadonlySet<string> = new Set(["visible", "editable", "checked"]);
+/** Checks that name a control by "id". */
+export const CONTROL_CHECKS: ReadonlySet<string> = new Set(["field", "visible", "editable", "checked", "cell"]);
+/** A row named by its cells: column id or title -> the cell's text; may hold `${variables}`. */
+const rowKey = z.record(z.string().min(1), z.string());
 
 /** One thing that must hold on the screen a step leads to. */
 const check = z.object({
-  /** status: the status bar text. field: a control's value. title: the top window's title. transaction: the code. text: the whole view. */
+  /**
+   * status: the status bar text. field: a control's value. title: the top window's title. transaction: the code.
+   * text: the whole view. visible, editable, checked: "true" or "false" for the control. statusType: the status
+   * bar's message type (S, I, W, E, A). cell: one cell of a grid or table, its row named by `row`, its column by `col`.
+   */
   check: z.enum(SUBJECTS),
-  /** For field: the control's SAP id, and what it was called when recorded. */
+  /** For a control (field, visible, editable, checked, cell): its SAP id, and what it was called when recorded. */
   id: z.string().optional(),
+  /** For cell: the row, by its cells (`{"VBELN": "4711"}`), and the column, by id or title. */
+  row: rowKey.optional(),
+  col: z.string().optional(),
   label: z.string().optional(),
   type: z.string().optional(),
   op: z.enum(OPS),
@@ -101,6 +114,11 @@ const step = z.object({
   prefilled: z.boolean().optional(),
   /** What the surface sent that this version cannot turn into an action (Web GUI: "action/12/wnd[0]/usr/cntlGRID/shell"). A replay stops at this step. */
   unmapped: z.string().optional(),
+  /**
+   * The row of a grid or table the action is on, by its cells when recorded (`key`, column id or title -> text): a
+   * replay acts on the row these cells name then (record/rows.ts), and fails, sending nothing, when none or several do.
+   */
+  row: z.object({ table: z.string().min(1), key: rowKey.refine((k) => Object.keys(k).length > 0, "a row key names at least one cell") }).optional(),
 });
 
 /**
@@ -170,12 +188,29 @@ export function parseTest(json: string): SapTest {
       if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
       if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
+    if (s.row && !s.action) throw new Error(`step ${n + 1}: "row" names the row an action is on, and the step has no action. Remove row.`);
+    s.expect?.forEach((c, k) => {
+      const bad = checkProblem(c);
+      if (bad) throw new Error(`step ${n + 1}: expect.${k}: ${bad}`);
+    });
   });
   r.data.proposed?.forEach((p, n) => {
+    const bad = p.expect && checkProblem(p.expect);
+    if (bad) throw new Error(`proposed.${n}: ${bad}`);
     if (!p.expect === !p.capture) throw new Error(`proposed.${n}: a proposal holds one "expect" or one "capture".`);
     if (p.step > r.data.steps.length) throw new Error(`proposed.${n}: step ${p.step} is not in the recording (it has ${r.data.steps.length}). Remove the proposal.`);
   });
   return r.data;
+}
+
+/** What is wrong with a check, or undefined: what each kind needs (id, row and col, a yes or no, a message type). */
+export function checkProblem(c: Check): string | undefined {
+  if (CONTROL_CHECKS.has(c.check) && !c.id) return `a ${c.check} check needs "id", the control's id.`;
+  if (YES_NO_CHECKS.has(c.check) && (c.op !== "equals" || (c.value !== "true" && c.value !== "false"))) return `a ${c.check} check is "op": "equals" with "value" "true" or "false".`;
+  if (c.check === "statusType" && (c.op !== "equals" || !/^[SIWEA]$/.test(c.value))) return 'a statusType check is "op": "equals" with "value" S, I, W, E or A.';
+  if (c.check === "cell" && (!c.col || !c.row || !Object.keys(c.row).length)) return 'a cell check needs "row" (the row\'s cells, {"VBELN": "4711"}) and "col".';
+  if (c.check !== "cell" && (c.row || c.col)) return `"row" and "col" go with a cell check, not ${c.check}.`;
+  return undefined;
 }
 
 /** A screen of one control: what locate() finds on it is that control. */
@@ -252,7 +287,11 @@ export function actionWith(action: Record<string, unknown>, vars: Record<string,
 export function parametriseStep(s: Step, name: string, value: string, opts: { actions: boolean } = { actions: true }): void {
   const sub = (t: string) => withVariable(t, name, value);
   if (s.action && opts.actions) for (const k of ACTION_TEXT_KEYS) if (typeof s.action[k] === "string") s.action[k] = sub(s.action[k]);
-  for (const c of s.expect ?? []) if (c.op !== "matches") c.value = sub(c.value);
+  for (const c of s.expect ?? []) {
+    if (c.op !== "matches") c.value = sub(c.value);
+    if (c.row) for (const k of Object.keys(c.row)) c.row[k] = sub(c.row[k] ?? "");
+  }
+  if (s.row && opts.actions) for (const k of Object.keys(s.row.key)) s.row.key[k] = sub(s.row.key[k] ?? "");
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);
   if (s.on?.title && opts.actions) s.on.title = sub(s.on.title);
@@ -267,9 +306,13 @@ export function inputsOf(t: SapTest): string[] {
       if (typeof x === "string") for (const v of usedIn(x)) if (!captured.has(v)) need.add(v);
     };
     for (const k of ACTION_TEXT_KEYS) use(s.action?.[k]);
+    for (const v of Object.values(s.row?.key ?? {})) use(v);
     // A step's captures are read before its checks, so a check may use them.
     for (const c of s.capture ?? []) captured.add(c.var);
-    for (const c of s.expect ?? []) use(c.value);
+    for (const c of s.expect ?? []) {
+      use(c.value);
+      for (const v of Object.values(c.row ?? {})) use(v);
+    }
   }
   return [...need];
 }

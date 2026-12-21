@@ -64,8 +64,22 @@ function scrolling(to: unknown): string {
   return SCROLL_WORDS[String(to ?? "next").trim().toLowerCase()] ?? `Scroll ${String(to)}`;
 }
 
+/** `VBELN is 4711 and POSNR is 10`: a row's key cells in a tester's words. */
+export const rowWords = (key: Record<string, string>): string =>
+  Object.entries(key)
+    .map(([k, v]) => `${k} is ${v}`)
+    .join(" and ");
+
 /** What the tester does at this step, as one sentence without a full stop. */
 export function doing(s: Step): string {
+  const said = doingAt(s);
+  if (!s.row) return said;
+  // A row named by its cells: "the row where ...", whatever its number is then.
+  const where = `the row where ${rowWords(s.row.key)}`;
+  return /\brow \d+\b/.test(said) ? said.replace(/\brow \d+\b/, where) : `${said} in ${where}`;
+}
+
+function doingAt(s: Step): string {
   const a = s.action;
   if (!a) return "Check the screen";
   const v = String(a.value ?? "");
@@ -110,13 +124,29 @@ export function doing(s: Step): string {
   }
 }
 
+/** A grid's or table's name from its id: "GRID" for ".../cntlGRID/shellcont/shell", "ZITEMS" for ".../tblZITEMS". */
+export const listName = (id: string): string => {
+  const seg = id.split("/").filter((x) => x && !/^(shell|shellcont)(\[\d+\])?$/.test(x)).at(-1) ?? id;
+  return seg.replace(/^(cntl|tbl)(?=[A-Z0-9_])/, "") || id;
+};
+
+/** A status bar message type in a tester's words. */
+const STATUS_WORDS: Readonly<Record<string, string>> = { S: "a success message", I: "an information message", W: "a warning", E: "an error message", A: "an abort message" };
+
 export function checkText(c: Check): string {
   const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
   if (c.check === "status") return `The status bar ${c.op === "equals" ? "says" : verb} "${c.value}"`;
   if (c.check === "title") return `The window title ${verb} "${c.value}"`;
   if (c.check === "transaction") return `The transaction ${verb} ${c.value}`;
   if (c.check === "text") return `The screen ${c.op === "matches" ? "matches" : "shows"} "${c.value}"`;
+  if (c.check === "statusType") return `The status bar shows ${STATUS_WORDS[c.value] ?? `a message of type ${c.value}`}`;
   const tech = techOf(c.id ?? "");
+  const named = c.label ? `"${c.label}"${tech ? ` (${tech})` : ""}` : tech || (c.id ?? "");
+  if (c.check === "cell") return `In the list ${c.label ? `"${c.label}"` : listName(c.id ?? "")}, the row where ${rowWords(c.row ?? {})}: column ${c.col ?? ""} ${verb} "${c.value}"`;
+  const yes = c.value === "true";
+  if (c.check === "visible") return `The ${c.type === "button" ? "button" : "field"} ${named} is ${yes ? "shown" : "not shown"}`;
+  if (c.check === "editable") return `The field ${named} ${yes ? "can be changed" : "cannot be changed"}`;
+  if (c.check === "checked") return `The ${c.type === "radio" ? "radio button" : "checkbox"} ${named} is ${yes ? "ticked" : "not ticked"}`;
   return `The ${c.type === "checkbox" ? "checkbox" : "field"} ${c.label ? `"${c.label}"${tech ? ` (${tech})` : ""}` : tech || (c.id ?? "")} ${c.type === "checkbox" && c.op === "equals" ? (c.value === "true" ? "is ticked" : "is not ticked") : `${verb} "${c.value}"`}`;
 }
 

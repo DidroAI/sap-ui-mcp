@@ -106,7 +106,7 @@ Locators read the screen fresh each time, as Playwright's do.
 | `page.getByLabel("Order")`, `page.getByRole("textbox", { name: "Order" })` | `sap.field("VBAK-VBELN")`: the SAP field name, the handle (`ctxtVBAK-VBELN`) or the full id |
 | `page.locator("#M0:46:::1:34")`, `[lsdata*="..."]` | the SAP id the control carries: find it with `look` |
 | `page.getByRole("button", { name: "Continue" })` | `sap.button("Continue")`, or `sap.press("btn[0]")` |
-| rows of a table: `page.locator("tr")` | `sap.grid(id)`: `cell(row, col)`, `rowCount()`, `selectRow(row)` |
+| rows of a table: `page.locator("tr")` | `sap.grid(id)`: `cell(row, col)`, `rowCount()`, `selectRow(row)`; `row({ VBELN: "4711" })` for a row by its cells |
 | the message bar | `sap.status()`: `text()`, `type()` |
 | UI5 selectors on Fiori | `sap.field(id)` or `sap.click(id)` with the tail of the UI5 id |
 | `frameLocator(...)` | none needed: popups are windows, `wnd[1]` |

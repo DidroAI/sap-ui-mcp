@@ -26,7 +26,8 @@ import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
-import { captureValue, evaluate } from "./checks.js";
+import { captureValue, evaluate, evaluateCell } from "./checks.js";
+import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
 import { type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
@@ -538,6 +539,19 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             action = normalizeAction({ ...action, id: found.control.id });
           }
         }
+        // A row by its recorded cells: the row they name now (sorted, new lines). None or several: nothing is sent.
+        if (runs && step.row) {
+          try {
+            const placed = await placeRow((o) => driver.look(o), step, action, vars);
+            action = placed.action;
+            if (placed.moved) r.warnings.push(placed.moved);
+          } catch (e) {
+            if (!(e instanceof RowNotFound)) throw e;
+            r.action = actionText(action);
+            r.failures.push(e.message);
+            throw undefined;
+          }
+        }
         r.action = actionText(screen.surface === "webdynpro" ? written : action);
         // The recording confirmed an Information popup here that SAP did not show this time: nothing to answer.
         const confirms = confirming(step, diag);
@@ -648,7 +662,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
       }
       for (const c of step.expect ?? []) {
-        const v = evaluate(screen, c, vars);
+        const v = c.check === "cell" ? await evaluateCell((o) => driver.look(o), c, vars) : evaluate(screen, c, vars);
         (v.ok ? r.passed : r.failures).push(v.text);
         if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);

@@ -444,8 +444,10 @@ must check. Explicit recording begins with `start`. Recent history is available 
 | `name` | string | `start`, `watch`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `watch`, `export`, `code`), or the variable's name |
 | `description` | string | `start`, `watch`, `variable` | a description of the test or the variable |
 | `replace` | boolean | `start`, `watch`, `export` | `start`, `watch`: record over a recording of the same name; `export`: write over a file of the same name (a saved workflow or an edited export) |
-| `check` | `status`, `field`, `title`, `transaction`, `text` | `assert` | what to check |
-| `id` | string | `assert`, `capture` on a field | the control id from `sap_look` |
+| `check` | `status`, `field`, `title`, `transaction`, `text`, `visible`, `editable`, `checked`, `statusType`, `cell` | `assert` | what to check |
+| `row` | integer or object | `assert` with `cell` | the row: its number now, or its cells (`{"VBELN":"4711"}`) |
+| `col` | string | `assert` with `cell` | the column, by id or title |
+| `id` | string | `assert` on a control, `capture` on a field | the control id from `sap_look` |
 | `equals`, `contains` | string | `assert` | the expected value |
 | `matches` | string | `assert` | a regular expression |
 | `accept` | string | `assert` after `stop` | `all`, or the numbers (`1,3`) of the checks `stop` proposed for a person recording; `name` for another recording than the one just stopped |
