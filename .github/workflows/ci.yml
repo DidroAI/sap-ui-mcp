@@ -124,7 +124,11 @@ jobs:
       # The packed tarball, installed the way a user gets it, in a directory that knows nothing of
       # this checkout. The tarball is referenced by a relative ./ path: npx reads an absolute path
       # (and a Windows drive path) as a command, not a package.
+      # Linux and macOS run it on both Node versions. Windows runs it once, on Node 22, the job without
+      # the unit tests: on Windows with Node 24 it added about 134 s to the slowest job of the run
+      # (npx --package of the tarball alone takes about 100 s there), and Node 22 already covers it.
       - name: The packed tarball installs and runs
+        if: matrix.os != 'windows-latest' || matrix.node == 22
         shell: bash
         run: |
           build_ts=$(node -p 'require("./node_modules/typescript-build/package.json").version')
