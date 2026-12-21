@@ -302,6 +302,13 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
     expect(await logged()).toEqual([]);
   });
 
+  test("a first step that is one node's key and another one's text, both below the top, is asked about (review)", async () => {
+    await show("fps03");
+    await grown([[["12", "First"], ["77", "12"]]], false);
+    expect(await fails({ do: "tree", path: ["12"], how: "double" })).toContain('"12" fits 2 nodes in the tree: "First" key "12" (row 3), "12" key "77" (row 4)');
+    expect(await logged()).toEqual([]);
+  });
+
   test("part: an open last node is on screen after the walk (review)", async () => {
     await show("part");
     await grown([[["A1", "First"]], fill("B", 40)], false);

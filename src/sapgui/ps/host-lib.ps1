@@ -759,6 +759,10 @@ function Tree-Pick($o, $keys, [string]$want, $keyed) {
       $fits = switch ($mode) { 'same' { $t -eq $want } 'starts' { $t.StartsWith($want) } 'holds' { $t.Contains($want) } }
       if ($fits) { [void]$hits.Add($k) }
     }
+    # A key found outside $keys: a node there with that very text fits as well.
+    if ($mode -eq 'same' -and @($hits | Where-Object { -not $keys.Contains($_) }).Count) {
+      foreach ($k in $keyed) { if (-not $hits.Contains($k) -and (Norm-Text (Node-Text $o $k)) -eq $want) { [void]$hits.Add($k) } }
+    }
     if ($hits.Count -eq 1) { return [string]$hits[0] }
     if ($hits.Count -gt 1) { return , $hits }
   }

@@ -25,7 +25,9 @@ $nodes = @(
   @('        13', '        12', 'Second Level', $false),
   @('01  1    4', '         1', 'Deep Tree Reports', $false),
   @('        20', '', 'Folder 13', $false),
-  @('        30', '', '12', $false)
+  @('        30', '', '12', $false),
+  @('        40', '         1', 'Fourth', $false),
+  @('        41', '         1', '40', $false)
 )
 for ($i = 1; $i -le 12; $i++) { $nodes += , @("M$i", '', 'Same Name', $false) }
 $by = @{}
@@ -71,6 +73,7 @@ describe("SAP GUI: a path step that several nodes fit (host-lib.ps1)", () => {
       "12",
       "Same Name",
       "M12",
+      "40",
     ]);
     const open = "ExpandNode[1]";
     expect(out).toEqual([
@@ -87,6 +90,8 @@ describe("SAP GUI: a path step that several nodes fit (host-lib.ps1)", () => {
       'NO_NODE: tree path: "12" fits 2 nodes in the tree: "Deep Tree" key "12", "12" key "30". Give the key of the one meant as "node", without "path"|',
       `NO_NODE: tree path: "Same Name" fits 12 nodes at the top of the tree: ${Array.from({ length: 10 }, (_, i) => `key "M${i + 1}"`).join(", ")} and 2 more. Write the key of the one meant as this step of "path"|`,
       "took M12|",
+      // Both below the top: still asked about.
+      'NO_NODE: tree path: "40" fits 2 nodes in the tree: "Fourth" key "40", "40" key "41". Give the key of the one meant as "node", without "path"|',
     ]);
     // A cold PowerShell on a CI runner can take longer than bun's 5 s default.
   }, 60_000);

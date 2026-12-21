@@ -261,6 +261,14 @@ Function PathStep(tree, parent, want, under)
             End If
          End If
       Next
+      ' The first step's key found below the top: a node there with that very text fits as well.
+      If m = 0 And hits = 1 And under And parent = "" Then
+         If Trim(tree.GetParent(hit)) <> "" Then
+            For Each k In tree.GetAllNodeKeys
+               If k <> hit And LCase(NodeText(tree, k)) = want Then hits = hits + 1
+            Next
+         End If
+      End If
       If hits = 1 Then PathStep = hit
       If hits > 0 Then Exit Function
    Next
