@@ -57,14 +57,15 @@ Usage:
                                 --http: the server over Streamable HTTP on http://127.0.0.1:39017/mcp, for MCP clients
                                 that take a server by URL only (Joule Work Desktop). Every request needs the bearer
                                 token it prints; it runs until stopped. Without --http: stdio, as with no command
-  sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension]
+  sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension] [--read-only]
                                 set up the coding agents found on this machine: the MCP server in each one's config,
                                 the skills in its skills folder (one copy in ~/.agents/skills, linked). In a terminal
                                 it asks which agents (the ones found are ticked); --yes, or no terminal: every agent
                                 found. --agent claude-code,codex (or '*': every one found) names them. --no-skills /
                                 --no-mcp: one part only; --dry-run: say what it would do; --verbose: one line per
                                 agent, with its paths. --extension: through the Chrome extension (an entry of ours
-                                gets SAP_BROWSER=extension), and installs its helper too. Agents:
+                                gets SAP_BROWSER=extension), and installs its helper too. --read-only: entries get
+                                SAP_WRITE=off (in a terminal it asks). Agents:
 ${wrap(AGENT_IDS.join(", "), 32, 118)}
   sap-ui-automation init [--yes] [--force] [--dry-run]
                                 set this project up: sap.config.ts, sap-tests/example.sap.ts, agent skills,

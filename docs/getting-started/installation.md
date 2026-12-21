@@ -49,13 +49,12 @@ sap-ui-automation`: npx takes the copy in its cache and does not wait for the
 npm registry, which a client may not reach. To update that copy, run
 `npx -y sap-ui-automation setup` again.
 
-`--no-skills` skips the skills, `--no-mcp` the server. It adds no settings,
-so `SAP_WRITE` is `on`, the default (below). For a read-only start, add
-`"env": { "SAP_WRITE": "off" }` to the entry it wrote (Claude Code: `claude
-mcp add` with `--env SAP_WRITE=off`, as under [Claude Code](#claude-code)).
-With no agent found, setup changes nothing and prints the command to add by
-hand. On Windows its next steps start with SAP Logon; for Web GUI or Fiori,
-`browser` (below) is the step. With the Chrome extension, run `setup --extension`: new
+`--no-skills` skips the skills, `--no-mcp` the server. By default it adds
+no settings, so `SAP_WRITE` is `on`, the default (below). For a read-only
+start, run `setup --read-only`: each entry gets `SAP_WRITE=off` (in a
+terminal, setup also asks). With no agent found, setup changes nothing and
+prints the command to add by hand. On Windows, when SAP GUI is not running,
+the browser step comes first; with SAP GUI running, its step does. With the Chrome extension, run `setup --extension`: new
 entries get `SAP_BROWSER=extension`, and the extension's helper is installed
 too. Then run `npx -y sap-ui-automation doctor` to check what the server can
 reach (SAP GUI scripting, Chrome). Or have your agent do all of it: [Set up

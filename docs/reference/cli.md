@@ -91,7 +91,7 @@ Ctrl+C, SIGINT or SIGTERM.
 ## setup
 
 ```sh
-sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension]
+sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension] [--read-only]
 ```
 
 Sets up the coding agents on this machine, the way `npx skills add` does
@@ -104,7 +104,9 @@ for skills, but with both parts:
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
 ticks all, Enter confirms). Once answered, the list gives way to one line,
-such as "19 agents selected". With `--yes`, or when it does not run in a
+such as "19 agents selected". Then it asks whether the agents get read-only
+entries (`SAP_WRITE=off`); Enter without a tick keeps the default, writes on.
+With `--yes`, or when it does not run in a
 terminal, it prints the agents found on one line and sets up every one.
 Names given on the command line win over both.
 
@@ -118,6 +120,7 @@ Names given on the command line win over both.
 | `--no-skills` | the MCP server only |
 | `--no-mcp` | the skills only |
 | `--extension` | through the Chrome extension: new entries get `SAP_BROWSER=extension`, an existing entry of ours is switched to it (see below), and the extension's helper is installed too |
+| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed |
 
 It prints a short summary, the agents grouped by what they got:
 
@@ -133,7 +136,7 @@ An agent it could not set up is under "Not set up", one it had nothing to do
 for under "Skipped". Then, only when there is something to do by hand, a
 "Needs your attention" block, one item per issue with the agents under it:
 an entry left under the server's old name, with the command that removes
-it; an entry without `SAP_BROWSER=extension` that setup does not change; a
+it; an entry without `SAP_BROWSER=extension` (or `SAP_WRITE=off`) that setup does not change; a
 write or a helper install that failed, with what to do instead. Last, the
 next steps, numbered. `--verbose` prints one line per agent instead of the
 groups, with its config file and skills folder, and the skills' old names
@@ -217,7 +220,8 @@ installs the same skills.
 ### What it never does
 
 - It never replaces an existing `sap-ui-automation` entry; with
-  `--extension` it only adds `SAP_BROWSER=extension` to its env (see above).
+  `--extension` it only adds `SAP_BROWSER=extension` to its env (see above),
+  with `--read-only` `SAP_WRITE=off`.
 - It keeps the rest of a config file as it was: other servers, settings,
   comments (in the JSON files that allow them) and layout.
 - It keeps a `.bak` copy of a config file before it first changes it. The
@@ -226,8 +230,9 @@ installs the same skills.
 - A file it cannot read safely is left alone, with the entry to add by hand.
 - It names an entry left under the server's old names (`sap-gui-mcp-server`,
   `sap-gui`) and says how to remove it.
-- It adds no settings: the server starts with `SAP_WRITE=on`, the
-  default. Add variables in the agent's configuration.
+- Without `--extension` or `--read-only` it adds no settings: the server
+  starts with `SAP_WRITE=on`, the default. Add other variables in the
+  agent's configuration.
 
 The command it writes depends on how it was started: `npx -y
 --prefer-offline sap-ui-automation` when run through `npx`, `pnpm dlx`,

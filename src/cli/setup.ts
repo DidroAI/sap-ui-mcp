@@ -9,7 +9,7 @@
  *   (a copy where no link can be made).
  *
  * It never replaces an existing sap-ui-automation entry (with --extension it only adds
- * SAP_BROWSER=extension to its env, in a JSON or TOML file), keeps a .bak copy of a config file
+ * SAP_BROWSER=extension to its env, with --read-only SAP_WRITE=off, in a JSON or TOML file), keeps a .bak copy of a config file
  * it changes (the first one: a later run does not replace it), and with --dry-run only says
  * what it would do. A config it cannot read safely is left alone, with the entry to add by hand.
  * A config keeps its mode (a new one is 0600), and a link to it stays: the file it points to is written.
@@ -194,6 +194,8 @@ export interface SetupOptions {
    * entry of ours in a JSON or TOML file; the extension's helper is installed too.
    */
   extension?: boolean | undefined;
+  /** Read-only: new entries get SAP_WRITE=off, and so does an existing entry of ours that sets no SAP_WRITE. */
+  readOnly?: boolean | undefined;
   /** One line per agent, with its config file and skills folder (today's detail), instead of the grouped summary. */
   verbose?: boolean | undefined;
   /** Colour the marks and the secondary text. */
@@ -249,6 +251,11 @@ interface McpOutcome {
   /** The entry is setup's own from 0.7.1 or before, started by npx without --prefer-offline: what to do. */
   slow?: string | undefined;
 }
+
+/** The variables setup adds, as the user writes them: "SAP_BROWSER=extension and SAP_WRITE=off". */
+const varsText = (vars: Record<string, string>) => andList(Object.entries(vars).map(([k, v]) => `${k}=${v}`));
+/** The setup flags that add these variables. */
+const flagsOf = (vars: Record<string, string>) => [vars.SAP_BROWSER ? "--extension" : "", vars.SAP_WRITE ? "--read-only" : ""].filter(Boolean).join(" ");
 
 /** A value no entry has: asked to set SAP_WRITE to it, an env editor reports the entry's own value as a conflict. */
 const PROBE = "\u0000";
@@ -433,17 +440,17 @@ function shellWord(s: string, platform: NodeJS.Platform): string {
 }
 
 /**
- * Claude Code's entry lacks SAP_BROWSER=extension. `claude mcp` cannot change an entry, and what
+ * Claude Code's entry lacks a variable setup adds (SAP_BROWSER=extension, SAP_WRITE=off). `claude mcp` cannot change an entry, and what
  * `claude mcp get` prints is not enough to re-add it faithfully (an argument with a space reads as
  * two), so setup does not re-add it: it gives the command, with the entry's own env kept.
  */
 function claudeEnvFix(info: ReturnType<typeof claudeEntry>, vars: Record<string, string>, platform: NodeJS.Platform): string {
-  if (!info) return `check its env with claude mcp get ${NAME}; without SAP_BROWSER=extension, run claude mcp remove ${NAME}, then setup --extension again`;
+  if (!info) return `check its env with claude mcp get ${NAME}; without ${varsText(vars)}, run claude mcp remove ${NAME}, then setup ${flagsOf(vars)} again`;
   const q = (s: string) => shellWord(s, platform);
   const scope = /\s(?:-s|--scope)\s+(\w+)/.exec(info.remove ?? "")?.[1] ?? "user";
   const env = Object.entries({ ...info.env, ...vars }).flatMap(([k, v]) => ["-e", q(`${k}=${v}`)]);
   const add = ["claude", "mcp", "add", NAME, "--scope", scope, ...env, "--", q(info.command), ...info.args.map(q)].join(" ");
-  return `re-add it with SAP_BROWSER=extension: ${info.remove ?? `claude mcp remove ${NAME} -s ${scope}`} && ${add}`;
+  return `re-add it with ${varsText(vars)}: ${info.remove ?? `claude mcp remove ${NAME} -s ${scope}`} && ${add}`;
 }
 
 /** Whether Claude Code's entry is one setup wrote: one of its commands, no env, user scope. */
@@ -466,8 +473,8 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     writeAtomic(file, bom + text);
     return { status: "switched", text: `${what} ${show(file)}`, more: [], old: [] };
   };
-  const switched = "SAP_BROWSER=extension added to its entry in";
-  const wouldSwitch = "would add SAP_BROWSER=extension to its entry in";
+  const switched = `${varsText(vars)} added to its entry in`;
+  const wouldSwitch = `would add ${varsText(vars)} to its entry in`;
 
   if (target.kind === "claude") {
     const run: RunClaude = opts.claude ?? ((args) => runClaude(args, platform, home));
@@ -646,7 +653,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   const show = (p: string) => (p.startsWith(home + sep) ? join("~", relative(home, p)) : p);
   // --extension: the server reaches Chrome through the extension. New entries get it, and so do
   // existing entries of ours in a JSON or TOML file; the others are named under "Needs your attention".
-  const vars: Record<string, string> = opts.extension ? { SAP_BROWSER: "extension" } : {};
+  // --read-only: SAP_WRITE=off the same way; an entry that sets SAP_WRITE already is named, not changed.
+  const vars: Record<string, string> = { ...(opts.extension ? { SAP_BROWSER: "extension" } : {}), ...(opts.readOnly ? { SAP_WRITE: "off" } : {}) };
   const withMcp = opts.mcp !== false;
   const withSkills = opts.skills !== false;
   const dry = opts.dryRun;
@@ -667,7 +675,10 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       continue;
     }
     try {
-      mcp.set(a.id, installMcp(target, command, vars, opts, show, platform, home));
+      const m = installMcp(target, command, vars, opts, show, platform, home);
+      // Written (or would be) with every variable: its write mode is the one just set.
+      if (vars.SAP_WRITE && ["added", "switched", "would", "would-switch"].includes(m.status)) m.write = vars.SAP_WRITE;
+      mcp.set(a.id, m);
     } catch (e) {
       mcp.set(a.id, { status: "failed", text: `could not write its config: ${(e as Error).message}`, more: [], old: [] });
     }
@@ -707,14 +718,14 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
     }
   }
 
-  const lines = opts.verbose ? detailLines(rows, helper, { command, withMcp, withSkills, dry, canonical, show, s }) : summaryLines(rows, folders, helper, { withMcp, withSkills, dry, canonical, show, s });
+  const lines = opts.verbose ? detailLines(rows, helper, { command, withMcp, withSkills, dry, canonical, show, s }) : summaryLines(rows, folders, helper, { withMcp, withSkills, dry, canonical, show, s, extension: !!opts.extension, readOnly: !!opts.readOnly });
   if (!agents.length)
     lines.push(
       `No agent found. Name one: npx -y ${PACKAGE} setup --agent <id> (${AGENT_IDS.join(", ")}),`,
       `or add this command to your agent's MCP settings by hand: ${command.join(" ")}`,
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
-  lines.push(...attentionLines(rows, folders, helper, { show, s }));
+  lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars) }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
   const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
@@ -762,7 +773,7 @@ function skipReason(a: Agent, o: { withMcp: boolean; withSkills: boolean }): str
 }
 
 /** The default: the agents grouped by what they got, counts instead of paths. */
-function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: Render): string[] {
+function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: Render & { extension: boolean; readOnly: boolean }): string[] {
   const { s, dry, show } = o;
   const LABEL = 17;
   const name = (r: Row) => r.agent.short ?? r.agent.name;
@@ -780,7 +791,7 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
     ...group("–", "Skipped", rows.filter((r) => !r.m && !r.folder), (r) => `${name(r)} (${skipReason(r.agent, o)})`),
   );
 
-  // The server: how many entries were added, were there, were switched to the extension.
+  // The server: how many entries were added, were there, were switched to the extension or to read-only.
   const count = (st: McpOutcome["status"][]) => rows.filter((r) => r.m && st.includes(r.m.status));
   const added = count(["added", "would"]).length;
   const there = count(["present"]).length;
@@ -788,7 +799,7 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
   const server = [
     added ? `${dry ? "would be added" : "added"} for ${plural(added, "agent")}` : "",
     there ? `already there for ${there}` : "",
-    switched.length ? `${dry ? "would be switched" : "switched"} to the extension for ${andList(switched)}` : "",
+    switched.length ? `${dry ? "would be " : ""}${[o.extension ? "switched to the extension" : "", o.readOnly ? "set to read-only" : ""].filter(Boolean).join(" and ")} for ${andList(switched)}` : "",
   ].filter(Boolean);
   if (server.length) lines.push(note(`Server ${server.join(", ")}`));
 
@@ -824,7 +835,7 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
 }
 
 /** What the user has to do by hand: one entry per issue, the agents under it. */
-function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style }): string[] {
+function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style; wanted: string }): string[] {
   const { s, show } = o;
   const warn = s.yellow("!");
   const out: string[] = [];
@@ -840,7 +851,7 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
     if (have.length) item(warn, `"${old}", this server's name before 0.1.0, is still there: the agent gets its tools twice. Remove it:`, have);
   }
   const env = rows.filter((r) => r.m?.env);
-  if (env.length) item(warn, "Entries without SAP_BROWSER=extension that setup does not change:", env.map((r) => `${name(r)}: ${r.m?.env}`));
+  if (env.length) item(warn, `Entries without ${o.wanted} that setup does not change:`, env.map((r) => `${name(r)}: ${r.m?.env}`));
   const slow = rows.filter((r) => r.m?.slow);
   if (slow.length) item(warn, "Entries started by npx without --prefer-offline: offline or behind a proxy, the client times out first. Replace them:", slow.map((r) => `${name(r)}: ${r.m?.slow}`));
 
@@ -913,6 +924,7 @@ export interface SetupArgs {
   named: string[];
   dryRun: boolean;
   extension: boolean;
+  readOnly: boolean;
   skills: boolean;
   mcp: boolean;
   yes: boolean;
@@ -921,11 +933,12 @@ export interface SetupArgs {
 
 /** Reads `setup`'s arguments; an unknown option is an error. */
 export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
-  const r: SetupArgs = { named: [], dryRun: false, extension: false, skills: true, mcp: true, yes: false, verbose: false };
+  const r: SetupArgs = { named: [], dryRun: false, extension: false, readOnly: false, skills: true, mcp: true, yes: false, verbose: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
     if (a === "--dry-run") r.dryRun = true;
     else if (a === "--extension") r.extension = true;
+    else if (a === "--read-only") r.readOnly = true;
     else if (a === "--no-skills") r.skills = false;
     else if (a === "--no-mcp") r.mcp = false;
     else if (a === "--yes" || a === "-y") r.yes = true;
@@ -938,7 +951,7 @@ export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
       if (!a.slice(8).trim()) return { error: `--agent= needs agent ids, e.g. --agent=claude-code,codex (or '*' for every agent found).` };
       r.named.push(a.slice(8));
     }
-    else if (a.startsWith("-")) return { error: `Unknown option ${a}. setup takes --agent <ids>, --yes, --dry-run, --verbose, --no-skills, --no-mcp, --extension.` };
+    else if (a.startsWith("-")) return { error: `Unknown option ${a}. setup takes --agent <ids>, --yes, --dry-run, --verbose, --no-skills, --no-mcp, --extension, --read-only.` };
     else r.named.push(a);
   }
   if (!r.mcp && !r.skills) return { error: "--no-mcp and --no-skills together leave nothing to do." };
@@ -955,6 +968,8 @@ export interface SetupCommandIo {
   color?: boolean | undefined;
   /** The picker (tests replace it): the ids ticked, or undefined when cancelled. */
   pick?: ((choices: Choice[], initial: string[]) => Promise<string[] | undefined>) | undefined;
+  /** The picker's second question (tests replace it): read-only (SAP_WRITE=off)? undefined when cancelled. */
+  askReadOnly?: (() => Promise<boolean | undefined>) | undefined;
   /** Passed through to setup (tests). */
   options?: Partial<SetupOptions>;
   /** Looks where each route stands once the agents are set up (cli.ts: setupRoutes); none: setup does not look. */
@@ -969,6 +984,9 @@ export function pickChoices(detected: string[]): Choice[] {
   const choice = (a: Agent, group?: string): Choice => ({ value: a.id, label: a.name, ...(a.mcp ? {} : { hint: "skills only" }), ...(group ? { group } : {}) });
   return [...AGENTS.filter((a) => detected.includes(a.id)).map((a) => choice(a)), ...AGENTS.filter((a) => !detected.includes(a.id)).map((a) => choice(a, "Not found"))];
 }
+
+/** The picker's second question: unticked (Enter) keeps the default, writes on. */
+const READ_ONLY: Choice = { value: "off", label: "Read-only: refuse every action that may write in SAP (SAP_WRITE=off)" };
 
 /** `setup` from the command line: finds the agents, lets the user pick in a terminal, then sets each one up. */
 export async function setupCommand(args: string[], io: SetupCommandIo): Promise<number> {
@@ -992,6 +1010,7 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
     return 2;
   }
   let ids: string[];
+  let readOnly = p.readOnly;
   if ("prompt" in sel) {
     const title = detected.length ? "Set up which agents?" : "No agent found. Set up which agents?";
     const picked = await (io.pick ?? ((c, i) => multiSelect(title, c, i, undefined, color)))(pickChoices(detected), sel.prompt);
@@ -1006,6 +1025,15 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
     ids = picked;
     // The picker is gone from the screen: one line stands for it.
     io.out(`${s.green("✓")} ${plural(ids.length, "agent")} selected`);
+    if (p.mcp && !p.readOnly) {
+      const off = await (io.askReadOnly ?? (() => multiSelect("Read-only?", [READ_ONLY], [], undefined, color).then((v) => v && v.includes(READ_ONLY.value))))();
+      if (off === undefined) {
+        io.out("Cancelled; nothing changed.");
+        return 1;
+      }
+      readOnly = off;
+      if (off) io.out(`${s.green("✓")} read-only (SAP_WRITE=off)`);
+    }
   } else {
     ids = sel.ids;
     if (p.named.length) io.out(`Setting up: ${names(ids)}.`);
@@ -1014,7 +1042,7 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   io.out("");
   // Where the route stands is looked at first (a moment at most: it waits for nothing), so the steps can name it.
   const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
-  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
+  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, readOnly, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
   // A script or CI sees that an agent it asked for was not set up (the lines above say which, and what to do).
   return r.failed ? 1 : 0;

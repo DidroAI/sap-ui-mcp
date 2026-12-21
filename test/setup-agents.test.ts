@@ -130,7 +130,7 @@ describe("choosing the agents", () => {
 
   const run = async (args: string[], tty: boolean, pick?: (c: Choice[], initial: string[]) => Promise<string[] | undefined>) => {
     const out: string[] = [];
-    const code = await setupCommand(args, { out: (l) => out.push(l), tty, pick, home, env: {}, platform: "linux", options: { cwd, onPath: none } });
+    const code = await setupCommand(args, { out: (l) => out.push(l), tty, pick, askReadOnly: async () => false, home, env: {}, platform: "linux", options: { cwd, onPath: none } });
     return { code, out };
   };
 
