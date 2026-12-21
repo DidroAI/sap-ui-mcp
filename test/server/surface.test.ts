@@ -11,6 +11,8 @@ import { goOnText } from "../../src/record/tools.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { codeFromEnv, createServer, type ServerOptions, withNextStep } from "../../src/server.js";
 import { greyedOut } from "../../src/sapgui-diag/index.js";
+import { closestFioriIds, noControl, popupInTheWay, viewHandles } from "../../src/fiori/risk.js";
+import { verbFor } from "../../src/webgui/controls.js";
 import { confirmRemovedLogNote } from "../../src/stdio.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
@@ -286,6 +288,56 @@ describe("error answers say what to do next", () => {
     const { client } = await setup();
     const replay = (await client.listTools()).tools.find((t) => t.name === "sap_replay");
     expect(JSON.stringify(replay)).not.toContain("before|instead|after");
+  });
+});
+
+/**
+ * Fewer failed calls (0.8.3 release check: 0.29 failed calls a run, the v1 bar is 0.20). The 177 failed calls of its
+ * 616 campaign runs, classified: half are ids the agent wrote for a screen it had not seen (most right after an okcode
+ * in the same batch), then call shapes, wrong verbs, rows and columns, popups in the way. The answer to each says what
+ * to send instead; a habit whose meaning is clear is taken as meant, and the guard judges what is acted on.
+ * The habits taken as meant are in test/core/action.test.ts ("button" for "id") and test/batch/batch.test.ts (f4
+ * after a focus); here, the answers that name what to send instead. Synthetic screens and views, no SAP data.
+ */
+describe("Web GUI: the verbs a grid and a field take, in the answer to a click", () => {
+  test("a grid: the grid call; a field: focus or set", () => {
+    expect(verbFor("GuiGridView", "wnd[0]/usr/cntlGRID1/shellcont/shell")).toBe('{"do":"grid","id":"cntlGRID1/shellcont/shell","how":"cell","row":0,"col":"<column id>"} for a cell ("how":"select" selects the row, "double" opens it)');
+    expect(verbFor("GuiCTextField", "wnd[0]/usr/ctxtACGL_ITEM-HKONT[1,0]")).toBe('{"do":"focus","id":"ctxtACGL_ITEM-HKONT[1,0]"} to put the cursor in it, "set" to type into it');
+  });
+});
+
+describe("Fiori: a popup in the way is named, with its buttons", () => {
+  const VIEW = [
+    "FIORI  Customer-manageLineItems  system S4H/300  user DIDRO_BENCH",
+    "PAGE Manage Customer Line Items (#Customer-manageLineItems&/)",
+    "(the page behind the popup: 44 lines, not repeated here; close the popup to work on it)",
+    'POPUP ValueHelpDialog #valueHelpDialog "Journal Entry Date": "Journal Entry Date"',
+    '  Title #valueHelpDialog-title "Journal Entry Date": "Define Conditions: Journal Entry Date"',
+    '  P13nFilterPanel #filterPanel "Filter"',
+    '    Button #__button24 "Add Condition"',
+    '  Button #removeSelItems tooltip="Remove All"',
+    '  AssociativeOverflowToolbar #valueHelpDialog-footer "Journal Entry Date":',
+    '    Button #valueHelpDialog-ok "Journal Entry Date": "OK"',
+    '    Button #cancel "Journal Entry Date": "Cancel"',
+  ].join("\n");
+  test("the popup on top, by its kind and title, and its last buttons with text", () => {
+    expect(popupInTheWay(VIEW)).toBe('ValueHelpDialog "Journal Entry Date" is open (its buttons: #__button24 "Add Condition", #valueHelpDialog-ok "OK", #cancel "Cancel")');
+  });
+  test("a label written as an id that is the popup's title too: its buttons, title and toolbar are not taken for that control", () => {
+    const close = closestFioriIds(viewHandles(VIEW), "Journal Entry Date");
+    expect(close.join(" ")).not.toContain('"Journal Entry Date"');
+    expect(noControl("Journal Entry Date", close).message).not.toMatch(/closest: (cancel|valueHelpDialog)/);
+  });
+  test("one field of that label beside the popup: that field first", () => {
+    const close = closestFioriIds(viewHandles(`${VIEW}\n  DatePicker #postingDate "Journal Entry Date": ""`), "Journal Entry Date");
+    expect(close[0]).toBe('postingDate (DatePicker "Journal Entry Date")');
+  });
+  test("two fields of that label: neither is said to be it", () => {
+    const close = closestFioriIds(viewHandles(`${VIEW}\n  DatePicker #from "Journal Entry Date": ""\n  DatePicker #to "Journal Entry Date": ""`), "Journal Entry Date");
+    expect(close.join(" ")).not.toContain('(DatePicker "Journal Entry Date")');
+  });
+  test("no popup in the view: nothing to name", () => {
+    expect(popupInTheWay("FIORI  X\nPAGE Y\nButton #b \"Go\"")).toBeUndefined();
   });
 });
 

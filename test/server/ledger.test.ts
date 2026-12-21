@@ -1,16 +1,26 @@
+/**
+ * The ledger: one line per action that ran, was refused or failed, through the MCP server, the SDK, the runner and
+ * replay; secrets masked; the write setting and version on each entry; `ledger` and `ledger --writes` to read it.
+ */
 import { describe, expect, test } from "bun:test";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { asJudged, policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
-import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, refusedOn } from "../../src/ledger.js";
+import type { Action, Assessment, Driver } from "../../src/core/types.js";
+import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, refusedOn } from "../../src/ledger.js";
+import { replayCommand } from "../../src/record/cli.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { configFor } from "../../src/runner/config.js";
 import { runTests } from "../../src/runner/run.js";
-import { connect, ledgerWithTestSurfaces } from "../../src/sdk/session.js";
-import { createServer } from "../../src/server.js";
+import { connect, ledgerWithTestSurfaces, SDK_VERSION } from "../../src/sdk/session.js";
+import { createServer, SERVER_VERSION } from "../../src/server.js";
+import { surfaceOf } from "../contract/contract.js";
+import { type FioriPlace, openFiori } from "../contract/methods/fiori.js";
+import { ORDER_EN } from "../contract/scenario.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -173,6 +183,55 @@ describe("Ledger.watch", () => {
       process.stderr.write = err;
     }
     expect(said.join("")).toContain("the ledger could not be written");
+  });
+
+  describe("the rating the guard judged is the one written", () => {
+    // A day of its own, and a driver whose assess resolves a near id or an app title as the guard does.
+    const DAY = "2026-12-09";
+
+    /** A driver whose assess resolves a near id ("btn[1l]" -> "btn[11]") as the guard does, and rates it "commit". */
+    function nearDriver(assessment: Partial<Assessment>): Driver {
+      return {
+        info: { id: "s1", surface: "webgui", where: "fake s1", system: "ABA", client: "800" },
+        refresh: async function () {
+          return this.info;
+        },
+        look: async () => "",
+        assess: async () => ({ risk: "commit", reason: 'button "Save"', ...assessment }),
+        act: async (a: Action) => `pressed ${a.id ?? a.app}`,
+        screenshot: async () => Buffer.from(""),
+        close: async () => {},
+      } as Driver;
+    }
+
+    async function run(action: Action, assessment: Partial<Assessment>): Promise<LedgerEntry> {
+      const dir = await mkdtemp(join(tmpdir(), "sap-ledger-judged-"));
+      try {
+        const ledger = new Ledger(dir, "mcp", () => new Date(`${DAY}T10:00:00Z`), {});
+        const d = ledger.watch(nearDriver(assessment));
+        const a = await d.assess(action);
+        // What the server does: the act goes to the control the guard judged.
+        await d.act(asJudged(action, a));
+        await d.close();
+        const lines = (await readFile(join(dir, `${DAY}.jsonl`), "utf8")).split("\n").filter(Boolean);
+        expect(lines).toHaveLength(1);
+        return JSON.parse(lines[0]!) as LedgerEntry;
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+
+    test("an id written nearly right: the ledger keeps the guard's 'commit' for the act on the judged id", async () => {
+      const e = await run({ do: "press", id: "btn[1l]" } as Action, { resolved: "btn[11]" });
+      expect(e.action).toEqual({ do: "press", id: "btn[11]" });
+      expect(e.risk).toBe("commit");
+    });
+
+    test("an open by app title: the ledger keeps the rating for the intent opened", async () => {
+      const e = await run({ do: "open", app: "Manage Orders" } as Action, { app: "#SalesOrder-manage" });
+      expect(e.action).toEqual({ do: "open", app: "#SalesOrder-manage" });
+      expect(e.risk).toBe("commit");
+    });
   });
 });
 
@@ -450,5 +509,288 @@ test("lookup", async ({ sap, input }) => {
     const text = await read(ledgerDir);
     expect(text).toContain('"id":"ctxtZORD-VBELN","value":"***"');
     expect(text).not.toContain("tok-live-123");
+  });
+});
+
+/** Each entry says the write setting it ran under and the version that wrote it; `ledger --writes` lists what may have written. */
+describe("the write setting in the ledger", () => {
+  // A day and a server of their own (not the ones above): the server here records nothing.
+  const DAY = "2026-12-16";
+  const clock = () => new Date(`${DAY}T10:00:00Z`);
+
+  const read = async (dir: string, day = DAY): Promise<LedgerEntry[]> =>
+    (await readFile(join(dir, `${day}.jsonl`), "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as LedgerEntry);
+
+  async function server(write: "on" | "off") {
+    const dir = await tmp("sap-ledger-writes-");
+    const ledger = new Ledger(dir, "mcp", clock, {});
+    const sap = new FakeSap();
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [sap], ledger, pollMs: 5 });
+    const client = new Client({ name: "Claude Code", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const act = async (action: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: { action } })) as { isError?: boolean };
+      return r.isError === true;
+    };
+    return { dir, sap, act };
+  }
+
+  /** Opens ZA01, types a customer, Enter, then Save (F11): under off the save is refused. */
+  async function order(s: Awaited<ReturnType<typeof server>>) {
+    await s.act({ do: "okcode", value: "/nZA01" });
+    await s.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    await s.act({ do: "key", key: 0 });
+    return s.act({ do: "key", key: 11 });
+  }
+
+  describe("each entry says the write setting and the server version", () => {
+    test("the MCP server, writes on: every line says write on and the server's version", async () => {
+      const s = await server("on");
+      expect(await order(s)).toBe(false);
+      const e = await read(s.dir);
+      expect(e).toHaveLength(4);
+      for (const x of e) expect(x).toMatchObject({ write: "on", version: SERVER_VERSION });
+    });
+
+    test("the MCP server, writes off: the refusal and the reads that ran say write off; the save never reached SAP", async () => {
+      const s = await server("off");
+      expect(await order(s)).toBe(true);
+      const e = await read(s.dir);
+      expect(e.map((x) => [x.outcome, x.write, x.version])).toEqual([
+        ["ran", "off", SERVER_VERSION],
+        ["ran", "off", SERVER_VERSION],
+        ["ran", "off", SERVER_VERSION],
+        ["refused", "off", SERVER_VERSION],
+      ]);
+      expect(s.sap.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+    });
+
+    test("ledgerFromEnv takes SAP_WRITE from the environment (confirm reads as off); a caller with a policy sets it", () => {
+      expect(ledgerFromEnv("mcp", { SAP_LEDGER_DIR: "/x" })?.writes).toBe("on");
+      expect(ledgerFromEnv("mcp", { SAP_LEDGER_DIR: "/x", SAP_WRITE: "off" })?.writes).toBe("off");
+      expect(ledgerFromEnv("mcp", { SAP_LEDGER_DIR: "/x", SAP_WRITE: "confirm" })?.writes).toBe("off");
+    });
+
+    test("an SDK script: write as its options say (narrower than the environment), and the SDK's version", async () => {
+      const dir = await tmp("sap-ledger-writes-");
+      ledgerWithTestSurfaces(true);
+      try {
+        const sap = await connect({ surfaces: [new FakeSap()], write: "off", env: { SAP_LEDGER_DIR: dir } });
+        await sap.okcode("/nZA03");
+        await sap.close();
+      } finally {
+        ledgerWithTestSurfaces(false);
+      }
+      const e = await read(dir, new Date().toISOString().slice(0, 10));
+      expect(e.length).toBeGreaterThan(0);
+      for (const x of e) expect(x).toMatchObject({ via: "sdk", write: "off", version: SDK_VERSION });
+    });
+
+    test("replay: the write setting written is the policy it runs under, not the environment's", async () => {
+      const dir = await tmp("sap-ledger-writes-");
+      const ledger = new Ledger(dir, "replay", clock, {});
+      // A replay of no file fails before any step: the ledger is set up from the policy all the same.
+      await replayCommand([], [new FakeSap()], policyFromEnv({ SAP_WRITE: "off" }), () => {}, ledger).catch(() => {});
+      expect(ledger.writes).toBe("off");
+    });
+
+    test("the line a person reads says writes off", () => {
+      const line = ledgerLine({ at: `${DAY}T10:00:00.000Z`, via: "mcp", agent: "Claude Code", write: "off", version: "0.7.5", outcome: "ran", session: "s", surface: "sapgui", system: "ABA", client: "800", transaction: "VA03", action: { do: "okcode", value: "/nVA03" }, risk: "navigate" });
+      expect(line).toBe(`${DAY} 10:00:00  ran      ABA/800 VA03  okcode "/nVA03"  · Claude Code, writes off`);
+    });
+  });
+
+  describe("ledger --writes: only the actions that may have written", () => {
+    const base = { via: "mcp" as const, agent: "Claude Code", write: "on" as const, version: "0.7.5", session: "s", surface: "sapgui", system: "ABA", client: "800", transaction: "VA02" };
+    const entries: LedgerEntry[] = [
+      { ...base, at: `${DAY}T10:00:00.000Z`, outcome: "ran", action: { do: "set", id: "ctxtVBAK-VBELN", value: "4711" }, risk: "read" },
+      { ...base, at: `${DAY}T10:00:01.000Z`, outcome: "ran", action: { do: "key", key: 0 }, risk: "navigate" },
+      { ...base, at: `${DAY}T10:00:02.000Z`, outcome: "ran", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Order 4711 has been saved" } },
+      { ...base, at: `${DAY}T10:00:03.000Z`, outcome: "failed", action: { do: "press", id: "btn[11]" }, risk: "commit", note: "timeout" },
+      { ...base, at: `${DAY}T10:00:04.000Z`, outcome: "refused", action: { do: "key", key: 11 }, risk: "commit", note: "writes are off", write: "off" },
+      { ...base, at: `${DAY}T10:00:05.000Z`, outcome: "ran", action: { do: "okcode", value: "/n" } },
+    ];
+    async function ledgerDir() {
+      const dir = await tmp("sap-ledger-writes-");
+      await Bun.write(join(dir, `${DAY}.jsonl`), `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+      return dir;
+    }
+
+    test("lists what ran or failed rated 'may write', and what was never rated; not reads, navigation or refusals", async () => {
+      const dir = await ledgerDir();
+      const out: string[] = [];
+      expect(await ledgerCommand(["--day", DAY, "--writes"], { SAP_LEDGER_DIR: dir }, (l) => out.push(l))).toBe(0);
+      expect(out).toHaveLength(3);
+      expect(out[0]).toContain("key 11 (may write)  → S: Order 4711 has been saved");
+      expect(out[1]).toMatch(/failed .*press btn\[11\] \(may write\)/);
+      expect(out[2]).toContain('okcode "/n" (not rated)');
+    });
+
+    test("--writes with --json: the same entries, as written", async () => {
+      const dir = await ledgerDir();
+      const out: string[] = [];
+      await ledgerCommand(["--writes", "--json", "--day", DAY], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
+      expect(out.map((l) => (JSON.parse(l) as LedgerEntry).at.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05"]);
+    });
+
+    test("an entry without an outcome is shown as unreadable and the listing goes on to the save after it", async () => {
+      const dir = await tmp("sap-ledger-writes-");
+      const odd = JSON.stringify({ at: `${DAY}T10:00:01Z`, action: { do: "key", key: 11 } });
+      await Bun.write(join(dir, `${DAY}.jsonl`), [JSON.stringify(entries[0]), odd, JSON.stringify(entries[2])].join("\n"));
+      for (const args of [[], ["--writes"]]) {
+        const out: string[] = [];
+        expect(await ledgerCommand(["--day", DAY, ...args], { SAP_LEDGER_DIR: dir }, (l) => out.push(l))).toBe(0);
+        expect(out.filter((l) => l.startsWith("(a line that is not a ledger entry"))).toHaveLength(1);
+        expect(out.at(-1)).toContain("key 11 (may write)  → S: Order 4711 has been saved");
+      }
+    });
+
+    test("a day without any: says so", async () => {
+      const dir = await tmp("sap-ledger-writes-");
+      await Bun.write(join(dir, `${DAY}.jsonl`), `${JSON.stringify(entries[0])}\n`);
+      const out: string[] = [];
+      await ledgerCommand(["--day", DAY, "--writes"], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
+      expect(out).toEqual([`No action that may have written on ${DAY}.`]);
+    });
+
+    test("writes off through the server: --writes lists no save, the refused one stays in the plain listing", async () => {
+      const s = await server("off");
+      await order(s);
+      const all: string[] = [];
+      const writes: string[] = [];
+      await ledgerCommand(["--day", DAY], { SAP_LEDGER_DIR: s.dir }, (l) => all.push(l));
+      await ledgerCommand(["--day", DAY, "--writes"], { SAP_LEDGER_DIR: s.dir }, (l) => writes.push(l));
+      expect(all.some((l) => l.includes("refused") && l.includes("key 11"))).toBe(true);
+      expect(writes.some((l) => l.includes("key 11"))).toBe(false);
+    });
+  });
+});
+
+/**
+ * SAP-199: a Fiori draft keeps each change on the server at once, and Discard deletes it. The guard runs both on the
+ * session's own draft with writes off (SAP-164), and on any draft with writes on; the ledger marks them "(may write)"
+ * all the same, so that `ledger --writes` lists them. The guard's verdicts do not change.
+ */
+describe("a Fiori draft's changes in the ledger", () => {
+  // A day of its own, and the contract's Fiori app (an order with a draft) on the server.
+  const DAY = "2026-12-17";
+  const clock = () => new Date(`${DAY}T00:30:00Z`);
+
+  async function on(at: FioriPlace, write: "on" | "off") {
+    const dir = await tmp("sap-ledger-draft-");
+    const ledger = new Ledger(dir, "mcp", clock, {});
+    const o = await openFiori(ORDER_EN, at);
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [surfaceOf("fiori", o)], ledger, pollMs: 5 });
+    const client = new Client({ name: "Claude Code", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const act = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean };
+      return r.isError === true;
+    };
+    const entries = async (): Promise<LedgerEntry[]> => {
+      await client.close();
+      return (await readFile(join(dir, `${DAY}.jsonl`), "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as LedgerEntry);
+    };
+    const writes = async () => {
+      const out: string[] = [];
+      await ledgerCommand(["--day", DAY, "--writes"], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
+      return out;
+    };
+    const userEdits = () => {
+      o.world.place = "draft";
+      o.world.draw();
+    };
+    return { o, act, entries, writes, userEdits };
+  }
+
+  const TYPE = { do: "set", id: "reference", value: "PO-1" };
+  const ran = (e: LedgerEntry[], what: (a: Record<string, unknown>) => boolean) => e.find((x) => x.outcome === "ran" && what(x.action));
+
+  describe("writes off: the session's own draft (the hand-over of Edit)", () => {
+    test("typing into it and Discard Draft run, and the ledger marks both 'may write'", async () => {
+      const s = await on("object", "off");
+      expect(await s.act({ do: "press", id: "edit" })).toBe(true);
+      s.userEdits();
+      expect(await s.act(TYPE)).toBe(false);
+      expect(await s.act({ do: "key", key: "Tab" })).toBe(false);
+      expect(await s.act({ do: "press", id: "discard" })).toBe(false);
+      const e = await s.entries();
+      const set = ran(e, (a) => a.do === "set" || a.do === "fill");
+      const discard = ran(e, (a) => a.do === "press" && String(a.id).endsWith("discard"));
+      const tab = ran(e, (a) => a.do === "key");
+      expect(set && mayHaveWritten(set)).toBe(true);
+      expect(discard && mayHaveWritten(discard)).toBe(true);
+      // The guard's rating is kept: it ran them as no write.
+      expect(set?.risk).not.toBe("commit");
+      expect(discard?.risk).not.toBe("commit");
+      // Tab moves: not a write.
+      expect(tab && mayHaveWritten(tab)).toBe(false);
+      const out = await s.writes();
+      expect(out.some((l) => l.includes("reference") && l.includes("(may write)"))).toBe(true);
+      expect(out.some((l) => l.includes("discard") && l.includes("(may write)"))).toBe(true);
+      expect(out.some((l) => l.includes("key Tab"))).toBe(false);
+    });
+  });
+
+  describe("writes on: any draft", () => {
+    test("typing into a draft and Discard are marked 'may write'", async () => {
+      const s = await on("draft", "on");
+      expect(await s.act(TYPE)).toBe(false);
+      expect(await s.act({ do: "press", id: "discard" })).toBe(false);
+      const e = await s.entries();
+      expect(e.filter((x) => x.outcome === "ran").map((x) => mayHaveWritten(x))).toEqual([true, true]);
+    });
+    test("typing into a page that is no draft is not (two-way)", async () => {
+      const s = await on("entry", "on");
+      expect(await s.act({ do: "set", id: "order", value: "4711" })).toBe(false);
+      const e = await s.entries();
+      expect(e.filter((x) => x.outcome === "ran").map((x) => mayHaveWritten(x))).toEqual([false]);
+    });
+  });
+
+  describe("writes off: the user's own draft is still refused (two-way)", () => {
+    test("typing and Discard are refused, and --writes lists neither", async () => {
+      const s = await on("draft", "off");
+      expect(await s.act(TYPE)).toBe(true);
+      expect(await s.act({ do: "press", id: "discard" })).toBe(true);
+      expect(s.o.sent()).toEqual([]);
+      expect(await s.writes()).toEqual([`No action that may have written on ${DAY}.`]);
+    });
+  });
+
+  describe("the line a person reads", () => {
+    test("a draft change says '(may write)' and keeps the guard's rating in the JSON", () => {
+      const e: LedgerEntry = { at: `${DAY}T00:30:06.000Z`, via: "mcp", write: "off", outcome: "ran", session: "s", surface: "fiori", action: { do: "set", id: "reference", value: "X" }, risk: "navigate", draft: true };
+      expect(ledgerLine(e)).toContain('set reference "X" (may write)');
+      expect(mayHaveWritten(e)).toBe(true);
+      expect(mayHaveWritten({ ...e, outcome: "refused" })).toBe(false);
+      const { draft: _d, ...plain } = e;
+      expect(mayHaveWritten(plain)).toBe(false);
+    });
+  });
+
+  describe("the ledger's watch passes the write setting on to the driver", () => {
+    test("assess gets the options the caller gave: with writes on, a Fiori page is not judged as with writes off", async () => {
+      const seen: unknown[] = [];
+      const driver = {
+        info: { id: "s1", surface: "fiori", where: "fake" },
+        assess: async (_a: unknown, o?: unknown) => (seen.push(o), { risk: "read", reason: "r" }),
+        act: async () => "",
+        look: async () => "",
+        close: async () => {},
+      } as unknown as Parameters<Ledger["watch"]>[0];
+      const d = new Ledger(await tmp("sap-ledger-draft-"), "mcp", clock, {}).watch(driver);
+      await d.assess({ do: "key", key: "Tab" }, { writes: "on" });
+      await d.assess({ do: "key", key: "Tab" });
+      expect(seen).toEqual([{ writes: "on" }, undefined]);
+    });
   });
 });

@@ -111,3 +111,17 @@ describe("SAP's names for its function keys (Astra's review, 2026-11-23)", () =>
     expect(normalizeAction({ do: "key", key: "Shift+F3" }).key).toBe("Shift+F3");
   });
 });
+
+// Fewer failed calls (0.8.3 release check): a habit whose meaning is clear is taken as meant.
+describe('"button" for "id" on a press: the id the agent meant', () => {
+  test('{"do":"press","button":"btn[19]"} is a press of btn[19]', () => {
+    expect(normalizeAction({ do: "press", button: "btn[19]" })).toEqual({ do: "press", id: "btn[19]" });
+    expect(normalizeAction({ do: "click", button: "wnd[1]/tbar[0]/btn[0]" })).toEqual({ do: "click", id: "wnd[1]/tbar[0]/btn[0]" });
+  });
+  test('with an id, "button" keeps its meaning (an entry of a menu button)', () => {
+    expect(normalizeAction({ do: "press", id: "shell[0]", button: "Expand subtree" })).toEqual({ do: "press", id: "shell[0]", button: "Expand subtree" });
+  });
+  test('other verbs still need "id"', () => {
+    expect(() => normalizeAction({ do: "set", button: "btn[1]", value: "x" })).toThrow('set needs "id"');
+  });
+});
