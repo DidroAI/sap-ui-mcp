@@ -478,11 +478,12 @@ describe("sap_systems and sap_logon", () => {
   });
 
   test("sap_logon: a tab the server may not look at (SAP_ALLOW_ORIGINS) is said, not waited for", async () => {
-    const { call } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
-    const t0 = Date.now();
+    const { call, surface } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
+    const looked = surface.discovered;
     const r = await call("sap_logon", { system: "S/4 sandbox" });
     expect(r.text).toContain("This server does not look at https://s4.example.com: SAP_ALLOW_ORIGINS leaves it out.");
-    expect(Date.now() - t0).toBeLessThan(1000);
+    // Not waited for: the server never looks for the tab's session (each look would be followed by a pause).
+    expect(surface.discovered).toBe(looked);
   }, 20_000);
 });
 

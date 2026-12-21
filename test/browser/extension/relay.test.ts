@@ -95,6 +95,7 @@ describe("waiting for the extension (index.ts)", () => {
       const refused = await FakeExtension.connect(relay, [], "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z").catch((e) => e.answer);
       expect(refused.reason).toBe("code");
       expect((await doctor)[0]?.detail).toContain("another pairing code");
+      // A generous bound: doctor would wait 20 s for an extension; the refusal ends that wait in milliseconds.
       expect(Date.now() - t0).toBeLessThan(3000);
       const ext = await FakeExtension.connect(relay);
       const endpoint = await server;
@@ -233,6 +234,7 @@ describe("closing the relay", () => {
     const t0 = Date.now();
     await Promise.all([relay.close(), relay2.close()]);
     expect(await waiting).toBe(false);
+    // A generous bound: the wait was for 60 s; the close answers it in milliseconds.
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await ext.client.closed).code).toBe(1001);
   });
@@ -248,7 +250,9 @@ describe("closing the relay", () => {
     await relay.close();
     const took = Date.now() - t0;
     expect(took).toBeGreaterThanOrEqual(200);
-    expect(took).toBeLessThan(1000);
+    // The relay's grace is 250 ms; without the cut, the socket would wait 30 s for the close frame (ws's own
+    // timeout). The bound is generous for a busy machine; the CLOSED state below is what shows the cut.
+    expect(took).toBeLessThan(3000);
     for (let i = 0; i < 50 && server[0]!.readyState !== 3; i++) await new Promise((r) => setTimeout(r, 10));
     expect(server[0]!.readyState).toBe(3); // CLOSED: cut, not left closing
     ext.client.ws.terminate();

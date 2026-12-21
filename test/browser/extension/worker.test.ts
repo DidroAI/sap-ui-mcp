@@ -633,9 +633,10 @@ describe("a system that is not reachable", () => {
     const t = setup();
     t.noteNavError(4, "Network.loadingFailed", { requestId: "L1", type: "Document", errorText: "net::ERR_NAME_NOT_RESOLVED", canceled: false });
     t.noteNavError(4, "Page.frameNavigated", { frame: { id: "F", loaderId: "L1", url: "chrome-error://chromewebdata/", unreachableUrl: "http://old-ecc.example.com/sap" } });
-    const start = Date.now();
-    expect(await t.watch(4, 60_000, neverPicked)).toEqual({ kind: "unreachable", error: "net::ERR_NAME_NOT_RESOLVED" });
-    expect(Date.now() - start).toBeLessThan(1000);
+    // At once: the wait ends on its first turn, before it looks at the page (no probe, no pause), not after a time.
+    let looks = 0;
+    expect(await t.watch(4, 60_000, () => (looks++, null))).toEqual({ kind: "unreachable", error: "net::ERR_NAME_NOT_RESOLVED" });
+    expect(looks).toBe(0);
   });
 
   test("a frame inside the page, a canceled load, or a page that loaded: SAP is still waited for", async () => {
