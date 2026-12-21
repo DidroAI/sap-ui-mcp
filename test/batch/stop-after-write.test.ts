@@ -79,7 +79,8 @@ async function fb50(format: Format, env: Record<string, string>, enterPosts = fa
     } else if (isEnter(a)) status = fields.bldat ? "" : "E: Enter valid date";
     draw();
   };
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5 });
+  // busyWaitMs: SAP still working is waited for 200 ms, not 15 s; its end, still busy, is what the busy case reaches.
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5, busyWaitMs: 200 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -173,7 +174,7 @@ describe("after a write the screen is not SAP's answer, or a popup holds it", ()
     expect(r.text).toContain("\n2. did key (SAP is still working on it)\n");
     expect(r.text).not.toContain("SAP showed no message");
     expect(sent()).toEqual(["set txtWRBTR", "key Control+s"]);
-  }, 30_000);
+  });
 
   test("a popup after the write: its line names it", async () => {
     const { batch, sent } = await fb50("sapgui", { SAP_WRITE: "on" }, false, "popup");

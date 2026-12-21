@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { policyFromEnv } from "../../src/core/guard.js";
@@ -7,10 +7,14 @@ import { Registry } from "../../src/core/registry.js";
 import type { Driver, Surface } from "../../src/core/types.js";
 import { resolveConfig } from "../../src/runner/config.js";
 import { runIsolatedWorkflow } from "../../src/runner/isolated-workflow.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
+// Each test makes its own fake SAP, registry and workflow folder, and most wait on a worker process and its deadlines:
+// they run at once, each with 20 s.
+const { test } = concurrentTests(() => ({}), () => {});
 
 async function job(target: FakeSap, code: string, timeout: number) {
   const dir = await tmp("workflow-worker-");
@@ -51,7 +55,7 @@ test("a workflow's SAP action can wait while another workflow completes on its o
     resume.release();
     expect((await slow).ok).toBe(true);
   }
-}, 10000);
+});
 
 test("module loading and a test that disables its timeout still obey the workflow deadline", async () => {
   const target = new FakeSap();
@@ -64,7 +68,7 @@ test("module loading and a test that disables its timeout still obey the workflo
   const next = await job(target, 'test("resume", async ({sap}) => { await sap.okcode("/nZA03"); });', 4000);
   expect((await runIsolatedWorkflow(next, registry, policy)).ok).toBe(true);
   expect(target.acts).toHaveLength(1);
-}, 15000);
+});
 
 test("timeout answers while the lane drains an already dispatched action; a later script step never runs", async () => {
   const target = new FakeSap();
@@ -85,7 +89,7 @@ test("timeout answers while the lane drains an already dispatched action; a late
   } finally { resume.release(); }
   await queue.run(target.info.id, "inspect", async () => {});
   expect(target.acts.map(a => a.do)).toEqual(["okcode"]);
-}, 15000);
+});
 
 test("an expired workflow cannot dispatch an action whose host assessment is still waiting", async () => {
   const target = new FakeSap();
@@ -111,7 +115,7 @@ test("an expired workflow cannot dispatch an action whose host assessment is sti
   } finally { resume.release(); }
   await draining;
   expect(target.acts).toHaveLength(0);
-}, 15000);
+});
 
 test("a missing failure screen cannot hide the test error or release a session still reading", async () => {
   const target = new FakeSap();
@@ -130,7 +134,7 @@ test("a missing failure screen cannot hide the test error or release a session s
     expect(draining).toBeDefined();
   } finally { resume.release(); }
   await draining;
-}, 15000);
+});
 
 test("the host refuses a write even if the worker's local policy would allow it", async () => {
   const target = new FakeSap();
@@ -155,7 +159,7 @@ test("timing out during lock publication preserves the other writer's file and p
   expect(await readFile(pending, "utf8")).toBe("existing writer");
   await rm(pending);
   expect((await runIsolatedWorkflow(run, registry, policy)).ok).toBe(true);
-}, 15000);
+});
 
 test("the worker's assessments are judged with the host's SAP_WRITE (a surface may judge by it)", async () => {
   for (const write of ["on", "off"] as const) {
@@ -172,4 +176,4 @@ test("the worker's assessments are judged with the host's SAP_WRITE (a surface m
     expect(options.length).toBeGreaterThan(0);
     expect(options.every((o) => (o as { writes?: string } | undefined)?.writes === write)).toBe(true);
   }
-}, 15000);
+});

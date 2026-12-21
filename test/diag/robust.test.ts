@@ -11,6 +11,7 @@ import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { NiFramer } from "../../src/diag/wire.js";
+import { cpuMs } from "../helpers/cpu.js";
 import { areaLevel, areaName, END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, tableControl, title, windowStart } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
@@ -321,10 +322,13 @@ describe("bounded memory and time: what a message makes of what the window holds
     const one = Buffer.from([0, 13, 0, 0, 0x84, 0, 1, 0, row >> 8, row & 0xff, col >> 8, col & 0xff, 1]);
     return idItem(0x09, 0x02, Buffer.concat(Array.from({ length: n }, () => one)), true);
   };
+  /** CPU time, not wall time (helpers/cpu.ts): a busy runner that deschedules the test does not count, a quadratic decoder does. */
   const timed = (recs: Rec[]): { screens: DiagScreen[]; ms: number } => {
-    const t0 = performance.now();
-    const { screens } = feed(recs);
-    return { screens, ms: performance.now() - t0 };
+    let screens: DiagScreen[] = [];
+    const ms = cpuMs(() => {
+      screens = feed(recs).screens;
+    });
+    return { screens, ms };
   };
   // Each item looked through all a window held: a few KB of traffic stalled the router for minutes.
 
