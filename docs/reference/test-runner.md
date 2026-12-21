@@ -223,10 +223,10 @@ use Node 22.18. Test files and configs load as ES modules, even when the project
 
 | Reporter | Writes | Default file |
 | --- | --- | --- |
-| `list` | one line per test as it ends, then each failure with its error, where it failed, the drift and the trace, then the counts | none: prints to the terminal |
+| `list` | one line per test as it ends, then each failure with its error, where it failed, the drift, the trace and its `error-context.md`, then the counts | none: prints to the terminal |
 | `junit` | JUnit XML for CI servers: one suite per file, one case per test and project. A flaky test passes, with a note; a `prepared` one is a failure, or skipped with `--until-write`; the trace and drift go into `system-out` | `<outputDir>/junit.xml` |
-| `json` | the whole result: `rootDir`, `config`, `outputDir`, `tests`, `stats`, `ms`, `startedAt`, `ok`. Each test has its `status`, `attempts`, `error`, `trace`, `drift`, `lock` and `outputs` | `<outputDir>/results.json` |
-| `html` | one self-contained page: the counts, then a row per test with its status, time, error and a link to its trace page, written next to each trace | `<outputDir>/index.html` |
+| `json` | the whole result: `rootDir`, `config`, `outputDir`, `tests`, `stats`, `ms`, `startedAt`, `ok`. Each test has its `status`, `attempts`, `error`, `trace`, `errorContext`, `drift`, `lock` and `outputs` | `<outputDir>/results.json` |
+| `html` | one self-contained page: the counts, then a row per test with its status, time, error and links to its trace page and `error-context.md`. Each trace page is written next to its trace and shows the test's error and drift above the steps | `<outputDir>/index.html` |
 
 `outputFile` is relative to the config's folder. `--reporter` on the command line uses the
 default files: set reporters in the config when you need their `outputFile`.
@@ -243,6 +243,7 @@ changed to expect the wrong sold-to party (a sample, with made-up data):
      expect(control ctxtKUAGV-KUNNR).toHaveValue("100009"): the value is "100001" (waited 5000 ms)
      at sap-tests/display-order.sap.ts:14:48
      trace: sap-results/sap-tests-display-order-display-order-shows-the-sold-to-party-of-order-12345/display-order-shows-the-sold-to-party-of-order-12345.saptest.json
+     error context: sap-results/sap-tests-display-order-display-order-shows-the-sold-to-party-of-order-12345/error-context.md
 
   1 passed, 1 failed (9.0s)
 ```
@@ -303,8 +304,21 @@ sap-results/
     <title>.saptest.json                  the trace
     <title>.saptest.html                  its page, with the html reporter
     <title>.trace/step-1.png              with use.screenshots
+    error-context.md                      a failed test: what an agent needs to fix it
   <test>-retry1/                          the first retry
 ```
+
+`error-context.md` is written for each failed test, next to the last run's trace. It
+holds the error, where it failed (check, drift, refused, timeout), the file and line,
+expected and actual, the screen and status bar at the failure, the last SDK lines,
+the `SAP_WRITE` mode, and the next command to try. It ends with a fixed line: never
+work around a refusal of the guard. When the run may have written to SAP, it says to
+check there first instead of running the test again. The next run of the test removes
+the old file. It is built from the run's result and trace, after
+the run: it reads nothing from SAP.
+
+With `sap-ui-automation test`, each test file's result is also saved for the
+[library](cli.md#library) page.
 
 `<test>` is made of the project's name, the file's path without `.sap.ts`, and the title
 path; `<title>` of the title path. Both are in lower case, with `-` for anything that is

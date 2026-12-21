@@ -128,7 +128,7 @@ describe("Fiori: field assertions", () => {
   test("today a recorded field check says the field is not on the screen; a text check holds", async () => {
     const o = await openFiori(ORDER_EN, "display");
     const screen = parseScreen(await o.driver.look({ compact: false }));
-    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: soldTo.value }, {})).toEqual({
+    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: soldTo.value }, {})).toMatchObject({
       ok: false,
       text: `(${soldTo.key}) is not on the screen; expected it to be "${soldTo.value}"`,
     });

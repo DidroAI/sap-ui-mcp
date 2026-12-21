@@ -302,7 +302,7 @@ describe("library", () => {
     const receipt = { latest: { ...ctx, at: "2026-12-05T10:00:00.000Z", status: "failed" }, lastPass: { ...ctx, at: "2026-12-04T10:00:00.000Z" } };
     await writeFile(`${workflowRevisionPath(await fullPath(file), src)}.status.json`, JSON.stringify(receipt));
     const [e] = await scanLibrary(dir, state);
-    expect(e?.last).toEqual({ status: "failed", at: "2026-12-05T10:00:00.000Z", lastPass: "2026-12-04T10:00:00.000Z" });
+    expect(e?.last).toEqual({ status: "failed", at: "2026-12-05T10:00:00.000Z", via: "sap_workflow_run", lastPass: "2026-12-04T10:00:00.000Z" });
     expect(await libraryCommand(["--dir", dir], { state, out: () => {}, err: () => {}, env: {} })).toBe(0);
     expect(await readFile(join(state, "library.html"), "utf8")).toContain("Last run (sap_workflow_run): <span class=\"fail\">failed</span> 2026-12-05T10:00:00.000Z. Last passed 2026-12-04T10:00:00.000Z");
   });
