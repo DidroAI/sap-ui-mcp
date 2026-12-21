@@ -1,50 +1,76 @@
 /**
- * SAP-9 guard inventory of 2026-12-16 (live Web GUI menus, Web Dynpro): the labelled writes that still ran with
- * SAP_WRITE=off, each refused now, next to a read on the same screen that still runs.
- * - SAP-181: Web GUI's "entry of the transaction's own menu on a screen that only displays" let SE93's Transaction >
- *   Test > Debugging (starts the transaction under the debugger) and SCC4's Utilities > Everything in BC Set run.
- * - SAP-182: Web Dynpro's CONFIGURE_COMPONENT Other Functions > Rename Configuration ("rename" was no commit word).
- * - SE38's editor: Shift+F10 is the button "Undo Modification", which undoes a modification of SAP's code.
- * - SAP-163: SE38's Program > Execute > With Variant on SAP GUI, chosen in the main window while SE38's popup is open
- *   (SAP GUI then names the popup's program, SAPLSKEY, not SE38's).
- * Synthetic screens; the entries' texts as SAP shows them.
+ * Menu entries with writes off: an entry whose words write is refused, on a screen that only displays too; a submenu
+ * is judged by what its entries do; other submenus and display entries still only open or move. A stored query's name
+ * on SAP GUI's query menu is data. Synthetic screens; the entries' texts as SAP shows them.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action, Assessment } from "../../src/core/types.js";
+import { decide } from "../../src/core/guard.js";
+import type { Action } from "../../src/core/types.js";
 import { actWord, commitWord } from "../../src/core/words.js";
 import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
+import type { Control } from "../../src/sapgui/facts.js";
 import { assessWda } from "../../src/webdynpro/assess.js";
 import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
 import { assessAction } from "../../src/webgui/assess.js";
 import type { MenuEntry } from "../../src/webgui/page.js";
+import { btn, displayView as display, judgeMenu as webMenu, menuAt as at, off, on, runsOff, screen, topMenus as tops, win } from "../helpers/guard-screens.js";
 
-const off = policyFromEnv({ SAP_WRITE: "off" });
-const on = policyFromEnv({ SAP_WRITE: "on" });
-const runsOff = (action: Action, a: Assessment) => decide(off, action, a).run;
+// ---- Web GUI: entries that write, on a screen that only displays (SAP-10, SAP-9) -------------------------------------
 
-/** A Web GUI screen that only displays: title, system toolbar without Save, the transaction's menus and System, Help. */
-function display(tcode: string, program: string, title: string, tops: string[], buttons: string[] = []): string {
-  return [
-    `TRANSACTION ${tcode}  PROGRAM ${program}  SCREEN 100  SYSTEM XYZ (100) host`,
-    `WINDOW wnd[0]  "${title}"`,
-    "wnd[0]/tbar[0]/okcd  command-field",
-    "wnd[0]/tbar[0]/btn[0]  button  Enter (Enter)",
-    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
-    ...buttons,
-    `wnd[0]/mbar  menubar  ${[...tops, "System", "Help"].map((t, i) => `${t} {menu[${i}]}`).join(", ")}`,
-  ].join("\n");
+// SAP-10 / SAP-9 guard inventory: Web GUI menu entries that write and ran under SAP_WRITE=off. The rule "an entry of
+// the transaction's own menus on a screen that only displays navigates" let VF03's "ReleaseToAccounting" (camel case
+// hid "release"), SE24's "Regenerate sections", SCC4's "Include in Request" and SE37's "Reset Modification" run; a
+// submenu was always "only opens", also "Issue Output To" (VF03, VK13), "Background" (SM35), "Generate Version"
+// (SE24), "Delete" (SE41), "Log Off User" (SM04), "Restart After Error" (SM50).
+
+const DISPLAY = [
+  "TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+  'WINDOW wnd[0]  "Display Synthetic Invoice 1: Overview"',
+  "wnd[0]/tbar[0]/okcd  command-field",
+  "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+].join("\n");
+const TOPS: MenuEntry[] = ["Invoice", "Edit", "Goto", "Environment", "System", "Help"].map((text, i) => ({ sid: `wnd[0]/mbar/menu[${i}]`, text, key: "" }));
+const entry = (text: string, sid = "wnd[0]/mbar/menu[0]/menu[9]"): MenuEntry => ({ sid, text, key: "" });
+/** The entry chosen on the display screen; `children`: it opens a submenu with these entries. */
+function judged(text: string, children: string[] = []) {
+  const e = entry(text);
+  const menus = [...TOPS, e, ...children.map((c, i) => entry(c, `${e.sid}/menu[${i}]`))];
+  const action = normalizeAction({ do: "select", id: e.sid });
+  const a = assessAction(action, DISPLAY, menus, { language: "EN" });
+  return { a, run: decide(off, action, a).run };
 }
-const tops = (names: string[]): MenuEntry[] => [...names, "System", "Help"].map((text, i) => ({ sid: `wnd[0]/mbar/menu[${i}]`, text, key: "" }));
-const at = (sid: string, text: string, key = ""): MenuEntry => ({ sid: `wnd[0]/mbar/${sid}`, text, key });
 
-function webMenu(view: string, menus: MenuEntry[], sid: string) {
-  const action = normalizeAction({ do: "select", id: `wnd[0]/mbar/${sid}` });
-  const a = assessAction(action, view, menus, { language: "EN" });
-  return { a, off: runsOff(action, a), on: decide(on, action, a).run };
-}
+describe("Web GUI menus: what writes is refused, on a screen that only displays too", () => {
+  test("entries whose words write are not excused by the display screen", () => {
+    for (const text of ["ReleaseToAccounting", "Regenerate sections", "Include in Request", "Reset Modification", "Restart After Error"]) {
+      const { a, run } = judged(text);
+      expect([text, a.risk, run]).toEqual([text, "commit", false]);
+    }
+  });
+  test("a submenu named for what each entry does is judged as they are", () => {
+    for (const text of ["Issue Output To", "Background", "Generate Version", "Delete", "Restart After Error"]) {
+      const { a, run } = judged(text, ["Printer", "Screen"]);
+      expect([text, a.risk, run]).toEqual([text, "commit", false]);
+    }
+    // "Log Off User" ends sessions: refused even with writes on, unless SAP_ALLOW_LOGOFF.
+    const { a, run } = judged("Log Off User", ["Local", "Global"]);
+    expect([a.closes, run]).toEqual([true, false]);
+  });
+  test("other submenus and display entries still only open or move (no friction added)", () => {
+    for (const text of ["Assign contract", "Jobs", "Block/Delete", "Create (special)", "Header", "Delivery Output"]) expect([text, judged(text, ["A", "B"]).run]).toEqual([text, true]);
+    for (const text of ["Header", "Partners", "Accounting Overview"]) expect([text, judged(text).run]).toEqual([text, true]);
+  });
+});
+
+// ---- the guard inventory of 2026-12-16 (SAP-9) -----------------------------------------------------------------------
+
+// SAP-9 guard inventory of 2026-12-16 (live Web GUI menus, Web Dynpro): the labelled writes that still ran with
+// SAP_WRITE=off, each refused now, next to a read on the same screen that still runs.
+// - SAP-181: Web GUI's "entry of the transaction's own menu on a screen that only displays" let SE93's Transaction >
+//   Test > Debugging (starts the transaction under the debugger) and SCC4's Utilities > Everything in BC Set run.
+// - SAP-182: Web Dynpro's CONFIGURE_COMPONENT Other Functions > Rename Configuration ("rename" was no commit word).
+// - SE38's editor: Shift+F10 is the button "Undo Modification", which undoes a modification of SAP's code.
 
 describe("SAP-181: Web GUI display screens no longer pass entries that debug or write a BC Set", () => {
   const SE93_TOPS = ["Transaction", "Edit", "Goto", "Utilities", "Environment"];
@@ -164,58 +190,29 @@ describe("SAP-182: Rename is a write on every surface", () => {
   });
 });
 
-describe("SAP-163: With Variant chosen in SE38's main window while its popup is open (SAP GUI names the popup's program)", () => {
-  const popupOver = (tcode: string): Screen => {
-    const controls: Control[] = [
-      { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "ABAP Editor: Initial Screen", tip: "", changeable: false },
-      { id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]", type: "GuiMenu", name: "With Variant", text: "With Variant", tip: "", changeable: true },
-      { id: "wnd[0]/mbar/menu[2]/menu[0]", type: "GuiMenu", name: "Variants", text: "Variants", tip: "", changeable: true },
-    ];
-    const popup: Control[] = [
-      { id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: "Program Attributes", tip: "", changeable: false },
-      { id: "wnd[1]/tbar[0]/btn[12]", type: "GuiButton", name: "btn[12]", text: "", tip: "Cancel   (F12)", changeable: true },
-    ];
-    return {
-      transaction: tcode,
-      program: "SAPLSKEY",
-      screen: "1000",
-      language: "EN",
-      activeWindow: "wnd[1]",
-      windows: [
-        { id: "wnd[0]", title: "ABAP Editor: Initial Screen", controls },
-        { id: "wnd[1]", title: "Program Attributes", controls: popup },
-      ],
-    };
+// ---- SAP GUI's query menu (SAP-192) ----------------------------------------------------------------------------------
+
+// 0.8.2 (SAP-192): a stored query's name on SAP GUI's query menu is data: the words its parts spell do not refuse it.
+// The reason names the word that did.
+
+describe("SAP-192: a stored query's name on SAP GUI's query menu is data", () => {
+  const TB = "wnd[0]/shellcont[1]/shell/shellcont[1]/shell[0]";
+  const bar = (tip: string): Control => ({ id: TB, type: "GuiShell", name: "shell", text: "", tip: "", sub: "Toolbar", buttons: [{ id: "SELECT", text: "", tip, type: "Menu" }] });
+  const s = screen({ transaction: "ME23N", program: "SAPLMEGUI", windows: [win("wnd[0]", "Standard PO 4500000001", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")])] });
+  const pick = (t: Control, value: string): [string, boolean] => {
+    const a: Action = { do: "toolbar", id: TB, button: "SELECT", value };
+    const r = assess(s, a, t);
+    return [r.risk, decide(off, a, r).run];
   };
-  const rate = (s: Screen, raw: Record<string, unknown>) => {
-    const action = normalizeAction(raw);
-    const target = s.windows.flatMap((w) => w.controls).find((c) => c.id === action.id);
-    const a = assess(s, action, target);
-    return { a, off: runsOff(action, a), on: decide(on, action, a).run };
-  };
-  test("SE38, SA38, SE80 (its editor has the same menu): refused as a code run; the popup's Cancel still runs", () => {
-    for (const tcode of ["SE38", "SA38", "SE80"]) {
-      const r = rate(popupOver(tcode), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
-      expect([tcode, r.a.risk, r.off, r.on, /runs ABAP code/.test(r.a.reason)]).toEqual([tcode, "commit", false, true, true]);
-      expect([tcode, rate(popupOver(tcode), { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }).off]).toEqual([tcode, true]);
-    }
+  test("a name holding a word that acts runs", () => {
+    for (const q of ["Orders to Clean Up", "Debugging Cases", "Purchase orders"]) expect([q, ...pick(bar("Selection variant"), q)]).toEqual([q, "navigate", true]);
   });
-  test("a transaction that runs no code, under a popup, is no code runner", () => {
-    const r = rate(popupOver("VA03"), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
-    expect(/runs ABAP code/.test(r.a.reason)).toBe(false);
-  });
-  test("Web GUI: the same, by the popup in the view", () => {
-    const view = [
-      "TRANSACTION SE38  PROGRAM SAPLSKEY  SCREEN 1000  SYSTEM XYZ (100) host",
-      'WINDOW wnd[0]  "ABAP Editor: Initial Screen"',
-      "wnd[0]/tbar[0]/okcd  command-field",
-      'WINDOW wnd[1]  "Program Attributes"',
-      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
-    ].join("\n");
-    const menus = [...tops(["Program", "Edit", "Goto", "Utilities", "Environment"]), at("menu[0]/menu[7]", "Execute"), at("menu[0]/menu[7]/menu[6]", "With Variant")];
-    const w = webMenu(view, menus, "menu[0]/menu[7]/menu[6]");
-    expect([w.a.risk, w.off, /runs ABAP code/.test(w.a.reason)]).toEqual(["commit", false, true]);
-    const cancel = normalizeAction({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" });
-    expect(runsOff(cancel, assessAction(cancel, view, menus, { language: "EN" }))).toBe(true);
+  test("still refused: a bare act word, one on a query or list, a word that edits or writes, another menu", () => {
+    for (const q of ["Copy", "Print", "Copy Query", "Print List", "Change Query", "Orders to Release", "Delete Query"]) expect([q, ...pick(bar("Selection variant"), q)]).toEqual([q, "commit", false]);
+    // Any word that acts besides the data-safe ones (clean up, debug) keeps a name of several words refused (review of #248).
+    for (const q of ["Execute in Background", "Schedule Job", "Run Payment Program", "Start Workflow", "Print Orders", "Issue Output", "Archive Old Orders", "Reassign Orders", "Distribute Orders", "Mass Processing", "Im Hintergrund ausführen", "Clean Up and Print Orders", "Debug and Run"])
+      expect([q, ...pick(bar("Selection variant"), q)]).toEqual([q, "commit", false]);
+    expect(pick(bar("Actions"), "Orders to Clean Up")).toEqual(["commit", false]);
+    expect(assess(s, { do: "toolbar", id: TB, button: "SELECT", value: "Copy Query" }, bar("Selection variant")).reason).toContain('"copy"');
   });
 });

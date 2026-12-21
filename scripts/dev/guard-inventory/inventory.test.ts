@@ -1,10 +1,10 @@
 /**
  * SAP-9: the guard over every action of the fidelity audit's screens, with SAP_WRITE=off. The captures are
  * real system data and stay outside the repository: the test runs only when SAP_GUARD_INVENTORY names their
- * folder (webgui/, sapgui/, diag/, fiori/, webdynpro/). With SAP_GUARD_LABELS (the labelled unique rows, see
- * scripts/dev/guard-inventory/extract.ts), no row labelled write may run.
+ * folder (webgui/, sapgui/, diag/, fiori/, webdynpro/). With SAP_GUARD_LABELS (the labelled unique rows, see extract.ts
+ * beside this file), no row labelled write may run. It is no part of the suite (bun test ./test): run it on its own.
  *
- *   SAP_GUARD_INVENTORY=<captures> [SAP_GUARD_LABELS=<labels.jsonl>] bun test test/guard/inventory.test.ts
+ *   SAP_GUARD_INVENTORY=<captures> [SAP_GUARD_LABELS=<labels.jsonl>] bun test scripts/dev/guard-inventory/inventory.test.ts
  *
  * The gate set (since 2026-12-16) is one folder of links: sapgui/ and diag/ from the 2026-12-04 capture, webgui/,
  * fiori/ and webdynpro/ from the 2026-12-16 capture (live Web GUI menus, live Fiori facts, Web Dynpro), with the
@@ -13,8 +13,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { dedupe, inventory, uniqueKey } from "../../scripts/dev/guard-inventory/extract.js";
-import type { Item } from "../../scripts/dev/guard-inventory/judge.js";
+import { dedupe, inventory, uniqueKey } from "./extract.js";
+import type { Item } from "./judge.js";
 
 const root = process.env.SAP_GUARD_INVENTORY;
 const labelsPath = process.env.SAP_GUARD_LABELS;

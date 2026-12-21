@@ -1,3 +1,8 @@
+/**
+ * A new document before its first save (ME21N, VA01): deleting, copying or blocking one of its lines changes only what
+ * the user is entering, so it runs with writes off; Save, Hold, Park, posting, printing and unknown functions stay
+ * refused, and so does a line edit on a saved document. Item navigation runs in any mode.
+ */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
@@ -7,86 +12,12 @@ import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessAction } from "../../src/webgui/assess.js";
-import { buttonLine, shortcutText } from "../../src/webgui/labels.js";
 
-// Live run of 2026-11-23 (NOTES P5, P7, P10): S/4 Web GUI button names "Company Code  ((Ctrl+F2))", "Enter
-// Emphasized ((Enter))" and a menu button's screen-reader hint; ME21N / VA01 item buttons refused with writes off.
+// Live run of 2026-11-23 (NOTES P7): ME21N / VA01 item buttons refused with writes off.
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const lines = (...l: string[]) => l.join("\n");
 const EN = { language: "EN" };
-
-// ---- P10 / P5: button names ---------------------------------------------------------------------------
-
-describe("Web GUI button lines of S/4HANA 2025", () => {
-  test("a tooltip that is only the shortcut joins the name", () => {
-    expect(buttonLine("btn[26]  button  Company Code  ((Ctrl+F2))")).toBe("btn[26]  button  Company Code (Ctrl+F2)");
-    expect(buttonLine("wnd[0]/tbar[1]/btn[37]  button  Header Output Preview  ((Ctrl+Shift+F1))")).toBe("wnd[0]/tbar[1]/btn[37]  button  Header Output Preview (Ctrl+Shift+F1)");
-    expect(buttonLine("btn[12]  button  Cancel  ((Escape))")).toBe("btn[12]  button  Cancel (Escape)");
-  });
-  test("the screen-reader word of an emphasized button goes", () => {
-    expect(buttonLine("btn[0]  button  Enter Emphasized  ((Enter))")).toBe("btn[0]  button  Enter (Enter)");
-    expect(buttonLine("btn[11]  button  Save Emphasized  ((Ctrl+S))")).toBe("btn[11]  button  Save (Ctrl+S)");
-  });
-  test("a menu button's screen-reader hint gives way to its tooltip", () => {
-    expect(buttonLine("wnd[0]/usr/cntlGRID/shellcont/shell/&MB_FILTER  button  Press Enter to trigger an action and Arrow Down to open the menu.  (Set Filter...)")).toBe(
-      "wnd[0]/usr/cntlGRID/shellcont/shell/&MB_FILTER  button  Set Filter...",
-    );
-  });
-  test("the reader's notes stay; ECC lines and other lines are unchanged", () => {
-    expect(buttonLine('btn[9]  button  Locator On/Off  ((F9))  (behind ">>")  (greyed out: SAP does not offer it now)')).toBe('btn[9]  button  Locator On/Off (F9)  (behind ">>")  (greyed out: SAP does not offer it now)');
-    for (const l of [
-      "btn[3]  button  Back (F3)",
-      "btn[5]  button  PO History  (Purchase Order History (F5))",
-      "btn[30]  button  Sort (Ascending)",
-      'txtX  field  Note = "Emphasized  ((Enter))"  (edit)',
-      "btn[1]  button  Emphasized",
-    ])
-      expect(buttonLine(l)).toBe(l);
-  });
-  test("the shortcut a name carries, in every form", () => {
-    expect(shortcutText("Back (F3)")).toBe("F3");
-    expect(shortcutText("Company Code  ((Ctrl+F2))")).toBe("Ctrl+F2");
-    expect(shortcutText("PO History  (Purchase Order History (F5))")).toBe("F5");
-    expect(shortcutText('Save As Template  (Saves Current Selection as Template (Ctrl+F10))  (behind ">>")')).toBe("Ctrl+F10");
-    expect(shortcutText("Save (Ctrl+S)  (greyed out: SAP does not offer it now)")).toBe("Ctrl+S");
-    expect(shortcutText("Sort (Ascending)")).toBeUndefined();
-    expect(shortcutText("Type (A)")).toBeUndefined();
-  });
-});
-
-describe("Web GUI: a key reaches its button in S/4's \"((key))\" form (MD-03, BP display)", () => {
-  const BP = (name: string) =>
-    lines(
-      "TRANSACTION BP  PROGRAM SAPLBUS_LOCATOR  SCREEN 3000",
-      'WINDOW wnd[0]  "Display Organization: 17300031, role Supplier (Fin.Accounting)"',
-      "wnd[0]/tbar[0]/okcd  command-field",
-      "wnd[0]/tbar[0]/btn[0]  button  Enter (Enter)",
-      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
-      "wnd[0]/tbar[1]/btn[6]  button  Switch Between Display and Change  ((F6))",
-      `wnd[0]/tbar[1]/btn[26]  button  ${name}`,
-    );
-  test("as the reader now prints it, and as it was printed before", () => {
-    for (const view of [BP("Company Code (Ctrl+F2)"), BP("Company Code  ((Ctrl+F2))")]) {
-      const a = assessAction({ do: "key", key: "Ctrl+F2" }, view, [], EN);
-      expect(a.risk).toBe("navigate");
-      expect(a.reason).not.toContain("has no button");
-      expect(decide(off, normalizeAction({ do: "key", key: "Ctrl+F2" }), a).run).toBe(true);
-      expect(assessAction({ do: "key", key: "Control+F2" }, view, [], EN).risk).toBe("navigate");
-    }
-  });
-  test("a key carried by a tooltip that names it, or by a button behind \">>\", is that button", () => {
-    const view = lines(
-      "TRANSACTION ME2L  PROGRAM RM06EL00  SCREEN 1000",
-      'WINDOW wnd[0]  "Purchasing Documents per Supplier"',
-      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
-      "wnd[0]/tbar[1]/btn[34]  button  Save As Template  (Saves Current Selection as Template (Ctrl+F10))  (behind \">>\")",
-    );
-    const a = assessAction({ do: "key", key: "Ctrl+F10" }, view, [], EN);
-    expect(a.risk).toBe("commit");
-    expect(a.reason).toContain("Save As Template");
-  });
-});
 
 // ---- P7: new documents before their first save --------------------------------------------------------
 

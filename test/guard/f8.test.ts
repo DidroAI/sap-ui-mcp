@@ -1,4 +1,6 @@
 /**
+ * F8 and F2, the program's own keys, with writes off; Execute on a selection screen; a line of a classic list.
+ *
  * SAP-10: F8 decided for a button whose words are unknown. F8 is counted safe because on a selection screen
  * it is Execute and a report reads; but F8 is the program's own key, and a program may bind any function to
  * it. The rule, on every surface (core/safe-text.ts ownKeyDecides): F8 decides only where the words say no more
@@ -17,6 +19,8 @@ import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { mergeLabels } from "../../src/webgui/field-labels.js";
+import * as guardScreens from "../helpers/guard-screens.js";
+import { field, name, REFUSED, RUNS, screen, web, webScreen, win } from "../helpers/guard-screens.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const F8 = normalizeAction({ do: "key", key: 8 });
@@ -251,5 +255,170 @@ describe("F2 decides only where the words say no more than Choose", () => {
     expect(line("Settle")).toEqual([["commit", false], ["commit", false]]);
     expect(line("Choose")).toEqual([["navigate", true], ["navigate", true]]);
     expect(line(undefined)).toEqual([["navigate", true], ["navigate", true]]);
+  });
+});
+
+// ---- Execute on a selection screen that says the report updates (field test of 2026-12-14) ---------------------------
+
+// Field test of 2026-12-14 (SAP-107): Execute (F8, or Enter on a popup's selection screen) where the screen's switches
+// ("Test Run" not ticked, "Update Run" chosen) or its title say the report updates (core updateRunReason) is refused,
+// now on SAP GUI too (it ran there). The guard inventory of 2026-12-04: a report's selection screen that only reads.
+
+describe("Execute on a selection screen whose switches or title say the report updates (field test of 2026-12-14)", () => {
+  const { com } = guardScreens;
+  const box = (id: string, text: string, selected: boolean, type = "GuiCheckBox"): Control => ({ id, type, name: name(id).replace(/^(chk|rad)/, ""), text, tip: "", changeable: true, selected });
+  const selLabel = (w: string, p: string, text: string): Control => ({ id: `${w}/usr/txt%_${p}_%_APP_%-TEXT`, type: "GuiTextField", name: `%_${p}_%_APP_%-TEXT`, text, tip: "", changeable: false });
+
+  function reportCom(opts: { title?: string; program?: string; switches?: Control[]; popup?: boolean; list?: boolean } = {}): Screen {
+    const w = opts.popup ? "wnd[1]" : "wnd[0]";
+    const body = [selLabel(w, "S_JOB", "Job Name"), field(`${w}/usr/ctxtS_JOB-LOW`, "Z*"), ...(opts.list ? [field(`${w}/usr/ctxtP_VARI`, "")] : []), ...(opts.switches ?? [])];
+    const execute = opts.popup ? btn("wnd[1]/tbar[0]/btn[0]", "", "Execute   (Enter)") : btn("wnd[0]/tbar[1]/btn[8]", "", "Execute   (F8)");
+    const title = opts.title ?? (opts.popup ? "Settlement Run Parameters" : "Deletion of Jobs");
+    return {
+      transaction: opts.popup ? "KO88" : "SM36",
+      program: opts.program ?? (opts.popup ? "SAPLKO71" : "RSBTCDEL2"),
+      screen: "1000",
+      language: "EN",
+      activeWindow: w,
+      windows: opts.popup
+        ? [win("wnd[0]", "Actual Settlement: Order", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]), win("wnd[1]", title, [...body, execute])]
+        : [win("wnd[0]", title, [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), execute, ...body])],
+    };
+  }
+
+  describe("SAP GUI: Execute on a selection screen whose switches or title say the report updates", () => {
+    const f8 = { do: "press", id: "wnd[0]/tbar[1]/btn[8]" } as const;
+    const enter = { do: "press", id: "wnd[1]/tbar[0]/btn[0]" } as const;
+    const test0 = (on: boolean, w = "wnd[0]") => box(`${w}/usr/chkP_TEST`, "Test Run", on);
+    test("refused: Test Run not ticked, Update Run chosen, a title that acts; F8 and Enter, by button and by key", () => {
+      expect(com(reportCom({ title: "Job Overview", switches: [test0(false)] }), f8)).toEqual(REFUSED);
+      expect(com(reportCom({ title: "Job Overview", switches: [test0(false)] }), { do: "key", key: 8 })).toEqual(REFUSED);
+      expect(com(reportCom({ title: "Job Overview", switches: [box("wnd[0]/usr/radP_UPD", "Update Run", true, "GuiRadioButton"), box("wnd[0]/usr/radP_SIM", "Simulation", false, "GuiRadioButton")] }), f8)).toEqual(REFUSED);
+      expect(com(reportCom(), f8)).toEqual(REFUSED);
+      expect(com(reportCom({ popup: true, switches: [test0(false, "wnd[1]")] }), enter)).toEqual(REFUSED);
+      expect(com(reportCom({ popup: true, switches: [test0(false, "wnd[1]")] }), { do: "key", key: 0 })).toEqual(REFUSED);
+      // A screen without Execute's button: F8 is judged as the key of the selection screen.
+      const bare = reportCom({ title: "Job Overview", switches: [test0(false)] });
+      bare.windows[0]!.controls = bare.windows[0]!.controls.filter((c) => c.id !== "wnd[0]/tbar[1]/btn[8]");
+      expect(com(bare, { do: "key", key: 8 })).toEqual(REFUSED);
+    });
+    test("runs: Test Run ticked, a list's title, a report that asks for its list's layout, a dialog program's screen", () => {
+      expect(com(reportCom({ switches: [test0(true)] }), f8)).toEqual(RUNS);
+      expect(com(reportCom({ title: "Job Overview" }), f8)).toEqual(RUNS);
+      expect(com(reportCom({ list: true }), f8)).toEqual(RUNS);
+      expect(com(reportCom({ program: "SAPMSSY0" }), f8)).toEqual(RUNS);
+      expect(com(reportCom({ popup: true, switches: [test0(true, "wnd[1]")] }), enter)).toEqual(RUNS);
+    });
+  });
+
+  describe("Execute on a report's selection screen that only reads, on both GUIs (inventory of 2026-12-04)", () => {
+    test("COOIS: a switch whose name holds PROD as part of a word (SELECT_PRODORDS) is no update run", () => {
+      const s = reportCom({ title: "Production Order Information System", program: "PPIO_ENTRY", switches: [box("wnd[0]/usr/chkPPIO_ENTRY_SC1100-SELECT_PRODORDS", "", true)] });
+      expect(com(s, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+      // P_PROD is still the update run's switch.
+      const prod = reportCom({ title: "Production Order Information System", program: "PPIO_ENTRY", switches: [box("wnd[0]/usr/chkP_PROD", "", true)] });
+      expect(com(prod, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+    });
+    test("SP01: 'Output controller' is the monitor's name, not output to issue; a title that deletes is still refused", () => {
+      expect(com(reportCom({ title: "Output controller: Spool request selection screen", program: "RSPOSP01NR" }), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+      expect(com(reportCom({ title: "Output controller: Delete Spool Requests", program: "RSPOSP01NR" }), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+      const view = (title: string) => [
+        "TRANSACTION SP01  PROGRAM RSPOSP01NR  SCREEN 2000  SYSTEM ABA (800) host",
+        `WINDOW wnd[0]  "${title}"`,
+        "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
+        "wnd[0]/usr/txt%_S_RQIDEN_%_APP_%-TEXT  label  Spool request number",
+        'wnd[0]/usr/txtS_RQIDEN-LOW  field  Spool request number = ""  (edit)',
+      ];
+      expect(web(view("Output controller: Spool request selection screen"), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(RUNS);
+      expect(web(view("Output controller: Delete Spool Requests"), { do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toEqual(REFUSED);
+    });
+  });
+});
+
+// ---- F8 with no button, or with a popup open: what the answer says (field test of 2026-12-16) ------------------------
+
+// Field test of 2026-12-16 (SAP-154), texts: F8 with no button says it executes only on a selection screen, and that
+// Enter goes on from an initial screen; with a popup open it names the popup (review of #222).
+
+describe("F8 with no button (ME13, VF05): nothing was sent, and the answer says what goes on instead", () => {
+  test("SAP GUI and Web GUI", () => {
+    const me13 = screen({ transaction: "ME13", program: "SAPMM06I", windows: [win("wnd[0]", "Display Info Record: Initial Screen", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), field("wnd[0]/usr/ctxtEINA-INFNR", "5300000558")])] });
+    const k = normalizeAction({ do: "key", key: "F8" });
+    const a: Assessment = assess(me13, k, undefined);
+    expect(a.reason).toContain("Enter goes on");
+    const v = decide(off, k, a);
+    expect(v.run).toBe(false);
+    if (!v.run) expect(v.refused).toStartWith("nothing was sent:");
+    const vf05 = webScreen("VF05", "SAPMV65A", "List of Billing Documents", ['wnd[0]/usr/ctxtFACOM-KUNDE  field  Payer = "484"  (edit)  (f4)']);
+    const w = webAssess(k, vf05.join("\n"), [], { language: "EN" });
+    expect(w.risk).toBe("commit");
+    expect(w.reason).toContain('sap_look {"id":"mbar"}');
+    expect(decide(off, k, w).run).toBe(false);
+  });
+});
+
+describe("review: F8 with a popup open names the popup", () => {
+  test("SAP GUI and Web GUI: the answer says to answer or close the popup first", () => {
+    const s = screen({
+      transaction: "MMBE",
+      program: "RMMMBESTN",
+      screen: "1000",
+      windows: [
+        win("wnd[0]", "Stock Overview: Company Code/Plant/Storage Location/Batch", [btn("wnd[0]/tbar[1]/btn[8]", "", "Execute   (F8)")]),
+        win("wnd[1]", "Storage Location 500 Entries", [btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)")]),
+      ],
+    });
+    const k = normalizeAction({ do: "key", key: "F8" });
+    const a = assess(s, k, undefined);
+    expect(a.risk).toBe("commit");
+    expect(a.reason).toContain('open popup "Storage Location 500 Entries"');
+    expect(a.reason).not.toContain("initial screen");
+    const v = [
+      "TRANSACTION MMBE  PROGRAM RMMMBESTN  SCREEN 1000  SYSTEM S4H (300)  USER U",
+      'WINDOW wnd[0]  "Stock Overview"',
+      "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
+      'WINDOW wnd[1]  "Storage Location 500 Entries"',
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ];
+    const w = webAssess(k, v.join("\n"), [], { language: "EN" });
+    expect(w.risk).toBe("commit");
+    expect(w.reason).toContain('open popup "Storage Location 500 Entries"');
+    expect(w.reason).not.toContain("initial screen");
+  });
+});
+
+// ---- a line of a classic list, judged as F2 (field test of 2026-12-16) -----------------------------------------------
+
+// Field test of 2026-12-16 (SAP-154): SM37 (Web GUI), a click or press on a line of a classic list is judged as F2
+// there; the review of #222 gives select, click and press one answer.
+
+describe("SM37: click or press on a line of a classic list (Web GUI)", () => {
+  const list = (f2 = "Job Details (F2)") =>
+    webScreen("SM37", "SAPLBTCH", "Job Overview", [
+      `wnd[0]/tbar[1]/btn[2]  button  ${f2}`,
+      "wnd[0]/tbar[1]/btn[14]  button  Delete (Shift+F2)",
+      "wnd[0]/usr  list  7 rows (visible 6, below 13 title rows; scroll for the others)",
+      "  row 0: Job Name {1} | Spool {2}",
+      "  row 1: SAP_REORG_JOBS {1} | {2}",
+    ]);
+  test("it runs, judged as F2 on that line", () => {
+    expect(web(list(), { do: "click", id: "usr", row: 1, col: "1" })).toEqual(RUNS);
+    expect(web(list(), { do: "press", id: "usr", row: 1 })).toEqual(RUNS);
+  });
+  test("still refused: F2 that writes there, and a click on the list with no line", () => {
+    expect(web(list("Release (F2)"), { do: "click", id: "usr", row: 1, col: "1" })).toEqual(REFUSED);
+    expect(web(list(), { do: "click", id: "usr" })).toEqual(REFUSED);
+  });
+});
+
+describe("review: select, click and press on a line of a classic list get one answer (SM37)", () => {
+  const list = (f2: string) =>
+    webScreen("SM37", "SAPLBTCH", "Job Overview", [`wnd[0]/tbar[1]/btn[2]  button  ${f2}`, "wnd[0]/usr  list  2 rows", "  row 0: Job Name {1}", "  row 1: SAP_REORG_JOBS {1}"]);
+  test("each is judged as F2", () => {
+    for (const d of ["select", "click", "press"] as const) {
+      expect([d, ...web(list("Choose (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...RUNS]);
+      expect([d, ...web(list("Release (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...REFUSED]);
+      expect([d, ...web(list("Spool (F2)"), { do: d, id: "usr", row: 1, col: "1" })]).toEqual([d, ...REFUSED]);
+    }
   });
 });

@@ -15,8 +15,9 @@ import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
 import type { MenuEntry } from "../../src/webgui/page.js";
+import { judgeMenu as webMenu, mainScreen as gui, menuAt as at, riskOf as risk, runsOff, topMenus as tops } from "../helpers/guard-screens.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });
@@ -263,5 +264,86 @@ describe("code runners: Execute is the user's step with writes off", () => {
   test("a report's own selection screen reached from SA38 is judged as any report's: Execute still runs", () => {
     const sel: Spec = { tcode: "SA38", program: "RSPARAM", dynpro: "1000", title: "Display Profile Parameters", buttons: [[8, "Execute"]], fields: [["%_P_NAME_%_APP_%-TEXT", "Name"]] };
     runs(rated(sel, { do: "key", key: 8 }), "report F8");
+  });
+});
+
+// ---- With Variant chosen under a popup (SAP-163, guard inventory of 2026-12-16) --------------------------------------
+
+// SAP-9 guard inventory of 2026-12-16, SAP-163: SE38's Program > Execute > With Variant on SAP GUI, chosen in the main
+// window while SE38's popup is open (SAP GUI then names the popup's program, SAPLSKEY, not SE38's).
+
+describe("SAP-163: With Variant chosen in SE38's main window while its popup is open (SAP GUI names the popup's program)", () => {
+  const popupOver = (tcode: string): Screen => {
+    const controls: Control[] = [
+      { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "ABAP Editor: Initial Screen", tip: "", changeable: false },
+      { id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]", type: "GuiMenu", name: "With Variant", text: "With Variant", tip: "", changeable: true },
+      { id: "wnd[0]/mbar/menu[2]/menu[0]", type: "GuiMenu", name: "Variants", text: "Variants", tip: "", changeable: true },
+    ];
+    const popup: Control[] = [
+      { id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: "Program Attributes", tip: "", changeable: false },
+      { id: "wnd[1]/tbar[0]/btn[12]", type: "GuiButton", name: "btn[12]", text: "", tip: "Cancel   (F12)", changeable: true },
+    ];
+    return {
+      transaction: tcode,
+      program: "SAPLSKEY",
+      screen: "1000",
+      language: "EN",
+      activeWindow: "wnd[1]",
+      windows: [
+        { id: "wnd[0]", title: "ABAP Editor: Initial Screen", controls },
+        { id: "wnd[1]", title: "Program Attributes", controls: popup },
+      ],
+    };
+  };
+  const rate = (s: Screen, raw: Record<string, unknown>) => {
+    const action = normalizeAction(raw);
+    const target = s.windows.flatMap((w) => w.controls).find((c) => c.id === action.id);
+    const a = assess(s, action, target);
+    return { a, off: runsOff(action, a), on: decide(on, action, a).run };
+  };
+  test("SE38, SA38, SE80 (its editor has the same menu): refused as a code run; the popup's Cancel still runs", () => {
+    for (const tcode of ["SE38", "SA38", "SE80"]) {
+      const r = rate(popupOver(tcode), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
+      expect([tcode, r.a.risk, r.off, r.on, /runs ABAP code/.test(r.a.reason)]).toEqual([tcode, "commit", false, true, true]);
+      expect([tcode, rate(popupOver(tcode), { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }).off]).toEqual([tcode, true]);
+    }
+  });
+  test("a transaction that runs no code, under a popup, is no code runner", () => {
+    const r = rate(popupOver("VA03"), { do: "select", id: "wnd[0]/mbar/menu[0]/menu[7]/menu[6]" });
+    expect(/runs ABAP code/.test(r.a.reason)).toBe(false);
+  });
+  test("Web GUI: the same, by the popup in the view", () => {
+    const view = [
+      "TRANSACTION SE38  PROGRAM SAPLSKEY  SCREEN 1000  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "ABAP Editor: Initial Screen"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      'WINDOW wnd[1]  "Program Attributes"',
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+    const menus = [...tops(["Program", "Edit", "Goto", "Utilities", "Environment"]), at("menu[0]/menu[7]", "Execute"), at("menu[0]/menu[7]/menu[6]", "With Variant")];
+    const w = webMenu(view, menus, "menu[0]/menu[7]/menu[6]");
+    expect([w.a.risk, w.off, /runs ABAP code/.test(w.a.reason)]).toEqual(["commit", false, true]);
+    const cancel = normalizeAction({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" });
+    expect(runsOff(cancel, assessAction(cancel, view, menus, { language: "EN" }))).toBe(true);
+  });
+});
+
+// ---- an ABAP editor line (Haiku pilot) -------------------------------------------------------------------------------
+
+// The Haiku pilot of 2026-11-23: typing one line of SE38's editor changes input and saves nothing.
+
+describe("SAP GUI: an ABAP editor line", () => {
+  const ED = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+  const editor = gui("SE38", "ABAP Editor", [
+    {
+      id: ED,
+      type: "GuiShell",
+      name: "shell",
+      sub: "AbapEditor",
+      editor: { lineCount: 3, first: 1, last: 3, cursorLine: 1, cursorCol: 1, lines: ["REPORT z.", "", "WRITE 'hi'."] },
+    },
+  ]);
+  test("set of one line changes input and is not a save", () => {
+    expect(risk(editor, { do: "set", id: ED, row: 2, value: "WRITE 'there'." })).toBe("navigate");
   });
 });

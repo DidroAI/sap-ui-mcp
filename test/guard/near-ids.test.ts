@@ -1,20 +1,28 @@
 /**
  * Ids written nearly right (SAP-56) and the guard: the guard judges the
  * control the id was read as, the act goes to that same control, and an id
- * that reads as a write is refused with writes off. Synthetic screens only.
+ * that reads as a write is refused with writes off; on the server, the SDK and
+ * replay alike. An id the screen does not have at all fails as such, before any
+ * risk is judged. Synthetic screens only.
  */
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
+import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
+import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { replay } from "../../src/record/replay.js";
+import { assess } from "../../src/sapgui/assess.js";
 import type { Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
+import { connect, Refused } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
 import { resolveIn } from "../../src/webgui/screen.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { lines, refusedOff as refusedText } from "../helpers/guard-screens.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 
@@ -175,5 +183,104 @@ describe("SAP GUI scripting: the driver judges the near id's control and acts on
     const d = await driver;
     await expect(d.assess({ do: "press", id: "ctxtBT_SAVE" })).rejects.toThrow('No control "ctxtBT_SAVE" on this screen (closest: btnBT_SAVE');
     expect(acts).toEqual([]);
+  });
+});
+
+// ---- the SDK and replay ----------------------------------------------------------------------------------------------
+
+// Ids written nearly right (SAP-56) on the SDK and replay paths: the act goes to the control the guard judged
+// (asJudged), and a near id judged a write is refused with writes off, with nothing acted. Synthetic sessions only.
+
+function fake() {
+  const surface = new FakeSurface("webgui");
+  surface.add({ id: "chrome:1", system: "ABA", transaction: "FB02" }, { assess: nearly });
+  return surface;
+}
+
+describe("SDK: the act goes to the control the guard judged", () => {
+  test("set with a near id acts on the resolved id, with writes off", async () => {
+    const surface = fake();
+    const sap = await connect({ surfaces: [surface], write: "off" });
+    await sap.set("ctxtRF05L-BELNR", "100");
+    expect(surface.acts()).toEqual([expect.objectContaining({ do: "set", id: "wnd[0]/usr/txtRF05L-BELNR", value: "100" })]);
+    await sap.close();
+  });
+  test("a near id judged a write is refused with writes off, and nothing is acted", async () => {
+    const surface = fake();
+    const sap = await connect({ surfaces: [surface], write: "off" });
+    await expect(sap.press("ctxtZPOST")).rejects.toBeInstanceOf(Refused);
+    expect(surface.acts()).toEqual([]);
+    await sap.close();
+  });
+});
+
+describe("replay: the act goes to the control the guard judged", () => {
+  const recorded = (...actions: Action[]): SapTest =>
+    ({ format: FORMAT, name: "near", recorded: { at: "now", surface: "webgui" }, start: {}, variables: {}, steps: actions.map((action) => ({ action })) }) as unknown as SapTest;
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  test("a recorded near id acts on the resolved id", async () => {
+    const surface = fake();
+    const driver = await surface.open(surface.sessions[0]!.info);
+    await replay(driver, off, recorded({ do: "set", id: "ctxtRF05L-BELNR", value: "100" }), { pollMs: 5 });
+    expect(surface.acts()).toEqual([expect.objectContaining({ do: "set", id: "wnd[0]/usr/txtRF05L-BELNR", value: "100" })]);
+  });
+  test("a recorded near id judged a write is refused with writes off, and nothing is acted", async () => {
+    const surface = fake();
+    const driver = await surface.open(surface.sessions[0]!.info);
+    const r = await replay(driver, off, recorded({ do: "press", id: "ctxtZPOST" }), { pollMs: 5 });
+    // The recording does not mark the step as a write: refused, not PREPARED (SAP-224). The press never reaches the driver.
+    expect(r.steps[0]).toMatchObject({ outcome: "fail", phase: "refused" });
+    expect(r.prepared).toBeUndefined();
+    expect(surface.acts().filter((a) => a.do !== "okcode")).toEqual([]);
+  });
+  test("the same step recorded as a write: PREPARED, with the control the guard judged, and nothing is acted", async () => {
+    const surface = fake();
+    const driver = await surface.open(surface.sessions[0]!.info);
+    const t = recorded({ do: "press", id: "ctxtZPOST" });
+    (t.steps[0] as { risk?: string }).risk = "commit";
+    const r = await replay(driver, off, t, { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[0]?.outcome).toBe("prepared");
+    expect(r.prepared).toEqual({ step: 1, press: 'press "Post document" (wnd[0]/usr/txtZPOST)' });
+    expect(surface.acts()).toEqual([]);
+  });
+});
+
+// ---- an id the screen does not have (Haiku pilot) --------------------------------------------------------------------
+
+// The Haiku pilot of 2026-11-23 (F-L08, P2P-06): ids that are not on the screen were refused as writes.
+
+describe("an id the screen does not have fails as such, before any risk is judged", () => {
+  const EN = { language: "en-US" };
+  test("Fiori: a whole sap_look line pasted as the id names the id it holds", () => {
+    expect(() => fioriAssess({ do: "press", id: "navpopover.SmartLink #__link0-__clone1" }, undefined, EN)).toThrow('the id is the text after #, "__link0-__clone1"');
+    expect(() => fioriAssess({ do: "click", id: "ColumnListItem #:ColumnListItem-__clone19" }, undefined, EN)).toThrow('"ColumnListItem #:ColumnListItem-__clone19" is a line of sap_look, type and id: the id is the text after #, ":ColumnListItem-__clone19"');
+  });
+  test("Fiori: a shown text used as an id, and an id from an earlier screen", () => {
+    expect(() => fioriAssess({ do: "dblclick", id: "Foreign US Supplier (DE) 1042S Withholdi" }, undefined, EN)).toThrow("An id has no spaces");
+    for (const id of ["__tile69", "__mbox-btn-0", "ItemsFacet::gridTable-rows-row0-navigation"]) {
+      let message = "";
+      try {
+        fioriAssess({ do: "press", id }, undefined, EN);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toStartWith(`No control "${id}" on this screen.`);
+      expect(message).not.toContain("writes are off");
+      expect(message).not.toContain("another way");
+    }
+  });
+  test("SAP GUI: no control, not a write", () => {
+    const s: Screen = { transaction: "XD03", program: "SAPMF02D", screen: "7000", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Display Customer: General Data", controls: [] }] };
+    expect(() => assess(s, { do: "press", id: "btn[99]" }, undefined)).toThrow('No control "btn[99]" on this screen');
+  });
+  test("Web GUI: an id the view lacks is said to be missing (the reader then asks the page), and the guard does not tell the agent to give up", () => {
+    const view = lines("TRANSACTION VA05  PROGRAM SAPLSLVC_FULLSCREEN  SCREEN 500", 'WINDOW wnd[0]  "List of Sales Orders"', "wnd[0]/tbar[0]/okcd  command-field");
+    const a = webAssess({ do: "press", id: "btnGHOST" }, view, [], { language: "EN" });
+    expect(a.reason).toContain("not on the screen the server read");
+    const text = refusedText(a);
+    expect(text).not.toContain("another way");
+    expect(text).toContain("sap_look");
+    expect(text).toContain("SAP_WRITE");
   });
 });

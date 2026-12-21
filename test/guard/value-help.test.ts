@@ -1,8 +1,14 @@
+/**
+ * A value help (F4) and the popups it opens are a search, not a question: the address search's Enter runs where a value
+ * help opened it, the "Restrict Value Range" popup's field names ask nothing, a choice of search help runs, and a value
+ * picked from a Web Dynpro value help is data. The same popup reached otherwise, a question of its own, or a word
+ * that writes keeps it refused.
+ */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action, Assessment } from "../../src/core/types.js";
+import type { Action, Assessment, Risk } from "../../src/core/types.js";
 import { addressSearch, ValueHelpTrail } from "../../src/core/value-help.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assessDiag } from "../../src/sapgui-diag/index.js";
@@ -11,9 +17,12 @@ import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { resolve } from "../../src/sapgui/resolve.js";
+import { assessWda, type WdaJudgeContext } from "../../src/webdynpro/assess.js";
+import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
 import { assessAction } from "../../src/webgui/assess.js";
 import { act as webAct, assess as webAssess } from "../../src/webgui/reader.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
+import * as guardScreens from "../helpers/guard-screens.js";
 import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
 import { type Fake, fakeDriver, sent } from "../sapgui-diag/fake-driver.js";
 
@@ -121,6 +130,7 @@ describe("Web GUI: Enter of the address search a value help opened (SAP-208)", (
 
 // ---- SAP GUI scripting --------------------------------------------------------------------------------
 
+// btn takes the tooltip, then the text; describes that take guard-screens' btn (the text, then the tooltip) say so.
 const btn = (id: string, tip: string, text = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
 const field = (id: string, name: string, type = "GuiTextField"): Control => ({ id, type, name, text: "", tip: "", changeable: true });
 const label = (id: string, text: string): Control => ({ id, type: "GuiLabel", name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", changeable: false });
@@ -415,4 +425,225 @@ describe("DIAG driver: the popup F4 opened, through its fields, to its Enter", (
       expect((await fresh.d.assess(normalizeAction({ do: "key", key: 0 }))).risk).toBe("commit");
     });
   }
+});
+
+// ---- SAP GUI: the value help's Restrict Value Range ------------------------------------------------------------------
+
+// Field test of 2026-12-12 (F1): F4 on XD03's Customer opens the value help's "Restrict Value Range" popup. Its search
+// fields are a step loop: a read-only name cell ("Deletion flag") then an input, and a "Multiple selection" button per
+// row in the popup body. The names of its fields and tabs were read as a question, "Deletion flag" as "delete", and
+// Continue (Enter) was refused with SAP_WRITE=off. In that popup a field's or a tab's name asks nothing; a popup's own
+// question still does. Synthetic screens, built like the live one.
+
+describe("the value help's Restrict Value Range (field test of 2026-12-12)", () => {
+  const name = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const ro = (id: string, text: string, type = "GuiTextField"): Control => ({ id, type, name: name(id), text, tip: "", changeable: false });
+  const input = (id: string, text = "", label?: string, type = "GuiTextField"): Control => ({ id, type, name: name(id), text, tip: "", changeable: true, ...(label ? { label } : {}) });
+
+  const TAB = "wnd[2]/usr/tabsG_SELONETABSTRIP/tabpTAB001";
+  const FIELDS = ["Search term", "Country", "Postal Code", "City", "Name", "Customer", "Deletion flag"];
+  /** The step loop of search fields: SAPLSDH4's subscreen in a value help, another program's in any other popup. */
+  const loop = (f4: boolean) => `${TAB}/ssubSUBSCR_PRESEL:${f4 ? "SAPLSDH4:0220" : "ZPOPUP:0100"}/sub:${f4 ? "SAPLSDH4:0220" : "ZPOPUP:0100"}`;
+  const LOOP = loop(true);
+  const criteria = (f4 = true, typed = "") =>
+    FIELDS.map((f, i) => [ro(`${loop(f4)}/txtG_SELFLD_TAB-KEYWORD[${i},0]`, f), input(`${loop(f4)}/ctxtG_SELFLD_TAB-LOW[${i},24]`, i === 4 ? typed : "", undefined, "GuiCTextField"), btn(`${loop(f4)}/btnG_SELFLD_TAB-MORE[${i},56]`, "Multiple selection")]);
+
+  function xd03(rows: Control[][] = criteria(), extra: Control[] = [], f4 = true): Screen {
+    const main: Control[] = [
+      { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "Customer Display: Initial Screen", tip: "", changeable: false },
+      btn("wnd[0]/tbar[0]/btn[3]", "Back   (F3)"),
+    ];
+    const initial: Control[] = [
+      { id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: "Customer Display: Initial Screen", tip: "", changeable: false },
+      input("wnd[1]/usr/ctxtRF02D-KUNNR", "", "Customer", "GuiCTextField"),
+      btn("wnd[1]/usr/btnSEARCH_CUSTOMER", "Find", "Find"),
+    ];
+    const popup: Control[] = [
+      { id: "wnd[2]", type: "GuiModalWindow", name: "wnd[2]", text: "Restrict Value Range", tip: "", changeable: false },
+      btn("wnd[2]/tbar[0]/btn[0]", "Continue   (Enter)"),
+      btn("wnd[2]/tbar[0]/btn[2]", "Selection options   (F2)"),
+      btn("wnd[2]/tbar[0]/btn[12]", "Cancel   (F12)"),
+      { id: "wnd[2]/usr/tabsG_SELONETABSTRIP", type: "GuiTabStrip", name: "G_SELONETABSTRIP", text: "", tip: "", changeable: true },
+      { ...ro(TAB, "A: Customers (general)", "GuiTab"), changeable: true },
+      { ...ro("wnd[2]/usr/tabsG_SELONETABSTRIP/tabpTAB002", "D: Customers (by company code)", "GuiTab"), changeable: true },
+      { ...ro("wnd[2]/usr/tabsG_SELONETABSTRIP/tabpTAB003", f4 ? "Deletion flag set" : "C: Customers (by class)", "GuiTab"), changeable: true },
+      ...(f4 ? [ro("wnd[2]/usr/lblDDSHF4CTRL-MAXRECORDS", "Restrict number to", "GuiLabel"), input("wnd[2]/usr/txtDDSHF4CTRL-MAXRECORDS", "500", "Restrict number to")] : []),
+      { id: "wnd[2]/usr/chkG_SELPOP_STATE-BUTTON", type: "GuiCheckBox", name: "G_SELPOP_STATE-BUTTON", text: "No restriction", tip: "", changeable: true },
+      ...rows.flat(),
+      ...extra,
+    ];
+    return {
+      transaction: "XD03",
+      program: f4 ? "SAPLSDH4" : "ZPOPUP",
+      screen: "0200",
+      language: "EN",
+      activeWindow: "wnd[2]",
+      windows: [
+        { id: "wnd[0]", title: "Customer Display: Initial Screen", controls: main },
+        { id: "wnd[1]", title: "Customer Display: Initial Screen", controls: initial },
+        { id: "wnd[2]", title: "Restrict Value Range", controls: popup },
+      ],
+    };
+  }
+
+  const risk = (s: Screen, action: Action): Risk => {
+    const a = normalizeAction(action);
+    return assess(s, a, a.id ? resolve(s, a.id) : undefined).risk;
+  };
+  const runs = (s: Screen, action: Action): boolean => {
+    const a = normalizeAction(action);
+    return decide(off, a, assess(s, a, a.id ? resolve(s, a.id) : undefined)).run;
+  };
+
+  describe("SAP GUI: a value help's Restrict Value Range popup is a search, not a question", () => {
+    test("Continue (Enter), its key and Selection options run with writes off", () => {
+      // By the active program alone, or by the popup's own fields under another one.
+      expect(runs({ ...xd03(criteria(false), [], false), program: "SAPLSDH4" }, { do: "key", key: 0 })).toBe(true);
+      expect(runs({ ...xd03(), program: "SAPMF02D" }, { do: "key", key: 0 })).toBe(true);
+      const s = xd03();
+      expect(risk(s, { do: "press", id: "wnd[2]/tbar[0]/btn[0]" })).not.toBe("commit");
+      expect(runs(s, { do: "press", id: "wnd[2]/tbar[0]/btn[0]" })).toBe(true);
+      expect(runs(s, { do: "key", key: 0 })).toBe(true);
+      expect(runs(s, { do: "press", id: "wnd[2]/tbar[0]/btn[2]" })).toBe(true);
+      expect(runs(s, { do: "press", id: `${LOOP}/btnG_SELFLD_TAB-MORE[6,56]` })).toBe(true);
+    });
+
+    test("its own buttons are still judged by their words", () => {
+      const s = xd03(undefined, [btn("wnd[2]/usr/btnDELETE_ENTRY", "Delete entry", "Delete entry")]);
+      expect(risk(s, { do: "press", id: "wnd[2]/usr/btnDELETE_ENTRY" })).toBe("commit");
+    });
+  });
+
+  describe("SAP GUI: the same layout in any other popup", () => {
+    test("its field names still read as its question: Continue stays a write", () => {
+      // Recognised by the value help's own program and fields, not by its layout: elsewhere "Deletion flag" may be what Continue sets.
+      const s = xd03(criteria(false), [], false);
+      expect(risk(s, { do: "press", id: "wnd[2]/tbar[0]/btn[0]" })).toBe("commit");
+      expect(runs(s, { do: "key", key: 0 })).toBe(false);
+    });
+
+    test("a value in a field or combo box of any other popup is still read: Continue stays a write", () => {
+      // Only the value help's own popup is exempt: elsewhere a field or combo box may pick what Continue does.
+      // (A popup asks with buttons in its body: here OK.)
+      const pick = (title: string, value: Control, ...buttons: Control[]): Screen => ({
+        transaction: "ZPOP",
+        program: "ZPOP",
+        screen: "0100",
+        language: "EN",
+        activeWindow: "wnd[1]",
+        windows: [
+          { id: "wnd[0]", title: "Popup Test", controls: [{ id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "Popup Test", tip: "", changeable: false }] },
+          { id: "wnd[1]", title, controls: [{ id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: title, tip: "", changeable: false }, ro("wnd[1]/usr/lblACTION", "Action", "GuiLabel"), value, ...buttons] },
+        ],
+      });
+      const continueBtn = btn("wnd[1]/tbar[0]/btn[0]", "Continue   (Enter)");
+      const okBtn = btn("wnd[1]/usr/btnOK", "OK", "OK");
+      for (const value of [
+        input("wnd[1]/usr/cmbACTION", "Delete all items", "Action", "GuiComboBox"),
+        input("wnd[1]/usr/cmbACTION", "Post documents", "Action", "GuiComboBox"),
+        input("wnd[1]/usr/ctxtACTION", "Delete all items", "Action", "GuiCTextField"),
+        input("wnd[1]/usr/txtACTION", "Post documents", "Action"),
+      ]) {
+        const s = pick("Choose Action", value, continueBtn, okBtn);
+        expect(risk(s, { do: "key", key: 0 })).toBe("commit");
+        expect(runs(s, { do: "key", key: 0 })).toBe(false);
+        expect(runs(pick("Processing", value, okBtn), { do: "key", key: 0 })).toBe(false);
+      }
+    });
+  });
+});
+
+// ---- SAP GUI: the choice of search help ------------------------------------------------------------------------------
+
+// Field test of 2026-12-16 (SAP-154): CR03's value help, "Selection of Input Help": its buttons choose a search help.
+
+describe("CR03: Selection of Input Help chooses a search help", () => {
+  // btn here takes the text, then the tooltip (guard-screens' btn), unlike this file's own btn (tooltip, then text).
+  const { btn, com, field, press, screen, web, win, RUNS, REFUSED } = guardScreens;
+  const cr03 = (text: string, id = "wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]"): Screen =>
+    screen({
+      transaction: "CR03",
+      program: "SAPLCRA0",
+      windows: [
+        win("wnd[0]", "Display Work Center: Initial Screen", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), field("wnd[0]/usr/ctxtRC68A-WERKS", "1000")]),
+        win("wnd[1]", "Selection of Input Help", [btn("wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[0,0]", "Planning nodes: work center", "Search help last chosen"), btn(id, text), btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)")]),
+      ],
+    });
+  const cr03Web = (text: string) => [
+    "TRANSACTION CR03  PROGRAM SAPLCRA0  SCREEN 100  SYSTEM ABA (800)  USER U",
+    'WINDOW wnd[0]  "Display Work Center: Initial Screen"',
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    'WINDOW wnd[1]  "Selection of Input Help"',
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    `wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]  button  ${text}`,
+  ];
+  test("Web GUI: the same", () => {
+    expect(web(cr03Web("Name of work center"), press("btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))).toEqual(RUNS);
+    expect(web(cr03Web("Delete personal list"), press("btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))).toEqual(REFUSED);
+    expect(web(cr03Web("Print work centers"), press("btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))).toEqual(REFUSED);
+  });
+  test("each search help's button runs", () => {
+    for (const text of ["Name of work center", "Work Center Category", "OrgStructure at Work Center"]) expect([text, ...com(cr03(text), press("wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))]).toEqual([text, ...RUNS]);
+    expect(com(cr03("Name of work center"), press("wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[0,0]"))).toEqual(RUNS);
+  });
+  test("still refused: a word that writes or acts, another button of the popup, the same name on the main window", () => {
+    expect(com(cr03("Delete personal list"), press("wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))).toEqual(REFUSED);
+    expect(com(cr03("Print work centers"), press("wnd[1]/usr/btnG_SELONE_STATE-BUTTON_TEXT[3,0]"))).toEqual(REFUSED);
+    expect(com(cr03("Name of work center", "wnd[1]/usr/btnOTHER"), press("wnd[1]/usr/btnOTHER"))).toEqual(REFUSED);
+    const main = screen({ transaction: "ZX01", program: "SAPMZX01", windows: [win("wnd[0]", "Maintain Things", [btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)"), btn("wnd[0]/usr/btnG_SELONE_STATE-BUTTON_TEXT[0,0]", "Name of work center")])] });
+    expect(com(main, press("wnd[0]/usr/btnG_SELONE_STATE-BUTTON_TEXT[0,0]"))).toEqual(REFUSED);
+  });
+});
+
+// ---- Web Dynpro: a value picked from a value help --------------------------------------------------------------------
+
+// 0.8.2 (SAP-192): a value-help value (Web Dynpro) is data: the words its parts spell do not refuse it. The reasons
+// name the word that did.
+
+describe("SAP-192: a value of a Web Dynpro value help is data", () => {
+  let n = 0;
+  const ctl = (kind: WdaKind, sid: string, label: string, states: string[] = [], more: Partial<WdaControl> = {}): WdaControl => ({ sid, dom: `WX${(++n).toString(16)}`, kind, label, states, ...more });
+  const wwin = (name: string, title: string, ...controls: WdaControl[]): WdaWindow => ({ name, title, controls });
+  const pageOf = (...windows: WdaWindow[]): WdaPage => ({ windows, ms: 1 });
+  const FORM = "fpm_form_uibb_gl2./ztest/job.fpm_form_uibb_gl2_/ztest/wdcc_job_00_:v_form";
+  const FOOT = "fpm_ovp_component./ztest/job:page_footer";
+  const OVS = "wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_prog:v_value_list";
+  const field = ctl("field", `${FORM}.inp_prog`, "Program", ["edit", "f4"]);
+  const valueLink = (text: string) => ctl("link", `${OVS}.lnk_value`, text);
+  const vh = (link: WdaControl, ...main: WdaControl[]) => pageOf(wwin("main", "", field, ...main), wwin("popup1", "Select: Program", ctl("table", `${OVS}.c_table`, "", []), link, ctl("button", `${OVS}.btn_cancel`, "Cancel")));
+  const display: WdaJudgeContext = { language: "EN", app: "/ZTEST/JOB", title: "Display Job" };
+  const change: WdaJudgeContext = { language: "EN", app: "/ZTEST/JOB", title: "Change Job" };
+  const run = (page: WdaPage, raw: Record<string, unknown>, ctx: WdaJudgeContext) => {
+    const a = normalizeAction(raw);
+    const r = assessWda(a, page, ctx);
+    return [r.risk, decide(off, a, r).run] as const;
+  };
+  test("a value link whose parts spell a word that writes or acts runs: it fills the field", () => {
+    for (const v of ["Z_RENAME_USERS", "Z_POST_GR", "Z_COPY_ORDERS", "/ZTEST/DELETE_LOG", "ZT01"]) {
+      const l = valueLink(v);
+      expect([v, ...run(vh(l), { do: "press", id: l.sid }, change)]).toEqual([v, "read", true]);
+    }
+  });
+  test("still refused: a word alone or text with spaces, a button, a link on the main page, a pick on an initial screen not for display", () => {
+    for (const v of ["Delete", "RELEASE", "Copy Orders", "Rename Users"]) {
+      const l = valueLink(v);
+      expect([v, ...run(vh(l), { do: "press", id: l.sid }, change)]).toEqual([v, "commit", false]);
+    }
+    const saveSearch = ctl("button", `${OVS}.btn_save_search`, "Z_SAVE_1");
+    const withButton = pageOf(wwin("main", "", field), wwin("popup1", "Select: Program", ctl("table", `${OVS}.c_table`, "", []), saveSearch));
+    expect(run(withButton, { do: "press", id: saveSearch.sid }, change)).toEqual(["commit", false]);
+    const mainLink = ctl("link", `${FORM}.lnk_prog`, "Z_RENAME_USERS");
+    expect(run(pageOf(wwin("main", "", field, mainLink)), { do: "press", id: mainLink.sid }, display)).toEqual(["commit", false]);
+    const cont = ctl("button", `${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue");
+    const l = valueLink("ZT01");
+    expect(run(vh(l, cont), { do: "press", id: l.sid }, change)).toEqual(["commit", false]);
+    // On a display app's initial screen the pick opens the object for display.
+    expect(run(vh(l, cont), { do: "press", id: l.sid }, display)).toEqual(["read", true]);
+  });
+  test("a word rule's reason names the word", () => {
+    const l = valueLink("Rename Users");
+    expect(assessWda(normalizeAction({ do: "press", id: l.sid }), vh(l), change).reason).toContain("text says it writes (rename)");
+    const c = valueLink("Copy Orders");
+    expect(assessWda(normalizeAction({ do: "press", id: c.sid }), vh(c), change).reason).toContain('("copy")');
+  });
 });
