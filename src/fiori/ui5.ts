@@ -524,6 +524,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
         return undefined;
       }
     };
+    // Full view: a dialog that reports an error, by its state or its message box icon (record/fiori-screen.ts reads it).
+    if (!opts.compact && isA(c, "sap.m.Dialog") && (c.getState?.() === "Error" || /(?:^|\/)(?:message-)?error$/.test(String(c.getIcon?.() ?? "")))) s.push("(error)");
     if (isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) s.push(c.getSelected() ? "[x] checked" : "[ ] unchecked");
     else if (isA(c, "sap.m.Switch")) s.push(c.getState() ? "[x] on" : "[ ] off");
     else if (isA(c, "sap.m.ToggleButton")) s.push(c.getPressed() ? "(pressed)" : "(not pressed)");
@@ -1593,6 +1595,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
+  // SAP Companion's tour (help4, a frame of another site) lies over the page and is no UI5 control (SAP-50, 2026-12-21).
+  const tour =
+    !opts.id && Array.from(document.querySelectorAll(".help4-control-lightbox")).some((e) => visible(e))
+      ? "NOTE SAP Companion's Quick Tour covers the page, so nothing under it can be clicked: ask the user to close it with its own Close button (Escape does not close it).\n"
+      : "";
   let home = false;
   try {
     const ushell = (window as unknown as { sap?: { ushell?: { Container?: { getService?: (n: string) => { getCurrentApplication?: () => { homePage?: boolean } | undefined } } } } }).sap?.ushell;
@@ -1603,7 +1610,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // The App Finder, a spaces page and a work page are the launchpad's own pages, which the shell reports as its home
   // (live 2026-12-11, 2026-12-18): they have opened.
   const where = home && hash && !/^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
-  return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
+  return `PAGE ${title} (${where})\n${tour}${draft}${filters}${more}${lines.join("\n")}`;
 }
 
 /** What the risk rule needs to know about a control (see risk.ts). */
@@ -3901,6 +3908,14 @@ export function ui5CloseScanner(): "NONE" | "CLOSED" | "KEPT" {
   } catch {
     return "KEPT";
   }
+}
+
+/** Does SAP Companion's tour lie over the page (ui5Look's NOTE)? Runs in the browser. */
+export function companionTour(): boolean {
+  return Array.from(document.querySelectorAll(".help4-control-lightbox")).some((e) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden";
+  });
 }
 
 /** Is a dialog or a popover open in this frame? Runs in the browser. */

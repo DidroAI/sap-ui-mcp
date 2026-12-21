@@ -22,10 +22,10 @@ import { gridIn, keyOf, rowTarget } from "./rows.js";
 import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
 import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, capturedIn, capturedKey, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
-import { detour } from "./replay.js";
+import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
+import { detour, openable } from "./replay.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
-import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
+import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
@@ -75,6 +75,10 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
 export { handleOn } from "./screen.js";
+
+const NOT_IN_VIEW = " On Fiori only the part of the page in view is read: scroll to the control first.";
+/** The id a check or capture keeps. Fiori: as the agent wrote it, as a step does: a whole id may hold parts generated on each load (`__xmlview3--`). */
+const checkedId = (screen: ParsedScreen, written: string, found: string | undefined): string => (screen.surface === "fiori" ? written.trim().replace(/^#/, "") : (found ?? written));
 
 /** The screen as it is, once the step before it is over: never one from before that step. */
 async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
@@ -177,8 +181,12 @@ export function hints(t: SapTest): string[] {
   });
   if (t.steps.length && !t.steps.some((s) => s.expect?.length)) out.push("No check was marked: the replay will only verify that each action runs, lands on the same screen and raises no error.");
   const first = t.steps[0]?.action;
-  if (first && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
+  if (first && t.recorded.surface !== "fiori" && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
     out.push("The recording does not start with an okcode such as /nVA03, and the start screen has no transaction: the replay cannot make a clean start.");
+  if (t.recorded.surface === "fiori" && first && first.do !== "open")
+    out.push(
+      `The recording does not start with {"do":"open","app":"#<app intent>"}. ${openable(t.start.transaction) ? `The replay opens #${t.start.transaction} at its first page, without the parameters or the inner page it was recorded on; in a tab already inside that app it runs from the screen as it is.` : "The start screen names no app a replay can open: it runs from the screen as it is."}`,
+    );
   return out;
 }
 
@@ -319,7 +327,8 @@ export class Recorder {
         ...(info.client ? { client: info.client } : {}),
         actor: options.actor ?? "agent",
       },
-      start: refOf(screen),
+      // Fiori: the page's own title, not that of a popup a replay closes first.
+      start: { ...refOf(screen), ...(screen.surface === "fiori" && screen.windows[0]?.title ? { title: screen.windows[0].title } : {}) },
       variables: {},
       steps: [],
     };
@@ -334,10 +343,12 @@ export class Recorder {
     const clean =
       screen.surface === "webdynpro"
         ? `A replay opens ${t ?? "the app"} fresh before the first step ({"do":"open","app":"${t ?? "<app>"}"}), so record from its first screen.`
+        : info.surface === "fiori"
+          ? `Begin with {"do":"open","app":"#<app intent>"}${openable(t) && !/^Shell-/i.test(t) ? ` (now: "#${t}")` : ""}: a replay opens the app of that first step fresh, in the tab reloaded, so filters and input from before are gone.`
         : !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
     const popup = screen.windows.filter((w) => isPopupId(w.id)).at(-1);
-    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : ", then start the test with an okcode"}.` : "";
+    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : `, then start the test with ${info.surface === "fiori" ? "open" : "an okcode"}`}.` : "";
     return { test, text: `Recording "${name}" on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Every sap_act that works is now a step. ${clean}${open}` };
   }
 
@@ -376,6 +387,8 @@ export class Recorder {
       if (typeof written === "string" && written !== action.id && step.action) {
         step.target ??= { id: String(action.id) };
         step.action.id = written;
+        // Named by its title ("Items", a section): the target says so, or the file would not load (format.ts parseTest).
+        if (!sameControl(step.target.id, written) && !byTitle(step.target, written)) step.target.label = written;
       }
       test.steps.push(step);
       if (this.options.trace?.screens) await this.traceStep(driver, test, step, test.steps.length, path).catch(() => {});
@@ -480,7 +493,7 @@ export class Recorder {
 
   /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
-    return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
+    return { ...refOf(after), ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
@@ -662,7 +675,7 @@ export class Recorder {
   /** The last step, or a new step without an action when nothing was recorded yet. */
   private lastStep(screen: ParsedScreen): { step: Step; index: number } {
     const test = this.need();
-    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
+    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...dialogOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
     const index = test.steps.length - 1;
     return { step: test.steps[index] as Step, index };
   }
@@ -682,8 +695,8 @@ export class Recorder {
       if (!input.id) throw new Error(`A ${input.check} check needs "id", the control's id from sap_look.`);
       const found = locate(screen, input.id);
       // "Not visible" is about a control that is not there: kept as written.
-      if (!found && !(input.check === "visible" && given.length && c.value === "false")) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.`);
-      c.id = found?.control.id ?? input.id;
+      if (!found && !(input.check === "visible" && given.length && c.value === "false")) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.${screen.surface === "fiori" ? NOT_IN_VIEW : ""}`);
+      c.id = checkedId(screen, input.id, found?.control.id);
       if (found) {
         c.type = found.control.type;
         // A grid's line holds its rows and columns, not a name.
@@ -739,8 +752,8 @@ export class Recorder {
     if (input.from === "field") {
       if (!input.id) throw new Error('A capture from a field needs "id".');
       const found = locate(screen, input.id);
-      if (!found) throw new Error(`No control ${input.id} on this screen.`);
-      c.id = found.control.id;
+      if (!found) throw new Error(`No control ${input.id} on this screen.${screen.surface === "fiori" ? NOT_IN_VIEW : ""}`);
+      c.id = checkedId(screen, input.id, found.control.id);
       if (found.control.label) c.label = found.control.label;
       const handle = handleOn(screen, c.id);
       if (handle) c.handle = handle;

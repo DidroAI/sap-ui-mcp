@@ -228,10 +228,23 @@ without named columns, a button in a table row, and steps recorded before this.
   own clean start. Otherwise the replay first sends `/n` plus the transaction
   the recording started in, and stops if that does not open the screen the
   recording started on. `start` tells the agent to begin with an okcode.
+  On Fiori the replay closes the popups that are open (Escape, else their
+  Cancel or Close). A first step `open` is then sent once, in the tab
+  reloaded at its address, so filters, tokens and apps the launchpad kept
+  are gone. A recording that begins with another action holds only the name
+  of its app: the replay reloads the tab at that app's first page, and stops
+  if its title is not the recorded one (numbers aside; with `--loose` a
+  note). When the tab is already inside that app (an object's page,
+  parameters in the address), or the recording started on a launchpad page,
+  it runs from the screen as it is and says so. All of it goes through the
+  guard. Nothing is opened when the page holds unsaved
+  input, when a popup stays open, or when SAP Companion's tour covers the
+  page; the answer says what to do.
 - **A clean end:** after a failure the command line leaves the transaction
   with `/n` (unsaved input is dropped; nothing is saved), so the next test
   starts from a known place; `--stay` keeps the failing screen. On Fiori
-  nothing is sent after a failure. `sap_replay`
+  it closes the popups and opens the launchpad's home page; an app with
+  unsaved input stays open. `sap_replay`
   always stays on the failing screen, because the agent will want to look.
 - **Writes:** a step that may write runs under `SAP_WRITE=on`, the
   default, and fails with that reason under `off`. A replay of a test that
@@ -358,10 +371,12 @@ Not run:
   ([SAP GUI for Windows](../guides/sap-gui-windows.md#limits)) and by the network
   reader ([Network reader](../guides/network-reader.md#limits)), but are not
   described step by step here.
-- **Fiori field checks.** From the Fiori view only the app, the toasts (as
-  the status) and the whole text are read, so field checks do not work
-  there yet. The live matrix above has text and transaction checks only
-  on Fiori.
+- **What changed on Fiori since the live matrix above.** Recordings with a
+  section select load again. Field, title and state checks work, a step
+  fails when it leaves an error dialog or a field in error, and a replay
+  starts clean. All of this is unit-tested and not run live yet. Only the
+  part of the page in view is read, so scroll to a field before you check
+  it. The ids UI5 generates still break a replay in a new session.
 - **A replay on another day** ([above](#live-matrix-2026-12-21)).
 - **A replay that writes** through SAP GUI scripting, the network reader,
   Fiori, or a person's recording.
@@ -386,8 +401,8 @@ Not run:
    that are missing, but does not propose steps to drop.
 3. **Dates and other computed values.** `${today}` and the like are not
    variables yet; a recorded date is a fixed value.
-4. **Fiori.** Field checks need the reader of the file to understand the
-   Fiori view, or the Fiori view to move towards the common format.
+4. **Fiori.** The ids UI5 generates (`__clone…`, `__input…`) change from one
+   page load to the next. A step needs a selector that does not.
 5. **Format of the view.** Replay reads facts from the text view
    ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)).
    If the view changes, that file changes. A structured screen from the

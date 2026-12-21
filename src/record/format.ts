@@ -93,8 +93,8 @@ const step = z.object({
    * does not show it.
    */
   on: screenRef.extend({ popup: z.string().optional(), message: z.boolean().optional() }).optional(),
-  /** The screen and status bar the action led to. */
-  after: screenRef.extend({ status: statusMessage.optional() }).optional(),
+  /** The screen and status bar the action led to. `popup`, on Fiori only: the dialog in front then (popup1...), if one was that is no error. */
+  after: screenRef.extend({ popup: z.string().optional(), status: statusMessage.optional() }).optional(),
   expect: z.array(check).optional(),
   capture: z.array(capture).optional(),
   /** How long the action took, from sending it to SAP having answered (the driver's own wait included), in ms. */
@@ -190,7 +190,7 @@ export function parseTest(json: string): SapTest {
     if (s.target) {
       const id = s.action?.id;
       if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
-      if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
+      if (!sameControl(s.target.id, id) && !(r.data.recorded.surface === "fiori" && byTitle(s.target, id))) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
     if (s.row && !s.action) throw new Error(`step ${n + 1}: "row" names the row an action is on, and the step has no action. Remove row.`);
     s.expect?.forEach((c, k) => {
@@ -232,6 +232,14 @@ const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.s
 /** A Fiori handle (src/fiori/ui5.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
 const fioriTail = (x: string, y: string): boolean => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
 export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a) || wdaPair(a, b) || fioriTail(a, b) || fioriTail(b, a);
+
+/** The id of an object page's section, as Fiori elements V2 ("ItemsFacet::Section") and V4 ("fe::FacetSection::Items") name them. */
+const SECTION = /::Section$|::(?:Facet|Custom)Section::/;
+/**
+ * A Fiori control an action names by its title (`{"do":"select","id":"Items"}`: a section), not by an id: the recorder
+ * keeps the title as the target's label. Recordings of 0.8.4 and before have the section's id alone.
+ */
+export const byTitle = (target: { id: string; label?: string | undefined }, written: string): boolean => (target.label === undefined ? SECTION.test(target.id) && !/[:]|--/.test(written) : target.label === written);
 
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);

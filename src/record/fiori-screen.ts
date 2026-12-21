@@ -1,0 +1,202 @@
+/**
+ * Reads a native Fiori view back (SAP-230): the full view of the Fiori driver (fiori/ui5.ts ui5Look), one UI5 control
+ * per line, indented under the control that holds it:
+ *
+ *   PAGE Manage Sales Orders (#SalesOrder-manageV2&/)
+ *   POPUP sap.m.Dialog id=__error1 "Error ...": title="Error" (error)
+ *     sap.m.Button id=__mbox-btn-1 text="Close"
+ *   sap.ui.mdc.field.FieldMultiInput id=...::SalesOrder-inner "Sales Order": value="7000" (error: ...) (f4)
+ *     sap.m.Token id=... text="=7000"
+ *
+ * The windows are `main` and `popup1`, `popup2`... in the order of the view. Only what is in view is there: a control
+ * scrolled away is not. The compact view (`#handle`) gives no controls here, as before.
+ */
+import type { Control, ParsedScreen } from "./screen.js";
+
+const LINE = /^( *)(POPUP )?([A-Za-z][\w.]*) id=(\S+)(.*)$/;
+/** What may follow the closing quote of a property: the next property, a state, a table's or a row's text, the binding. */
+const AFTER = /^(?:$| (?:[A-Za-z]+="|[([{=]|columns: |data: |row(?: \d+)?: ))/;
+
+const FIELD = /(?:Input|ComboBox|Picker|DateRange|DateRangeSelection|TextArea|SearchField)$/;
+/** Controls around a field: their value is that of the field in them, or what they show. */
+const WRAPPER = /(?:^|\.)(?:SmartField|Field|FilterField|FieldWrapper)$/;
+const TEXT = /(?:^|\.)(?:Text|ExpandableText|FormattedText|Link|SmartLink|ObjectNumber|ObjectStatus|ObjectIdentifier|ObjectAttribute)$/;
+const TOKEN = /(?:^|\.)Token$/;
+const MESSAGE = /(?:^|\.)Message(?:ListItem|Item)$/;
+
+interface Line {
+  c: Control;
+  depth: number;
+  props: Record<string, string>;
+  /** What follows the properties: states, a table's columns, a row, the binding. */
+  states: string;
+}
+
+/** `title="a" text="b"` at the start of `s`, and what follows. A quote in a value ends it only where the line can go on. */
+function properties(s: string): { props: Record<string, string>; rest: string } {
+  const props: Record<string, string> = {};
+  let at = 0;
+  for (;;) {
+    const m = /^ ([A-Za-z]+)="/.exec(s.slice(at, at + 40));
+    if (!m) break;
+    const from = at + m[0].length;
+    let end = s.indexOf('"', from);
+    while (end >= 0 && !AFTER.test(s.slice(end + 1, end + 40))) end = s.indexOf('"', end + 1);
+    if (end < 0) break;
+    props[m[1] as string] ??= s.slice(from, end);
+    at = end + 1;
+  }
+  return { props, rest: s.slice(at) };
+}
+
+const said = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" ");
+
+function read(line: string, window: string, inButton: boolean): Line | undefined {
+  const m = LINE.exec(line);
+  if (!m) return undefined;
+  const [, indent = "", popup, ui5 = "", id = "", after = ""] = m;
+  const lab = /^ "(.*?)":(?= |$)/.exec(after);
+  const named = lab?.[1] ?? "";
+  const { props, rest: states } = properties(after.slice(lab?.[0].length ?? 0));
+  const name = ui5.slice(ui5.lastIndexOf(".") + 1);
+  const text = said(props.title, props.text, props.number, props.numberUnit ?? props.unit);
+  let type = name;
+  let label = named;
+  let value = text || (props.value ?? "");
+  if (popup) {
+    type = "popup";
+    label = props.title ?? "";
+  } else if (/(?:^|[^o])Button$/.test(name) && name !== "SegmentedButton") {
+    // The button a menu button renders is the menu button again.
+    type = inButton ? "part" : "button";
+    label = props.text ?? props.title ?? props.tooltip ?? named;
+    value = label;
+  } else if (/^(?:CheckBox|Switch|RadioButton)$/.test(name)) {
+    type = name === "RadioButton" ? "radio" : "checkbox";
+    label = named || (props.text ?? props.label ?? "");
+    value = String(/^ ?\[x\]/.test(states));
+  } else if (name === "Select") {
+    type = "dropdown";
+    value = /^ ?= "(.*?)"(?= [([{]|$)/.exec(states)?.[1] ?? "";
+  } else if (FIELD.test(name) || WRAPPER.test(ui5)) {
+    type = "field";
+    label = named || (props.label ?? "");
+    value = props.value ?? "";
+  } else if (name === "ObjectPageSection" || name === "IconTabFilter") {
+    type = name === "IconTabFilter" ? "tab" : "section";
+    label = props.title ?? props.text ?? named;
+    value = states.includes("(selected)") ? "selected" : "";
+  } else if (name === "Label") {
+    type = "label";
+    label = text;
+  } else if (TEXT.test(ui5)) type = "text";
+  else if (states.startsWith(" columns: ")) type = "table";
+  else if (/^ row(?: \d+)?: /.test(states)) type = "row";
+  return { c: { id, type, rest: after.trim(), label, value, window, ui5 }, depth: indent.length, props, states };
+}
+
+/** The controls, windows, title and messages of the full view `lines` (without its header), into `out`. */
+export function readFiori(lines: string[], out: ParsedScreen): void {
+  out.surface = "fiori";
+  if (lines.some((l) => l.startsWith("NOTE SAP Companion"))) out.covered = true;
+  if (!lines.some((l) => LINE.test(l))) return;
+  // `PAGE <title> (#<address>)`: both may hold parentheses. The launchpad's own frame comes first.
+  const page = lines.filter((l) => l.startsWith("PAGE ")).map((l) => {
+    const at = l.indexOf(" (#");
+    return (at >= 0 ? l.slice(5, at) : l.slice(5).replace(/ \(\)$/, "")).trim();
+  });
+  out.windows.push({ id: "main", title: page.find(Boolean) ?? "" });
+  const address = lines.map((l) => /^PAGE .*?\((#.*)\)$/.exec(l)?.[1]).find(Boolean);
+  if (address) out.address = address;
+  const all: Line[] = [];
+  let popup: { id: string; depth: number } | undefined;
+  let button: number | undefined;
+  for (const l of lines) {
+    const depth = /^ */.exec(l)?.[0].length ?? 0;
+    if (popup && depth <= popup.depth) popup = undefined;
+    if (button !== undefined && depth <= button) button = undefined;
+    if (l.trimStart().startsWith("POPUP ") && LINE.test(l)) popup = { id: `popup${out.windows.length}`, depth };
+    const x = read(l, popup?.id ?? "main", button !== undefined);
+    if (!x) continue;
+    if (x.c.type === "popup") out.windows.push({ id: x.c.window, title: x.c.label });
+    if (x.c.type === "button") button = depth;
+    all.push(x);
+    out.controls.push(x.c);
+  }
+  const inside = (i: number): Line[] => {
+    const end = all.findIndex((x, k) => k > i && x.depth <= (all[i] as Line).depth);
+    return all.slice(i + 1, end < 0 ? undefined : end);
+  };
+  const errors: string[] = [];
+  // From the inside out: a wrapper takes the value its field already has.
+  for (let i = all.length - 1; i >= 0; i--) {
+    const x = all[i] as Line;
+    if (x.c.type !== "field" && x.c.type !== "dropdown") continue;
+    const held = inside(i);
+    let takes = !/\((?:read-only|disabled)\)/.test(x.states);
+    if (WRAPPER.test(x.c.ui5 ?? "")) {
+      const field = held.find((h) => /^(?:field|dropdown|checkbox)$/.test(h.c.type) && !WRAPPER.test(h.c.ui5 ?? ""));
+      if (field) {
+        x.c.value = field.c.value;
+        takes &&= !/\((?:read-only|disabled)\)/.test(field.c.rest);
+      } else {
+        // Shown only: the text on screen ("Domestic Supplier (17300001)", an amount and its unit), not the raw value.
+        x.c.value = said(...held.filter((h) => h.c.type === "text").map((h) => h.c.value)) || x.c.value;
+        takes = false;
+      }
+    } else {
+      // What a filter holds: its tokens, also those folded away, then what is typed and no token yet.
+      const more = /\(and \d+ tokens? not shown: (.*?")(?:, \.\.\.)?\)/.exec(x.states)?.[1];
+      const tokens = [...held.filter((h) => TOKEN.test(h.c.ui5 ?? "")).map((h) => h.props.text ?? ""), ...(more ? more.slice(1, -1).split('", "') : [])];
+      x.c.value = [...tokens, x.c.value].filter(Boolean).join(", ");
+    }
+    x.c.rest += takes ? " (edit)" : " (read-only)";
+  }
+  // A popup without a title of its own shows one in its header.
+  for (const [i, x] of all.entries()) {
+    if (x.c.type !== "popup" || x.c.label) continue;
+    const title = inside(i).find((h) => /(?:^|\.)Title$/.test(h.c.ui5 ?? ""))?.c.value;
+    if (!title) continue;
+    x.c.label = title;
+    const w = out.windows.find((v) => v.id === x.c.window);
+    if (w) w.title = title;
+  }
+  for (const [i, x] of all.entries()) {
+    if (x.c.type === "popup") {
+      const held = inside(i);
+      if (!x.states.startsWith(" (error)")) continue;
+      const messages = held.filter((h) => h.c.type === "text" || MESSAGE.test(h.c.ui5 ?? "")).map((h) => h.c.value);
+      errors.push(`${x.c.label || "Error"}: ${said(...messages) || x.c.rest}`);
+    } else if (/^(?:field|dropdown|checkbox)$/.test(x.c.type)) {
+      const bad = /\(error(?:: (.*?))?\)(?= [([{]|$)/.exec(x.states);
+      if (!bad) continue;
+      const why = `${x.c.label || x.c.id}: ${bad[1] || "in error"}`;
+      if (!errors.includes(why)) errors.push(why);
+    }
+  }
+  // The popup in front, else the page. A popup without a title (a list of suggestions) is no other place.
+  const title = out.windows.at(-1)?.title || out.windows[0]?.title;
+  if (title) out.title = title;
+  // Fiori has no status bar: what it says is an error dialog, a toast, a field in error.
+  if (errors.length) out.errors = errors;
+  if (errors.length) out.status = { type: "E", text: [...errors, out.status?.text].filter(Boolean).join(" | ") };
+}
+
+/**
+ * The control an id names in a Fiori view: the whole id, else a tail of it as the driver takes it (ui5.ts idsOf): after
+ * "--" or "::" ("~" for an app component's prefix), else cut at "-", ":" or "." with 4 characters or more, labels left
+ * out. Several: none.
+ */
+export function locateFiori(controls: Control[], id: string): Control | undefined {
+  const want = id.trim().replace(/^#/, "");
+  if (!want) return undefined;
+  const exact = controls.find((c) => c.id === want);
+  if (exact) return exact;
+  const squeeze = (x: string) => x.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+  const named = controls.filter((c) => c.id.endsWith(`--${want}`) || c.id.endsWith(`::${want}`) || (want.includes("~") && `--${squeeze(c.id)}`.endsWith(`--${want}`)));
+  if (named.length) return named.length === 1 ? named[0] : undefined;
+  const tail = want.replace(/^:+/, "");
+  if (tail.length < 4) return undefined;
+  const hits = controls.filter((c) => c.type !== "label" && c.id.endsWith(tail) && /[-:.]/.test(c.id.charAt(c.id.length - tail.length - 1)));
+  return hits.length === 1 ? hits[0] : undefined;
+}

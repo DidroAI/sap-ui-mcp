@@ -24,7 +24,7 @@ import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
+import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
@@ -33,7 +33,7 @@ import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdy
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -2258,6 +2258,8 @@ export class FioriDriver implements Driver {
       if (e instanceof ActionError) throw e;
       const m = (e as Error).message.split("\n")[0] ?? "";
       if (!/Timeout/.test(m)) throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${m}`);
+      if (await within(this.page.mainFrame().evaluate(companionTour).catch(() => false), 5000, false))
+        throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): SAP Companion's Quick Tour covers the page. Ask the user to close it with its own Close button (Escape does not close it), then try again.`);
       // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
       const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
@@ -2417,6 +2419,17 @@ export class FioriDriver implements Driver {
     const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
     if (listens) this.page.on("dialog", onDialog);
     try {
+      // SAP GUI for HTML raises its dialog a moment after the address changed (0.6 s in the lab), maybe after the page looks idle.
+      const late = async (from: number) => {
+        const left = DIALOG_GRACE_MS - (Date.now() - from);
+        if (!dialogs.length && left > 0 && /^#?Shell-startGUI\b/i.test(app)) await Promise.race([dialogSeen, new Promise((res) => setTimeout(res, left))]);
+      };
+      if (isFresh(action)) {
+        const said = await this.openFresh(app, dialogs, dialogSeen, late);
+        if (said === undefined) return await this.afterDialog(action, app, dialogs.filter(Boolean));
+        const wdaApp = /^#?Shell-startWDA\?/i.test(app);
+        return action.key !== undefined && !wdaApp ? await this.openObject(app, action.key as string | Record<string, string>) : `${said}${wdaApp ? wdaKeyNote(action) : ""}`;
+      }
       const before = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
       let r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
       // A Web Dynpro app on screen stays at the object it shows, and the launchpad does not start it again for the same
@@ -2437,13 +2450,8 @@ export class FioriDriver implements Driver {
         }
       }
       const opened = Date.now();
-      // SAP GUI for HTML raises its dialog a moment after the address changed (0.6 s in the lab), maybe after the page looks idle.
-      const late = async (from = opened) => {
-        const left = DIALOG_GRACE_MS - (Date.now() - from);
-        if (!dialogs.length && left > 0 && /^#?Shell-startGUI\b/i.test(app)) await Promise.race([dialogSeen, new Promise((res) => setTimeout(res, left))]);
-      };
       if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
-      if (r === "NOANSWER") await late();
+      if (r === "NOANSWER") await late(opened);
       if (r === "NOANSWER" && !dialogs.length) throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
       // Bounded: a page that stops answering does not hold the call; a dialog ends the wait (a moment for SAP to
       // finish what it does once it is closed). An error of the wait (the logon expired) is said as it is.
@@ -2456,24 +2464,9 @@ export class FioriDriver implements Driver {
         dialogSeen.then(() => ""),
         new Promise<string>((r) => (timer = setTimeout(() => r("busy: the launchpad did not finish loading the app"), this.options.idleTimeoutMs + 10_000))),
       ]).finally(() => clearTimeout(timer));
-      await late();
+      await late(opened);
       if (dialogs.length) {
-        // SAP finishes what it does once the dialog is closed (the launchpad goes home) before the screen is read.
-        await new Promise((res) => setTimeout(res, 1000));
-        // A name that is no transaction, judged with the Web Dynpro application of that name (orApp, SAP-139): that one.
-        const or = orAppOf(action);
-        const tcode = startGuiTcodes(app)?.[0];
-        if (tcode && NO_TRANSACTION.test(dialogs.join(" "))) this.noTcode().add(tcode.toUpperCase());
-        if (or && tcode && NO_TRANSACTION.test(dialogs.join(" "))) {
-          // After that start the launchpad opens no app, whatever the address, until the tab is reloaded (live
-          // 2026-12-19, 3 of 3): the tab is reloaded at the application's address, which the launchpad then starts.
-          // The app shown before was left for the transaction already.
-          const said = await this.reloadAt(or);
-          if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
-          this.wdaInput = this.wdaOwnOnly = false;
-          return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}${wdaKeyNote(action)}; ${said}`;
-        }
-        throw new ActionError(openDialogText(app, dialogs));
+        return await this.afterDialog(action, app, dialogs);
       }
       // The launchpad did not open the app (it opens none after a failed Web GUI start): the tab reloaded at its address,
       // when nothing on screen can be lost by it; else the way out is said.
@@ -2511,6 +2504,56 @@ export class FioriDriver implements Driver {
 
   /** How long open with a key waits for the app to start (ui5DeepLink), then for its list's filter bar (ui5FilterList). Tests shorten them. */
   keyWaitMs = { start: 20_000, filter: 10_000 };
+
+  /** SAP answered an open with a dialog, dismissed by now: the application judged with it (`orApp`) is opened, else what the dialog said is the error. */
+  private async afterDialog(action: Action, app: string, dialogs: string[]): Promise<string> {
+    // SAP finishes what it does once the dialog is closed (the launchpad goes home) before the screen is read.
+    await new Promise((res) => setTimeout(res, 1000));
+    // A name that is no transaction, judged with the Web Dynpro application of that name (orApp, SAP-139): that one.
+    const or = orAppOf(action);
+    const tcode = startGuiTcodes(app)?.[0];
+    if (tcode && NO_TRANSACTION.test(dialogs.join(" "))) this.noTcode().add(tcode.toUpperCase());
+    if (or && tcode && NO_TRANSACTION.test(dialogs.join(" "))) {
+      // After that start the launchpad opens no app, whatever the address, until the tab is reloaded (live
+      // 2026-12-19, 3 of 3): the tab is reloaded at the application's address, which the launchpad then starts.
+      // The app shown before was left for the transaction already.
+      const said = await this.reloadAt(or);
+      if (said === undefined) throw new ActionError(`${tcode} is no transaction of this system (SAP: "${dialogs[0]}"). ${STUCK(or)}`);
+      this.wdaInput = this.wdaOwnOnly = false;
+      return `${tcode} is no transaction of this system (SAP: "${dialogs[0]}"), so it was opened as the Web Dynpro application, in the tab reloaded at its address (after a failed transaction start the launchpad opens no app until then): open ${or}${wdaKeyNote(action)}; ${said}`;
+    }
+    throw new ActionError(openDialogText(app, dialogs));
+  }
+
+  /**
+   * The clean start of a replay (guard.ts asFresh): the tab reloaded at the app's address, so the app's filters, tokens
+   * and popups, and the apps the launchpad kept, are gone. Input the launchpad knows of is the user's to keep or lose:
+   * nothing is reloaded then, nor when the page asks before it goes (the question is dismissed, the page stays).
+   * Undefined when SAP answered with a dialog (dismissed): afterDialog says it.
+   */
+  private async openFresh(app: string, dialogs: string[], dialogSeen: Promise<void>, late: (from: number) => Promise<void>): Promise<string | undefined> {
+    const top = this.page.mainFrame();
+    const kept = `open ${app}: the page holds unsaved input, which a fresh start would lose, so nothing was opened. Save or discard that input first (the user decides), then run it again.`;
+    const shell = await within(top.evaluate(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container).catch(() => false), 3000, false);
+    if (!shell) throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad.");
+    if (await this.launchpadDirty()) throw new ActionError(kept);
+    const was = await top.evaluate(() => location.hash).catch(() => "");
+    const reload = this.reloadAt(app);
+    // Ends unheard when a dialog came first.
+    reload.catch(() => {});
+    const from = Date.now();
+    const note = await Promise.race([reload, dialogSeen.then(() => undefined)]);
+    await late(from);
+    if (dialogs.length) {
+      if (dialogs.some(Boolean)) return undefined;
+      // The page's own question before it goes has no text: the page stayed, and gets its address back.
+      await within(top.evaluate((h) => history.replaceState(history.state, "", h || "#"), was).catch(() => {}), 3000, undefined);
+      throw new ActionError(kept);
+    }
+    if (note === undefined) throw new ActionError(`open ${app}: the launchpad did not open it in the tab reloaded at its address. ${STUCK(app)}`);
+    this.wdaInput = this.wdaOwnOnly = false;
+    return `open ${app}, in the tab reloaded at its address; ${note}`;
+  }
 
   /**
    * After open with a key: the object's page, its route read from the app (ui5DeepLink), in display mode; else

@@ -112,7 +112,9 @@ an action of `sap_act` lands in a transaction the lists refuse, the server
 says so and leaves it with `/n`. A replay judges each step by the same
 lists; when a replay fails, `sap_replay` stays on the failing screen so
 that the agent can look, and `sap-ui-automation replay` leaves the
-transaction with `/n` unless `--stay` (not on Fiori). If the session is already in one, only a command that
+transaction with `/n` unless `--stay`. On Fiori it closes the popups and
+opens the launchpad's home page instead; an app with unsaved input, and a
+page the replay's first `open` could not leave, stay open. If the session is already in one, only a command that
 leaves it is accepted. With `SAP_ALLOW_TCODES` set, a session may still sit
 on the start screens (`SESSION_MANAGER`, `SMEN`, `S000`, the launchpad
 home).

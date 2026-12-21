@@ -33,7 +33,7 @@ SAP GUI for Windows, by scripting and by the [network
 reader](network-reader.md#record-and-replay), read-only. Of those runs only
 the network reader's and a person's recording in Web GUI are dated; the
 others are unverified. On Fiori, record and replay are in progress for
-1.0: unit-tested, not run live. Exports other than `sap-ts` and
+1.0: the live run of 2026-12-21 failed for 2 of 3 apps, and the fixes since are unit-tested, not run live. Exports other than `sap-ts` and
 `playwright` are format only, not run. The dated status by method and
 export: [Capabilities by method](../reference/capabilities.md#recording-and-replay). For a first
 recording step by step, read-only, follow the [tutorial](../getting-started/tutorial.md).
@@ -187,7 +187,7 @@ of its header, as the screens a trace keeps):
 
 `sap_replay` stays on the failing screen, because the agent will want to
 look; the command line leaves the transaction with `/n` unless `--stay`
-(not on Fiori, where nothing is sent after a failure).
+(on Fiori it closes the popups and opens the launchpad's home page).
 A replay that failed on a step that writes may have written already: look
 at the document before you replay again. The
 [tutorial](../getting-started/tutorial.md#_6-replay-on-another-order-and-read-the-failure) reads a

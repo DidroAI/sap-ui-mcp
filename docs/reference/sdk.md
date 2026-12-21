@@ -69,9 +69,11 @@ never moves to another one by itself. You do not construct it yourself.
 The locators (`field`, `control`, `grid`, `status`, `button`) hold no screen: they read it
 fresh each time they are used, so they stay valid across actions.
 
-On native Fiori pages `screen()` has no `controls` or `windows` today, so `field`, `control`,
-`button` and `popup` find nothing there; that is in progress for 1.0. A Web GUI app inside the
-launchpad reads as Web GUI.
+On native Fiori pages (preview: unit-tested, not run live) `screen()` holds the controls in view;
+one that is scrolled away is not on the screen. Name a control by its id as `look()` shows it. A
+filter's value is its tokens ("=7000"), a display field's value the text shown. `popup()` is the
+dialog or popover in front. `status()` is a toast, or with type E an error dialog or a field in
+error. A Web GUI app inside the launchpad reads as Web GUI.
 
 | Member | Returns | Does |
 | --- | --- | --- |
