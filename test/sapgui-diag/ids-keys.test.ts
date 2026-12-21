@@ -5,13 +5,13 @@
  * the key the view prints after it ("Display Document (F2)"); a tab by its text ("Administration").
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import type { DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { tabKey } from "../../src/sapgui/keys.js";
 import { assessDiag, nearId, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { planPlain } from "../../src/sapgui-diag/plan.js";
-import { fakeDriver, sent } from "./fake-driver.js";
+import { cell, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const w = {
   index: 0,
@@ -200,6 +200,31 @@ describe("ids written nearly right (SAP-56)", () => {
       const f = fakeDriver(tall);
       await f.d.act({ do: "scroll", id, to: "next" });
       expect(sent(f)).toEqual(["wheel"]);
+    }
+  });
+});
+
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("a table cell off the page, named in another case", () => {
+  const table: DiagTable = {
+    name: "TC_ITEMS",
+    program: "ZPROG",
+    title: "Items",
+    row: 4,
+    col: 1,
+    width: 80,
+    height: 6,
+    columns: [{ index: 0, position: 0, name: "ZPOS-MATNR", title: "Material", width: 18, col: 2, visible: true }],
+    rows: [10, 11, 12].map((i) => ({ index: i, row: i - 6, empty: false, cells: [cell(0, `M-${i}`)] })),
+    totalRows: 30,
+    visibleRows: 3,
+    path: [],
+  } as DiagTable;
+  test("is scrolled to, as it is in SAP's case", async () => {
+    for (const id of ["ZPOS-MATNR[1]", "zpos-matnr[1]"]) {
+      const f = fakeDriver(screen([win({ tables: [table] })]));
+      await expect(f.d.act({ do: "set", id, value: "X" })).rejects.toThrow("Row 1 of the table TC_ITEMS is not on show after scrolling");
+      expect(sent(f)[0]).toBe("click");
     }
   });
 });

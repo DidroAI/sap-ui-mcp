@@ -12,7 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CAPTURE_WARNING, Capture, diagPort, sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { Traffic } from "../../src/sapgui-diag/traffic.js";
+import { DEFAULT_WAIT, Traffic } from "../../src/sapgui-diag/traffic.js";
 import { END, idItem, message, rfcCall, rfcItem, screenHead, windowStart } from "../diag/build.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -134,6 +134,31 @@ describe("Traffic: requests and answers", () => {
   });
 });
 
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("timers", () => {
+  test("a wait for traffic that times out leaves no waiter behind", async () => {
+    const { Traffic } = await import("../../src/sapgui-diag/traffic.js");
+    const t = new Traffic() as unknown as { next(ms: number): Promise<void>; waiters: unknown[] };
+    for (let i = 0; i < 3; i++) await t.next(1);
+    expect(t.waiters.length).toBe(0);
+  });
+  test("within clears its timer when the promise fails", async () => {
+    const { within } = await import("../../src/sapgui-diag/index.js");
+    const cleared: unknown[] = [];
+    const clear = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((h: Parameters<typeof clearTimeout>[0]) => {
+      cleared.push(h);
+      clear(h);
+    }) as typeof clearTimeout;
+    try {
+      await expect(within(Promise.reject(new Error("router gone")), 60_000)).rejects.toThrow("router gone");
+    } finally {
+      globalThis.clearTimeout = clear;
+    }
+    expect(cleared.length).toBe(1);
+  });
+});
+
 describe("an action waits for SAP's answer in the traffic", () => {
   test("a step in three messages, 150 ms apart: done after the last, with its timing", async () => {
     const l = await lab();
@@ -149,8 +174,9 @@ describe("an action waits for SAP's answer in the traffic", () => {
     const note = await d.act({ do: "key", key: 0 });
     const ms = Date.now() - t0;
     expect(ms).toBeGreaterThanOrEqual(320);
-    expect(ms).toBeLessThan(1500);
     expect(note).toBe("key 0");
+    // Done once SAP's last message was followed by quiet (quietMs, 60 ms), not at the settle limit (maxSettleMs).
+    expect(Number(/settle (\d+)/.exec(d.timing?.() ?? "")?.[1])).toBeLessThan(DEFAULT_WAIT.maxSettleMs);
     expect(await d.look({ compact: true })).toContain("Synthetic Order: Items");
     expect(d.timing?.()).toMatch(/^\d+ ms: input \d+, start \d+, sap \d+, settle \d+, other \d+; decoding \d+ \(1 request\)$/);
   });
@@ -201,7 +227,8 @@ describe("an action waits for SAP's answer in the traffic", () => {
     const d = await driverOf(l);
     const t0 = Date.now();
     await expect(d.act({ do: "set", id: "NOPE", value: "x" })).rejects.toThrow('No control "NOPE" on this screen');
-    expect(Date.now() - t0).toBeLessThan(200);
+    // Generous for a loaded machine: the waits it must not make (for a step SAP works on, for a request) take 2 s or more.
+    expect(Date.now() - t0).toBeLessThan(1500);
     expect(l.host.log.some((x) => x.op === "act")).toBe(false);
   });
 });
