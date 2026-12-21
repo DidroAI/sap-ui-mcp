@@ -175,8 +175,9 @@ describe("a selection screen's texts", () => {
 });
 
 /**
- * What the DIAG view says about how to act, besides the elements themselves: the command field.
- * Synthetic screens only (invented names and values).
+ * What the DIAG view says about how to act, besides the elements themselves: the command field, value help (f4) and
+ * the fields line; and what the compact view folds (a window behind a popup, keys after the first 12, greyed out keys,
+ * multiple selection buttons). Synthetic screens only (invented names and values).
  */
 describe("what the view says about how to act: the command field, value help, folds", () => {
   const win = (over: Partial<DiagWindow>): DiagWindow =>
