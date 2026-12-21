@@ -1,3 +1,8 @@
+/**
+ * Fiori sessions: which tabs are launchpads, the session line (system, client and user, the app as its transaction),
+ * a dropdown entry picked by its text, and a tab at a launchpad address that shows no launchpad (a logon or password
+ * page, or a tab that does not answer). Synthetic facts and tabs.
+ */
 import { describe, expect, test } from "bun:test";
 import { isLaunchpadUrl, isWebguiUrl } from "../../src/browser/classify.js";
 import { pickEntry, sessionOf } from "../../src/fiori/driver.js";
