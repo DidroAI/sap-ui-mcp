@@ -548,3 +548,9 @@ writes.
 Under `SAP_WRITE=off` a step that may write is refused, and the replay
 fails there. It needs `SAP_WRITE=on`, the default. See
 [Recording and replay](guides/record-replay.md).
+
+### Where can I share an idea or feedback?
+
+In [GitHub Discussions](https://github.com/DidroAI/sap-ui-mcp/discussions). For a
+bug or a feature request, [open an issue](https://github.com/DidroAI/sap-ui-mcp/issues/new/choose).
+Leave real SAP data out of both.
