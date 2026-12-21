@@ -1,4 +1,4 @@
-/** Lock files and verified mode (sdk/lock.ts, sdk/verify.ts), and runVerified over code and over a recording, on the fake SAP. */
+/** Lock files and verified mode (sdk/lock.ts, sdk/verify.ts), and runVerified (sdk/cached.ts) over code and over a recording, on the fake SAP. */
 import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
