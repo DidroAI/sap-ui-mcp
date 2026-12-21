@@ -169,7 +169,8 @@ const SESSION_HANDLER_MIN = `
 const APP = `
 (() => {
   window.onPress = () => {};
-  document.getElementById("go").addEventListener("click", () => window.onPress());
+  document.getElementById("go").addEventListener("click", () => { window.pressedAt = Date.now(); window.onPress(); });
+  document.addEventListener("keydown", () => { window.pressedAt = Date.now(); });
   const svc = { getId: () => "USER1", getCurrentApplication: () => ({ homePage: false, getTechnicalParameter: () => Promise.resolve(["F0001"]), componentInstance: null }) };
   const Container = { getServiceAsync: () => Promise.resolve(svc), getUser: () => ({ getId: () => "USER1" }), getLogonSystem: () => ({ getName: () => "S4H", getClient: () => "100" }) };
   // One UI5 Text control whose text is the DOM's; each read of it is counted (window.reads).
@@ -219,7 +220,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     },
     (st: { context: BrowserContext }) => st.context.close(),
     // These only wait, for timers of a second and more: they take little of the machine.
-    { atOnce: 16 },
+    { atOnce: 12 },
   );
 
   /** A fresh page with this SessionHandler; the mouse moved away first, so that no activity timer runs. */
@@ -232,13 +233,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
     await S().p.waitForTimeout(400);
   }
+  /** How long after the press (or key, or API choice) the page got: from there, as a loaded machine is late to say the click is done. */
+  const sincePress = async (end: number) => end - (await S().p.evaluate(() => (window as unknown as { pressedAt: number }).pressedAt));
   /** Presses Go (a mouse click: mousemove, mousedown, click), then waits for UI5 as the driver does; the note and the ms. */
   async function pressAndWait(onPress: string, o: { diagnose?: boolean } = {}) {
     await S().p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
     await S().p.click("#go");
-    const t0 = Date.now();
     const note = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, ...o });
-    return { note, ms: Date.now() - t0, text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
+    return { note, ms: await sincePress(Date.now()), text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
   }
   const autowaiterWaits = () => S().p.evaluate(() => (window as unknown as { sap: { ui: { require: (n: string) => { hasToWait: () => boolean } } } }).sap.ui.require("sap/ui/test/autowaiter/_autoWaiter").hasToWait());
 
@@ -336,9 +338,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await S().p.mouse.move(410, 310);
     await S().p.waitForTimeout(afterMs);
     await S().p.click("#go");
-    const t0 = Date.now();
     const note = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
-    return { note, ms: Date.now() - t0, text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
+    return { note, ms: await sincePress(Date.now()), text: await S().p.evaluate(() => document.getElementById("t1")?.textContent) };
   }
   /** Reverse: its dialog at once; `ms` later, on a tick UI5 does not count, a request whose answer redraws the page. */
   const reverse = (ms: number) => `document.getElementById("t1").textContent = "Status: dialog";
@@ -379,9 +380,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await open();
     await S().p.focus("#go");
     await S().p.keyboard.press("Shift");
-    const t0 = Date.now();
     await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(850);
+    expect(await sincePress(Date.now())).toBeGreaterThanOrEqual(850);
   });
 
   // A choice made through a control's API (combo, a row's navigation, a token) sends no mouse or key: ui5Control marks
@@ -390,12 +390,11 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await open();
     await S().p.evaluate((src) => {
       const w = window as unknown as { __sapMcpInput?: { at: number } };
-      (w.__sapMcpInput ??= { at: 0 }).at = Date.now();
+      (w as unknown as { pressedAt: number }).pressedAt = (w.__sapMcpInput ??= { at: 0 }).at = Date.now();
       new Function(src)();
     }, reverse(1100));
-    const t0 = Date.now();
     expect(await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true })).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(1150);
+    expect(await sincePress(Date.now())).toBeGreaterThanOrEqual(1150);
     expect(await S().p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: dialog; attachments 0");
   });
 
