@@ -23,8 +23,13 @@ async function listed(env: Record<string, string> = {}) {
   return { tools: (await client.listTools()).tools, instructions: client.getInstructions() ?? "" };
 }
 
-const ajv = () => new Ajv({ strict: false, allErrors: false });
-const valid = (schema: Schema, value: unknown) => ajv().compile(schema)(value) as boolean;
+/** Each schema compiled once, by an Ajv of its own: compiling is what takes time, and every schema has many inputs. */
+const compiled = new WeakMap<Schema, (value: unknown) => unknown>();
+const valid = (schema: Schema, value: unknown) => {
+  let v = compiled.get(schema);
+  if (!v) compiled.set(schema, (v = new Ajv({ strict: false, allErrors: false }).compile(schema)));
+  return v(value) as boolean;
+};
 
 /** Inputs agents send (bench transcripts, 0.8.x) and inputs the schema refuses. */
 const INPUTS: Record<string, unknown[]> = {

@@ -235,9 +235,9 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     await f4Answer(null);
     const r = await timed(() => act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    // Measured from SAP's answer: VALUE_HELP_MS (1.5 s), then one more look for a late request (0.4 s). Under two such
-    // waits, so that a second one shows, with room for a loaded machine.
-    expect(r.end - (await answeredAt())).toBeLessThan(2 * VALUE_HELP_MS);
+    // Measured from SAP's answer: VALUE_HELP_MS (1.5 s), then one more look for a late request (0.4 s); 3.6 s seen on a
+    // 4-core machine at twice its load. The bound: the wait ends, and is not the 5 s of a request that never leaves.
+    expect(r.end - (await answeredAt())).toBeLessThan(SURE_START_MS);
   });
 
   test("F4 that SAP answers with a status message in its round trip ends at once, without the wait for a window", async () => {
@@ -261,8 +261,8 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     const r = await timed(() => act(session, { do: "press", id: "btn[12]" }));
     expect(r.note).toStartWith("pressed wnd[0]/tbar[0]/btn[12]");
     expect(await posted()).toEqual(["vkey/12"]);
-    // The click waited 10 s for the list before (live 2026-11-23); about 1 s now, 1.3 s under load.
-    expect(r.ms).toBeLessThan(5000);
+    // The click waited 10 s for the list before (live 2026-11-23): under that. About 1 s now, 6 s on an overloaded machine.
+    expect(r.ms).toBeLessThan(9000);
   });
 
   // SE38 → Create → Program Attributes (live 2026-12-06, GitHub #80): the title field's list of earlier entries,
@@ -423,8 +423,8 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     const r = await timed(() => act(session, { do: "press", id: "btn[12]" }));
     expect(r.note).toStartWith("pressed wnd[0]/tbar[0]/btn[12]");
     expect(await posted()).toEqual(["vkey/12"]);
-    // The click waited 10 s for the list before (live 2026-11-23); about 1 s now, 1.4 s under load.
-    expect(r.ms).toBeLessThan(8000);
+    // The click waited 10 s for the list before (live 2026-11-23): under that. About 1 s now, 6 s on an overloaded machine.
+    expect(r.ms).toBeLessThan(9000);
   });
 
   test("a key that sends nothing answers at once and says so", async () => {

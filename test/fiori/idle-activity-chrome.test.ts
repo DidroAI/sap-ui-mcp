@@ -408,19 +408,32 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   });
 
   test("the quick look: within a press's hold the page is not taken as unchanged, though no activity timer runs; after it, idle", async () => {
-    await open();
-    await S().p.mouse.move(400, 300);
-    await S().p.waitForTimeout(700);
-    await S().p.click("#go");
-    await S().p.waitForTimeout(350);
-    expect(await autowaiterWaits()).toBe(false);
-    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    // 1,150 ms after the press: still in its hold (ACT_HOLD_MS, 1,500).
-    await S().p.waitForTimeout(800);
-    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("busy");
-    await S().p.waitForTimeout(500);
-    expect(await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true })).toBe("idle");
-  });
+    /** The quick look, and how long after the press it had answered (the page's clock). */
+    const quick = async () => {
+      const said = await S().p.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: true, quick: true });
+      return { said, since: await S().p.evaluate(() => Date.now() - (window as unknown as { __sapMcpInput: { at: number } }).__sapMcpInput.at) };
+    };
+    // The case needs the press within a second of the move (it then starts no timer), and both looks within the hold
+    // (ACT_HOLD_MS, 1,500). A loaded machine can be too late for either: that round says nothing, and another is made.
+    let seen: { waits: boolean; first: string; second: string } | undefined;
+    for (let round = 0; !seen && round < 5; round++) {
+      await open();
+      await S().p.mouse.move(400, 300);
+      const moved = Date.now();
+      await S().p.waitForTimeout(700);
+      await S().p.click("#go");
+      const pressedInTime = Date.now() - moved < 1000;
+      await S().p.waitForTimeout(350);
+      const waits = await autowaiterWaits();
+      const first = await quick();
+      await S().p.waitForTimeout(700);
+      const second = await quick();
+      if (pressedInTime && second.since < 1500) seen = { waits, first: first.said, second: second.said };
+    }
+    expect(seen).toEqual({ waits: false, first: "busy", second: "busy" });
+    await S().p.waitForTimeout(600);
+    expect((await quick()).said).toBe("idle");
+  }, 60_000);
 
   test("diagnose: a wait held only by the hold after the press says so", async () => {
     await open("");
