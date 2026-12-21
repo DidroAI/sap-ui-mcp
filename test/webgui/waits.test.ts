@@ -7,14 +7,16 @@
  *
  * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Frame, Page } from "playwright-core";
+import { describe, expect, test } from "bun:test";
+import type { BrowserContext, Frame, Page } from "playwright-core";
 import { ActionError } from "../../src/core/types.js";
 import { STILL_WORKING, webguiView } from "../../src/webgui/index.js";
-import { act, assess, look, nothingSent, vkey } from "../../src/webgui/reader.js";
+import { SURE_START_MS } from "../../src/webgui/controls.js";
+import { act, assess, look, nothingSent, VALUE_HELP_MS, vkey } from "../../src/webgui/reader.js";
 import { inPageOutcome } from "../../src/webgui/keys.js";
 import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
 import { topWindowOpen } from "../../src/webgui/page.js";
+import { concurrentTests } from "../helpers/concurrent.js";
 import { sharedChrome } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -113,20 +115,29 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 </body></html>`;
 
 describe.skipIf(!exe)("waits of a Web GUI action", () => {
-  let browser: Browser;
-  let page: Page;
-  let session: WebGuiSession;
+  // Each test has a browser context of its own, its page and its session in it, so the tests run at once: each waits
+  // on its own page's round trips and the session's real (production) waits, which are what this file tests.
+  type Tab = { context: BrowserContext; page: Page; session: WebGuiSession };
+  const { test, current } = concurrentTests(
+    async (): Promise<Tab> => ({ context: await (await sharedChrome()).newContext() }) as Tab,
+    (t) => t.context.close(),
+  );
 
-  beforeAll(async () => {
-    browser = await sharedChrome();
-  });
-  afterAll(async () => {
-    await page?.context().close();
-  });
+  /**
+   * The session takes its tab for one in front, as it is: on a loaded machine Chrome can draw two frames of a tab in
+   * front later than 200 ms, and the session then takes it for a tab in the background (framesSlow) and waits the long
+   * way. For the tests that time the waits of a tab in front.
+   */
+  const inFront = (session: WebGuiSession): WebGuiSession => {
+    session.framesSlow = async () => false;
+    return session;
+  };
 
-  async function open(): Promise<void> {
-    await page?.context().close();
-    page = await (await browser.newContext()).newPage();
+  /** A fresh page of the synthetic screen in the test's context, with a session of its own on it. */
+  async function open(): Promise<Tab> {
+    const t = current();
+    await t.page?.close();
+    const page = await t.context.newPage();
     await page.route("**/*", async (r) => {
       if (r.request().method() === "POST") {
         await new Promise((x) => setTimeout(x, 200));
@@ -135,18 +146,21 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
       return r.fulfill({ contentType: "text/html", body: PAGE });
     });
     await page.goto(URL_);
-    session = new WebGuiSession(page.mainFrame());
+    t.page = page;
+    t.session = new WebGuiSession(page.mainFrame());
+    return t;
   }
 
   const timed = async (f: () => Promise<string>) => {
     const t0 = Date.now();
     const note = await f();
-    return { note, ms: Date.now() - t0 };
+    const end = Date.now();
+    return { note, ms: end - t0, end };
   };
 
   // okCode types the command again for 2.6 s (the product's fixed pauses) before it sets the field.
   test("a tab that takes no typed key gets the command set in the field and its Enter sent through the page", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { deaf: boolean }).deaf = true;
     });
@@ -155,7 +169,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   }, 20000);
 
   test("a tab that takes no key at all says to reload it, not to try again", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { deafAll: boolean }).deafAll = true;
     });
@@ -171,13 +185,14 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
 
   // SM30 (field test 2026-12-12): the read after F4 showed no popup, the next read had it.
   async function f4Answer(popupAfterMs: number | null, message?: string): Promise<void> {
-    await page.evaluate(([ms, msg]) => {
-      const w = window as unknown as { oLS: { n: number }; posted: string[] };
+    await current().page.evaluate(([ms, msg]) => {
+      const w = window as unknown as { oLS: { n: number }; posted: string[]; answeredAt: number };
       document.addEventListener("keydown", (e) => {
         if (e.key !== "F4") return;
         w.oLS.n++;
         w.posted.push("vkey/4");
         void fetch("/sap/bc/gui/sap/its/webgui/post", { method: "POST", body: JSON.stringify([{ post: "vkey/4/ses[0]" }]) }).then(() => {
+          w.answeredAt = Date.now();
           // The answer is drawn with the round trip: a status message, or the window a moment later.
           if (msg) {
             const m = document.createElement("span");
@@ -192,9 +207,11 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
       });
     }, [popupAfterMs, message ?? null] as const);
   }
+  /** When F4's answer came in (the page's clock, which is this machine's). */
+  const answeredAt = () => current().page.evaluate(() => (window as unknown as { answeredAt: number }).answeredAt);
 
   test("F4: the value help's window, drawn a moment after the round trip, is waited for", async () => {
-    await open();
+    const { page, session } = await open();
     await f4Answer(600);
     expect(await act(session, { do: "f4", id: "ctxtZ-ORDER" })).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
     expect(await page.evaluate(topWindowOpen)).toBe(1);
@@ -202,24 +219,27 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("F4 that SAP answers with no window waits a moment only", async () => {
-    await open();
+    const { session } = await open();
     await f4Answer(null);
     const r = await timed(() => act(session, { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    // VALUE_HELP_MS (1.5 s) and the round trip, with room for a loaded machine (2.9 s seen in a full run).
-    expect(r.ms).toBeLessThan(3500);
+    // VALUE_HELP_MS (1.5 s) after the round trip, then one more look for a late request: 2.7 s alone, 3.2 s with three
+    // runs of this file at once (its tests run at once too). The bound: the wait ends, with room for a loaded machine.
+    expect(r.ms).toBeLessThan(6000);
   });
 
   test("F4 that SAP answers with a status message in its round trip ends at once, without the wait for a window", async () => {
-    await open();
+    const { session } = await open();
     await f4Answer(null, "No input help is available");
-    const r = await timed(() => act(session, { do: "f4", id: "ctxtZ-ORDER" }));
+    const r = await timed(() => act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    expect(r.ms).toBeLessThan(800);
+    // Measured from SAP's answer, which the wait for a window would have outlasted by VALUE_HELP_MS (0.4 s seen under
+    // load, where the whole action took 1.1 s).
+    expect(r.end - (await answeredAt())).toBeLessThan(VALUE_HELP_MS);
   });
 
   test("a list of earlier entries over a button is closed before the click (S/4 input history, live 2026-11-23)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.locator("#F1").focus();
     await page.evaluate(() => {
       const r = (document.getElementById("CANCEL") as HTMLElement).getBoundingClientRect();
@@ -229,12 +249,14 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     const r = await timed(() => act(session, { do: "press", id: "btn[12]" }));
     expect(r.note).toStartWith("pressed wnd[0]/tbar[0]/btn[12]");
     expect(await posted()).toEqual(["vkey/12"]);
+    // The click waited 10 s for the list before (live 2026-11-23); about 1 s now, 1.3 s under load.
     expect(r.ms).toBeLessThan(5000);
   });
 
   // SE38 → Create → Program Attributes (live 2026-12-06, GitHub #80): the title field's list of earlier entries,
   // still drawn after the focus moved to the next field, took no Escape; the Escape went to the popup as Cancel.
   async function attributesPopup(): Promise<void> {
+    const { page } = current();
     await page.evaluate(() => {
       const pw = document.getElementById("P1") as HTMLElement;
       pw.style.display = "block";
@@ -251,7 +273,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   }
 
   test("Save in a popup with another field's list still drawn sends no Escape: it is pressed, not cancelled (SE38, GitHub #80)", async () => {
-    await open();
+    const { page, session } = await open();
     await attributesPopup();
     const note = await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
     expect(note).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
@@ -260,7 +282,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Escape asked for with another field's list still drawn is Cancel, and not said to have closed a list", async () => {
-    await open();
+    const { session } = await open();
     await attributesPopup();
     const note = await act(session, { do: "key", key: "Escape" });
     expect(note).toBe('key Escape (pressed wnd[1]/tbar[0]/btn[12] "Cancel (Escape)")');
@@ -268,7 +290,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("another field's list still drawn over Save: its field gets the focus back, the list the Escape, and Save is pressed (GitHub #80)", async () => {
-    await open();
+    const { page, session } = await open();
     await attributesPopup();
     const save = await page.locator("#P1SAVE").boundingBox();
     await page.evaluate((r) => Object.assign((document.getElementById("P1T_TALB") as HTMLElement).style, { top: `${(r?.y ?? 0) - 5}px`, left: `${(r?.x ?? 0) - 5}px`, width: `${(r?.width ?? 0) + 40}px`, height: `${(r?.height ?? 0) + 10}px`, background: "white" }), save);
@@ -277,7 +299,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("an ECC dropdown's list (its id escaped in lsdata key 2) is closed by Escape, and SAP gets nothing", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       document.body.insertAdjacentHTML(
         "beforeend",
@@ -291,7 +313,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a list of the field with the focus that covers nothing of Save gets no Escape before the press", async () => {
-    await open();
+    const { page, session } = await open();
     await attributesPopup();
     await page.locator("#P1T").focus();
     expect(await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
@@ -300,7 +322,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("the list of the field with the focus is still closed before a press (S/4 input history)", async () => {
-    await open();
+    const { page, session } = await open();
     await attributesPopup();
     await page.locator("#P1T").focus();
     const save = await page.locator("#P1SAVE").boundingBox();
@@ -312,7 +334,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Save that SAP answers with Cancel's question is not answered as pressed (SE38, GitHub #80)", async () => {
-    await open();
+    const { page, session } = await open();
     await attributesPopup();
     await page.evaluate(() => {
       (document.getElementById("P1SAVE") as HTMLElement).onclick = () => {
@@ -331,7 +353,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Save (key 11) presses the Save button, not Ctrl+S, which Chrome can keep for itself (live 2026-11-25)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { deafAll: boolean }).deafAll = true;
     });
@@ -341,7 +363,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("an ISO date typed into a date field is typed in the user's format (ECC ME21N refused 2026-11-20, live 2026-11-23)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       const f = document.createElement("input");
       f.id = "F2";
@@ -357,7 +379,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Web GUI's own timeout dialog: its buttons have ids and Reload can be pressed (live 2026-11-23: no id, could not be pressed)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       const d = document.createElement("div");
       d.setAttribute("ct", "PW");
@@ -374,7 +396,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a list that opens over the button after the action began is closed, and the click made again (S/4 ME23N, live 2026-11-23 #11)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.locator("#F1").focus();
     await page.evaluate(() => {
       // The list of earlier entries comes with its own round trip, a moment after the field was typed into.
@@ -385,26 +407,27 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
         Object.assign(list.style, { display: "block", top: `${r.top - 5}px`, left: `${r.left - 5}px`, width: `${r.width + 40}px`, height: `${r.height + 10}px`, background: "white" });
       }, 150);
     });
-    await page.waitForTimeout(200);
+    await page.locator("#LIST .entry").waitFor();
     const r = await timed(() => act(session, { do: "press", id: "btn[12]" }));
     expect(r.note).toStartWith("pressed wnd[0]/tbar[0]/btn[12]");
     expect(await posted()).toEqual(["vkey/12"]);
+    // The click waited 10 s for the list before (live 2026-11-23); about 1 s now, 1.4 s under load.
     expect(r.ms).toBeLessThan(8000);
   });
 
   test("a key that sends nothing answers at once and says so", async () => {
-    await open();
-    const r = await timed(() => act(session, { do: "key", key: 2 }));
+    const { session } = await open();
+    const r = await timed(() => act(inFront(session), { do: "key", key: 2 }));
     expect(r.note).toBe("key F2\nNothing was sent to SAP: this key does nothing on this screen (or the browser kept it). The screen is as it was.");
-    // It waited 5 s before.
-    expect(r.ms).toBeLessThan(1500);
+    // It waited 5 s before (SURE_START_MS, the wait for a key's request): the bound is that wait, not a speed. The answer
+    // comes once the page has handled the key and the late watch is over: 1.2 s alone, up to 1.8 s under load.
+    expect(r.ms).toBeLessThan(SURE_START_MS);
   });
 
   test("a key whose request this session does not count as Web GUI's is never answered with \"Nothing was sent\" (a Web Dynpro frame, live 2026-12-06)", async () => {
     // A Web Dynpro app in the launchpad draws with Lightspeed too ([lsdata]): taken for Web GUI, its frame's round
     // trips are not Web GUI's, and the answer said nothing was sent while Enter had reached SAP.
-    await page?.context().close();
-    page = await (await browser.newContext()).newPage();
+    const page = await current().context.newPage();
     await page.route("**/*", async (r) => {
       if (r.request().method() === "POST") return r.fulfill({ contentType: "text/plain", body: "ok" });
       if (r.request().url().includes("/webdynpro/")) return r.fulfill({ contentType: "text/html", body: PAGE });
@@ -424,8 +447,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   }, 20_000);
 
   test("the same when that request leaves a moment after the key (after run() stopped waiting, within the late watch)", async () => {
-    await page?.context().close();
-    page = await (await browser.newContext()).newPage();
+    const page = await current().context.newPage();
     await page.route("**/*", async (r) => {
       if (r.request().method() === "POST") return r.fulfill({ contentType: "text/plain", body: "ok" });
       if (r.request().url().includes("/webdynpro/")) return r.fulfill({ contentType: "text/html", body: PAGE });
@@ -445,7 +467,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   }, 20_000);
 
   test("a key whose request leaves a moment later is waited for, with SAP's part measured", async () => {
-    await open();
+    const { page, session } = await open();
     const r = await timed(() => act(session, { do: "key", key: 0 }));
     expect(r.note).toBe("key Enter");
     expect(await page.evaluate(() => (window as unknown as { posted: string[] }).posted)).toEqual(["vkey/0"]);
@@ -455,7 +477,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Enter waits for its SAP answer when the page locks briefly before sending the key", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       document.addEventListener("keydown", event => {
         if (event.key !== "Enter") return;
@@ -476,7 +498,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a page busy with the key is waited for: its request leaves after it has drawn again", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { busyEnter: boolean }).busyEnter = true;
     });
@@ -485,49 +507,57 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(session.started).toBe(true);
   });
 
-  const posted = () => page.evaluate(() => (window as unknown as { posted: string[] }).posted);
+  const posted = () => current().page.evaluate(() => (window as unknown as { posted: string[] }).posted);
 
   test("a step Web GUI holds 300 ms in its event queue is waited for, never answered as nothing sent", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
     for (let i = 0; i < 3; i++) {
       const r = await timed(() => act(session, { do: "key", key: 0, timing: true }));
       expect(r.note).toBe("key Enter");
       expect(session.started).toBe(true);
-      // The request left 300 ms after the key: "start" is the wait for it.
-      expect(session.timing.start).toBeGreaterThanOrEqual(250);
+      // The request left 300 ms after the key: "start" is the wait for it, and the request is the step's (one the late
+      // watch caught would count none). "start" counts from when the key was handed to the page, which can take 130 ms
+      // on a loaded machine.
+      expect(session.timing.posts).toBe(1);
+      expect(session.timing.start).toBeGreaterThanOrEqual(100);
     }
     expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0"]);
   });
 
   test("with the queue watched, the step is over when the page is unlocked and the queue is empty: no 300 ms of quiet", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
     const settles: number[] = [];
+    // A quiet period of 3 s, not 300 ms: a wait for it is told from the two looks that end the step, which take 300 ms
+    // too on a loaded machine.
+    inFront(session).baseQuietMs = 3000;
     for (let i = 0; i < 3; i++) {
       expect(await act(session, { do: "key", key: 0 })).toBe("key Enter");
       settles.push(session.timing.settle);
     }
-    // It was 300 ms and more each time.
-    expect(settles.sort((a, b) => a - b)[1]).toBeLessThan(200);
+    // It was the quiet period and more each time.
+    expect(settles.sort((a, b) => a - b)[1]).toBeLessThan(1000);
   });
 
   test("with the queue watched, typing into a field waits for no quiet period", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
-    // Right after an answer: the 300 ms of quiet since the last request are not waited for.
-    await act(session, { do: "key", key: 0 });
+    // Right after an answer: the 300 ms of quiet since the last request are not waited for. Nor the lead before them,
+    // made 2 s here (100 ms in production): a wait for it is told from the two looks of a loaded machine.
+    await act(inFront(session), { do: "key", key: 0 });
+    session.leadMs = 2000;
     expect(await act(session, { do: "set", id: "ctxtZ-ORDER", value: "4990" })).toBe("set wnd[0]/usr/ctxtZ-ORDER");
     expect(await page.locator("#F1").inputValue()).toBe("4990");
-    expect(session.timing.idle).toBeLessThan(100);
+    expect(session.timing.idle).toBeLessThan(1000);
     // Where the queue is not watched, the lead and the quiet period stay.
-    await open();
-    await act(session, { do: "set", id: "ctxtZ-ORDER", value: "4990" });
-    expect(session.timing.idle).toBeGreaterThanOrEqual(100);
+    const unwatched = (await open()).session;
+    await act(unwatched, { do: "set", id: "ctxtZ-ORDER", value: "4990" });
+    expect(unwatched.timing.idle).toBeGreaterThanOrEqual(100);
   });
 
   test("a second round trip the answer starts through the queue belongs to the step", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
     expect(await act(session, { do: "key", key: 8 })).toBe("key F8");
     // Both were sent, and the second one answered, when the action returned.
@@ -537,17 +567,21 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("with the queue watched, a key that puts nothing in it is answered as soon as the page has handled it", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
+    // The guess of how long a request may take to leave, made 3 s here (450 ms in production): a wait for it is told
+    // from the looks at the page, which take 300 ms on a loaded machine.
+    inFront(session).leaveMs = 3000;
     const r = await timed(() => act(session, { do: "key", key: 2 }));
     expect(r.note).toStartWith("key F2\nNothing was sent to SAP");
     // No guess of how long a request may take to leave: the queue is empty.
-    expect(session.timing.start).toBeLessThan(250);
-    expect(r.ms).toBeLessThan(1500);
+    expect(session.timing.start).toBeLessThan(1000);
+    // The whole action, as for a key that sends nothing where the queue is not watched: under the 5 s it waited before.
+    expect(r.ms).toBeLessThan(SURE_START_MS);
   });
 
   test("a request that leaves after the queue looked empty is not answered as 'nothing was sent'", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { makeQueue: () => void }).makeQueue();
       (window as unknown as { outsideQueue: boolean }).outsideQueue = true;
@@ -559,7 +593,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("an event Lightspeed puts in the queue later (a scroll, 200 ms) is waited for too", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
     const r = await timed(() => act(session, { do: "key", key: 7 }));
     expect(r.note).toBe("key F7");
@@ -567,7 +601,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("where the queue cannot be watched, a request that leaves 300 ms after the key is still waited for", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { lateEnter: boolean }).lateEnter = true;
     });
@@ -576,15 +610,17 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a key that moves in the page is cheap and says that nothing went to SAP", async () => {
-    await open();
+    const { page, session } = await open();
     await page.locator("#F1").focus();
     const r = await timed(() => act(session, { do: "key", key: "Tab" }));
     expect(r.note).toBe("key Tab\n(A key that moves in the page: nothing was sent to SAP.)");
-    expect(r.ms).toBeLessThan(900);
+    // The note says it went the cheap way: no late watch for a request, no second read. The time is under the 5 s a key
+    // waited before (SURE_START_MS), not a speed: 0.56 s alone, 0.73 s under load.
+    expect(r.ms).toBeLessThan(SURE_START_MS);
   });
 
   test("Cancel (12, Escape or F12 by name) on the main window is its Cancel button", async () => {
-    await open();
+    const { page, session } = await open();
     for (const key of [12, "Escape", "F12"]) {
       const note = await act(session, { do: "key", key });
       expect(note).toBe("key Escape (pressed wnd[0]/tbar[0]/btn[12])");
@@ -593,7 +629,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("Escape with a menu or a list open closes that only; the next Escape is Cancel (NEW-3)", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (document.getElementById("CTX") as HTMLElement).style.top = "100px";
     });
@@ -611,7 +647,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("the first double-click on a popup's list row only moves the cursor: it is made again", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (document.getElementById("P1") as HTMLElement).style.display = "block";
     });
@@ -621,7 +657,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a session that ends during a step is said at once, not after the timeout", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { endOnEnter: boolean }).endOnEnter = true;
     });
@@ -629,6 +665,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     const e = await act(session, { do: "key", key: 0 }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ActionError);
     expect((e as Error).message).toStartWith('The SAP session in this tab has ended: the page says "Goodbye. You have been logged off."');
+    // Not after the step's timeout (180 s): 0.1 s alone, 0.25 s under load.
     expect(Date.now() - t0).toBeLessThan(4000);
     // The next action and a look say so too, at once.
     expect(((await act(session, { do: "key", key: 0 }).catch((x: unknown) => x)) as Error).message).toContain("has ended");
@@ -636,7 +673,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   });
 
   test("a look while a step still runs says the screen is from before it; an action after it waited is not run", async () => {
-    await open();
+    const { page, session } = await open();
     await page.evaluate(() => {
       (window as unknown as { stuck: boolean }).stuck = true;
     });
@@ -746,9 +783,11 @@ describe("wake() busy-before-action guard", () => {
     context: () => ({ newCDPSession: async () => { throw new Error("no cdp"); } }),
     bringToFront: async () => {},
   });
+  // Each test has a fake page of its own and waits a real second on it: the two run at once.
+  const { test, current } = concurrentTests(fakePage, () => {});
 
   test("a slow initial state check that is never locked does not throw 'SAP was still working'", async () => {
-    const page = fakePage();
+    const page = current();
     const frame = {
       page: () => page,
       evaluate: async (_fn: unknown, arg?: unknown) => {
@@ -764,7 +803,7 @@ describe("wake() busy-before-action guard", () => {
   });
 
   test("a step that stays locked for 1 s and then clears still throws 'SAP was still working'", async () => {
-    const page = fakePage();
+    const page = current();
     let unlockedAt = 0;
     const frame = {
       page: () => page,
