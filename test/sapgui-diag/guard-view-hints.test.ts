@@ -7,10 +7,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import { commandFieldRefusal } from "../../src/core/guard.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import type { DiagControl, DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assessDiag, greyedRefusal, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { planToolbar } from "../../src/sapgui-diag/plan.js";
-import { fakeDriver } from "./fake-driver.js";
+import { fakeDriver, screen as fakeScreen, win as fakeWin } from "./fake-driver.js";
 
 const win = (over: Partial<DiagWindow>): DiagWindow =>
   ({ index: 0, modal: false, title: "Change Thing", program: "ZPROG", dynpro: "0100", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 100 }, menus: [], toolbar: [{ vkey: 11, key: "Ctrl+S", text: "Save", tooltip: "", icon: "", enabled: true }], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
@@ -114,6 +114,22 @@ describe("controls the decoder now reads: a toolbar control's buttons, an HTML p
     expect(rate(open, { do: "dblclick", id: "{N2}" }).risk).toBe("navigate");
     expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "double" }).risk).toBe("navigate");
     expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "expand" }).risk).toBe("read");
+  });
+});
+
+// From the review of 75cc736 (DIAG P2 items). Coverage only: the review's "tree shownNodes ignores local expand state" was stale (DiagDriver.judging already applies it).
+describe("a tree node in a folder the keyboard opened", () => {
+  // The fake driver's screen and window, as in the driver's other tests.
+  const screen = fakeScreen;
+  const win = fakeWin;
+  const node = (key: string, parent: string, depth: number, folder: boolean) => ({ key, parent, depth, text: key, items: {}, folder, expanded: false, hidden: false, disabled: false });
+  const tree: DiagControl = { id: 7, kind: "tree", type: "SAP.TableTreeControl.1", container: "NAV", area: { row: 2, col: 2, width: 40, height: 10 }, tree: { headers: [], nodes: [node("F1", "", 0, true), node("C1", "F1", 1, false)] } };
+  test("resolves by its key before SAP sends a new screen", async () => {
+    const f = fakeDriver(screen([win({ controls: [tree] })]));
+    await expect(f.d.assess({ do: "select", id: "{C1}" })).rejects.toThrow('No control "{C1}" on this screen');
+    // What the driver keeps after it expanded F1 with the keyboard (DiagDriver.local).
+    (f.d as unknown as { local: Map<number, { count: number; nodes: Map<string, boolean> }> }).local.set(7, { count: 2, nodes: new Map([["F1", true]]) });
+    expect((await f.d.assess({ do: "select", id: "{C1}" })).risk).toBe("navigate");
   });
 });
 

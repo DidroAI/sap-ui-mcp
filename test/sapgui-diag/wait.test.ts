@@ -134,6 +134,31 @@ describe("Traffic: requests and answers", () => {
   });
 });
 
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("timers", () => {
+  test("a wait for traffic that times out leaves no waiter behind", async () => {
+    const { Traffic } = await import("../../src/sapgui-diag/traffic.js");
+    const t = new Traffic() as unknown as { next(ms: number): Promise<void>; waiters: unknown[] };
+    for (let i = 0; i < 3; i++) await t.next(1);
+    expect(t.waiters.length).toBe(0);
+  });
+  test("within clears its timer when the promise fails", async () => {
+    const { within } = await import("../../src/sapgui-diag/index.js");
+    const cleared: unknown[] = [];
+    const clear = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((h: Parameters<typeof clearTimeout>[0]) => {
+      cleared.push(h);
+      clear(h);
+    }) as typeof clearTimeout;
+    try {
+      await expect(within(Promise.reject(new Error("router gone")), 60_000)).rejects.toThrow("router gone");
+    } finally {
+      globalThis.clearTimeout = clear;
+    }
+    expect(cleared.length).toBe(1);
+  });
+});
+
 describe("an action waits for SAP's answer in the traffic", () => {
   test("a step in three messages, 150 ms apart: done after the last, with its timing", async () => {
     const l = await lab();

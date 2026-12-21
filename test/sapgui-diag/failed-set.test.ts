@@ -108,6 +108,29 @@ describe("a set whose text cursor never came", () => {
   });
 });
 
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("a dropdown entry chosen without a function code", () => {
+  const dd = { kind: "dropdown", name: "ZHDR-TYPE", text: "", key: "", valueList: "0123456789ABCDEF0123456789ABCDEF", row: 3, col: 20, width: 12, input: true, hidden: false, path: [], etype: 130 } as never;
+  test("is kept as typed by its key, also a key with a space", async () => {
+    const f = fakeDriver(screen([win({ elements: [dd] })]), [{ key: "A 1", value: "Alpha" }, { key: "B", value: "Beta" }]);
+    await f.d.act({ do: "combo", id: "ZHDR-TYPE", key: "A 1" });
+    expect((f.typed.get(0) ?? []).map((t) => (t as { value: string }).value)).toEqual(["A 1"]);
+  });
+});
+
+// From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
+describe("the input host's POPUP error", () => {
+  test("is told as a popup SAP GUI drew itself, by its code", async () => {
+    const { HostError } = await import("../../src/sapgui/host.js");
+    const f = fakeDriver(screen([win({ elements: [{ kind: "field", name: "ZHDR-NOTE", text: "", row: 1, col: 20, width: 10, input: true, hidden: false, path: [], etype: 130 } as never] })]), [], undefined, {
+      act: () => {
+        throw new HostError("POPUP: SAP GUI shows another window first");
+      },
+    });
+    await expect(f.d.act({ do: "set", id: "ZHDR-NOTE", value: "x" })).rejects.toThrow("a popup this reader did not get from the traffic");
+  });
+});
+
 describe("a caret on another row of the same table", () => {
   const [px, py] = at(12, 21, 13);
   const below = (y: number) => `the text cursor did not come to this point: nothing was typed (caret at ${px},${y + CELLS.ch})`;
