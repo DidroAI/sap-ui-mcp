@@ -32,6 +32,7 @@ import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
+import { fioriControl } from "./fiori-screen.js";
 
 export interface ReplayOptions {
   /** Values for the test's variables; the file's defaults fill the rest. */
@@ -641,6 +642,17 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             r.warnings.push(`${step.target.id} was found as ${found.control.id} (same field name)`);
             action = normalizeAction({ ...action, id: found.control.id });
           }
+        }
+        // Fiori: the one control of the recorded class and label in the app on screen, never another one an id UI5
+        // numbered names now (SAP-51). None or several: nothing is sent.
+        if (runs && action.id && screen.surface === "fiori") {
+          const found = fioriControl(screen, step, String(action.id), (x) => filled(x, vars));
+          if (found && "why" in found) {
+            r.action = actionText(action);
+            r.failures.push(found.why);
+            throw undefined;
+          }
+          if (found && found.id !== action.id) action = normalizeAction({ ...action, id: found.id });
         }
         // A row by its recorded cells: the row they name now (sorted, new lines). None or several: nothing is sent.
         if (runs && step.row) {

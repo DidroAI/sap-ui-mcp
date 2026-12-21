@@ -55,6 +55,8 @@ export interface Control {
   vkey?: number;
   /** Fiori: the control's UI5 class ("sap.m.Dialog"). */
   ui5?: string;
+  /** Fiori: a row's table, by its id. */
+  table?: string;
 }
 
 export interface ParsedScreen extends ScreenRef {

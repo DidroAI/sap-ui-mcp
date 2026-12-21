@@ -148,6 +148,8 @@ is refused.
 | `type` | string | no | its type (`field`, `button`, `checkbox`, `tab`...) |
 | `label` | string | no | its label. On Fiori, a step that names a section by its title (`select` "Items") has that title here |
 | `handle` | string | no | the shortest tail of the id that named this control alone on that screen. Never for a numbered control (`btn[0]`). Tidy uses it for short ids |
+| `ui5` | string | no | Fiori: the control's UI5 class (`sap.m.Input`). Replay acts on the one control of this class and `label` (`type`, in older files) in the app on screen, in the window of `popup`. An id UI5 generates (`__input4`, `__clone12`) is found that way on each load, and a step on one without `ui5` (an earlier version, or a control not in view when recorded) is refused; another id must still name a control of that class and label. None or several: the step fails and nothing is sent |
+| `popup` | string | no | Fiori: the title of the popup the control was in (`""` for one without a title, such as a list of suggestions); absent, the page. Replay looks in the popup of this title in front, passing over a list of suggestions; another popup in front fails the step |
 
 ### `row`
 
@@ -156,6 +158,8 @@ is refused.
 | `table` | string | yes | the grid's or table's id |
 | `key` | object, at least one cell | yes | column id or title → the cell's text, may hold `${variables}`: `{"VBELN": "4711"}` |
 
+On Fiori, a row pressed by its own id (`__clone12`) is recorded as the list's
+row, `{"do":"press","id":"<table>","row":1}`, with these cells.
 Replay acts on the one row that has these cells, whatever its number is then,
 and fails the step when no row or several rows have them
 ([how](../concepts/recording.md#rows-of-a-grid-or-table)). A cell the recording

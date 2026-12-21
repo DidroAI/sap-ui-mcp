@@ -376,7 +376,11 @@ Not run:
   fails when it leaves an error dialog or a field in error, and a replay
   starts clean. All of this is unit-tested and not run live yet. Only the
   part of the page in view is read, so scroll to a field before you check
-  it. The ids UI5 generates still break a replay in a new session.
+  it. A step on an id UI5 generates (`__input4`, `__clone12`) acts on the
+  one control of its recorded class and label in the app on screen, or
+  fails and sends nothing; a row goes by its cells. Unit-tested, not run
+  live. Recordings made before this keep no class or label for such a
+  step: a replay refuses it and sends nothing, so record them again.
 - **A replay on another day** ([above](#live-matrix-2026-12-21)).
 - **A replay that writes** through SAP GUI scripting, the network reader,
   Fiori, or a person's recording.
@@ -402,7 +406,10 @@ Not run:
 3. **Dates and other computed values.** `${today}` and the like are not
    variables yet; a recorded date is a fixed value.
 4. **Fiori.** The ids UI5 generates (`__clone…`, `__input…`) change from one
-   page load to the next. A step needs a selector that does not.
+   page load to the next. A step finds its control by class and label, and
+   a control with neither a stable id nor a label of its own (a tree's
+   toggle in each row) is refused. Whether that covers enough apps is to
+   be seen live.
 5. **Format of the view.** Replay reads facts from the text view
    ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)).
    If the view changes, that file changes. A structured screen from the
