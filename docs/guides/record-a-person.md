@@ -231,6 +231,15 @@ passed. Through the extension, the replay runs once the agent's server
 that held the recording has ended: the extension talks to one server at a
 time.
 
+Checked live on 2026-12-21 on SAP ECC and S/4HANA Web GUI, in all three
+modes (attach, launch, extension): VA03 done by keyboard and mouse, with
+the 8 checks proposed at Stop accepted (`checks --accept all`, or Add
+checks in the panel). Each recording passed 3 of 3 steps and its 8 checks
+with `SAP_WRITE=off`: right after the recording, in a new session, and
+after a full logoff in a new browser profile. A replay on another day was
+not run. Details:
+[What was checked](../concepts/recording.md#live-matrix-2026-12-21).
+
 ## See all your recordings
 
 ```sh
