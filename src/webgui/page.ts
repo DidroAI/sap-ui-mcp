@@ -98,13 +98,28 @@ export function extractLook(limits: {
     let t = norm((e as HTMLElement).innerText);
     if (!t) return t;
     const phs = e.matches(PLACEHOLDER) ? [e] : Array.from(e.querySelectorAll(PLACEHOLDER));
+    const taken = new Map<string, number>();
     for (const ph of phs) {
       const p = norm((ph as HTMLElement).innerText);
       if (!p) continue;
       if (p === t) return "";
-      // The placeholder's own words, where they stand as words of the text: each placeholder in page order takes its first.
-      const at = ` ${t} `.indexOf(` ${p} `);
-      if (at >= 0) t = norm(`${t.slice(0, at)} ${t.slice(at + p.length)}`);
+      // The placeholder's own words, where they stand as words of the text: the same words that come before it in the
+      // element (real text, or a placeholder already taken out) are counted, so that its own occurrence goes.
+      const words = (s: string) => {
+        const at: number[] = [];
+        for (let i = ` ${s} `.indexOf(` ${p} `); i >= 0; i = ` ${s} `.indexOf(` ${p} `, i + 1)) at.push(i);
+        return at;
+      };
+      let seen = 0;
+      const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && !ph.contains(n) && ph.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING; n = walk.nextNode())
+        if (n.parentElement?.checkVisibility?.() !== false) seen += words(norm(n.nodeValue)).length;
+      const before = seen - (taken.get(p) ?? 0);
+      const hits = words(t);
+      const at = hits[Math.min(Math.max(before, 0), hits.length - 1)];
+      if (at === undefined) continue;
+      t = norm(`${t.slice(0, at)} ${t.slice(at + p.length)}`);
+      taken.set(p, (taken.get(p) ?? 0) + 1);
     }
     return t;
   };
@@ -2747,7 +2762,7 @@ export function markWindowClose(): boolean {
  * SAP holds as selected (selectionState of the tree's lsdata) counts, if one tree of the top window holds one.
  * Undefined when the focus is not on a node of a tree, or is on something else than the page.
  */
-export function focusedTreeNode(): { sid: string; node: string } | undefined {
+export function focusedTreeNode(): { sid: string; node: string; held?: true } | undefined {
   const a = document.activeElement;
   const strip = (s: string) => s.replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
   const sidOf = (ls: string) => (/OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "").replace(/\\\\/g, "\\");
@@ -2755,13 +2770,17 @@ export function focusedTreeNode(): { sid: string; node: string } | undefined {
   const tr = a?.closest("tr[iidx]");
   if (!tree || !tr || !tree.contains(tr)) {
     if (a && a !== document.body && a !== document.documentElement) return undefined;
-    // The window on top: a tree behind a popup does not get the key.
+    // The window on top (as topWindowOpen finds it): a tree behind a popup does not get the key.
     let top = 0;
     for (const el of Array.from(document.querySelectorAll("[data-ls*='wnd[']"))) {
       const m = /wnd\[(\d+)\]/.exec(el.getAttribute("data-ls") ?? "");
       if (m && (el as HTMLElement).offsetWidth > 0) top = Math.max(top, Number(m[1]));
     }
-    const held: { sid: string; node: string }[] = [];
+    for (const el of Array.from(document.querySelectorAll("div[ct='PW'][data-ls]"))) {
+      const m = /ModalNo:(\d+)/.exec(el.getAttribute("data-ls") ?? "");
+      if (m && (el as HTMLElement).offsetWidth > 0) top = Math.max(top, Number(m[1]));
+    }
+    const held = new Map<string, string>();
     for (const t of Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiTree'\"]"))) {
       if ((t as HTMLElement).offsetWidth <= 0) continue;
       const ls = t.getAttribute("data-ls") ?? "";
@@ -2769,11 +2788,15 @@ export function focusedTreeNode(): { sid: string; node: string } | undefined {
       if (Number(/^wnd\[(\d+)\]/.exec(sid)?.[1] ?? -1) !== top) continue;
       const sel = /selectionState:\{([^}]*)\}/.exec(ls)?.[1] ?? "";
       const val = (k: string) => strip(new RegExp(`(?:^|,)${k}:'((?:[^'\\\\]|\\\\.)*)'`).exec(sel)?.[1] ?? "");
-      // The node of the selected item (SPRO), else the one selected node (SAP Easy Access); several selected nodes name none.
-      const node = val("itemNodeKey") || (/^\d+$/.test(val("nodesindexes")) ? val("nodes") : "");
-      if (sid && node) held.push({ sid, node });
+      // The node of the selected item (SPRO), or the one selected node (SAP Easy Access). Several selected nodes, or
+      // an item on one node and another node selected, name none.
+      const item = val("itemNodeKey");
+      const one = /^\d+$/.test(val("nodesindexes")) ? val("nodes") : "";
+      const node = item && one && item !== one ? "" : item || one;
+      if (sid && node) held.set(sid, node);
     }
-    return held.length === 1 ? held[0] : undefined;
+    const [only] = [...held];
+    return held.size === 1 && only ? { sid: only[0], node: only[1], held: true } : undefined;
   }
   const ls = tree.getAttribute("data-ls") ?? "";
   const sid = sidOf(ls);

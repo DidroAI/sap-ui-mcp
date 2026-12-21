@@ -123,6 +123,7 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
     if (tv) {
       selected = Number(tv.getAttribute('data-node'));
       note('select ' + lines()[selected].n.key);
+      // Simplification: real Web GUI may write the selection only with the next round trip; the s23 tests read it after one.
       writeLs();
       Array.from(document.querySelectorAll('td[subct=HIC]')).forEach(function (td) { td.classList.toggle('urST4Sel2', td.contains(tv)); });
     }
@@ -218,6 +219,24 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
       expect(await logged()).toEqual(["exp 02 1 2", "col 02 1 2"]);
     });
 
+  test("s23: Right on a node SAP preselected says so; on a selected leaf it answers, and nothing reaches the tree", async () => {
+    await show("s23");
+    // SPRO opens with the guide's top node selected, and the focus on the page.
+    await page.evaluate(() => {
+      const w = window as unknown as { selected: number; writeLs: () => void };
+      w.selected = 0;
+      w.writeLs();
+    });
+    expect(await act({ do: "key", key: "Left" })).toContain("key ArrowLeft on node 01 1 1 (the node SAP holds as selected; the focus is on no node): tree collapse 01 1 1");
+    await show("s23");
+    await act({ do: "tree", node: "02 1 3", how: "select" });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const r = await act({ do: "key", key: "Right" });
+    expect(r).toContain("key ArrowRight on node 02 1 3 (the node SAP holds as selected; the focus is on no node): node 02 1 3 has no children");
+    expect(r).toContain('"how":"select"');
+    expect(await logged()).toEqual([]);
+  });
+
   test("s23: Right in a field, or with no node selected, is not given to the tree", async () => {
     await show("s23");
     await page.focus("#ToolbarOkCode");
@@ -233,6 +252,17 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(v).not.toContain("Empty");
     expect(await act({ do: "tree", path: ["Implementation Guide", "Area 4"], how: "select" })).toContain("02 1 4");
     expect(await all()).toEqual(["select 02 1 4"]);
+    // A real "Empty" in a node's text stays, before or after the placeholder (review of the 2023 fix).
+    await page.evaluate(() => {
+      const tv = (i: number) => document.querySelector(`[data-node="${i}"]`) as HTMLElement;
+      tv(1).textContent = "Empty Area 2";
+      tv(3).textContent = "Empty Area 4";
+      const ph = tv(3).closest("tr")?.querySelector("[data-emptytext]")?.closest("td");
+      if (ph) ph.parentElement?.appendChild(ph);
+    });
+    const w = await look();
+    expect(w).toContain("    [+] Empty Area 2  {node 02 1 2}");
+    expect(w).toContain("    [+] Empty Area 4 (selected)  {node 02 1 4}");
   });
 
   test("icon: no state anywhere: the view says so, expand clicks the icon, a path is walked by what the click drew", async () => {
