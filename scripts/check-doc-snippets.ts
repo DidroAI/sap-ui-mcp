@@ -1,7 +1,7 @@
 // Type-checks the TypeScript of the documentation against the package: every ```ts block of docs/**/*.md
 // and every file of examples/sdk. Used two ways:
 //
-//   bun test test/repo/docs-snippets.test.ts                       against this checkout's source
+//   bun test test/repo/docs-api.test.ts -t "TypeScript block"   against this checkout's source
 //   node scripts/check-doc-snippets.ts <repository> [<tsc>]   in a project where the packed package is
 //                                                             installed (CI): writes doc-snippets/ and runs tsc
 //

@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+/**
+ * The packages a release ships, and how each is set up: the Claude Desktop extension (mcpb/manifest.json),
+ * the MCP Registry entry (server.json), the plugin manifest, the npm package and the Chrome Web Store zip
+ * (scripts/pack-extension.mjs). The manifests carry the package's version, and a setting left blank in
+ * Claude Desktop means the same as one not set.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -126,16 +134,33 @@ describe("Claude Desktop extension manifest", () => {
   });
 });
 
-describe("what the release ships and runs", () => {
+describe("the npm package", () => {
   test("the npm package leaves out the docs site's build (docs/.vitepress/dist holds built .md pages)", () => {
     expect(pkg.files).toContain("docs/**/*.md");
     expect(pkg.files).toContain("!docs/.vitepress/**");
   });
+});
 
-  test("the publishing job installs npm at an exact version", () => {
-    const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
-    const installs = [...release.matchAll(/npm install -g npm@(\S+)/g)].map((m) => m[1]);
-    expect(installs.length).toBeGreaterThan(0);
-    for (const v of installs) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+describe("the Chrome Web Store zip (scripts/pack-extension.mjs)", () => {
+  const script = join(import.meta.dir, "../..", "scripts", "pack-extension.mjs");
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
+  const pack = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+  test("pack-extension: a flag without its value stops it, and no zip is written", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sap-pack-"));
+    dirs.push(dir);
+    const out = join(dir, "x.zip");
+    for (const args of [["--out", out, "--key"], ["--key", "--out", out], ["--out", out, "--bogus"]]) {
+      const r = pack(...args);
+      expect([args, r.status]).toEqual([args, 2]);
+      expect(r.stderr).toContain("Usage:");
+      expect(existsSync(out)).toBe(false);
+    }
+    const ok = pack(`--out=${out}`);
+    expect(ok.status).toBe(0);
+    expect(existsSync(out)).toBe(true);
+  }, 30_000); // four bun processes, each up to 3 s to start when every core is busy
 });

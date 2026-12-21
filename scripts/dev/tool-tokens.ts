@@ -34,7 +34,7 @@ const opt = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const fixture = (name: string) => readFileSync(new URL(`../sapgui/fixtures/expected/${name}.txt`, import.meta.url), "utf8").replace(/\n$/, "");
+const fixture = (name: string) => readFileSync(new URL(`../../test/sapgui/fixtures/expected/${name}.txt`, import.meta.url), "utf8").replace(/\n$/, "");
 const SAPGUI = ["easy", "va01", "va03", "va03-texts", "va05", "se80", "f4", "ask"];
 
 // Synthetic Web GUI screens in the reader's full format (the ones the guard tests use).

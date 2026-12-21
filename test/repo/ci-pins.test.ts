@@ -1,6 +1,7 @@
 /**
  * Pins CI depends on that no tool keeps in step: dependabot does not update a setup-bun
- * `bun-version:` input, and bun rewrites test/timings.json only when someone asks it to.
+ * `bun-version:` input or the npm the publishing job installs, and bun rewrites test/timings.json
+ * only when someone asks it to.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -30,10 +31,24 @@ describe("CI pins", () => {
     expect(differ, `ci.yml pins bun ${want}: set the same version in these files, or change all of them together`).toEqual([]);
   });
 
+  // The same pins from the Dockerfile's side (a docs drift the review of 75cc736, P3, found).
+  test("the CI's Bun is the Docker image's", () => {
+    const docker = /oven\/bun:([\d.]+)/.exec(read("Dockerfile"))?.[1];
+    for (const p of [".github/workflows/ci.yml", ".github/workflows/release.yml"])
+      for (const [, v] of read(p).matchAll(/bun-version: ([\d.]+)/g)) expect([p, v]).toEqual([p, docker]);
+  });
+
   test("every file in test/timings.json exists (a test file it does not list is fine)", () => {
     const files = Object.keys(JSON.parse(read("test/timings.json")).files ?? {});
     expect(files.length).toBeGreaterThan(0);
     const stale = files.filter((f) => !existsSync(join(root, f)));
     expect(stale, "test/timings.json names test files that do not exist: remove these keys or rename them to the file's new path").toEqual([]);
+  });
+
+  test("the publishing job installs npm at an exact version", () => {
+    const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+    const installs = [...release.matchAll(/npm install -g npm@(\S+)/g)].map((m) => m[1]);
+    expect(installs.length).toBeGreaterThan(0);
+    for (const v of installs) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
