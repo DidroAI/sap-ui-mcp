@@ -166,8 +166,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   const timed = async (f: () => Promise<string>) => {
     const t0 = Date.now();
     const note = await f();
-    const end = Date.now();
-    return { note, ms: end - t0, end };
+    return { note, ms: Date.now() - t0 };
   };
 
   // okCode types the command again for 2.6 s (the product's fixed pauses) before it sets the field.
@@ -198,13 +197,12 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   // SM30 (field test 2026-12-12): the read after F4 showed no popup, the next read had it.
   async function f4Answer(popupAfterMs: number | null, message?: string): Promise<void> {
     await current().page.evaluate(([ms, msg]) => {
-      const w = window as unknown as { oLS: { n: number }; posted: string[]; answeredAt: number };
+      const w = window as unknown as { oLS: { n: number }; posted: string[] };
       document.addEventListener("keydown", (e) => {
         if (e.key !== "F4") return;
         w.oLS.n++;
         w.posted.push("vkey/4");
         void fetch("/sap/bc/gui/sap/its/webgui/post", { method: "POST", body: JSON.stringify([{ post: "vkey/4/ses[0]" }]) }).then(() => {
-          w.answeredAt = Date.now();
           // The answer is drawn with the round trip: a status message, or the window a moment later.
           if (msg) {
             const m = document.createElement("span");
@@ -219,8 +217,6 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
       });
     }, [popupAfterMs, message ?? null] as const);
   }
-  /** When F4's answer came in (the page's clock, which is this machine's). */
-  const answeredAt = () => current().page.evaluate(() => (window as unknown as { answeredAt: number }).answeredAt);
 
   test("F4: the value help's window, drawn a moment after the round trip, is waited for", async () => {
     const { page, session } = await open();
@@ -233,21 +229,23 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   test("F4 that SAP answers with no window waits a moment only", async () => {
     const { session } = await open();
     await f4Answer(null);
+    const late = lateWatches(session);
     const r = await timed(() => act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    // Measured from SAP's answer: VALUE_HELP_MS (1.5 s), then one more look for a late request (0.4 s); 3.6 s seen on a
-    // 4-core machine at twice its load. The bound: the wait ends, and is not the 5 s of a request that never leaves.
-    expect(r.end - (await answeredAt())).toBeLessThan(SURE_START_MS);
+    // It looks for the window for VALUE_HELP_MS, each look a late watch of lateMs: a loaded machine makes fewer, never more.
+    expect(late.length).toBeGreaterThan(0);
+    expect(late.length).toBeLessThanOrEqual(Math.ceil(VALUE_HELP_MS / session.lateMs));
+    // And it ends: 2.7 s alone, 3.8 s after the answer seen on an overloaded machine.
+    expect(r.ms).toBeLessThan(10_000);
   });
 
   test("F4 that SAP answers with a status message in its round trip ends at once, without the wait for a window", async () => {
     const { session } = await open();
     await f4Answer(null, "No input help is available");
-    const r = await timed(() => act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" }));
-    expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    // Measured from SAP's answer, which the wait for a window would have outlasted by VALUE_HELP_MS (0.4 s seen under
-    // load, where the whole action took 1.1 s).
-    expect(r.end - (await answeredAt())).toBeLessThan(VALUE_HELP_MS);
+    const late = lateWatches(session);
+    expect(await act(inFront(session), { do: "f4", id: "ctxtZ-ORDER" })).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
+    // The message is seen at the first look: no late watch, which each look for a window begins with.
+    expect(late).toEqual([]);
   });
 
   test("a list of earlier entries over a button is closed before the click (S/4 input history, live 2026-11-23)", async () => {
@@ -558,9 +556,10 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   test("with the queue watched, typing into a field waits for no quiet period", async () => {
     const { page, session } = await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
-    // Right after an answer: the 300 ms of quiet since the last request are not waited for. Nor the lead before them,
-    // made 2 s here (100 ms in production): a wait for it is told from the two looks of a loaded machine.
-    await act(inFront(session), { do: "key", key: 0 });
+    // Right after an answer: the quiet since the last request is not waited for, nor the lead before it. Made 3 s and 2 s
+    // here (300 and 100 ms in production): a wait for either is told from the two looks of a loaded machine.
+    inFront(session).baseQuietMs = 3000;
+    await act(session, { do: "key", key: 0 });
     session.leadMs = 2000;
     expect(await act(session, { do: "set", id: "ctxtZ-ORDER", value: "4990" })).toBe("set wnd[0]/usr/ctxtZ-ORDER");
     expect(await page.locator("#F1").inputValue()).toBe("4990");
