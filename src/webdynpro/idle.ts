@@ -18,8 +18,26 @@ export const LEAD_MS = 400;
 export const QUIET_MS = 150;
 /** How long an action waits for its round trip before it says the app is still working. */
 export const IDLE_TIMEOUT_MS = 60_000;
-/** The wait an action takes by default (tests shorten it). */
-export const wdaWait = { idleMs: IDLE_TIMEOUT_MS };
+/**
+ * Waits a test shortens for its own page (none in production), so that tests on other pages can run at the same time
+ * with their waits unchanged: the round trip's timeout, a click's (act.ts CLICK_MS), and the lead after wheel turns
+ * (act.ts WHEEL_LEAD_MS).
+ */
+export interface WdaPageWaits {
+  idleMs?: number;
+  clickMs?: number;
+  wheelLeadMs?: number;
+}
+/** The wait an action takes by default (tests shorten it), and in `pages` the waits a test set for one page. */
+export const wdaWait = { idleMs: IDLE_TIMEOUT_MS, pages: new WeakMap<Page, WdaPageWaits>() };
+/** The waits a test set for the frame's page (wdaWait.pages): none in production. */
+export function wdaPageWaits(frame: Frame): WdaPageWaits {
+  try {
+    return wdaWait.pages.get(frame.page()) ?? {};
+  } catch {
+    return {};
+  }
+}
 const POLL_MS = 25;
 /** Request types that stay open while the app is idle. */
 const STREAMS = new Set(["eventsource", "websocket"]);
@@ -118,7 +136,7 @@ export function wdaMark(frame: Frame): number {
  * Waits until the frame is done after an action that began at `mark` (wdaMark before the action): "idle", or
  * the words that say it is still working after `timeoutMs`.
  */
-export async function wdaIdle(frame: Frame, mark: number, timeoutMs = wdaWait.idleMs, leadMs = LEAD_MS): Promise<string> {
+export async function wdaIdle(frame: Frame, mark: number, timeoutMs = wdaPageWaits(frame).idleMs ?? wdaWait.idleMs, leadMs = LEAD_MS): Promise<string> {
   const t = watchWda(frame.page());
   const t0 = Date.now();
   // The request may leave a moment after the click: wait for it, or for the busy indicator, as long as the lead.

@@ -5,23 +5,21 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/alv.test.ts
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
 import { wdaAlvPage } from "../helpers/webdynpro-fixtures.js";
-import { sharedChrome } from "../helpers/shared-chrome.js";
+import { concurrentTests } from "../helpers/concurrent.js";
+import { openTestPage } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 setDefaultTimeout(30_000);
 const off = policyFromEnv({ SAP_WRITE: "off" });
 
 describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
-  let browser: Browser;
-  let context: BrowserContext;
   let server: ReturnType<typeof Bun.serve>;
-  let page: Page;
   let base = "";
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/orders": wdaAlvPage(),
@@ -44,32 +42,33 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
       },
     });
     base = `http://127.0.0.1:${server.port}`;
-    browser = await sharedChrome();
-    context = await browser.newContext({ viewport: { width: 1400, height: 2400 } });
   });
-  afterAll(async () => {
-    await context?.close().catch(() => {});
+  afterAll(() => {
     server?.stop(true);
   });
 
-  const open = async (path: string) => {
-    await page?.close();
-    page = await context.newPage();
-    await page.goto(`${base}${path}?sap-client=100`);
-  };
-  const act = (raw: Record<string, unknown>) => webdynproActInFrame(page.mainFrame(), normalizeAction(raw));
+  // Each test has a context and page of its own on the shared Chrome, so the tests run at once.
+  const { test: own, current: S } = concurrentTests(() => openTestPage({ viewport: { width: 1400, height: 2400 } }), (s: { context: BrowserContext }) => s.context.close(), 30_000);
+  const page = (): Page => S().page;
+  /** The tests of a group, each on a page of its own at `path`. */
+  const on = (path: string) => (name: string, fn: () => Promise<unknown>) =>
+    own(name, async () => {
+      await page().goto(`${base}${path}?sap-client=100`);
+      await fn();
+    });
+  const act = (raw: Record<string, unknown>) => webdynproActInFrame(page().mainFrame(), normalizeAction(raw));
   /** Does the action run under SAP_WRITE=off? Judged on the page as it is, as the server does before acting. */
   const runsOff = async (raw: Record<string, unknown>) => {
     const a = normalizeAction(raw);
-    return decide(off, a, await webdynproAssessInFrame(page.mainFrame(), a)).run;
+    return decide(off, a, await webdynproAssessInFrame(page().mainFrame(), a)).run;
   };
-  const clicked = () => page.evaluate(() => (window as unknown as { __events: { type: string; dom: string; row: string | null }[] }).__events.filter((e) => e.type === "click").map((e) => e.dom));
+  const clicked = () => page().evaluate(() => (window as unknown as { __events: { type: string; dom: string; row: string | null }[] }).__events.filter((e) => e.type === "click").map((e) => e.dom));
 
   describe("the list and its toolbar", () => {
-    beforeEach(() => open("/sap/bc/webdynpro/ztest/orders"));
+    const test = on("/sap/bc/webdynpro/ztest/orders");
 
     test("read: the toolbar's controls by ALV's ids, the table with its title, rows and columns", async () => {
-      const view = (await webdynproLookInFrame(page.mainFrame(), { compact: true }))?.split("\n") ?? [];
+      const view = (await webdynproLookInFrame(page().mainFrame(), { compact: true }))?.split("\n") ?? [];
       expect(view).toContain('salv_wd_view_list  dropdown  View = "[Standard View]"  (edit)  2 options: [Standard View], Open Orders');
       expect(view).toContain("salv_wd_export  button  Export  (menu)");
       expect(view).toContain("salv_wd_settings  button  Open Settings");
@@ -79,7 +78,7 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
     });
 
     test("rows by number: a range read, the list scrolled, a row selected", async () => {
-      const r = await webdynproLookInFrame(page.mainFrame(), { id: "salv_wd_uie_table", rows: { from: 12, to: 14 } });
+      const r = await webdynproLookInFrame(page().mainFrame(), { id: "salv_wd_uie_table", rows: { from: 12, to: 14 } });
       expect(r?.split("\n")).toEqual([
         'salv_wd_uie_table  table  "Orders (30)"  rows 30 (visible 5); columns: Order | Customer | Status',
         "  row 12: 4711012 | Customer 12 | Done",
@@ -90,7 +89,7 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
       expect(await act({ do: "scroll", id: "salv_wd_uie_table", to: 12 })).toBe("scroll salv_wd_uie_table: rows 12 to 16 of 30 on show");
       expect(await runsOff({ do: "select", id: "salv_wd_uie_table", row: 13 })).toBe(true);
       expect(await act({ do: "select", id: "salv_wd_uie_table", row: 13 })).toBe("select salv_wd_uie_table row 13; idle");
-      const ev = await page.evaluate(() => (window as unknown as { __events: { type: string; row: string | null }[] }).__events.filter((e) => e.type === "click"));
+      const ev = await page().evaluate(() => (window as unknown as { __events: { type: string; row: string | null }[] }).__events.filter((e) => e.type === "click"));
       expect(ev.map((e) => e.row)).toEqual(["14"]);
     });
 
@@ -113,10 +112,10 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
   });
 
   describe("the Export As dialog (SAP-214)", () => {
-    beforeEach(() => open("/sap/bc/webdynpro/ztest/orders-export-as"));
+    const test = on("/sap/bc/webdynpro/ztest/orders-export-as");
 
     test("read: its file name, format, worksheet, Export and Cancel", async () => {
-      const view = (await webdynproLookInFrame(page.mainFrame(), { compact: true }))?.split("\n") ?? [];
+      const view = (await webdynproLookInFrame(page().mainFrame(), { compact: true }))?.split("\n") ?? [];
       expect(view).toContain('WINDOW popup1  "Export As"');
       expect(view).toContain('filename.1  field  File Name = "export_20261220_093804"  (edit)');
       expect(view).toContain("popup1/btn[0]  button  Export  (emphasized)");
@@ -134,10 +133,10 @@ describe.skipIf(!exe)("Web Dynpro ALV (SALV_WD_TABLE) in a real Chrome", () => {
   });
 
   describe("the settings dialog", () => {
-    beforeEach(() => open("/sap/bc/webdynpro/ztest/orders-settings"));
+    const test = on("/sap/bc/webdynpro/ztest/orders-settings");
 
     test("read: its tabs, the view's name, Save, OK, Cancel; the list behind it is said to be behind", async () => {
-      const view = (await webdynproLookInFrame(page.mainFrame(), { compact: true }))?.split("\n") ?? [];
+      const view = (await webdynproLookInFrame(page().mainFrame(), { compact: true }))?.split("\n") ?? [];
       expect(view).toContain('WINDOW popup1  "Settings"');
       expect(view).toContain("tabstrip  tabs  [Column Selection] | Sort | Filter | Display");
       expect(view).toContain('view_name  field  View = "My Orders"  (edit)');
