@@ -27,6 +27,7 @@ import { type InstallResult, installNativeHost, STORE_URL } from "../browser/ext
 import { type Agent, AGENT_IDS, AGENTS, type Ctx, detectAgents, type Env, type McpTarget, selectAgents, sharedSkills } from "./agents.js";
 import { addToGoose, addToJson, type Edit, type EnvEdit, gooseCommand, jsonCommand, jsonEntry, NAME, OLD_NAMES, setGooseEnv, setJsonEnv } from "./mcp-config.js";
 import { type Choice, multiSelect } from "./prompt.js";
+import { policyFromEnv } from "../core/guard.js";
 import { chosenRoute, PAIR_STEP, type RouteState, routeBlock, type WriteMode, writeMode, writesBlock } from "./route.js";
 import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
 import { type Style, style } from "./style.js";
@@ -177,6 +178,8 @@ export interface SetupResult {
   changed: number;
   /** Agents whose server could not be set up, and the extension helper when it could not be installed. */
   failed: number;
+  /** With readOnly: agents whose entry is not SAP_WRITE=off after the run (named under "Needs your attention"). */
+  writesOn: number;
 }
 
 type RunClaude = (args: string[]) => { status: number | null; stdout?: string; stderr?: string };
@@ -465,16 +468,34 @@ function readConfig(file: string): { text: string; bom: string } {
   return raw.startsWith(BOM) ? { text: raw.slice(1), bom: BOM } : { text: raw, bom: "" };
 }
 
+/**
+ * An env edit with every variable the entry does not set to another value: one it sets otherwise
+ * (SAP_BROWSER=launch) is named, and does not keep the others (SAP_WRITE=off) out.
+ */
+function editEnv(edit: (vars: Record<string, string>) => EnvEdit | undefined, vars: Record<string, string>): { e: EnvEdit | undefined; set: Record<string, string>; conflicts: { key: string; value: string }[] } {
+  const set = { ...vars };
+  const conflicts: { key: string; value: string }[] = [];
+  let e = edit(set);
+  while (e?.kind === "conflict") {
+    conflicts.push({ key: e.key, value: e.value });
+    delete set[e.key];
+    e = Object.keys(set).length ? edit(set) : { kind: "same" };
+  }
+  return { e, set, conflicts };
+}
+
+/** What to change by hand in an entry that sets a variable setup adds to another value. */
+const conflictText = (conflicts: { key: string; value: string }[], vars: Record<string, string>, file: string) =>
+  `${conflicts.map((c) => `its entry sets ${c.key}="${c.value}"; set it to "${vars[c.key]}"`).join("; ")} in ${file}`;
+
 /** Writes (or would write) the server into one agent's config. */
 function installMcp(target: McpTarget, command: string[], vars: Record<string, string>, opts: SetupOptions, show: (p: string) => string, platform: NodeJS.Platform, home: string): McpOutcome {
   let bom = "";
-  const write = (file: string, text: string, what: string, would: string): McpOutcome => {
-    if (opts.dryRun) return { status: "would-switch", text: `${would} ${show(file)}`, more: [], old: [] };
+  const write = (file: string, text: string, set: Record<string, string>): McpOutcome => {
+    if (opts.dryRun) return { status: "would-switch", text: `would add ${varsText(set)} to its entry in ${show(file)}`, more: [], old: [] };
     writeAtomic(file, bom + text);
-    return { status: "switched", text: `${what} ${show(file)}`, more: [], old: [] };
+    return { status: "switched", text: `${varsText(set)} added to its entry in ${show(file)}`, more: [], old: [] };
   };
-  const switched = `${varsText(vars)} added to its entry in`;
-  const wouldSwitch = `would add ${varsText(vars)} to its entry in`;
 
   if (target.kind === "claude") {
     const run: RunClaude = opts.claude ?? ((args) => runClaude(args, platform, home));
@@ -491,12 +512,12 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
         // and an npx start that waits on the registry gets --prefer-offline.
         const own = slow ? (info.command === "cmd" ? ["cmd", "/c", ...NPX] : NPX) : [info.command, ...info.args];
         const again = ["mcp", "add", NAME, "--scope", "user", ...envArgs, "--", ...own];
-        if (opts.dryRun) return { status: "would-switch", text: `would remove its entry and add it again with ${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} (claude mcp)`, more: [], old, write: "" };
+        if (opts.dryRun) return { status: "would-switch", text: `would remove its entry and add it again with ${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "" };
         const rm = run(["mcp", "remove", NAME, "-s", "user"]);
         const firstLine = (x: { stdout?: string; stderr?: string }) => (x.stderr || x.stdout || "").trim().split("\n")[0];
         if (rm.status !== 0) return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: claudeEnvFix(info, vars, platform), write: "", slow };
         const add = run(again);
-        if (add.status === 0) return { status: "switched", text: `${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} added to its entry (claude mcp)`, more: [], old, write: "" };
+        if (add.status === 0) return { status: "switched", text: `${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} added to its entry (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "" };
         return { status: "failed", text: `removed its entry, but claude mcp add failed (${firstLine(add)}); run: claude ${again.join(" ")}`, more: [], old };
       }
       return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: lacks ? claudeEnvFix(info, vars, platform) : undefined, write: info ? (info.env.SAP_WRITE ?? "") : null, slow };
@@ -519,14 +540,10 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     if (present === "yes") {
       const has = writeOf(codexSetEnv(text, { SAP_WRITE: PROBE }));
       const slow = slowStart(codexCommand(text), `codex mcp remove ${NAME}`);
-      const e = Object.keys(vars).length ? codexSetEnv(text, vars) : ({ kind: "same" } as const);
-      if (e.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old, write: has, slow };
-      const env =
-        e.kind === "conflict"
-          ? `its entry sets ${e.key}="${e.value}"; set it to "${vars[e.key]}" in ${show(file)}`
-          : e.kind === "error"
-            ? `${show(file)} ${e.reason}; add ${Object.entries(vars).map(([k, v]) => `${k} = "${v}"`).join(", ")} to its env by hand`
-            : undefined;
+      const { e, set, conflicts } = Object.keys(vars).length ? editEnv((v) => codexSetEnv(text, v), vars) : { e: { kind: "same" } as EnvEdit, set: {} as Record<string, string>, conflicts: [] };
+      const named = conflicts.length ? conflictText(conflicts, vars, show(file)) : undefined;
+      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, write: set.SAP_WRITE ?? has, slow };
+      const env = e?.kind === "error" ? `${show(file)} ${e.reason}; add ${Object.entries(vars).map(([k, v]) => `${k} = "${v}"`).join(", ")} to its env by hand` : named;
       return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, write: has, slow };
     }
     if (present === "unsure") return { status: "failed", text: `${show(file)} names "${NAME}" in a form setup does not read; check it, or add this table by hand:`, more: table.trim().split("\n").map((l) => `    ${l}`), old };
@@ -564,12 +581,13 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     let env: string | undefined;
     if (edit.missingEnv.length) {
       const wanted = Object.fromEntries(edit.missingEnv);
-      const e = target.kind === "json" ? setJsonEnv(text, target.key, wanted, target.comments, { envKey, opencode: target.shape === "opencode" }) : setGooseEnv(text, wanted);
-      if (e?.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old, write: has, slow };
+      const { e, set, conflicts } = editEnv((v) => (target.kind === "json" ? setJsonEnv(text, target.key, v, target.comments, { envKey, opencode: target.shape === "opencode" }) : setGooseEnv(text, v)), wanted);
+      const named = conflicts.length ? conflictText(conflicts, wanted, show(file)) : undefined;
+      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, write: set.SAP_WRITE ?? has, slow };
       const add = target.kind === "yaml" ? edit.missingEnv.map(([k, v]) => `${k}: ${v}`).join(", ") : edit.missingEnv.map(([k, v]) => `"${k}": "${v}"`).join(", ");
       env =
-        e?.kind === "conflict"
-          ? `its entry sets ${e.key}="${e.value}"; set it to "${wanted[e.key]}" in ${show(file)}`
+        e?.kind === "same"
+          ? named
           : e?.kind === "error" && target.kind === "json"
             ? `${show(file)} ${e.reason}; add ${add} to its "${envKey}" by hand`
             : `add ${add} under ${envKey} in ${show(file)}`;
@@ -597,6 +615,16 @@ function skillsText(r: FolderResult, canonical: string, show: (p: string) => str
     return `${which} ${dryRun ? "would be " : ""}${state} in ${dir}${linked}`;
   };
   return [...by.entries()].map(([s, n]) => phrase(s, n)).join("; ");
+}
+
+/** Whether an entry's SAP_WRITE makes its server read-only; null (not read) and "" (the default, on) do not. */
+function isOff(write: string | null | undefined): boolean {
+  if (!write?.trim()) return false;
+  try {
+    return policyFromEnv({ SAP_WRITE: write }).write === "off";
+  } catch {
+    return false;
+  }
 }
 
 /** One agent's part in the run. */
@@ -676,8 +704,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
     }
     try {
       const m = installMcp(target, command, vars, opts, show, platform, home);
-      // Written (or would be) with every variable: its write mode is the one just set.
-      if (vars.SAP_WRITE && ["added", "switched", "would", "would-switch"].includes(m.status)) m.write = vars.SAP_WRITE;
+      // A new entry (or one that would be) has every variable: its write mode is the one just set. A changed entry says its own.
+      if (vars.SAP_WRITE && ["added", "would"].includes(m.status)) m.write = vars.SAP_WRITE;
       mcp.set(a.id, m);
     } catch (e) {
       mcp.set(a.id, { status: "failed", text: `could not write its config: ${(e as Error).message}`, more: [], old: [] });
@@ -729,7 +757,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
   const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
-  return { lines, changed, failed };
+  const writesOn = opts.readOnly && withMcp ? rows.filter((r) => r.m && r.m.status !== "failed" && !isOff(r.m.write)).length : 0;
+  return { lines, changed, failed, writesOn };
 }
 
 interface Render {
@@ -1044,6 +1073,7 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
   const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, readOnly, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
-  // A script or CI sees that an agent it asked for was not set up (the lines above say which, and what to do).
-  return r.failed ? 1 : 0;
+  // A script or CI sees that an agent it asked for was not set up, or kept writes on under read-only
+  // (the lines above say which, and what to do).
+  return r.failed || r.writesOn ? 1 : 0;
 }

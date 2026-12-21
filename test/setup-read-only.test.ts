@@ -104,6 +104,56 @@ describe("setup --read-only", () => {
     expect(r.lines).toContain("! Entries without SAP_WRITE=off that setup does not change:");
     expect(r.lines).toContain(`    Cursor: its entry sets SAP_WRITE="on"; set it to "off" in ${join("~", ".cursor", "mcp.json")}`);
     expect(r.lines).toContain("  • Cursor  on (SAP_WRITE=on)");
+    expect(r.writesOn).toBe(1);
+  });
+
+  test("--extension --read-only: an entry with another SAP_BROWSER still gets SAP_WRITE=off; only SAP_BROWSER is named", () => {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    const cursor = join(home, ".cursor", "mcp.json");
+    const codex = join(home, ".codex", "config.toml");
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", env: { SAP_BROWSER: "launch" } } } }, null, 2));
+    writeFileSync(codex, '[mcp_servers.sap-ui-automation]\ncommand = "npx"\nenv = { SAP_BROWSER = "launch" }\n');
+    const r = setup({ dryRun: false, only: ["cursor", "codex"], cwd, onPath: none, skills: false, readOnly: true, extension: true, installHelper: () => ({ hostDir: "/h", launcher: "/h/x", registered: ["x"] }) }, {}, "linux", home);
+    expect(JSON.parse(readFileSync(cursor, "utf8")).mcpServers["sap-ui-automation"].env).toEqual({ SAP_BROWSER: "launch", SAP_WRITE: "off" });
+    expect(readFileSync(codex, "utf8")).toContain('env = { SAP_BROWSER = "launch", SAP_WRITE = "off" }');
+    expect(r.lines).toContain(`    Cursor: its entry sets SAP_BROWSER="launch"; set it to "extension" in ${join("~", ".cursor", "mcp.json")}`);
+    expect(r.lines).toContain(`    Codex: its entry sets SAP_BROWSER="launch"; set it to "extension" in ${join("~", ".codex", "config.toml")}`);
+    expect(r.lines).toContain("  • Codex, Cursor  off (SAP_WRITE=off): read-only");
+    expect(r.writesOn).toBe(0);
+  });
+
+  test("--extension --read-only: SAP_WRITE=on blocks neither SAP_BROWSER nor the Writes block's truth", () => {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    const cursor = join(home, ".cursor", "mcp.json");
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", env: { SAP_WRITE: "on" } } } }, null, 2));
+    const r = setup({ dryRun: false, only: ["cursor"], cwd, onPath: none, skills: false, readOnly: true, extension: true, installHelper: () => ({ hostDir: "/h", launcher: "/h/x", registered: ["x"] }) }, {}, "linux", home);
+    expect(JSON.parse(readFileSync(cursor, "utf8")).mcpServers["sap-ui-automation"].env).toEqual({ SAP_WRITE: "on", SAP_BROWSER: "extension" });
+    expect(r.lines).toContain(`    Cursor: its entry sets SAP_WRITE="on"; set it to "off" in ${join("~", ".cursor", "mcp.json")}`);
+    expect(r.lines).toContain("  • Cursor  on (SAP_WRITE=on)");
+    expect(r.writesOn).toBe(1);
+  });
+
+  test("--yes --read-only exits 1 when an agent keeps writes on, 0 when every entry is read-only", async () => {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    const cursor = join(home, ".cursor", "mcp.json");
+    const run = (args: string[]) => setupCommand(args, { out: () => {}, tty: false, home, env: {}, platform: "linux", options: { cwd, onPath: none, skills: false, only: ["cursor"] } });
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", env: { SAP_WRITE: "on" } } } }));
+    expect(await run(["cursor", "--yes", "--read-only"])).toBe(1);
+    expect(await run(["cursor", "--yes"])).toBe(0);
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx" } } }));
+    expect(await run(["cursor", "--yes", "--read-only"])).toBe(0);
+    expect(await run(["cursor", "--yes", "--read-only"])).toBe(0);
+  });
+
+  test("Claude Code: an entry that is not setup's own keeps writes on under --read-only, and the run exits 1", async () => {
+    const other = "sap-ui-automation:\n  Scope: User config (available in all your projects)\n  Status: ✓ Connected\n  Type: stdio\n  Command: npx\n  Args: -y sap-ui-automation\n  Environment:\n    SAP_SYSTEM=ABC\n\nTo remove this server, run: claude mcp remove \"sap-ui-automation\" -s user\n";
+    const claude = (args: string[]) => ({ status: args[1] === "get" ? (args[2] === "sap-ui-automation" ? 0 : 1) : 0, stdout: args[1] === "get" ? other : "" });
+    const r = setup({ dryRun: false, only: ["claude-code"], cwd, onPath: (c) => c === "claude", claude, skills: false, readOnly: true }, {}, "linux", home);
+    expect(r.failed).toBe(0);
+    expect(r.writesOn).toBe(1);
+    const code = await setupCommand(["claude-code", "--yes", "--read-only"], { out: () => {}, tty: false, home, env: {}, platform: "linux", options: { cwd, onPath: (c) => c === "claude", claude, skills: false } });
+    expect(code).toBe(1);
   });
 
   test("Claude Code: setup's own entry is added again with SAP_WRITE=off; another entry gets the command to run", () => {

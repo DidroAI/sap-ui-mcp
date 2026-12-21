@@ -120,7 +120,7 @@ Names given on the command line win over both.
 | `--no-skills` | the MCP server only |
 | `--no-mcp` | the skills only |
 | `--extension` | through the Chrome extension: new entries get `SAP_BROWSER=extension`, an existing entry of ours is switched to it (see below), and the extension's helper is installed too |
-| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed |
+| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1 |
 
 It prints a short summary, the agents grouped by what they got:
 
@@ -142,6 +142,10 @@ next steps, numbered. `--verbose` prints one line per agent instead of the
 groups, with its config file and skills folder, and the skills' old names
 removed in each folder.
 
+Setup exits with 1 when an agent it was asked for was not set up, or, with
+`--read-only`, when an agent's entry is not `SAP_WRITE=off` after the run
+(the Writes block and "Needs your attention" name it); otherwise with 0.
+
 Colour (a green ✓, a yellow !, dim secondary text) is used only when the
 output is a terminal and `NO_COLOR` is not set; the text is the same
 without it.
@@ -153,9 +157,11 @@ in Codex's `config.toml` gets `SAP_BROWSER=extension` added to its env and
 is reported as switched to the extension. Nothing else in the entry or the
 file changes: its command, its other variables and fields, the other
 servers. A Goose entry gets it when its `envs` is empty (`envs: {}`, as
-setup writes it). An entry that sets `SAP_BROWSER` to another value, a Goose
-entry with other variables, and an entry in a form setup does not read are
-left as they are and named under "Needs your attention", with what to add.
+setup writes it). A variable the entry sets to another value is not changed
+and is named under "Needs your attention"; the other variables still go in
+(with `--extension --read-only`, an entry with `SAP_BROWSER=launch` still
+gets `SAP_WRITE=off`). A Goose entry with other variables and an entry in a
+form setup does not read are left as they are and named, with what to add.
 
 Claude Code's entry is read with `claude mcp get sap-ui-automation`.
 `claude mcp` cannot change an entry. When the entry is the one setup writes
