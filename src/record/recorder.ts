@@ -647,6 +647,7 @@ export class Recorder {
     if (!(await lstat(dir)).isDirectory()) return;
     await atomicWrite(join(dir, `step-${n}.png`), png);
     step.shot = `${basename(dir)}/step-${n}.png`;
+    if (masker().on) step.shotMask = masker().listHash;
   }
 
   /** The cells that name row `n` of a grid or table now, read as a replay reads them. `checked`: the column a check reads, no part of the name. */

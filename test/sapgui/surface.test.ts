@@ -328,10 +328,11 @@ describe("sapgui surface", () => {
     await expect(d.act({ do: "key", key: "Alt+Q" })).rejects.toThrow('key needs "key"');
   });
 
-  test("screenshot", async () => {
-    const { surface: s } = surface();
+  test("screenshot: the host is asked where the password fields are", async () => {
+    const { surface: s, asked } = surface();
     const d = await s.open((await s.discover())[0]!);
     expect((await d.screenshot()).toString()).toBe("PNG");
+    expect(asked.at(-1)).toMatchObject({ op: "screenshot", params: { mask: "secret" } });
   });
 });
 

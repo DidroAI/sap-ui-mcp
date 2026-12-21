@@ -412,6 +412,12 @@ checks.
 Returns: one image content item (`image/png`, base64). On SAP GUI for
 Windows the window must not be minimized.
 
+Password fields are boxed black, and so are the fields that
+`SAP_MASK_FIELDS` lists, with their values elsewhere on the screen
+([Security](../security.md#screenshots)). With a list, a line of text after
+the image says what can still show. Where boxing is not possible, there is
+no image and the answer says why.
+
 ## sap_history
 
 Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). The session's recent actions on this server, oldest first, each with what

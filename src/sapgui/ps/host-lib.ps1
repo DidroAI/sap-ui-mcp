@@ -1580,11 +1580,68 @@ function Toolbar-Act($o, $a) {
 
 # ---- screenshot -----------------------------------------------------------------
 
+# What a screenshot may box, with where it is on screen (src/sapgui/mask.ts picks and draws the boxes): every
+# password field; with a list (SAP_MASK_FIELDS, mask "all"), every field and text with its name, tooltip, label and
+# text, and each grid's and tree's column names and titles. A password's content is never read.
+$MASK_TYPES = @{ GuiTextField = 1; GuiCTextField = 1; GuiPasswordField = 1; GuiComboBox = 1; GuiLabel = 1; GuiTitlebar = 1; GuiStatusbar = 1; GuiButton = 1; GuiCheckBox = 1; GuiRadioButton = 1; GuiBox = 1 }
+function Mask-Walk($o, [bool]$all, $list) {
+  $t = [string](T $o 'Type')
+  if ($t -eq 'GuiPasswordField' -or ($all -and ($MASK_TYPES.ContainsKey($t) -or $t -eq 'GuiShell' -or $t -eq 'GuiTab'))) {
+    $n = @{ id = Rel ([string](T $o 'Id')); type = $t; name = [string](T $o 'Name')
+      left = [int](T $o 'ScreenLeft'); top = [int](T $o 'ScreenTop'); width = [int](T $o 'Width'); height = [int](T $o 'Height') }
+    if ($all -and $t -ne 'GuiShell') {
+      $n.tip = [string](T $o 'Tooltip')
+      $lab = T $o 'LeftLabel'
+      if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+      if ($t -ne 'GuiPasswordField') { $n.text = [string](T $o 'Text') }
+    }
+    if ($t -eq 'GuiShell') {
+      $st = [string](T $o 'SubType')
+      $n.subType = $st
+      $cols = New-List; $titles = New-List
+      if ($st -eq 'GridView') {
+        foreach ($c in (Strings (T $o 'ColumnOrder'))) { [void]$cols.Add($c); [void]$titles.Add([string](T $o 'GetDisplayedColumnTitle' @($c))) }
+      } elseif ($st -eq 'Tree') {
+        foreach ($c in (Strings (T $o 'GetColumnNames'))) { [void]$cols.Add($c); [void]$titles.Add([string](T $o 'GetColumnTitleFromName' @($c))) }
+      }
+      $n.columns = $cols; $n.titles = $titles
+    }
+    [void]$list.Add($n)
+    if ($MASK_TYPES.ContainsKey($t)) { return }
+  }
+  # A field has no children: not asked.
+  if ($MASK_TYPES.ContainsKey($t)) { return }
+  $kids = T $o 'Children'
+  if ($null -eq $kids) { return }
+  $count = [int](T $kids 'Count')
+  for ($i = 0; $i -lt $count; $i++) { Mask-Walk (G $kids 'ElementAt' @($i)) $all $list }
+}
+
 function Op-Screenshot($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
   $w = T $ses 'ActiveWindow'
   if ($null -eq $w) { $w = G $ses 'FindById' @('wnd[0]') }
+  # Rel cuts this session's prefix, not the one the host's last request left (another session's).
+  $script:prefix = [string](T $ses 'Id') + '/'
+  $mask = $null
+  if ($req['mask']) {
+    $controls = New-List
+    Mask-Walk $w ([string]$req['mask'] -eq 'all') $controls
+    $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
+    if ([string]$req['mask'] -eq 'all') {
+      # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
+      $win.title = [string](T $w 'Text')
+      $kids = T $w 'Children'
+      if ($null -ne $kids) {
+        for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
+          $y = [int](T (G $kids 'ElementAt' @($i)) 'ScreenTop')
+          if ($y -gt $win.top -and (-not $win.ContainsKey('inner') -or $y -lt $win.inner)) { $win.inner = $y }
+        }
+      }
+    }
+    $mask = @{ window = $win; controls = $controls }
+  }
   [string]$file = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'sap-ui-automation-' + [guid]::NewGuid().ToString('N') + '.png')
   $ret = G $w 'HardCopy' @($file, 2)   # 2 = PNG
   $path = $file
@@ -1604,7 +1661,9 @@ function Op-Screenshot($req) {
       $bytes = $out.ToArray()
     }
   } finally { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
-  @{ png = [System.Convert]::ToBase64String($bytes) }
+  $res = @{ png = [System.Convert]::ToBase64String($bytes) }
+  if ($null -ne $mask) { $res.mask = $mask }
+  $res
 }
 
 # ---- doctor -----------------------------------------------------------------------

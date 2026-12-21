@@ -105,6 +105,8 @@ const step = z.object({
   screen: z.string().optional(),
   /** Trace only: a screenshot of the screen the action led to, a path relative to the test file. */
   shot: z.string().optional(),
+  /** Trace only, with SAP_MASK_FIELDS: a hash of the list `shot` was boxed by. Under another list the trace page leaves the picture out. */
+  shotMask: z.string().optional(),
   /** Trace only: the SDK line that repeats this action. */
   code: z.string().optional(),
   /** A person did this step (a person recording): it had already happened, so the guard did not decide it. `risk` is advice. */

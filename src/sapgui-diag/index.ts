@@ -51,6 +51,11 @@ import { askRouter, clientName, healthLine, routerAddress, routerChecks, routerI
 import { lookControl } from "./rows.js";
 import { MAYBE_REQUEST_MS, Traffic, type WaitOptions, waitNote, waitOptions } from "./traffic.js";
 import { fileURLToPath } from "node:url";
+import { masker } from "../core/mask.js";
+
+/** With a list there is no picture: this method has no rectangles to box a listed field with. */
+export const DIAG_MASK_REFUSAL =
+  "No screenshot: SAP_MASK_FIELDS is set, and this SAP GUI session is read from its network traffic (DIAG), which gives no field positions to box listed fields with. Read the screen with sap_look.";
 
 export { cellPoint } from "./geometry.js";
 export { CAPTURE_WARNING, Capture } from "./hub.js";
@@ -2193,6 +2198,9 @@ export class DiagDriver implements Driver {
   }
 
   async screenshot(): Promise<Buffer> {
+    // Read from the traffic, the screen has no control rectangles to box listed fields with. SAP GUI draws a
+    // password as asterisks.
+    if (masker().on) throw new ActionError(DIAG_MASK_REFUSAL);
     const wins = await this.windows(this.screen());
     const r = await this.host.request<{ png: string }>("screenshot", { session: wins[0]?.hwnd }, READ_TIMEOUT_MS);
     return Buffer.from(r.png, "base64");

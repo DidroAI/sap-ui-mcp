@@ -21,6 +21,7 @@
  * MASKED is never a value either: `normalizeAction` refuses an action that holds it, and so does every driver's `act`
  * (`watch`), whether a list is set or not. A recording keeps a variable in its place (record/format.ts `maskTest`).
  */
+import { createHash } from "node:crypto";
 import { legendColumns } from "./reads.js";
 import { type Action, ActionError, type Driver } from "./types.js";
 
@@ -137,6 +138,8 @@ export class Masker {
   private readonly fields = new Set<string>();
   /** Ids seen on a line whose label is listed: an action on them types a listed value. */
   private readonly ids = new Set<string>();
+  /** Fiori charts seen, by id: does their data have a listed property? */
+  private readonly charts = new Map<string, boolean>();
   private readonly learned = new Set<string>();
   /** The learned values by their first 3 characters, longest first: one look per word start, however many there are. */
   private readonly byStart = new Map<string, string[]>();
@@ -157,6 +160,11 @@ export class Masker {
   /** Is anything listed? Without a list the masker returns what it is given. */
   get on(): boolean {
     return this.entries.length > 0;
+  }
+
+  /** Which list this is, without its entries: a picture boxed by another list is not taken for one of this. */
+  get listHash(): string {
+    return createHash("sha256").update([...this.entries].sort().join("\n")).digest("hex").slice(0, 16);
   }
 
   private hit(name: string): boolean {
@@ -259,7 +267,7 @@ export class Masker {
    * The text with every learned value hidden, as a whole word (not inside a longer number or word). In a caption only
    * values with a digit or of several words: a one-word value ("Complete") is also a word of field names ("Complete dlv.").
    */
-  private hideLearned(text: string, caption = false): string {
+  private hideLearned(text: string, caption = false, spare = true): string {
     if (!this.learned.size || text.length < LEARN_MIN) return text;
     let out = "";
     let from = 0;
@@ -270,7 +278,7 @@ export class Masker {
       const v = known.find((x) => text.startsWith(x, i) && !WORD.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
-      places ??= Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]);
+      places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
       if (places.some(([a, b]) => a <= i && i + v.length <= b)) continue;
       out += text.slice(from, i) + MASKED;
       from = i + v.length;
@@ -294,6 +302,19 @@ export class Masker {
   /** Does this text hold a value that is hidden (for a sink that cannot replace it, such as a picture)? */
   hides(text: string): boolean {
     return this.on && this.text(text) !== text;
+  }
+
+  /**
+   * Does a text drawn on the screen hold a learned value? For a screenshot's boxes (browser/mask.ts, sapgui/mask.ts):
+   * nobody acts by a picture, so ids and row numbers are not spared.
+   */
+  holds(text: string | undefined, caption = false): boolean {
+    return this.on && !!text && this.hideLearned(text, caption, false) !== text;
+  }
+
+  /** Does this Fiori chart show a listed property? undefined: no view gave its data. */
+  chart(id: string): boolean | undefined {
+    return this.charts.get(id.toLowerCase());
   }
 
   /** Reads a view only to learn its listed values and ids; the view itself is left as it is (a driver's look). */
@@ -535,7 +556,11 @@ export class Masker {
     const chart = after.indexOf(" data: ");
     if (chart >= 0) {
       const names = after.slice(chart).split(/[^\w=]/).filter((p) => p.includes("=")).map((p) => p.slice(0, p.indexOf("=")));
-      return names.some((n) => this.listedColumn(n, n)) ? [cap(prefix + id), val(`${after.slice(0, chart)} data: ${MASKED}`)] : [cap(prefix + id), val(after)];
+      const listed = names.some((n) => this.listedColumn(n, n));
+      // For a screenshot, which draws the values as the chart's labels. Its labels alone do not say what they show.
+      if (names.length) this.charts.set(id.toLowerCase(), listed);
+      else this.charts.delete(id.toLowerCase());
+      return listed ? [cap(prefix + id), val(`${after.slice(0, chart)} data: ${MASKED}`)] : [cap(prefix + id), val(after)];
     }
     const byLabel = this.listedLabel(this.fioriLabel(after, before));
     const from = lab ? lab[0].length : 0;
@@ -976,7 +1001,10 @@ export function setMasker(m: Masker): void {
   currentKey = m.entries.join(",");
 }
 
-/** A tool's answer with its texts and its data masked; images (screenshots) as they are (SAP-38 covers them). */
+/** With a list, beside each screenshot: what its boxes may miss. */
+export const SHOT_LIMIT = "Listed fields and their values are boxed black. Outside its own field a value under 3 characters, or written another way, can still show.";
+
+/** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
   const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: m.text(c.text) } : c)) : r.content;
