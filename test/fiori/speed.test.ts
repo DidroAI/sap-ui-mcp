@@ -4,19 +4,28 @@
  * read gives that read again. Each gain keeps the reads as late as before: the wait still runs when the autowaiter did
  * not say idle, the read runs again when anything changed, was pending, or could not be told, and after every action.
  * Synthetic: fake tabs and the UI5 stand-in (fiori-fixtures); the real DOM is in fiori/speed-chrome.test.ts.
+ * On the fake clock: the waits take no real time, and a time measured (a phase, a settle, a press) is the one the code
+ * took by its own timers, not what a loaded runner added, so the upper bounds hold there too (Windows CI failed 2 of
+ * 8 runs on the phases' order when timers came late).
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { Phases } from "../../src/core/phases.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5Idle } from "../../src/fiori/ui5.js";
 import { ui5Settle } from "../../src/fiori/watch.js";
+import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;
 afterEach(removePage);
+useFakeClock();
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+beforeEach(() => {
+  delete g.__sapMcpInput;
+});
 
 describe("Phases: each phase's own time", () => {
   test("a phase inside another counts once; since leaves out the phases before it", async () => {

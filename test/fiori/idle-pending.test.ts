@@ -2,13 +2,20 @@
  * A change typed into a draft that the app has not sent yet is waited for before the page is read (bench
  * 2026-12-07, MD-02/MD-05: checkboxes nobody touched read as flipped, then flipped back, after Enter on a field of
  * a draft); changes an app holds until Save (unsent and the same for 1 s) are waited for once, not on every call.
- * Synthetic UI5 (fiori-fixtures).
+ * Synthetic UI5 (fiori-fixtures), on the fake clock: the product's own waits take no real time, and the times measured
+ * are those the wait took by its own timers, so the upper bounds hold on a loaded machine too.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ui5Idle } from "../../src/fiori/ui5.js";
+import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 afterEach(removePage);
+useFakeClock();
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+beforeEach(() => {
+  delete (globalThis as { __sapMcpInput?: unknown }).__sapMcpInput;
+});
 
 function withModel(pendingUntil: number, changes: { v: unknown } = { v: { "Order('1')": { Note: "x" } } }) {
   installPage([]);
