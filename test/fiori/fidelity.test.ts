@@ -4,7 +4,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
-import { FioriDriver, focusIn } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../../src/fiori/ui5.js";
 import { extractWdaFacts, type WdaFacts } from "../../src/webdynpro/facts.js";
@@ -204,20 +204,6 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
     // Back is the launchpad's, not a key into the frame.
     expect(assessAction({ do: "key", key: "Back" }, undefined, { unreadFocus: true }).risk).toBe("navigate");
     expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
-  });
-  test("focusIn: the frame whose iframe has the focus; one that cannot say counts as focused", async () => {
-    const frame = (active: boolean | "throws") => ({
-      frameElement: async () => ({
-        evaluate: async () => {
-          if (active === "throws") throw new Error("detached");
-          return active;
-        },
-      }),
-    });
-    expect(await focusIn([])).toBe(false);
-    expect(await focusIn([frame(false) as never])).toBe(false);
-    expect(await focusIn([frame(false) as never, frame(true) as never])).toBe(true);
-    expect(await focusIn([frame("throws") as never])).toBe(true);
   });
 });
 

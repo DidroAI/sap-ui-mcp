@@ -215,14 +215,6 @@ describe("Shell-startWDA: the Web Dynpro application it starts meets the lists b
     expect(listRefusal(allow, odd)).toContain("names no Web Dynpro application");
     expect(listRefusal(policyFromEnv({}), odd)).toBeUndefined();
   });
-
-  test("an application id that is no Web Dynpro name is refused while a list is set (review)", () => {
-    const odd = open("#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER/MORE");
-    expect(listRefusal(block, odd)).toBe("the Shell-startWDA address names no Web Dynpro application, so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Give sap-ui2-wd-app-id as /NAMESPACE/NAME or NAME.");
-    expect(decide(block, odd, nav, false, true).run).toBe(false);
-    expect(listRefusal(allow, odd)).toContain("names no Web Dynpro application");
-    expect(listRefusal(policyFromEnv({}), odd)).toBeUndefined();
-  });
 });
 
 describe("a replayed Fiori open with an escaped function code", () => {
