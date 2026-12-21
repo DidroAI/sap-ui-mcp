@@ -1,0 +1,180 @@
+/**
+ * error-context.md (SAP-42): a failed test or replay leaves one file an agent can fix it from; the trace page shows
+ * the error and drift. Synthetic sessions only (FakeSap): no SAP system, values made up.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { policyFromEnv } from "../src/core/guard.js";
+import { replayCommand } from "../src/record/cli.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
+import { fileKey, fullPath, receiptsDir } from "../src/record/receipts.js";
+import { testCommand } from "../src/runner/cli.js";
+import { configFor } from "../src/runner/config.js";
+import { errorContextMarkdown, NO_WORKAROUND } from "../src/runner/error-context.js";
+import { runTests } from "../src/runner/run.js";
+import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
+const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
+const head = `import { expect, test } from ${RUNNER};\n`;
+
+async function project(files: Record<string, string>): Promise<string> {
+  const dir = await tmp("sap-errctx-");
+  for (const [p, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, p)), { recursive: true });
+    await writeFile(join(dir, p), text);
+  }
+  return dir;
+}
+
+async function cli(dir: string, argv: string[] = [], fake = new FakeSap()) {
+  const lines: string[] = [];
+  const code = await testCommand(argv, { cwd: dir, surfaces: [fake], print: (l) => lines.push(l) });
+  return { code, out: lines.join("\n"), fake };
+}
+
+const CHECK = `${head}
+test("shows the sold-to party", async ({ sap }) => {
+  await sap.okcode("/nZA03");
+  await sap.set("ctxtZORD-VBELN", "5000");
+  await sap.key(0);
+  await expect(sap.field("ZORD-KUNNR")).toHaveValue("9999");
+});
+test("passes", async ({ sap }) => {
+  await sap.okcode("/nZA03");
+});
+`;
+
+describe("a failed runner test", () => {
+  test("a check: error-context.md next to the trace, with the error, the line, expected and actual, the screen, the last SDK lines, SAP_WRITE and the next call; the list prints its path", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 200, use: { write: "off" } }), "orders.sap.ts": CHECK });
+    const { code, out } = await cli(dir);
+    expect(code).toBe(1);
+    const r = await runTests({ config: await configFor(dir), surfaces: [new FakeSap()] });
+    const failed = r.tests.find((t) => t.status === "failed");
+    const passed = r.tests.find((t) => t.status === "passed");
+    expect(failed?.errorContext).toBe(join(dirname(failed?.trace as string), "error-context.md"));
+    expect(passed?.errorContext).toBeUndefined();
+    expect(existsSync(join(dirname(passed?.trace as string), "error-context.md"))).toBe(false);
+    expect(out).toMatch(/error context: .*shows-the-sold-to-party[/\\]error-context\.md/);
+    const md = await readFile(failed?.errorContext as string, "utf8");
+    expect(md).toStartWith("# Failed: orders.sap.ts › shows the sold-to party\n");
+    expect(md).toMatch(/- File: orders\.sap\.ts:\d+:\d+/);
+    expect(md).toContain("- Failed at: check");
+    expect(md).toContain("- SAP_WRITE: off");
+    expect(md).toContain('- Expected: expect(control ZORD-KUNNR).toHaveValue("9999")');
+    expect(md).toMatch(/- Actual: .*2200/);
+    expect(md).toContain("## Screen at the failure");
+    expect(md).toContain('- `await sap.set("ctxtZORD-VBELN", "5000");`');
+    expect(md).toContain("`sap-ui-automation look`");
+    expect(md).toContain("`sap-ui-automation test orders.sap.ts --grep 'shows the sold-to party'`");
+    expect(md).toContain(NO_WORKAROUND);
+  });
+
+  test("drift: the lock's screen as expected, the screen now as actual, and --update-locks only if the new screen is right", async () => {
+    const SHOW = `${head}test("shows order 5000", async ({ sap }) => {\n  await sap.step("Display", async () => {\n    await sap.okcode("/nZA03");\n    await sap.set("ctxtZORD-VBELN", "5000");\n    await sap.key(0);\n  });\n});\n`;
+    const dir = await project({ "orders.sap.ts": SHOW });
+    expect((await cli(dir)).code).toBe(0);
+    const informing = new FakeSap();
+    informing.popupsFor.set("5000", [{ title: "Information", text: "Order has a delivery block" }]);
+    const r = await runTests({ config: await configFor(dir), surfaces: [informing] });
+    const md = await readFile(r.tests[0]?.errorContext as string, "utf8");
+    expect(md).toContain("- Failed at: drift from the lock (landing)");
+    expect(md).toContain('sap.step "Display", action 3: `await sap.key(0);`');
+    expect(md).toMatch(/- Expected: ZA03 /);
+    expect(md).toMatch(/- Actual: .*popup/);
+    expect(md).toContain("If this screen is right now");
+    expect(md).toContain("--update-locks");
+  });
+
+  test("refused by the guard (a blocked transaction): says so, never suggests another way or SAP_WRITE=on; a PREPARED test writes none", async () => {
+    const dir = await project({
+      "a.sap.ts": `${head}test("blocked", { use: { blockTcodes: ["ZA03"] } }, async ({ sap }) => { await sap.okcode("/nZA03"); });\ntest("prepared", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
+    });
+    const fake = new FakeSap();
+    const orders = fake.orders.size;
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
+    expect(r.tests.map((t) => t.status)).toEqual(["failed", "prepared"]);
+    expect(r.tests[0]?.error?.name).toBe("Refused");
+    const md = await readFile(r.tests[0]?.errorContext as string, "utf8");
+    expect(md).toContain("- Failed at: refused by the guard");
+    expect(md).not.toContain("SAP_WRITE=on");
+    expect(md).toContain(NO_WORKAROUND);
+    expect(r.tests[1]?.errorContext).toBeUndefined();
+    // The file is written after the run: the save was never sent.
+    expect(fake.orders.size).toBe(orders);
+  });
+
+  test("the HTML report links it, and the trace page shows the error and drift above the steps", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 200, reporter: [["html", {}]] }), "orders.sap.ts": CHECK });
+    await cli(dir);
+    const report = await readFile(join(dir, "sap-results", "index.html"), "utf8");
+    expect(report).toContain(">error context</a>");
+    const r = await runTests({ config: await configFor(dir), surfaces: [new FakeSap()] });
+    const trace = r.tests.find((t) => t.status === "failed")?.trace as string;
+    const page = await readFile(trace.replace(/\.json$/, ".html"), "utf8");
+    expect(page).toContain('<section class="failure failed" id="failure"><h2>Failed');
+    expect(page).toContain("expect(control ZORD-KUNNR).toHaveValue(&quot;9999&quot;)");
+    expect(page).toContain("error-context.md");
+    const okPage = await readFile((r.tests.find((t) => t.status === "passed")?.trace as string).replace(/\.json$/, ".html"), "utf8");
+    expect(okPage).not.toContain('class="failure');
+  });
+});
+
+describe("the markdown", () => {
+  test("SAP text cannot close its code fence or add a heading", () => {
+    const md = errorContextMarkdown({ title: "t", where: "check", error: "e", screen: "line\n````\n# Injected\n```", next: ["n"] });
+    const fence = /^(`{3,})text$/m.exec(md.slice(md.indexOf("## Screen")))?.[1] as string;
+    expect(fence.length).toBeGreaterThan(4);
+    const lines = md.slice(md.indexOf("## Screen")).split("\n");
+    expect(lines.filter((l) => l === `${fence}text`)).toHaveLength(1);
+    expect(lines.filter((l) => l === fence)).toHaveLength(1);
+    expect(lines.indexOf(fence)).toBeGreaterThan(lines.indexOf("# Injected"));
+  });
+});
+
+/** A synthetic recording on FakeSap: display order 5000 and check its sold-to party. */
+function recording(kunnr: string): SapTest {
+  return {
+    format: FORMAT,
+    name: "Display order",
+    recorded: { at: "2026-12-01T10:00:00.000Z", by: "test", surface: "webgui", system: "ABA", client: "800" },
+    start: { transaction: "ZA03" },
+    variables: {},
+    steps: [
+      { action: { do: "okcode", value: "/nZA03" }, risk: "navigate", after: { transaction: "ZA03" } },
+      { action: { do: "set", id: "ctxtZORD-VBELN", value: "5000" }, risk: "navigate", on: { transaction: "ZA03" } },
+      { action: { do: "key", key: 0 }, risk: "read", on: { transaction: "ZA03" }, expect: [{ check: "field", id: "ctxtZORD-KUNNR", op: "equals", value: kunnr }] },
+    ],
+  } as SapTest;
+}
+
+describe("a failed replay", () => {
+  test("writes <state>/replays/<recording>.error-context.md and prints its path; a pass removes it", async () => {
+    const dir = await tmp("sap-errctx-replay-");
+    const state = join(dir, "state");
+    const file = join(dir, "display.saptest.json");
+    await writeFile(file, serializeTest(recording("9999")));
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    const out: string[] = [];
+    expect(await replayCommand([file], [new FakeSap()], off, (s) => out.push(s), undefined, state)).toBe(1);
+    const ctx = join(receiptsDir(state), `${fileKey(await fullPath(file))}.error-context.md`);
+    expect(out.join("\n")).toContain(`error context: ${ctx}`);
+    const md = await readFile(ctx, "utf8");
+    expect(md).toStartWith("# Failed: Display order\n");
+    expect(md).toContain("- SAP_WRITE: off");
+    expect(md).toContain("Step 3: `");
+    expect(md).toContain("9999");
+    expect(md).toContain("## Screen at the failure");
+    expect(md).toContain(`--from 3\``);
+    expect(md).toContain(NO_WORKAROUND);
+
+    await writeFile(file, serializeTest(recording("2200")));
+    parseTest(await readFile(file, "utf8"));
+    expect(await replayCommand([file], [new FakeSap()], off, () => {}, undefined, state)).toBe(0);
+    expect(existsSync(ctx)).toBe(false);
+  });
+});

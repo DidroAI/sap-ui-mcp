@@ -14,6 +14,8 @@ import type { Surface } from "../core/types.js";
 import { configFor, type ReporterName, type ResolvedConfig } from "./config.js";
 import { reporters, type TraceHtml } from "./reporters.js";
 import { collect, plan, runTests, selectFiles } from "./run.js";
+import { testReceiptsDir, writeTestReceipts } from "../record/test-receipts.js";
+import { readRegular } from "../core/files.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
                          [--var name=value] [--grep re] [--retries n] [--list] [--update-locks] [--until-write]
@@ -100,6 +102,8 @@ export interface TestCommandOptions {
   /** For the runner's own tests. */
   surfaces?: Surface[];
   traceHtml?: TraceHtml;
+  /** The state folder: each test file's receipt goes to `<state>/tests/` (record/test-receipts.ts), for the library. None: no receipts. */
+  state?: string;
 }
 
 export async function testCommand(argv: string[], o: TestCommandOptions = {}): Promise<number> {
@@ -124,6 +128,14 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
   }
 
   const reps = reporters(config, { print, ...(o.traceHtml ? { traceHtml: o.traceHtml } : {}) });
+  // A run of a part of each file (--grep, some projects) or one that compares nothing (--update-locks) gives no receipt.
+  const partial = !!args.grep || args.updateLocks || (args.projects.length > 0 && config.projects.some((p) => !args.projects.includes(p.name)));
+  const sources = new Map<string, string>();
+  if (o.state && !partial)
+    for (const f of selectFiles(config, args.filters)) {
+      const text = await readRegular(f).catch(() => undefined);
+      if (text !== undefined) sources.set(f, text);
+    }
   const run = await runTests({
     config,
     filters: args.filters,
@@ -141,5 +153,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
     return 1;
   }
   for (const r of reps) for (const f of await r.onEnd(run)) print(`  report: ${f}`);
+  if (o.state && !partial)
+    await writeTestReceipts(o.state, run, sources).catch((e: unknown) => print(`  The result could not be saved for the library in ${testReceiptsDir(o.state as string)}: ${(e as Error).message}`));
   return run.ok ? 0 : 1;
 }
