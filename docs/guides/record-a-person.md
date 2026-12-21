@@ -10,8 +10,10 @@ step you take and writes the same `.saptest.json` file an agent's
 recording gives. You then replay it, export it or tidy it as any
 [recording](record-replay.md).
 
-This works in **Web GUI** (SAP GUI for HTML) only for now. Fiori and SAP GUI
-for Windows say "not yet".
+A person can be recorded in Web GUI (SAP GUI for HTML) only. Fiori is in
+progress for 1.0; Fiori, SAP GUI for Windows and Web Dynpro say "not yet"
+today. Status on 2026-12-21, by surface and mode, with dates:
+[Capabilities](../reference/capabilities.md#recording-and-replay).
 
 ## Start and stop
 
@@ -206,7 +208,7 @@ Checked live on 2026-12-06, in a browser the server attached to
 (`SAP_CHROME_CDP`), on SAP ECC and S/4HANA Web GUI: VA03 done by
 keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
 Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
-passed.
+passed. A person's recording replayed with writes on: unverified.
 
 ## See all your recordings
 

@@ -75,7 +75,8 @@ What this server does that these READMEs do not describe, in one place:
   navigate or commit from the screen as it is, with system, transaction and
   origin lists.
 - **Record and replay with exports** to Cloud ALM, VBS, Playwright and
-  Gherkin.
+  Gherkin (VBS and Cloud ALM: format only, not run on a real system yet;
+  [dated status](reference/capabilities.md#exports)).
 - **A local log of every action** sent to SAP or refused, on by default
   ([The ledger](concepts/safety.md#the-ledger)).
 - **The server never logs on**, on any surface. With the Chrome extension,

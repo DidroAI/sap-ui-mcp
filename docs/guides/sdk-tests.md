@@ -85,6 +85,14 @@ driver's note of what it did (`set wnd[0]/usr/ctxtVBAK-VBELN`); read the screen 
 An action the guard refuses throws `Refused`; it did not run. `look()`
 returns the compact screen as `sap_look` does, `screenshot()` a PNG.
 
+::: warning Fiori: in progress for 1.0
+On native Fiori pages the actions work, but the SDK reads no fields,
+buttons or popups today: `sap.field`, `sap.button` and `sap.popup` find
+nothing there, so assertions on them fail. `look()`, `sap.status()` (the
+toasts), `toHaveTransaction` (the app) and `toContainText` work. A Web GUI
+app inside the launchpad reads as Web GUI.
+:::
+
 ## Assert
 
 `expect` re-reads the screen until the assertion holds or its timeout runs

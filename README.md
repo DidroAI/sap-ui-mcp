@@ -196,8 +196,9 @@ less tested than Chrome; Chromium and Brave too.
 
 Version 0.8: tested on real ECC and S/4HANA systems across SAP GUI for
 Windows, Web GUI, Fiori and Web Dynpro, with each surface's limits noted in
-its guide. Record and replay are checked live on Web GUI and SAP GUI for
-Windows (scripting and network reader). Not supported: SAP GUI for Java,
+its guide. Record and replay are checked live, read-only, on Web GUI and SAP
+GUI for Windows (scripting and network reader); on Fiori they are in
+progress for 1.0 ([dated status](docs/reference/capabilities.md#recording-and-replay)). Not supported: SAP GUI for Java,
 Firefox, Safari, SNC-encrypted connections with the network reader.
 
 ## Without MCP, and for tests
@@ -212,7 +213,8 @@ npx sap-ui-automation init                # sap.config.ts, an example test, skil
 npx sap-ui-automation test
 ```
 
-Recordings export to Playwright, VBScript, Gherkin or SAP Cloud ALM. Coming
+Recordings export to Playwright, VBScript, Gherkin or SAP Cloud ALM (the
+VBScript and Cloud ALM files are format only: not run on a real system yet). Coming
 from Playwright Test? [Coming from Playwright](docs/guides/from-playwright.md)
 maps its config, locators, actions and assertions, with a migration prompt.
 

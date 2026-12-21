@@ -69,6 +69,10 @@ never moves to another one by itself. You do not construct it yourself.
 The locators (`field`, `control`, `grid`, `status`, `button`) hold no screen: they read it
 fresh each time they are used, so they stay valid across actions.
 
+On native Fiori pages `screen()` has no `controls` or `windows` today, so `field`, `control`,
+`button` and `popup` find nothing there; that is in progress for 1.0. A Web GUI app inside the
+launchpad reads as Web GUI.
+
 | Member | Returns | Does |
 | --- | --- | --- |
 | `look(options?)` | `Promise<string>` | the screen as text, compact by default (what an agent reads). `full: true` for every id and column; `id` for one control whole; with `id`, `rows: { from, to }` and `cols: string[]`; `query` for only the lines that hold a text, with their containers; with `id` of a control with rows, its rows that hold it among all of them, or among `rows` (`"BUKRS=1000"`: that value in that column) |
