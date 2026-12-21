@@ -1393,6 +1393,10 @@ export function draftChange(action: Action, rawFacts: ControlFacts | undefined, 
   if (d !== "press" && d !== "click" && d !== "select" && d !== "dblclick") return undefined;
   // A press on an input or a dropdown focuses it or opens its list; a checkbox, a switch or a radio button changes.
   if (typesIn(facts) && (TOGGLE.test(facts.type) || (d === "select" && action.value != null))) return `${d} on ${label(facts)}: ${CHANGES}`;
+  // The delete icon of a token inside an editable field of the page (not a filter bar, value help or settings dialog):
+  // pressing it removes the token from that field's value.
+  if (facts.tokenOfField === true && /\.Icon$/.test(facts.type) && !picksFromList(facts))
+    return `${d} on ${label(facts)}: it removes a token from a field, and ${CHANGES}`;
   // An entry of a value help (a dialog's, or the popover of a dropdown or typeahead) or of a select dialog: picking it
   // puts its value into the field the help was opened for. Its transfer button (OK) puts the picked values there.
   const picks = !!facts.inValueHelp || (!!facts.dialog && /SelectDialog$/.test(kindOf(facts.dialog)));

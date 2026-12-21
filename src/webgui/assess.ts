@@ -842,12 +842,23 @@ const keyNameOf = (n: number): string | undefined => {
   }
 };
 
+/**
+ * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
+ * read for a commit word (sapgui/assess.ts). In a popup's question `confirm` only asks for the answer.
+ */
+function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
+  return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
+}
+
 /** A button, an open menu row, or a link or button of an HTML viewer: what pressing it may do. */
 function assessFunction(what: string, text: string, control: ViewControl | undefined, scene: Scene, ctx: AssessContext): Assessment {
   const named = `${what} ${quote(text)}`;
   // An icon button of a table cell with no name of its own (page.ts): its column's title does not say what it does.
   if (ICON_CELL.test(text)) return notSafe(named);
   const key = control ? buttonKey(control.id) : undefined;
+  const sc = shortcutOf(text);
+  const code = control ? toolbarCode(control.id) : undefined;
+  const saveKey = (key !== undefined && SAVE_VKEYS.has(key)) || (!!sc && SAVE_KEYS.has(sc));
   // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (sapgui/assess.ts).
   // No to "Save the changes before you log off?" logs off too, without saving; an answer that also saves is refused.
   const off = control && control.window > 0 && control.window === topOf(scene.windows)?.number ? logoffAsked(scene.windows) : undefined;
@@ -856,16 +867,16 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
     const drops = dropsSave(text) || (declines(control, text, ctx) && safeWord(ctx.language, withoutShortcuts(text)) === "no");
     if (drops && (!declines(control, text, ctx) || commitBesides(["log off", "confirm"], off))) return closes(where);
-    if (!declines(control, text, ctx)) return ending(where, logoffAnswerWrites(text, off) ?? (key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined));
+    if (!declines(control, text, ctx)) return ending(where, logoffAnswerWrites(text, off) ?? (saveKey ? "save" : undefined));
   }
+  // Ending the logon, before Save keys and function codes: a button that both saves and logs off ("Save and Log Off",
+  // or btn[11] / Ctrl+S labelled Log Off) is refused under both SAP_WRITE=off and SAP_ALLOW_LOGOFF=off (ending).
+  if (endsLogon(text)) return ending(named, besidesLogoff(false, text) ?? (saveKey ? "save" : undefined) ?? (code && commitCode(code) ? code : undefined));
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);
-  const sc = shortcutOf(text);
   if (sc && SAVE_KEYS.has(sc)) return commit(named);
-  const code = control ? toolbarCode(control.id) : undefined;
   if (code && safeCode(code)) return NAVIGATE;
   if (code && commitCode(code)) return commit(`${named} {${code}}`);
-  if (endsLogon(text)) return closes(named);
   const win = control ? windowOf(scene, control) : undefined;
   // The Enter button of a message popup acknowledges the message (isMessagePopup), also when it says "Confirm".
   if (control && key === 0 && isMessagePopup(win)) return navigate(`${named} acknowledges the message`);
@@ -901,7 +912,10 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     // document in memory (deletesLines names a line; a template or a variant is saved on its own and stays a write).
     if (asked && !declines(control, text, ctx) && control.window === 1 && topOf(scene.windows)?.number === 1 && deletesLines(ctx.language, popupText(win)) && draftScreen(scene, ctx))
       return navigate(`${named} on the popup ${quote(asked)} deletes a line of the new document, which is not saved yet`);
-    if (asked && !declines(control, text, ctx)) return endsLogon(asked) ? closes(`${named} on the popup ${quote(asked)}`) : commit(`${named} on the popup ${quote(asked)}`);
+    if (asked && !declines(control, text, ctx)) {
+      const where = `${named} on the popup ${quote(asked)}`;
+      return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);
+    }
   }
   // Enter on the selection screen ALV's Filter dialog opens for the values of its criteria ("Determine Values for
   // Filter Criteria": a generated selection screen, in a popup titled for the filter or over the Filter dialog). Its
@@ -913,9 +927,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // ALV's own totals on a screen of ALV's own program (alvTotals), and a document key of a list that only displays (documentKey).
   if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && alvTotals(scene.program, text)) return navigate(`${named} totals a column of ALV's list`);
   if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && documentKey(scene.transaction, text)) return navigate(`${named} displays the document of the chosen line`);
-  // Execute on the selection screen of a report that updates (updateRun).
-  if (control && control.window === 0 && (key === 8 || sc === "F8")) {
-    const writes = updateRun(scene, ctx);
+  // Execute on the selection screen of a report that updates (updateRun), on the main window or a popup (F8, or Enter on a popup's).
+  if (control && ((key === 8 || sc === "F8") || (control.window > 0 && (key === 0 || sc === "ENTER")))) {
+    const writes = updateRun(scene, ctx, control.window > 0 ? win : undefined);
     if (writes) return commit(`${named}: ${writes}`);
   }
   // "Execute (Enter)" on a selection screen in a popup (the Repository Info System's "Find" popups, SE11, SE24, SE80
@@ -988,8 +1002,8 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   // A menu of the menu bar only opens.
   if (/^wnd\[\d+\]\/mbar\/menu\[\d+\]$/.test(entry.sid)) return NAVIGATE;
   const key = entry.key ? keyName(entry.key) : "";
+  if (endsLogon(entry.text)) return ending(`menu entry ${quote(entry.text)}`, besidesLogoff(false, entry.text) ?? (key && SAVE_KEYS.has(key) ? "save" : undefined));
   if (key && SAVE_KEYS.has(key)) return commit(`menu entry ${quote(entry.text)}`);
-  if (endsLogon(entry.text)) return closes(`menu entry ${quote(entry.text)}`);
   // An entry with entries below it only opens its submenu, unless it is named for what each of its entries does: a
   // write alone ("Delete", whose entries delete this or that), or SUBMENU_RUNS ("Issue Output To", "Background",
   // "Generate Version", "Restart After Error"). It is then judged as they are. A submenu named for more than that
@@ -1195,7 +1209,10 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
       // Enter on Yes / No without the focus on an answer: SAP would press the popup's default answer, which
       // the page does not tell. The reader refuses it and lists the answers; for the guard it may be any of them.
       const asked = commitQuestion(windows, ctx.language);
-      if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) would press the default answer of the popup ${quote(asked)}, which the server cannot tell`);
+      if (asked) {
+        const where = `${what} (Enter) would press the default answer of the popup ${quote(asked)}, which the server cannot tell`;
+        return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);
+      }
       return navigate(`${what} (Enter) would press the default answer of the popup, which the server cannot tell`);
     }
   }
@@ -1208,7 +1225,10 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
   // Enter on a popup presses its default button.
   if (name === "ENTER" && top > 0) {
     const asked = commitQuestion(windows, ctx.language);
-    if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) answers the popup ${quote(asked)}`);
+    if (asked) {
+      const where = `${what} (Enter) answers the popup ${quote(asked)}`;
+      return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);
+    }
   }
   // What the key does here: the button or the menu entry that carries it, by its shortcut or, on the main
   // window, by its id (btn[N] is bound to virtual key N, whether the key is given as 8 or as "F8").
@@ -1235,7 +1255,12 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
       return commit(
         `${what} has no button${menus.length ? " or menu entry" : ""} on this screen, so what it does is unknown (F8 executes only on a selection screen; from an initial screen, Enter goes on${menus.length ? "" : '; a menu entry named Execute shows with sap_look {"id":"mbar"}'})`,
       );
-    const writes = top === 0 ? updateRun(scene, ctx) : undefined;
+    const writes = updateRun(scene, ctx, popup);
+    if (writes) return commit(`${what}: ${writes}`);
+  }
+  if (name === "ENTER" && top > 0) {
+    const popup = windows.find((w) => w.number === top);
+    const writes = popup && !filterValues(scene, popup, ctx) ? updateRun(scene, ctx, popup) : undefined;
     if (writes) return commit(`${what}: ${writes}`);
   }
   if (SAFE_KEYS.has(name)) return NAVIGATE;

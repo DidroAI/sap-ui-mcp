@@ -318,7 +318,8 @@ describe("commit parity", () => {
     // A `do` not known before the run may be a key, a press or an okcode.
     expect(await commitCalls(wrap('  let d = "key";\n  await sap.act({ do: d, key: 11 });'))).toEqual(["line 5: key 11 (Save)"]);
     expect(await commitCalls(wrap('  let p = "press";\n  await sap.act({ do: p, id: "wnd[0]/tbar[0]/btn[11]" });'))).toEqual(["line 5: press wnd[0]/tbar[0]/btn[11] (Save)"]);
-    expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: okcode SAVE (Save)"]);
+    expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "/11" });'))).toEqual(["line 5: okcode /11 (Save)"]);
+    expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: key SAVE (Save)", "line 5: okcode SAVE (Save)"]);
   });
 
   test("wrapped calls and a method passed on are read", async () => {
@@ -370,6 +371,38 @@ describe("commit parity", () => {
     const c = await checkCode(exportSapTs(t, { tidy: true }), t);
     expect(c.problems).toEqual([]);
     expect(c.checked.at(-1)).toBe("commit parity (1 call(s) that may write; recording has write)");
+  });
+
+  test("catches key aliases, locator .press(), sap.click(), and action field aliases (SAP-222)", async () => {
+    const flagged = [
+      '  await sap.key("Save");',
+      '  await sap.key("Save (Ctrl+S)");',
+      '  await sap.key("Ctrl S");',
+      '  await sap.key("Cmd+S");',
+      '  await sap.act({ do: "key", key: "Save" });',
+      '  await sap.control("wnd[0]/tbar[0]/btn[11]").press();',
+      '  await sap.field("btn[11]").press();',
+      '  const c = sap.control("wnd[0]/tbar[0]/btn[11]");\n  await c.press();',
+      '  let c = sap.control("wnd[0]/tbar[0]/btn[11]");\n  await c.press();',
+      '  await sap.click("wnd[0]/tbar[0]/btn[11]");',
+      '  await sap.act({ do: "press", button: "wnd[0]/tbar[0]/btn[11]" });',
+      '  await sap.act({ do: "click", id: "wnd[0]/tbar[0]/btn[11]" });',
+      '  await sap.act({ do: "click", button: "wnd[0]/tbar[0]/btn[11]" });',
+      '  await sap.act({ do: "okcode", key: "/11" });',
+      '  await sap.act({ do: "okcode", id: "/11" });',
+    ];
+    for (const body of flagged) {
+      expect([body, (await commitCalls(wrap(body))).length > 0]).toEqual([body, true]);
+    }
+    const clean = [
+      '  await sap.control("wnd[0]/tbar[1]/btn[8]").press();',
+      '  const b = sap.button("Continue");\n  await b.press();',
+      '  await sap.click("wnd[0]/tbar[1]/btn[8]");',
+      '  await sap.key("Enter");',
+    ];
+    for (const body of clean) {
+      expect([body, await commitCalls(wrap(body))]).toEqual([body, []]);
+    }
   });
 });
 

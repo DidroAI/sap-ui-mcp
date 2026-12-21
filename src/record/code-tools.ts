@@ -35,6 +35,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { normalizeKey } from "../core/action.js";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { atomicWrite } from "../core/files.js";
@@ -75,6 +76,12 @@ export const codeToolsOn = (env: Record<string, string | undefined> = process.en
  * `written`: ids of the controls the recording's writes acted on. A press of one of them is a write too, whatever
  * its name says: "Yes" on SAP's save question is `btnSPOP-OPTION1` (live 2026-11-21, it was counted as no write).
  */
+/** Does a key argument mean Save (vkey 11, including aliases like "Save", "Save (Ctrl+S)", "Ctrl S", "Cmd+S")? */
+function isSaveKey(v: unknown): boolean {
+  const k = normalizeKey(v) ?? v;
+  return vkeyNumber(k) === 11 || (typeof k === "string" && /^meta\+s$/i.test(k));
+}
+
 export async function commitCalls(src: string, written: readonly string[] = []): Promise<string[]> {
   const facts = await workflowStaticFacts(src);
   if (!facts.calls) return [`the code (${src.length} characters) was not read for calls that may write`];
@@ -94,9 +101,9 @@ export async function commitCalls(src: string, written: readonly string[] = []):
     for (const v of c.values) {
       const t = String(v);
       if (c.kind === "text" && ids.has(bareId(t))) out.push(`line ${c.line}: ${t} (a control the recording wrote with)`);
-      else if (c.kind === "key" && vkeyNumber(v) === 11) out.push(`line ${c.line}: key ${t} (Save)`);
+      else if (c.kind === "key" && isSaveKey(v)) out.push(`line ${c.line}: key ${t} (Save)`);
       else if (c.kind === "button" && typeof v === "string" && commitWord(v)) out.push(`line ${c.line}: the button "${v}" (${commitWord(v) as string})`);
-      else if (c.kind === "press" && /btn\[11\]$/.test(t)) out.push(`line ${c.line}: press ${t} (Save)`);
+      else if (c.kind === "press" && /btn\[11\]$/i.test(t)) out.push(`line ${c.line}: press ${t} (Save)`);
       else if (c.kind === "okcode" && (/^\/11$/.test(t.trim()) || /^[=/]?(SICH|SAVE|BU|POST)$/i.test(t.trim()))) out.push(`line ${c.line}: okcode ${t.trim()} (Save)`);
     }
   }

@@ -38,6 +38,12 @@ describe("draftChange: what changes the draft on screen", () => {
     // The OK of a value help dialog puts the values picked into the field.
     const vhd = { type: "sap.m.Dialog", kind: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Incoterms", text: "" };
     expect(draftChange({ do: "press", id: "x" }, button("vh--ok", "OK", { inValueHelp: true, dialog: vhd }))).toContain("puts the values picked");
+    // Removing a token from an editable field on the page changes the draft (including via Enter/Space).
+    const tokenIcon: ControlFacts = { type: "sap.ui.core.Icon", id: "so::Obj--tags-token0-icon", text: "Remove", tokenOfField: true };
+    expect(draftChange({ do: "press", id: tokenIcon.id }, tokenIcon)).toContain("removes a token from a field");
+    expect(draftChange({ do: "click", id: tokenIcon.id }, tokenIcon)).toContain("removes a token from a field");
+    expect(draftChange({ do: "key", key: "Enter" }, undefined, { focused: tokenIcon })).toContain("removes a token from a field");
+    expect(draftChange({ do: "key", key: "Space" }, undefined, { focused: tokenIcon })).toContain("removes a token from a field");
   });
   test("keys that change the focused field: Space, arrows, page keys, Enter; Enter on a value help's OK", () => {
     const checkbox: ControlFacts = { type: "sap.m.CheckBox", id: "so::Obj--blocked", text: "Blocked", field: true };
@@ -90,6 +96,11 @@ describe("draftChange: what changes the draft on screen", () => {
     expect(draftChange({ do: "set", id: "x", value: "net" }, input({ dialog: p13n }))).toBeUndefined();
     const vsd = { type: "sap.m.Dialog", kind: "sap.m.ViewSettingsDialog", title: "Sort", text: "" };
     expect(draftChange({ do: "combo", id: "x", value: "A" }, { type: "sap.m.Select", id: "vsd--by", text: "Sort By", field: true, dialog: vsd })).toBeUndefined();
+    // Token delete icons inside a filter bar, value help, or settings dialog leave the draft untouched.
+    const tokenIcon: ControlFacts = { type: "sap.ui.core.Icon", id: "fb--token0-icon", text: "Remove", tokenOfField: true };
+    expect(draftChange({ do: "press", id: tokenIcon.id }, { ...tokenIcon, inFilterBar: true })).toBeUndefined();
+    expect(draftChange({ do: "press", id: tokenIcon.id }, { ...tokenIcon, inValueHelp: true })).toBeUndefined();
+    expect(draftChange({ do: "press", id: tokenIcon.id }, { ...tokenIcon, dialog: p13n })).toBeUndefined();
   });
 });
 

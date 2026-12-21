@@ -86,7 +86,7 @@ export interface CallFact {
   lost?: true;
 }
 
-const SDK_CALLS = new Set(["key", "button", "press", "okcode"]);
+const SDK_CALLS = new Set(["key", "button", "press", "click", "okcode"]);
 
 /** A string as the name of a property, method, binding or export: `const { "recorder": r } = sap` reads `.recorder`. */
 const isName = (n: StringLiteral): boolean => {
@@ -157,6 +157,7 @@ export function staticFacts(src: string): StaticFacts {
   // Names of the SDK session: the fixture `sap`, and names bound from it (`const s = sap`, `{ sap: s }`).
   const aliases: [string, string][] = [];
   const objects: ObjectLiteralExpression[] = [];
+  const locatorPresses: { line: number; target: Expression }[] = [];
   const calls = (n: Node): void => {
     if (ts.isPropertyAccessExpression(n) && n.name.text === "save") {
       // `x.save()`, or the session's save taken as a value.
@@ -165,19 +166,30 @@ export function staticFacts(src: string): StaticFacts {
     } else if (ts.isBindingElement(n) && propName(n.propertyName ?? n.name) === "save" && boundFrom(n))
       pending.push({ line: lineOf(n.getStart(file)), kind: "save", arg: undefined, shown: "sap.save()", on: boundFrom(n) });
     else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(bare(n.expression)) && SDK_CALLS.has((bare(n.expression) as PropertyAccessExpression).name.text)) {
-      const kind = (bare(n.expression) as PropertyAccessExpression).name.text as CallFact["kind"];
+      const prop = bare(n.expression) as PropertyAccessExpression;
+      const rawKind = prop.name.text;
+      const kind: CallFact["kind"] = rawKind === "click" ? "press" : (rawKind as CallFact["kind"]);
       const arg = n.arguments[0];
-      if (arg && (kind === "key" || kind === "okcode")) argOf.add(arg);
-      pending.push({ line: lineOf((bare(n.expression) as PropertyAccessExpression).name.getStart(file)), kind, arg, shown: arg ? brief(arg.getText(file)) : "" });
+      if (arg) {
+        if (kind === "key" || kind === "okcode") argOf.add(arg);
+        pending.push({ line: lineOf(prop.name.getStart(file)), kind, arg, shown: brief(arg.getText(file)) });
+      } else if (rawKind === "press") {
+        // Locator `.press()`: `sap.control(id).press()`, `sap.field(id).press()`, or `const c = sap.control(id); c.press()`.
+        // `sap.button(label).press()` is already judged on `.button(label)`.
+        locatorPresses.push({ line: lineOf(prop.name.getStart(file)), target: bare(prop.expression) });
+      }
     } else if (ts.isObjectLiteralExpression(n)) objects.push(n);
     else if (ts.isPropertyAccessExpression(n) && SDK_CALLS.has(n.name.text) && !calledHere(n)) {
       // `const k = sap.key`, `f(sap.key)`, `sap.key.call(sap, 11)`: a call this walk cannot follow.
       const via = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ["call", "apply", "bind"].includes(n.parent.name.text);
       const on = receiverName(n);
-      if (via || (on && handedOn(n))) pending.push({ line: lineOf(n.getStart(file)), kind: n.name.text as CallFact["kind"], arg: undefined, shown: brief(n.getText(file)), lost: true, ...(via ? {} : { on }) });
+      const kind: CallFact["kind"] = n.name.text === "click" ? "press" : (n.name.text as CallFact["kind"]);
+      if (via || (on && handedOn(n))) pending.push({ line: lineOf(n.getStart(file)), kind, arg: undefined, shown: brief(n.getText(file)), lost: true, ...(via ? {} : { on }) });
     } else if (ts.isBindingElement(n) && SDK_CALLS.has(propName(n.propertyName ?? n.name) ?? "") && boundFrom(n)) {
       // `const { key } = sap`: the same.
-      pending.push({ line: lineOf(n.getStart(file)), kind: propName(n.propertyName ?? n.name) as CallFact["kind"], arg: undefined, shown: brief(n.getText(file)), lost: true, on: boundFrom(n) });
+      const raw = propName(n.propertyName ?? n.name) as string;
+      const kind: CallFact["kind"] = raw === "click" ? "press" : (raw as CallFact["kind"]);
+      pending.push({ line: lineOf(n.getStart(file)), kind, arg: undefined, shown: brief(n.getText(file)), lost: true, on: boundFrom(n) });
       if (ts.isIdentifier(n.name)) unknownNames.add(n.name.text);
     } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
       const constant = (n.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const && n.initializer;
@@ -276,14 +288,15 @@ export function staticFacts(src: string): StaticFacts {
       if (verbs) {
         for (const v of verbs) {
           if (v === "key" && (name === "key" || name === "value")) kinds.add("key");
-          if (v === "press" && name === "id") kinds.add("press");
-          if (v === "okcode" && name === "value") kinds.add("okcode");
+          if ((v === "press" || v === "click") && (name === "id" || name === "button")) kinds.add("press");
+          if (v === "okcode" && (name === "value" || name === "key" || name === "id")) kinds.add("okcode");
         }
       } else if (doProp || spread) {
         // `do` not known: a key, a press or an okcode. A spread may hold a `do`: only known values count.
         soft = !doProp;
-        if (name === "key") kinds.add("key");
-        if (name === "id") kinds.add("press");
+        if (name === "key") (kinds.add("key"), kinds.add("okcode"));
+        if (name === "id") (kinds.add("press"), kinds.add("okcode"));
+        if (name === "button") kinds.add("press");
         if (name === "value") (kinds.add("key"), kinds.add("okcode"));
       } else if (name === "key" && !inOpen) {
         kinds.add("key");
@@ -292,6 +305,45 @@ export function staticFacts(src: string): StaticFacts {
       if (kinds.size && (name === "key" || name === "value")) argOf.add(arg);
       for (const kind of kinds) pending.push({ line: lineOf(p.getStart(file)), kind, arg, shown: brief(arg.getText(file)), ...(soft ? { soft } : {}) });
     }
+  }
+  // Resolve 0-arg locator `.press()` targets (`sap.control(id).press()`, `sap.field(id).press()`, `const c = ...; c.press()`).
+  const locatorArgs = (e: Expression, seen: Set<string>): Expression[] | "button" | undefined => {
+    const x = bare(e);
+    if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(bare(x.expression))) {
+      const m = (bare(x.expression) as PropertyAccessExpression).name.text;
+      if (m === "button") return "button";
+      if (m === "control" || m === "field") return x.arguments[0] ? [x.arguments[0]] : undefined;
+      return undefined;
+    }
+    if (ts.isConditionalExpression(x)) {
+      const a = locatorArgs(x.whenTrue, seen);
+      const b = locatorArgs(x.whenFalse, seen);
+      if (a === undefined || b === undefined) return undefined;
+      if (a === "button" && b === "button") return "button";
+      return [...(a === "button" ? [] : a), ...(b === "button" ? [] : b)];
+    }
+    if (ts.isIdentifier(x) && !unknownNames.has(x.text) && !seen.has(x.text)) {
+      const inits = consts.get(x.text);
+      if (!inits) return undefined;
+      let anyControl = false;
+      const out: Expression[] = [];
+      for (const i of inits) {
+        const r = locatorArgs(i, new Set([...seen, x.text]));
+        if (r === undefined) return undefined;
+        if (r !== "button") {
+          anyControl = true;
+          out.push(...r);
+        }
+      }
+      return anyControl ? out : "button";
+    }
+    return undefined;
+  };
+  for (const lp of locatorPresses) {
+    const r = locatorArgs(lp.target, new Set());
+    if (r === "button") continue;
+    if (r === undefined) pending.push({ line: lp.line, kind: "press", arg: undefined, shown: `${brief(lp.target.getText(file))}.press()`, lost: true });
+    else for (const arg of r) pending.push({ line: lp.line, kind: "press", arg, shown: brief(arg.getText(file)) });
   }
   // The names of the SDK session.
   const sapNames = new Set(["sap"]);
