@@ -332,7 +332,10 @@ function sameButNumbers(recorded: string | undefined, now: string | undefined, v
 }
 
 /** Fiori: is the tab inside its app (parameters, an inner page), not at the app's first page? The state a launchpad keeps for a list (sap-iapp-state) is its first page. */
-const insideApp = (address: string): boolean => !/^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:&\/)?(?:\?(?:sap-iapp-state[^=&]*=[^&]*&?)*)?$/.test(address);
+const insideApp = (address: string): boolean => {
+  const m = /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:&\/)?(?:\?(.*))?$/.exec(address);
+  return !m || (m[1] ?? "").split("&").some((p) => p !== "" && !/^sap-iapp-state[^=]*=/.test(p));
+};
 
 /** Is this the intent of a launchpad app a replay can open at its start: not a transaction's, a Web Dynpro's or a launchpad page's, which need more than their intent. */
 export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^(?:Shell-start|Launchpad-)/i.test(intent);
