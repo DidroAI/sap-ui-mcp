@@ -16,7 +16,8 @@
  * - hides a value typed into a listed field (`action`) and learns it;
  * - learns, from the views it is shown, which ids carry a listed label, so a typed value is hidden by its id.
  * Values shorter than 3 characters are hidden in their own field and column only. A caption (a field's name, a
- * button, a column title) is no value: it is never learned, and a learned single word is not hidden in it.
+ * button, a column title) is no value: it is never learned, and a learned single word is not hidden in it. Nor is a
+ * currency or a unit (units.ts): of "71.00 USD" the amount is learned, not "USD".
  *
  * MASKED is never a value either: `normalizeAction` refuses an action that holds it, and so does every driver's `act`
  * (`watch`), whether a list is set or not. A recording keeps a variable in its place (record/format.ts `maskTest`).
@@ -24,6 +25,7 @@
 import { createHash } from "node:crypto";
 import { legendColumns } from "./reads.js";
 import { type Action, ActionError, type Driver } from "./types.js";
+import { amountOf, isUnit } from "./units.js";
 
 /** What a hidden value reads as: the same whatever the value, so its length and its changes say nothing. */
 export const MASKED = "[masked]";
@@ -59,6 +61,19 @@ function norm(s: string): string {
 function withoutEnd(s: string, chars: string): string {
   let end = s.length;
   while (end > 0 && chars.includes(s[end - 1] as string)) end--;
+  return s.slice(0, end);
+}
+
+/** The text without "*" and closing brackets that nothing opens at its end: "4711)" is "4711", "Supplies Ltd (SUPP-01)" keeps its own. */
+function withoutOpenEnd(s: string): string {
+  const unopened = new Set<number>();
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") depth ? depth-- : unopened.add(i);
+  }
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === "*" || unopened.has(end - 1))) end--;
   return s.slice(0, end);
 }
 
@@ -226,12 +241,12 @@ export class Masker {
     return this.listedId(id) || this.listedLabel(label);
   }
 
-  /** Hides `value` wherever it appears from now on (3 characters or longer). */
+  /** Hides `value` wherever it appears from now on (3 characters or longer; a currency or a unit alone is not). */
   learn(value: unknown): void {
     if (!this.on || typeof value !== "string") return;
     const v = value.trim();
     if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return;
-    if (this.learned.has(v)) return;
+    if (this.learned.has(v) || isUnit(v)) return;
     this.learned.add(v);
     const start = v.slice(0, LEARN_MIN);
     this.byStart.set(start, [...(this.byStart.get(start) ?? []), v].sort((a, b) => b.length - a.length));
@@ -239,12 +254,13 @@ export class Masker {
     // "Example Supplies Ltd (SUPP-01)", as Fiori writes a text with its key: each stands alone elsewhere.
     const both = /^(\S.*\S) \(([^()]+)\)$/.exec(v);
     if (both) (this.learn(both[1]), this.learn(both[2]));
+    this.learn(amountOf(v));
   }
 
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */
   private learnToken(v: string): void {
     this.learn(v);
-    for (const part of v.split("...")) this.learn(withoutEnd(part.replace(/^[!(=<>*]+/, ""), ")*"));
+    for (const part of v.split("...")) this.learn(withoutOpenEnd(part.replace(/^[!(=<>*]+/, "")));
   }
 
   private forget(v: string): void {
@@ -923,8 +939,8 @@ const TITLED = /^([^=;|]+?)(=| \[[xX ]\](?=$|;| \())/;
 const CELL_ID = /^(.*)\/([^/]*)\[(\d+),\d+\]$/;
 /** "<Type> #<id>..." or "<Type> id=<id>...": a Fiori line (POPUP first for a popup). */
 const FIORI_LINE = /^((?:[+~=-] )?\s*(?:POPUP )?[A-Za-z][\w.]* (?:#|id=))(\S+)([^]*)$/;
-/** Fiori controls that name things and hold no field's value. */
-const FIORI_CAPTION = /(?:Button|Label|IconTabFilter|Section|CheckBox|RadioButton|Switch|SmartTable) (?:#|id=)$/;
+/** Fiori controls that name things and hold no field's value (a table's Column has its title's tooltip; its cells are the rows'). */
+const FIORI_CAPTION = /(?:Button|Label|IconTabFilter|Section|CheckBox|RadioButton|Switch|SmartTable|Column) (?:#|id=)$/;
 const FIORI_LABEL = /Label (?:#|id=)$/;
 /** A filter's token, on a line of its own after its field. */
 const FIORI_TOKEN = /\bToken(?:izer)? (?:#|id=)$/;

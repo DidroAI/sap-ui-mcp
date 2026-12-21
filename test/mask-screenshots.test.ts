@@ -661,14 +661,14 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: boxes from the DOM, in 
   test("G: a listed value in a title, in an unlisted field, split over elements, in a shadow root; other text stays", async () => {
     const s = await shot(
       `<h1><span id="t">Order 4500001234</span></h1><h2><span id="n">Order 4500001235</span></h2><input id="i" value="Example Supplies Ltd" style="width:150px">
-<div><span id="p0">Total</span> <span id="p1">1.250,00</span><span id="p2">EUR</span></div><div id="host" style="display:inline-block"></div><button><span id="b">Complete</span></button>
+<div><span id="p0">Total</span> <span id="p1">1.250,00</span><span id="p2">EUR</span></div><div><span id="p3">Example</span> <span id="p4">Supplies Ltd</span></div><div id="host" style="display:inline-block"></div><button><span id="b">Complete</span></button>
 <div style="height:20px;overflow:hidden"><div style="height:60px">x</div><div>4500001234</div></div><div><span id="under">Other text</span></div>
 <script>host.attachShadow({ mode: "open" }).innerHTML = "<span>4500001234</span>"</script>`,
       "Order No, Name, Amount, Status",
       ['wnd[0]/usr/txtA-A  field  Order No = "4500001234"', 'wnd[0]/usr/txtA-B  field  Name = "Example Supplies Ltd"', 'wnd[0]/usr/txtA-C  field  Amount = "1.250,00 EUR"', 'wnd[0]/usr/txtA-D  field  Status = "Complete"'].join("\n"),
     );
     try {
-      expect(Object.fromEntries(await Promise.all(["t", "n", "i", "p0", "p1", "p2", "host", "b", "under"].map(async (id) => [id, (await s.box(id)) === BLACK])))).toEqual({ t: true, n: false, i: true, p0: false, p1: true, p2: true, host: true, b: false, under: false });
+      expect(Object.fromEntries(await Promise.all(["t", "n", "i", "p0", "p1", "p2", "p3", "p4", "host", "b", "under"].map(async (id) => [id, (await s.box(id)) === BLACK])))).toEqual({ t: true, n: false, i: true, p0: false, p1: true, p2: false, p3: true, p4: true, host: true, b: false, under: false });
     } finally {
       await s.done();
     }
