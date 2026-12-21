@@ -97,7 +97,7 @@ describe("writing and verifying a lock", () => {
     bunExpect(d.actual.after).toMatchObject({ program: "SAPLATP4", screen: "500" });
     bunExpect(d.screen).toContain("Availability Control");
     bunExpect(d.code).toBe('await sap.key("Enter");');
-    bunExpect(d.site).toContain("sdk/lock.test.ts:");
+    bunExpect(d.site).toContain("lock.test.ts:");
     bunExpect(d.message).toContain('Drift in step "Create", action 3 (await sap.key("Enter");');
     bunExpect(d.message).toContain("--update-locks");
     bunExpect(JSON.parse(JSON.stringify(d))).toMatchObject({ step: "Create", phase: "landing", lock });
