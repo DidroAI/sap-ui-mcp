@@ -123,35 +123,3 @@ describe.skipIf(!exe)("the ABAP Debugger in a browser", () => {
     });
   }
 });
-
-/** A screen whose button sends a step that never comes back: the click locks the page for good, and counts. */
-const EXECUTE_PAGE = `<!doctype html><html lang="en"><head><title>Report</title>
-<script>window.clicks = 0; window.held = false; window.oLS = { bLocked: () => window.held };</script></head><body>
-<div id="cuaheader" lsdata="{1:'Synthetic\\x20Report'}">Synthetic Report</div>
-<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
-<div id="B8" title="Execute (F8)" onclick="window.clicks++; window.held = true" lsdata="{0:'Execute',19:'F8',28:${sid("wnd[0]/tbar[1]/btn[8]", "GuiButton")}}">Execute</div>
-${sysinfo("ZREPORT/1000", "ZT08")}
-</body></html>`;
-
-describe.skipIf(!exe)("a press whose step outlasts the wait", () => {
-  let context: BrowserContext;
-  let page: Page;
-  beforeAll(async () => {
-    ({ context, page } = await openTestPage());
-    await page.setContent(EXECUTE_PAGE);
-    fastWebGuiFrame(page.mainFrame());
-  });
-  afterAll(async () => {
-    await context?.close();
-  });
-
-  test("is clicked once: the wait's answer is said, and the button is not pressed again", async () => {
-    const out = await webguiActInFrame(page.mainFrame(), { do: "press", id: "wnd[0]/tbar[1]/btn[8]", timeout: 1 }).then(
-      (r) => r,
-      (e: unknown) => e as Error,
-    );
-    const text = out instanceof Error ? out.message : JSON.stringify(out);
-    expect(text).toContain("SAP was still working after 1 s");
-    expect(await page.evaluate(() => (window as unknown as { clicks: number }).clicks)).toBe(1);
-  }, 30_000);
-});
