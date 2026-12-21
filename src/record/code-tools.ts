@@ -482,7 +482,8 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               config,
               files: [copy],
               ...(spec ? { lock: "verify" as const, forbidOnly: true, inputs: a.variables ?? {} } : {}),
-              clamp: { session: info.id, write: policy.write, allowTcodes: policy.allowTcodes, blockTcodes: policy.blockTcodes },
+              // The agent's session, with what is typed there: no reset (/n) the agent did not ask for.
+              clamp: { reset: false, session: info.id, write: policy.write, allowTcodes: policy.allowTcodes, blockTcodes: policy.blockTcodes },
             };
             const result = await runIsolatedWorkflow({ lockFile, session: info, options }, registry, policy, holdUntil);
             if (result.tests.some(t => t.drift)) outcome = "drift";
@@ -491,7 +492,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
             const srcLines = src.split("\n");
             for (const t of result.tests) {
               const head = `${t.status === "passed" ? "PASS" : t.status.toUpperCase()}  ${t.title.replace(/^loading .*/, `loading ${path}`)}  (${(t.ms / 1000).toFixed(1)} s)`;
-              lines.push(head);
+              lines.push(t.reason ? `${head}  ${t.reason}` : head);
               if (t.error) {
                 const msg = t.error.message.split(copy).join(path);
                 lines.push(`  error: ${msg}`);

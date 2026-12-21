@@ -1,5 +1,5 @@
 /**
- * What a test file calls: `test`, `test.describe`, `test.skip`, `test.only`,
+ * What a test file calls: `test`, `test.describe`, `test.describe.serial`, `test.skip`, `test.only`,
  * `test.beforeEach`, `test.afterEach`, `test.use`, `test.setTimeout`.
  *
  *   import { expect, test } from "sap-ui-automation/test";
@@ -39,9 +39,9 @@ export interface TestInfo {
 export interface Fixtures {
   /** The session the test drives, connected from the config's `use`; closed after the test. */
   sap: Sap;
-  /** Read a named string supplied by the caller; throws if it was omitted. */
+  /** Read a named string supplied by the caller, or given with output() by an earlier test of this chain (test.describe.serial); throws if there is none. */
   input(name: string): string;
-  /** Return a named string to the caller on success. Declare it in workflow.outputs. */
+  /** Return a named string to the caller on success (declare it in workflow.outputs), or, in a chain, give it to the tests after this one. */
   output(name: string, value: string): void;
   info: TestInfo;
 }
@@ -61,6 +61,8 @@ export interface Suite {
   title: string;
   parent: Suite | undefined;
   mode: Mode;
+  /** test.describe.serial: its tests are one chain (chainOf). */
+  serial?: true;
   beforeEach: HookFn[];
   afterEach: HookFn[];
   use: UseOptions;
@@ -132,6 +134,9 @@ export function suitesOf(t: TestCase): Suite[] {
   return out;
 }
 
+/** The chain a test is in: its outermost serial describe. */
+export const chainOf = (t: TestCase): Suite | undefined => suitesOf(t).find((s) => s.serial);
+
 export function titlePath(t: TestCase): string[] {
   return [...suitesOf(t).map((s) => s.title).filter(Boolean), t.title];
 }
@@ -145,11 +150,11 @@ function declare(mode: Mode) {
   };
 }
 
-function describe(mode: Mode) {
+function describe(mode: Mode, serial = false) {
   return (title: string, body: () => void): void => {
     const r = registry();
     const parent = current();
-    r.suite = newSuite(title, parent, mode);
+    r.suite = { ...newSuite(title, parent, mode), ...(serial ? { serial: true as const } : {}) };
     try {
       body();
     } finally {
@@ -177,7 +182,12 @@ function skip(a?: string | boolean, b?: TestDetails | TestFn | string, c?: TestF
 export const test = Object.assign(declare("run"), {
   only: declare("only"),
   skip,
-  describe: Object.assign(describe("run"), { only: describe("only"), skip: describe("skip") }),
+  /**
+   * `test.describe.serial("name", body)`: a chain. Its tests run in order; what one gives with output(name, value) is
+   * input(name) of those after it. After a test that failed or is PREPARED the rest does not run, and once any test of
+   * the chain may have written to SAP, none of them is retried.
+   */
+  describe: Object.assign(describe("run"), { only: describe("only"), skip: describe("skip"), serial: describe("run", true) }),
   /** Runs before each test of this file or describe, with the test's fixtures. */
   beforeEach(fn: HookFn): void {
     current().beforeEach.push(fn);
