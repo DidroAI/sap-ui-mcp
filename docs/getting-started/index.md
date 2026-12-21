@@ -12,8 +12,9 @@ the SAP screens you already have open**:
 - **SAP GUI for Windows**, through SAP GUI scripting (or, experimental,
   without scripting, by reading SAP GUI's network traffic);
 - **SAP GUI for HTML (Web GUI)** in Chrome;
-- **SAP Fiori** in Chrome, including Web GUI apps opened inside the
-  launchpad.
+- **SAP Fiori** in Chrome, including Web GUI and Web Dynpro apps opened
+  inside the launchpad;
+- **Web Dynpro ABAP and FPM** apps in Chrome.
 
 It finds your open sessions by itself and works in them as you, under your
 SAP authorisations. The server never logs on and never sees a password
@@ -25,9 +26,9 @@ by default; `SAP_WRITE=off` makes the server read-only
 Not sure which parts you need? [Choose your setup](choose.md) asks four
 questions.
 
-> Status: 0.6, early. It works on real systems, but parts are young, and
-> each guide lists the limits of its surface. Experimental: the network
-> reader for SAP GUI without scripting. The Chrome extension is in the
+> Status: 0.8. It is tested on real ECC and S/4HANA systems, and each guide
+> lists the limits of its surface. Experimental: the network reader for SAP
+> GUI without scripting. The Chrome extension is in the
 > [Chrome Web Store](https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn). MIT licence.
 
 ## Requirements
@@ -47,8 +48,9 @@ questions.
 | SAP GUI for Windows without scripting (experimental) | Windows, SAP GUI for Windows, a connection entry you can edit in SAP Logon, no SNC encryption ([details](../guides/network-reader.md)) |
 | Web GUI | Google Chrome (or the [Docker image](../guides/docker.md)), and a Web GUI tab open and logged on: its address contains `/sap/bc/gui/sap/its/webgui`. By default the server starts its own Chrome window for this; it can also use your Chrome ([details](../guides/chrome.md#choose-a-browser-mode)) |
 | Fiori | The same Chrome (or [Docker](../guides/docker.md)), and a Fiori launchpad tab open and logged on (for example `/sap/bc/ui2/flp`) |
+| Web Dynpro | The same Chrome (or [Docker](../guides/docker.md)), and a Web Dynpro or FPM tab open and logged on (for example `/sap/bc/webdynpro/...`), or opened inside the Fiori launchpad ([details](../guides/web-dynpro.md)) |
 
-Web GUI and Fiori work from Windows, macOS and Linux. SAP GUI for Java
+Web GUI, Fiori and Web Dynpro work from Windows, macOS and Linux. SAP GUI for Java
 (macOS, Linux) has no scripting and is not supported.
 
 ## What the agent sees

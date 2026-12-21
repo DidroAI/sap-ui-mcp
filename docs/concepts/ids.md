@@ -64,8 +64,10 @@ Every action takes a handle, a full id, or a field's SAP name
 ## The command field
 
 The command field (`okcd`, Web GUI's `ToolbarOkCode`) takes commands
-through `{"do":"okcode"}` only. `set`, `focus` or any other action on the
-field itself is refused, on every surface, so that a command cannot go
+through `{"do":"okcode"}`. A single-line `set` on the command field whose
+value starts with `/n`, `/o` or `/*` is rewritten to `okcode` (and judged by
+the guard as `okcode`); any other value or action (`focus`, `press`, ...) on
+the command field is refused, on every surface, so that a command cannot go
 round the guard.
 
 ## Fiori

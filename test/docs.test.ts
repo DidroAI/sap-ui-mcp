@@ -25,12 +25,13 @@ function files(dir: string): string[] {
 }
 
 describe("the security pages", () => {
-  test("docs/security.md lists the trace pages, the reporter's pages, the history evidence and the CLI answers", () => {
+  test("docs/security.md lists the trace pages, the reporter's pages, the history evidence, the HTTP token and the CLI answers", () => {
     const page = read("docs/security.md");
-    for (const name of ["show-trace", ".saptest.html", ".actions.json", "SAP_CLI_DIR"]) expect([name, page.includes(name)]).toEqual([name, true]);
+    for (const name of ["show-trace", ".saptest.html", ".actions.json", "SAP_CLI_DIR", "http-token"]) expect([name, page.includes(name)]).toEqual([name, true]);
   });
-  test("both name SAP_CLI_DIR, where the agent CLI writes every screen", () => {
-    for (const page of ["docs/security.md", "SECURITY.md"]) expect([page, read(page).includes("SAP_CLI_DIR")]).toEqual([page, true]);
+  test("both name SAP_CLI_DIR and http-token", () => {
+    for (const page of ["docs/security.md", "SECURITY.md"])
+      for (const name of ["SAP_CLI_DIR", "http-token"]) expect([page, name, read(page).includes(name)]).toEqual([page, name, true]);
   });
 });
 

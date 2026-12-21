@@ -88,7 +88,7 @@ Requests from the relay carry an integer `id`; the extension answers each with
 | `{"id","type":"detach","tabId"}` | `{}` |
 | `{"id","type":"cdp","tabId","sessionId"?,"method","params"?}` | `{"result":{...}}` = `chrome.debugger.sendCommand({tabId, sessionId}, method, params)`; CDP errors come back as `error` with the CDP code and message |
 | `{"id","type":"systems"}` | `{"systems":[System...]}`: the registered SAP systems (see Systems) |
-| `{"id","type":"logon","system","otherLogons"?}` | `{"system","client","user","state","tabId","targetId","reason"?,"message"?}` (see Systems and logging on); a refusal comes back as `error` with a `reason` |
+| `{"id","type":"logon","system","otherLogons"?,"newSession"?}` | `{"system","client","user","state","tabId","targetId","reason"?,"message"?}` (see Systems and logging on); `newSession: true` opens a new window instead of reusing an open tab; a refusal comes back as `error` with a `reason` |
 
 `Tab` = `{"tabId":123,"targetId":"<CDP target id>","url":"...","title":"...","openerTabId"?:122}`.
 
@@ -158,7 +158,7 @@ sap-ui-automation. A request still without a reply after 90 s fails.
 The user registers SAP systems in the side panel. A system is
 `{"id","name","url","kind":"webgui"|"fiori"|"other","client","language","user","logon":"password"|"sso"|"manual","open","issue"?}`
 as the relay sees it; its password is never part of it. `issue` is SAP's last
-answer while it stands: `{"reason":"wrong_password"|"user_locked","at"}`.
+answer while it stands: `{"reason":"wrong_password"|"user_locked"|"password_change"|"multiple_logon"|"identity_provider"|"page_changed"|"sap_error"|"unreachable"|"timeout"|"refused","at"}`.
 The host of every registered system is a shared site (`<scheme>://<host>/*`,
 any port), and those sites are the only tabs the server ever sees: the
 registered systems are the allowed origins. `SAP_ALLOW_ORIGINS` is not
@@ -210,7 +210,7 @@ asks the user to take:
 
 | Situation | Answer |
 |---|---|
-| Chrome is not running | macOS and Windows: the server starts the user's own Chrome (`open -a "Google Chrome"`, `start chrome`; no debugging switch, their profile) and waits for the extension. Otherwise, or if it still does not connect: "Google Chrome is not running … ask the user to open Chrome". |
+| Chrome is not running | macOS and Windows: the server starts the user's own browser (Edge when the extension last connected from Edge, else the first installed of Chrome, Edge, Chromium and Brave; no debugging switch, their profile) and waits for the extension. Otherwise, or if it still does not connect: "No Chrome or Edge is running … ask the user to open their browser". |
 | Chrome runs, no extension dials in | "not installed, switched off in chrome://extensions, or in another Chrome profile", with the install and pair steps. |
 | The extension dials in with another code | "Ask the user to click the extension's icon and Pair Again". |
 | Another server holds the extension | "Another sap-ui-automation is connected … ask the user to close the other agent". |
@@ -219,8 +219,10 @@ asks the user to take:
 
 ### `logon` request and its answers
 
-`{"id","type":"logon","system":"<name or id>","otherLogons"?:"keep"}`. The
-name is matched without case, or by a unique prefix.
+`{"id","type":"logon","system":"<name or id>","otherLogons"?:"keep","newSession"?:true}`. The
+name is matched without case, or by a unique prefix. With `newSession: true`,
+the extension opens a new browser window (never reusing an open tab), so
+parallel sessions do not steal focus or throttle background tabs.
 
 Success: `{"system","client","user","state","tabId","targetId","reason"?,"message"?}`:
 
@@ -331,15 +333,18 @@ it is refused. Web GUI's other JSON posts pass as they are.
 Only the user adds systems and passwords, in the side panel. The relay has no
 request that adds, reads or changes a password or a system.
 
-The password comes from the OS keychain through the helper, or from
-`chrome.storage.local` when there is none. It is never written to sync
-storage, a log, or the relay.
+Passwords are stored only in the OS keychain through the helper; saving a
+password without the helper or an OS keychain is refused (the user logs on in
+the tab). Legacy passwords saved in `chrome.storage.local` by version 0.2 are
+read only to migrate them to the keychain and delete them once the helper is
+installed. A password is never written to sync storage, a log, or the relay.
 
 ## The helper (native messaging host)
 
 `sap-ui-automation extension install` installs `ai.didro.sap_ui_automation`
-(`native-host/host.mjs`, plain Node.js), allowed for this extension's id
-only (fixed by the manifest's `key`). One JSON message per call:
+(`native-host/host.mjs`, plain Node.js), allowed for this extension's two ids
+only: the unpacked id (`ojokfbbfoignpfeamomeappgfhapehma`, fixed by the
+manifest's `key`) and the Chrome Web Store id (`geglpbkaklfpmnbidfcpflegmdkjodkn`). One JSON message per call:
 
 | Ext → helper | Answer |
 | --- | --- |

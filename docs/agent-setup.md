@@ -84,8 +84,8 @@ once a route has read an SAP screen, so the user has to be logged on.
 | A route at `3/4 attached` | Do its `→` step: usually the user brings the tab or window to an SAP screen. Then run doctor again. |
 | Any other `✗` | Read the `→` line to the user and do what it says. [FAQ and troubleshooting](faq.md) has one entry per check. |
 
-On Windows, doctor checks SAP GUI two ways (scripting and the network
-reader). One that works is enough.
+On Windows, doctor checks SAP GUI scripting by default. With
+`SAP_GUI_METHOD=diag`, it checks the experimental network reader instead.
 
 ## 4. Check in the agent
 

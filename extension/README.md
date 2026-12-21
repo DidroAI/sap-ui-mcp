@@ -74,15 +74,16 @@ the agent may do (saves, systems, blocked transactions), as set in the agent.
 
 Open your SAP system in a tab and click **Add this SAP page** in the panel: the address,
 client and language come from the page. Give it a name, add your user and
-password if the extension should log on for you, and click **Save**. Chrome
-asks once to allow the extension on that site. Or click **Add System** (or
-**Enter Address Instead**) and type the address.
+password if the extension should log on for you, and click **Add** (**Save**
+when editing an existing system). Chrome
+asks once to allow the extension on that site. Or click **Add system**
+and type the address.
 
-- **Use Single Sign-On**: tick it and leave user and password out. The
+- **Single sign-on**: tick it and leave user and password out. The
   extension opens the address and SAP logs you on by itself.
 - **No password saved**: the extension opens the logon page and you type it.
-- **Log On** (with a saved password) or **Open** opens the system in a new
-  tab; **Show Tab** brings its open tab to the front.
+- **Log on** (with a saved password) or **Open** opens the system in a new
+  tab; **Go to tab** brings its open tab to the front.
 - The **More** button (three dots) edits the system, opens it without
   logging on, forgets its password or removes it.
 - An address that starts with `http://` is not encrypted: the form warns
@@ -124,7 +125,7 @@ The extension submits SAP's logon form once per request, and never guesses.
 
 | SAP says | The panel shows | What to do |
 | --- | --- | --- |
-| Wrong user name or password | "SAP refused the saved password." | Click **Update Password** and save the right one. Until you do, the extension does not try that password again, so your user is not locked. |
+| Wrong user name or password | "SAP rejected the saved password." | Click **Update password** and save the right one. Until you do, the extension does not try that password again, so your user is not locked. |
 | User is locked | "The user is locked." and SAP's own message | Have it unlocked (your SAP administrator, SU01), then click **Try again**. |
 | Password expired, choose a new one | "SAP asks for a new password." | Change it in the tab, then save the new one here. |
 | You are already logged on elsewhere | "SAP asks whether to end your other logons." | Answer in the tab, or tell your agent to keep the other logons. The extension never ends them on its own. |
@@ -136,7 +137,7 @@ a sign-in page), the agent cannot see it. When one of the agent's tabs comes
 to SAP's logon page (a session timeout), the extension closes it and opens
 the page again in a new tab the agent never had: log on there. The agent
 gets the tab once you are logged on. Type your SAP password only in such a
-tab, or in one you opened with **Log On** or **Open**: a page the agent works
+tab, or in one you opened with **Log on** or **Open**: a page the agent works
 in could show a password field of its own.
 
 ## Where your passwords are
@@ -158,8 +159,8 @@ in could show a password field of its own.
 ## What it can see and do
 
 - **Permissions.** `debugger` (to drive the shared tabs and to type into the
-  logon page), `storage`, `alarms` (to reconnect) and `nativeMessaging` (the
-  helper). It asks for sites one at a time, when you save a system. You can
+  logon page), `storage`, `alarms` (to reconnect), `nativeMessaging` (the
+  helper) and `sidePanel` (the side panel UI). It asks for sites one at a time, when you save a system. You can
   see and remove them under *Site access* in `chrome://extensions`.
 - **Which tabs.** Only http and https tabs of your registered systems are
   shared. A tab that navigates to another site is detached when the

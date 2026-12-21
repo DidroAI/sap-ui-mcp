@@ -95,7 +95,7 @@ the action, as `sap_act` takes them ([Actions reference](actions.md)).
 | `okcode(value)` | types a command into the command field: `"/nVA03"`, `"/n"`, `"/11"` |
 | `set(id, value, more?)` | types into a field; `value` is a string, number or boolean. For a grid cell, `more` is `{ row, col }` |
 | `press(id, more?)` | pushes a button |
-| `click(id, more?)` | Fiori: clicks any control by the tail of its UI5 id |
+| `click(id, more?)` | clicks a control by its id (works across surfaces; on Fiori, by the tail of its UI5 id; on SAP GUI, Web Dynpro and supported Web GUI controls, as `press` / `select`) |
 | `key(key)` | a virtual key (0 Enter, 3 Back, 11 Save, 12 Cancel) or a key name (`"Enter"`, `"F8"`, `"Control+S"`) |
 | `select(id, more?)` | selects a tab, radio button, menu entry or list item; with `{ row }`, a row of a table or grid |
 | `check(id, value?, more?)` | ticks a checkbox, or clears it with `false`. Default `true` |
@@ -179,7 +179,7 @@ counted from 0.
 | `sap` | `Sap` | the session it reads |
 | `id` | string | the id it was given |
 | `toString()` | string | `grid <id>` |
-| `state(range?)` | `Promise<GridState>` | the rows on screen, or rows `from` to `to` (the control is scrolled there): `{ found, id, columns, titles, total?, rows, text }`, each row `{ n, cells, text }`. A grid that cannot be read gives `found: false`; it does not throw |
+| `state(range?)` | `Promise<GridState>` | the rows on screen, or rows `from` to `to` (the control is scrolled there): `{ found, id, columns, titles, total?, rows, text }`, each row `{ n, cells, text }`. A missing control (`ActionError` starting with `No control `) returns `found: false`; other errors (`Drift`, a closed session) are rethrown |
 | `rowCount()` | `Promise<number \| undefined>` | the number of rows the control says it has; undefined when it does not say |
 | `cell(row, col)` | `Promise<string>` | one cell's text, by row and column id or title. A row not on screen is scrolled to. Throws an `Error` for a row or column it does not have; the message lists the columns |
 | `selectRow(row)` | `Promise<string>` | selects a row |

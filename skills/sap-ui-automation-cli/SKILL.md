@@ -67,7 +67,7 @@ A `look` right after an `act`, on the same screen, prints only
 ```
 sap-ui-automation sessions                       the open sessions; * marks the active one
 sap-ui-automation use <n|id|system|tcode>        make one the active session
-sap-ui-automation look [--full] [--diff]         the screen (file); --print prints it
+sap-ui-automation look [--full] [--diff] [--query <text>]  the screen (file); --query prints matching lines; --print prints it
 sap-ui-automation look --id <id> [--rows 100-150] [--cols VBELN,NETWR]   one control whole, a range of rows
 sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries; one menu whole
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
@@ -75,7 +75,7 @@ sap-ui-automation okcode /nVA03                same as act okcode: starts a tran
 sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app (or a Web Dynpro app by name)
 sap-ui-automation new-session VA03 [--session <source-id>]   open another SAP session on a transaction; it becomes the active one
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
-sap-ui-automation record start "<name>" | assert '<json>' | stop | list | status   a repeatable test
+sap-ui-automation record start [--person] "<name>" | assert | capture | variable | note | undo | status | stop | list | export   a repeatable test
 sap-ui-automation replay <file>                  run a recorded test again, no model
 sap-ui-automation daemon status | stop
 ```
@@ -87,9 +87,10 @@ on stderr), 2 usage.
 ## Actions
 
 Shorthands for the common ones: `act set <id> <value>`, `press <id>`,
-`key <n>`, `select <id>`, `check <id> true|false`, `combo <id> [key]`,
-`f4 <id>`, `dblclick <id>`, `scroll <id> <row|next|prev|first|last>`.
-Everything else is JSON:
+`click <id>`, `key <n>`, `okcode <cmd>`, `select <id>`,
+`check <id> [true|false]`, `combo <id> [key]`, `f4 <id>`, `dblclick <id>`,
+`scroll <id> <row|next|prev|first|last|left|right|leftmost|rightmost>`,
+`open <app>`. Everything else is JSON:
 
 ```
 {"do":"set","id":"ctxtVBAK-AUART","value":"OR"}     type into a field
@@ -105,7 +106,7 @@ Everything else is JSON:
 {"do":"grid","id":"...","row":0,"col":"VBELN","how":"double|select|cell"}
 {"do":"tree","id":"...","node":"<key>","how":"double|select|expand|collapse"}
 {"do":"toolbar","id":"...","button":"<id>"}         <id> is the {id} on that grid's toolbar line
-{"do":"scroll","id":"...","to":120}                 a row from 0, or next/prev/first/last
+{"do":"scroll","id":"...","to":120}                 a row from 0, or next/prev/first/last/left/right/leftmost/rightmost
 {"do":"set","id":"<abap editor>","row":12,"value":"WRITE 'hi'."}   replace line 12; an editor counts from 1
 {"do":"scroll","id":"<abap editor>","to":12}        an ABAP editor line, from 1
 {"do":"open","app":"#SalesOrder-manage"}            Fiori: a launchpad app by its intent

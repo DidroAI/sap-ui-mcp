@@ -32,8 +32,9 @@ body:
         - SAP GUI for Windows (scripting)
         - SAP GUI for Windows, network reader (SAP_GUI_METHOD=diag)
         - Web GUI (SAP GUI for HTML)
+        - Web Dynpro (ABAP / FPM)
         - Fiori launchpad
-        - Web GUI app inside the Fiori launchpad
+        - Web GUI or Web Dynpro app inside the Fiori launchpad
         - The Chrome extension (SAP_BROWSER=extension)
         - Record and replay, or export
         - SDK or test runner
@@ -62,7 +63,7 @@ body:
     id: browser
     attributes:
       label: Browser and version
-      description: For Web GUI and Fiori. For example "Chrome 146" or "Edge 145", and the browser mode (SAP_BROWSER launch, attach or extension).
+      description: For Web GUI, Fiori and Web Dynpro. For example "Chrome 146" or "Edge 145", and the browser mode (SAP_BROWSER launch, attach or extension).
   - type: input
     id: client
     attributes:

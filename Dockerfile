@@ -1,4 +1,4 @@
-# SAP UI MCP in a container: the MCP server on stdio, for SAP Web GUI and SAP Fiori in a headless
+# SAP UI MCP in a container: the MCP server on stdio, for SAP Web GUI, SAP Fiori and Web Dynpro in a headless
 # Chromium. SAP GUI for Windows cannot run in a container.
 #
 #   docker build -t sap-ui-mcp .
@@ -25,7 +25,7 @@ RUN bun run build \
 FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 LABEL org.opencontainers.image.title="SAP UI MCP" \
-      org.opencontainers.image.description="MCP server that lets AI agents see and drive SAP Web GUI and SAP Fiori screens, in a headless Chromium." \
+      org.opencontainers.image.description="MCP server that lets AI agents see and drive SAP Web GUI, SAP Fiori and Web Dynpro screens, in a headless Chromium." \
       org.opencontainers.image.source="https://github.com/DidroAI/sap-ui-mcp" \
       org.opencontainers.image.documentation="https://docs.didro.ai/sap-ui-automation/guides/docker" \
       org.opencontainers.image.licenses="MIT" \

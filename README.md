@@ -7,7 +7,7 @@
 ### Let AI agents see and interact with SAP screens.
 
 An MCP server, CLI and SDK for Claude Code, Codex, Cursor, Copilot or your own agent,<br>
-on SAP GUI for HTML (Web GUI), SAP Fiori and SAP GUI for Windows.
+on SAP GUI for HTML (Web GUI), SAP Fiori, Web Dynpro and SAP GUI for Windows.
 
 [![npm](https://img.shields.io/npm/v/sap-ui-automation?label=npm)](https://www.npmjs.com/package/sap-ui-automation)
 [![Chrome Web Store](https://img.shields.io/chrome-web-store/v/geglpbkaklfpmnbidfcpflegmdkjodkn?label=Chrome%20extension)](https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn)
@@ -18,7 +18,7 @@ on SAP GUI for HTML (Web GUI), SAP Fiori and SAP GUI for Windows.
 [Quick start](#quick-start) ·
 [Benchmark](#benchmark) ·
 [Chrome extension](https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn) ·
-[llms.txt](https://docs.didro.ai/llms.txt)
+[llms.txt](https://docs.didro.ai/sap-ui-automation/llms.txt)
 
 https://github.com/user-attachments/assets/d1cb2602-76b2-46d0-8757-982c35e9327d
 
@@ -101,10 +101,11 @@ The longer version, also for SAP GUI for Windows:
 | --- | --- |
 | Claude Code | `claude mcp add sap-ui-automation --scope user -- npx -y sap-ui-automation`, or the plugin: `/plugin marketplace add DidroAI/sap-ui-mcp`, then `/plugin install sap-ui-automation@sap-ui-automation` |
 | Codex | `codex mcp add sap-ui-automation -- npx -y sap-ui-automation` |
-| Cursor | [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D) |
+| Cursor | [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19) |
 | VS Code | [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_sap--ui--automation-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D) or `code --add-mcp '{"name":"sap-ui-automation","type":"stdio","command":"npx","args":["-y","sap-ui-automation"]}'` |
 | Claude Desktop | open [`sap-ui-automation.mcpb`](https://github.com/DidroAI/sap-ui-mcp/releases/latest/download/sap-ui-automation.mcpb) from the latest release |
 | Docker (Web GUI, Fiori, Web Dynpro) | `docker run -i --rm --init -p 127.0.0.1:9222:9222 -e SAP_CHROME_INSPECT=0.0.0.0:9222 ghcr.io/didroai/sap-ui-mcp`: a headless Chromium you log on in through `chrome://inspect` ([Docker](docs/guides/docker.md)) |
+| Clients that take a URL (Joule Work Desktop, …) | `npx -y sap-ui-automation serve --http`: Streamable HTTP on `127.0.0.1:39017/mcp` with a bearer token ([HTTP](docs/guides/http.md)) |
 | Other MCP clients | a stdio server with the command `npx -y sap-ui-automation` |
 
 These use a Chrome window the server opens. For your own Chrome with the
@@ -193,10 +194,11 @@ Web GUI, Fiori and Web Dynpro also run in [Docker](docs/guides/docker.md),
 with a headless Chromium. Microsoft Edge works in every browser mode but is
 less tested than Chrome; Chromium and Brave too.
 
-Version 0.6: it works on real ECC and S/4HANA systems, but parts are
-young. Record and replay are checked live on Web GUI and SAP GUI for Windows
-(scripting and network reader). Not supported: SAP GUI for Java, Firefox,
-Safari, SNC-encrypted connections with the network reader.
+Version 0.8: tested on real ECC and S/4HANA systems across SAP GUI for
+Windows, Web GUI, Fiori and Web Dynpro, with each surface's limits noted in
+its guide. Record and replay are checked live on Web GUI and SAP GUI for
+Windows (scripting and network reader). Not supported: SAP GUI for Java,
+Firefox, Safari, SNC-encrypted connections with the network reader.
 
 ## Without MCP, and for tests
 
@@ -221,7 +223,7 @@ another order, breaks it on purpose and fixes it.
 ## Documentation
 
 [docs.didro.ai/sap-ui-automation](https://docs.didro.ai/sap-ui-automation/),
-with [llms.txt](https://docs.didro.ai/llms.txt) for agents. The same pages
+with [llms.txt](https://docs.didro.ai/sap-ui-automation/llms.txt) for agents. The same pages
 ship in the npm package under [`docs/`](docs/index.md), so an agent can
 read them offline.
 
@@ -230,6 +232,7 @@ read them offline.
 [Chrome and Edge: Web GUI and Fiori](docs/guides/chrome.md) ·
 [Web Dynpro](docs/guides/web-dynpro.md) ·
 [Docker](docs/guides/docker.md) ·
+[HTTP server](docs/guides/http.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
 [Reusable workflows](docs/guides/workflows.md) ·
 [Safety model](docs/concepts/safety.md) ·

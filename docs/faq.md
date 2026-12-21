@@ -391,15 +391,17 @@ unset `SAP_CHROME_CDP` to use the browser mode `SAP_BROWSER` names.
 
 **Fix.** Read the error; reload the launchpad tab and run `doctor` again.
 
-### No Web GUI or Fiori tab found
+### No Web GUI, Fiori or Web Dynpro tab found
 
-**Symptom.** `✓ Web GUI: no Web GUI tab open` or `✓ Fiori tabs: no Fiori
-tab now`. Not a failure, but `sap_sessions` finds nothing.
+**Symptom.** `✓ Web GUI: no Web GUI tab open`, `✓ Fiori tabs: no Fiori
+tab now` or `✓ Web Dynpro tabs: no Web Dynpro tab now`. Not a failure, but
+`sap_sessions` finds nothing.
 
 **Cause.** A tab counts as Web GUI when its address contains
 `/sap/bc/gui/sap/its/webgui` or the page holds Web GUI's controls; as Fiori
-when SAPUI5 runs in it and it is a launchpad. With `SAP_ALLOW_ORIGINS`, only
-those origins are looked at.
+when SAPUI5 runs in it and it is a launchpad; as Web Dynpro when its address
+contains `/sap/bc/webdynpro/` or the page holds Web Dynpro's controls. With
+`SAP_ALLOW_ORIGINS`, only those origins are looked at.
 
 **Fix.** Open the tab and log on. Check `SAP_ALLOW_ORIGINS`.
 
@@ -415,9 +417,10 @@ screen), but the agent has no `sap_` tools.
 
 ### Does it work on a Mac or on Linux?
 
-Web GUI and Fiori, yes: they run in Chrome or Edge on Windows, macOS and
-Linux, in all three browser modes. SAP GUI for Windows needs Windows. SAP GUI for Java (macOS, Linux) has no
-scripting and is not supported: on a Mac, use Web GUI or Fiori.
+Web GUI, Fiori and Web Dynpro, yes: they run in Chrome or Edge on Windows,
+macOS and Linux, in all three browser modes. SAP GUI for Windows needs
+Windows. SAP GUI for Java (macOS, Linux) has no scripting and is not
+supported: on a Mac, use Web GUI, Fiori or Web Dynpro.
 
 ### Does it work with SAP GUI for Java?
 
@@ -455,7 +458,8 @@ is a file you run yourself, not the server.
 ### Where is my data sent?
 
 The server sends nothing to its authors or to any third party, and has no
-telemetry. It answers the MCP client that started it, over stdio; the
+telemetry. It answers the MCP client over stdio (or over Streamable HTTP on
+`127.0.0.1` with `serve --http`); the
 client sends the answers (screen text, screenshots) to the model provider
 you configured. Details: [Security and data handling](security.md).
 

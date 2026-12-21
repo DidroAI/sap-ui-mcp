@@ -24,9 +24,9 @@ For a grid, use `sap_look` with its ID and a row range before concluding an entr
 
 ## Sessions and sign-in
 
-When several sessions are open, use `sap_sessions` to choose the intended system, client and user. Pass the exact ID on each call when working across sessions. To open an independent transaction, send `sap_act {"newSession":"VA03","session":"<source-id>"}` on its own. Verify the child session before using it. If SAP reports a session limit, inspect the source and list available sessions before trying another logon.
+When several sessions are open, use `sap_sessions` to choose the intended system, client and user. Pass the exact ID on each call when working across sessions. To open an independent transaction, send `sap_act {"newSession":"VA03","session":"<source-id>"}` (optionally with `"actions"` to run in the new session). Verify the child session before using it. If SAP reports a session limit, inspect the source and list available sessions before trying another logon.
 
-If the intended system has no open session, use `sap_systems` and `sap_logon` when available. Otherwise ask the user to open SAP. If sign-in requires attention, relay SAP's message and let the user handle credentials. On Windows, prefer the scripting session when the same connection is also listed through the DIAG router.
+If the intended system has no open session, use `sap_systems` and `sap_logon` when available. Otherwise ask the user to open SAP. If sign-in requires attention, relay SAP's message and let the user handle credentials.
 
 ## Writes and recovery
 

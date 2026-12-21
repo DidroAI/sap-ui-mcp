@@ -8,7 +8,7 @@ Please do not open a public issue. Report it privately through GitHub:
 Without a GitHub account, email pierre@didro.ai.
 
 Say what you did, what happened, and which version, surface (SAP GUI for
-Windows, the `diag` method, Web GUI, Fiori) and MCP client you used. Leave
+Windows, the `diag` method, Web GUI, Web Dynpro, Fiori) and MCP client you used. Leave
 real SAP data out: made-up values reproduce most problems.
 
 We aim to answer within a week, and to fix a confirmed issue in the latest
@@ -72,11 +72,18 @@ has no server side, and no account.
     it refuses peers on the container's own networks other than the
     gateway; whatever reaches the port published on the host's `127.0.0.1`
     gets in;
+  - with `serve --http` only: it listens on `127.0.0.1` (port 39017, or
+    `--port` / `SAP_HTTP_PORT`) and serves `/mcp` over Streamable HTTP.
+    Every request must send a local `Host` header (blocking DNS rebinding)
+    and a bearer token compared in constant time (`Authorization: Bearer
+    <token>`, read from `SAP_HTTP_TOKEN` or generated once in `http-token`
+    in the user's state folder, mode 0600);
   - with `SAP_CHROME_CDP` naming a host (`host.docker.internal`): it looks
     the name up, and connects to the address.
   It sends nothing to Didro or to any other third party.
 - **The only path off your machine is the one you chose.** The server
-  answers the MCP client that started it, over stdio. The client sends
+  answers the MCP client that started it, over stdio (or over Streamable
+  HTTP on `127.0.0.1` with `serve --http`). The client sends
   what the server answers (screen content, screenshots) to the model
   provider you configured in it. Choose that provider, and its data
   retention, as you would for any tool that sees your SAP data.
@@ -118,6 +125,7 @@ and client. Replace them before you share an export as a template.
 | --- | --- | --- | --- | --- |
 | Recording `<slug>.saptest.json` | `SAP_RECORD_DIR` (default `./sap-tests`) for the MCP tools. Any path on the CLI. | Name and description. Who recorded it, and the system and client. The start screen. Variables with the recorded values. For each step: the action with its typed values, the target id and label, a risk label, the screens before and after, the status bar text, checks and capture patterns, and a note. Labels and notes are the author's text. A step's target must name the control its action acts on, or the file is refused. | `sap_replay`, `sap_record` export and code, workflow commit parity, CLI `replay`, `export` and `show-trace`, and people it is shared with. | Never on load. The MCP tools read it only as a regular file, never through a link. Replay drives SAP: first a clean start, then each step. Each step is assessed again on the live screen, and the guard ignores the file's risk label. Patterns are compiled at replay, so a slow pattern stalls the server during that replay. An export turns it into a script or a test: read the export of a recording you were sent before you run it. |
 | Ledger `<YYYY-MM-DD>.jsonl` | `SAP_LEDGER_DIR`, default the user's local state folder (`ledger --path` prints it). Written by the MCP server, the agent CLI's daemon, `replay` and SDK scripts on the real surfaces. On by default; `SAP_LEDGER=off` writes nothing. | One line per action sent to SAP or refused by the guard: the time, the MCP client's name or `replay`/`sdk`, the session, system, client, SAP user and transaction, the action with its typed values (long texts cut at 300 characters; a value for a secret-named or password field or refused before the field was known, and any text equal to `SAP_PASSWORD`, a secret-named `SAP_VAR_*` or a secret-named replay, workflow or `test` variable, written as `***`; the folder is 0700 and the files 0600), the guard's rating, the driver's note or the refusal, SAP's status bar after it, the `SAP_WRITE` setting it ran under and the package version. | The `ledger` command and people. | Never. Nothing reads it back into SAP. |
+| HTTP bearer token `http-token` | The user's local state folder, next to the ledger (folder 0700, file 0600). Created on first `serve --http` when `SAP_HTTP_TOKEN` is unset. | A random 24-byte base64url bearer token required by `Authorization: Bearer <token>` on `http://127.0.0.1:<port>/mcp`. | `serve --http` and the user, who pastes it into the MCP client. | Never. |
 | Temp file `.<random>.tmp` | Next to a recording, a trace page, a screenshot or an export that replaces a file, for a moment on each write. | The whole file. | Nothing. It is renamed over the file. | Never. It is always a new file, so nothing is written through a link, and the rename replaces a link at the file's name instead of following it. |
 | Trace `<test>.saptest.json` | Runner: `<outputDir>/<test>/` (default `./sap-results`, which `init` git-ignores). SDK: `connect({ trace })`. `sap_workflow_run`: `SAP_RECORD_DIR/sap-results/`, which it refuses when that is a link. The runner follows a linked `outputDir`, which is your own setting. File modes follow the umask. | Everything a recording holds. Also, for each step: the compact screen after it (visible field values and table rows, with password fields empty or `***`), the SDK code line and a screenshot path. | `show-trace`, the html reporter, `replay` (a trace is also a valid recording), and people. | Never. Replaying it drives SAP through the guard. |
 | Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields masked. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
@@ -177,8 +185,8 @@ and client. Replace them before you share an export as a template.
   long text, a note on an order) holds instructions aimed at it: prompt
   injection through screen content.
 - **Other programs on the same machine**, which can reach the browser's
-  DevTools endpoint, the logon port of `SAP_CHROME_INSPECT`, and, with the
-  network reader (on by default on Windows), the local SAProuter port.
+  DevTools endpoint, the logon port of `SAP_CHROME_INSPECT`, and, with
+  `SAP_GUI_METHOD=diag` on Windows, the local SAProuter port.
 - **People who get a recording, a download or a capture.**
 
 ### Mitigations
@@ -192,7 +200,7 @@ and client. Replace them before you share an export as a template.
 - **Where:** allow lists of systems and clients (`SAP_ALLOW_SYSTEMS`), of
   browser origins (`SAP_ALLOW_ORIGINS`), and allow and block lists of
   transactions (`SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES`), checked on every
-  call, also against a Web GUI app inside a Fiori launchpad. A session that
+  call, also against a Web GUI or Web Dynpro app inside a Fiori launchpad. A session that
   moves to another system is refused from then on.
 - **The command field** takes commands only through the `okcode` action, so
   a command cannot go round the transaction lists.
@@ -206,6 +214,10 @@ and client. Replace them before you share an export as a template.
   as SAP, and only `SAP_ALLOW_ORIGINS` when set.
 - **The DIAG router** listens on `127.0.0.1` only, which every user of the
   machine can reach (see the non-goals).
+- **`serve --http`** binds `127.0.0.1` only, validates the `Host` header
+  against DNS rebinding, and requires a bearer token (`Authorization:
+  Bearer <token>`, compared in constant time; `<state>/http-token` is
+  created mode 0600).
 - **The Docker image** runs as a non-root user. Its logon port
   (`SAP_CHROME_INSPECT`) listens beyond `127.0.0.1` only in a container with
   a network namespace of its own (not `--network host`), and is published on

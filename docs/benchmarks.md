@@ -269,9 +269,8 @@ pass; its figures are not published.
   same scenarios, so they can be fitted to them. Held-out scenarios were
   not run. The Web GUI rows are the baseline run of the same day, with no
   Web GUI fixes in between.
-- **Version.** The result rows do not record the package version. These
-  runs used the development branch during the 0.5.0 work, not a tagged
-  release.
+- **Version.** The release-check tables above ran on `0.7.0`; the earlier
+  pilot rows do not record a tagged package version.
 - **DIAG is experimental.**
 - **Two lab systems.** One ECC and one S/4HANA, with our own test data.
   Results on other systems and customizing may differ.
@@ -280,8 +279,7 @@ pass; its figures are not published.
 
 - Other open-source SAP GUI MCP servers: no comparison with them is
   published.
-- Fiori and single-step tasks: the pilot ran some; they are not analysed
-  on this page yet.
+- Single-step tasks from the earlier pilot: not analysed on this page yet.
 - Runs where the agent gets the instruction without a step-by-step
   procedure.
 - Models from other providers, and more than one model in tables 1 to 3.

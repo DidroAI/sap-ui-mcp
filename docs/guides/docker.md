@@ -380,8 +380,10 @@ images pinned by digest.
 
 ## Limits
 
-- **stdio only.** The client starts the container. A server that clients
-  reach over HTTP (Playwright MCP's `--port`) is not available yet.
+- **stdio only in Docker.** The client starts the container. Local Streamable
+  HTTP (`sap-ui-automation serve --http`, [HTTP guide](http.md)) binds
+  `127.0.0.1` only for a client on the same host, not across container
+  networks.
 - **Not in the image:** SAP GUI for Windows, and the Chrome extension
   (`SAP_BROWSER=extension`), which pairs with a Chrome on your machine.
 - **Headless Chromium.** Screenshots and downloads work; a SAP page that

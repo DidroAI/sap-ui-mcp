@@ -55,8 +55,10 @@ then work from that same object.
 
 1. **Normalise** the action, as above. Anything malformed is refused with
    what was expected.
-2. **Command field.** An action other than `okcode` on the command field is
-   refused: commands go through `okcode`, which the guard reads.
+2. **Command field.** A single-line `set` on the command field with a value
+   starting with `/n`, `/o` or `/*` is rewritten to `okcode` during
+   normalisation; any other action or value on the command field is refused,
+   so commands always pass through `okcode` and the guard.
 3. **Where the session is.** With `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`
    or `SAP_BLOCK_TCODES` set, a session outside them is refused; in a
    refused transaction only a command that leaves it is accepted.

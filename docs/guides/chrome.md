@@ -174,9 +174,10 @@ install` again and click the reload arrow on the extension's card.
 2. Open your SAP system in a tab and click **Add this SAP page** in the
    panel. Add user and password if the extension should log on for you.
 3. If you have not run `setup --extension` yet, do it now. It adds
-   `SAP_BROWSER=extension` to an existing `sap-ui-automation` entry too,
-   and names the ones it cannot change (Claude Code's, Goose's) with what
-   to do ([details](../reference/cli.md#extension-and-an-entry-that-is-already-there)).
+   `SAP_BROWSER=extension` to an existing `sap-ui-automation` entry too
+   (including Claude Code's user-scope entry and Goose's entry when its env
+   is empty), and names any custom entries it cannot change with what to do
+   ([details](../reference/cli.md#extension-and-an-entry-that-is-already-there)).
    Then restart the agent app.
 4. Check: `npx -y sap-ui-automation doctor --extension`. It waits
    up to 35 seconds for the extension to connect.

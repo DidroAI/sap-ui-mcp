@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.DidroAI/sap-ui-automation",
   "title": "SAP UI MCP",
-  "description": "Let AI agents see and interact with SAP GUI, Web GUI and Fiori screens, or read them only.",
+  "description": "Let AI agents see and interact with SAP GUI, Web GUI, Fiori and Web Dynpro screens, or read only.",
   "version": "0.8.4",
   "icons": [
     {
@@ -84,7 +84,7 @@
         },
         {
           "name": "SAP_START_URL",
-          "description": "SAP Web GUI or Fiori launchpad URL to open in the container's browser.",
+          "description": "SAP Web GUI, Fiori or Web Dynpro URL to open in the container's browser.",
           "format": "string",
           "isRequired": false
         },
