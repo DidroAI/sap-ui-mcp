@@ -49,10 +49,17 @@ export function nodeNamed(pool: TreeRow[], text: string): TreeRow | TreeRow[] | 
 
 const listed = (rows: TreeRow[]) => `${rows.slice(0, 25).map((r) => `"${r.text}"`).join(", ")}${rows.length > 25 ? ", ..." : ""}`;
 
-async function rowsOf(session: WebGuiSession, sid: string): Promise<{ rows: TreeRow[]; total: number }> {
+async function rowsOf(session: WebGuiSession, sid: string): Promise<{ rows: TreeRow[]; total: number; known: boolean }> {
   const read = await evalLs(session, treeRows, { sid });
   if (typeof read === "string") throw new ActionError(read);
   return read;
+}
+
+/** Node `node` of tree `sid` (by its key, else its text) as the page holds it now; undefined when the page does not hold it. */
+export async function treeNode(session: WebGuiSession, sid: string, node: string): Promise<TreeRow | undefined> {
+  const { rows } = await rowsOf(session, sid);
+  const want = norm(node);
+  return rows.find((r) => norm(r.key) === want) ?? rows.find((r) => want && norm(r.text).startsWith(want.split(" | ")[0] ?? want));
 }
 
 /**
@@ -66,6 +73,7 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
   // Expand, unless the action says what to do on the last node: a "how", or an item of it ("col").
   const how = a.how ?? (a.col !== undefined && a.col !== "" ? "item" : "expand");
   let parent: TreeRow | undefined;
+  let opened = false;
   for (let i = 0; i < steps.length; i++) {
     const text = steps[i] as string;
     let { rows, total } = await rowsOf(session, sid);
@@ -89,7 +97,10 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
     }
     pool = seen;
     const where = parent ? `under "${parent.text}"` : "at the top of the tree";
-    if (!hit) throw new ActionError(`tree path: no node "${text}" ${where}${pool.length ? `; its nodes are ${listed(pool)}` : ""}.${i ? ` Expanded so far: ${steps.slice(0, i).join(" > ")}.` : ""}`);
+    if (!hit) {
+      const blind = parent && opened && !pool.length ? ` The page shows no nodes below it, and it does not show nodes' expand state: sap_look shows the tree as it is now.` : "";
+      throw new ActionError(`tree path: no node "${text}" ${where}${pool.length ? `; its nodes are ${listed(pool)}` : ""}.${i ? ` Expanded so far: ${steps.slice(0, i).join(" > ")}.` : ""}${blind}`);
+    }
     if (Array.isArray(hit)) throw new ActionError(`tree path: "${text}" fits ${hit.length} nodes ${where}: ${listed(hit)}. Write the whole text of the one meant.`);
     hit = hit as TreeRow;
     const last = i === steps.length - 1;
@@ -99,7 +110,9 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
       session.view = undefined;
       return `${await act({ ...a, path: undefined, node })} (path ${steps.join(" > ")})`;
     }
-    if (hit.state === "+") {
+    // Expanded as the walk goes: a closed node, and one whose state the page does not show (GitHub #273).
+    opened = hit.state === "?";
+    if (hit.state === "+" || hit.state === "?") {
       // The node's state was just read from the page: a view read before the last step must not say otherwise.
       session.view = undefined;
       await act({ do: "tree", id: sid, node, how: "expand" });
@@ -120,7 +133,8 @@ export async function showChildren(session: WebGuiSession, sid: string, node: st
   const want = norm(node);
   const at = rows.findIndex((r) => norm(r.key) === want);
   const self = rows[at];
-  if (!self || !self.drawn || self.state !== "-") return "";
+  // An open node, or one whose state the page does not show and whose next line it does not hold (GitHub #273).
+  if (!self || !self.drawn || (self.state !== "-" && !(self.state === "?" && !self.shut))) return "";
   const drawn = rows.filter((r) => r.drawn);
   const first = drawn[0]?.at ?? 0;
   const lastDrawn = drawn.at(-1)?.at ?? self.at;
