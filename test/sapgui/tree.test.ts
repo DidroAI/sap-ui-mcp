@@ -15,7 +15,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { onlyTree, treeIds } from "../../src/core/trees.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { assess, assess as sapguiAssess } from "../../src/sapgui/assess.js";
+import { assess } from "../../src/sapgui/assess.js";
 import { controlLines } from "../../src/sapgui/format.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
@@ -254,10 +254,10 @@ describe("SAP GUI: a tree's path and its nodes by text", () => {
     const w = sapgui();
     const s = w.screen();
     const target = s.windows[0]?.controls[0];
-    expect(sapguiAssess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups", "Procedures"] }), target).risk).toBe("read");
-    expect(sapguiAssess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups", "Procedures", "Fields"], how: "double" }), target).risk).toBe("navigate");
-    expect(sapguiAssess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups"], how: "select" }), target).risk).toBe("navigate");
-    expect(sapguiAssess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups"], col: "Column1", how: "double" }), target).risk).toBe("navigate");
+    expect(assess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups", "Procedures"] }), target).risk).toBe("read");
+    expect(assess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups", "Procedures", "Fields"], how: "double" }), target).risk).toBe("navigate");
+    expect(assess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups"], how: "select" }), target).risk).toBe("navigate");
+    expect(assess(s, normalizeAction({ do: "tree", id: w.T, path: ["Groups"], col: "Column1", how: "double" }), target).risk).toBe("navigate");
   });
 
   test("guard with writes off: a path that expands runs; one that ends in a double-click runs as a node's double-click does", async () => {

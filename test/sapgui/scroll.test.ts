@@ -18,6 +18,7 @@ const TREE = "wnd[0]/usr/cntlSPLIT/shellcont/shell/shellcont[0]/shell";
 const EDITOR = "wnd[0]/usr/cntlSPLIT/shellcont/shell/shellcont[1]/shell";
 const TABLE = "wnd[0]/usr/tblZPROGTC_ITEMS";
 const COMBO = "wnd[0]/usr/cmbZHDR-COUNTRY";
+const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
 
 /** A host whose grid has 120 rows and shows 20, and whose tree has 700 nodes and gives 300 at a time, as ps/host-lib.ps1 does. */
 function world() {
@@ -315,7 +316,6 @@ describe("sapgui: a scroll SAP does not make", () => {
  * answered the row it asked for would say "moved" for a table SAP held.
  */
 describe("host-lib.ps1: a scroll reads back where SAP put the control", () => {
-  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
   const scroll = lib.slice(lib.indexOf("elseif ($do -eq 'scroll')"), lib.indexOf("elseif ($do -eq 'grid')"));
   const grid = scroll.slice(scroll.indexOf("S $o 'FirstVisibleRow' $target"), scroll.indexOf("$res.from", scroll.indexOf("S $o 'FirstVisibleRow' $target")));
   const table = scroll.slice(scroll.indexOf("S $sb 'Position' $target"), scroll.lastIndexOf("$res.from"));
@@ -440,7 +440,6 @@ describe("sapgui: scrolling sideways", () => {
 });
 
 describe("host-lib.ps1: sideways by the horizontal scrollbar, never a word cast to a number", () => {
-  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
   const scroll = lib.slice(lib.indexOf("elseif ($do -eq 'scroll')"), lib.indexOf("elseif ($do -eq 'grid')"));
   const target = lib.slice(lib.indexOf("function Scroll-Target"), lib.indexOf("function Op-Act"));
   test("Scroll-Target casts only a number: another word is a clear error, not .NET's 'Input string was not in a correct format'", () => {
@@ -472,7 +471,6 @@ describe("host-lib.ps1: sideways by the horizontal scrollbar, never a word cast 
 // plays such a row (fake-sapgui.wsc, `unshown`), a grid that does not move
 // (`held`) and one whose scroll opens a popup (`opens`); e2e.mjs checks the
 // reads through the shipped host on Windows. Here the source is held to it.
-const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
 const fn = (name: string) => {
   const at = lib.indexOf(`function ${name}(`);
   return at < 0 ? "" : lib.slice(at, lib.indexOf("\nfunction ", at + 1));

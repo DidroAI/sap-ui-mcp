@@ -303,12 +303,12 @@ describe("cell ids", () => {
   });
 
   test("linear time on adversarial long ids (CodeQL js/polynomial-redos)", () => {
-    const n = 20_000;
+    const n = 100_000;
     const t0 = performance.now();
     expect(cellParts(`/${"a".repeat(n)}`)).toBeUndefined();
     expect(cellParts(`${TBL}/${"a".repeat(n)}[1,2]`)).toEqual({ table: TBL, field: "", col: 1, vrow: 2 });
     // A generous bound, for a loaded machine: linear, both reads take well under a millisecond; a quadratic match
-    // on 20,000 characters takes seconds.
+    // on 100,000 characters takes seconds.
     expect(performance.now() - t0).toBeLessThan(1000);
   });
 });
