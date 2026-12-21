@@ -18,7 +18,7 @@
  * Modes combine with "+" ("held+named").
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
@@ -26,6 +26,9 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../
 import { severalFit } from "../../src/webgui/trees.js";
 import { Masker } from "../../src/core/mask.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+
+// The walks take up to 4 s alone and more on a CI runner: past Bun's 5 s, one test closed the page all of them share.
+setDefaultTimeout(30_000);
 
 const exe = process.env.SAP_TEST_CHROME;
 const T = "wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell/shellcont[0]/shell";
