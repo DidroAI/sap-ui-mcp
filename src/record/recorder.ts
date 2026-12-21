@@ -20,6 +20,7 @@ import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
 import { gridIn, keyOf, rowTarget } from "./rows.js";
 import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
+import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour } from "./replay.js";
@@ -83,11 +84,18 @@ async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> 
 
 /**
  * Is this a value that must never be written? "password": a password field (an id segment "pwd...", type
- * GuiPasswordField, or a value the view hides as "***"); "secret": a field whose id or label looks secret.
+ * GuiPasswordField, or a value the view hides as "***"); "secret": a field whose id or label looks secret; "masked":
+ * a field SAP_MASK_FIELDS lists.
  */
-export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | undefined {
-  if (action.do !== "set" || typeof action.value !== "string" || action.value.startsWith("${")) return undefined;
+export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | "masked" | undefined {
   const id = String(action.id ?? "");
+  // SAP_MASK_FIELDS: a listed field's value is never kept either, nor one that is hidden and typed elsewhere (core/mask.ts).
+  const m = masker();
+  if (m.on && (action.do === "set" || action.do === "combo")) {
+    const typed = [action.value, action.key].filter((v) => typeof v === "number" || (typeof v === "string" && v && !isVariable(v))).map(String);
+    if (typed.length && (m.listed(id, control?.label) || m.listedCell(id, action.col) || typed.some((v) => m.hides(v)))) return "masked";
+  }
+  if (action.do !== "set" || typeof action.value !== "string" || action.value.startsWith("${")) return undefined;
   const segment = lastSegment(id);
   if (password || /^pwd/i.test(segment) || /password/i.test(control?.type ?? "") || (control?.value === "***" && control.type === "field")) return "password";
   if (SECRET_NAME.test(segment) || SECRET_NAME.test(control?.label ?? "")) return /passw|pwd|kennwort/i.test(`${segment} ${control?.label ?? ""}`) ? "password" : "secret";
@@ -437,7 +445,9 @@ export class Recorder {
         const known = this.secretValues.get(test) ?? [];
         if (!known.includes(action.value)) this.secretValues.set(test, [...known, action.value]);
       }
-      step.action.value = `\${${name}}`;
+      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
+      if (action.do === "combo") for (const k of ["key", "value"]) if (k !== said) delete step.action[k];
+      step.action[said] = `\${${name}}`;
     }
     if (after) step.after = this.afterOf(test, after);
     const captured = capturedIn(test);
@@ -456,11 +466,16 @@ export class Recorder {
   }
 
   /**
-   * The cells a row's key must not hold: a secret typed in this recording, or a column whose name looks secret.
-   * Masked fields belong here too: whatever a recording never keeps, its row keys do not either.
+   * The cells a row's key must not hold: a secret typed in this recording, a column whose name looks secret, and a
+   * column or value SAP_MASK_FIELDS hides.
    */
   private hiddenCell(test: SapTest): (column: string, title: string, value: string) => boolean {
-    return (column, title, value) => SECRET_NAME.test(column) || SECRET_NAME.test(title) || this.holdsSecret(test, value);
+    return (column, title, value) => SECRET_NAME.test(column) || SECRET_NAME.test(title) || masker().listedColumn(title, column) || this.holdsSecret(test, value) || this.holdsMasked(value);
+  }
+
+  /** True when a text holds a value of a field SAP_MASK_FIELDS lists: the file would keep it as [masked]. */
+  private holdsMasked(text: string): boolean {
+    return masker().hides(text);
   }
 
   /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
@@ -469,14 +484,14 @@ export class Recorder {
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
-  private secretVariable(test: SapTest, id: string, kind: "password" | "secret"): string {
+  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked"): string {
     let ids = this.secretIds.get(test);
     if (!ids) this.secretIds.set(test, (ids = new Map()));
     const known = ids.get(id);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
-    test.variables[name] = { value: "", secret: true, description: `typed into ${id}: never recorded. Give it at replay (--var ${name}=...).` };
+    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? ", a field in SAP_MASK_FIELDS" : ""}: never recorded. Give it at replay (--var ${name}=...).` };
     ids.set(id, name);
     return name;
   }
@@ -488,6 +503,8 @@ export class Recorder {
   async observe(info: SessionInfo, o: ObservedStep): Promise<Step | undefined> {
     const test = this.test;
     if (!test || info.id !== this.sessionId) return undefined;
+    // The watch reads the page itself, not through the driver's look: the masker learns its views here (SAP_MASK_FIELDS).
+    for (const view of [o.before, o.after]) if (view) masker().learnView(view);
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
@@ -615,10 +632,13 @@ export class Recorder {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
     // The view without the logon user: a recording is shared and committed.
     const screen = withoutUser(await driver.look({ compact: true, keep: true }));
-    step.screen = this.hide(test, screen);
+    // SAP_MASK_FIELDS: the listed values too, and then no screenshot either.
+    step.screen = masker().text(this.hide(test, screen));
     // A picture cannot be masked: none of a screen that shows a secret, or of the step that typed one.
-    const secret = step.screen !== screen || (typeof step.action?.value === "string" && /^\$\{[^}]+\}$/.test(step.action.value) && test.variables[step.action.value.slice(2, -1)]?.secret === true);
+    const secret = step.screen !== screen || [step.action?.value, step.action?.key].some((v) => typeof v === "string" && isVariable(v) && test.variables[v.slice(2, -1)]?.secret === true);
     if (!this.options.trace?.screenshots || !path || secret) return;
+    // The compact view leaves lines out (behind a popup, long lists) that the picture shows: the full view decides.
+    if (masker().on && masker().hides(await driver.look({ compact: false, keep: true }))) return;
     const png = await driver.screenshot().catch(() => undefined);
     if (!png) return;
     const dir = `${path.replace(/\.saptest\.json$/, "")}.trace`;
@@ -699,6 +719,7 @@ export class Recorder {
     if (c.op !== "matches" && !YES_NO_CHECKS.has(c.check) && c.check !== "statusType") for (const [name, v] of Object.entries(test.variables)) c.value = withVariable(c.value, name, v.value);
     for (const name of capturedIn(test)) if (c.row) c.row = capturedKey(c.row, name, test.variables[name]?.value ?? "");
     if (this.holdsSecret(test, c.value) || Object.values(c.row ?? {}).some((x) => this.holdsSecret(test, x))) throw new Error('Not recorded: this check holds a secret typed in this recording, and a recording never keeps one. Check a part without it, with "contains" or "matches".');
+    if ((input.check === "field" && masker().listed(c.id, c.label)) || (c.check === "cell" && masker().listedCell(c.id, c.col)) || [c.value, ...Object.values(c.row ?? {})].some((x) => this.holdsMasked(x)) || Object.keys(c.row ?? {}).some((k) => masker().listedCell(c.id, k))) throw new Error("Not recorded: this check holds a value of a field in SAP_MASK_FIELDS, and a recording never keeps one. Check another field, or capture this one into a variable.");
     const bad = checkProblem(c);
     if (bad) throw new Error(`Not recorded: ${bad}`);
     const v = c.check === "cell" ? await evaluateCell((o) => driver.look({ ...o, keep: true }), c, this.vars()) : evaluate(screen, c, this.vars());
@@ -812,7 +833,7 @@ export class Recorder {
       await w?.stop().catch(() => {});
       // A person recording: checks proposed from what it saw, for the person to accept (propose.ts).
       if (test.recorded.actor === "person") {
-        const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text));
+        const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text) || this.holdsMasked(text));
         if (proposed.length) test.proposed = proposed;
       }
       await this.save();

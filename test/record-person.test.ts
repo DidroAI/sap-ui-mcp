@@ -162,13 +162,13 @@ function personSap() {
   const person = async (posts: Post[], ...effect: Action[]) => {
     for (const a of effect) await act(a);
     send?.(body(...posts));
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 40));
   };
   sap.driver = () => driver;
   /** The page sends a request with no body (the extension keeps back one that carries a password). */
   const noBody = async () => {
     send?.("");
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 40));
   };
   return { sap, driver, person, noBody, isBusy: () => busy() };
 }

@@ -387,9 +387,16 @@ export function legendColumns(legend: string): { index: number; title: string; i
   const end = all.indexOf("; ");
   return (end < 0 ? all : all.slice(0, end))
     .split(/, (?=\d+ )/)
-    .map((c) => /^(\d+) (.*?)(?:=(\S+))?(?: \(read-only[^)]*\))?$/.exec(c))
-    .filter((m): m is RegExpExecArray => !!m)
-    .map((m) => ({ index: Number(m[1]), title: m[2] ?? "", id: m[3] ?? "" }));
+    .flatMap((c) => {
+      const index = /^\d+ /.exec(c)?.[0];
+      if (!index) return [];
+      const ro = c.endsWith(")") ? c.lastIndexOf(" (read-only") : -1;
+      const name = c.slice(index.length, ro >= index.length ? ro : undefined);
+      // The id is the last word's part after "=": no blank follows it.
+      const eq = name.indexOf("=", Math.max(0, name.lastIndexOf(" ") + 1));
+      const known = eq >= 0 && eq < name.length - 1;
+      return [{ index: Number(index), title: known ? name.slice(0, eq) : name, id: known ? name.slice(eq + 1) : "" }];
+    });
 }
 
 /** A column of a grid or a table control, as a read picks it: its id (field name), title and position. */

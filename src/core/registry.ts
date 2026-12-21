@@ -3,6 +3,7 @@
  * driver per session, checked each time it is used.
  */
 import { originOf, systemAllowed, systemRefusal, type Policy, unnamedLaunchpad } from "./guard.js";
+import { masker } from "./mask.js";
 import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
 
 const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
@@ -238,6 +239,9 @@ export class Registry {
         d = await surface.open(info);
         // A Fiori driver checks the list again before it acts in an app's frame (fiori/driver.ts checkedFrame).
         if (this.policy.allowSystems.length && "systemCheck" in d) (d as { systemCheck?: (i: SessionInfo) => string | undefined }).systemCheck = (i) => systemRefusal(this.policy, i);
+        // SAP_MASK_FIELDS: each view this driver reads teaches the masker (what `look` returns is unchanged). Before the
+        // ledger, which writes an action's entry when the next view is read: the masker knows that view's values by then.
+        masker().watch(d);
         this.onOpen?.(d);
         this.drivers.set(key, d);
         this.opened.set(key, this.started);

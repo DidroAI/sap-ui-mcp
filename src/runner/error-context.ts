@@ -9,11 +9,12 @@
  *
  * Built only from what the run already holds (the result and its trace): it
  * reads nothing from SAP and runs nothing. Every file goes through
- * writeErrorContext, the one place a masker of screen values (SAP-43) applies.
+ * writeErrorContext, where SAP_MASK_FIELDS applies (core/mask.ts).
  */
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWrite } from "../core/files.js";
+import { masker } from "../core/mask.js";
 import type { SapTest } from "../record/format.js";
 import type { ReplayResult } from "../record/replay.js";
 import { refText } from "../sdk/lock.js";
@@ -73,10 +74,11 @@ export function errorContextMarkdown(c: FailureContext): string {
 
 /**
  * Writes an error-context file (atomically, owner-only, never through a link). The one sink of this
- * file: SAP-43's masker of listed field values goes here, after the run, so it can change no verdict.
+ * file: the values of fields in SAP_MASK_FIELDS are hidden here, after the run, so it can change no verdict.
  */
 export async function writeErrorContext(path: string, c: FailureContext): Promise<string> {
-  await atomicWrite(path, errorContextMarkdown(c), 0o600);
+  const m = masker();
+  await atomicWrite(path, m.text(errorContextMarkdown(m.json(c))), 0o600);
   return path;
 }
 

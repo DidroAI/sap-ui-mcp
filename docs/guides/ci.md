@@ -12,7 +12,7 @@ what the machine needs, which settings to pin, and what the job keeps.
 | You have | Run | Report |
 | --- | --- | --- |
 | recordings | `sap-ui-automation replay sap-tests/*.saptest.json --junit report.xml` | JUnit XML, one suite per test and one case per step |
-| `*.sap.ts` tests | `sap-ui-automation test --reporter list,junit,html` | `sap-results/junit.xml`, `sap-results/index.html` with each test's trace |
+| `*.sap.ts` tests | `sap-ui-automation test --reporter list,junit,html` | `sap-results/junit.xml`, `sap-results/index.html` with each failed test's trace |
 
 Both exit with 0 when every test passed and 1 otherwise, so the job fails
 when a test does. The test runner's flags and reporters:
@@ -66,7 +66,7 @@ for one project. Every setting: [Configuration](../reference/configuration.md).
 
 - **Reports.** Upload `report.xml` or `sap-results/junit.xml` to the CI's
   test report view, and `sap-results/` as an artifact.
-- **Traces.** Each test's trace is in `sap-results/<test>/`; `show-trace`
+- **Traces.** Each failed test's trace is in `sap-results/<test>/`; `show-trace`
   turns one into an HTML page ([Trace viewer](trace-viewer.md)). Traces
   hold the screens, and so business data: keep the artifacts where that
   data may be kept, with a short retention, and never on a public job.

@@ -8,6 +8,7 @@
  *
  * junit, json and html write a file (`outputFile`, default in outputDir).
  */
+import { masker } from "../core/mask.js";
 import { renderTraceHtml, type TraceFailure } from "../trace/html.js";
 import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
@@ -205,13 +206,16 @@ async function write(path: string, text: string): Promise<string> {
 /** The reporters a config names. */
 export function reporters(config: ResolvedConfig, ctx: ReportContext = {}): Reporter[] {
   const print = ctx.print ?? ((l: string) => console.log(l));
+  // SAP_MASK_FIELDS: errors, captured outputs and screens quoted in a report hide the listed values (core/mask.ts).
+  const masked = (run: RunResult): RunResult => (masker().on ? { ...run, tests: masker().json(run.tests) } : run);
   return config.reporter.map(([kind, opts]: [ReporterName, ReporterOptions]): Reporter => {
-    if (kind === "list") return { onTestEnd: (r) => print(listLine(r)), onEnd: async (run) => (print(listSummary(run)), []) };
+    if (kind === "list") return { onTestEnd: (r) => print(masker().text(listLine(r))), onEnd: async (run) => (print(listSummary(masked(run))), []) };
     const file = opts.outputFile ? (isAbsolute(opts.outputFile) ? opts.outputFile : join(config.rootDir, opts.outputFile)) : join(config.outputDir, DEFAULT_FILE[kind]);
-    if (kind === "junit") return { onEnd: async (run) => [await write(file, junitReport(run))] };
-    if (kind === "json") return { onEnd: async (run) => [await write(file, jsonReport(run))] };
+    if (kind === "junit") return { onEnd: async (run) => [await write(file, junitReport(masked(run)))] };
+    if (kind === "json") return { onEnd: async (run) => [await write(file, jsonReport(masked(run)))] };
     return {
-      onEnd: async (run) => {
+      onEnd: async (all) => {
+        const run = masked(all);
         const make = ctx.traceHtml ?? defaultTraceHtml;
         const links = new Map<string, string>();
         for (const t of run.tests) {

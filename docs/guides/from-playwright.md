@@ -173,7 +173,7 @@ On a table control, SAP draws empty lines to fill the screen and
 | Playwright | Here |
 | --- | --- |
 | `npx playwright codegen` | record a run, then write it as a test: `record start`, the actions, `record stop`, then `export --to sap-ts` or the tidied code (below) |
-| trace viewer (`npx playwright show-trace`) | `npx sap-ui-automation show-trace <file> --open`. Every test writes a trace to `sap-results/<test>/`; `use: { screenshots: true }` adds a PNG per step ([Trace viewer](trace-viewer.md)) |
+| trace viewer (`npx playwright show-trace`) | `npx sap-ui-automation show-trace <file> --open`. A failed test keeps a trace in `sap-results/<test>/` (`use: { trace: "always" }` for every test, as `trace: "on"`); `use: { screenshots: true }` adds a PNG per step ([Trace viewer](trace-viewer.md)) |
 | `--reporter list,junit,json,html` | the same four. No `dot`, `line`, `github` or `blob` |
 | `--project`, `--grep`, `--retries`, `--list`, `--config` | the same flags |
 | `--update-snapshots` | `--update-locks`: rewrites lock files, not screenshots |

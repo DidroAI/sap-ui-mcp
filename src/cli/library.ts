@@ -23,6 +23,7 @@ import { LIBRARY_HELP } from "../record/cli.js";
 import { CODE_SUFFIX, commitCalls, workflowResult } from "../record/code-tools.js";
 import { TARGET_NAMES } from "../record/export/index.js";
 import { atomicWrite, readRegular } from "../core/files.js";
+import { masker } from "../core/mask.js";
 import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
 import { proposalText } from "../record/propose.js";
 import { fileKey, fullPath, readReceipt } from "../record/receipts.js";
@@ -166,7 +167,8 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
           await atomicWrite(join(traces, page), await renderTraceHtml(t, { baseDir: dir }), 0o600);
           e.trace = page;
         }
-        out.push(e);
+        // SAP_MASK_FIELDS: the page hides the listed values (its trace page has learned them); the paths stay, commands use them.
+        out.push({ ...masker().json(e), file: e.file });
       } else out.push(await workflowEntry(file, text, (await lstat(file)).mtime, state));
     } catch (e) {
       out.push({ ...base, error: (e as Error).message });

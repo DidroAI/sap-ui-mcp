@@ -532,8 +532,14 @@ for some data only.
 
 ## 9. Open the trace
 
-The runner kept a trace of the run: each step with its timing and the
-screen after it. Turn it into one HTML page:
+A trace is each step with its timing and the screen after it. The runner
+keeps one for a run that fails; keep this passing run's too:
+
+```sh
+npx sap-ui-automation test --trace always
+```
+
+Turn it into one HTML page:
 
 ```sh
 npx sap-ui-automation show-trace sap-results/sap-tests-display-order-display-order/display-order.saptest.json

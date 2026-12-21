@@ -1,4 +1,5 @@
 /** Checks and captures, evaluated on a parsed screen. Used when a check is marked (it must hold then) and at replay. */
+import { masker } from "../core/mask.js";
 import { columnOf, keyText, parseGrid } from "../sdk/locators.js";
 import { type Capture, type Check, fill, YES_NO_CHECKS } from "./format.js";
 import { findRow, type RowLook } from "./rows.js";
@@ -121,6 +122,7 @@ export async function readCell(look: RowLook, c: Check, vars: Record<string, str
 export function captureValue(screen: ParsedScreen, c: Capture): { value: string } | { error: string } {
   const s = subject(screen, c);
   if (s.actual === undefined) return { error: `${s.name} is not on the screen, so \${${c.var}} could not be read` };
+  if (!c.pattern && masker().listed(c.id, c.label)) masker().learn(s.actual);
   if (!c.pattern) return s.actual.trim() ? { value: s.actual.trim() } : { error: `${s.name} is empty, so \${${c.var}} could not be read` };
   let m: RegExpExecArray | null;
   try {
@@ -129,5 +131,7 @@ export function captureValue(screen: ParsedScreen, c: Capture): { value: string 
     return { error: `"${c.pattern}" is not a regular expression (${(e as Error).message})` };
   }
   const v = m?.[1] ?? m?.[0];
+  // A part of a value SAP_MASK_FIELDS hides is hidden too: from a listed field, or from a text it is not left in.
+  if (v && masker().on && (masker().listed(c.id, c.label) || !masker().text(s.actual).includes(v))) masker().learn(v);
   return v ? { value: v } : { error: `${s.name} is "${show(s.actual)}", which does not match ${c.pattern}: \${${c.var}} could not be read` };
 }

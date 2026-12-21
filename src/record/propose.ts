@@ -14,6 +14,7 @@
  */
 import { lastSegment } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
+import { masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
 import { type Check, parametriseStep, type Proposal, type SapTest, withVariable } from "./format.js";
 import { handleOn, type ParsedScreen } from "./screen.js";
@@ -85,7 +86,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
     const fields = last.controls.filter((c) => {
       if (c.type !== "field" || c.window !== "wnd[0]" || !c.label.trim() || !safe(c.value)) return false;
       const seg = lastSegment(c.id);
-      return !/^pwd/i.test(seg) && !SECRET_NAME.test(seg) && !SECRET_NAME.test(c.label);
+      return !/^pwd/i.test(seg) && !SECRET_NAME.test(seg) && !SECRET_NAME.test(c.label) && !masker().listed(c.id, c.label);
     });
     const readOnly = (c: { rest: string }) => /read-only/.test(c.rest);
     const chosen = [...fields.filter(readOnly), ...fields.filter((c) => !readOnly(c))].slice(0, MAX_FIELDS);

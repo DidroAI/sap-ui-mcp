@@ -10,6 +10,7 @@ import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { masker } from "./core/mask.js";
 import type { Attached } from "./core/registry.js";
 import { type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
@@ -416,7 +417,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       if (isEnter(acting)) inError = undefined;
       tell(j.info, acting, "ran", label);
       if (token !== undefined)
-        await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
+        await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: masker().text(`action ${n} (${actionText(masker().action(s.action))}) done`) } }).catch(() => {});
       lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(acting)}`);
       codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
       // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to

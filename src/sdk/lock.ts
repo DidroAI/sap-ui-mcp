@@ -29,6 +29,7 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
+import { masker } from "../core/mask.js";
 import { mkdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
@@ -173,7 +174,9 @@ function initialLookupRoute(t: LockTest) {
 }
 
 /** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
-export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
+export async function writeLockEntry(file: string, key: string, given: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
+  // SAP_MASK_FIELDS: the lock keeps no listed value, and is compared as it is kept (core/mask.ts).
+  const entry = masker().json(given);
   if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
   await mkdir(dirname(file), { recursive: true });
   await updateFileExclusive(file, async () => {
@@ -202,7 +205,9 @@ export function lockPathFor(file: string): string {
  * control, the key, the row; for an okcode the command. Not a typed value:
  * data may differ from run to run, the screen it leads to may not.
  */
-export function identity(a: NormalizedAction | Record<string, unknown>): string {
+export function identity(given: NormalizedAction | Record<string, unknown>): string {
+  // As the lock keeps it: a key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (core/mask.ts).
+  const a: Record<string, unknown> = masker().json({ ...given });
   const parts: string[] = [String(a.do)];
   if (a.do === "okcode") parts.push(String(a.value ?? "").trim().toUpperCase());
   if (a.do === "open") parts.push(String(a.app ?? ""));

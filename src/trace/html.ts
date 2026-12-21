@@ -12,7 +12,8 @@ import { realpath } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { diffViews, sameScreen } from "../core/diff.js";
 import { readRegularBytes } from "../core/files.js";
-import type { SapTest, Step } from "../record/format.js";
+import { masker } from "../core/mask.js";
+import { maskTest, type SapTest, type Step } from "../record/format.js";
 import type { ReplayResult, StepResult } from "../record/replay.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";
 
@@ -148,7 +149,11 @@ function promptOf(title: string, f: TraceFailure): string {
 }
 
 /** The page for one test, with its screenshots read from `baseDir`. */
-export async function renderTraceHtml(test: SapTest, opts: TraceHtmlOptions): Promise<string> {
+export async function renderTraceHtml(given: SapTest, opts: TraceHtmlOptions): Promise<string> {
+  // SAP_MASK_FIELDS: a trace written before the list, or by another setup, still shows no listed value (core/mask.ts).
+  const test = maskTest(given);
+  const m = masker();
+  if (m.on) opts = { ...opts, ...(opts.replay ? { replay: m.json(opts.replay) } : {}), ...(opts.failure ? { failure: m.json(opts.failure) } : {}) };
   const sum = traceSummary(test);
   const runs = new Map((opts.replay?.steps ?? []).map((r) => [r.n, r]));
   const maxMs = Math.max(0, ...test.steps.map((s) => s.ms ?? 0));

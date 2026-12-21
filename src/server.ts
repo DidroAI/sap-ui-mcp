@@ -37,6 +37,7 @@ import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
+import { MASKED, type Masker, maskResult, setMasker, useMasker } from "./core/mask.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { libraryWriter, panelRecorder } from "./record/panel.js";
@@ -244,6 +245,11 @@ export interface ServerOptions {
    * SAP_WRITE=confirm, removed, is said either way.
    */
   sayWrites?: boolean;
+  /**
+   * SAP_MASK_FIELDS (core/mask.ts): the masker every answer goes through, after the guard decided. Default: the one
+   * of this process's environment, which then also masks the ledger, recordings, traces and reports.
+   */
+  mask?: Masker;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -317,7 +323,8 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env), sayWrites = false }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+  setMasker(masked);
   ledger?.runsUnder(policy.write, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
@@ -333,6 +340,18 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       websiteUrl: "https://github.com/DidroAI/sap-ui-mcp",
     },
     { instructions: instructions(policy, !!systems, logon, recordTools) });
+  // Every answer goes through the masker once the tool is done: the guard decided on what SAP showed, the agent reads
+  // the listed values as [masked] (SAP_MASK_FIELDS, core/mask.ts). Without a list this changes nothing.
+  if (masked.on) {
+    const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
+    (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
+      register(name, config, async (...a: unknown[]) => {
+        const r = (await cb(...a)) as CallToolResult;
+        // What the call typed into a listed field, refused or not, before its answer repeats it.
+        masked.json(a[0]);
+        return maskResult(masked, r);
+      });
+  }
   // The extension's side panel learns who the agent is once the client said its name.
   const agent = () => agentName(server.server.getClientVersion());
   if (ledger) ledger.agent = () => (server.server.getClientVersion() ? agent() : "");
@@ -351,7 +370,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const shown = action.do === "key" ? String(action.key ?? "") : action.do === "combo" ? String(action.key ?? action.value ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" ? String(action.value ?? action.app ?? "") : "";
     const blind = state === "refused" && !risk;
     const value = shown && (ledger ? ledger.maskValue(action, shown, blind) : String(mask({ action: { ...action, value: shown } }, process.env, [], { blind }).action.value)).slice(0, 80);
-    systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
+    // SAP_MASK_FIELDS: a listed field's value, label or title text as the answers say it (core/mask.ts).
+    const listed = shown && masked.on && masked.action({ ...action, value: shown }).value !== shown;
+    systems.activity(masked.json({ state, do: action.do, label, value: listed ? MASKED : value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() }));
   };
   const session = z.string().optional().describe("from sap_sessions: id, number, system, transaction or surface; default: the active session");
   const queue = new SessionQueue();
