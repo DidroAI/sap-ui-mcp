@@ -6,8 +6,8 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/act.test.ts
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { sinceJudged } from "../../src/batch.js";
@@ -15,10 +15,11 @@ import { stillWorking } from "../../src/record/screen.js";
 import { ActionError } from "../../src/core/types.js";
 import { afterFirst, clickFailed, tokensGone } from "../../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";
-import { IDLE_TIMEOUT_MS, wdaInFlight, wdaWait, watchWda } from "../../src/webdynpro/idle.js";
+import { wdaInFlight, wdaWait, watchWda } from "../../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
 import { WDA_CONFIRM, wdaActPage, wdaKeysPage, wdaTokenPage, FAKE_LS } from "../helpers/webdynpro-fixtures.js";
-import { rejected } from "../helpers/shared-chrome.js";
+import { concurrentTests } from "../helpers/concurrent.js";
+import { openTestPage, rejected } from "../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Each action waits for its round trip (150 ms here) and a quiet moment after it.
@@ -37,9 +38,7 @@ interface Ev {
 }
 
 describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
-  let browser: Browser;
   let server: ReturnType<typeof Bun.serve>;
-  let page: Page;
   let base = "";
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/act": wdaActPage(),
@@ -75,28 +74,39 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       },
     });
     base = `http://127.0.0.1:${server.port}`;
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
   });
-  afterAll(async () => {
-    await browser?.close();
+  afterAll(() => {
     server?.stop(true);
   });
 
-  async function open(path: string): Promise<Page> {
-    const p = await browser.newPage({ viewport: { width: 1400, height: 2400 } });
-    await p.goto(`${base}${path}?sap-client=100`);
+  // Each test has a context and page of its own on the shared Chrome, so the tests run at once. A test that shortens a
+  // wait does it for its page alone (wdaWait.pages).
+  const { test: own, current: S } = concurrentTests(() => ({}) as { context?: BrowserContext; page?: Page }, (s) => s.context?.close(), 30_000);
+  /** The test's page. */
+  const pg = (): Page => {
+    const p = S().page;
+    if (!p) throw new Error("no page open: open(path) first");
     return p;
+  };
+  /** Opens `path` in a page of the test's own, in place of the one it had. */
+  async function open(path: string): Promise<void> {
+    await S().context?.close();
+    Object.assign(S(), await openTestPage({ viewport: { width: 1400, height: 2400 } }));
+    await pg().goto(`${base}${path}?sap-client=100`);
   }
-  const events = (): Promise<Ev[]> => page.evaluate(() => (window as unknown as { __events: Ev[] }).__events);
-  const posts = (): Promise<{ posts: number; answered: number }> => page.evaluate(() => ({ posts: (window as unknown as { __posts: number }).__posts, answered: (window as unknown as { __answered: number }).__answered }));
-  const act = (raw: Record<string, unknown>) => webdynproActInFrame(page.mainFrame(), normalizeAction(raw));
-  const assess = (raw: Record<string, unknown>) => webdynproAssessInFrame(page.mainFrame(), normalizeAction(raw));
+  /** The tests of a group, each on a page of its own at `path`. */
+  const on = (path: string) => (name: string, fn: () => Promise<unknown>, timeout?: number) =>
+    own(name, async () => {
+      await open(path);
+      await fn();
+    }, timeout);
+  const events = (): Promise<Ev[]> => pg().evaluate(() => (window as unknown as { __events: Ev[] }).__events);
+  const posts = (): Promise<{ posts: number; answered: number }> => pg().evaluate(() => ({ posts: (window as unknown as { __posts: number }).__posts, answered: (window as unknown as { __answered: number }).__answered }));
+  const act = (raw: Record<string, unknown>) => webdynproActInFrame(pg().mainFrame(), normalizeAction(raw));
+  const assess = (raw: Record<string, unknown>) => webdynproAssessInFrame(pg().mainFrame(), normalizeAction(raw));
 
   describe("the object page", () => {
-    beforeEach(async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/act");
-    });
+    const test = on("/sap/bc/webdynpro/ztest/act");
 
     test("press: the click lands on the control the handle names, and the answer waits for the round trip", async () => {
       expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_36" })).toBe('press "Copy"; idle');
@@ -104,7 +114,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(e).toMatchObject({ type: "click", dom: "WD04", sid: "fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_36" });
       // The POST was answered (150 ms) and the busy indicator gone before the action answered.
       expect(await posts()).toEqual({ posts: 1, answered: 1 });
-      expect(await page.locator("#ur-loading").isVisible()).toBe(false);
+      expect(await pg().locator("#ur-loading").isVisible()).toBe(false);
     });
 
     test("the judge resolves a handle to the whole stable id; the action with it runs on that control", async () => {
@@ -119,7 +129,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("an id judged is not acted on when the control is gone, even if another now ends the same", async () => {
       const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_2" });
       // The screen changes: Edit goes, a control of another view with the same last segment comes.
-      await page.evaluate(() => {
+      await pg().evaluate(() => {
         const old = document.getElementById("WD03") as HTMLElement;
         const n = old.cloneNode(true) as HTMLElement;
         n.removeAttribute(old.getAttributeNames().find((x) => x.startsWith("data-cust-sid")) as string);
@@ -134,9 +144,9 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("the element of a DOM id is checked before it is marked: a control drawn again under the same DOM id is not used", async () => {
       const req: MarkRequest = { dom: "WD03", sid: "fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_36", kind: "button", label: "Copy", part: "self", attr: ACT_ATTR };
-      const r = await page.evaluate(markWda, req);
+      const r = await pg().evaluate(markWda, req);
       expect(r).toBe("the screen changed under it: look again");
-      expect(await page.locator(`[${ACT_ATTR}]`).count()).toBe(0);
+      expect(await pg().locator(`[${ACT_ATTR}]`).count()).toBe(0);
     });
 
     test("ids that name nothing, several controls, or one rendering's DOM id: refused with the reason", async () => {
@@ -159,10 +169,10 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("set: types the value and leaves the field with Tab, which is when Web Dynpro takes it; then the focus is back in it", async () => {
       expect(await act({ do: "set", id: "fgl2_20ac4711.1", value: "ZT01" })).toBe('set "Carrier" = "ZT01"; idle');
-      expect(await page.locator("#WD1A").inputValue()).toBe("ZT01");
+      expect(await pg().locator("#WD1A").inputValue()).toBe("ZT01");
       // Live, S/4 2026-12-06: after Tab, Enter landed on the control after the field (a link, a dropdown). Back in
       // the field, a key after the set is judged, and lands, in the field the agent set.
-      expect(await page.evaluate(() => document.activeElement?.id)).toBe("WD1A");
+      expect(await pg().evaluate(() => document.activeElement?.id)).toBe("WD1A");
       expect((await assess({ do: "key", key: "Enter" })).reason).toContain('in field "Carrier"');
       const ev = await events();
       expect(ev.find((e) => e.type === "change")).toMatchObject({ dom: "WD1A", value: "ZT01" });
@@ -171,9 +181,9 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("set: a password field is refused, nothing typed (its value would reach the ledger and history)", async () => {
-      await page.evaluate(() => ((document.getElementById("WD1A") as HTMLInputElement).type = "password"));
+      await pg().evaluate(() => ((document.getElementById("WD1A") as HTMLInputElement).type = "password"));
       expect(await rejected(act({ do: "set", id: "fgl2_20ac4711.1", value: "Hunter2!" }))).toThrow("fgl2_20ac4711.1 is a password field: this server never types a password. Type it yourself.");
-      expect(await page.locator("#WD1A").inputValue()).toBe("");
+      expect(await pg().locator("#WD1A").inputValue()).toBe("");
       expect((await events()).some((e) => e.type === "change")).toBe(false);
     });
 
@@ -186,13 +196,13 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {
       expect(await act({ do: "combo", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
       expect(await act({ do: "combo", id: "ddlb_priority", key: "high" })).toBe('combo "Priority" = "High"; idle');
-      expect(await page.locator("#WD1E").inputValue()).toBe("High");
+      expect(await pg().locator("#WD1E").inputValue()).toBe("High");
       expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "Urgent" }))).toThrow('No entry "Urgent" in dropdown ddlb_priority. Entries: High | Normal | Low.');
     });
 
     test("combo: a text two entries share chooses neither and names their keys; a key chooses its own entry", async () => {
       // Low (key 3) made a second "Normal": entries may share a text (VF01's G2 and JGL, both "Credit Memo").
-      await page.evaluate(() => {
+      await pg().evaluate(() => {
         const it = document.getElementById("WD22") as HTMLElement;
         it.setAttribute("data-itemvalue1", "Normal");
         it.textContent = "Normal";
@@ -206,7 +216,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("check: clicks only when the box is not as asked", async () => {
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent" on; idle');
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent": already checked');
-      expect(await page.locator("#WD80").getAttribute("aria-checked")).toBe("true");
+      expect(await pg().locator("#WD80").getAttribute("aria-checked")).toBe("true");
       expect((await events()).filter((e) => e.dom === "WD80")).toHaveLength(1);
     });
 
@@ -237,47 +247,42 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("a menu that opens while Web Dynpro is still working: its entry is not clicked, and the answer does not say it was pressed", async () => {
-      wdaWait.idleMs = 1500;
-      try {
-        // The busy indicator stays on show after the menu button's click.
-        await page.evaluate(() =>
-          document.getElementById("WD05")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
-        );
-        expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consistency" }))).toThrow(
-          'The menu of fpm_ca_toolbar_element_id_23 was opened, but then: Web Dynpro is still working after 2 s, so "Consistency" was not pressed. Look again in a moment, then press it again.',
-        );
-        expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
-      } finally {
-        wdaWait.idleMs = IDLE_TIMEOUT_MS;
-      }
+      // The round trip's wait, 1.5 s on this page only (not 60 s): "still working after 2 s".
+      wdaWait.pages.set(pg(), { idleMs: 1500 });
+      // The busy indicator stays on show after the menu button's click.
+      await pg().evaluate(() =>
+        document.getElementById("WD05")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
+      );
+      expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consistency" }))).toThrow(
+        'The menu of fpm_ca_toolbar_element_id_23 was opened, but then: Web Dynpro is still working after 2 s, so "Consistency" was not pressed. Look again in a moment, then press it again.',
+      );
+      expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
     });
 
     test("a dropdown list that opens while Web Dynpro is still working: its entry is not clicked, and the answer does not say it was chosen", async () => {
-      wdaWait.idleMs = 1500;
-      try {
-        // The busy indicator stays on show after the dropdown's click.
-        await page.evaluate(() =>
-          document.getElementById("WD1E")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
-        );
-        expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "High" }))).toThrow(
-          'The list of dropdown ddlb_priority was opened, but then: Web Dynpro is still working after 2 s, so "High" was not chosen. Look again in a moment, then choose it again.',
-        );
-        expect((await events()).map((e) => e.dom)).toEqual(["WD1E"]);
-        expect(await page.locator("#WD1E").inputValue()).toBe("Normal");
-      } finally {
-        wdaWait.idleMs = IDLE_TIMEOUT_MS;
-      }
+      wdaWait.pages.set(pg(), { idleMs: 1500 });
+      // The busy indicator stays on show after the dropdown's click.
+      await pg().evaluate(() =>
+        document.getElementById("WD1E")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
+      );
+      expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "High" }))).toThrow(
+        'The list of dropdown ddlb_priority was opened, but then: Web Dynpro is still working after 2 s, so "High" was not chosen. Look again in a moment, then choose it again.',
+      );
+      expect((await events()).map((e) => e.dom)).toEqual(["WD1E"]);
+      expect(await pg().locator("#WD1E").inputValue()).toBe("Normal");
     });
 
     test("a stream the page keeps open (server-sent events) does not keep an action waiting for its round trip", async () => {
       // Requests are counted from the first action on: the stream opens after it.
-      watchWda(page);
-      await page.evaluate(() => void new EventSource("/wd-stream"));
-      await Bun.sleep(300);
-      expect(wdaInFlight(page.mainFrame())).toBe(false);
-      const t0 = Date.now();
+      watchWda(pg());
+      await pg().evaluate(() => void ((window as unknown as { __es: EventSource }).__es = new EventSource("/wd-stream")));
+      // Open: its request was made (and its event reached watchWda before this answer).
+      await pg().waitForFunction(() => (window as unknown as { __es: EventSource }).__es.readyState === EventSource.OPEN);
+      expect(wdaInFlight(pg().mainFrame())).toBe(false);
+      // Not waited for: a wait on the stream would end at the round trip's timeout (10 s on this page), with "still
+      // working" in place of "idle". The answer says so, however long a loaded machine takes to give it.
+      wdaWait.pages.set(pg(), { idleMs: 10_000 });
       expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_36" })).toBe('press "Copy"; idle');
-      expect(Date.now() - t0).toBeLessThan(5000);
     });
 
     test("a hotkey goes to the page, and the judge took it for a press of its button", async () => {
@@ -308,6 +313,9 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("scroll: to a row, next, last, first; select scrolls to a row not on show itself", async () => {
+      // The fake table moves at each wheel turn and asks the server for nothing: no wait of 200 ms after each of the 33
+      // rounds of turns for a request that never comes.
+      wdaWait.pages.set(pg(), { wheelLeadMs: 20 });
       expect(await act({ do: "scroll", id: "stops", to: 12 })).toBe("scroll stops: rows 12 to 16 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "next" })).toBe("scroll stops: rows 17 to 21 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "last" })).toBe("scroll stops: rows 25 to 29 of 30 on show");
@@ -324,34 +332,33 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("a click that fails after select scrolled the table says the table moved, not that nothing was sent", async () => {
       // Something covers the table once it is at row 20: the click on the row cannot land.
-      await page.evaluate(() => {
+      await pg().evaluate(() => {
         const t = document.getElementById("WD90") as HTMLElement;
         new MutationObserver(() => {
           if (t.dataset.first === "20" && !document.getElementById("cover")) document.body.insertAdjacentHTML("beforeend", '<div id="cover" style="position:fixed;inset:0;z-index:9999"></div>');
         }).observe(t, { attributes: true, attributeFilter: ["data-first"] });
       });
+      // The click is tried for 3 s, not 8 s, before it fails; no wait for a request after the wheel turns.
+      wdaWait.pages.set(pg(), { clickMs: 3000, wheelLeadMs: 20 });
       // Awaited before expect: a long action under expect().rejects starves the event loop in bun.
       const said = await act({ do: "select", id: "stops", row: 20 }).then(() => "", (e: Error) => e.message);
       expect(said).toBe("stops was scrolled to row 20, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.");
     }, 60_000);
 
     test("sap_look with rows reads the rows asked for", async () => {
-      const r = await webdynproLookInFrame(page.mainFrame(), { id: "stops", rows: { from: 27, to: 40 } });
+      const r = await webdynproLookInFrame(pg().mainFrame(), { id: "stops", rows: { from: 27, to: 40 } });
       expect(r?.split("\n")).toEqual(['stops  table  "Stops"  rows 30 (visible 5); columns: Stop', "  row 27: Stop 27", "  row 28: Stop 28", "  row 29: Stop 29"]);
     });
   });
 
   describe("split buttons and keys", () => {
-    beforeEach(async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/keys");
-    });
+    const test = on("/sap/bc/webdynpro/ztest/keys");
 
     test("a split button's main part runs its own action: judged by its text; its menu opens on its other part", async () => {
       // Live capture, S/4 TM cockpit: ct=B with lsdata 13 and 15, its menu on <id>-sec.
       const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_31" });
       expect([a.risk, decide(off, normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_31" }), a).run]).toEqual(["commit", false]);
-      expect(await webdynproLookInFrame(page.mainFrame())).toContain("Follow Up  (menu, split)");
+      expect(await webdynproLookInFrame(pg().mainFrame())).toContain("Follow Up  (menu, split)");
       expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_31", button: "Display Freight Unit" })).toBe('press "Follow Up" > "Display Freight Unit"; idle');
       // The main part was never clicked.
       expect((await events()).map((e) => e.dom)).toEqual(["WD72-sec", "WD74"]);
@@ -367,22 +374,22 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("Space on a button the screen does not read (in a cell, a split button's root) is unknown, not the list's or the tabs'", async () => {
       const space = { do: "key", key: "Space" };
-      await page.focus("#WD77");
+      await pg().focus("#WD77");
       expect(await assess(space)).toMatchObject({ risk: "commit", reason: expect.stringContaining("does not read") });
-      await page.focus("#WD72-r");
+      await pg().focus("#WD72-r");
       expect((await assess(space)).risk).toBe("commit");
       // A cell's text: Space selects the row.
-      await page.focus("#WD76");
+      await pg().focus("#WD76");
       expect(await assess(space)).toMatchObject({ risk: "navigate", reason: 'key Space in table ""' });
     });
   });
 
   describe("token fields and the error page (SAP-157)", () => {
-    const look = () => webdynproLookInFrame(page.mainFrame());
+    const test = own;
+    const look = () => webdynproLookInFrame(pg().mainFrame());
     test('set "" on a token field removes its token, and says so; the view shows the field empty', async () => {
       // Field test 2026-12-16 (wda-epm-po): set "" answered `set "Purchase Order ID" = ""; idle`, and the token "*" stayed.
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token");
+      await open("/sap/bc/webdynpro/ztest/token");
       expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = "*"  (edit, f4)');
       expect(await act({ do: "set", id: "tk_attr_10", value: "" })).toBe('set "Purchase Order ID" = "" (its token "*" removed); idle');
       expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = ""  (edit, f4)');
@@ -391,8 +398,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("a token Web Dynpro does not remove: the answer says so, with the way that works", async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token-stuck");
+      await open("/sap/bc/webdynpro/ztest/token-stuck");
       const refusal = (v: string) => `"${v}" was not typed into tk_attr_10: the field still holds "*": Web Dynpro did not remove this token. Open its value help ({"do":"f4","id":"tk_attr_10"}) and remove the condition there.`;
       expect(await rejected(act({ do: "set", id: "tk_attr_10", value: "" }))).toThrow(refusal(""));
       // The same text as the token it could not remove: not "removed" (review of #214: the field then held "*; *").
@@ -401,15 +407,13 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("two tokens: each is removed, and the answer names both", async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token-two");
+      await open("/sap/bc/webdynpro/ztest/token-two");
       expect(await act({ do: "set", id: "tk_attr_10", value: "45*" })).toBe('set "Purchase Order ID" = "45*" (its tokens "*", "4500*" removed); idle');
       expect(await look()).toContain('tk_attr_10  field  Purchase Order ID = "45*"  (edit, f4)');
     });
 
     test("a step that fails after a token went says that it went, not that nothing was sent", async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token-loses");
+      await open("/sap/bc/webdynpro/ztest/token-loses");
       const e = await act({ do: "set", id: "tk_attr_10", value: "45*" }).then(
         () => undefined,
         (x: Error) => x,
@@ -421,28 +425,28 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("an error page over the app is in the view, and an action on the app is refused at once, not after a click timed out", async () => {
       // Field test 2026-12-16 (Opus, wda-epm-po): a 500 after Go answered "CHANGED 0 of 31 lines"; the next f4 waited
       // 8 s on "<iframe id="--ls-errorFrame"> intercepts pointer events"; a screenshot showed the error.
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token-error");
-      await page.waitForFunction(() => (document.getElementById("--ls-errorFrame") as HTMLIFrameElement).contentDocument?.body?.innerText.includes("500"));
+      await open("/sap/bc/webdynpro/ztest/token-error");
+      await pg().waitForFunction(() => (document.getElementById("--ls-errorFrame") as HTMLIFrameElement).contentDocument?.body?.innerText.includes("500"));
       const view = (await look()) ?? "";
       expect(view.split("\n")[1]).toBe('ERROR PAGE  "500 Internal Server Error Invalid value in OPTION field"  Web Dynpro shows this server error over the app, which takes no input now: start the app again.');
       const t0 = Date.now();
       expect(await rejected(act({ do: "f4", id: "tk_attr_3" }))).toThrow('Nothing was sent: Web Dynpro shows a server error over the app ("500 Internal Server Error Invalid value in OPTION field"), and the app takes no input. Start the app again.');
-      expect(Date.now() - t0).toBeLessThan(2000);
+      // Refused before a click was tried: no wait for the click's 8 s (CLICK_MS) on the error frame (a bound with room
+      // for a loaded machine: it was 2 s), and nothing was marked to be clicked.
+      expect(Date.now() - t0).toBeLessThan(6000);
+      expect(await pg().locator(`[${ACT_ATTR}]`).count()).toBe(0);
       expect(await events()).toEqual([]);
       // A key goes past the error page to the app behind it: refused as well (review of #214: Enter made a round trip).
-      await page.focus("#WD53-input");
+      await pg().focus("#WD53-input");
       for (const key of ["Enter", "Backspace"]) expect(await rejected(act({ do: "key", key }))).toThrow(/^Nothing was sent: Web Dynpro shows a server error over the app/);
       expect(await posts()).toEqual({ posts: 0, answered: 0 });
     });
 
     test("a hidden error frame (always in the page) is not an error page", async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/token");
+      await open("/sap/bc/webdynpro/ztest/token");
       expect(await look()).not.toContain("ERROR PAGE");
       // One with the window's size behind the app covers nothing: the app takes its keys and clicks.
-      await page.close();
-      page = await open("/sap/bc/webdynpro/ztest/token-behind");
+      await open("/sap/bc/webdynpro/ztest/token-behind");
       expect(await look()).not.toContain("ERROR PAGE");
       expect(await act({ do: "set", id: "tk_attr_3", value: "ACME*" })).toBe('set "Supplier Name" = "ACME*"; idle');
       expect(await act({ do: "key", key: "Enter" })).toStartWith("key Enter; ");
@@ -450,10 +454,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
   });
 
   describe("a popup", () => {
-    beforeEach(async () => {
-      await page?.close();
-      page = await open("/sap/bc/webdynpro/ztest/confirm");
-    });
+    const test = on("/sap/bc/webdynpro/ztest/confirm");
 
     test("a control behind the popup is refused; one of the popup is pressed by its place", async () => {
       expect(await rejected(act({ do: "set", id: "inp_ref", value: "A" }))).toThrow('inp_ref: it is behind the popup "Save Changes": close the popup first (or use a control in it).');
@@ -467,7 +468,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("a place id judged as one control is not acted on when another has come to its place", async () => {
       expect((await assess({ do: "press", id: "popup1/btn[2]" })).risk).toBe("navigate");
       // The popup is drawn again before the act: its third button is now a Yes.
-      await page.evaluate(() => {
+      await pg().evaluate(() => {
         const b = document.getElementById("WD13") as HTMLElement;
         b.setAttribute("lsdata", '{"0":"Yes","2":"ACCEPT"}');
         b.textContent = "Yes";
@@ -479,11 +480,11 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("while Web Dynpro works on a step, the view says so: nothing is judged or run on it", async () => {
-      const look = async () => (await webdynproLookInFrame(page.mainFrame())) ?? "";
+      const look = async () => (await webdynproLookInFrame(pg().mainFrame())) ?? "";
       const idle = await look();
       expect(stillWorking(idle)).toBe(false);
       // Its busy indicator on show.
-      await page.evaluate(() => {
+      await pg().evaluate(() => {
         (document.getElementById("ur-loading") as HTMLElement).style.display = "block";
       });
       const busy = await look();
@@ -491,12 +492,14 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(stillWorking(busy)).toBe(true);
       expect(sinceJudged(idle, busy)?.why).toBe("busy");
       // A request of the frame in flight, without the indicator.
-      await page.evaluate(() => {
+      const ended = pg().waitForEvent("requestfinished", (r) => r.url().endsWith("/wd-slow"));
+      await pg().evaluate(() => {
         (document.getElementById("ur-loading") as HTMLElement).style.display = "none";
         void fetch("/wd-slow");
       });
       expect(stillWorking(await look())).toBe(true);
-      await Bun.sleep(1800);
+      // Its answer (1.5 s): watchWda, listening since the first look, has counted it ended.
+      await ended;
       expect(stillWorking(await look())).toBe(false);
     });
   });
