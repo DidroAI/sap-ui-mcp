@@ -1,3 +1,7 @@
+/**
+ * A browser tab as the surfaces drive it (src/browser/tab.ts): an answer within a set time, and the
+ * focus emulation that makes a background tab behave as the focused one. Fake pages only.
+ */
 import { describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { keepFocused, within } from "../../src/browser/tab.js";

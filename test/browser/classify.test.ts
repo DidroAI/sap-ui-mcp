@@ -1,3 +1,7 @@
+/**
+ * Which surface a tab belongs to (src/browser/classify.ts): Web GUI, Fiori or Web Dynpro by its address
+ * and the signs its page shows; which origins the server looks at (SAP_ALLOW_ORIGINS); where a tab lives.
+ */
 import { describe, expect, test } from "bun:test";
 import { allowedOrigins, classify, isLaunchpadUrl, isWebdynproUrl, isWebguiUrl, NO_SIGNS, originAllowed, tabSigns, tabWhere, type TabSigns } from "../../src/browser/classify.js";
 
