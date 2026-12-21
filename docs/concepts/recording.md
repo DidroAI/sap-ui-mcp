@@ -254,8 +254,10 @@ Not run:
   from the Fiori view only the app, the toasts (as the status) and the whole
   text are read, so field checks do not work there yet. Nothing was run.
 - **A replay that writes** on a real system (`SAP_WRITE=on`).
-- **S/4HANA**, and so the claim that field-name fallbacks carry an ECC
-  recording over.
+- **An agent's recording on S/4HANA**, and so the claim that field-name
+  fallbacks carry an ECC recording over. A person's Web GUI recording was
+  replayed on S/4HANA with writes off on 2026-12-06
+  ([Record a person](../guides/record-a-person.md#replay)).
 - Creating the exported test case in a Cloud ALM tenant.
 
 ## Open questions

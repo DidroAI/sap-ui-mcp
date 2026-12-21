@@ -10,7 +10,7 @@
  */
 import { homedir } from "node:os";
 import type { DoctorCheck, Surface } from "../core/types.js";
-import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
+import { orderRoutes, probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
 import { diagNotStarted } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
@@ -102,13 +102,14 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   }
 
   // The routes: one real read of the SAP screen each, through the surfaces just checked.
-  const routes: RouteState[] = [];
+  const probed: RouteState[] = [];
   for (const route of routesOf(surfaces, env)) {
     const mine = surfacesOf(route, surfaces);
     const checks = mine.flatMap((s) => ran.get(s)?.checks ?? []);
     const spentMs = mine.reduce((n, s) => n + (ran.get(s)?.ms ?? 0), 0);
-    routes.push(await probeRoute(route, surfaces, { env, checks, spentMs, ...(options.windowStatus ? { windowStatus: options.windowStatus } : {}) }));
+    probed.push(await probeRoute(route, surfaces, { env, checks, spentMs, ...(options.windowStatus ? { windowStatus: options.windowStatus } : {}) }));
   }
+  const routes = orderRoutes(probed, env);
   // A check that holds a route back: its fix is that route's → step, said there only.
   const held = new Set(routes.filter((r) => r.stage < 4 && r.check).map((r) => r.check));
 

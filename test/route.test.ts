@@ -76,6 +76,11 @@ describe("the route the environment selects", () => {
     expect(chosenRoute([gui(1), launch], {})).toBe(launch);
     expect(chosenRoute([gui(4), launch], {})?.route).toBe("scripting");
     expect(chosenRoute([gui(4), launch], { SAP_BROWSER: "launch" })).toBe(launch);
+    // SAP-229: SAP GUI not running and the browser route at the same stage: the browser's step.
+    const notRunning: RouteState = { ...gui(1), check: "SAP GUI is running" };
+    const closed: RouteState = { route: "launch", label: "SAP window", stage: 1, next: "y" };
+    expect(chosenRoute([notRunning, closed], {})).toBe(closed);
+    expect(chosenRoute([gui(1), closed], {})?.route).toBe("scripting");
   });
 });
 
@@ -395,6 +400,29 @@ describe("doctor", () => {
       // The last line, which agents and the docs wait for.
       "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)",
     ]);
+  });
+  test("SAP-229, Windows: SAP GUI not running puts the browser step first; SAP GUI running keeps SAP GUI first", async () => {
+    const notRunning = () => {
+      const gui = new FakeSurface("sapgui");
+      (gui as Surface).doctor = async () => [{ ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon and log on to a system." }];
+      return gui;
+    };
+    // A browser user: the SAP window is not open and SAP GUI does not run. The browser step comes first.
+    const closed = browser().surfaces;
+    closed.forEach(notOpen);
+    const r = await doctorReport([notRunning(), ...closed], "0.0.0", "win32", { env: {}, windowStatus: chromeFound });
+    expect(r.routes.map((x) => x.route)).toEqual(["launch", "scripting"]);
+    expect(r.text.split("\n").filter((l) => l.startsWith("    → "))).toEqual(["    → Run npx -y sap-ui-automation browser: it opens the SAP window.", "    → Start SAP Logon."]);
+    // A SAP GUI user: SAP GUI runs, no system logged on. SAP GUI's step stays first.
+    const open = browser().surfaces;
+    open.forEach(notOpen);
+    const running = await doctorReport([new FakeSurface("sapgui"), ...open], "0.0.0", "win32", { env: {}, windowStatus: chromeFound });
+    expect(running.routes.map((x) => x.route)).toEqual(["scripting", "launch"]);
+    // A browser route further along goes first too.
+    const { webgui, surfaces } = browser();
+    webgui.add({ id: "chrome:T1", system: "ABA", client: "800" }, { view: LOGON });
+    const tab = await doctorReport([notRunning(), ...surfaces], "0.0.0", "win32", { env: {}, windowStatus: chromeFound });
+    expect(tab.routes.map((x) => [x.route, x.stage])).toEqual([["launch", 2], ["scripting", 1]]);
   });
   test("no route read yet: Not ready yet, pointing at the steps; one → per route", async () => {
     const { surfaces } = browser();

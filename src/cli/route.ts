@@ -467,7 +467,19 @@ export function writesBlock(rows: { label: string; mode: WriteMode }[], st: Styl
 /** The route furthest along (the first listed of those). */
 export const furthest = (states: RouteState[]): RouteState | undefined => states.reduce<RouteState | undefined>((best, s) => (!best || s.stage > best.stage ? s : best), undefined);
 
+/** SAP GUI scripting held at "SAP GUI is not running": no sign of a SAP GUI user, most of whom have it open. */
+const guiIdle = (s: RouteState) => s.route === "scripting" && s.stage === 1 && s.check === "SAP GUI is running";
+
+/**
+ * The routes in the order doctor lists their steps: as listed, but SAP GUI scripting last when SAP GUI
+ * is not running (SAP-229: a browser user on Windows gets the browser step first, not "Start SAP Logon").
+ */
+export function orderRoutes(states: RouteState[], env: Env, extension = false): RouteState[] {
+  if (browserChosen(env, extension)) return states;
+  return [...states.filter((s) => !guiIdle(s)), ...states.filter(guiIdle)];
+}
+
 /** The route whose next action setup gives: the browser route the user picked, else the one furthest along. */
 export function chosenRoute(states: RouteState[], env: Env, extension = false): RouteState | undefined {
-  return (browserChosen(env, extension) ? states.find((s) => s.route !== "scripting") : undefined) ?? furthest(states);
+  return (browserChosen(env, extension) ? states.find((s) => s.route !== "scripting") : undefined) ?? furthest(orderRoutes(states, env, extension));
 }

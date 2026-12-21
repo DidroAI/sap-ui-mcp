@@ -20,6 +20,10 @@ system, or the code or page that says no.
 | **unsupported** | the method refuses it, or it does not apply; the link goes to the code or the page that says so |
 | **reported live, undated** | a run on a real system is described on a public page of these docs, without a date; the tests are on synthetic screens |
 | **not checked** | no test and no recorded run found: it may work, but nothing here shows it |
+| **reported live, dated** | a run on a real system is described, with its date, on a public page of these docs |
+| **unverified** | in the recording tables: no dated run on a real system |
+| **format only, not run** | an export: the file is written and tested, but was never run or imported on a real system |
+| **in progress for 1.0** | not ready yet; it is planned for version 1.0 |
 
 A link's title (hover over it) quotes the test's name or the sentence it
 points to. A test ([`test/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/docs-reference.test.ts))
@@ -68,14 +72,33 @@ How to use them: [Several sessions at once](../guides/sessions.md).
 
 ## Recording and replay
 
+Status on 2026-12-21. Every cell has a date or says unverified.
+
 | Capability | Scripting | Network reader | Web GUI | Fiori |
 | --- | --- | --- | --- | --- |
-| Record and replay on a real system | [reported live, undated](../concepts/recording.md#what-was-checked "Windows were run on SAP GUI 8.00 against ECC 6.0, by scripting") | [lab-verified, 2026-11-20 and 25, read-only](../guides/network-reader.md#limits "a second session with `/o`, batches, the guard, record and replay") | [reported live, undated, read-only](../concepts/recording.md#what-was-checked "Run on an SAP ERP 6.0 demo system through Web GUI in Chrome, read-only") | [not run](../concepts/recording.md#what-was-checked "Nothing was run.") |
-| Record and replay on synthetic screens | [not checked: only the VBS export](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "SAP GUI scripting: findById on full ids") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/diag-record.test.ts "the same screens: passes, with the checks and the capture judged") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "runs the same actions with no model and passes; a created document flows to the later steps") | [partial: field checks do not work](../concepts/recording.md#what-was-checked "so field checks do not work there yet") |
+| An agent's recording, replayed with writes off on a real system | [unverified: reported live, undated](../concepts/recording.md#what-was-checked "Windows were run on SAP GUI 8.00 against ECC 6.0, by scripting") | [lab-verified, 2026-11-20 and 25, read-only](../guides/network-reader.md#limits "a second session with `/o`, batches, the guard, record and replay") | [unverified: reported live, undated, read-only](../concepts/recording.md#what-was-checked "Run on an SAP ERP 6.0 demo system through Web GUI in Chrome, read-only") | [in progress for 1.0: not run live](../concepts/recording.md#what-was-checked "Nothing was run.") |
+| A person's recording (`record start --person`, the extension's button), replayed with writes off | [unsupported: Web GUI only](../guides/record-a-person.md "A person can be recorded in Web GUI (SAP GUI for HTML) only.") | [unsupported: Web GUI only](../guides/record-a-person.md "A person can be recorded in Web GUI (SAP GUI for HTML) only.") | [reported live, dated 2026-12-06, read-only](../guides/record-a-person.md#replay "Checked live on 2026-12-06") | [in progress for 1.0: refused today](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record-person.test.ts "a surface that cannot be watched is named in the refusal, Web Dynpro too") |
+| A replay that writes, on a real system | [unverified](../concepts/recording.md#what-was-checked "on a real system (`SAP_WRITE=on`)") | [unverified](../concepts/recording.md#what-was-checked "on a real system (`SAP_WRITE=on`)") | [unverified](../concepts/recording.md#what-was-checked "on a real system (`SAP_WRITE=on`)") | [in progress for 1.0](../concepts/recording.md#what-was-checked "on a real system (`SAP_WRITE=on`)") |
+| Record and replay on synthetic screens | [not checked: only the VBS export](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "SAP GUI scripting: findById on full ids") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/diag-record.test.ts "the same screens: passes, with the checks and the capture judged") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "runs the same actions with no model and passes; a created document flows to the later steps") | [in progress for 1.0: field checks do not work](../concepts/recording.md#what-was-checked "so field checks do not work there yet") |
 
-No replay that writes has been run on a real system, on any method
-([What was checked](../concepts/recording.md#what-was-checked)). Guide:
-[Recording and replay](../guides/record-replay.md).
+On native Fiori pages the SDK reads no fields, buttons or popups today
+(`sap.field`, `sap.button`, `sap.popup` find nothing; actions work); a Web
+GUI app inside the launchpad reads as Web GUI. That is in progress for
+1.0. Guide: [Recording and replay](../guides/record-replay.md).
+
+### Exports
+
+Every export runs outside the guard and outside `SAP_WRITE`
+([Export](../guides/record-replay.md#export)).
+
+| Capability | Status on 2026-12-21 |
+| --- | --- |
+| `sap-ts` (this package's runner) | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "sap-ts: the generated tests type-check against the SDK and pass on the fake SAP"); on a real system: unverified |
+| `playwright` | [unverified: run once live, undated; its own logon not verified](../concepts/recording.md#what-was-checked "The Playwright spec was run") |
+| `playwright-sap` | [format only, not run](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "Playwright: controls by SAP id, variables from the environment, checks as expect") |
+| `vbs` (SAP GUI scripting) | [format only, not run](../concepts/recording.md#what-was-checked "was not executed") |
+| `calm` (SAP Cloud ALM) | [format only, not imported in a tenant](../concepts/recording.md#what-was-checked "Creating the exported test case in a Cloud ALM tenant.") |
+| `gherkin` | [format only: a step list, nothing runs it](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts "Gherkin: a scenario outline with the variables as examples") |
 
 ## Recovery
 
@@ -114,8 +137,8 @@ Its live checks, read-only on SAP S/4HANA, are not dated here yet.
 | Value help | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-guard.test.ts "a value help reads: its Go, its fields, its rows, its other buttons; a commit word still commits") |
 | Open an app (`open`) | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-surface.test.ts "open: an application at its first screen, on the tab's host, with its client and language; it runs with writes off") |
 | A new session (`newSession`, `/o`) | [unsupported](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts "A Web Dynpro tab runs one app and has no transactions") |
-| Recording | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "the recording keeps handles in its actions and the stable ids whole in its targets") |
-| Replay | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "it replays with writes off: the app opened fresh first, each control found by its stable id") |
+| Recording | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "the recording keeps handles in its actions and the stable ids whole in its targets"); on a real system: unverified |
+| Replay | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "it replays with writes off: the app opened fresh first, each control found by its stable id"); on a real system: unverified |
 | Export | [sap-ts and tidy; Playwright and VBS refuse](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "exported as a *.sap.ts test: opens the app, then the handles") |
 | Writes refused under `SAP_WRITE=off` | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-guard.test.ts "every rule that commits refuses; every press of the object page is judged") |
 | Nothing runs on a logon screen | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-surface.test.ts "SAP's logon page at a Web Dynpro address: listed without a system, read as the logon, nothing acted on") |

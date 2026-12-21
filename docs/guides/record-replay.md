@@ -30,10 +30,12 @@ To record what a person does by hand in Web GUI instead of an agent:
 
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
-reader](network-reader.md#record-and-replay). On Fiori they are
-implemented and unit-tested, not run live. What each method supports, with
-the tests and dated checks behind it: [Capabilities by
-method](../reference/capabilities.md#recording-and-replay). For a first
+reader](network-reader.md#record-and-replay), read-only. Of those runs only
+the network reader's and a person's recording in Web GUI are dated; the
+others are unverified. On Fiori, record and replay are in progress for
+1.0: unit-tested, not run live. Exports other than `sap-ts` and
+`playwright` are format only, not run. The dated status by method and
+export: [Capabilities by method](../reference/capabilities.md#recording-and-replay). For a first
 recording step by step, read-only, follow the [tutorial](../getting-started/tutorial.md).
 
 ::: warning Recordings hold typed values
@@ -257,7 +259,8 @@ or `sap_record {"op":"export","name":"VA03 display order","to":"calm"}`.
 The Playwright spec logs on by itself from `SAP_WEBGUI_URL` (or
 `SAP_FIORI_URL`), `SAP_USER` and `SAP_PASSWORD`, and reads variables from
 `SAP_VAR_<NAME>`. It is a file you run; the server never logs on. Details
-of each target under [Export targets](#export-targets).
+of each target, and whether it was run on a real system, under
+[Export targets](#export-targets).
 
 ::: warning Exported scripts run outside the guard
 The VBS and Playwright exports are programs of their own. Run, they drive
@@ -387,14 +390,14 @@ imports back with its variables, checks and captures.
 `sap_record {"op":"export","name":"...","to":"<target>"}`. Each exporter is a
 pure function from the recording to a text file.
 
-| Target | File | For |
-| --- | --- | --- |
-| `calm` | `.calm.json` | SAP Cloud ALM manual test case |
-| `vbs` | `.vbs` | SAP GUI scripting, for SAP GUI for Windows |
-| `playwright` | `.spec.ts` | Playwright test for Web GUI |
-| `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` |
-| `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API |
-| `gherkin` | `.feature` | a step list in Given / When / Then |
+| Target | File | For | Run on a real system (2026-12-21) |
+| --- | --- | --- | --- |
+| `calm` | `.calm.json` | SAP Cloud ALM manual test case | format only, not imported |
+| `vbs` | `.vbs` | SAP GUI scripting, for SAP GUI for Windows | format only, not run |
+| `playwright` | `.spec.ts` | Playwright test for Web GUI | once, undated: unverified |
+| `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` | format only, not run |
+| `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API | unverified |
+| `gherkin` | `.feature` | a step list in Given / When / Then | format only |
 
 ### SAP Cloud ALM
 
