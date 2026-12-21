@@ -133,6 +133,7 @@ is refused.
 | `at` | string, ISO time | no | when the step started; written with `ms` |
 | `screen` | string | no | [trace](#traces) only: the compact screen the action led to, as an agent reads it |
 | `shot` | string | no | trace only: a screenshot of that screen, a path relative to the file |
+| `shotMask` | string | no | trace only, with `SAP_MASK_FIELDS`: a hash of the list the screenshot was boxed by. With another list, trace pages leave the picture out |
 | `code` | string | no | trace only: the SDK line that repeats the action |
 | `observed` | boolean | no | `true` when a person did the step. It had already happened, so the guard did not decide it, and `risk` is advice. Replay decides every step live, as for any step |
 | `wrote` | `"observed"` | no | the step left evidence of a write: it was rated `commit` and SAP answered with a success message |

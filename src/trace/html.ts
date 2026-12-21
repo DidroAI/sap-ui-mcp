@@ -91,7 +91,7 @@ const diffHtml = (text: string): string =>
     .map((l, i) => `<span class="${i === 0 ? "dh" : ({ "+": "da", "-": "dd", "~": "dc" } as Record<string, string>)[l[0] ?? ""] ?? ""}">${esc(l)}</span>`)
     .join("\n");
 
-function stepHtml(s: Step, n: number, prevScreen: string | undefined, shot: string | undefined, run: StepResult | undefined, maxMs: number): string {
+function stepHtml(s: Step, n: number, prevScreen: string | undefined, shot: string | undefined, run: StepResult | undefined, maxMs: number, leftOut = false): string {
   const code = stepCode(s);
   const risk = s.risk ? `<span class="badge risk-${esc(s.risk)}">${esc(s.risk)}</span>` : "";
   const target = s.target ? `<div class="target"><span class="k">on</span> ${esc(s.target.label ?? "")} <code>${esc(s.target.id)}</code>${s.target.type ? ` <span class="dim">${esc(s.target.type)}</span>` : ""}</div>` : "";
@@ -114,7 +114,7 @@ function stepHtml(s: Step, n: number, prevScreen: string | undefined, shot: stri
     const diff = prevScreen === undefined ? undefined : sameScreen(prevScreen, s.screen) ? diffHtml(diffViews(prevScreen, s.screen).text.replace(/; every other line is unchanged|, exactly as in your last view/, "")) : "new screen";
     screen = `<details class="screen"><summary>Screen the agent saw</summary>${diff ? `<button type="button" class="tog">diff vs previous step</button><pre class="diff" hidden>${diff}</pre>` : ""}<pre class="full">${esc(s.screen)}</pre></details>`;
   }
-  const img = shot ? `<details class="shot" open><summary>Screenshot</summary><img alt="screenshot after step ${n}" src="${shot}"></details>` : "";
+  const img = shot ? `<details class="shot" open><summary>Screenshot</summary><img alt="screenshot after step ${n}" src="${shot}"></details>` : leftOut ? '<p class="dim">Screenshot left out: it was not taken with this SAP_MASK_FIELDS, so it may show a listed value.</p>' : "";
   const width = maxMs > 0 && typeof s.ms === "number" ? Math.max(1, (100 * s.ms) / maxMs) : 0;
   return `<section class="step${s.risk === "commit" ? " commit" : ""}${run?.outcome === "fail" ? " failed" : ""}" id="step-${n}">
 <h2><a href="#step-${n}">${n}</a> ${code ? `<code>${esc(code)}</code>` : '<span class="dim">check only</span>'} ${risk}${outcome}<span class="time">${time}</span></h2>
@@ -157,10 +157,12 @@ export async function renderTraceHtml(given: SapTest, opts: TraceHtmlOptions): P
   const sum = traceSummary(test);
   const runs = new Map((opts.replay?.steps ?? []).map((r) => [r.n, r]));
   const maxMs = Math.max(0, ...test.steps.map((s) => s.ms ?? 0));
-  const shots = await Promise.all(test.steps.map((s) => (s.shot ? shotUri(opts.baseDir, s.shot) : undefined)));
+  // A picture is only as good as the list it was boxed by: one of an older trace, or under another list, may show a listed value.
+  const boxed = (s: Step, i: number) => !m.on || (s.shotMask === m.listHash && s.screen === given.steps[i]?.screen);
+  const shots = await Promise.all(test.steps.map((s, i) => (s.shot && boxed(s, i) ? shotUri(opts.baseDir, s.shot) : undefined)));
   let prev: string | undefined;
   const steps = test.steps.map((s, i) => {
-    const html = stepHtml(s, i + 1, prev, shots[i], runs.get(i + 1), maxMs);
+    const html = stepHtml(s, i + 1, prev, shots[i], runs.get(i + 1), maxMs, !!s.shot && !boxed(s, i));
     if (s.screen) prev = s.screen;
     return html;
   });

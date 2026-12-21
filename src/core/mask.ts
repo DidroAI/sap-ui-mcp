@@ -21,6 +21,7 @@
  * MASKED is never a value either: `normalizeAction` refuses an action that holds it, and so does every driver's `act`
  * (`watch`), whether a list is set or not. A recording keeps a variable in its place (record/format.ts `maskTest`).
  */
+import { createHash } from "node:crypto";
 import { legendColumns } from "./reads.js";
 import { type Action, ActionError, type Driver } from "./types.js";
 
@@ -137,6 +138,8 @@ export class Masker {
   private readonly fields = new Set<string>();
   /** Ids seen on a line whose label is listed: an action on them types a listed value. */
   private readonly ids = new Set<string>();
+  /** Fiori charts seen, by id: does their data have a listed property? */
+  private readonly charts = new Map<string, boolean>();
   private readonly learned = new Set<string>();
   /** The learned values by their first 3 characters, longest first: one look per word start, however many there are. */
   private readonly byStart = new Map<string, string[]>();
@@ -157,6 +160,11 @@ export class Masker {
   /** Is anything listed? Without a list the masker returns what it is given. */
   get on(): boolean {
     return this.entries.length > 0;
+  }
+
+  /** Which list this is, without its entries: a picture boxed by another list is not taken for one of this. */
+  get listHash(): string {
+    return createHash("sha256").update([...this.entries].sort().join("\n")).digest("hex").slice(0, 16);
   }
 
   private hit(name: string): boolean {
@@ -302,6 +310,11 @@ export class Masker {
    */
   holds(text: string | undefined, caption = false): boolean {
     return this.on && !!text && this.hideLearned(text, caption, false) !== text;
+  }
+
+  /** Does this Fiori chart show a listed property? undefined: no view gave its data. */
+  chart(id: string): boolean | undefined {
+    return this.charts.get(id.toLowerCase());
   }
 
   /** Reads a view only to learn its listed values and ids; the view itself is left as it is (a driver's look). */
@@ -543,7 +556,11 @@ export class Masker {
     const chart = after.indexOf(" data: ");
     if (chart >= 0) {
       const names = after.slice(chart).split(/[^\w=]/).filter((p) => p.includes("=")).map((p) => p.slice(0, p.indexOf("=")));
-      return names.some((n) => this.listedColumn(n, n)) ? [cap(prefix + id), val(`${after.slice(0, chart)} data: ${MASKED}`)] : [cap(prefix + id), val(after)];
+      const listed = names.some((n) => this.listedColumn(n, n));
+      // For a screenshot, which draws the values as the chart's labels. Its labels alone do not say what they show.
+      if (names.length) this.charts.set(id.toLowerCase(), listed);
+      else this.charts.delete(id.toLowerCase());
+      return listed ? [cap(prefix + id), val(`${after.slice(0, chart)} data: ${MASKED}`)] : [cap(prefix + id), val(after)];
     }
     const byLabel = this.listedLabel(this.fioriLabel(after, before));
     const from = lab ? lab[0].length : 0;

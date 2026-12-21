@@ -7,8 +7,9 @@
  */
 import type { Frame, Page } from "playwright-core";
 import { type Masker, masker } from "../core/mask.js";
-import { boxPng, type Box, PngError, pngSize } from "../core/png-box.js";
+import { boxPng, type Box, PngError } from "../core/png-box.js";
 import { ActionError } from "../core/types.js";
+import { within } from "./tab.js";
 import { screenshotTab } from "./window.js";
 
 /** A control that may be boxed, in its frame's CSS pixels. */
@@ -18,6 +19,8 @@ export interface MaskCandidate extends Box {
   secret: boolean;
   /** A column, or a cell of it: matched by its title or its id as a column. */
   column: boolean;
+  /** A chart, whose data labels are drawn: "ui5" when UI5 names it, "svg" for an element around a drawing. */
+  chart?: "ui5" | "svg";
 }
 
 /** A text drawn on the page. `p`: the group it stands in (an index in `groups`, -1 for none). */
@@ -34,7 +37,13 @@ export interface MaskFound {
   /** Elements that hold several texts, each by the index of the one it stands in (-1 for none): always before it. */
   groups: number[];
   canvas: number;
+  /** The frame's size in its CSS pixels. */
   vw: number;
+  vh: number;
+  /** Picture pixels per CSS pixel: the screen's density and the browser's zoom. */
+  dpr: number;
+  /** Zoomed with two fingers (the visual viewport), which moves the picture away from the page's positions. */
+  pinched: boolean;
 }
 
 /**
@@ -85,7 +94,14 @@ export function maskCandidates(all: boolean): MaskFound {
   const lsOf = (el: Element) => el.getAttribute("data-ls") ?? el.getAttribute("lsdata") ?? "";
   const prop = (ls: string, key: string) =>
     new RegExp(`(?:^|[{,])\\\\?["']?${key}\\\\?["']?:\\\\?["']((?:[^'"\\\\]|\\\\[^"'])*)`).exec(ls)?.[1] ?? "";
-  const isSecret = (el: Element) => (el as HTMLInputElement).type === "password" || prop(lsOf(el), "Type") === "GuiPasswordField";
+  // A "show password" button makes the field a plain text: its autocomplete, its name or its id still say what it is.
+  const SECRET_NAME = /passw(?:or)?d\d*(?:[-_]?(?:field|input|inner))*$/i;
+  const isSecret = (el: Element) =>
+    (el as HTMLInputElement).type === "password" ||
+    prop(lsOf(el), "Type") === "GuiPasswordField" ||
+    (el instanceof HTMLInputElement &&
+      !/^(?:button|checkbox|hidden|image|radio|reset|submit)$/.test(el.type) &&
+      (/(?:^| )(?:current|new)-password(?: |$)/i.test(el.getAttribute("autocomplete") ?? "") || SECRET_NAME.test(el.name) || SECRET_NAME.test(el.id)));
 
   const labels = new Map<Element, string[]>();
   const label = (el: Element | null | undefined, t: string | null | undefined) => {
@@ -110,6 +126,7 @@ export function maskCandidates(all: boolean): MaskFound {
   }
   for (const h of find(".sapMListTblSubCntHdr")) label(h.parentElement?.querySelector(":scope > .sapMListTblSubCntVal"), h.textContent);
   for (const l of find("[id$='::Label']")) label(document.getElementById(l.id.replace(/::Label$/, "::Value")), l.textContent);
+  const charts = new Map<Element, "ui5" | "svg">();
   // UI5 knows which fields a label names when the page does not say (a field shown as text).
   try {
     // biome-ignore lint/suspicious/noExplicitAny: UI5's own objects
@@ -120,6 +137,8 @@ export function maskCandidates(all: boolean): MaskFound {
     const controls: any[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
     for (const c of controls) {
       try {
+        const d = c.isA?.(["sap.viz.ui5.controls.VizFrame", "sap.chart.Chart"]) ? c.getDomRef?.() : null;
+        if (d) charts.set(d, "ui5");
         if (c.isA?.("sap.m.Label") && c.getLabelFor?.()) label(document.getElementById(c.getLabelFor()), c.getText());
         if (c.isA?.(["sap.ui.layout.form.FormElement", "sap.ui.comp.smartform.GroupElement"])) {
           const t = c.getLabelText?.() || c.getLabelControl?.()?.getText?.();
@@ -181,6 +200,17 @@ export function maskCandidates(all: boolean): MaskFound {
     while (grid && grid !== document.body && !/^Gui(?:TableControl|GridView|Shell|SearchHelpResult|ValueHelpResult)$/.test(prop(lsOf(grid), "Type")) && !grid.querySelector(`td[lsmatrixcolindex="${n}"]`)) grid = grid.parentElement;
     for (const td of Array.from(grid?.querySelectorAll(`td[lsmatrixcolindex="${n}"]`) ?? [])) if (td.getAttribute("subct") !== "SC" && shown(td)) items.push({ ...names, ...placed(td) });
   }
+  // The elements around a drawing, for a chart the driver's view named by its id.
+  for (const svg of find("svg")) {
+    const r = svg.getBoundingClientRect();
+    if (r.width > 48 && r.height > 48) for (let e = up(svg); e; e = up(e)) if (e.id && !charts.has(e)) charts.set(e, "svg");
+  }
+  for (const [el, chart] of charts) {
+    // A chart inside another one (sap.chart.Chart holds a VizFrame) is judged with it.
+    let inside = false;
+    if (chart === "ui5") for (let e = up(el); e && !inside; e = up(e)) inside = charts.get(e) === "ui5";
+    if (!inside && shown(el)) items.push({ ids: [el.id], labels: [], secret: false, column: false, chart, ...placed(el) });
+  }
   const canvas = find("canvas").filter((c) => {
     const r = c.getBoundingClientRect();
     return r.width > 16 && r.height > 16 && shown(c);
@@ -221,7 +251,7 @@ export function maskCandidates(all: boolean): MaskFound {
     };
     if (document.body) walk(document.body, -1);
   }
-  return { items, texts, groups, canvas, vw: window.innerWidth };
+  return { items, texts, groups, canvas, vw: window.innerWidth, vh: window.innerHeight, dpr: window.devicePixelRatio, pinched: Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.01 };
 }
 
 /** A group with more text than this is no field: a value drawn over several elements stands closer together. */
@@ -248,14 +278,28 @@ export function heldTexts(m: Masker, found: Pick<MaskFound, "texts" | "groups">)
 }
 
 export const CANVAS_REFUSAL =
-  "No screenshot: SAP_MASK_FIELDS is set and this screen draws part of itself in a canvas (a chart), where a listed field cannot be found to be boxed. Read the screen with sap_look.";
-export const FRAME_REFUSAL = "No screenshot: a frame of this page could not be read, so its password and listed fields could not be boxed. Read the screen with sap_look.";
+  "No screenshot: SAP_MASK_FIELDS is set and this screen has a chart, or draws in a canvas, where a listed field cannot be found to be boxed. Read the screen with sap_look.";
+export const FRAME_REFUSAL = "No screenshot: the page or a frame of it could not be read or did not answer, so its password and listed fields could not be boxed. Read the screen with sap_look.";
 export const MOVING_REFUSAL = "No screenshot: the screen changed while the picture was taken, twice, so its boxes could be out of place. Call sap_screenshot again once the screen is still.";
 
+export const SCALED_REFUSAL = "No screenshot: a frame of this page is drawn scaled or turned, so the boxes over its password and listed fields would be out of place. Read the screen with sap_look.";
+export const PINCH_REFUSAL = "No screenshot: the page is zoomed with two fingers, so the boxes over its password and listed fields would be out of place. Ask the user to zoom back out, or read the screen with sap_look.";
+
+/** How long one frame may take to answer: as long as the picture itself. */
+const FRAME_MS = 8000;
+
+interface Place {
+  x: number;
+  y: number;
+  clip: Box;
+  /** The frame, or one around it, is scaled or turned by CSS: a position in it is not `x` and `y` away. */
+  scaled: boolean;
+}
+
 /** Where a frame's content starts in the page, and the part of the page it shows; undefined: the frame is not shown. */
-async function placeOf(frame: Frame): Promise<{ x: number; y: number; clip: Box } | undefined> {
+async function placeOf(frame: Frame): Promise<Place | undefined> {
   const parent = frame.parentFrame();
-  if (!parent) return { x: 0, y: 0, clip: { x: -1e9, y: -1e9, w: 2e9, h: 2e9 } };
+  if (!parent) return { x: 0, y: 0, clip: { x: -1e9, y: -1e9, w: 2e9, h: 2e9 }, scaled: false };
   const up = await placeOf(parent);
   if (!up) return undefined;
   const el = await frame.frameElement();
@@ -264,12 +308,32 @@ async function placeOf(frame: Frame): Promise<{ x: number; y: number; clip: Box 
       const e = n as HTMLElement;
       const b = e.getBoundingClientRect();
       const shown = b.width > 0 && b.height > 0 && e.checkVisibility?.() !== false;
-      return shown ? { x: b.left + e.clientLeft, y: b.top + e.clientTop, w: e.clientWidth, h: e.clientHeight } : undefined;
+      if (!shown) return undefined;
+      let scaled = false;
+      for (let p: Element | null = e; p && !scaled; p = p.parentElement ?? ((p.getRootNode() as ShadowRoot).host as Element | undefined) ?? null) {
+        const st = getComputedStyle(p);
+        const m = st.transform && st.transform !== "none" ? new DOMMatrix(st.transform) : undefined;
+        const off = (v: number, want: number) => Math.abs(v - want) > 1e-4;
+        scaled =
+          (!!m && (off(m.m34, 0) || off(m.a, 1) || off(m.b, 0) || off(m.c, 0) || off(m.d, 1))) ||
+          !/^(?:none|1|)$/.test(st.scale ?? "") ||
+          !/^(?:none|0deg|)$/.test(st.rotate ?? "") ||
+          !/^(?:normal|1|)$/.test(st.getPropertyValue("zoom"));
+      }
+      const own = getComputedStyle(e);
+      const pad = (side: string) => Number.parseFloat(own.getPropertyValue(`padding-${side}`)) || 0;
+      return {
+        x: b.left + e.clientLeft + pad("left"),
+        y: b.top + e.clientTop + pad("top"),
+        w: e.clientWidth - pad("left") - pad("right"),
+        h: e.clientHeight - pad("top") - pad("bottom"),
+        scaled,
+      };
     });
     if (!r) return undefined;
     const x = up.x + r.x;
     const y = up.y + r.y;
-    return { x, y, clip: intersect({ x, y, w: r.w, h: r.h }, up.clip) };
+    return { x, y, clip: intersect({ x, y, w: r.w, h: r.h }, up.clip), scaled: up.scaled || r.scaled };
   } finally {
     await el.dispose().catch(() => {});
   }
@@ -285,36 +349,52 @@ function intersect(a: Box, b: Box): Box {
 
 /** Is this control or column listed? */
 function named(m: Masker, c: MaskCandidate): boolean {
+  if (c.chart) return c.ids.some((id) => m.chart(id) === true);
   if (c.column) return c.labels.some((l) => m.listedColumn(l)) || c.ids.some((id) => m.listedColumn(undefined, id));
   return c.labels.some((l) => m.listedLabel(l)) || c.ids.some((id) => m.listedId(id) || m.listedCell(id));
 }
 
-/** The boxes to draw over the tab, in the main frame's CSS pixels, and its viewport width. Throws a refusal. */
-export async function maskBoxes(page: Page, m: Masker): Promise<{ boxes: Box[]; vw: number }> {
+/** The boxes to draw over the tab, in the main frame's CSS pixels, and the picture's pixels per CSS pixel. Throws a refusal. */
+export async function maskBoxes(page: Page, m: Masker, ms = FRAME_MS): Promise<{ boxes: Box[]; dpr: number }> {
   const boxes: Box[] = [];
-  let vw = 0;
-  for (const frame of page.frames()) {
-    let found: MaskFound;
-    let place: Awaited<ReturnType<typeof placeOf>>;
-    try {
-      place = await placeOf(frame);
-      if (!place) continue;
-      found = await frame.evaluate(maskCandidates, m.on);
-    } catch {
+  let dpr = 1;
+  let view: Box | undefined;
+  let pinched = false;
+  // The main frame first: it says what part of the page the picture shows.
+  const main = page.mainFrame();
+  for (const frame of [main, ...page.frames().filter((f) => f !== main)]) {
+    // A frame that never answers (its server hangs, a browser dialog is open) must not hold the session: a time limit.
+    const place = await within<Place | undefined | "failed">(placeOf(frame), ms, "failed");
+    if (!place) continue;
+    // Not in the picture: not read. A frame that loads only when scrolled to never answers before.
+    if (place !== "failed" && view) {
+      const at = intersect(place.clip, view);
+      if (at.w <= 0 || at.h <= 0) continue;
+    }
+    const found = place === "failed" ? "failed" : await within<MaskFound | "failed">(frame.evaluate(maskCandidates, m.on), ms, "failed");
+    if (place === "failed" || found === "failed") {
       if (frame.isDetached()) continue;
       throw new ActionError(FRAME_REFUSAL);
     }
-    if (frame === page.mainFrame()) vw = found.vw;
-    if (m.on && found.canvas) throw new ActionError(CANVAS_REFUSAL);
-    const want: Box[] = [...found.items.filter((c) => c.secret || (m.on && named(m, c))), ...(m.on ? heldTexts(m, found) : [])];
+    if (frame === main) {
+      dpr = found.dpr;
+      pinched = found.pinched;
+      // Zoomed out, the picture is wider than the page's own size says (its pixels at the page's density).
+      const k = Math.max(1, 1 / dpr);
+      view = { x: 0, y: 0, w: found.vw * k, h: found.vh * k };
+    }
+    // A chart whose data the view did not say may draw a listed value, as a canvas may.
+    if (m.on && (found.canvas || found.items.some((c) => c.chart === "ui5" && c.ids.every((id) => m.chart(id) === undefined)))) throw new ActionError(CANVAS_REFUSAL);
+    const want: Box[] = [...found.items.filter((c) => c.secret || (m.on && named(m, c))), ...(m.on ? heldTexts(m, found) : [])].filter((c) => c.w > 0 && c.h > 0);
+    if (want.length && place.scaled) throw new ActionError(SCALED_REFUSAL);
     for (const c of want) {
-      if (c.w <= 0 || c.h <= 0) continue;
       // A pixel more on each side: a field's border and its focus ring.
       const b = intersect({ x: place.x + c.x - 1, y: place.y + c.y - 1, w: c.w + 2, h: c.h + 2 }, place.clip);
       if (b.w > 0 && b.h > 0) boxes.push(b);
     }
   }
-  return { boxes, vw };
+  if (pinched && boxes.length) throw new ActionError(PINCH_REFUSAL);
+  return { boxes, dpr };
 }
 
 const same = (a: Box[], b: Box[]) => JSON.stringify(a.map((x) => [x.x, x.y, x.w, x.h].map(Math.round))) === JSON.stringify(b.map((x) => [x.x, x.y, x.w, x.h].map(Math.round)));
@@ -335,13 +415,14 @@ export async function maskedShot(page: Page, take: () => Promise<Buffer>, m: Mas
     const png = await take();
     await learn();
     const after = await maskBoxes(page, m);
-    if (!same(before.boxes, after.boxes)) continue;
+    if (before.dpr !== after.dpr || !same(before.boxes, after.boxes)) continue;
     if (!before.boxes.length) return png;
     try {
-      const scale = before.vw > 0 ? pngSize(png).width / before.vw : 1;
+      // Not by the picture's width: zoomed (Ctrl +), Chrome's picture is as wide as the page says, with the page drawn larger in it.
+      const k = before.dpr;
       return boxPng(
         png,
-        before.boxes.map((b) => ({ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale })),
+        before.boxes.map((b) => ({ x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k })),
       );
     } catch (e) {
       if (e instanceof PngError) throw new ActionError(`No screenshot: the picture came as ${e.message}, which cannot be boxed. Read the screen with sap_look.`);

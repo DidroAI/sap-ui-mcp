@@ -203,7 +203,7 @@ with a list or without.
 | Agent CLI: what it prints, `.sap-gui/screens` files | masked |
 | Ledger | masked |
 | Side panel activity | masked |
-| Recordings, traces, trace pages, the library's pages, the `trace` commands | masked, files written before the list too; no step screenshot of a screen with a listed value |
+| Recordings, traces, trace pages, the library's pages, the `trace` commands | masked, files written before the list too; no step screenshot of a screen with a listed value, and a trace page leaves out one that was not taken with the same list |
 | `error-context.md` of a failed test or replay | masked |
 | `sap_history` and history evidence (`.actions.json`) | masked |
 | Workflow locks | masked |
@@ -245,21 +245,33 @@ Password fields are boxed black in every screenshot, with a list or
 without. With `SAP_MASK_FIELDS`, so are:
 
 - each listed field, and each listed column down to the end of its table. In
-  SAP GUI for Windows a grid or tree with a listed column is boxed whole;
+  SAP GUI for Windows a grid or tree with a listed column is boxed whole,
+  and so is a Fiori chart whose data has a listed property;
 - each other text that holds a listed value: a page or window title, the
   same value in a field that is not listed, a status bar;
-- in SAP GUI for Windows, what scripting cannot read: HTML viewers, charts
-  and pictures.
+- in SAP GUI for Windows, what the screen read does not give: HTML viewers,
+  charts, pictures, a control that could not be read, and a tree scrolled
+  past the nodes that were read.
+
+A password field that the page shows as text (a "show password" button) is
+known by its `autocomplete`, its name or its id. One that says none of these
+is not boxed.
 
 The boxes come from where the page's elements or SAP GUI's controls are.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;
-- the page draws in a canvas (a chart), where a field cannot be found.
+- the page draws in a canvas, or has a chart whose data could not be read,
+  so a field cannot be found.
 
-There is none either, with a list or without, when a frame of the page
-cannot be read, when the screen changed under the picture twice, or when
-the picture is of a kind that cannot be boxed.
+There is none either, with a list or without, when
+
+- the page or a frame in view cannot be read, or does not answer in 8
+  seconds;
+- a field to box is on a page zoomed with two fingers, or in a frame that
+  CSS scales or turns (the browser's own zoom, Ctrl and +, is fine);
+- the screen changed under the picture twice;
+- the picture is of a kind that cannot be boxed.
 
 The first three limits above hold for pictures too: outside its own field
 a value under 3 characters, or written another way, can still show. So can

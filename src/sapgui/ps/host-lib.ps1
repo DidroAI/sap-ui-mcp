@@ -1583,7 +1583,7 @@ function Toolbar-Act($o, $a) {
 # What a screenshot may box, with where it is on screen (src/sapgui/mask.ts picks and draws the boxes): every
 # password field; with a list (SAP_MASK_FIELDS, mask "all"), every field and text with its name, tooltip, label and
 # text, and each grid's and tree's column names and titles. A password's content is never read.
-$MASK_TYPES = @{ GuiTextField = 1; GuiCTextField = 1; GuiPasswordField = 1; GuiComboBox = 1; GuiLabel = 1; GuiTitlebar = 1; GuiStatusbar = 1; GuiButton = 1; GuiCheckBox = 1; GuiRadioButton = 1 }
+$MASK_TYPES = @{ GuiTextField = 1; GuiCTextField = 1; GuiPasswordField = 1; GuiComboBox = 1; GuiLabel = 1; GuiTitlebar = 1; GuiStatusbar = 1; GuiButton = 1; GuiCheckBox = 1; GuiRadioButton = 1; GuiBox = 1 }
 function Mask-Walk($o, [bool]$all, $list) {
   $t = [string](T $o 'Type')
   if ($t -eq 'GuiPasswordField' -or ($all -and ($MASK_TYPES.ContainsKey($t) -or $t -eq 'GuiShell' -or $t -eq 'GuiTab'))) {
@@ -1622,6 +1622,8 @@ function Op-Screenshot($req) {
   Wait-Ready $ses
   $w = T $ses 'ActiveWindow'
   if ($null -eq $w) { $w = G $ses 'FindById' @('wnd[0]') }
+  # Rel cuts this session's prefix, not the one the host's last request left (another session's).
+  $script:prefix = [string](T $ses 'Id') + '/'
   $mask = $null
   if ($req['mask']) {
     $controls = New-List

@@ -7,13 +7,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { Page } from "playwright-core";
-import { CANVAS_REFUSAL, FRAME_REFUSAL, maskCandidates, maskedScreenshotTab, maskedShot, MOVING_REFUSAL } from "../src/browser/mask.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Dialog, type Page } from "playwright-core";
+import { type ChromeTab, disconnectChrome } from "../src/browser/chrome.js";
+import { CANVAS_REFUSAL, FRAME_REFUSAL, maskBoxes, maskCandidates, maskedScreenshotTab, maskedShot, MOVING_REFUSAL, PINCH_REFUSAL, SCALED_REFUSAL } from "../src/browser/mask.js";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import { Masker, parseMaskFields, resetMasker, setMasker, SHOT_LIMIT } from "../src/core/mask.js";
 import { boxPng, decodePng, encodePng, type Pixels, PngError } from "../src/core/png-box.js";
-import type { Action } from "../src/core/types.js";
+import type { Action, Driver } from "../src/core/types.js";
+import { FioriDriver } from "../src/fiori/driver.js";
+import { PendingTab } from "../src/fiori/pending.js";
 import { assess } from "../src/sapgui/assess.js";
 import type { Control, Screen, Transport } from "../src/sapgui/facts.js";
 import { sapguiSurface } from "../src/sapgui/index.js";
@@ -21,6 +27,9 @@ import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask } from "../sr
 import { resolve } from "../src/sapgui/resolve.js";
 import { DIAG_MASK_REFUSAL, DiagDriver } from "../src/sapgui-diag/index.js";
 import { createServer } from "../src/server.js";
+import { WebDynproDriver } from "../src/webdynpro/driver.js";
+import { webguiSurface } from "../src/webgui/index.js";
+import { devToolsActivePort } from "./devtools-port.js";
 import { FakeSurface } from "./fakes.js";
 import { sessions as fixtureSessions } from "./sapgui/fixtures.js";
 import { openTestPage } from "./shared-chrome.js";
@@ -170,7 +179,7 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
       // Drawn by a program of its own: what it shows is not known, so all of it goes.
       ctl("wnd[0]/usr/cntlC/shellcont/shell", "GuiShell", 150, 90, { subType: "HTMLViewer" }),
     ];
-    const screen = { windows: [{ id: "wnd[0]", title: "", controls: [{ id: "wnd[0]/usr/cntlA/shellcont/shell", type: "GuiShell", name: "shell", grid: { cols: ["X"], titles: ["X"], rowCount: 1, rows: [["Example Supplies 7"]] } }] }] } as unknown as Screen;
+    const screen = { windows: [{ id: "wnd[0]", title: "", controls: [{ id: "wnd[0]/usr/cntlA/shellcont/shell", type: "GuiShell", name: "shell", grid: { cols: ["X"], titles: ["X"], rowCount: 1, rows: [["Example Supplies 7"]] } }, { id: "wnd[0]/usr/cntlB/shellcont/shell", type: "GuiShell", name: "shell", grid: { cols: ["X"], titles: ["X"], rowCount: 1, rows: [["Exampletown"]] } }] }] } as unknown as Screen;
     expect(maskedControls({ window: WIN, controls }, m, screen).map((c) => c.id.replace("wnd[0]/", ""))).toEqual(["usr/txtKUWEV-NAME1", "titl", "sbar", "usr/cntlA/shellcont/shell", "usr/cntlC/shellcont/shell"]);
     const titled = decodePng(boxSapGui(white(200, 120), { window: { ...WIN, title: "Display Example Supplies 7", inner: WIN.top + 22 }, controls: [] }, m));
     expect(pixel(titled, 100, 10)).toEqual(BLACK);
@@ -178,13 +187,49 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     // Without a list nothing but passwords.
     expect(maskedControls({ window: WIN, controls }, by())).toEqual([]);
   });
+  test("shells: a toolbar's button, what no read gives, and the part of a long tree that was not read", () => {
+    const m = by("KNA1-NAME1", 'wnd[0]/usr/txtKNA1-NAME1  field  Name = "Contoso 77"  (read-only)');
+    const id = "wnd[0]/usr/cntlA/shellcont/shell";
+    const boxed = (subType: string, read?: Partial<Control>, more: SapGuiMask["controls"] = []) =>
+      maskedControls({ window: WIN, controls: [ctl(id, "GuiShell", 0, 0, { subType }), ...more] }, m, read && ({ windows: [{ id: "wnd[0]", title: "", controls: [{ id, type: "GuiShell", name: "shell", sub: subType, ...read }] }] } as unknown as Screen)).length > 0;
+    const button = (text: string) => [{ id: "A", text, tip: "" }];
+    const grid = { cols: ["X"], titles: ["X"], rowCount: 1, rows: [["a"]] };
+    const nodes = (n: number) => Array.from({ length: n }, (_, i) => ({ key: String(i), depth: 0, text: "node", items: null }));
+    const tree = (shown: number, n: number, more: object = {}) => ({ tree: { shown, headers: [], nodes: nodes(n), first: 0, ...more } });
+    expect({
+      toolbar: boxed("Toolbar", { buttons: button("Contoso 77") }),
+      otherToolbar: boxed("Toolbar", { buttons: button("Refresh") }),
+      gridToolbar: boxed("GridView", { grid, buttons: button("Contoso 77") }),
+      grid: boxed("GridView", { grid, buttons: button("Refresh") }),
+      failed: boxed("GridView", { error: "no answer" }),
+      halfRead: boxed("GridView", { grid, error: "no answer" }),
+      notInTheRead: boxed("GridView"),
+      calendar: boxed("Calendar", { text: "" }),
+      inputField: boxed("InputField", {}),
+      splitter: boxed("Splitter", {}),
+      wholeTree: boxed("Tree", tree(40, 40)),
+      treeOnRead: boxed("Tree", tree(900, 300, { top: 10, visible: 20 })),
+      treePastRead: boxed("Tree", tree(900, 300, { top: 500, visible: 20 })),
+      treeAcrossTheEnd: boxed("Tree", tree(900, 300, { top: 290, visible: 20 })),
+      treeUnknownPlace: boxed("Tree", tree(900, 300)),
+    }).toEqual({ toolbar: true, otherToolbar: false, gridToolbar: true, grid: false, failed: true, halfRead: true, notInTheRead: true, calendar: true, inputField: true, splitter: false, wholeTree: false, treeOnRead: false, treePastRead: true, treeAcrossTheEnd: true, treeUnknownPlace: true });
+    // A shell that holds others is judged by them.
+    expect(maskedControls({ window: WIN, controls: [ctl("wnd[0]/shellcont/shell", "GuiShell", 0, 0, { subType: "" }), ctl("wnd[0]/shellcont/shell/shellcont[0]/shell", "GuiShell", 0, 0, { subType: "Picture" })] }, m).map((c) => c.subType)).toEqual(["Picture"]);
+  });
+  test("a group box: its title is boxed, not the fields in it", () => {
+    const m = by("KNA1-NAME1", 'wnd[0]/usr/txtKNA1-NAME1  field  Name = "Contoso 77"  (read-only)');
+    const controls = [ctl("wnd[0]/usr/boxG", "GuiBox", 10, 10, { text: "Contoso 77", width: 150, height: 90 }), ctl("wnd[0]/usr/txtA-B", "GuiTextField", 20, 50, { text: "x" })];
+    const out = decodePng(boxSapGui(white(200, 120), { window: WIN, controls }, m));
+    expect([pixel(out, 40, 15), pixel(out, 25, 55)]).toEqual([BLACK, WHITE]);
+  });
   test("where the picture starts: the whole window, or its inside without the frame", () => {
     expect(pictureOrigin(WIN, { width: 200, height: 120 })).toEqual({ x: 100, y: 50 });
     // 4 px frame on each side and at the bottom, a 22 px title bar.
     expect(pictureOrigin(WIN, { width: 192, height: 94 })).toEqual({ x: 104, y: 72 });
   });
   test("the picture: listed and password fields black, the field beside them untouched", () => {
-    const out = decodePng(boxSapGui(white(200, 120), MASK, by("PA0008-BETRG")));
+    const screen = { windows: [{ id: "wnd[0]", title: "", controls: [{ id: "wnd[0]/usr/cntlGRID/shellcont/shell", type: "GuiShell", name: "shell", grid: { cols: ["NETWR"], titles: ["Net Value"], rowCount: 1, rows: [["7"]] } }] }] } as unknown as Screen;
+    const out = decodePng(boxSapGui(white(200, 120), MASK, by("PA0008-BETRG"), screen));
     expect(pixel(out, 20, 15)).toEqual(BLACK);
     expect(pixel(out, 20, 35)).toEqual(BLACK);
     expect(pixel(out, 70, 35)).toEqual(WHITE);
@@ -308,20 +353,20 @@ describe("browser tabs: when boxing is not possible", () => {
   test("a screen that moves under the picture, twice: no picture", async () => {
     let x = 0;
     let shots = 0;
-    const page = fakePage([() => ({ items: [item(x++)], texts: [], groups: [], canvas: 0, vw: 20 })]);
+    const page = fakePage([() => ({ items: [item(x++)], texts: [], groups: [], canvas: 0, vw: 20, vh: 10, dpr: 1, pinched: false })]);
     await expect(maskedShot(page, async () => (shots++, white(20, 10)), by())).rejects.toThrow(MOVING_REFUSAL);
     expect(shots).toBe(2);
   });
   test("a screen still after one move: taken again and boxed", async () => {
     let n = 0;
-    const page = fakePage([() => ({ items: [item(n++ < 1 ? 0 : 5)], texts: [], groups: [], canvas: 0, vw: 20 })]);
+    const page = fakePage([() => ({ items: [item(n++ < 1 ? 0 : 5)], texts: [], groups: [], canvas: 0, vw: 20, vh: 10, dpr: 1, pinched: false })]);
     const out = decodePng(await maskedShot(page, async () => white(20, 10), by()));
     expect(pixel(out, 6, 2)).toEqual(BLACK);
     expect(pixel(out, 1, 2)).toEqual(WHITE);
   });
   test("the driver's view teaches the values first, and again after the picture; no list, no read", async () => {
     const text = (t: string, x: number) => ({ t, p: -1, caption: false, x, y: 1, w: 3, h: 2 });
-    const page = fakePage([() => ({ items: [], texts: [text("4500001234", 0), text("4500001235", 10)], groups: [], canvas: 0, vw: 20 })]);
+    const page = fakePage([() => ({ items: [], texts: [text("4500001234", 0), text("4500001235", 10)], groups: [], canvas: 0, vw: 20, vh: 10, dpr: 1, pinched: false })]);
     let looks = 0;
     const look = async () => (looks++, 'wnd[0]/usr/txtA-A  field  Order No = "4500001234"');
     const out = decodePng(await maskedShot(page, async () => white(20, 10), by("Order No"), look));
@@ -337,10 +382,153 @@ describe("browser tabs: when boxing is not possible", () => {
     expect(decodePng(await maskedShot(fakePage([boom], true), async () => white(4, 4), by())).width).toBe(4);
   });
   test("a canvas with a list: no picture; without a list the picture comes", async () => {
-    const canvas = () => fakePage([() => ({ items: [], texts: [], groups: [], canvas: 1, vw: 4 })]);
+    const canvas = () => fakePage([() => ({ items: [], texts: [], groups: [], canvas: 1, vw: 4, vh: 4, dpr: 1, pinched: false })]);
     await expect(maskedShot(canvas(), async () => white(4, 4), by("IBAN"))).rejects.toThrow(CANVAS_REFUSAL);
     expect(decodePng(await maskedShot(canvas(), async () => white(4, 4), by())).width).toBe(4);
   });
+});
+
+/** A 60x20 red field at (300,200) on white. */
+const RED = "position:absolute;left:300px;top:200px;width:60px;height:20px;background:#f00;color:#f00;border:0;margin:0;padding:0";
+/** How much of a picture is still red. */
+function reds(png: Buffer): number {
+  const p = decodePng(png);
+  let n = 0;
+  for (let i = 0; i < p.px.length; i += p.bpp) if ((p.px[i] as number) > 200 && (p.px[i + 1] as number) < 60 && (p.px[i + 2] as number) < 60) n++;
+  return n;
+}
+const PASSWORD_PAGE = `<!doctype html><body style="margin:0;background:#fff"><input type="password" value="x" style="${RED}">`;
+
+describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: every browser driver's screenshot is masked", () => {
+  const tab = (page: Page) => ({ id: "T1", title: "", url: page.url(), page }) as unknown as ChromeTab;
+  const DRIVERS: [string, (page: Page) => Driver][] = [
+    ["Fiori", (page) => new FioriDriver(tab(page), { id: "chrome:T1", surface: "fiori", where: "t" }, 1, { recordReplay: false, idleTimeoutMs: 1000 })],
+    ["Web Dynpro", (page) => new WebDynproDriver({ id: "chrome:T1", surface: "webdynpro", where: "t" }, page, {})],
+    ["a tab with no launchpad", (page) => new PendingTab(tab(page), { id: "chrome:T1", surface: "fiori", where: "t" })],
+  ];
+  for (const [name, open] of DRIVERS)
+    test(name, async () => {
+      const { context, page } = await openTestPage({ viewport: { width: 400, height: 300 } });
+      try {
+        await page.setContent(PASSWORD_PAGE);
+        expect(reds(await page.screenshot())).toBe(1200);
+        expect(reds(await open(page).screenshot())).toBe(0);
+      } finally {
+        await context.close();
+      }
+    }, 20_000);
+
+  test("Web GUI, attached to a browser zoomed to 125 % and to 80 %: password and listed field are boxed where the picture shows them", async () => {
+    const lsdata = `lsdata="{0:'x',20:{SID:'wnd[0]/usr/txtVBAK-NETWR',Type:'GuiTextField'}}"`;
+    const html = `${PASSWORD_PAGE}${["SYSTEM:ABC", "CLIENT:100", "USER:TEST"].map((e) => `<span id="sysInfoAreaMenuItemSAPITS_MBAR_${e.split(":")[0]}" lsdata="{13:'${e.split(":")[1]}'}"></span>`).join("")}<input ${lsdata} value="1250.50" style="${RED.replace("top:200px", "top:100px")}">`;
+    const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(html, { headers: { "content-type": "text/html" } }) });
+    try {
+      for (const zoom of [1.25, 0.8]) {
+        const dir = await mkdtemp(join(tmpdir(), "mask-zoom-"));
+        await mkdir(join(dir, "Default"));
+        await writeFile(join(dir, "Default", "Preferences"), JSON.stringify({ partition: { default_zoom_level: { x: Math.log(zoom) / Math.log(1.2) } } }));
+        const context = await chromium.launchPersistentContext(dir, { executablePath: process.env.SAP_TEST_CHROME!, viewport: null, args: ["--remote-debugging-port=0", "--window-size=800,700"] });
+        try {
+          const page = context.pages()[0]!;
+          await page.goto(new URL("/sap(x)/bc/gui/sap/its/webgui?sap-client=100", site.url).href);
+          expect(await page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(zoom, 3);
+          const surface = webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${(await devToolsActivePort(dir)).port}` });
+          const driver = await surface.open((await surface.discover())[0]!);
+          const [plain, field] = [reds(await page.screenshot()), Math.round(60 * zoom) * Math.round(20 * zoom)];
+          expect(plain).toBe(2 * field);
+          // Without a list the password alone, with one the listed field too.
+          expect(reds(await driver.screenshot())).toBe(field);
+          expect(reds(await maskedScreenshotTab(page, undefined, by("VBAK-NETWR")))).toBe(0);
+        } finally {
+          await disconnectChrome();
+          await context.close();
+          await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+        }
+      }
+    } finally {
+      site.stop(true);
+    }
+  }, 60_000);
+});
+
+describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: a page whose positions are not the picture's, or that does not answer", () => {
+  /** The masked picture's red pixels, or why there is none. */
+  async function red(html: string, list = "", view = "", ready?: (page: Page) => Promise<unknown>): Promise<number | string> {
+    const { context, page } = await openTestPage({ viewport: { width: 600, height: 400 } });
+    try {
+      await page.setContent(`<!doctype html><body style="margin:0;background:#fff">${html}`);
+      await ready?.(page);
+      return await maskedScreenshotTab(page, async () => view, by(list)).then(reds, (e: Error) => e.message);
+    } finally {
+      await context.close();
+    }
+  }
+
+  test("pinch zoom: no picture; without a field to box the picture comes", async () => {
+    const pinch = async (page: Page) => (await page.context().newCDPSession(page)).send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.8 });
+    expect(await red(PASSWORD_PAGE, "", "", pinch)).toBe(PINCH_REFUSAL);
+    expect(await red("<p>text</p>", "", "", pinch)).toBe(0);
+  }, 20_000);
+
+  test("a frame with a border and padding is boxed right; one scaled or turned by CSS is refused, moved is not", async () => {
+    const frame = (style: string, around = "") => `<div style="${around}"><iframe style="width:500px;height:300px;border:0;${style}" srcdoc="<body style='margin:0'><input type='password' style='position:absolute;left:100px;top:50px;width:60px;height:20px;background:#f00;border:0'>"></iframe></div>`;
+    const loaded = (page: Page) => page.frames()[1]!.waitForSelector("input");
+    expect(await red(frame("border:10px solid #ccc;padding:15px 0 0 25px"), "", "", loaded)).toBe(0);
+    expect(await red(frame("transform:translate(20px,10px)"), "", "", loaded)).toBe(0);
+    for (const [style, around] of [["transform:scale(.6)"], ["zoom:.6"], ["scale:.6"], ["rotate:5deg"], ["", "zoom:1.5"], ["", "transform:scale(1.2)"]] as [string, string?][]) expect([style, around, await red(frame(style, around), "", "", loaded)]).toEqual([style, around, SCALED_REFUSAL]);
+  }, 40_000);
+
+  test("a password shown as text is boxed by its autocomplete, its name or its id; a user name is not", async () => {
+    const input = (more: string) => `<input value="x" style="${RED}" ${more}>`;
+    for (const secret of ['autocomplete="current-password"', 'autocomplete="section-a new-password"', 'name="sap-password"', 'id="__xmlview0--password-inner"', 'id="PASSWORD_FIELD"']) expect([secret, await red(input(secret))]).toEqual([secret, 0]);
+    for (const plain of ['autocomplete="username"', 'name="sap-user"', 'id="passwordPolicyText"']) expect([plain, await red(input(plain))]).toEqual([plain, 1200]);
+  }, 40_000);
+
+  test("a chart drawn as SVG: boxed when a listed property is in its data, left when none is, refused when its data is not known", async () => {
+    // UI5's part the page asks: a registry with one chart.
+    const chart = `<div id="c1" style="position:absolute;left:50px;top:50px;width:200px;height:100px"><svg width="200" height="100"><rect x="20" y="20" width="60" height="20" fill="#f00"></rect></svg></div>
+<script>window.sap={ui:{require:()=>({registry:{all:()=>({c1:{isA:(t)=>[].concat(t).includes("sap.viz.ui5.controls.VizFrame"),getDomRef:()=>document.getElementById("c1")}})}})}}</script>`;
+    const view = "sap.viz.ui5.controls.VizFrame id=c1 data: 1 points: Region=EMEA, NetAmount=4711.25 | labels: 4711.25";
+    expect(await red(chart, "NetAmount", view)).toBe(0);
+    expect(await red(chart, "Supplier", view)).toBe(1200);
+    expect(await red(chart, "NetAmount")).toBe(CANVAS_REFUSAL);
+    expect(await red(chart, "NetAmount", "sap.viz.ui5.controls.VizFrame id=c1 data:  | labels: 4711.25")).toBe(CANVAS_REFUSAL);
+    expect(await red(chart)).toBe(1200);
+    // Found by the view's id where UI5 does not answer.
+    expect(await red(chart.replace(/<script>.*/s, ""), "NetAmount", view)).toBe(0);
+  }, 40_000);
+
+  test("a frame that never answers: refused in time when it is in view, left out when it is not", async () => {
+    const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+    const { context, page } = await openTestPage({ viewport: { width: 400, height: 300 } });
+    try {
+      const shot = async (style: string) => {
+        await page.setContent(`${PASSWORD_PAGE}<iframe src="${site.url.href}" style="position:absolute;${style}"></iframe>`, { waitUntil: "commit" });
+        await page.locator("input").waitFor();
+        return maskBoxes(page, by(), 500).then((r) => r.boxes.length, (e: Error) => e.message);
+      };
+      expect(await shot("left:0;top:0")).toBe(FRAME_REFUSAL);
+      expect(await shot("left:0;top:5000px")).toBe(1);
+      expect(await shot("display:none")).toBe(1);
+    } finally {
+      await context.close();
+      site.stop(true);
+    }
+  }, 30_000);
+
+  test("a tab with a browser dialog open: an answer in time, not a call that never ends", async () => {
+    const { context, page } = await openTestPage({ viewport: { width: 400, height: 300 } });
+    try {
+      await page.setContent(PASSWORD_PAGE);
+      const opened = new Promise<Dialog>((done) => page.once("dialog", done));
+      page.evaluate(() => alert("x")).catch(() => {});
+      const dialog = await opened;
+      expect(await maskBoxes(page, by(), 500).then(() => "", (e: Error) => e.message)).toBe(FRAME_REFUSAL);
+      await dialog.dismiss();
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
 });
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: boxes from the DOM, in every frame", () => {
