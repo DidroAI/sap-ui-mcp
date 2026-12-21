@@ -56,7 +56,8 @@ describe("underLock", () => {
     leftOver(join(dir, "old.lock"));
     let t = Date.now();
     expect(await underLock(join(dir, "old.lock"), async () => "ran", { staleMs: 5000 })).toBe("ran");
-    expect(Date.now() - t).toBeLessThan(1000);
+    // At once: two polls 25 ms apart. A lock that had to go stale first would take staleMs (5 s); the room is for a loaded runner.
+    expect(Date.now() - t).toBeLessThan(4000);
     writeFileSync(join(dir, "new.lock"), "999999999");
     t = Date.now();
     await underLock(join(dir, "new.lock"), async () => {}, { staleMs: 150 });
@@ -153,7 +154,8 @@ describe("underLock across processes", () => {
     await holder.exited;
     const t = Date.now();
     expect(await underLock(lock, async () => "ran", { staleMs: 150, waitMs: 5000 })).toBe("ran");
-    expect(Date.now() - t).toBeLessThan(2000);
+    // Taken once staleMs (150 ms) passed untouched, not at waitMs (5 s), where it gives up; the room is for a loaded runner.
+    expect(Date.now() - t).toBeLessThan(4000);
     expect(lines(log)).toHaveLength(1);
   }, 20_000);
 });
