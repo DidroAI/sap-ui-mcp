@@ -224,6 +224,7 @@ when the session is not on SAP Easy Access. **Unsaved input on that session is d
 
 - It only cancels popups. It never confirms one, not even a plain information popup, as its Continue
   can carry a save on. A popup still open after Cancel fails the test, with its title.
+- If `/n` does not leave the transaction, such as when SAP asks whether to drop the input, the test fails and does not run.
 - Its actions go through the guard, and one that may write is refused, with writes on too.
 - It also drops what a `prepared` test left on the screen for the person to save: run such a
   test alone.

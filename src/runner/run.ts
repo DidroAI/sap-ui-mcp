@@ -440,7 +440,13 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const body = (async () => {
     const sap = await sapP;
     if (sap !== NO_SAP) session = sap;
-    for (const s of suites) for (const h of s.beforeEach) await h({ sap, info, input, output });
+    // Timed out while connecting, resetting or in a hook: the result is given, so nothing more is sent, a save least of all.
+    for (const s of suites)
+      for (const h of s.beforeEach) {
+        if (timedOut) return;
+        await h({ sap, info, input, output });
+      }
+    if (timedOut) return;
     await p.test.fn({ sap, info, input, output });
   })();
   body.catch(() => {});

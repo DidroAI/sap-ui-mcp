@@ -5,7 +5,7 @@
  * earlier test left open, and never confirms a popup or sends an action that may write.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Action, Assessment, Driver } from "../src/core/types.js";
 import { MASKED, resetMasker } from "../src/core/mask.js";
@@ -186,6 +186,59 @@ describe("no test of a chain runs again once one may have written (guard)", () =
   });
 });
 
+describe("what was sent is reported without what was typed", () => {
+  class DraftFiori extends FakeSap {
+    constructor() {
+      super("fiori");
+      this.transaction = "ZA01";
+    }
+    override view(): string {
+      return super.view().replace("Customer =", "API token =");
+    }
+    override driver(): Driver {
+      const d = super.driver();
+      const assess = d.assess.bind(d);
+      d.assess = async (a, o): Promise<Assessment> => (a.do === "set" ? { risk: "navigate", reason: "set", changesDraft: true } : assess(a, o));
+      return d;
+    }
+  }
+  const TYPE = `await sap.set("ctxtZORD-KUNNR", "Hunter2Secret");`;
+
+  for (const [name, end, status] of [["failed", ` throw new Error("no");`, "failed"], ["passed", "", "passed"]] as const)
+    test(`a ${name} test that typed a secret into a Fiori draft: the value is in no report`, async () => {
+      const dir = await project(`test("types", async ({ sap }) => { ${TYPE}${end} });`, { retries: 1, use: { trace: "off" } });
+      const lines: string[] = [];
+      const fake = new DraftFiori();
+      await testCommand(["--reporter", "list,junit,json,html"], { cwd: dir, surfaces: [fake], print: (l) => lines.push(l) });
+      expect(fake.acts.map((a) => a.value)).toEqual(["Hunter2Secret"]);
+      const out = join(dir, "sap-results");
+      const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+      expect(files.some((f) => f.endsWith("error-context.md"))).toBe(status === "failed");
+      for (const text of [lines.join("\n"), ...(await Promise.all(files.map((f) => readFile(f, "utf8"))))]) expect(text).not.toContain("Hunter2Secret");
+      const t = JSON.parse(await readFile(join(out, "results.json"), "utf8")).tests[0];
+      expect(t.status).toBe(status);
+      expect(t.attempts).toHaveLength(1);
+      expect(t.attempts[0].wrote).toBe('sap.set("ctxtZORD-KUNNR")');
+    });
+
+  test("nor a value SAP was still working on when the test timed out", async () => {
+    class Slow extends FakeSap {
+      override driver(): Driver {
+        const d = super.driver();
+        const act = d.act.bind(d);
+        d.act = async (a) => {
+          if (a.do === "set") await Bun.sleep(700);
+          return act(a);
+        };
+        return d;
+      }
+    }
+    const { tests } = await run(`test("types", async ({ sap }) => { await sap.okcode("/nZA01"); ${TYPE} });`, new Slow(), {}, { timeout: 400 });
+    expect(tests[0]?.attempts[0]?.noRetry).toContain('still working on sap.set("ctxtZORD-KUNNR")');
+    expect(JSON.stringify(tests)).not.toContain("Hunter2Secret");
+  });
+});
+
 describe("masking", () => {
   test("SAP_MASK_FIELDS: the chain passes the real value, the reports hide it", async () => {
     process.env.SAP_MASK_FIELDS = "ZORD-KUNNR";
@@ -261,6 +314,85 @@ describe("the reset before each test", () => {
     expect(tests[0]?.error?.message).toContain('Reset before the test: the popup "Information" is still open after Cancel, and the reset confirms none. Close it in SAP, then run the test again.');
     expect(new Set(sent(fake))).toEqual(new Set(["key 12"]));
     expect(await readFile(tests[0]?.errorContext as string, "utf8")).not.toContain("no session was connected");
+  });
+
+  for (const asks of [true, false])
+    test(`/n that does not leave the transaction (${asks ? "it asks, and Cancel stays" : "it does nothing"}) fails the test: the leftover input is never saved (guard)`, async () => {
+      class Stays extends FakeSap {
+        override driver(): Driver {
+          const d = super.driver();
+          const act = d.act.bind(d);
+          d.act = async (a) => {
+            if (a.do !== "okcode" || a.value !== "/n") return act(a);
+            this.acts.push(a);
+            if (asks) this.popups = [{ title: "Exit", text: "Unsaved data will be lost", question: true }];
+            return "okcode /n";
+          };
+          return d;
+        }
+      }
+      const fake = new Stays();
+      Object.assign(fake, { transaction: "ZA01", screen: "200", fields: { "ctxtZORD-KUNNR": "LEFTOVER" } });
+      const { tests } = await run(`test("saves", async ({ sap }) => { await sap.key(11); });`, fake);
+      expect(tests[0]?.status).toBe("failed");
+      expect(tests[0]?.error?.message).toContain(`Reset before the test: /n did not leave ZA01${asks ? ': SAP asked "Exit"' : "."}`);
+      expect(sent(fake)).toEqual(asks ? ["okcode /n", "key 12"] : ["okcode /n"]);
+      expect(fake.orders.size).toBe(1);
+    });
+
+  test("a popup over SAP Easy Access after /n is cancelled, and the test runs", async () => {
+    class Greets extends FakeSap {
+      override driver(): Driver {
+        const d = super.driver();
+        const act = d.act.bind(d);
+        d.act = async (a) => {
+          const note = await act(a);
+          if (a.value === "/n") this.popups = [{ title: "Information", text: "System message" }];
+          return note;
+        };
+        return d;
+      }
+    }
+    const fake = new Greets();
+    fake.transaction = "ZA01";
+    expect((await run(HOME, fake)).statuses).toEqual(["passed"]);
+  });
+
+  for (const slow of ["act", "assess"] as const)
+    for (const retries of [0, 1])
+      test(`a timeout during the reset (${slow} of /n, ${retries} retries): the timed-out run sends nothing of the test (guard)`, async () => {
+        let first = true;
+        class Slow extends FakeSap {
+          override driver(): Driver {
+            const d = super.driver();
+            const was = { act: d.act.bind(d), assess: d.assess.bind(d) };
+            const wait = async (at: string, a: Action) => {
+              if (at !== slow || a.value !== "/n" || !first) return;
+              first = false;
+              await Bun.sleep(700);
+            };
+            d.act = async (a) => (await wait("act", a), was.act(a));
+            d.assess = async (a, o) => (await wait("assess", a), was.assess(a, o));
+            return d;
+          }
+        }
+        const fake = new Slow();
+        fake.transaction = "ZA03";
+        const { tests } = await run(chain(CREATE), fake, { retries }, { timeout: 500 });
+        await Bun.sleep(500);
+        // In flight in SAP: not retried. Not sent yet: the retry, if any, is the only one that saves.
+        const again = slow === "assess" && retries === 1;
+        expect(tests[0]?.attempts.length).toBe(again ? 2 : 1);
+        expect(tests[0]?.attempts[0]?.status).toBe("failed");
+        expect(saves(fake)).toBe(again ? 1 : 0);
+        expect(tests[0]?.attempts.at(-1)?.wrote).toBe(again ? "sap.key(11)" : undefined);
+      });
+
+  test("a timeout in a beforeEach hook: the test does not start after it", async () => {
+    const { tests, fake } = await run(`test.beforeEach(async () => { await new Promise((r) => setTimeout(r, 500)); });` + CREATE, new FakeSap(), {}, { timeout: 200 });
+    await Bun.sleep(500);
+    expect(tests[0]?.status).toBe("failed");
+    expect(fake.acts).toEqual([]);
   });
 
   test("an action the guard rates a write is not sent, writes on or off: failed, not PREPARED (guard)", async () => {

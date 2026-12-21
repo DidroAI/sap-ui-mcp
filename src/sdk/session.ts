@@ -32,7 +32,7 @@ import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
-import { codeOf, draftTest } from "./code.js";
+import { callOf, codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
 
@@ -163,6 +163,20 @@ export interface Done {
   ms: number;
   /** The `sap.step` block it ran in. */
   step?: string;
+}
+
+/** What an action sent may say of itself in errors and reports: no key that can hold a typed value. */
+const SAYABLE = new Set(["do", "id", "button", "node", "row", "col", "to", "how", "app"]);
+
+/**
+ * An action as the test wrote it, without what it types: sap.key(11), sap.set("ctxtVBAK-VBELN"). The runner puts it in
+ * its reports, which mask a secret-looking field only when SAP_MASK_FIELDS lists it.
+ */
+function sentText(a: Action): string {
+  // A command's parameters are typed values too: "/*XK03 RF02K-LIFNR=...".
+  if (a.do === "okcode") return callOf({ do: "okcode", value: String(a.value ?? "").trim().split(/\s/)[0] ?? "" });
+  const typed = Object.keys(a).some((k) => a[k] !== undefined && !SAYABLE.has(k) && !(k === "key" && a.do === "key"));
+  return typed ? `sap.${a.do}(${a.id === undefined ? "" : JSON.stringify(a.id)})` : callOf(a);
 }
 
 /** Where /n leads: nothing to leave there. */
@@ -333,9 +347,14 @@ export class Sap {
   private async reset(): Promise<void> {
     if (this.info.surface !== "sapgui" && this.info.surface !== "webgui") return;
     const send = (a: Action) => this.perform(normalizeAction(a), undefined, true);
+    let cancelled: string | undefined;
     const clear = async (): Promise<ParsedScreen> => {
       let s = await this.host.screen();
-      for (let i = 0; popupOf(s) && i < MAX_POPUPS; i++) {
+      cancelled = undefined;
+      for (let i = 0; i < MAX_POPUPS; i++) {
+        const popup = popupOf(s);
+        if (!popup) break;
+        cancelled = popup.title;
         await send({ do: "key", key: 12 });
         s = await this.host.screen();
       }
@@ -345,9 +364,13 @@ export class Sap {
     };
     const s = await clear();
     if (s.logon) throw new Error("the session is on the logon screen: log on first.");
-    if (!HOME.has((s.transaction ?? "").toUpperCase())) {
+    const home = (x: ParsedScreen) => HOME.has((x.transaction ?? "").toUpperCase());
+    if (!home(s)) {
       await send({ do: "okcode", value: "/n" });
-      await clear();
+      const now = await clear();
+      // Cancelling a question /n raised ("Unsaved data will be lost") cancels the leaving too: the leftover input is still there.
+      if (!home(now) && (cancelled !== undefined || now.transaction === s.transaction))
+        throw new Error(`/n did not leave ${s.transaction ?? "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
     }
     // Not the test's actions.
     this.history.length = 0;
@@ -604,8 +627,7 @@ export class Sap {
       if (moved === "lost") throw new ActionError(`SAP's answer to the step before ${what} was lost on the connection after it was judged, so nothing was done: look at the screen (sap.look()) before going on.`);
       if (moved) throw new ActionError(`SAP began working again after ${what} was judged, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
       // From here SAP has it: a write counts as sent even if the act then fails or the test times out.
-      // Said as the test wrote it: sap.key(11).
-      const call = codeOf(action).replace(/^await /, "").replace(/;$/, "");
+      const call = sentText(action);
       // A changed Fiori draft is on the server at once: it counts too, as in the ledger (ledger.ts mayHaveWritten).
       if (assessment.risk === "commit" || assessment.changesDraft) this.mayHaveWritten ??= call;
       this.inFlight = call;
