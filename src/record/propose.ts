@@ -6,19 +6,19 @@
  *   status       that success message (any long number matched as a number)
  *   title        the last screen's window title
  *   transaction  the last screen's transaction
- *   field        a few labelled fields with a value on the last screen, read-only ones first, each by its own name
+ *   field        a few labelled fields with a value on the last screen, read-only ones first
  *
  * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting adds
  * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
  * and a replay still sends every action, with its values filled in, through the guard.
  */
 import { sapName } from "../core/assess-helpers.js";
-import { lastSegment, parentId } from "../core/ids.js";
+import { lastSegment } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
 import { masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
 import { type Check, parametriseStep, type Proposal, type SapTest, withVariable } from "./format.js";
-import { type Control, handleOn, type ParsedScreen } from "./screen.js";
+import { handleOn, type ParsedScreen } from "./screen.js";
 
 const MAX_FIELDS = 5;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
@@ -40,14 +40,14 @@ const varFrom = (word: string | undefined): string => {
 };
 
 /**
- * The name a check on a field goes by: its label, or its SAP name (ZORD-WAERK) when the label is another field's.
- * SAP GUI and Web GUI give a field with no label of its own the label left of it on its row: VA03's currency right
- * of "Net value [250,00]" reads "Net value". Such a label names the first field of its container that has it; cells
- * of one column (one SAP name) share their title.
+ * `"Net value" (VBAK-WAERK)`: a field as a proposal names it, as the exports do (export/words.ts). SAP GUI and Web GUI
+ * give a field with no label of its own the label left of it on its row (VA03's currency reads "Net value"): its SAP
+ * name says which field it is. The check keeps the label the screen shows, which SAP_MASK_FIELDS matches (maskTest).
  */
-function ownLabel(screen: ParsedScreen, f: Control): string {
-  const first = screen.controls.find((c) => (c.type === "field" || c.type === "dropdown") && c.window === f.window && c.label === f.label && parentId(c.id) === parentId(f.id));
-  return !first || sapName(first.id) === sapName(f.id) ? f.label : sapName(f.id) || f.label;
+function fieldName(c: Check): string {
+  const tech = sapName(c.id ?? "");
+  const named = /[A-Z]/.test(tech) && !/[.:]/.test(tech) && tech !== c.label;
+  return c.label ? `"${c.label}"${named ? ` (${tech})` : ""}` : `"${c.id ?? ""}"`;
 }
 
 /**
@@ -103,7 +103,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
     const readOnly = (c: { rest: string }) => /read-only/.test(c.rest);
     const chosen = [...fields.filter(readOnly), ...fields.filter((c) => !readOnly(c))].slice(0, MAX_FIELDS);
     for (const f of chosen) {
-      const c: Check = { check: "field", id: f.id, label: ownLabel(last, f), type: f.type, op: "equals", value: withVars(f.value) };
+      const c: Check = { check: "field", id: f.id, label: f.label, type: f.type, op: "equals", value: withVars(f.value) };
       const handle = handleOn(last, f.id);
       if (handle) c.handle = handle;
       screenCheck(c);
@@ -116,7 +116,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
 export function proposalText(p: Proposal): string {
   if (p.capture) return `capture \${${p.capture.var}} from the status bar after step ${p.step} (now "${p.value ?? ""}"): later steps use it`;
   const c = p.expect as Check;
-  const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field "${c.label ?? c.id}"` : "the screen";
+  const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field ${fieldName(c)}` : "the screen";
   const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
   return `${what} ${verb} "${c.value}" after step ${p.step}`;
 }

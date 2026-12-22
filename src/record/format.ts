@@ -9,6 +9,7 @@
 import { isVariable, MASKED, holdsPlaceholder, masker } from "../core/mask.js";
 import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
+import { sapName } from "../core/assess-helpers.js";
 import type { Action } from "../core/types.js";
 import { locate, type ParsedScreen } from "./screen.js";
 import { namesSid } from "../webdynpro/ids.js";
@@ -316,7 +317,9 @@ export function maskTest(given: SapTest): SapTest {
     for (const c of s.expect) {
       if (c.row) c.row = cells(c.id, c.row);
       if (typeof c.value !== "string" || isVariable(c.value)) continue;
-      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${c.label || c.id || "the screen"}`)}}`;
+      // Two fields under one label (SAP lends a field the label left of it on its row): a variable each.
+      const on = c.check === "field" && c.label && c.id ? `${c.label} (${sapName(c.id) || c.id})` : c.label || c.id || "the screen";
+      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${on}`)}}`;
     }
   }
   return m.json(t);
