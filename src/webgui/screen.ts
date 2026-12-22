@@ -51,7 +51,7 @@ export async function readViewer(
   let left = maxText;
   let more = 0;
   const walk = async (x: Frame) => {
-    const r = await session.answer(x.evaluate(extractViewer, { start: n, text: Math.max(0, left) })).catch(() => ({ lines: [] as string[], next: n, text: [] as string[], more: 0 }));
+    const r = await session.answer(x.evaluate(extractViewer, { start: n, text: Math.max(0, left) }), x).catch(() => ({ lines: [] as string[], next: n, text: [] as string[], more: 0 }));
     frames.push({ frame: x, from: n + 1, to: r.next });
     lines.push(...r.lines);
     for (const t of r.text) {
@@ -142,9 +142,9 @@ export async function loggedOff(session: WebGuiSession): Promise<boolean> {
   const page = session.page;
   if (page.isClosed()) return true;
   // A screen of Web GUI, in any frame (also one embedded in the Fiori launchpad without a command field), is not the logoff page.
-  for (const f of page.frames()) if ((await session.answer(f.locator("#ToolbarOkCode, [lsdata], [data-ls]").count()).catch(() => 0)) > 0) return false;
-  const title = await session.answer(page.title()).catch(() => "");
-  const body = await session.answer(page.evaluate(() => document.body?.innerText ?? "")).catch(() => "");
+  for (const f of page.frames()) if ((await session.answer(f.locator("#ToolbarOkCode, [lsdata], [data-ls]").count(), f).catch(() => 0)) > 0) return false;
+  const title = await session.answer(page.title(), page.mainFrame()).catch(() => "");
+  const body = await session.answer(page.evaluate(() => document.body?.innerText ?? ""), page.mainFrame()).catch(() => "");
   return /log\s*off|logged off|abgemeldet|déconnecté|desconectado/i.test(`${title} ${body}`);
 }
 
@@ -190,7 +190,7 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
   // The focus is inside an HTML viewer: ask that frame. What cannot be read counts as a button.
   const viewer = (await viewerFrames(session).catch(() => [])).find((v) => v.sid === fc.sid);
   const unread: ReturnType<typeof viewerFocus> = { pressable: true, text: "", inner: true };
-  const inner = viewer ? await session.answer(viewer.frame.evaluate(viewerFocus)).catch(() => unread) : unread;
+  const inner = viewer ? await session.answer(viewer.frame.evaluate(viewerFocus), viewer.frame).catch(() => unread) : unread;
   if (!inner) return { sid: fc.sid, type: "html", pressable: false, text: "" };
   return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text };
 }

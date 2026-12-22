@@ -470,7 +470,8 @@ export async function targetOf(page: Page): Promise<TabTarget | undefined> {
       targets.set(page, target);
       return target;
     } finally {
-      await session.detach().catch(() => {});
+      // Not awaited: a tab whose page holds its script never answers the detach (SAP-235).
+      void session.detach().catch(() => {});
     }
   } catch {
     return undefined; // the tab closed meanwhile

@@ -53,8 +53,9 @@ export function keepFocused(page: Page): Promise<boolean> {
       if (!(await within(on, FOCUS_MS, false))) throw new Error("no answer");
       return true;
     } catch {
-      // The session that refused is let go: the next call opens a new one.
-      await cdp?.detach().catch(() => {});
+      // The session that refused is let go: the next call opens a new one. Not awaited: a tab whose page holds its
+      // script never answers the detach either.
+      void cdp?.detach().catch(() => {});
       // The server works as before, in a tab that is in front.
       return false;
     }

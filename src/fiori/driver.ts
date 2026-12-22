@@ -28,7 +28,7 @@ import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
-import { tabAnswers } from "../webgui/session.js";
+import { FROZEN_NEXT, frozenAt, frozenFor, markFrozen, TabFrozen, tabAnswers } from "../webgui/session.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
@@ -1018,7 +1018,16 @@ export class FioriDriver implements Driver {
   }
 
   private async refreshNow(): Promise<SessionInfo> {
-    const i = await pageInfo(this.page);
+    // A tab known not to answer is asked once, briefly; while it does not, its last facts stand (look and act say so).
+    if (frozenAt(this.page) !== undefined && (await tabAnswers(this.page).then(() => false, () => true))) return this.info;
+    // A launchpad whose page does not answer its first read in 8 s holds its script: known as such from here on.
+    const asking = Date.now();
+    const read = await within(this.page.mainFrame().evaluate(ui5Info).then((x): Ui5Info | null => x, (): null => null), 8000, undefined);
+    if (read === undefined) {
+      markFrozen(this.page, asking, this.page.mainFrame());
+      return this.info;
+    }
+    const i: Ui5Info = read ?? { ui5: false, launchpad: false, title: "", sources: {} };
     // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
     const inner = i.system ? undefined : await this.innerSystems();
     // A tab whose page does not answer gives no title either (SAP-235).
@@ -1192,10 +1201,14 @@ export class FioriDriver implements Driver {
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         const left = Math.max(1500, timeoutMs - (Date.now() - t0));
-        // ui5Idle answers within `left`; a frame whose page holds its script never does (a Web GUI app's Save, SAP-235).
+        // ui5Idle answers within `left`; a frame whose page holds its script never does (a Web GUI app's Save, SAP-235):
+        // the tab is then known not to answer.
+        const asking = Date.now();
         const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
         const r = await within(asked, left + 5000, "the page did not answer");
         if (r === "the page did not answer") {
+          // The launchpad's own page: the tab is known not to answer. Another frame (one of another site) is left out.
+          if (f === this.page.mainFrame()) markFrozen(this.page, asking, f);
           note = r;
           continue;
         }
@@ -1264,6 +1277,8 @@ export class FioriDriver implements Driver {
         if (kind) this.seen.delete(kind);
         // Right after an action the page was already waited for.
         if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
+        // The wait found a page that does not answer: said, not read as a page without UI5.
+        await tabAnswers(this.page);
         // The page's token before the read and after it: the same, the read is of that page and can be given again.
         const frames = this.liveFrames();
         const url = this.page.url();
@@ -1336,11 +1351,17 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      // A frame whose page holds its script never answers (SAP-235): read for as long as an idle wait, at most.
-      const timeout = `[frame error] the frame did not answer within ${Math.round(this.options.idleTimeoutMs / 1000)} s`;
+      // A frame whose page holds its script never answers (SAP-235): read for as long as an idle wait, at most; then
+      // the tab is known not to answer, and said so.
+      const asking = Date.now();
+      const timeout = "[frame error] the frame did not answer";
       let r = await this.phases.time("read", () => within(f
         .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
         .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`), this.options.idleTimeoutMs, timeout));
+      if (r === timeout && f === this.page.mainFrame()) {
+        markFrozen(this.page, asking, f);
+        throw new TabFrozen(frozenAt(this.page) ?? asking);
+      }
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172). Not for a read
@@ -2135,6 +2156,10 @@ export class FioriDriver implements Driver {
       const note = await webguiActInFrame(frame, action);
       this.inPage = webguiSessionOf(frame).stayedInPage;
       await this.idle();
+      // SAP answered the step, then the page stopped answering (SAP-235): both said, and the step is not to be sent again.
+      const since = frozenAt(this.page);
+      if (since !== undefined)
+        throw new ActionError(`${note.split("\n")[0]}; then the tab stopped answering (no answer for ${frozenFor(since)} s). If it saves or posts, it may have saved: do not send it again. ${FROZEN_NEXT}`);
       return note;
     }
     if (WEBGUI_ONLY.has(action.do) && !fioriTreeHow(action)) {

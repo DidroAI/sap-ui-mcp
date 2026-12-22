@@ -210,17 +210,26 @@ export function endedText(said: string): string {
 }
 
 /**
- * When each tab stopped answering, while none of its reads has answered since (`WebGuiSession.answer`): the sessions of
- * all its frames, and the calls that follow, know it.
+ * When each tab stopped answering, and the frame whose read ran out (a Web GUI frame of another site runs apart from
+ * the launchpad around it), while none of its reads has answered since (`WebGuiSession.answer`): the sessions of all
+ * its frames, and the calls that follow, know it.
  */
-const frozenSince = new WeakMap<Page, number>();
+const frozenSince = new WeakMap<Page, { since: number; frame: Frame }>();
 const thawed = (page: Page) => () => void frozenSince.delete(page);
 
 /** How long a tab known not to answer is asked again at the start of a call, before the call says so (ms). */
 export const FROZEN_PROBE_MS = 3000;
 
+/** The least time a read is given, whatever the action's own "timeout": a page drawing SAP's answer takes seconds. */
+export const MIN_ANSWER_MS = 30_000;
+
 /** When this tab stopped answering; undefined while it answers. */
-export const frozenAt = (page: Page): number | undefined => frozenSince.get(page);
+export const frozenAt = (page: Page): number | undefined => frozenSince.get(page)?.since;
+
+/** A read of `frame` ran out of time at `since`: the tab is known not to answer (also for reads outside a Web GUI session). */
+export function markFrozen(page: Page, since: number, frame: Frame): void {
+  if (!frozenSince.has(page)) frozenSince.set(page, { since, frame });
+}
 
 /** What to do about a tab that does not answer. */
 export const FROZEN_NEXT = "Wait for SAP and look again in a minute (sap_look); if the tab stays frozen, ask the user to check it.";
@@ -251,11 +260,14 @@ export const unlessFrozen =
  * At the start of a call on a tab known not to answer: one short read (FROZEN_PROBE_MS). TabFrozen when it still does
  * not answer; nothing to do on a tab that answers.
  */
-export async function tabAnswers(page: Page, frame: Frame = page.mainFrame()): Promise<void> {
-  const since = frozenSince.get(page);
-  if (since === undefined) return;
-  // An error is an answer too (the page was loaded anew), but not that of a frame that is gone: the page is asked then.
-  const asked = (frame.isDetached() ? page.mainFrame() : frame).evaluate(() => true).then(
+export async function tabAnswers(page: Page, frame?: Frame): Promise<void> {
+  const mark = frozenSince.get(page);
+  if (mark === undefined) return;
+  const since = mark.since;
+  // The frame that did not answer is asked (when it is gone: the caller's, else the page's); an error is an answer too
+  // (the page was loaded anew).
+  const asking = [mark.frame, frame].find((f) => f && !f.isDetached()) ?? page.mainFrame();
+  const asked = asking.evaluate(() => true).then(
     () => true,
     () => true,
   );
@@ -458,6 +470,8 @@ export class WebGuiSession {
   private readonly traffic: Traffic;
   /** How long the current action waits for Web GUI to be idle. */
   idleTimeoutMs = IDLE_TIMEOUT_MS;
+  /** The least time a read of the page is given (`answer`), however short the action's own timeout. */
+  minAnswerMs = MIN_ANSWER_MS;
   /**
    * Set when a wait ended while Web GUI still showed its "loading" sign with
    * no request under way: the step may not be over. The action's answer says so.
@@ -532,23 +546,31 @@ export class WebGuiSession {
   }
 
   /**
-   * A read of the page (or a key given to it), within the time a step may take (`idleTimeoutMs`). A page that does not
-   * answer in that time holds its script: TabFrozen, and the tab is known as frozen until one of its reads answers,
-   * a late one too. An error is no answer: Playwright's own timeouts end in one on a page that holds its script. On a
-   * tab known frozen it fails at once.
+   * A read of the page (or a key given to it), within the time a step may take (`idleTimeoutMs`, `minAnswerMs` at
+   * least). A page that does not answer in that time holds its script: TabFrozen, and the tab is known as frozen until
+   * a read of the frame that did not answer answers, a late one too. An error is no answer: Playwright's own timeouts
+   * end in one on a page that holds its script. On a tab known frozen it fails at once. `of`: the frame read.
    */
-  answer<T>(p: Promise<T>): Promise<T> {
+  answer<T>(p: Promise<T>, of: Frame = this.frame): Promise<T> {
     const page = this.page;
-    void p.then(thawed(page), () => {});
-    const since = frozenSince.get(page);
+    // The answer of the frame that did not answer (or of any, when that one is gone) thaws the tab: a frame of another
+    // site runs apart from it.
+    void p.then(
+      () => {
+        const mark = frozenSince.get(page);
+        if (mark && (mark.frame === of || mark.frame.isDetached())) frozenSince.delete(page);
+      },
+      () => {},
+    );
+    const since = frozenAt(page);
     if (since !== undefined) return Promise.reject(new TabFrozen(since));
     const t0 = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        if (!frozenSince.has(page)) frozenSince.set(page, t0);
-        reject(new TabFrozen(frozenSince.get(page) ?? t0));
-      }, this.idleTimeoutMs);
+        markFrozen(page, t0, of);
+        reject(new TabFrozen(frozenAt(page) ?? t0));
+      }, Math.max(this.idleTimeoutMs, this.minAnswerMs));
     });
     return Promise.race([p, late]).finally(() => clearTimeout(timer));
   }
@@ -558,7 +580,7 @@ export class WebGuiSession {
    * tab answers again, and a page function may act in the page.
    */
   readonly evaluate = ((fn: never, arg?: never) => {
-    const since = frozenSince.get(this.page);
+    const since = frozenAt(this.page);
     if (since !== undefined) return Promise.reject(new TabFrozen(since));
     return this.answer(this.frame.evaluate(fn, arg));
   }) as Frame["evaluate"];
@@ -573,7 +595,7 @@ export class WebGuiSession {
    * them and give them to the page when it answers again, a second Save or Post.
    */
   async keyboard(use: (k: Page["keyboard"]) => Promise<void>): Promise<void> {
-    const since = frozenSince.get(this.page);
+    const since = frozenAt(this.page);
     if (since !== undefined) throw new TabFrozen(since);
     await this.answer(use(this.page.keyboard));
   }
@@ -584,8 +606,19 @@ export class WebGuiSession {
    * queue where there is none yet: only before an input, never after it (an
    * event already in the queue would be missed).
    */
-  private state(watch = false): Promise<PageState> {
-    return this.evaluate(pageState, { busy: BUSY, watch, maxMs: QUEUE_MAX_MS }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  private state(watch = false, maxMs = QUEUE_MAX_MS): Promise<PageState> {
+    return this.evaluate(pageState, { busy: BUSY, watch, maxMs }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  }
+
+  /**
+   * Is a round trip of the page on its way: its loading sign or its lock, or an event waiting in Web GUI's queue (a
+   * click the page took late, whose request leaves on the queue's timer)? Asked after an input that timed out, before
+   * it is made again. TabFrozen when the page does not answer.
+   */
+  async roundtripPending(): Promise<boolean> {
+    // An event in the queue however long ago: a page that held its script has not run the queue's timer yet.
+    const st = await this.state(false, Number.MAX_SAFE_INTEGER);
+    return st.busy || st.locked === true || st.queue === "waiting";
   }
 
   /** Before an input: Web GUI's event queue is watched from here on (see `pageState`). */

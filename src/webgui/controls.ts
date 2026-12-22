@@ -147,10 +147,10 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       // on the network, or the session ended). Clicking again would send it twice.
       if (attempt > 0 || e instanceof ActionError) throw e;
       // The page may have taken the click and given no sign of it within the try: asked once it answers again (a frozen
-      // tab answers late). A request that left since, or a round trip under way, is the click's: its answer is waited
-      // for, and the control is not clicked again.
-      const locked = await session.locked();
-      if (session.posts > before || session.allPosts > beforeAll || locked === true) {
+      // tab answers late; TabFrozen when it does not). A request that left since, a round trip under way, or an event
+      // waiting in Web GUI's queue is the click's: its answer is waited for, and the control is not clicked again.
+      const pending = await session.roundtripPending();
+      if (session.posts > before || session.allPosts > beforeAll || pending) {
         await session.waitRoundtrip(sure ? SURE_START_MS : 1200, before);
         return;
       }
@@ -353,11 +353,13 @@ export async function clickMenuRow(session: WebGuiSession, id: string): Promise<
   const f = session.frame;
   const dom = await session.evaluate(menuRowOpen, id).catch(() => "");
   if (!dom) return false;
+  const before = session.allPosts;
   try {
     await session.roundtrip(() => f.locator(cssId(dom, "tr")).first().click({ timeout: MENU_CLICK_MS }), 1200);
   } catch (e) {
-    // The row was open when read and could not be clicked: its menu closed again, or something covers it.
-    if (e instanceof Error && /Timeout \d+ms exceeded/.test(e.message)) throw new MenuGone(`The menu entry ${id} could not be clicked: its menu closed again or is covered. Nothing was chosen; look at the screen and open the menu again.`);
+    // The row was open when read and could not be clicked: its menu closed again, or something covers it. Not when a
+    // request left meanwhile: the click may have gone through (a page that froze after it, SAP-235), and is not made again.
+    if (e instanceof Error && /Timeout \d+ms exceeded/.test(e.message) && session.allPosts === before) throw new MenuGone(`The menu entry ${id} could not be clicked: its menu closed again or is covered. Nothing was chosen; look at the screen and open the menu again.`);
     throw e;
   }
   return true;

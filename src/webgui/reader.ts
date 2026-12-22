@@ -436,6 +436,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   let label = actionLabel(a);
   // The action has started to act on the page (`run`): a tab that stops answering from here on may have taken it.
   let given = false;
+  // Web GUI's step requests when it started: one more after that is the action's (a scroll before it is not).
+  let steps = session.posts;
   // A long step (a report started with F8) can be given more time: "timeout" in seconds. It bounds every read of the
   // page in this action too (session.ts `answer`).
   const t = Number(a.timeout);
@@ -487,6 +489,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     }
     label = actionLabel(resolved);
     given = true;
+    steps = session.posts;
     const done = await run(session, resolved).then((d) => (sideways ? appendNote(d, sideways) : d)).catch((e: unknown) => {
       // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
       if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
@@ -565,17 +568,26 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     if (since !== undefined) throw new TabFrozen(since);
     return note;
   } catch (e) {
-    // An input that timed out (Playwright's error, not the server's): the page may have taken it and stopped answering
-    // (a key whose handler holds the page). Asked once, within the action's time: "did not go through" would be untrue.
-    if (given && !(e instanceof ActionError) && frozenAt(session.page) === undefined) await session.locked().catch(() => undefined);
+    // A failure once the action acts on the page (an input that timed out, a menu row that "could not be clicked"):
+    // the page may have taken the input and stopped answering (a handler that holds the page). Asked once, within the
+    // action's time: "did not go through" or "nothing was chosen" would be untrue then.
+    if (given && frozenAt(session.page) === undefined) await session.locked().catch(() => undefined);
     // The tab stopped answering (SAP-235): what was sent, and that it is not to be sent again. Whatever failed meanwhile
     // (a click that timed out) failed for that reason.
     const since = e instanceof TabFrozen ? e.since : frozenAt(session.page);
     if (since !== undefined) {
-      const requested = session.allPosts > posts0;
+      // A step request of Web GUI's own since the action began to act; a POST of another frame (the launchpad's) is not.
+      const requested = session.posts > steps;
       // The step may still be running when the tab answers again: the next action is told so (running.ts).
       if (given) gaveUpOn(session, label, w0);
       throw new ActionError(frozenText(label, since, given, requested));
+    }
+    // A failure that would say nothing happened ("did not go through", "Nothing was chosen"), while a step request of
+    // Web GUI's own left once the action began to act: the page took the input late (it held its script for a while),
+    // and SAP has it. Said so, and the step is not to be sent again.
+    if (given && session.posts > steps && (!(e instanceof ActionError) || /did not go through|Nothing was chosen/.test(e.message))) {
+      gaveUpOn(session, label, w0);
+      throw new ActionError(`${label} was sent, and its request went to SAP, though the page took it late. If it saves or posts, it may have saved: do not send it again. Look at the screen (sap_look) to see what SAP did.`);
     }
     // SAP outlasted the wait: the step goes on, and the next action is told so without waiting (running.ts).
     if (e instanceof ActionError && e.message.startsWith(GAVE_UP)) {
@@ -630,14 +642,19 @@ export function frozenText(label: string, since: number, given: boolean, request
 }
 
 /**
- * A click that timed out falls back to the event sent in the page only when no request left since and the tab answers:
- * a request that left may be the click's, taken by a tab that froze after it (SAP-235), and a second event would send
- * the step twice.
+ * A click that timed out falls back to the event sent in the page only when no request left since and the page answers
+ * and is in no round trip: a request that left may be the click's, taken by a tab that froze after it (SAP-235), and an
+ * event given to a page that holds its script runs when it answers again, a second step. The page is asked within the
+ * action's time (TabFrozen when it does not answer).
  */
 const unlessSent =
   (session: WebGuiSession, before: number, fallback: () => Promise<void>) =>
-  (e: unknown): Promise<void> =>
-    session.allPosts > before || frozenAt(session.page) !== undefined ? Promise.reject(e) : fallback();
+  async (e: unknown): Promise<void> => {
+    if (session.allPosts > before || frozenAt(session.page) !== undefined) throw e;
+    if (await session.roundtripPending()) throw e;
+    if (session.allPosts > before) throw e;
+    return fallback();
+  };
 
 /** An action in a few words, for a message about it: `key 8`, `press wnd[0]/tbar[1]/btn[8]`, `okcode /nVA05`. */
 function actionLabel(a: Action): string {
@@ -1337,8 +1354,11 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
     const dead = await session.answer(row.evaluate((tr) => tr.getAttribute("aria-disabled") === "true" || /\burMnuRowDsbl\b/.test(tr.className))).catch(() => false);
     const failed = dead ? new ActionError(greyedOut(`menu entry ${sid}`)) : await row.click({ timeout: MENU_ROW_MS }).then(() => undefined, (e: unknown) => e);
     if (failed) {
-      for (let k = 0; k < 3 && (await session.evaluate(openOverlay).catch(() => "")); k++) await session.pressKey("Escape").catch(() => {});
-      if (await session.evaluate(openOverlay).catch(() => "")) await f.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
+      // A request that left meanwhile may be the row's (a page that took the click late): nothing more is pressed then.
+      if (session.posts === before) {
+        for (let k = 0; k < 3 && (await session.evaluate(openOverlay).catch(() => "")); k++) await session.pressKey("Escape").catch(() => {});
+        if (await session.evaluate(openOverlay).catch(() => "")) await f.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
+      }
       throw failed instanceof ActionError ? failed : new ActionError(`Menu entry ${sid} could not be clicked (${(failed instanceof Error ? failed.message : String(failed)).split("\n")[0]}). Nothing was chosen, and the menu was closed again. {"id":"mbar"} with sap_look lists the entries.`);
     }
     if (!last) await session.page.waitForTimeout(session.uiWait(100));
@@ -1595,20 +1615,23 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const hit = frames.find((x) => Number(n) >= x.from && Number(n) <= x.to);
   if (!hit) throw new ActionError(`no HTML viewer control ${id}`);
   const loc = hit.frame.locator(`[data-sap-html="${n}"]`);
-  const { tag, type } = await session.answer(loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" })));
+  const { tag, type } = await session.answer(loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" })), hit.frame);
   const refusal = htmlRefusal(a.do, tag, type, id);
   if (refusal) throw new ActionError(refusal);
   if (a.do === "combo" && a.key === undefined && a.value === undefined) {
     // No key: the entries, and nothing is chosen (the guard rates it a read), as for a dropdown of the SAP screen.
-    const entries = await session.answer(loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`)));
+    const entries = await session.answer(loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`)), hit.frame);
     return entries.length ? `${id} has ${entries.length} entries: ${entries.join(", ")}` : `${id} has no entries`;
   }
   const before = session.posts;
   if (a.do === "combo" || (a.do === "set" && tag === "SELECT")) {
     const want = String(a.key ?? a.value ?? "");
-    const r = await loc
-      .selectOption(want)
-      .catch(() => loc.selectOption({ label: want }));
+    const r = await loc.selectOption(want).catch(async (e: unknown) => {
+      // By its text only when the first try sent nothing and the page answers (an option given to a page that holds its
+      // script is chosen when it answers again).
+      if (session.allPosts > before || (await session.roundtripPending())) throw e;
+      return loc.selectOption({ label: want });
+    });
     await session.waitRoundtrip(1500, before, LEAVE_MS);
     return `selected ${r.join(",")} in ${id}`;
   }
