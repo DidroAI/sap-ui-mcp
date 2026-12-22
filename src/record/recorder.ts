@@ -128,12 +128,14 @@ export function rowLabel(screen: ParsedScreen, id: string): string | undefined {
 /**
  * The rows around the row an action names by number ("row") that the screen before does not show (a Fiori table
  * shows none in the full view; a grid scrolled elsewhere): read so the recorder can name the row by its cells. A read
- * of a range scrolls the control and back; never for a table control's cell named by its place on the screen.
+ * of a range scrolls the control and back; never for a table control's cell named by its place on the screen. It runs
+ * after the guard's judgement: a Fiori growing list is read as loaded (asIs), not asked for more rows, which would
+ * change the page and refuse the act ("the screen changed after it was judged", SAP-47 defect K).
  */
 async function rowsAround(driver: Driver, action: NormalizedAction, before: ParsedScreen): Promise<GridState | undefined> {
   const placed = typeof action.row === "number" ? rowTarget(action, locate(before, String(action.id ?? ""))?.control.id, before.text) : undefined;
   if (placed?.row === undefined || gridIn(before.text, placed.table)?.rows.some((r) => r.n === placed.row)) return undefined;
-  const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true }).catch(() => undefined);
+  const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true, asIs: true }).catch(() => undefined);
   const g = text === undefined ? undefined : parseGrid(text, placed.table);
   return g?.found ? g : undefined;
 }
@@ -163,7 +165,8 @@ async function fioriRowOf(driver: Driver, action: NormalizedAction, before: Pars
   if (!row || !table) return undefined;
   // Where the row is: a grid table's row says its number, else its place among the rows on show.
   const at = Number(/(?:^| )row (\d+): /.exec(row.rest)?.[1] ?? before.controls.filter((c) => c.table === table.id).indexOf(row));
-  const text = await driver.look({ compact: true, id: table.id, rows: { from: Math.max(0, at - 25), to: at + 25 }, keep: true }).catch(() => undefined);
+  // As loaded, as in rowsAround: this read runs between the guard's judgement and the act.
+  const text = await driver.look({ compact: true, id: table.id, rows: { from: Math.max(0, at - 25), to: at + 25 }, keep: true, asIs: true }).catch(() => undefined);
   if (!text) return undefined;
   const grid = parseGrid(text, table.id);
   const n = text

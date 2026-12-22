@@ -198,6 +198,12 @@ export interface LookOptions {
    * On the DIAG method, a lost answer stays for the agent's next look or action to see (the guard stops on it).
    */
   keep?: boolean;
+  /**
+   * With `rows`: only the rows the page holds now. A Fiori growing list is not asked for more, so the page does not
+   * change. For a read between the guard's judgement and the act (the recorder's): a page changed there refuses the
+   * act (batch.ts sinceJudged; SAP-47, defect K).
+   */
+  asIs?: boolean;
 }
 
 /** A live connection to one session. */
