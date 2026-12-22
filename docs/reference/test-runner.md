@@ -223,7 +223,8 @@ that one broken test does not break the next: it cancels open popups (F12), then
 when the session is not on SAP Easy Access. **Unsaved input on that session is dropped.**
 
 - It only cancels popups. It never confirms one, not even a plain information popup, as its Continue
-  can carry a save on. A popup still open after Cancel fails the test, with its title.
+  can carry a save on. Where F12 is off, as in the ALV Details popup, it presses the popup's Cancel,
+  Close or Close window button. A popup still open after that fails the test, with its title and buttons.
 - If `/n` does not leave the transaction, such as when SAP asks whether to drop the input, the test fails and does not run.
 - Its actions go through the guard, and one that may write is refused, with writes on too.
 - It also drops what a `prepared` test left on the screen for the person to save: run such a

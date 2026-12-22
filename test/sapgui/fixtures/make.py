@@ -289,6 +289,28 @@ ASK_POPUP = popup(
     N("btnSPOP-OPTION_CAN", "GuiButton", Text="Cancel", Tooltip="Cancel   (F12)", Changeable=True),
 )
 
+# VA05's ALV list with the popup of a row's Details in front: a grid, Close window (its Enter) and Find. SAP GUI has
+# F12 off there and refuses the key (fake-sapgui.wsc "keysOff"); Close window closes it ("closes"). Live ECC VA05,
+# 2026-12-21 (SAP-47 O).
+DETAILS_MAIN = chrome(
+    "List of Sales Orders",
+    N("cntlGRID1", "GuiCustomControl",
+      N("shellcont", "GuiContainerShell",
+        N("shell", "GuiShell", SubType="GridView",
+          grid={"cols": [["VBELN", "Sales Doc."], ["NETWR", "Net value"]], "rows": [["4701", "200.00"], ["4702", "300.00"]]}))),
+)
+DETAILS_POPUP = N("wnd[1]", "GuiModalWindow",
+                  N("tbar[0]", "GuiToolbar",
+                    N("btn[0]", "GuiButton", Text="", Tooltip="Close window   (Enter)", Changeable=True, closes=True),
+                    N("btn[71]", "GuiButton", Text="", Tooltip="Find   (Ctrl+F)", Changeable=True)),
+                  N("usr", "GuiUserArea",
+                    N("cntlGRID", "GuiCustomControl",
+                      N("shellcont", "GuiContainerShell",
+                        N("shell", "GuiShell", SubType="GridView",
+                          grid={"cols": [["COLUMNTEXT", "Column"], ["VALUE", "Cell Content"]],
+                                "rows": [["Sales Doc.", "4701"], ["Net value", "200.00"]]})))),
+                  Text="Details", keysOff=[12])
+
 EASY = chrome(
     "SAP Easy Access",
     N("cntlIMAGE_CONTAINER", "GuiCustomControl", N("shellcont", "GuiContainerShell", N("shell", "GuiShell", SubType="Picture"))),
@@ -322,6 +344,8 @@ WORLD = {
             {"name": "dialog", "Info": {**info("OVA2", "SAPL080I", 150, 12), "RoundTrips": 1, "Flushes": 1, "ResponseTime": 120}, "active": "wnd[0]", "windows": [DIALOG]},
             # A tree that hears a node's double-click (e2e.mjs only); the last communication made 1 round trip.
             {"name": "heard", "Info": {**info("SE80", "SAPLSEO_CLEDITOR", 100, 13), "RoundTrips": 1, "Flushes": 1, "ResponseTime": 80}, "active": "wnd[0]", "windows": [HEARD]},
+            # The ALV Details popup with F12 off (e2e.mjs only): an agent's Escape, then a replay that starts on it.
+            {"name": "details", "Info": info("VA05", "SAPLSLVC_FULLSCREEN", 500, 14), "active": "wnd[1]", "windows": [DETAILS_MAIN, DETAILS_POPUP]},
         ]},
         {"Description": "Server without scripting", "DisabledByServer": True, "sessions": []},
     ],

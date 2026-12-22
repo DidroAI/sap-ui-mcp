@@ -31,6 +31,7 @@ import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./as
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
+import { vkeyName } from "../core/vkeys.js";
 import { listAction } from "./list.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
@@ -296,6 +297,18 @@ function explain(e: unknown): Error {
     default:
       return new ActionError(`SAP GUI refused: ${e.message}`);
   }
+}
+
+/**
+ * SAP GUI refuses a key its window has off ("The virtual key is not enabled": the ALV Details popup has no F12, so
+ * Escape fails there, SAP-47). Said with the popup and its buttons, the way out; any other error as it is.
+ */
+function keyOff(e: unknown, screen: Screen, key: number): unknown {
+  if (!(e instanceof ActionError) || !/virtual key is not enabled/i.test(e.message)) return e;
+  const name = vkeyName(key);
+  const front = modalFront(screen);
+  const where = front ? `in ${popupName(screen, front)}` : "on this screen";
+  return new ActionError(`SAP GUI refused key ${key}${name ? ` (${name})` : ""}: it is off ${where}, so nothing was sent. Press one of its buttons instead.`);
 }
 
 /**
@@ -943,7 +956,9 @@ class SapguiDriver implements Driver {
         throw new ActionError(
           'key needs "key": a virtual key number (0 Enter, 3 Back, 4 F4, 8 F8, 12 Cancel) or a function key by name (Enter, F8, Shift+F3, Control+s). Tab moves to the next field (or use {"do":"focus","id":"<id>"}); Space ticks the focused checkbox or selects the focused table row (or use "check", or "select" with "row").',
         );
-      return this.run({ do: "key", key }, `key ${key}`, timeoutMs);
+      return this.run({ do: "key", key }, `key ${key}`, timeoutMs).catch((e: unknown) => {
+        throw keyOff(e, now, key);
+      });
     }
     const screen = now;
     if (doing === "scroll" && (typeof action.id !== "string" || !action.id.trim())) {

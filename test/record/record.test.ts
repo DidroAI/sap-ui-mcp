@@ -21,7 +21,7 @@ import { tidy } from "../../src/record/tidy.js";
 import { registerRecordTools } from "../../src/record/tools.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
-import { FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
+import { DETAILS, FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
 import { messyRun } from "../helpers/tidy-fixtures.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -748,6 +748,46 @@ describe("replay: windows the recording does not have", () => {
     expect(b.passed).toBe(true);
     expect(sap.acts[0]).toEqual({ do: "key", key: 12 });
     expect(b.before?.[0]).toContain("cancelled it (key 12)");
+  });
+
+  // SAP-47 O (live, ECC VA05, 2026-12-21): the ALV "Details" popup has F12 off, so SAP GUI refused the replay's key 12
+  // ("The virtual key is not enabled") and the run said "could not start" without the popup.
+  test("a replay started on a popup with F12 off (ALV Details) closes it with its Close window button", async () => {
+    const { test: t, sap, policy } = await recordDisplay();
+    sap.popups = [DETAILS];
+    sap.acts = [];
+    const r = await replay(sap.driver(), policy, t);
+    expect(r.aborted).toBeUndefined();
+    expect(r.passed).toBe(true);
+    expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }]);
+    expect(resultText(r)).toContain('Before step 1: popup "Details" was open: key 12 is off there: pressed Close window.');
+  });
+
+  for (const buttons of [{ 0: "Continue (Enter)", 71: "Find (Ctrl+F)" }, { 0: "Close Period (Enter)" }])
+    test(`F12 off and no button that only closes (${Object.values(buttons).join(", ")}): not run, the popup named with what to do; nothing confirms`, async () => {
+      const { test: t, sap, policy } = await recordDisplay();
+      sap.popups = [{ ...DETAILS, buttons }];
+      sap.acts = [];
+      const r = await replay(sap.driver(), policy, t);
+      expect(r.passed).toBe(false);
+      const names = Object.values(buttons).map((b) => b.replace(/ \(.*\)$/, "")).join(", ");
+      expect(r.aborted).toBe(`popup "Details" is open, and the replay could not close it: key 12 is off there, and it has no Cancel or Close button (its buttons: ${names}). Close it in SAP, then run the replay again`);
+      expect(sap.acts).toEqual([{ do: "key", key: 12 }]);
+      expect(sap.popups).toHaveLength(1);
+    });
+
+  test("a popup whose Cancel the guard refuses (writes off): not run, the popup named, nothing sent and no other button tried (guard)", async () => {
+    const { test: t, sap } = await recordDisplay();
+    const d = sap.driver();
+    const assess = d.assess.bind(d);
+    d.assess = async (a, o) => (a.do === "key" && a.key === 12 ? { risk: "commit", reason: "key 12: posts" } : assess(a, o));
+    sap.popups = [{ ...DETAILS, f12Off: false }];
+    sap.acts = [];
+    const r = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), t);
+    expect(r.passed).toBe(false);
+    expect(r.aborted).toStartWith('popup "Details" is open, and the replay could not close it: refused: ');
+    expect(r.aborted).toEndWith(". Close it in SAP, then run the replay again");
+    expect(sap.acts).toEqual([]);
   });
 
   test("an error after Enter fails the step, also when the recording ended on another error", async () => {

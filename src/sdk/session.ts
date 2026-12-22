@@ -29,7 +29,7 @@ import { queryView } from "../core/query.js";
 import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
-import { detour, popupOf } from "../record/replay.js";
+import { cancelPopup, detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
@@ -355,8 +355,10 @@ export class Sap {
         const popup = popupOf(s);
         if (!popup) break;
         cancelled = popup.title;
-        await send({ do: "key", key: 12 });
-        s = await this.host.screen();
+        // Key 12, or where it is off (the ALV Details popup) the popup's button that only closes it; never one that answers.
+        const c = await cancelPopup(s, send, () => this.host.screen());
+        s = c.screen;
+        if (c.stuck) throw new Error(`the popup "${popup.title}" is still open: ${c.stuck}. The reset confirms none: close it in SAP, then run the test again.`);
       }
       const left = popupOf(s);
       if (left) throw new Error(`the popup "${left.title}" is still open after Cancel, and the reset confirms none. Close it in SAP, then run the test again.`);
