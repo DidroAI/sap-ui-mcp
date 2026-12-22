@@ -69,5 +69,6 @@ describe("SAP GUI screenshot: the host says where the user area is (host-lib.ps1
     const out = decodePng(boxSapGui(white, mask, new Masker(parseMaskFields("VBAK-NETWR, VBAK-BSTNK, VBAK-VKORG"))));
     const [WHITE, BLACK] = [[255, 255, 255], [0, 0, 0]];
     expect({ toolbar: pixel(out, 20, 34), aboveTheArea: pixel(out, 20, 47), inPart: pixel(out, 20, 52), whole: pixel(out, 20, 73) }).toEqual({ toolbar: WHITE, aboveTheArea: WHITE, inPart: BLACK, whole: BLACK });
-  });
+    // PowerShell takes seconds to start on a CI runner.
+  }, 60_000);
 });
