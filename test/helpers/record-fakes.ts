@@ -22,7 +22,24 @@ export interface Popup {
   title: string;
   text: string;
   question?: boolean;
+  /** A question's buttons in its body (SPOP-OPTION1, 2, ...), in place of Yes and No: each answers it. */
+  answers?: string[];
+  /**
+   * Its toolbar's buttons by number, in place of Continue: SAP GUI's ALV "Details" popup has
+   * `{ 0: "Close window (Enter)", 71: "Find (Ctrl+F)" }`. Close window, Close, Cancel or Continue closes it.
+   */
+  buttons?: Record<number, string>;
+  /** A grid in its body (the ALV Details popup's rows): the replay does not confirm such a popup. */
+  grid?: boolean;
+  /**
+   * Key 12 is off in it: SAP GUI refuses the key ("The virtual key is not enabled"), and the popup stays. "silent": the
+   * key is taken and does nothing, the popup stays as it was (a key a page does not bind).
+   */
+  f12Off?: boolean | "silent";
 }
+
+/** SAP GUI's ALV "Details" popup (VA05, a row's Details): a grid, Close window (Enter) and Find; F12 is off there. */
+export const DETAILS: Popup = { title: "Details", text: "", grid: true, f12Off: true, buttons: { 0: "Close window (Enter)", 71: "Find (Ctrl+F)" } };
 
 interface Order {
   customer: string;
@@ -73,6 +90,8 @@ export class FakeSap implements Surface {
   afterWarnings: string | undefined;
   /** The message SAP shows when a popup is cancelled (SE16's "Abend during choice of selection criteria"). */
   cancelStatus: string | undefined;
+  /** Key 12 closes only the popup in front, and SAP shows the next (VA02's two Information popups in a row); else all. */
+  cancelsOne = false;
 
   constructor(name: SurfaceName = "webgui", system = "ABA") {
     this.name = name;
@@ -128,8 +147,11 @@ export class FakeSap implements Surface {
     if (this.status) out.push(`wnd[0]/sbar  status  ${this.status}`);
     const p = this.popups[0];
     if (p) {
-      out.push(`WINDOW wnd[1]  "${p.title}"`, `wnd[1]/usr/txtMESSTXT1  label  ${p.text}`);
-      if (p.question) out.push("wnd[1]/usr/btnSPOP-OPTION1  button  Yes", "wnd[1]/usr/btnSPOP-OPTION2  button  No");
+      out.push(`WINDOW wnd[1]  "${p.title}"`);
+      if (p.text) out.push(`wnd[1]/usr/txtMESSTXT1  label  ${p.text}`);
+      if (p.grid) out.push("wnd[1]/usr/cntlGRID/shellcont/shell  grid  2 rows; columns: COLUMNTEXT=Column | VALUE=Cell Content", "  row 0: Order | 5000", "  row 1: Customer | 2200");
+      if (p.question) out.push(...(p.answers ?? ["Yes", "No"]).map((b, i) => `wnd[1]/usr/btnSPOP-OPTION${i + 1}  button  ${b}`));
+      else if (p.buttons) for (const [n, label] of Object.entries(p.buttons)) out.push(`wnd[1]/tbar[0]/btn[${n}]  button  ${label}`);
       else out.push("wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)");
     }
     return out.join("\n");
@@ -151,8 +173,18 @@ export class FakeSap implements Surface {
     if (p) {
       // A popup takes the keys and its own buttons; everything else waits behind it.
       if (a.do === "okcode") throw new ActionError("A popup window is open and blocks the command field: answer or close the popup first.");
+      if (a.do === "key" && a.key === 12 && p.f12Off === "silent") return "key Escape";
+      if (a.do === "key" && a.key === 12 && p.f12Off) throw new ActionError("SAP GUI refused: The virtual key is not enabled.");
+      // A toolbar of its own (Enter is its btn[0]): Close window, Close, Cancel or Continue closes it; another one (Find) leaves it.
+      const own = p.buttons && (a.do === "press" ? /^wnd\[1\]\/tbar\[0\]\/btn\[(\d+)\]$/.exec(String(a.id))?.[1] : a.do === "key" && a.key === 0 ? "0" : undefined);
+      if (p.buttons && own !== undefined) {
+        const label = p.buttons[Number(own)];
+        if (label === undefined) throw new ActionError(`no control named ${String(a.id)}`);
+        if (/^(?:close window|close|cancel|continue)\b/i.test(label)) this.popups.shift();
+        return `pressed ${label}`;
+      }
       if (a.do === "key" && a.key === 12) {
-        this.popups = [];
+        this.popups = this.cancelsOne ? this.popups.slice(1) : [];
         if (this.cancelStatus) this.status = this.cancelStatus;
         return "key Escape";
       }

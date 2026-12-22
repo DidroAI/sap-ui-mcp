@@ -46,7 +46,9 @@ fetches SAP GUI's object (`Get-SapGui`) with one that binds the fake.
 `e2e.mjs` runs the built server in its own process on that host. Every other
 line it exercises is the shipped code: late-bound COM calls from Windows
 PowerShell 5.1. Actions leave a trace in the fake's status bar, so the test
-sees what reached it.
+sees what reached it. A window with `keysOff` refuses those keys as SAP GUI
+does ("The virtual key is not enabled": the ALV Details popup has no F12),
+and a button with `closes` closes its window.
 
 `fake-host.ps1` and the fake are not in the published package (`files` in
 `package.json` lists `dist` only).

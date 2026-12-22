@@ -12,6 +12,13 @@
   Actions change the fake screen a little, so a test can see them: a set
   changes the field, and every other action is written to the status bar.
 
+  A window with "keysOff" refuses those virtual keys, as SAP GUI does where a
+  screen has the key off ("The virtual key is not enabled": the ALV Details
+  popup has no F12). A button with "closes" closes its window when pressed.
+  The text of an error the fake throws does not reach PowerShell, only an
+  HRESULT ("Exception from HRESULT: 0x800A139E"): a check on SAP GUI's own
+  words belongs in the bun tests (key-off-popup.test.ts).
+
   A session with "stopped": true answers no call, as one stopped in the ABAP
   Debugger: reaching it (its connection's ElementAt, the engine's FindById)
   waits 30 s. The host reads sessions on threads of their own with a time
@@ -66,11 +73,15 @@ function control(node, ses, index) {
     if (o.Type == "GuiTabStrip") for (k = 0; k < kids.length; k++) if (kids[k].Children.Count) { o.SelectedTab = kids[k]; break; }
   }
   var say = function (what) { ses.say(what + " " + o.Id.substr(ses.Id.length + 1)); };
-  o.Press = function () { say("Press"); };
+  o.Press = function () {
+    say("Press");
+    if (o.closes) ses.closeWindow(o.Id);
+  };
   o.Select = function () { say("Select"); };
   o.SetFocus = function () { ses.focus = o.Id.substr(ses.Id.length + 1); };
   if (o.Type == "GuiMainWindow" || o.Type == "GuiModalWindow") {
     o.SendVKey = function (n) {
+      for (var v = 0; o.keysOff && v < o.keysOff.length; v++) if (o.keysOff[v] == n) throw new Error("The virtual key is not enabled.");
       var ok = ses.find("wnd[0]/tbar[0]/okcd"), code = ok ? ok.Text : "";
       if (ok) ok.Text = "";
       ses.say("SendVKey " + n + " on " + o.Name + (code ? " okcode " + code : "") + (ses.focus ? " focus " + ses.focus : ""));
@@ -205,6 +216,17 @@ function session(spec) {
   };
   for (i = 0; i < spec.windows.length; i++) wins.push(control(spec.windows[i], ses, index));
   ses.Children = coll(wins);
+  // The window of control `id` closes (a button with "closes" was pressed): gone with its controls, the one behind it active.
+  ses.closeWindow = function (id) {
+    var m = /^(.*\/wnd\[\d+\])/.exec(id), left = [], gone = [], k;
+    if (!m) return;
+    for (k = 0; k < wins.length; k++) if (wins[k].Id != m[1]) left.push(wins[k]);
+    wins = left;
+    ses.Children = coll(wins);
+    ses.ActiveWindow = wins[wins.length - 1];
+    for (k in index) if (k == m[1] || k.indexOf(m[1] + "/") == 0) gone.push(k);
+    for (k = 0; k < gone.length; k++) delete index[gone[k]];
+  };
   ses.ActiveWindow = ses.find(spec.active);
   ses.FindById = function (id, raise) {
     var o = ses.find(id);

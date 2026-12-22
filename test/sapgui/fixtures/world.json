@@ -4848,6 +4848,320 @@
       }
      ],
      "Id": "/app/con[0]/ses[12]"
+    },
+    {
+     "name": "details",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "ZORDERS",
+      "Program": "SAPLSLVC_FULLSCREEN",
+      "ScreenNumber": 500,
+      "SessionNumber": 14,
+      "Language": "EN"
+     },
+     "active": "wnd[1]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Text": "Orders: List",
+       "kids": [
+        {
+         "Type": "GuiMenubar",
+         "kids": [
+          {
+           "Type": "GuiMenu",
+           "Text": "Menu",
+           "kids": [
+            {
+             "Type": "GuiMenu",
+             "Text": "Create",
+             "kids": [],
+             "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[0]/menu[0]",
+             "Name": "menu[0]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Save",
+             "kids": [],
+             "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[0]/menu[1]",
+             "Name": "menu[1]"
+            },
+            {
+             "Type": "GuiMenu",
+             "Text": "Exit",
+             "kids": [],
+             "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[0]/menu[2]",
+             "Name": "menu[2]"
+            }
+           ],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[0]",
+           "Name": "menu[0]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Edit",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[1]",
+           "Name": "menu[1]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Goto",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[2]",
+           "Name": "menu[2]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "System",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[3]",
+           "Name": "menu[3]"
+          },
+          {
+           "Type": "GuiMenu",
+           "Text": "Help",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/mbar/menu[4]",
+           "Name": "menu[4]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/mbar",
+         "Name": "mbar"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Enter   (Enter)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/btn[0]",
+           "Name": "btn[0]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Save   (Ctrl+S)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/btn[11]",
+           "Name": "btn[11]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Back   (F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/btn[3]",
+           "Name": "btn[3]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Exit   (Shift+F3)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/btn[15]",
+           "Name": "btn[15]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Cancel   (F12)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]/btn[12]",
+           "Name": "btn[12]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]"
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Text": "Orders: List",
+         "kids": [],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/titl",
+         "Name": "titl"
+        },
+        {
+         "Type": "GuiToolbar",
+         "kids": [],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/tbar[1]",
+         "Name": "tbar[1]"
+        },
+        {
+         "Type": "GuiUserArea",
+         "kids": [
+          {
+           "Type": "GuiCustomControl",
+           "kids": [
+            {
+             "Type": "GuiContainerShell",
+             "kids": [
+              {
+               "Type": "GuiShell",
+               "SubType": "GridView",
+               "grid": {
+                "cols": [
+                 [
+                  "VBELN",
+                  "Sales Doc."
+                 ],
+                 [
+                  "NETWR",
+                  "Net value"
+                 ]
+                ],
+                "rows": [
+                 [
+                  "4701",
+                  "200.00"
+                 ],
+                 [
+                  "4702",
+                  "300.00"
+                 ]
+                ]
+               },
+               "kids": [],
+               "Id": "/app/con[0]/ses[13]/wnd[0]/usr/cntlGRID1/shellcont/shell",
+               "Name": "shell"
+              }
+             ],
+             "Id": "/app/con[0]/ses[13]/wnd[0]/usr/cntlGRID1/shellcont",
+             "Name": "shellcont"
+            }
+           ],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/usr/cntlGRID1",
+           "Name": "GRID1"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/usr",
+         "Name": "usr"
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Text": "",
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[0]/sbar",
+         "Name": "sbar"
+        }
+       ],
+       "Id": "/app/con[0]/ses[13]/wnd[0]",
+       "Name": "wnd[0]"
+      },
+      {
+       "Type": "GuiModalWindow",
+       "Text": "Details",
+       "keysOff": [
+        12
+       ],
+       "kids": [
+        {
+         "Type": "GuiToolbar",
+         "kids": [
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Close window   (Enter)",
+           "Changeable": true,
+           "closes": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[1]/tbar[0]/btn[0]",
+           "Name": "btn[0]"
+          },
+          {
+           "Type": "GuiButton",
+           "Text": "",
+           "Tooltip": "Find   (Ctrl+F)",
+           "Changeable": true,
+           "kids": [],
+           "Id": "/app/con[0]/ses[13]/wnd[1]/tbar[0]/btn[71]",
+           "Name": "btn[71]"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[1]/tbar[0]",
+         "Name": "tbar[0]"
+        },
+        {
+         "Type": "GuiUserArea",
+         "kids": [
+          {
+           "Type": "GuiCustomControl",
+           "kids": [
+            {
+             "Type": "GuiContainerShell",
+             "kids": [
+              {
+               "Type": "GuiShell",
+               "SubType": "GridView",
+               "grid": {
+                "cols": [
+                 [
+                  "COLUMNTEXT",
+                  "Column"
+                 ],
+                 [
+                  "VALUE",
+                  "Cell Content"
+                 ]
+                ],
+                "rows": [
+                 [
+                  "Sales Doc.",
+                  "4701"
+                 ],
+                 [
+                  "Net value",
+                  "200.00"
+                 ]
+                ]
+               },
+               "kids": [],
+               "Id": "/app/con[0]/ses[13]/wnd[1]/usr/cntlGRID/shellcont/shell",
+               "Name": "shell"
+              }
+             ],
+             "Id": "/app/con[0]/ses[13]/wnd[1]/usr/cntlGRID/shellcont",
+             "Name": "shellcont"
+            }
+           ],
+           "Id": "/app/con[0]/ses[13]/wnd[1]/usr/cntlGRID",
+           "Name": "GRID"
+          }
+         ],
+         "Id": "/app/con[0]/ses[13]/wnd[1]/usr",
+         "Name": "usr"
+        }
+       ],
+       "Id": "/app/con[0]/ses[13]/wnd[1]",
+       "Name": "wnd[1]"
+      }
+     ],
+     "Id": "/app/con[0]/ses[13]"
     }
    ],
    "Id": "/app/con[0]"
