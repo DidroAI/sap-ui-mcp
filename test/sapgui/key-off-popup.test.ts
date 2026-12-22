@@ -3,7 +3,8 @@
  * scripting refuses the key ("The virtual key is not enabled"). An agent's Escape failed with only that, and a replay
  * started on the popup failed "could not start" without naming it. Now the key's refusal names the popup and its
  * buttons; a replay start closes it with its button that only closes (Close window), through the real SAP GUI driver
- * and guard with writes off, and never presses one that answers. Synthetic screens, no SAP data.
+ * and guard, writes off and on. It never presses one that answers (a question's Close, rated navigate) or does more (a
+ * Close whose tooltip says "Period close", a write): review of #308. Synthetic screens, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -22,8 +23,15 @@ const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 
 const button = (id: string, tip: string, text = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
 
-/** VA05's ALV list, with the popup of a row's Details in front (or a question with F12 off), or none. */
-function screen(popup: "details" | "continue" | "question" | "none", transaction = "VA05"): Screen {
+/**
+ * The popups in front, each with F12 off: the ALV Details popup (Close window, Find), one with Continue in its place, a
+ * save question (Yes, No), a question whose Close is an answer (review of #308), and a Close that closes a posting
+ * period: in the popup's body, or in its toolbar (its tooltip "Period close" says so).
+ */
+type Front = "details" | "continue" | "question" | "closeOrder" | "period" | "periodBar";
+
+/** VA05's ALV list, with a popup in front (Front), or none. */
+function screen(popup: Front | "none", transaction = "VA05"): Screen {
   const s: Screen = {
     transaction,
     program: "SAPLSLVC_FULLSCREEN",
@@ -57,11 +65,26 @@ function screen(popup: "details" | "continue" | "question" | "none", transaction
       button("wnd[1]/usr/btnSPOP-OPTION1", "", "Yes"),
       button("wnd[1]/usr/btnSPOP-OPTION2", "", "No"),
     ]);
+  if (popup === "closeOrder")
+    pop("Close Order", [
+      { id: "wnd[1]/usr/txtSPOP-TEXTLINE1", type: "GuiTextField", name: "SPOP-TEXTLINE1", text: "Do you want to close the order?", changeable: false },
+      button("wnd[1]/usr/btnSPOP-OPTION1", "", "Close"),
+      button("wnd[1]/usr/btnSPOP-OPTION_CAN", "", "Cancel"),
+    ]);
+  if (popup === "period") pop("Posting Periods", [button("wnd[1]/usr/btnCLOSE", "Period close", "Close")]);
+  if (popup === "periodBar") pop("Posting Periods", [button("wnd[1]/tbar[0]/btn[5]", "Period close", "Close")]);
   return s;
 }
 
+/** The buttons of these popups that answer or do more: pressing one is the defect. */
+const WRITES: Record<string, string> = {
+  "wnd[1]/usr/btnSPOP-OPTION1": "Yes or Close was pressed: that saves, or closes the order",
+  "wnd[1]/usr/btnCLOSE": "Close was pressed: that closes the period",
+  "wnd[1]/tbar[0]/btn[5]": "Close was pressed: that closes the period",
+};
+
 /** A host whose popup has key 12 off: SAP GUI refuses the key, a button named Close window closes the popup, Yes saves. */
-async function session(popup: "details" | "continue" | "question") {
+async function session(popup: Front) {
   let open: typeof popup | "none" = popup;
   let transaction = "VA05";
   const acts: Record<string, unknown>[] = [];
@@ -78,8 +101,8 @@ async function session(popup: "details" | "continue" | "question") {
         const a = params.action as Record<string, unknown>;
         acts.push(a);
         if (a.do === "key" && a.key === 12 && open !== "none") throw new HostError("The virtual key is not enabled.");
-        if (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[0]" && open !== "question") open = "none";
-        if (a.do === "press" && a.id === "wnd[1]/usr/btnSPOP-OPTION1") throw new Error("Yes was pressed: that saves");
+        if (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[0]" && (open === "details" || open === "continue")) open = "none";
+        if (a.do === "press" && Object.hasOwn(WRITES, String(a.id))) throw new Error(WRITES[String(a.id)]);
         if (a.do === "okcode") transaction = String(a.value).replace(/^\/n/i, "").toUpperCase() || "SESSION_MANAGER";
         return { done: true } as T;
       }
@@ -90,6 +113,8 @@ async function session(popup: "details" | "continue" | "question") {
   const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
   return { d, acts, popup: () => open };
 }
+
+const ON = policyFromEnv({ SAP_WRITE: "on" });
 
 const recording = () =>
   parseTest(JSON.stringify({ format: FORMAT, name: "va05", recorded: { at: "2026-12-22T00:00:00.000Z", surface: "sapgui" }, start: { transaction: "VA05" }, variables: {}, steps: [{ action: { do: "okcode", value: "/nVA05" } }] }));
@@ -120,26 +145,53 @@ describe("SAP GUI: a popup with key 12 off", () => {
     expect((await question.d.assess(yes, { writes: "off" })).risk).toBe("commit");
   });
 
-  test("a replay started on it (writes off): closed with Close window, then the recording runs", async () => {
-    const { d, acts, popup } = await session("details");
-    const r = await replay(d, OFF, recording());
-    expect(r.aborted).toBeUndefined();
-    expect(r.passed).toBe(true);
-    expect(r.before).toEqual(['popup "Details" was open: key 12 is off there: pressed Close window']);
-    expect(acts).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, { do: "okcode", value: "/nVA05" }]);
-    expect(popup()).toBe("none");
+  test("the guard: a bare Close answering a question is navigate, a Close with the tooltip Period close a write; neither is for the replay to press", async () => {
+    const order = await session("closeOrder");
+    expect((await order.d.assess(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }), { writes: "off" })).risk).toBe("navigate");
+    for (const [which, id] of [
+      ["period", "wnd[1]/usr/btnCLOSE"],
+      ["periodBar", "wnd[1]/tbar[0]/btn[5]"],
+    ] as const) {
+      const period = await session(which);
+      expect((await period.d.assess(normalizeAction({ do: "press", id }), { writes: "off" })).risk).toBe("commit");
+    }
   });
 
-  for (const which of ["continue", "question"] as const)
-    test(`a replay started on one with no button that only closes (${which === "continue" ? "Continue, Find" : "Yes, No"}): not run, named, nothing answered`, async () => {
-      const { d, acts, popup } = await session(which);
-      const r = await replay(d, OFF, recording());
-      expect(r.passed).toBe(false);
-      expect(r.aborted).toStartWith(`popup "${which === "continue" ? "Details" : "Save Data"}`);
-      expect(r.aborted).toContain(`is open, and the replay could not close it: key 12 is off there, and it has no Cancel or Close button (its buttons: ${which === "continue" ? "Continue, Find" : "Yes, No"}). Close it in SAP, then run the replay again`);
-      expect(acts).toEqual([{ do: "key", key: 12 }]);
-      expect(popup()).toBe(which);
+  for (const [writes, policy] of [
+    ["off", OFF],
+    ["on", ON],
+  ] as const)
+    test(`a replay started on it (writes ${writes}): closed with Close window, then the recording runs`, async () => {
+      const { d, acts, popup } = await session("details");
+      const r = await replay(d, policy, recording());
+      expect(r.aborted).toBeUndefined();
+      expect(r.passed).toBe(true);
+      expect(r.before).toEqual(['popup "Details" was open: key 12 is off there: pressed Close window']);
+      expect(acts).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, { do: "okcode", value: "/nVA05" }]);
+      expect(popup()).toBe("none");
     });
+
+  // Review of #308: a question's Close (rated navigate) and a period's Close (a write, run with writes on) were pressed.
+  const stays: [Front, string, string][] = [
+    ["continue", 'popup "Details"', "it has no Cancel, Close or Close window button (its buttons: Continue, Find)"],
+    ["question", 'popup "Save Data" (Do you want to save the changed data?)', "it asks something: none of its buttons is pressed for you (its buttons: Yes, No)"],
+    ["closeOrder", 'popup "Close Order" (Do you want to close the order?)', "it asks something: none of its buttons is pressed for you (its buttons: Close, Cancel)"],
+    ["period", 'popup "Posting Periods"', "it asks something: none of its buttons is pressed for you (its buttons: Close (Period close))"],
+    ["periodBar", 'popup "Posting Periods"', "it has no Cancel, Close or Close window button (its buttons: Close (Period close))"],
+  ];
+  for (const [which, what, why] of stays)
+    for (const [writes, policy] of [
+      ["off", OFF],
+      ["on", ON],
+    ] as const)
+      test(`a replay started on ${which} (writes ${writes}): no button that only closes, so not run, named, nothing answered`, async () => {
+        const { d, acts, popup } = await session(which);
+        const r = await replay(d, policy, recording());
+        expect(r.passed).toBe(false);
+        expect(r.aborted).toBe(`${what} is open, and the replay could not close it: key 12 is off there, and ${why}. Close it in SAP, then run the replay again`);
+        expect(acts).toEqual([{ do: "key", key: 12 }]);
+        expect(popup()).toBe(which);
+      });
 
   test("the fake SAP GUI plays it, and e2e.mjs checks it through the shipped host on the Windows CI job", () => {
     const fake = readFileSync(join(import.meta.dir, "fake-sapgui.wsc"), "utf8");

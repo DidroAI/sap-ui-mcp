@@ -231,8 +231,10 @@ without named columns, a button in a table row, and steps recorded before this.
   On SAP GUI and Web GUI the replay first closes the popups that are open:
   an information popup with its Continue, any other with Cancel (F12).
   Where F12 is off, as in the ALV Details popup, it presses the popup's
-  Cancel, Close or Close window button, never one that answers. A popup it
-  cannot close stops the run, with its title and buttons.
+  Cancel, Close or Close window toolbar button. It never presses a button of
+  a popup that asks a question, and never one the guard rates a write, with
+  writes on too. A popup it cannot close stops the run, with its title and
+  buttons.
   On Fiori the replay closes the popups that are open (Escape, else their
   Cancel or Close). A first step `open` is then sent once, in the tab
   reloaded at its address, so filters, tokens and apps the launchpad kept

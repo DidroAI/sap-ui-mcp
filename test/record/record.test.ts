@@ -771,10 +771,51 @@ describe("replay: windows the recording does not have", () => {
       const r = await replay(sap.driver(), policy, t);
       expect(r.passed).toBe(false);
       const names = Object.values(buttons).map((b) => b.replace(/ \(.*\)$/, "")).join(", ");
-      expect(r.aborted).toBe(`popup "Details" is open, and the replay could not close it: key 12 is off there, and it has no Cancel or Close button (its buttons: ${names}). Close it in SAP, then run the replay again`);
+      expect(r.aborted).toBe(`popup "Details" is open, and the replay could not close it: key 12 is off there, and it has no Cancel, Close or Close window button (its buttons: ${names}). Close it in SAP, then run the replay again`);
       expect(sap.acts).toEqual([{ do: "key", key: 12 }]);
       expect(sap.popups).toHaveLength(1);
     });
+
+  // Review of #308: with writes on too, the replay start sends no action the guard rates a write with writes off. It would
+  // run before step 1, unrecorded (no mayHaveWritten). Two ways: rated a write, refused; rated navigate, pressed.
+  for (const writes of [true, false])
+    test(`writes on, a Close window the guard rates ${writes ? "a write (with writes off): refused, nothing pressed (guard)" : "navigate: pressed, the replay runs"}`, async () => {
+      const { test: t, sap } = await recordDisplay();
+      const d = sap.driver();
+      const assess = d.assess.bind(d);
+      const asked: string[] = [];
+      d.assess = async (a, o) => {
+        asked.push(o?.writes ?? "");
+        return writes && a.do === "press" && o?.writes === "off" ? { risk: "commit", reason: "closes the period" } : assess(a, o);
+      };
+      sap.popups = [DETAILS];
+      sap.acts = [];
+      const r = await replay(d, policyFromEnv({ SAP_WRITE: "on" }), t);
+      expect(asked).toContain("off");
+      if (writes) {
+        expect(r.passed).toBe(false);
+        expect(r.aborted).toBe('popup "Details" is open, and the replay could not close it: refused: {"do":"press","id":"wnd[1]/tbar[0]/btn[0]"}: it may write (closes the period), and the replay start never sends such an action. Close it in SAP, then run the replay again');
+        expect(sap.acts).toEqual([{ do: "key", key: 12 }]);
+        expect(sap.popups).toHaveLength(1);
+      } else {
+        expect(r.passed).toBe(true);
+        expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }]);
+      }
+    });
+
+  // Review of #308: key 12 taken, and SAP shows a second popup with the same title: key 12 again, as before.
+  test("a replay start on two popups with the same title, key 12 taking one at a time: both cancelled, the replay runs", async () => {
+    const { test: t, sap, policy } = await recordDisplay();
+    const grid = { title: "Details", text: "", grid: true, buttons: { 0: "Continue (Enter)", 71: "Find (Ctrl+F)" } };
+    sap.cancelsOne = true;
+    sap.popups = [grid, { ...grid, text: "Second" }];
+    sap.acts = [];
+    const r = await replay(sap.driver(), policy, t);
+    expect(r.aborted).toBeUndefined();
+    expect(r.passed).toBe(true);
+    expect(r.before).toEqual(['popup "Details" was open: cancelled it (key 12)', 'popup "Details" (Second) was open: cancelled it (key 12)']);
+    expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "key", key: 12 }]);
+  });
 
   test("a popup whose Cancel the guard refuses (writes off): not run, the popup named, nothing sent and no other button tried (guard)", async () => {
     const { test: t, sap } = await recordDisplay();

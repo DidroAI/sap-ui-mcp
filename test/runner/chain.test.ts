@@ -311,12 +311,30 @@ describe("the reset before each test", () => {
     fake.popups = [{ title: "Information", text: "Consider the subsequent documents" }];
     const { tests } = await run(HOME, fake);
     expect(tests[0]?.status).toBe("failed");
-    expect(tests[0]?.error?.message).toContain(
-      'Reset before the test: the popup "Information" is still open: key 12 left it open, and it has no Cancel or Close button (its buttons: Continue). The reset confirms none: close it in SAP, then run the test again.',
-    );
-    expect(new Set(sent(fake))).toEqual(new Set(["key 12"]));
+    expect(tests[0]?.error?.message).toContain('Reset before the test: the popup "Information" is still open after Cancel, and the reset confirms none. Close it in SAP, then run the test again.');
+    // Key 12 again each round, as SAP may show a popup just like the last: never Continue.
+    expect(sent(fake)).toEqual(["key 12", "key 12", "key 12", "key 12", "key 12"]);
     expect(await readFile(tests[0]?.errorContext as string, "utf8")).not.toContain("no session was connected");
   });
+
+  // Review of #308: key 12 taken, and SAP shows the next popup, with the same title (VA02's two Information popups in a
+  // row), or one just like it: key 12 again, as before, not the "no Cancel or Close button" failure.
+  for (const [name, next] of [
+    ["another text", "Order is blocked for delivery"],
+    ["the same text", "Consider the subsequent documents"],
+  ] as const)
+    test(`a second popup with the same title after key 12 (${name}) is cancelled too, and the test runs`, async () => {
+      const fake = new FakeSap();
+      fake.cancelsOne = true;
+      fake.transaction = "ZA03";
+      fake.popups = [
+        { title: "Information", text: "Consider the subsequent documents" },
+        { title: "Information", text: next },
+      ];
+      const { statuses } = await run(HOME, fake);
+      expect(statuses).toEqual(["passed"]);
+      expect(sent(fake)).toEqual(["key 12", "key 12", "okcode /n"]);
+    });
 
   // SAP-46/SAP-47 O (live, ECC VA05, 2026-12-21): the ALV "Details" popup has F12 off; SAP GUI refused the reset's key 12.
   test("a popup with F12 off (ALV Details) is closed with its Close window button, and the test runs", async () => {
@@ -328,13 +346,34 @@ describe("the reset before each test", () => {
     expect(sent(fake)).toEqual(["key 12", "press wnd[1]/tbar[0]/btn[0]", "okcode /n"]);
   });
 
+  test("F12 taken but doing nothing there (a page that does not bind it): the Close window button, and the test runs", async () => {
+    const fake = new FakeSap();
+    fake.transaction = "ZA03";
+    fake.popups = [{ ...DETAILS, f12Off: "silent" }];
+    const { statuses } = await run(HOME, fake);
+    expect(statuses).toEqual(["passed"]);
+    expect(sent(fake)).toEqual(["key 12", "press wnd[1]/tbar[0]/btn[0]", "okcode /n"]);
+  });
+
   test("F12 off and no button that only closes: the test fails naming the popup and its buttons; Continue is never pressed", async () => {
     const fake = new FakeSap();
     fake.popups = [{ ...DETAILS, buttons: { 0: "Continue (Enter)", 71: "Find (Ctrl+F)" } }];
     const { tests } = await run(HOME, fake);
     expect(tests[0]?.status).toBe("failed");
     expect(tests[0]?.error?.message).toContain(
-      'Reset before the test: the popup "Details" is still open: key 12 is off there, and it has no Cancel or Close button (its buttons: Continue, Find). The reset confirms none: close it in SAP, then run the test again.',
+      'Reset before the test: the popup "Details" is still open: key 12 is off there, and it has no Cancel, Close or Close window button (its buttons: Continue, Find). The reset confirms none: close it in SAP, then run the test again.',
+    );
+    expect(sent(fake)).toEqual(["key 12"]);
+  });
+
+  // Review of #308: on a question, a Close or a Cancel in its body can be the answer ("Do you want to close the order?").
+  test("F12 off on a question: none of its buttons is pressed, Close and Cancel neither; the test fails naming it", async () => {
+    const fake = new FakeSap();
+    fake.popups = [{ title: "Close Order", text: "Do you want to close the order?", question: true, answers: ["Close", "Cancel"], f12Off: true }];
+    const { tests } = await run(HOME, fake);
+    expect(tests[0]?.status).toBe("failed");
+    expect(tests[0]?.error?.message).toContain(
+      'Reset before the test: the popup "Close Order" is still open: key 12 is off there, and it asks something: none of its buttons is pressed for you (its buttons: Close, Cancel). The reset confirms none: close it in SAP, then run the test again.',
     );
     expect(sent(fake)).toEqual(["key 12"]);
   });

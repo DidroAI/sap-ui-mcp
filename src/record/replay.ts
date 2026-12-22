@@ -27,6 +27,7 @@ import { refusedOn, SECRET_NAME } from "../ledger.js";
 import { ActionError, type Assessment, type Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
+import { withoutShortcuts } from "../webgui/labels.js";
 import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
@@ -341,20 +342,50 @@ const insideApp = (address: string): boolean => {
 /** Is this the intent of a launchpad app a replay can open at its start: not a transaction's, a Web Dynpro's or a launchpad page's, which need more than their intent. */
 export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^(?:Shell-start|Launchpad-)/i.test(intent);
 
-/**
- * Buttons that close a popup and choose nothing, in the languages the Fiori rules know (fiori/risk.ts DECLINE_LABEL): a
- * Fiori dialog's Cancel or Close, SAP GUI's ALV "Details" popup's Close window (its Enter, as F12 is off there).
- */
-const CLOSES = /^(?:cancel|close(?: window)?|abbrechen|(?:fenster )?schließen|annuler|fermer(?: la fenêtre)?|cancelar|cerrar(?: (?:la )?ventana)?)$/i;
-/** A button's name without the key the view writes after it: "Close window (Enter)" is "Close window". */
-const bare = (label: string) => label.replace(/\s*\([^()]*\)\s*$/, "").trim();
+/** Buttons that close a Fiori dialog and choose nothing, in the languages the Fiori rules know (fiori/risk.ts DECLINE_LABEL). */
+const CLOSES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar)$/i;
+/** The same on SAP GUI and Web GUI, with Close window: the ALV "Details" popup's Enter, as F12 is off there. */
+const CLOSES_WINDOW = /^(?:cancel|close(?: window)?|abbrechen|(?:fenster )?schließen|annuler|fermer(?: la fenêtre)?|cancelar|cerrar(?: (?:la )?ventana)?)$/i;
+/** Of those, Cancel: preferred to Close where a popup has both. */
+const CANCELS = /^(?:cancel|abbrechen|annuler|cancelar)$/i;
 
 /**
- * SAP GUI and Web GUI: the button of popup `window` that only closes it (CLOSES): Cancel, Close, Close window. Never one
- * that answers (Continue, Yes, No, OK) or does more ("Close Period"), nor one greyed out.
+ * A button's whole name as the view shows it, its tooltip too where that says more, without its keys and the view's notes
+ * (greyed out, behind More): "Close window   (Enter)" is "Close window"; "Close  (Period close)" stays as it is.
+ */
+const shownName = (c: Control) =>
+  withoutShortcuts(
+    c.rest
+      .split("  ")
+      .filter((p) => !/^\((?:greyed out\b.*|behind ".*")\)$/.test(p))
+      .join("  "),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Does this button sit in the popup's body (SAP GUI's /usr/, DIAG's screen area), where a question's answers are? */
+const inBody = (c: Control) => c.id.includes("/usr/") || c.zone === "area";
+
+/** Does popup `window` ask something: a button in its body (Yes, No, or a "Close" that answers "Close the order?"), or a "?" in its title or text? */
+function asks(screen: ParsedScreen, window: string): boolean {
+  const mine = screen.controls.filter((c) => c.window === window);
+  if (mine.some((c) => c.type === "button" && inBody(c))) return true;
+  const title = screen.windows.find((w) => w.id === window)?.title ?? "";
+  return /\?/.test(title) || mine.some((c) => (c.type === "label" || (c.type === "field" && !editable(c))) && /\?\s*$/.test(c.type === "field" ? c.value : c.label || c.rest));
+}
+
+/**
+ * SAP GUI and Web GUI: the toolbar button of popup `window` that only closes it, by the whole name the view shows: Cancel
+ * (first), Close, Close window. None on a popup that asks something (asks): there a Close or Cancel can be an answer
+ * ("Close the order?"). Never one that does more ("Close Period", or "Close" with the tooltip "Period close"), nor one
+ * greyed out.
  */
 export function closingButton(screen: ParsedScreen, window: string): Control | undefined {
-  return screen.controls.find((c) => c.window === window && c.type === "button" && !/\(greyed out\b/.test(c.rest) && CLOSES.test(bare(c.label)));
+  if (asks(screen, window)) return undefined;
+  const found = screen.controls.filter(
+    (c) => c.window === window && c.type === "button" && (c.id.startsWith(`${window}/tbar[`) || c.zone === "bar") && !/\(greyed out\b/.test(c.rest) && CLOSES_WINDOW.test(shownName(c)),
+  );
+  return found.find((c) => CANCELS.test(shownName(c))) ?? found[0];
 }
 
 /** What cancelPopup did: the screen after it, and how the popup went; `stuck` instead says why it is still open. */
@@ -364,19 +395,24 @@ export interface Cancelled {
   stuck?: string;
 }
 
+/** What is in front, to tell the popup left open from the next one SAP shows (VA02's two Information popups): its window, title and controls. */
+function front(s: ParsedScreen): string {
+  const top = popupOf(s);
+  if (!top) return "";
+  return JSON.stringify([s.windows.length, top.id, top.title, s.controls.filter((c) => c.window === top.id).map((c) => [c.id, c.type, c.rest])]);
+}
+
 /**
- * SAP GUI and Web GUI, a reset's way with the popup in front: key 12 (Cancel). Where that leaves it open (SAP GUI refuses
- * the key in a popup that has it off, as the ALV "Details" popup: "The virtual key is not enabled"), its button that only
- * closes it (closingButton), never one that answers. Each action goes through `send`, the guard: a refusal of the guard,
- * or an error of the button, is thrown.
+ * SAP GUI and Web GUI, the way out of the popup in front at a reset or a replay start: key 12 (Cancel). Where SAP refuses
+ * the key (SAP GUI, in a popup that has it off, as the ALV "Details" popup: "The virtual key is not enabled") or the popup
+ * stays as it was, its button that only closes it (closingButton), never one that answers. Where key 12 was taken and
+ * another popup is in front, or one just like it, the caller goes on with that one (`how` is then "cancelled it (key 12)").
+ * Each action goes through `send`, the guard: a refusal of the guard, or an error of the button, is thrown.
  */
 export async function cancelPopup(screen: ParsedScreen, send: (a: NormalizedAction) => Promise<unknown>, read: () => Promise<ParsedScreen>): Promise<Cancelled> {
   const pop = popupOf(screen);
   if (!pop) return { screen };
-  const stays = (s: ParsedScreen) => {
-    const top = popupOf(s);
-    return !!top && top.id === pop.id && top.title === pop.title && s.windows.length === screen.windows.length;
-  };
+  const was = front(screen);
   let refused = false;
   try {
     await send(normalizeAction({ do: "key", key: 12 }));
@@ -386,17 +422,22 @@ export async function cancelPopup(screen: ParsedScreen, send: (a: NormalizedActi
     refused = true;
   }
   let now = await read();
-  if (!stays(now)) return { screen: now, how: "cancelled it (key 12)" };
+  // Gone, or another popup in front (the next one SAP shows): the caller goes on with what is there.
+  if (front(now) !== was) return { screen: now, how: refused ? "SAP refused key 12, and the popup changed" : "cancelled it (key 12)" };
   const why = refused ? "key 12 is off there" : "key 12 left it open";
   const button = closingButton(now, pop.id);
   if (!button) {
-    const names = now.controls.filter((c) => c.window === pop.id && c.type === "button").map((c) => bare(c.label) || c.id);
-    return { screen: now, stuck: `${why}, and it has no Cancel or Close button${names.length ? ` (its buttons: ${names.join(", ")})` : ""}` };
+    // Key 12 taken, and a popup just like it in front: it may be the next one (two Information popups in a row). The
+    // caller sends key 12 again, up to its limit, then names the popup.
+    if (!refused) return { screen: now, how: "cancelled it (key 12)" };
+    const names = now.controls.filter((c) => c.window === pop.id && c.type === "button").map((c) => shownName(c) || c.id);
+    const list = names.length ? ` (its buttons: ${names.join(", ")})` : "";
+    return { screen: now, stuck: asks(now, pop.id) ? `${why}, and it asks something: none of its buttons is pressed for you${list}` : `${why}, and it has no Cancel, Close or Close window button${list}` };
   }
   await send(pressOf(button));
   now = await read();
-  if (stays(now)) return { screen: now, stuck: `${why}, and its button ${bare(button.label)} left it open` };
-  return { screen: now, how: `${why}: pressed ${bare(button.label)}` };
+  if (front(now) === was) return { screen: now, stuck: `${why}, and its button ${shownName(button)} left it open` };
+  return { screen: now, how: `${why}: pressed ${shownName(button)}` };
 }
 
 /** Is the screen where the step was recorded to lead? Only what the recording holds is compared. */
@@ -597,7 +638,18 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     // A popup left open blocks the command field: an Information popup is confirmed, any other is cancelled
     // (Cancel never saves; the /n that follows drops unsaved input, as every replay start does). Where Cancel is off
-    // (the ALV Details popup), its button that only closes it; never one that answers (cancelPopup).
+    // (the ALV Details popup), its button that only closes it; never one that answers (cancelPopup). As in the runner's
+    // reset, none of these is sent where the guard rates it a write with writes off, writes on too: it would run
+    // unrecorded, before step 1.
+    const closing = async (a: NormalizedAction) => {
+      const rated = await driver.assess(a, { writes: "off" });
+      if (rated.risk === "commit") {
+        const why = `it may write (${rated.reason}), and the replay start never sends such an action`;
+        refusedOn(driver, a, why, rated.risk);
+        throw new GuardRefusal(`refused: ${actionText(a)}: ${why}`);
+      }
+      return guarded(driver, policy, a);
+    };
     for (let i = 0; i < MAX_DETOURS && popupOf(screen); i++) {
       const d = detour(screen);
       const what = d?.what ?? "a popup";
@@ -610,7 +662,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         screen = await readNow();
         continue;
       }
-      const c = await cancelPopup(screen, (a) => guarded(driver, policy, a), readNow).catch((e: unknown) => {
+      const c = await cancelPopup(screen, closing, readNow).catch((e: unknown) => {
         throw stuck(first(e));
       });
       screen = c.screen;
