@@ -495,29 +495,40 @@ public static class SapUiBoxes {
   }
 }
 // COM's Global Interface Table (Share-Engine): SAP GUI's engine registered once on the host's thread; a read thread
-// takes a proxy of its own from it, which calls SAP GUI's process directly, not through the host's thread.
+// takes a proxy of its own from it, which calls SAP GUI's process directly, not through the host's thread. The table is
+// called through its raw interface: a runtime wrapper of it made on one thread cannot be used from another (the cast
+// fails there: the interface has no proxy).
 public static class SapUiNative {
-  [ComImport, Guid("00000146-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IGlobalInterfaceTable {
-    void RegisterInterfaceInGlobal(IntPtr unk, [In] ref Guid iid, out int cookie);
-    void RevokeInterfaceFromGlobal(int cookie);
-    void GetInterfaceFromGlobal(int cookie, [In] ref Guid iid, out IntPtr unk);
-  }
+  [DllImport("ole32.dll")] static extern int CoCreateInstance([In] ref Guid clsid, IntPtr outer, uint context, [In] ref Guid iid, out IntPtr table);
+  delegate int RegisterFn(IntPtr self, IntPtr unk, [In] ref Guid iid, out int cookie);
+  delegate int RevokeFn(IntPtr self, int cookie);
+  delegate int GetFn(IntPtr self, int cookie, [In] ref Guid iid, out IntPtr unk);
+  static readonly Guid Clsid = new Guid("00000323-0000-0000-C000-000000000046");
+  static readonly Guid Iid = new Guid("00000146-0000-0000-C000-000000000046");
   static readonly Guid Dispatch = new Guid("00020400-0000-0000-C000-000000000046");
-  static IGlobalInterfaceTable Table() {
-    return (IGlobalInterfaceTable)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00000323-0000-0000-C000-000000000046")));
+  static IntPtr Table() {
+    Guid c = Clsid, i = Iid; IntPtr t;
+    Marshal.ThrowExceptionForHR(CoCreateInstance(ref c, IntPtr.Zero, 1, ref i, out t));
+    return t;
+  }
+  // The table's methods after IUnknown's three: RegisterInterfaceInGlobal, RevokeInterfaceFromGlobal, GetInterfaceFromGlobal.
+  static T Slot<T>(IntPtr t, int n) where T : class {
+    return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(t), n * IntPtr.Size), typeof(T)) as T;
   }
   public static int Share(object o) {
-    IntPtr d = Marshal.GetIDispatchForObject(o);
-    try { var iid = Dispatch; int cookie; Table().RegisterInterfaceInGlobal(d, ref iid, out cookie); return cookie; }
-    finally { Marshal.Release(d); }
+    IntPtr d = Marshal.GetIDispatchForObject(o), t = Table();
+    try { Guid i = Dispatch; int cookie; Marshal.ThrowExceptionForHR(Slot<RegisterFn>(t, 3)(t, d, ref i, out cookie)); return cookie; }
+    finally { Marshal.Release(t); Marshal.Release(d); }
   }
   public static object Take(int cookie) {
-    var iid = Dispatch; IntPtr d;
-    Table().GetInterfaceFromGlobal(cookie, ref iid, out d);
-    try { return Marshal.GetObjectForIUnknown(d); } finally { Marshal.Release(d); }
+    IntPtr t = Table(), d = IntPtr.Zero;
+    try { Guid i = Dispatch; Marshal.ThrowExceptionForHR(Slot<GetFn>(t, 5)(t, cookie, ref i, out d)); return Marshal.GetObjectForIUnknown(d); }
+    finally { Marshal.Release(t); if (d != IntPtr.Zero) Marshal.Release(d); }
   }
-  public static void Unshare(int cookie) { Table().RevokeInterfaceFromGlobal(cookie); }
+  public static void Unshare(int cookie) {
+    IntPtr t = Table();
+    try { Marshal.ThrowExceptionForHR(Slot<RevokeFn>(t, 4)(t, cookie)); } finally { Marshal.Release(t); }
+  }
 }
 '@
       $script:boxApi = $true
