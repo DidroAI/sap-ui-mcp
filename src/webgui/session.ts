@@ -209,9 +209,58 @@ export function endedText(said: string): string {
   return `The SAP session in this tab has ended: the page says "${said}". Nothing more can be done in it: the user has to log on again (this server never logs on), then call sap_sessions.`;
 }
 
-/** Is the page hidden from Chrome's point of view (a background tab, a minimised window)? */
-export async function hidden(frame: Frame): Promise<boolean> {
-  return frame.evaluate(() => document.visibilityState === "hidden").catch(() => false);
+/**
+ * When each tab stopped answering, while none of its reads has answered since (`WebGuiSession.answer`): the sessions of
+ * all its frames, and the calls that follow, know it.
+ */
+const frozenSince = new WeakMap<Page, number>();
+const thawed = (page: Page) => () => void frozenSince.delete(page);
+
+/** How long a tab known not to answer is asked again at the start of a call, before the call says so (ms). */
+export const FROZEN_PROBE_MS = 3000;
+
+/** When this tab stopped answering; undefined while it answers. */
+export const frozenAt = (page: Page): number | undefined => frozenSince.get(page);
+
+/** What to do about a tab that does not answer. */
+export const FROZEN_NEXT = "Wait for SAP and look again in a minute (sap_look); if the tab stays frozen, ask the user to check it.";
+
+/** How long a tab has not answered, in whole seconds. */
+export const frozenFor = (since: number): number => Math.max(1, Math.round((Date.now() - since) / 1000));
+
+/**
+ * A tab that does not answer: its page holds its script, so no read and no input reaches it. Seen live in the
+ * launchpad (bench M5, 2026-12-22, SAP-235): after a Save or a Post the page waited for SAP's answer and held
+ * everything meanwhile, and SAP never answered. `since`: when it stopped answering.
+ */
+export class TabFrozen extends ActionError {
+  constructor(readonly since: number) {
+    super(`The tab does not answer (no answer for ${frozenFor(since)} s): its page is held (waiting for SAP, or a browser dialog is open in it), and nothing can be read or sent there until it answers. ${FROZEN_NEXT}`);
+  }
+}
+
+/** A read's fallback for a page it could not read; a tab that does not answer is no such page: TabFrozen goes on. */
+export const unlessFrozen =
+  <T>(otherwise: T) =>
+  (e: unknown): T => {
+    if (e instanceof TabFrozen) throw e;
+    return otherwise;
+  };
+
+/**
+ * At the start of a call on a tab known not to answer: one short read (FROZEN_PROBE_MS). TabFrozen when it still does
+ * not answer; nothing to do on a tab that answers.
+ */
+export async function tabAnswers(page: Page, frame: Frame = page.mainFrame()): Promise<void> {
+  const since = frozenSince.get(page);
+  if (since === undefined) return;
+  // An error is an answer too (the page was loaded anew), but not that of a frame that is gone: the page is asked then.
+  const asked = (frame.isDetached() ? page.mainFrame() : frame).evaluate(() => true).then(
+    () => true,
+    () => true,
+  );
+  void asked.then(thawed(page));
+  if (!(await within(asked, FROZEN_PROBE_MS, false))) throw new TabFrozen(since);
 }
 
 /**
@@ -483,13 +532,60 @@ export class WebGuiSession {
   }
 
   /**
+   * A read of the page (or a key given to it), within the time a step may take (`idleTimeoutMs`). A page that does not
+   * answer in that time holds its script: TabFrozen, and the tab is known as frozen until one of its reads answers,
+   * a late one too. An error is no answer: Playwright's own timeouts end in one on a page that holds its script. On a
+   * tab known frozen it fails at once.
+   */
+  answer<T>(p: Promise<T>): Promise<T> {
+    const page = this.page;
+    void p.then(thawed(page), () => {});
+    const since = frozenSince.get(page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    const t0 = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (!frozenSince.has(page)) frozenSince.set(page, t0);
+        reject(new TabFrozen(frozenSince.get(page) ?? t0));
+      }, this.idleTimeoutMs);
+    });
+    return Promise.race([p, late]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * The frame's `evaluate`, within the time of `answer`. Not even sent to a tab known frozen: it would run when the
+   * tab answers again, and a page function may act in the page.
+   */
+  readonly evaluate = ((fn: never, arg?: never) => {
+    const since = frozenSince.get(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    return this.answer(this.frame.evaluate(fn, arg));
+  }) as Frame["evaluate"];
+
+  /** At the start of a call: TabFrozen when the tab is known frozen and still does not answer (`tabAnswers`). */
+  answering(): Promise<void> {
+    return tabAnswers(this.page, this.frame);
+  }
+
+  /**
+   * Keys (or text) given to the page, within the time of `answer`. Never to a tab known frozen: the browser would hold
+   * them and give them to the page when it answers again, a second Save or Post.
+   */
+  async keyboard(use: (k: Page["keyboard"]) => Promise<void>): Promise<void> {
+    const since = frozenSince.get(this.page);
+    if (since !== undefined) throw new TabFrozen(since);
+    await this.answer(use(this.page.keyboard));
+  }
+
+  /**
    * The loading sign, the lock and the event queue, in one round trip; none
    * of them when the page cannot be read. `watch` starts the watch of the
    * queue where there is none yet: only before an input, never after it (an
    * event already in the queue would be missed).
    */
   private state(watch = false): Promise<PageState> {
-    return this.frame.evaluate(pageState, { busy: BUSY, watch, maxMs: QUEUE_MAX_MS }).catch(() => ({ busy: false, locked: undefined, queue: undefined, calm: false }));
+    return this.evaluate(pageState, { busy: BUSY, watch, maxMs: QUEUE_MAX_MS }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
   }
 
   /** Before an input: Web GUI's event queue is watched from here on (see `pageState`). */
@@ -688,22 +784,20 @@ export class WebGuiSession {
    * GUI does not say.
    */
   async locked(): Promise<boolean | undefined> {
-    return this.frame
-      .evaluate(() => {
-        const ls = (window as unknown as { oLS?: { bLocked?: () => unknown } }).oLS;
-        if (typeof ls?.bLocked !== "function") return undefined;
-        try {
-          return ls.bLocked() === true;
-        } catch {
-          return undefined;
-        }
-      })
-      .catch(() => undefined);
+    return this.evaluate(() => {
+      const ls = (window as unknown as { oLS?: { bLocked?: () => unknown } }).oLS;
+      if (typeof ls?.bLocked !== "function") return undefined;
+      try {
+        return ls.bLocked() === true;
+      } catch {
+        return undefined;
+      }
+    }).catch(unlessFrozen(undefined));
   }
 
   /** What the page says when the SAP session in it has ended; "" while it has not (or the page cannot be read). */
   async ended(): Promise<string> {
-    return this.frame.evaluate(extractEnded).catch(() => "");
+    return this.evaluate(extractEnded).catch(unlessFrozen(""));
   }
 
   /**
@@ -839,7 +933,7 @@ export class WebGuiSession {
       this.traffic.openedAt = 0;
       await this.page.bringToFront().catch(() => {});
       await this.pause(Math.max(this.frontMs - since, Math.min(300, this.frontMs)));
-    } else if (await hidden(this.frame)) await this.page.bringToFront().catch(() => {});
+    } else if (await this.evaluate(() => document.visibilityState === "hidden").catch(unlessFrozen(false))) await this.page.bringToFront().catch(() => {});
     this.slow = this.uiScale === 1 ? await this.framesSlow() : false;
     this.quietMs = this.slow ? QUIET_SLOW_MS : this.baseQuietMs;
     // The step before may still be running (it was given up on, or the user started one): input would be lost.
@@ -869,7 +963,7 @@ export class WebGuiSession {
   /** Types a command into the command field and sends it. */
   /** Does a popup block the windows behind it (Web GUI draws a layer over them)? */
   async blocked(): Promise<boolean> {
-    return (await this.frame.locator("#urPopupWindowBlockLayer, #sesTimeoutPopupWindow").filter({ visible: true }).count().catch(() => 0)) > 0;
+    return (await this.answer(this.frame.locator("#urPopupWindowBlockLayer, #sesTimeoutPopupWindow").filter({ visible: true }).count()).catch(unlessFrozen(0))) > 0;
   }
 
   async okCode(command: string): Promise<void> {
@@ -899,7 +993,7 @@ export class WebGuiSession {
       // its Enter sent through the page instead.
       if (await this.okCodeByPage(command)) return;
       // Emptied in the page: an empty fill is a Delete key, which such a tab does not take either.
-      await ok.evaluate((el) => ((el as HTMLInputElement).value = "")).catch(() => {});
+      await this.answer(ok.evaluate((el) => ((el as HTMLInputElement).value = ""))).catch(() => {});
       throw new ActionError(
         `The command field took "${typed}" instead of "${command}", so nothing was sent: the tab takes no keyboard input. Ask the user to reload it (no logon needed: SAP keeps the session), then send the command again.`,
       );
@@ -915,25 +1009,20 @@ export class WebGuiSession {
    */
   async okCodeByPage(command: string): Promise<boolean> {
     const ok = this.frame.locator("#ToolbarOkCode");
-    await this.frame.evaluate(() => window.focus()).catch(() => {});
+    await this.evaluate(() => window.focus()).catch(unlessFrozen(undefined));
     await ok.fill(command).catch(() => {});
     const value = await ok.inputValue().catch(() => "");
     if (value.trim().toLowerCase() !== command.trim().toLowerCase()) return false;
-    await this.roundtrip(
-      () =>
-        ok
-          .evaluate((el) => {
-            (el as HTMLElement).focus();
-            for (const type of ["keydown", "keypress", "keyup"]) {
-              const e = new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13, charCode: type === "keypress" ? 13 : 0 } as KeyboardEventInit);
-              // Older handlers read keyCode / which, which some engines leave 0 on an event made in the page.
-              for (const k of ["keyCode", "which"]) if ((e as unknown as Record<string, number>)[k] !== 13) Object.defineProperty(e, k, { get: () => 13 });
-              el.dispatchEvent(e);
-            }
-          })
-          .catch(() => {}),
-      3000,
-    );
+    const enter = (el: Element) => {
+      (el as HTMLElement).focus();
+      for (const type of ["keydown", "keypress", "keyup"]) {
+        const e = new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13, charCode: type === "keypress" ? 13 : 0 } as KeyboardEventInit);
+        // Older handlers read keyCode / which, which some engines leave 0 on an event made in the page.
+        for (const k of ["keyCode", "which"]) if ((e as unknown as Record<string, number>)[k] !== 13) Object.defineProperty(e, k, { get: () => 13 });
+        el.dispatchEvent(e);
+      }
+    };
+    await this.roundtrip(() => this.answer(ok.evaluate(enter)).catch(() => {}), 3000);
     return this.started;
   }
 
@@ -945,19 +1034,17 @@ export class WebGuiSession {
   async closeSuggestions(): Promise<void> {
     const list = this.frame.locator("[role='listbox'],.lsListbox,[ct='LIB']").filter({ visible: true });
     await closeTypeAhead({
-      shown: async () => (await list.count().catch(() => 0)) > 0,
-      focused: () => this.frame.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? "").catch(() => ""),
+      shown: async () => (await this.answer(list.count()).catch(unlessFrozen(0))) > 0,
+      focused: () => this.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? "").catch(unlessFrozen("")),
       tab: async () => {
-        await this.page.keyboard.press("Tab");
+        await this.keyboard((k) => k.press("Tab"));
         await this.pause(150);
       },
       focus: (id) =>
-        this.frame
-          .evaluate((id) => {
-            const e = document.getElementById(id);
-            if (e && document.activeElement !== e) e.focus();
-          }, id)
-          .catch(() => {}),
+        this.evaluate((id) => {
+          const e = document.getElementById(id);
+          if (e && document.activeElement !== e) e.focus();
+        }, id).catch(unlessFrozen(undefined)),
     });
   }
 
@@ -967,13 +1054,11 @@ export class WebGuiSession {
    */
   async pressKey(key: string): Promise<string> {
     if (this.frame !== this.page.mainFrame())
-      await this.frame
-        .evaluate(() => {
-          if (!document.hasFocus()) window.focus();
-        })
-        .catch(() => {});
-    const sent = /(^|\+)Control\+/.test(key) && (await this.frame.evaluate(macPage).catch(() => false)) ? macKey(key) : key;
-    await this.page.keyboard.press(sent);
+      await this.evaluate(() => {
+        if (!document.hasFocus()) window.focus();
+      }).catch(unlessFrozen(undefined));
+    const sent = /(^|\+)Control\+/.test(key) && (await this.evaluate(macPage).catch(unlessFrozen(false))) ? macKey(key) : key;
+    await this.keyboard((k) => k.press(sent));
     return sent;
   }
 }

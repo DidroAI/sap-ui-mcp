@@ -42,7 +42,7 @@ import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, 
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
-import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
+import { FROZEN_NEXT, frozenAt, frozenFor, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
 export { look } from "./screen.js";
@@ -53,12 +53,15 @@ export { look } from "./screen.js";
  * refuses (ActionError). A screen that cannot be read cannot be ruled safe.
  */
 export async function assess(session: WebGuiSession, action: Action): Promise<Assessment> {
+  await session.answering();
   let screen: ScreenRead;
   try {
     screen = await lookRead(session);
   } catch (e) {
+    // A tab that does not answer is said as that: nothing can be judged or sent there.
+    if (e instanceof TabFrozen) throw e;
     // Still never a logon screen, even one that could not be read out.
-    if ((await session.frame.evaluate(extractFacts).catch(() => undefined))?.logon === true) throw new ActionError(LOGON_REFUSAL);
+    if ((await session.evaluate(extractFacts).catch(() => undefined))?.logon === true) throw new ActionError(LOGON_REFUSAL);
     return unreadable(e);
   }
   if (screen.facts?.logon) throw new ActionError(LOGON_REFUSAL);
@@ -67,7 +70,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
   try {
     let view = screen.text;
     const { menus, focus } = await guardFacts(session, action.do === "key" || action.do === "okcode");
-    const facts = screen.facts ?? (await session.frame.evaluate(extractFacts));
+    const facts = screen.facts ?? (await session.evaluate(extractFacts));
     // Enter on a question popup is never sent, with writing on or off: the answer lists the popup's answers.
     if (action.do === "key") {
       const raw = facts.mac ? controlOfMac(action.key ?? action.value) : (action.key ?? action.value);
@@ -93,7 +96,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     let cell = tab ? null : cellIn(String(action.id ?? "").trim());
     // A cell named by its own id alone (ctxtMEPO1211-BANFN[31,0]): its table is the one the page holds it in.
     if (unseen && !tab && !cell && /\[\d+,\d+\]$/.test(String(action.id ?? "").trim())) {
-      const found = await session.frame.evaluate(markControl, String(action.id).trim()).catch(() => "");
+      const found = await session.evaluate(markControl, String(action.id).trim()).catch(() => "");
       if (typeof found !== "string" && isTableCell(found.sid)) cell = cellIn(found.sid);
     }
     const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
@@ -111,8 +114,8 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // A control the view does not list may still exist in the page (markControl looks wider).
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
-      const found = await session.frame.evaluate(markControl, String(action.id)).catch(() => "unreadable");
-      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view), 0.5));
+      const found = await session.evaluate(markControl, String(action.id)).catch(unlessFrozen("unreadable"));
+      if (typeof found === "string" && !(await session.evaluate(menuRowOpen, String(action.id)).catch(unlessFrozen("")))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view), 0.5));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
     if (tab) return { ...verdict, resolved: tab };
@@ -143,9 +146,9 @@ export const VALUE_HELP_MS = 1500;
  */
 async function valueHelpDrawn(session: WebGuiSession, top: number, said: string): Promise<void> {
   const t0 = Date.now();
-  const sbar = () => session.frame.evaluate(statusText).catch(() => "");
+  const sbar = () => session.evaluate(statusText).catch(() => "");
   while (Date.now() - t0 < VALUE_HELP_MS) {
-    if ((await session.frame.evaluate(topWindowOpen).catch(() => top + 1)) > top) return;
+    if ((await session.evaluate(topWindowOpen).catch(() => top + 1)) > top) return;
     if ((await sbar()) !== said) return;
     // sentLate looks for a request for a moment, and waits for its answer when one left.
     await session.sentLate(session.posts);
@@ -381,7 +384,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     // The viewer alone: its text whole (the view of the screen holds the start of it).
     const v = (await viewerFrames(session)).find((x) => x.sid === sid);
     if (v) {
-      const r = await readViewer(v.frame, VIEWER_TEXT_WHOLE);
+      const r = await readViewer(session, v.frame, VIEWER_TEXT_WHOLE);
       const head = block.split("\n").filter((l) => !l.startsWith("  "));
       const at = head.findIndex((l) => l.startsWith(`${sid}  `));
       block = [...head.slice(0, at + 1), ...r.text, ...head.slice(at + 1)].join("\n");
@@ -427,25 +430,32 @@ class WindowRestored extends Error {}
 const RESTORED_LOOK = "The browser window was minimised; it is shown again now, but the action did not go through. Look at the screen (sap_look), then act again.";
 
 async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
-  await checkBeforeAct(session);
   const posts0 = session.allPosts;
   const w0 = Date.now();
-  // A step an earlier action gave up on is still running: said at once, not after waiting for it (running.ts).
-  const busy = stillRunning(session, await session.locked().catch(() => undefined));
-  if (busy) throw new ActionError(busy);
-  await session.wake();
-  session.timing.wake = Date.now() - w0;
-  // A long step (a report started with F8) can be given more time: "timeout" in seconds.
+  // The action as the answer names it, by the id it acts on once that is known.
+  let label = actionLabel(a);
+  // The action has started to act on the page (`run`): a tab that stops answering from here on may have taken it.
+  let given = false;
+  // A long step (a report started with F8) can be given more time: "timeout" in seconds. It bounds every read of the
+  // page in this action too (session.ts `answer`).
   const t = Number(a.timeout);
   session.idleTimeoutMs = Number.isFinite(t) && t > 0 ? Math.min(Math.round(t * 1000), MAX_IDLE_TIMEOUT_MS) : IDLE_TIMEOUT_MS;
-  session.unsettled = false;
-  session.lingered = undefined;
-  // A type-ahead list left open by the field typed into before covers what is below it.
-  // Escape closes it itself, and only it (see the "key" action).
-  if (a.do !== "set" && !isEscape(a)) await session.closeSuggestions().catch(() => {});
-  // A list that Tab left open (S/4's input history) would take the key itself: Enter would pick an earlier entry.
-  if (a.do === "key" && !isEscape(a)) await closeList(session).catch(() => false);
   try {
+    // A tab known not to answer is asked once, briefly: nothing is given to it while it does not answer (SAP-235).
+    await session.answering();
+    await checkBeforeAct(session);
+    // A step an earlier action gave up on is still running: said at once, not after waiting for it (running.ts).
+    const busy = stillRunning(session, await session.locked().catch(unlessFrozen(undefined)));
+    if (busy) throw new ActionError(busy);
+    await session.wake();
+    session.timing.wake = Date.now() - w0;
+    session.unsettled = false;
+    session.lingered = undefined;
+    // A type-ahead list left open by the field typed into before covers what is below it.
+    // Escape closes it itself, and only it (see the "key" action).
+    if (a.do !== "set" && !isEscape(a)) await session.closeSuggestions().catch(() => {});
+    // A list that Tab left open (S/4's input history) would take the key itself: Enter would pick an earlier entry.
+    if (a.do === "key" && !isEscape(a)) await closeList(session).catch(() => false);
     // The id as the screen holds it now: a handle becomes its full id, one that names several controls is refused.
     const named = a.id !== undefined && String(a.id).trim() && !isMenuPath(String(a.id));
     let mark = session.posts;
@@ -475,6 +485,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       mark = session.posts;
       markAll = session.allPosts;
     }
+    label = actionLabel(resolved);
+    given = true;
     const done = await run(session, resolved).then((d) => (sideways ? appendNote(d, sideways) : d)).catch((e: unknown) => {
       // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
       if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
@@ -509,7 +521,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // A press SAP answered with Cancel's question ("Cancel editing of properties?", GitHub #80): said instead of "pressed".
     // Read again only when a window opened above the pressed button's.
     const asked =
-      a.do === "press" && before && session.posts !== mark && (await session.frame.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
+      a.do === "press" && before && session.posts !== mark && (await session.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
         ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
         : undefined;
     // A row of a value help that takes none (its OK greyed out): said now, not after Enter or OK has failed (SAP-158).
@@ -548,8 +560,23 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     }
     if (session.unsettled) note = `${note}\n(Web GUI still showed its loading sign when the server stopped waiting: the step may not be over. If the screen below is not what the step should lead to, look again in a moment.)`;
     else if (session.lingered !== undefined) note = `${note}\n${lingeredNote(session.lingered)}`;
+    // A read after the step ran out of time (and was let go): the tab stopped answering after the step was sent.
+    const since = frozenAt(session.page);
+    if (since !== undefined) throw new TabFrozen(since);
     return note;
   } catch (e) {
+    // An input that timed out (Playwright's error, not the server's): the page may have taken it and stopped answering
+    // (a key whose handler holds the page). Asked once, within the action's time: "did not go through" would be untrue.
+    if (given && !(e instanceof ActionError) && frozenAt(session.page) === undefined) await session.locked().catch(() => undefined);
+    // The tab stopped answering (SAP-235): what was sent, and that it is not to be sent again. Whatever failed meanwhile
+    // (a click that timed out) failed for that reason.
+    const since = e instanceof TabFrozen ? e.since : frozenAt(session.page);
+    if (since !== undefined) {
+      const requested = session.allPosts > posts0;
+      // The step may still be running when the tab answers again: the next action is told so (running.ts).
+      if (given) gaveUpOn(session, label, w0);
+      throw new ActionError(frozenText(label, since, given, requested));
+    }
     // SAP outlasted the wait: the step goes on, and the next action is told so without waiting (running.ts).
     if (e instanceof ActionError && e.message.startsWith(GAVE_UP)) {
       gaveUpOn(session, actionLabel(a), w0);
@@ -590,6 +617,27 @@ async function dateField(session: WebGuiSession, sid: string): Promise<string | 
   const dated = /\d/.test(value) && dateFormatOf(`"${value}"`) !== undefined;
   return dated || /DAT|DATE|DATUM/i.test(lastSegment(sid)) || /\bdate\b|datum|\bdt\b/i.test(line.split("  ")[2] ?? "") ? format : undefined;
 }
+
+/**
+ * The answer of an action on a tab that stopped answering (SAP-235): what was sent, and what to do. `given`: the action
+ * had started to act on the page; `requested`: a request of the page left for SAP since it started.
+ */
+export function frozenText(label: string, since: number, given: boolean, requested: boolean): string {
+  const n = frozenFor(since);
+  if (!given) return `The tab does not answer (no answer for ${n} s), so ${label} was not sent. ${FROZEN_NEXT}`;
+  const what = requested ? `${label} was sent, and its request went to SAP; then the tab stopped answering (no answer for ${n} s)` : `The tab stopped answering while ${label} ran (no answer for ${n} s): whether SAP got it is not known`;
+  return `${what}. If it saves or posts, it may have saved: do not send it again. ${FROZEN_NEXT}`;
+}
+
+/**
+ * A click that timed out falls back to the event sent in the page only when no request left since and the tab answers:
+ * a request that left may be the click's, taken by a tab that froze after it (SAP-235), and a second event would send
+ * the step twice.
+ */
+const unlessSent =
+  (session: WebGuiSession, before: number, fallback: () => Promise<void>) =>
+  (e: unknown): Promise<void> =>
+    session.allPosts > before || frozenAt(session.page) !== undefined ? Promise.reject(e) : fallback();
 
 /** An action in a few words, for a message about it: `key 8`, `press wnd[0]/tbar[1]/btn[8]`, `okcode /nVA05`. */
 function actionLabel(a: Action): string {
@@ -681,7 +729,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
   const id = String(a.id ?? "");
   const client = /^browser\/btn\[(\d+)\]$/.exec(id.trim());
   if (client && (a.do === "press" || a.do === "click")) {
-    const text = await session.frame.evaluate(clickClientButton, Number(client[1])).catch(() => "");
+    const text = await session.evaluate(clickClientButton, Number(client[1])).catch(unlessFrozen(""));
     if (!text) throw new ActionError(`No button ${id} on this screen: Web GUI's dialog is gone or has fewer buttons. Look at the screen.`);
     await session.page.waitForLoadState("domcontentloaded").catch(() => {});
     await session.page.waitForTimeout(300);
@@ -723,7 +771,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const asked = a.key ?? a.value;
       const k = vkey(asked);
       // On macOS Meta (Cmd) is SAP's Ctrl: a popup's button for Meta+F12 is the one for Ctrl+F12 (keys.ts controlOfMac).
-      const raw = typeof asked === "string" && /meta/i.test(asked) && (await session.frame.evaluate(macPage).catch(() => false)) ? controlOfMac(asked) : asked;
+      const raw = typeof asked === "string" && /meta/i.test(asked) && (await session.evaluate(macPage).catch(() => false)) ? controlOfMac(asked) : asked;
       // In a popup, SAP binds toolbar button btn[N] to virtual key N ("Continue (Enter)" is btn[0]).
       // Pressing that button works whether or not the keyboard focus is in the popup. A key spelled
       // ("F8", "Escape") is its number, as the guard takes it (assess.ts `popupButton`).
@@ -731,7 +779,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (k === "Escape") {
         // A menu or a list is open above the screen: Escape closes it, as for a person, and SAP gets
         // nothing. Pressing the window's Cancel button instead left the transaction with the menu open.
-        const overlay = await session.frame.evaluate(openOverlay).catch(() => "" as const);
+        const overlay = await session.evaluate(openOverlay).catch(() => "" as const);
         if (overlay) {
           const what = overlay === "list" ? "list" : "menu";
           // Escape closes one level of a menu (a submenu, then the menu): pressed until nothing is left open.
@@ -739,13 +787,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           for (let i = 0; i < 3 && still; i++) {
             await session.roundtrip(() => session.pressKey("Escape"), 800);
             if (session.started) break;
-            still = await session.frame.evaluate(openOverlay).catch(() => "" as const);
+            still = await session.evaluate(openOverlay).catch(() => "" as const);
           }
           // The menu bar's menu can keep its top level open (the focus was in the submenu that closed): its Menu button closes it.
           if (still === "menubar" && !session.started) {
             await session.frame.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
             await session.page.waitForTimeout(session.uiWait(150));
-            still = await session.frame.evaluate(openOverlay).catch(() => "" as const);
+            still = await session.evaluate(openOverlay).catch(() => "" as const);
           }
           if (session.started) return `key ${k} (a ${what} was open: Escape went to it)`;
           if (still) throw new ActionError(`Escape did not close the open ${what}. Nothing else was pressed: look at the screen.`);
@@ -772,7 +820,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (n !== undefined) {
         const f = session.frame;
-        const top = await f.evaluate(topWindowOpen);
+        const top = await session.evaluate(topWindowOpen);
         // Cancel (12) on the main window is its Cancel button: the browser's Escape in a field typed into
         // only takes the typing back, and sends SAP nothing. Save (11) is its Save button: Chrome can keep
         // Ctrl+S for itself (live 2026-11-25: the key did nothing, the button saved).
@@ -865,7 +913,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       let scrolled = "";
       if (notOnScreen(r) && a.row !== undefined && a.node === undefined) {
         // A row past the end is said so before anything moves.
-        const here = await f.evaluate(scrollControl, { sid: id, to: "here" }).catch(() => "");
+        const here = await session.evaluate(scrollControl, { sid: id, to: "here" }).catch(() => "");
         if (typeof here !== "string" && a.row >= here.total) throw new ActionError(`row ${a.row}: the list has ${here.total} rows (0 to ${here.total - 1}).`);
         // The row is not drawn: scroll it into view first, as a person would.
         ({ r, scrolled } = await markScrolled(session, id, a.row, markRow, target, r));
@@ -897,7 +945,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         // Not open: the line below it is not deeper (or there is none). Whether it has children the page does not say.
         if (before?.state === "?" && before.shut && a.how === "collapse") return `node ${node} is not expanded (this page does not show whether it has children): nothing changed${scrolled}`;
         if (before && before.state === (a.how === "expand" ? "-" : "+")) return `node ${node} is already ${a.how === "expand" ? "expanded" : "collapsed"}: nothing changed${scrolled}`;
-        if (before?.state === "?" && !(await f.locator("[data-sap-act='expander']").count()))
+        if (before?.state === "?" && !(await session.answer(f.locator("[data-sap-act='expander']").count())))
           throw new ActionError(`node ${node}: this page shows neither its expand state nor an expander to click. Double-click it ({"do":"tree","id":"${id}","node":"${node}","how":"double"}), or select it and use the screen's Expand button.`);
       }
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
@@ -910,14 +958,15 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const how = a.how ?? (item ? "select" : "double");
       const cell = f.locator("[data-sap-act='cell']").first();
       await cell.scrollIntoViewIfNeeded().catch(() => {});
+      const sent0 = session.allPosts;
       await session.roundtrip(async () => {
         if (how === "expand" || how === "collapse") {
           const exp = f.locator("[data-sap-act='expander']");
-          if (await exp.count()) await exp.first().click();
+          if (await session.answer(exp.count())) await exp.first().click();
           else await cell.click();
-        } else if (how === "double") await cell.dblclick({ timeout: 5000 }).catch(() => cell.dispatchEvent("dblclick"));
+        } else if (how === "double") await cell.dblclick({ timeout: 5000 }).catch(unlessSent(session, sent0, () => cell.dispatchEvent("dblclick")));
         else if (how === "context") await cell.click({ button: "right", timeout: 5000 });
-        else await cell.click({ timeout: 5000 }).catch(() => cell.dispatchEvent("click"));
+        else await cell.click({ timeout: 5000 }).catch(unlessSent(session, sent0, () => cell.dispatchEvent("click")));
       }, 1200);
       if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
       // A column and no row: the column's header was clicked (it selects the column, for the toolbar's sort or total).
@@ -1083,9 +1132,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (!FIELD_TYPES.has(c.type) && c.type !== "GuiComboBox" && !isListInput(c)) throw new ActionError(`${c.sid} is ${aTypeName(c.type)}: value help works on fields.`);
       await loc.focus();
       {
-        const top = await session.frame.evaluate(topWindowOpen).catch(() => 0);
-        const said = await session.frame.evaluate(statusText).catch(() => "");
-        await session.roundtrip(() => page.keyboard.press("F4"));
+        const top = await session.evaluate(topWindowOpen).catch(() => 0);
+        const said = await session.evaluate(statusText).catch(() => "");
+        await session.roundtrip(() => session.pressKey("F4"));
         if (session.started) await valueHelpDrawn(session, top, said);
       }
       return `value help on ${c.sid}`;
@@ -1261,9 +1310,9 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
   const full = menuSid(id) ?? id;
   const parts = full.split("/").slice(2);
   const sids = parts.map((_, i) => `wnd[0]/mbar/${parts.slice(0, i + 1).join("/")}`);
-  const isOpen = async (sid: string) => !!(await f.evaluate(menuRowOpen, sid).catch(() => ""));
+  const isOpen = async (sid: string) => !!(await session.evaluate(menuRowOpen, sid).catch(() => ""));
   // An entry the menu bar does not have is said at once (the templates behind the Menu button list every entry).
-  const known = await f.evaluate(extractMenus).catch(() => []);
+  const known = await session.evaluate(extractMenus).catch(() => []);
   if (known.length && !known.some((m) => m.sid === full) && !(await isOpen(full)))
     throw new ActionError(`No menu entry "${id}" on this screen. {"id":"mbar"} with sap_look lists every entry of the menu bar with its path.`);
   // An entry SAP greys out (or one below a greyed-out menu) takes no click: said at once, and the menu is not opened.
@@ -1285,11 +1334,11 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
     }
     const row = f.locator(cssId(sid, "tr")).filter({ visible: true }).first();
     // Greyed out, and only the drawn menu says so: nothing is clicked, and the menu is closed again (left open it covers the screen).
-    const dead = await row.evaluate((tr) => tr.getAttribute("aria-disabled") === "true" || /\burMnuRowDsbl\b/.test(tr.className)).catch(() => false);
+    const dead = await session.answer(row.evaluate((tr) => tr.getAttribute("aria-disabled") === "true" || /\burMnuRowDsbl\b/.test(tr.className))).catch(() => false);
     const failed = dead ? new ActionError(greyedOut(`menu entry ${sid}`)) : await row.click({ timeout: MENU_ROW_MS }).then(() => undefined, (e: unknown) => e);
     if (failed) {
-      for (let k = 0; k < 3 && (await f.evaluate(openOverlay).catch(() => "")); k++) await session.pressKey("Escape").catch(() => {});
-      if (await f.evaluate(openOverlay).catch(() => "")) await f.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
+      for (let k = 0; k < 3 && (await session.evaluate(openOverlay).catch(() => "")); k++) await session.pressKey("Escape").catch(() => {});
+      if (await session.evaluate(openOverlay).catch(() => "")) await f.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
       throw failed instanceof ActionError ? failed : new ActionError(`Menu entry ${sid} could not be clicked (${(failed instanceof Error ? failed.message : String(failed)).split("\n")[0]}). Nothing was chosen, and the menu was closed again. {"id":"mbar"} with sap_look lists the entries.`);
     }
     if (!last) await session.page.waitForTimeout(session.uiWait(100));
@@ -1298,19 +1347,19 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
   // to wait for (on S/4HANA 2025 that wait lasted its 5 s). Any other entry sends its request at once.
   let submenu = false;
   for (let k = 0; k < 8 && session.posts === before && !submenu; k++) {
-    submenu = await f.evaluate(submenuOpen, full).catch(() => false);
+    submenu = await session.evaluate(submenuOpen, full).catch(() => false);
     if (!submenu) await session.page.waitForTimeout(session.uiWait(100));
   }
   await session.waitRoundtrip(submenu ? 300 : SURE_START_MS, before);
   // An entry with a submenu only opens it: its entries are in the view now, each with its path.
-  if (session.posts === before && (await isOpen(full)) && (await f.evaluate(submenuOpen, full).catch(() => false)))
+  if (session.posts === before && (await isOpen(full)) && (await session.evaluate(submenuOpen, full).catch(() => false)))
     return `menu ${full} opened: its entries are in the view, choose one by its id (the menu stays open until then or Escape; ${NOTHING_TO_SAP}`;
   return `menu ${full}`;
 }
 
 /** Clicks the x in the title of the popup in front and waits for the round trip; false when it has none. */
 async function closeWindow(session: WebGuiSession): Promise<boolean> {
-  if (!(await session.frame.evaluate(markWindowClose).catch(() => false))) return false;
+  if (!(await session.evaluate(markWindowClose).catch(unlessFrozen(false)))) return false;
   await session.roundtrip(() => session.frame.locator("[data-sap-act='close']").first().click({ timeout: 3000 }), SURE_START_MS);
   return true;
 }
@@ -1338,7 +1387,7 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
   // click that was only late makes the second one close the menu again (the button is a toggle): the row was
   // seen open and is gone when it is clicked (measured: 1 choice of 14). Then the menu is opened again.
   const row = `${hit.dom}-menuItem`;
-  const rowOpen = async () => !!(await session.frame.evaluate(menuRowOpen, row).catch(() => ""));
+  const rowOpen = async () => !!(await session.evaluate(menuRowOpen, row).catch(() => ""));
   let chosen = false;
   for (let round = 0; round < 3 && !chosen; round++) {
     let open = await rowOpen();
@@ -1360,7 +1409,7 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
     });
   }
   if (!chosen) {
-    if (await session.frame.evaluate(openOverlay).catch(() => "")) await session.page.keyboard.press("Escape");
+    if (await session.evaluate(openOverlay).catch(() => "")) await session.pressKey("Escape");
     throw new ActionError(`the menu of search helps of ${sid} did not open, so nothing was chosen. Look at the screen.`);
   }
   return `chose search help "${hit.text}"`;
@@ -1471,7 +1520,7 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   let r = await evalLs(session, markRow, target);
   let scrolled = "";
   if (notOnScreen(r)) {
-    const here = await f.evaluate(scrollControl, { sid: id, to: "here" }).catch(() => "");
+    const here = await session.evaluate(scrollControl, { sid: id, to: "here" }).catch(() => "");
     if (typeof here !== "string" && row >= here.total) throw new ActionError(`row ${row}: the list has ${here.total} rows (0 to ${here.total - 1}).`);
     ({ r, scrolled } = await markScrolled(session, id, row, markRow, target, r));
   }
@@ -1480,12 +1529,14 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   const input = cell.locator("input:not([type=hidden]),textarea").first();
   const where = `row ${row} column ${a.col} of ${id}`;
   const probe = () =>
-    input
-      .evaluate((e) => {
-        const i = e as HTMLInputElement;
-        const frame = e.closest(".lsField")?.className ?? "";
-        return { type: i.type, locked: i.readOnly || i.disabled || /lsField--(readonly|disabled)\b/.test(typeof frame === "string" ? frame : "") };
-      }, undefined, { timeout: 1000 })
+    session
+      .answer(
+        input.evaluate((e) => {
+          const i = e as HTMLInputElement;
+          const frame = e.closest(".lsField")?.className ?? "";
+          return { type: i.type, locked: i.readOnly || i.disabled || /lsField--(readonly|disabled)\b/.test(typeof frame === "string" ? frame : "") };
+        }, undefined, { timeout: 1000 }),
+      )
       .catch(() => undefined);
   let state = await probe();
   // A cell SAP marks for input ({2:'EDIT'...}) that draws no input yet: S/4 Web GUI opens a cell's editor on a click
@@ -1495,9 +1546,10 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   const opens = (td: Element) =>
     /^\{2:'EDIT'/.test(td.getAttribute("data-ls") ?? "") &&
     !td.querySelector("[ct^='C_'],[ct^='R_'],[class*='lsCheckBox'],[class*='lsRadioButton'],input[type=checkbox],input[type=radio]");
-  if (!state && (await cell.evaluate(opens).catch(() => false))) {
+  if (!state && (await session.answer(cell.evaluate(opens)).catch(() => false))) {
     await cell.scrollIntoViewIfNeeded().catch(() => {});
-    await session.roundtrip(() => cell.click({ timeout: 5000 }).catch(() => cell.dispatchEvent("click")), 1200);
+    const sent0 = session.allPosts;
+    await session.roundtrip(() => cell.click({ timeout: 5000 }).catch(unlessSent(session, sent0, () => cell.dispatchEvent("click"))), 1200);
     if ((await evalLs(session, markRow, target)) === "ok") state = await probe();
   }
   if (!state) throw new ActionError(`${where} does not take input: it shows a value only. The grid's line names the columns whose cells take input, if it has any.`);
@@ -1539,16 +1591,16 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const viewers = await viewerFrames(session);
   const v = viewers.find((x) => id.startsWith(`${x.sid}/`)) ?? viewers[0];
   if (!v || !n) throw new ActionError(`no HTML viewer control ${id}`);
-  const { frames } = await readViewer(v.frame); // numbers the controls as the view did
+  const { frames } = await readViewer(session, v.frame); // numbers the controls as the view did
   const hit = frames.find((x) => Number(n) >= x.from && Number(n) <= x.to);
   if (!hit) throw new ActionError(`no HTML viewer control ${id}`);
   const loc = hit.frame.locator(`[data-sap-html="${n}"]`);
-  const { tag, type } = await loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" }));
+  const { tag, type } = await session.answer(loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" })));
   const refusal = htmlRefusal(a.do, tag, type, id);
   if (refusal) throw new ActionError(refusal);
   if (a.do === "combo" && a.key === undefined && a.value === undefined) {
     // No key: the entries, and nothing is chosen (the guard rates it a read), as for a dropdown of the SAP screen.
-    const entries = await loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`));
+    const entries = await session.answer(loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`)));
     return entries.length ? `${id} has ${entries.length} entries: ${entries.join(", ")}` : `${id} has no entries`;
   }
   const before = session.posts;

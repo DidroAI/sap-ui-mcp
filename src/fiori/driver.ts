@@ -28,6 +28,7 @@ import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
+import { tabAnswers } from "../webgui/session.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
@@ -1020,7 +1021,8 @@ export class FioriDriver implements Driver {
     const i = await pageInfo(this.page);
     // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
     const inner = i.system ? undefined : await this.innerSystems();
-    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner);
+    // A tab whose page does not answer gives no title either (SAP-235).
+    this.info = sessionOf({ id: this.tab.id, title: await within(this.page.title(), 3000, this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner);
     return this.info;
   }
 
@@ -1190,7 +1192,13 @@ export class FioriDriver implements Driver {
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         const left = Math.max(1500, timeoutMs - (Date.now() - t0));
-        const r = await f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        // ui5Idle answers within `left`; a frame whose page holds its script never does (a Web GUI app's Save, SAP-235).
+        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        const r = await within(asked, left + 5000, "the page did not answer");
+        if (r === "the page did not answer") {
+          note = r;
+          continue;
+        }
         if (r === "no UI5") {
           if (f !== this.page.mainFrame()) await f.waitForLoadState("load", { timeout: Math.min(left, 20_000) }).catch(() => {});
           continue;
@@ -1247,6 +1255,8 @@ export class FioriDriver implements Driver {
     return this.phases.time(
       "look",
       async () => {
+        // A tab a Web GUI app in it left frozen is asked once, briefly: said at once while it still does not answer (SAP-235).
+        await tabAnswers(this.page);
         // A plain look (the screen, compact or full) on a page that has not changed since it was read: that read.
         const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? "compact" : "full";
         const seen = kind ? this.seen.get(kind) : undefined;
@@ -1326,9 +1336,11 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      let r = await this.phases.time("read", () => f
+      // A frame whose page holds its script never answers (SAP-235): read for as long as an idle wait, at most.
+      const timeout = `[frame error] the frame did not answer within ${Math.round(this.options.idleTimeoutMs / 1000)} s`;
+      let r = await this.phases.time("read", () => within(f
         .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
-        .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`));
+        .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`), this.options.idleTimeoutMs, timeout));
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172). Not for a read
@@ -1667,6 +1679,7 @@ export class FioriDriver implements Driver {
   }
 
   private async assessNow(action: Action, options: AssessOptions): Promise<Assessment> {
+    await tabAnswers(this.page);
     await this.refuseLogon();
     const a = await this.assessHere(action, options);
     return action.do === "open" ? a : this.refuseUnsureStart(a);
@@ -2002,6 +2015,8 @@ export class FioriDriver implements Driver {
 
   private async actNow(action: Action): Promise<string> {
     this.inPage = false;
+    // Nothing is given to a tab known not to answer (SAP-235).
+    await tabAnswers(this.page);
     // A step of the session's own may move it to another object or draft: the hand-over of Edit or Create is over. A
     // draft of that app on screen before the step is the one the user opened for it: claimed first.
     if (this.handedOver && !STAYS.has(action.do) && !(action.do === "key" && keyOf(action)?.risk === "read")) {

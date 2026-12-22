@@ -9,7 +9,7 @@ import { closestText, lastSegment } from "../core/ids.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
 import { focusListOwner, listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
-import type { WebGuiSession } from "./session.js";
+import { unlessFrozen, type WebGuiSession } from "./session.js";
 
 /**
  * How long to wait for the request of a step that always sends one (a
@@ -29,7 +29,7 @@ export const SURE_START_MS = 5000;
  */
 export async function evalLs<A, R>(session: WebGuiSession, fn: (arg: A) => R, arg: A): Promise<R> {
   // One round trip: the normalisation and the function in one expression (each was an evaluate of its own).
-  return session.frame.evaluate(withLs(fn, arg)) as Promise<R>;
+  return session.evaluate(withLs(fn, arg)) as Promise<R>;
 }
 
 /** The expression evalLs runs: normalizeLsdata (its failure ignored), then `fn(arg)`. Page functions close over nothing, so their source runs as it is. */
@@ -76,10 +76,10 @@ export function freePoint(el: Element): { x: number; y: number } | null {
  * shows (`freePoint`) when its middle is covered; otherwise they are
  * Playwright's own.
  */
-function onFreePoint(loc: Locator): Locator {
+function onFreePoint(session: WebGuiSession, loc: Locator): Locator {
   const at = async <T extends { position?: { x: number; y: number } }>(options?: T): Promise<T | undefined> => {
     if (options?.position) return options;
-    const position = await loc.evaluate(freePoint, undefined, { timeout: 1000 }).catch(() => null);
+    const position = await session.answer(loc.evaluate(freePoint, undefined, { timeout: 1000 })).catch(() => null);
     return position ? ({ ...(options ?? {}), position } as T) : options;
   };
   const click = loc.click.bind(loc);
@@ -109,7 +109,7 @@ export async function checkedNow(session: WebGuiSession, sid: string): Promise<b
 }
 
 /** The marked control: what `locate`, `markExactly` and the page functions marked last. */
-export const marked = (session: WebGuiSession): Locator => onFreePoint(session.frame.locator("[data-sap-act]").first());
+export const marked = (session: WebGuiSession): Locator => onFreePoint(session, session.frame.locator("[data-sap-act]").first());
 
 /**
  * Clicks a control whose click sends a request (a button, a tab) and waits
@@ -136,7 +136,7 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
     // A field's list of earlier entries (S/4: input history) opens a moment after typing and covers the
     // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed
     // first, but only when it covers this control: an Escape SAP gets is Cancel (SE38 popup, GitHub #80).
-    if (await session.frame.evaluate(listOverMarked).catch(() => false)) await closeListOver(session);
+    if (await session.evaluate(listOverMarked).catch(unlessFrozen(false))) await closeListOver(session);
     const before = session.posts;
     const beforeAll = session.allPosts;
     try {
@@ -173,10 +173,10 @@ const listCovers = (e: unknown): boolean => {
 
 /** Closes an open list over the screen with Escape, which the list takes (SAP gets nothing). True when one was open and closed. */
 export async function closeList(session: WebGuiSession): Promise<boolean> {
-  if ((await session.frame.evaluate(openOverlay).catch(() => "")) !== "list") return false;
+  if ((await session.evaluate(openOverlay).catch(() => "")) !== "list") return false;
   await session.pressKey("Escape").catch(() => {});
   await session.page.waitForTimeout(session.uiWait(150));
-  return (await session.frame.evaluate(openOverlay).catch(() => "")) !== "list";
+  return (await session.evaluate(openOverlay).catch(() => "")) !== "list";
 }
 
 /**
@@ -186,7 +186,7 @@ export async function closeList(session: WebGuiSession): Promise<boolean> {
  */
 async function closeListOver(session: WebGuiSession): Promise<boolean> {
   if (await closeList(session)) return true;
-  if (!(await session.frame.evaluate(focusListOwner).catch(() => false))) return false;
+  if (!(await session.evaluate(focusListOwner).catch(() => false))) return false;
   return closeList(session);
 }
 
@@ -272,12 +272,12 @@ export async function setTokenField(session: WebGuiSession, c: MarkedControl, va
   const field = session.frame.locator(cssId(c.dom)).first();
   const tokens = field.locator("[ct='TOKEN']");
   await session.closeSuggestions();
-  for (let i = 0; i < 20 && (await tokens.count()) > 0; i++) {
+  for (let i = 0; i < 20 && (await session.answer(tokens.count())) > 0; i++) {
     await tokens.last().click({ timeout: 3000 });
-    await session.page.keyboard.press("Backspace");
+    await session.pressKey("Backspace");
     await session.page.waitForTimeout(session.uiWait(150));
   }
-  if ((await tokens.count()) > 0) throw new ActionError(`${c.sid} still holds its old value: it could not be removed. Look at the screen.`);
+  if ((await session.answer(tokens.count())) > 0) throw new ActionError(`${c.sid} still holds its old value: it could not be removed. Look at the screen.`);
   for (let i = 0; i < 40; i++) {
     const now = await evalLs(session, markControl, c.sid).catch(() => "gone");
     if (isExactly(now, c.sid) && now.tag === "INPUT") {
@@ -320,7 +320,7 @@ export async function typeInto(session: WebGuiSession, loc: Locator, value: stri
     await loc.press("Delete");
   }
   // With line breaks, or long: inserted as text, as a paste is (no key is pressed, so no Enter).
-  if (lines && (text.includes("\n") || text.length > TYPE_KEYS_MAX)) await session.page.keyboard.insertText(text);
+  if (lines && (text.includes("\n") || text.length > TYPE_KEYS_MAX)) await session.keyboard((k) => k.insertText(text));
   else if (text) await loc.pressSequentially(text, { delay: session.uiScale === 1 ? 15 : 0 });
   await session.waitIdle(session.quietMs, true, session.leadMs, "typing");
   await session.closeSuggestions();
@@ -351,7 +351,7 @@ export function heldNote(typed: string, held: string): string {
  */
 export async function clickMenuRow(session: WebGuiSession, id: string): Promise<boolean> {
   const f = session.frame;
-  const dom = await f.evaluate(menuRowOpen, id).catch(() => "");
+  const dom = await session.evaluate(menuRowOpen, id).catch(() => "");
   if (!dom) return false;
   try {
     await session.roundtrip(() => f.locator(cssId(dom, "tr")).first().click({ timeout: MENU_CLICK_MS }), 1200);
@@ -412,17 +412,17 @@ export async function setCalendar(session: WebGuiSession, loc: Locator, value: s
 export async function pressOverflow(session: WebGuiSession, c: MarkedControl): Promise<string> {
   const opener = session.frame.locator(cssId(c.overflow)).first();
   // A toolbar without a ">>" button of its own (the id is then the toolbar's): only the function key is left.
-  const opens = await opener.evaluate((e) => e.getAttribute("ct") !== "T").catch(() => false);
+  const opens = await session.answer(opener.evaluate((e) => e.getAttribute("ct") !== "T")).catch(() => false);
   if (opens) {
     await opener.click({ timeout: 5000 });
     // The ">>" menu opens a moment after the click: its entry is looked for until it is there.
     for (let i = 0; i < 10; i++) {
       if (await clickMenuRow(session, `${c.dom}-BtnMenu`)) return `pressed ${c.sid} (from the ">>" menu of its toolbar)`;
-      if ((await session.frame.evaluate(openOverlay).catch(() => "")) === "menu" && i >= 2) break;
+      if ((await session.evaluate(openOverlay).catch(() => "")) === "menu" && i >= 2) break;
       await session.page.waitForTimeout(session.uiWait(100));
     }
     // The menu did not show the entry: close it (Escape goes to an open menu only; else ">>" again), then send the button's function key.
-    if ((await session.frame.evaluate(openOverlay).catch(() => "")) === "menu") await session.pressKey("Escape");
+    if ((await session.evaluate(openOverlay).catch(() => "")) === "menu") await session.pressKey("Escape");
     await session.page.waitForTimeout(session.uiWait(150));
   }
   const k = /\/tbar\[\d\]\/btn\[(\d+)\]$/.exec(c.sid)?.[1];
