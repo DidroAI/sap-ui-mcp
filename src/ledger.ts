@@ -11,7 +11,8 @@
  * Refusals never reach a driver: the guard's three places say them here
  * (`refusedOn`). The status bar after an action is taken from the next screen
  * read, which every caller makes right after acting: the ledger reads nothing
- * from SAP itself.
+ * from SAP itself. An entry not written when the process exits (an action SAP
+ * has not answered yet, one whose screen was not read yet) is written then.
  *
  * Steps a person did while a person recording ran (record/recorder.ts
  * `watch`) are written with via "person" (`observed`).
@@ -48,7 +49,8 @@ export interface LedgerEntry {
   write?: WriteMode;
   /** The version of sap-ui-automation that sent it. */
   version?: string;
-  outcome: "ran" | "failed" | "refused";
+  /** "sent": SAP had the action, and the process ended before SAP answered (a test that timed out, a script that exited). */
+  outcome: "ran" | "failed" | "refused" | "sent";
   session: string;
   surface: string;
   system?: string;
@@ -167,6 +169,28 @@ export function defaultLedgerDir(env: Record<string, string | undefined> = proce
 const WATCHED = Symbol("ledger");
 type Watched = Driver & { [WATCHED]?: Ledger };
 
+/**
+ * The entries of every ledger not written yet: an action SAP has not answered, and one that waits for its status bar.
+ * They are written when the process exits, so that an action sent is in the ledger even when the process ends first:
+ * `test` exits once its run is over, while a reset or a step cut off by a timeout may still be on its way.
+ */
+const unwritten = new Set<() => void>();
+let exitHooked = false;
+function untilWritten(write: () => void): void {
+  unwritten.add(write);
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on("exit", () => {
+    for (const w of [...unwritten])
+      try {
+        w();
+      } catch {}
+  });
+}
+
+/** What a sent action's entry says when the process ended before SAP answered. */
+export const NO_ANSWER = "no answer from SAP before the process ended: SAP may have run it";
+
 export class Ledger {
   /** The MCP client's name, asked when an entry is written (it is known only after the client says it). */
   agent: (() => string) | undefined;
@@ -260,6 +284,7 @@ export class Ledger {
     const flush = (status?: LedgerEntry["status"]) => {
       if (!pending) return;
       clearTimeout(pending.timer);
+      unwritten.delete(flush);
       const { entry } = pending;
       pending = undefined;
       this.write(status ? { ...entry, status } : entry);
@@ -278,12 +303,21 @@ export class Ledger {
       rated = undefined;
       const t0 = Date.now();
       const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
+      // From here SAP has it: written at the exit if the process ends before SAP answers.
+      const sent = () => {
+        unwritten.delete(sent);
+        this.write({ outcome: "sent", ...base, note: NO_ANSWER });
+      };
+      untilWritten(sent);
       try {
         const note = await inside.run(true, () => act(action));
+        unwritten.delete(sent);
         pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
         pending.timer.unref?.();
+        untilWritten(flush);
         return note;
       } catch (e) {
+        unwritten.delete(sent);
         this.write({ outcome: "failed", ...base, note: messageOf(e), ms: Date.now() - t0 });
         throw e;
       }
@@ -337,14 +371,15 @@ export function ledgerFromEnv(via: LedgerVia, env: Record<string, string | undef
 
 export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]
                                 what was sent to SAP or refused, one line each (today by default): when, ran / failed /
-                                refused, system, transaction, the action, SAP's status bar after it, SAP_WRITE. --writes:
-                                only the actions that may have written; --json: the lines as written; --path: where the
-                                ledger is. SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it`;
+                                refused / sent (no answer before the process ended), system, transaction, the action,
+                                SAP's status bar after it, SAP_WRITE. --writes: only the actions that may have written;
+                                --json: the lines as written; --path: where the ledger is. SAP_LEDGER=off turns it off,
+                                SAP_LEDGER_DIR moves it`;
 
 /**
- * An action that may have written: it ran or failed (a failure may come after SAP saved) and the guard rated it
- * "commit", or it changed a draft on the server (`draft`), or nobody rated it (a step the server sent itself, a
- * person's step), so the ledger cannot tell.
+ * An action that may have written: it ran, failed (a failure may come after SAP saved) or got no answer before the
+ * process ended (sent), and the guard rated it "commit", or it changed a draft on the server (`draft`), or nobody
+ * rated it (a step the server sent itself, a person's step), so the ledger cannot tell.
  */
 export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft">): boolean {
   return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.risk === undefined);

@@ -28,6 +28,7 @@ import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
 import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
+import { isStartScreen } from "../core/words.js";
 import { Recorder } from "../record/recorder.js";
 import { cancelPopup, detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
@@ -181,6 +182,18 @@ function sentText(a: Action): string {
 
 /** Where /n leads: nothing to leave there. */
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+/**
+ * Is the session where /n leads, with nothing to leave: SAP Easy Access, or SAP's start screen, which S/4 reports with
+ * no transaction (ECC: S000; lab 2026-12-22). Where SAP names no transaction of its own (none, or Web GUI's "VA03
+ * (start)": the one its tab was started with), the program says it, never the missing name alone: a transaction that
+ * does not name itself is still one /n must leave.
+ */
+function atHome(s: ParsedScreen): boolean {
+  if (HOME.has((s.transaction ?? "").toUpperCase())) return true;
+  // The parsed transaction of "VA03 (start)" is VA03: the header says which it is.
+  const unnamed = !s.transaction || /^TRANSACTION \S+ \(start\) {2}/.test(s.text);
+  return unnamed && (isStartScreen(s.program, s.screen) || (s.program ?? "").toUpperCase() === "SAPLSMTR_NAVIGATION");
+}
 /** At most this many popups are cancelled by one reset. */
 const MAX_POPUPS = 5;
 
@@ -366,12 +379,11 @@ export class Sap {
     };
     const s = await clear();
     if (s.logon) throw new Error("the session is on the logon screen: log on first.");
-    const home = (x: ParsedScreen) => HOME.has((x.transaction ?? "").toUpperCase());
-    if (!home(s)) {
+    if (!atHome(s)) {
       await send({ do: "okcode", value: "/n" });
       const now = await clear();
       // Cancelling a question /n raised ("Unsaved data will be lost") cancels the leaving too: the leftover input is still there.
-      if (!home(now) && (cancelled !== undefined || now.transaction === s.transaction))
+      if (!atHome(now) && (cancelled !== undefined || now.transaction === s.transaction))
         throw new Error(`/n did not leave ${s.transaction ?? "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
     }
     // Not the test's actions.

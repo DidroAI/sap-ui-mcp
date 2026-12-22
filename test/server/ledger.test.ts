@@ -3,7 +3,7 @@
  * replay; secrets masked; the write setting and version on each entry; `ledger` and `ledger --writes` to read it.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { asJudged, policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import type { Action, Assessment, Driver } from "../../src/core/types.js";
-import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, refusedOn } from "../../src/ledger.js";
+import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, NO_ANSWER, refusedOn } from "../../src/ledger.js";
 import { replayCommand } from "../../src/record/cli.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { configFor } from "../../src/runner/config.js";
@@ -125,6 +125,58 @@ describe("Ledger.watch", () => {
     expect((await entries()).length).toBe(1);
     await registry.closeAll();
     expect((await entries()).map((e) => e.action.value)).toEqual(["/nZA03", "/n"]);
+  });
+
+  // SAP-46 T: `test` exits once its run is over; a reset cut off by the test's timeout was still sending.
+  test("when the process exits, each entry not written yet is written: not answered as sent, not read after as ran; none twice", async () => {
+    const dir = await tmp("sap-ledger-exit-");
+    const src = (p: string) => JSON.stringify(join(import.meta.dir, "../..", p));
+    const script = join(dir, "exit.ts");
+    await writeFile(
+      script,
+      `import { Ledger } from ${src("src/ledger.ts")};
+import { Registry } from ${src("src/core/registry.ts")};
+import { policyFromEnv } from ${src("src/core/guard.ts")};
+import { FakeSap } from ${src("test/helpers/record-fakes.ts")};
+class Hangs extends FakeSap {
+  driver() {
+    const d = super.driver();
+    const act = d.act.bind(d);
+    d.act = async (a) => (a.do === "key" ? new Promise<string>(() => {}) : act(a));
+    return d;
+  }
+}
+const ledger = new Ledger(${JSON.stringify(join(dir, "ledger"))}, "sdk");
+const open = async (s: FakeSap) => (await new Registry([s], policyFromEnv({}), (d) => ledger.watch(d)).session()).driver;
+const read = await open(new FakeSap());
+await read.act({ do: "okcode", value: "/nZA03" });
+await read.look({ compact: true });
+await read.act({ do: "okcode", value: "/nZA01" });
+const hangs = await open(new Hangs());
+void hangs.act({ do: "key", key: 0 });
+await new Promise((r) => setTimeout(r, 20));
+process.exit(0);
+`,
+    );
+    const r = Bun.spawnSync([process.execPath, script], { cwd: dir, env: { ...process.env, SAP_PASSWORD: "", SAP_LEDGER: "on" }, stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(0);
+    const files = await readdir(join(dir, "ledger"));
+    const e = (await Promise.all(files.map((f) => readFile(join(dir, "ledger", f), "utf8"))))
+      .join("")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as LedgerEntry);
+    expect(e.map((x) => [x.outcome, x.action.value ?? x.action.key])).toEqual([
+      ["ran", "/nZA03"],
+      ["ran", "/nZA01"],
+      ["sent", 0],
+    ]);
+    const sent = e[2] as LedgerEntry;
+    expect(sent.note).toBe(NO_ANSWER);
+    expect(sent.ms).toBeUndefined();
+    // Not rated, and SAP may have run it: `ledger --writes` keeps it.
+    expect(mayHaveWritten(sent)).toBe(true);
+    expect(ledgerLine(sent)).toContain(`sent     ABA/800 SMEN  key 0 (not rated)  → ${NO_ANSWER}`);
   });
 
   test("a driver is watched once, however often it is handed over", async () => {
