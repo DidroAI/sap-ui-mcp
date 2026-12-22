@@ -220,7 +220,8 @@ come from the environment ([Configuration](configuration.md)).
 
 Before each test that takes `sap`, and before its hooks, the runner leaves what is open on the session, so
 that one broken test does not break the next: it cancels open popups (F12), then sends `/n`
-when the session is not on SAP Easy Access. **Unsaved input on that session is dropped.**
+when the session is not on SAP Easy Access or SAP's start screen ("SAP"). **Unsaved input on that
+session is dropped.**
 
 - It only cancels popups. It never confirms one, not even a plain information popup, as its Continue
   can carry a save on. Where F12 is off, as in the ALV Details popup, it presses the popup's Cancel,
@@ -231,7 +232,7 @@ when the session is not on SAP Easy Access. **Unsaved input on that session is d
 - It also drops what a `prepared` test left on the screen for the person to save: run such a
   test alone.
 - It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in
-  the trace or the lock.
+  the trace or the lock. That holds for a reset cut off by the test's timeout too.
 - SAP GUI and Web GUI only. Fiori and Web Dynpro have no `/n`: a test starts on the page that is open.
 - `reset: false` starts the test on the screen as it is, such as a test of a chain that
   goes on where the one before ended.

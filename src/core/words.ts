@@ -1763,6 +1763,14 @@ export function isLogonScreen(program: string | undefined, screen: string | numb
   return (program ?? "").trim().toUpperCase() === LOGON_PROGRAM && Number(screen) !== 40;
 }
 
+/**
+ * Is this SAP's start screen ("SAP", the old start menu: screen 40 of the logon program)? /n leads there from SAP Easy
+ * Access, and on S/4 from a transaction too; ECC reports it as transaction S000, S/4 as none (lab 2026-12-22).
+ */
+export function isStartScreen(program: string | undefined, screen: string | number | undefined): boolean {
+  return (program ?? "").trim().toUpperCase() === LOGON_PROGRAM && Number(screen) === 40;
+}
+
 export const LOGON_REFUSAL = "This server never logs on; log on yourself, then ask again";
 
 /**
