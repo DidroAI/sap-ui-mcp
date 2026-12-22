@@ -143,13 +143,13 @@ describe("SAP GUI: a popup with key 12 off", () => {
 
   test("the fake SAP GUI plays it, and e2e.mjs checks it through the shipped host on the Windows CI job", () => {
     const fake = readFileSync(join(import.meta.dir, "fake-sapgui.wsc"), "utf8");
-    expect(fake).toContain('if (o.keysOff[v] == n) throw new Error(-2147467259, "The virtual key is not enabled.")');
+    expect(fake).toContain('if (o.keysOff[v] == n) throw new Error("The virtual key is not enabled.")');
     expect(fake).toContain("if (o.closes) ses.closeWindow(o.Id)");
     const world = JSON.stringify(JSON.parse(readFileSync(join(import.meta.dir, "fixtures/world.json"), "utf8")));
     expect(world).toContain('"keysOff":[12]');
     expect(world).toContain('"Tooltip":"Close window   (Enter)","Changeable":true,"closes":true');
     const e2e = readFileSync(join(import.meta.dir, "e2e.mjs"), "utf8");
-    expect(e2e).toContain(`SAP GUI refused key 12 (F12): it is off in wnd[1] "Details"`);
+    expect(e2e).toContain(`still.text.includes('WINDOW wnd[1]  "Details"')`);
     expect(e2e).toContain(`'popup "Details" was open: key 12 is off there: pressed Close window'`);
   });
 });

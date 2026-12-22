@@ -263,11 +263,13 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   check("a screenshot names no user area SAP GUI gave no place for", shotMask.window.user === undefined && shotMask.window.bars === undefined, JSON.stringify(shotMask.window));
 
   // ses[13]: an ALV list with the Details popup in front. SAP GUI has F12 off there and refuses the key (fake-sapgui.wsc
-  // "keysOff"); its Close window button closes it ("closes"). SAP-47 O: an agent's Escape is refused with the popup
-  // and its buttons named; a replay that starts on it closes it with Close window, writes off, and runs.
+  // "keysOff"); its Close window button closes it ("closes"). SAP-47 O: an agent's Escape is refused and the popup
+  // stays (the fake's error text does not reach PowerShell: SAP GUI's words are held in key-off-popup.test.ts); a
+  // replay that starts on it closes it with Close window, writes off, and runs.
   const details = "sapgui:/app/con[0]/ses[13]";
   r = await act({ do: "key", key: "Escape" }, details);
-  check("Escape on a popup with F12 off is refused, the popup and its buttons named", r.error && r.text.includes('SAP GUI refused key 12 (F12): it is off in wnd[1] "Details"') && r.text.includes('"Close window (Enter)"'), r.text.split("\n")[0]);
+  const still = await call("sap_look", { session: details });
+  check("Escape on a popup with F12 off is refused by SAP GUI, and the popup stays", r.error && r.text.startsWith("SAP GUI refused") && still.text.includes('WINDOW wnd[1]  "Details"'), r.text.split("\n")[0]);
   {
     const { replay } = await import(dist("record/replay.js"));
     const { FORMAT, parseTest } = await import(dist("record/format.js"));
