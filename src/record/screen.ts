@@ -57,6 +57,8 @@ export interface Control {
   ui5?: string;
   /** Fiori: a row's table, by its id. */
   table?: string;
+  /** Fiori: the control is on the screen, but the data it shows has not come (its binding has none yet): `value` says nothing. */
+  notLoaded?: boolean;
 }
 
 export interface ParsedScreen extends ScreenRef {

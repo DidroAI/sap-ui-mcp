@@ -1,6 +1,6 @@
 /** Checks and captures, evaluated on a parsed screen. Used when a check is marked (it must hold then) and at replay. */
 import { masker } from "../core/mask.js";
-import { columnOf, keyText, parseGrid } from "../sdk/locators.js";
+import { columnOf, keyText, notLoadedTodo, parseGrid } from "../sdk/locators.js";
 import { type Capture, type Check, fill, YES_NO_CHECKS } from "./format.js";
 import { findRow, type RowLook } from "./rows.js";
 import { editableOf, locate, type ParsedScreen } from "./screen.js";
@@ -31,6 +31,8 @@ function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: 
   // Not on the screen is an answer for "visible", not a missing control.
   if (what === "visible") return { name, actual: String(!!found), ...(found && found.by !== "exact" ? { relocated: found.control.id } : {}) };
   if (!found) return { name };
+  // Its data has not come: it holds no value, editable or checked state yet (SAP-230 T).
+  if (found.control.notLoaded) return { name, unknown: `its value has not loaded yet: ${notLoadedTodo(found.control.rest)}` };
   const editable = what === "editable" ? editableOf(found.control) : undefined;
   if (what === "editable" && editable === undefined) return { name, unknown: NO_STATE };
   const actual = what === "editable" ? String(editable) : what === "checked" ? String(found.control.value === "true") : found.control.value;
@@ -49,7 +51,11 @@ export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, st
   if (c.check === "cell") return { ok: false, text: `the cell check on ${c.id ?? "?"} reads the grid's rows: it is judged by evaluateCell` };
   const s = subject(screen, c);
   const expected = fill(c.value, vars);
-  if (s.unknown) return { ok: false, text: `${s.name}: ${s.unknown}`, missed: { expected: `${s.name} ${expected === "true" ? "is" : "is not"} editable`, actual: s.unknown } };
+  if (s.unknown) {
+    const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
+    const want = YES_NO_CHECKS.has(c.check) ? `${s.name} ${expected === "true" ? "is" : "is not"} ${YES_NO[c.check]}` : `${s.name} ${verb} "${expected}"`;
+    return { ok: false, text: `${s.name}: ${s.unknown}`, missed: { expected: want, actual: s.unknown } };
+  }
   if (YES_NO_CHECKS.has(c.check) && s.actual !== undefined) {
     const ok = s.actual === expected;
     const is = (yes: boolean) => `${yes ? "is" : "is not"} ${YES_NO[c.check]}`;
@@ -121,6 +127,7 @@ export async function readCell(look: RowLook, c: Check, vars: Record<string, str
 /** The captured value, or why there is none. */
 export function captureValue(screen: ParsedScreen, c: Capture): { value: string } | { error: string } {
   const s = subject(screen, c);
+  if (s.unknown) return { error: `${s.name}: ${s.unknown}; \${${c.var}} could not be read` };
   if (s.actual === undefined) return { error: `${s.name} is not on the screen, so \${${c.var}} could not be read` };
   if (!c.pattern && masker().listed(c.id, c.label)) masker().learn(s.actual);
   if (!c.pattern) return s.actual.trim() ? { value: s.actual.trim() } : { error: `${s.name} is empty, so \${${c.var}} could not be read` };

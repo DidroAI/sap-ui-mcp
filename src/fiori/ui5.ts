@@ -561,10 +561,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
     return s;
   };
 
+  /** The properties a control shows its data in: its binding is said (full view), and whether that data has come. */
+  const BOUND = ["value", "text", "selected", "state", "selectedKey", "title", "number"];
   const binding = (c: C): string => {
     const parts: string[] = [];
     try {
-      for (const p of ["value", "text", "selected", "state", "selectedKey", "title", "number"]) {
+      for (const p of BOUND) {
         const bi = c.getBindingInfo?.(p);
         const path = bi?.parts?.[0]?.path ?? bi?.path;
         if (path && !String(bi.parts?.[0]?.model ?? "").startsWith("$") && !String(path).startsWith("/conditions"))
@@ -576,6 +578,39 @@ export function ui5Look(opts: Ui5LookOptions): string {
       /* bindings are optional */
     }
     return parts.join(" ");
+  };
+  /**
+   * The properties of `c` that show no data because their binding has none to read: bound by a path relative to an
+   * object, and no object there (a section of an object page the page has not bound yet). UI5 shows such a property
+   * empty, and it is not empty: SAP-230 T, live 2026-12-22, an object page reopened at Items, and a field of the
+   * section above read "" while it held a supplier. A resource model's text needs no object; with no model at all,
+   * only the app's own (the default one) is data that has not come.
+   */
+  const unbound = (c: C): string[] => {
+    const out: string[] = [];
+    try {
+      for (const p of BOUND) {
+        const bi = c.getBindingInfo?.(p);
+        if (!bi) continue;
+        const parts: C[] = Array.isArray(bi.parts) && bi.parts.length ? bi.parts : [bi];
+        const none = parts.some((part) => {
+          const path = part?.path;
+          const name = part?.model;
+          if (typeof path !== "string" || path.startsWith("/") || String(name ?? "").startsWith("$") || c.getBindingContext?.(name)) return false;
+          const m = c.getModel?.(name);
+          return m ? !isA(m, "sap.ui.model.resource.ResourceModel") : !name;
+        });
+        if (none) out.push(p);
+      }
+    } catch {
+      /* bindings are optional */
+    }
+    return out;
+  };
+  /** What a control whose data has not come says: in an object page's section, the page loads it when it is selected. */
+  const notLoadedMark = (c: C): string => {
+    for (let q = c.getParent?.(), i = 0; q && i < 14; q = q.getParent?.(), i++) if (isA(q, "sap.uxap.ObjectPageSubSection") || isA(q, "sap.uxap.ObjectPageSection")) return "(not loaded yet: select its section)";
+    return "(not loaded yet: look again)";
   };
 
   const interactiveTypes = ["press", "change", "liveChange", "select", "selectionChange", "itemPress", "valueHelpRequest", "search", "navigate", "detailPress"];
@@ -1038,10 +1073,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
       }
       const pr = props(c);
+      // Data that has not come: no value is shown for it, and the line says so (below).
+      const missing = unbound(c);
+      for (const p of missing) delete pr[p];
       // A link in a table row: its column is on the table's line, in order. The label is found before the state, which
       // reads its required mark.
       const lab = opts.compact && isA(c, "sap.m.Link") && insideRow(el) ? "" : labelFor(c);
-      const st = state(c);
+      // A box ticked or an entry chosen by default, before the data that sets it has come, says nothing.
+      const st = missing.length ? state(c).filter((x) => !/^(?:\[[x ]\] |= ")/.test(x)) : state(c);
       const hasContent = Object.keys(pr).length > 0 || st.length > 0;
       const popup = isPopup(c);
       const row = rowLine(c);
@@ -1069,7 +1108,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
           // In edit mode its input is the line (the label goes with it); the wrapper adds nothing.
           if (el.querySelector?.("input, textarea")) return;
           oneLiners.add(el);
-          smartValue = shownText(el) || (pr.value !== undefined ? String(pr.value) : undefined);
+          smartValue = missing.length ? undefined : shownText(el) || (pr.value !== undefined ? String(pr.value) : undefined);
         }
         // An object page's section tabs: one line with all of them (also those behind "+6"), where the first stood.
         const opl = isA(c, "sap.m.IconTabFilter") || isA(c, "sap.m.Button") || isA(c, "sap.m.MenuButton") ? anchorLayout(c) : null;
@@ -1185,6 +1224,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (opts.compact && !pr.text && !pr.title && !pr.tooltip && typeof c.getIcon?.() === "string" && c.getIcon() && inter)
         bits.push(`icon=${String(c.getIcon()).replace("sap-icon://", "")}`);
       bits.push(...st);
+      if (missing.length) bits.push(notLoadedMark(c));
       // A field with a value-help icon: "(f4)" says that {"do":"f4"} opens its value help (the icon itself is layout).
       if (isA(c, "sap.m.InputBase") || isA(c, "sap.m.DynamicDateRange")) {
         const vhi: Element | null = c.getDomRef?.("vhi") ?? el.querySelector?.("[id$='-vhi']") ?? null;

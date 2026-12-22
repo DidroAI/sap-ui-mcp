@@ -12,7 +12,7 @@
  *   expect(await sap.field("X").value()).toBe("1");
  */
 import { isDeepStrictEqual } from "node:util";
-import { ControlLocator, type ControlState, GridLocator, type GridState, StatusLocator, type StatusState } from "./locators.js";
+import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState } from "./locators.js";
 import { Sap } from "./session.js";
 
 export class ExpectError extends Error {
@@ -71,8 +71,21 @@ class ControlAssertions {
   get not(): ControlAssertions {
     return new ControlAssertions(this.l, !this.negate, this.timeout);
   }
-  private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions) {
-    return poll(`${this.l}`, name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), test, (s) => (s.found ? describe(s) : "it is not on the screen"));
+  /**
+   * A control whose data has not come (`loaded` false) holds no value yet: a matcher on it, negated too, does not pass
+   * (SAP-230 T: toBeEmpty() passed on a field that held a supplier). Only `toBeVisible` (`known`) is told by then.
+   */
+  private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions, known = false) {
+    const unknown = (s: ControlState) => !known && s.loaded === false;
+    return poll(
+      `${this.l}`,
+      name,
+      this.negate,
+      o?.timeout ?? this.timeout,
+      () => this.l.state(),
+      (s) => (unknown(s) ? this.negate : test(s)),
+      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its value has not loaded yet: ${notLoadedTodo(s.rest ?? "")}` : describe(s)),
+    );
   }
   toHaveValue(v: Text, o?: ExpectOptions) {
     return this.check(`toHaveValue(${show(v)})`, (s) => s.found && fits(s.value ?? "", v, true), (s) => `the value is ${show(s.value)}`, o);
@@ -90,7 +103,7 @@ class ControlAssertions {
     return this.check("toBeReadOnly()", (s) => s.found && s.editable === false, (s) => (s.editable ? "it is editable" : "the view does not say it is read-only"), o);
   }
   toBeVisible(o?: ExpectOptions) {
-    return this.check("toBeVisible()", (s) => s.found, () => "it is on the screen", o);
+    return this.check("toBeVisible()", (s) => s.found, () => "it is on the screen", o, true);
   }
   toBeChecked(o?: ExpectOptions) {
     return this.check("toBeChecked()", (s) => s.found && s.value === "true", (s) => `it is ${s.value === "true" ? "checked" : "not checked"}`, o);
@@ -164,8 +177,18 @@ class GridAssertions {
   get not(): GridAssertions {
     return new GridAssertions(this.l, !this.negate, this.timeout);
   }
-  private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }) {
-    return poll(`${this.l}`, name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(range), (s) => s.found && test(s), (s) => (s.found ? describe(s) : "it is not on the screen"));
+  /** Rows that have not come (`loaded` false) say nothing: a matcher on them, negated too, does not pass; `toBeVisible` (`known`) is told. */
+  private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }, known = false) {
+    const unknown = (s: GridState) => !known && s.found && s.loaded === false;
+    return poll(
+      `${this.l}`,
+      name,
+      this.negate,
+      o?.timeout ?? this.timeout,
+      () => this.l.state(range),
+      (s) => (unknown(s) ? this.negate : s.found && test(s)),
+      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its rows have not loaded yet: ${notLoadedTodo(s.text)}` : describe(s)),
+    );
   }
   toHaveRowCount(n: number, o?: ExpectOptions) {
     // A table that says no total and gives no rows read alone (a Fiori table whose binding gives no length) has no
@@ -183,7 +206,7 @@ class GridAssertions {
     return this.check(`toContainText(${show(v)})`, (s) => s.rows.some((r) => fits(r.text, v, false)), (s) => `no row read holds it (${s.rows.length} rows read)`, o, o?.rows);
   }
   toBeVisible(o?: ExpectOptions) {
-    return this.check("toBeVisible()", () => true, () => "it is on the screen", o);
+    return this.check("toBeVisible()", () => true, () => "it is on the screen", o, undefined, true);
   }
 }
 
