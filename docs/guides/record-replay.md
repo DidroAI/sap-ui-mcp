@@ -189,7 +189,8 @@ of its header, as the screens a trace keeps):
 look; the command line leaves the transaction with `/n` unless `--stay`
 (on Fiori it closes the popups and opens the launchpad's home page).
 A replay that failed on a step that writes may have written already: look
-at the document before you replay again. The
+at the document before you replay again. A step that changed a Fiori draft,
+or a Fiori object page open for edit, counts as one that writes here. The
 [tutorial](../getting-started/tutorial.md#_6-replay-on-another-order-and-read-the-failure) reads a
 failed check and a failed landing line by line.
 

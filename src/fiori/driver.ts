@@ -1520,16 +1520,21 @@ export class FioriDriver implements Driver {
    * the user's answer to it, and the session's from then on. A frame that does not say whether its page is a draft is
    * not known to hold none: the step is not run, and the agent looks and sends it again.
    * A change the guard runs on a draft (the session's own, or any with writes on) still changes what the server holds:
-   * `changesDraft`, for the ledger (SAP-199). With writes on, a page that does not say is counted as a draft.
+   * `changesDraft`, for the ledger (SAP-199) and the runner. With writes on, a page that does not say is counted as a
+   * draft. So is a page that shows no draft but holds a document open for change (ui5Editing), where the server may
+   * keep the change too: a Fiori elements app that names an object by its number showed no sign of its draft (live
+   * 2026-12-22, Manage Sales Orders V2: SalesOrderManage(''), Cancel, no IsActiveEntity). A mark only: the guard runs
+   * the action as before.
    */
   private async foreignDraft(a: Assessment, action: Action, facts: ControlFacts | undefined, ctx: KeyContext, ui5: Frame[], options: AssessOptions): Promise<Assessment> {
     if (a.risk === "commit") return a;
     const change = draftChange(action, facts, ctx);
     if (!change) return a;
     const draft = await this.draftOn(ui5);
-    if (options.writes === "on") return draft === null ? a : { ...a, changesDraft: true };
+    const marked = async (): Promise<Assessment> => ((await this.editing(ui5)) === true ? { ...a, changesDraft: true } : a);
+    if (options.writes === "on") return draft === null ? marked() : { ...a, changesDraft: true };
     if (draft === undefined) throw new ActionError(`"${action.do}" was not run: a frame of the page did not say whether the page is a draft (it may be busy). Look, then send the step again.`);
-    if (!draft) return a;
+    if (!draft) return marked();
     if (await this.claim(draft)) return { ...a, changesDraft: true };
     return { ...a, risk: "commit", reason: change, editing: true };
   }

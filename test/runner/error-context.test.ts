@@ -70,7 +70,9 @@ describe("a failed runner test", () => {
     expect(md).toContain('- Expected: expect(control ZORD-KUNNR).toHaveValue("9999")');
     expect(md).toMatch(/- Actual: .*2200/);
     expect(md).toContain("## Screen at the failure");
-    expect(md).toContain('- `await sap.set("ctxtZORD-VBELN", "5000");`');
+    // The value typed is on the screen above (Order = "5000"): the SDK line does not repeat it (SAP-46, W).
+    expect(md).toContain('- `await sap.set("ctxtZORD-VBELN", …);`');
+    expect(md).toContain("`…`: the value typed, as the screen above shows it.");
     expect(md).toContain("`sap-ui-automation look`");
     expect(md).toContain("`sap-ui-automation test orders.sap.ts --grep 'shows the sold-to party'`");
     expect(md).toContain(NO_WORKAROUND);

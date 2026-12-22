@@ -99,7 +99,8 @@ test.describe.serial("order, then display", () => {
 - After a test that failed or is `prepared`, the rest of the chain is skipped, and the
   reports say after which test.
 - Once any test of the chain has sent an action that may write, no test of the chain is
-  retried, not even one that only reads. A changed Fiori draft counts too. Before that,
+  retried, not even one that only reads. A changed Fiori draft counts too, and so does a
+  change on a Fiori object page open for edit that shows no draft. Before that,
   `retries` runs only the failing test again, not the chain.
 - Values are strings, and stay in the chain and the project. `--var order=4711` gives one from
   outside, to run a later test alone with `--grep`.
@@ -376,8 +377,9 @@ sap-results/
 `error-context.md` is written for each failed test, next to the last run's trace. It
 holds the error, where it failed (check, drift, refused, timeout), the file and line,
 expected and actual, the screen and status bar at the failure, the last SDK lines,
-the `SAP_WRITE` mode, and the next command to try. It ends with a fixed line: never
-work around a refusal of the guard. When the run may have written to SAP, it says to
+the `SAP_WRITE` mode, and the next command to try. A value an SDK line typed that the
+screen at the failure shows is given there only: the line reads `…` in its place. It
+ends with a fixed line: never work around a refusal of the guard. When the run may have written to SAP, it says to
 check there first instead of running the test again. The next run of the test removes
 the old file. It is built from the run's result and trace, after
 the run: it reads nothing from SAP.

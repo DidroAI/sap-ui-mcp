@@ -17,6 +17,7 @@ import { atomicWrite } from "../core/files.js";
 import { masker } from "../core/mask.js";
 import type { SapTest } from "../record/format.js";
 import type { ReplayResult } from "../record/replay.js";
+import { literal } from "../sdk/code.js";
 import { refText } from "../sdk/lock.js";
 import { screenLabel, stepCode } from "../trace/summary.js";
 import type { TestResult } from "./run.js";
@@ -42,6 +43,8 @@ export interface FailureContext {
   screen?: string;
   /** The last SDK lines before the failure, oldest first. */
   last?: string[];
+  /** A last line holds TYPED_SHOWN for the value it typed: the screen shows it (typedOnce). */
+  typedShown?: true;
   write?: string;
   trace?: string;
   next: string[];
@@ -67,7 +70,7 @@ export function errorContextMarkdown(c: FailureContext): string {
     if (c.status) out.push(`Status bar: ${c.status}`, "");
     if (c.screen) out.push(fenced(c.screen));
   }
-  if (c.last?.length) out.push("", "## Last SDK lines", "", ...c.last.map((l) => `- \`${l.replace(/`/g, "'")}\``));
+  if (c.last?.length) out.push("", "## Last SDK lines", "", ...c.last.map((l) => `- \`${l.replace(/`/g, "'")}\``), ...(c.typedShown ? ["", `\`${TYPED_SHOWN}\`: the value typed, as the screen above shows it.`] : []));
   out.push("", "## Next", "", ...c.next.map((n) => `- ${n}`), `- ${NO_WORKAROUND}`, "");
   return out.join("\n");
 }
@@ -94,13 +97,58 @@ function kindOf(e: { name?: string; stack?: string } | undefined): string {
   return e?.name ?? /^(\w+):/.exec(e?.stack ?? "")?.[1] ?? "Error";
 }
 
-/** The last steps of a trace: SDK lines, and the screen and status bar after the last one that kept them. */
-function fromTrace(t: SapTest | undefined): Pick<FailureContext, "last" | "screen" | "status"> {
+/** What stands in a last line for a value it typed that the screen at the failure shows. */
+export const TYPED_SHOWN = "…";
+
+/**
+ * A last line with the value its action typed (set, fill) as TYPED_SHOWN when the screen at the failure shows that
+ * value (quoted, or in brackets as DIAG shows an input field): the value is in the file once (SAP-46, defect W, live
+ * 2026-12-22: a value typed into a Fiori draft was in it twice). The line as it is otherwise.
+ */
+function typedOnce(line: string, action: { do?: unknown; value?: unknown } | undefined, screen: string | undefined): string {
+  const v = action && (action.do === "set" || action.do === "fill") ? action.value : undefined;
+  if (typeof v !== "string" || !v.trim() || !screen || !(screen.includes(`"${v}"`) || screen.includes(`[${v}]`))) return line;
+  const lit = literal(v);
+  const at = line.lastIndexOf(lit);
+  return at < 0 ? line : `${line.slice(0, at)}${TYPED_SHOWN}${line.slice(at + lit.length)}`;
+}
+
+type Typed = { line: string; action?: { do?: unknown; value?: unknown } | undefined };
+
+/** The last lines, each typed value the screen shows said there only (typedOnce). */
+function lastOnce(lines: Typed[], screen: string | undefined): Pick<FailureContext, "last" | "typedShown"> {
+  if (!lines.length) return {};
+  const last = lines.map((l) => typedOnce(l.line, l.action, screen));
+  return { last, ...(last.some((l, i) => l !== lines[i]?.line) ? { typedShown: true as const } : {}) };
+}
+
+/** The SDK lines of a trace's last steps, with their actions. */
+const traceLines = (t: SapTest): Typed[] =>
+  t.steps.slice(-5).flatMap((s) => {
+    const line = stepCode(s);
+    return line ? [{ line, action: s.action }] : [];
+  });
+
+/**
+ * The last steps of a trace: SDK lines, and the screen and status bar after the last one that kept them. `shows`: the
+ * screen the file shows instead, when it is not the trace's own (a drift's screen now).
+ */
+function fromTrace(t: SapTest | undefined, shows?: { screen: string | undefined }): Pick<FailureContext, "last" | "typedShown" | "screen" | "status"> {
   if (!t?.steps.length) return {};
-  const last = t.steps.slice(-5).flatMap((s) => stepCode(s) ?? []);
   const shown = [...t.steps].reverse().find((s) => s.screen);
+  const last = lastOnce(traceLines(t), shows ? shows.screen : shown?.screen);
   const status = statusText([...t.steps].reverse().find((s) => s.after?.status)?.after?.status);
-  return { ...(last.length ? { last } : {}), ...(shown?.screen ? { screen: shown.screen } : {}), ...(status ? { status } : {}) };
+  return { ...last, ...(shown?.screen ? { screen: shown.screen } : {}), ...(status ? { status } : {}) };
+}
+
+/** An action's text (actionText, JSON) read back; undefined when it is no object. */
+function actionOf(text: string): { do?: unknown; value?: unknown } | undefined {
+  try {
+    const a: unknown = JSON.parse(text);
+    return a && typeof a === "object" ? (a as { do?: unknown; value?: unknown }) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface TestContextOptions {
@@ -117,7 +165,7 @@ export interface TestContextOptions {
 /** The context of a failed runner test. */
 export function testFailureContext(r: TestResult, o: TestContextOptions = {}): FailureContext {
   const kind = kindOf(r.error);
-  const fromT = fromTrace(o.trace);
+  const fromT = fromTrace(o.trace, r.drift ? { screen: r.drift.screen } : undefined);
   const base = { title: [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ") || r.title, ...(o.at || r.file ? { file: o.at ?? r.file } : {}), error: r.error?.message ?? "failed", ...(o.write ? { write: o.write } : {}), ...(o.tracePath ? { trace: o.tracePath } : {}), ...fromT };
   const steps = o.tracePath ? [`Read its steps: \`sap-ui-automation trace steps ${quote(o.tracePath)}\`.`] : [];
   // A test of a chain needs the values of those before it.
@@ -132,7 +180,9 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
     : [];
   const d = r.drift;
   if (d) {
-    const step = `sap.step ${d.step ? `"${d.step}"` : "(outside any sap.step)"}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1}: \`${d.code}\`${d.site ? ` at ${d.site}` : ""}`;
+    // The drifted action's line as the last lines give it: its value typed said once, on the screen now.
+    const code = typedOnce(d.code, (o.trace ? traceLines(o.trace) : []).find((l) => l.line === d.code)?.action, d.screen);
+    const step = `sap.step ${d.step ? `"${d.step}"` : "(outside any sap.step)"}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1}: \`${code}\`${d.site ? ` at ${d.site}` : ""}`;
     const st = statusText(d.actual.status);
     const withStatus = (ref: string, s: { type?: string | undefined; text?: string } | undefined) => `${ref}${s?.type ? ` with status ${s.type}${s.text ? `: ${s.text}` : ""}` : ""}`;
     return {
@@ -166,9 +216,15 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
 export function replayFailureContext(file: string, test: SapTest, r: ReplayResult, write: string): FailureContext {
   const failed = r.steps.find((s) => s.outcome === "fail");
   const recorded = failed ? test.steps[failed.n - 1] : undefined;
-  const last = r.steps.filter((s) => s.action && s.outcome !== "skipped").slice(-5).map((s) => `${s.n}. ${s.action as string}`);
+  const last = lastOnce(
+    r.steps
+      .filter((s) => s.action && s.outcome !== "skipped")
+      .slice(-5)
+      .map((s) => ({ line: `${s.n}. ${s.action as string}`, action: actionOf(s.action as string) })),
+    r.screen,
+  );
   const look = "Read the screen as it is now: `sap-ui-automation look`.";
-  const base = { title: r.name, file, write, ...(r.screen ? { screen: r.screen } : {}), ...(last.length ? { last } : {}) };
+  const base = { title: r.name, file, write, ...(r.screen ? { screen: r.screen } : {}), ...last };
   if (r.aborted || !failed)
     return { ...base, where: "before step 1", error: r.aborted ?? "failed", next: [look, `Open the screen the recording starts on, then: \`sap-ui-automation replay ${quote(file)}\`.`] };
   const after = recorded?.after;
@@ -183,7 +239,7 @@ export function replayFailureContext(file: string, test: SapTest, r: ReplayResul
     ...base,
     where: refused ? "refused by the guard" : (failed.phase ?? "step"),
     error: failed.failures.join("\n") || "failed",
-    step: `Step ${failed.n}: \`${failed.action ?? "(check only)"}\`${recorded?.note ? ` (${recorded.note})` : ""}`,
+    step: `Step ${failed.n}: \`${failed.action ? typedOnce(failed.action, actionOf(failed.action), r.screen) : "(check only)"}\`${recorded?.note ? ` (${recorded.note})` : ""}`,
     ...(expected ? { expected: `the recorded screen: ${expected}` } : {}),
     actual: failed.failures[0] ?? "failed",
     ...missed,
