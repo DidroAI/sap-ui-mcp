@@ -27,12 +27,16 @@ export interface MaskControl extends Rect {
   titles?: string[];
 }
 
+/** A window's user area (`usr`), the part of the screen its fields are drawn in; `vertical`, `horizontal`: it scrolls so. */
+type UserArea = Rect & { id: string; vertical?: boolean; horizontal?: boolean };
+
 export interface SapGuiMask {
   /**
-   * `title`: the window's title; `inner`: where its content starts, below the title bar; `user`: its user area (`usr`),
-   * the part of the screen its fields are drawn in.
+   * `title`: the window's title; `inner`: where its content starts, below the title bar; `user`: its user area;
+   * `bars`: its other parts (menu bar, toolbars, status bar). The host sends `user` and `bars` only when each part
+   * has a place.
    */
-  window: Rect & { title?: string; inner?: number; user?: Rect & { id: string } };
+  window: Rect & { title?: string; inner?: number; user?: UserArea; bars?: Rect[] };
   controls: MaskControl[];
 }
 
@@ -107,18 +111,35 @@ function areaOf(c: MaskControl, controls: MaskControl[]): Rect {
   return { left: c.left, top: c.top, width: c.width, height: Math.min(c.height, Math.round(line * 1.5)) };
 }
 
+/** Do two rectangles share a pixel? A part with no size covers nothing. */
+function overlaps(a: Rect, b: Rect): boolean {
+  if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return false;
+  return a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
+}
+
 /**
- * What SAP GUI draws of a control: of a field of the user area, the part in it. A field scrolled out of a small window
- * keeps a place above or below the area, over the menu bar, toolbars or status bar, and is not drawn there.
+ * The user area, when it is where SAP GUI draws the fields: it scrolls, lies inside the window below the title bar,
+ * and covers none of the window's other parts. Otherwise none, and each field is boxed where SAP GUI says it is: a
+ * place that is not the area on screen would leave a field on screen without its box.
  */
-function drawn(r: Rect, id: string, user: SapGuiMask["window"]["user"]): Rect | undefined {
-  // An area SAP GUI gave no size for clips nothing.
-  if (!user || user.width <= 0 || user.height <= 0 || !id.startsWith(`${user.id}/`)) return r;
-  const left = Math.max(r.left, user.left);
-  const top = Math.max(r.top, user.top);
-  const width = Math.min(r.left + r.width, user.left + user.width) - left;
-  const height = Math.min(r.top + r.height, user.top + user.height) - top;
-  return width > 0 && height > 0 ? { left, top, width, height } : undefined;
+function userArea(w: SapGuiMask["window"]): UserArea | undefined {
+  const u = w.user;
+  if (!u || !w.bars || !(u.vertical || u.horizontal) || u.width <= 0 || u.height <= 0) return undefined;
+  const inside = u.left >= w.left && u.top >= Math.max(w.top, w.inner ?? w.top) && u.left + u.width <= w.left + w.width && u.top + u.height <= w.top + w.height;
+  return inside && !w.bars.some((b) => overlaps(u, b)) ? u : undefined;
+}
+
+/**
+ * What SAP GUI draws of a control: of a field of the user area, the part in it, in the ways the area scrolls. A field
+ * scrolled out of a small window keeps a place above or below the area, over the menu bar, toolbars or status bar, and
+ * is not drawn there.
+ */
+function drawn(r: Rect, id: string, u: UserArea | undefined): Rect | undefined {
+  // A field SAP GUI gave no size cannot be told scrolled out: it stays where SAP GUI says.
+  if (!u || !id.startsWith(`${u.id}/`) || r.width <= 0 || r.height <= 0) return r;
+  const [left, right] = u.horizontal ? [Math.max(r.left, u.left), Math.min(r.left + r.width, u.left + u.width)] : [r.left, r.left + r.width];
+  const [top, bottom] = u.vertical ? [Math.max(r.top, u.top), Math.min(r.top + r.height, u.top + u.height)] : [r.top, r.top + r.height];
+  return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : undefined;
 }
 
 /** How far a field may reach past the picture's edge: where a frame starts is worked out to the pixel. */
@@ -129,7 +150,8 @@ const OUTSIDE_REFUSAL = "No screenshot: a password or listed field is outside th
 export function boxSapGui(png: Buffer, mask: SapGuiMask | undefined, m: Masker, screen?: Screen): Buffer {
   if (!mask) throw new ActionError("No screenshot: SAP GUI did not say where its fields are, so its password and listed fields could not be boxed. Read the screen with sap_look.");
   const w = mask.window;
-  const fields = maskedControls(mask, m, screen).flatMap((c) => drawn(areaOf(c, mask.controls), c.id, w.user) ?? []);
+  const user = userArea(w);
+  const fields = maskedControls(mask, m, screen).flatMap((c) => drawn(areaOf(c, mask.controls), c.id, user) ?? []);
   // The title bar is left out of a picture without the window's frame.
   const title: Rect[] = m.holds(w.title) ? [{ left: w.left, top: w.top, width: w.width, height: Math.max(0, (w.inner ?? w.top + 32) - w.top) }] : [];
   if (!fields.length && !title.length) return png;

@@ -237,23 +237,74 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
   });
   // SAP-38 N: VA03's header fields, scrolled out of a small window, were boxed at its top edge, over the menu bar.
   describe("fields scrolled out of the user area", () => {
-    // The user area from 30 px to 110 px of the window: menu bar and toolbars above it, the status bar below.
-    const USER = { id: "wnd[0]/usr", left: WIN.left, top: WIN.top + 30, width: WIN.width, height: 80 };
+    // The user area from 30 px to 110 px of the window, scrolled down: menu bar and toolbars above it from 4 px (the
+    // title bar above them), the status bar below.
+    const USER = { id: "wnd[0]/usr", left: WIN.left, top: WIN.top + 30, width: WIN.width, height: 80, vertical: true };
+    const bar = (top: number, height: number) => ({ left: WIN.left, top: WIN.top + top, width: WIN.width, height });
+    const SCROLLED: SapGuiMask["window"] = { ...WIN, inner: WIN.top + 4, user: USER, bars: [bar(4, 10), bar(14, 8), bar(22, 8), bar(110, 10)] };
     const field = (name: string, top: number, more: Partial<SapGuiMask["controls"][number]> = {}) => ctl(`wnd[0]/usr/txtVBAK-${name}`, "GuiTextField", 10, top, more);
     const controls = [field("NETWR", -40), field("BSTNK", 5), field("KUNNR", 25), field("VKORG", 60), field("SPART", 105), ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 100, 10)];
     const listed = by("VBAK-NETWR, VBAK-BSTNK, VBAK-KUNNR, VBAK-VKORG, VBAK-SPART");
     test("not drawn: no box; in part: boxed where it shows; the menu bar, toolbar and status bar untouched", () => {
-      const out = decodePng(boxSapGui(white(200, 120), { window: { ...WIN, user: USER }, controls }, listed));
+      const out = decodePng(boxSapGui(white(200, 120), { window: SCROLLED, controls }, listed));
       expect({ top: pixel(out, 20, 0), menu: pixel(out, 20, 10), toolbar: pixel(out, 20, 27), status: pixel(out, 20, 114), password: pixel(out, 110, 15) }).toEqual({ top: WHITE, menu: WHITE, toolbar: WHITE, status: WHITE, password: WHITE });
       expect({ inPart: pixel(out, 20, 33), whole: pixel(out, 20, 65), atTheBottom: pixel(out, 20, 108) }).toEqual({ inPart: BLACK, whole: BLACK, atTheBottom: BLACK });
     });
+    // Where SAP GUI puts the user area is not checked live on every SAP GUI: one in the wrong place would drop the box
+    // of a field on screen. So a box is dropped only when the area checks out; otherwise it stays, over the bars too.
+    test("a user area that does not check out: every field boxed where SAP GUI says", () => {
+      // VKORG on screen at the bottom of the area; BSTNK scrolled out, over the menu bar.
+      const shot = (window: SapGuiMask["window"]) => {
+        const out = decodePng(boxSapGui(white(200, 120), { window, controls: [field("BSTNK", 5), field("VKORG", 98)] }, listed));
+        return { onScreen: pixel(out, 20, 103), scrolledOut: pixel(out, 20, 10) };
+      };
+      const boxed = { onScreen: BLACK, scrolledOut: BLACK };
+      expect({
+        checksOut: shot(SCROLLED),
+        scrollsSideways: shot({ ...SCROLLED, user: { ...USER, vertical: false, horizontal: true } }),
+        noScrollbar: shot({ ...SCROLLED, user: { ...USER, vertical: false } }),
+        // A place SAP GUI did not give, read as 0.
+        atZero: shot({ ...SCROLLED, user: { ...USER, left: 0, top: 0 } }),
+        // The place of the scrolled content, not of the area on screen.
+        aboveTheWindow: shot({ ...SCROLLED, user: { ...USER, top: WIN.top - 10 } }),
+        overTheToolbars: shot({ ...SCROLLED, user: { ...USER, top: WIN.top + 20 } }),
+        overTheTitleBar: shot({ ...SCROLLED, bars: [], user: { ...USER, top: WIN.top + 2 } }),
+        overTheStatusBar: shot({ ...SCROLLED, user: { ...USER, height: 90 } }),
+        widerThanTheWindow: shot({ ...SCROLLED, user: { ...USER, width: WIN.width + 10 } }),
+        // A part of the window without a place: the area cannot be checked against it.
+        noBars: shot({ ...WIN, inner: WIN.top + 4, user: USER }),
+        noSize: shot({ ...SCROLLED, user: { ...USER, width: 0, height: 0 } }),
+      }).toEqual({
+        checksOut: { onScreen: BLACK, scrolledOut: WHITE },
+        scrollsSideways: boxed,
+        noScrollbar: boxed,
+        atZero: boxed,
+        aboveTheWindow: boxed,
+        overTheToolbars: boxed,
+        overTheTitleBar: boxed,
+        overTheStatusBar: boxed,
+        widerThanTheWindow: boxed,
+        noBars: boxed,
+        noSize: boxed,
+      });
+    });
+    test("an area that scrolls one way: a field is cut that way only", () => {
+      const sideways = { ...SCROLLED, user: { ...USER, vertical: false, horizontal: true, width: 100 } };
+      const out = decodePng(boxSapGui(white(200, 120), { window: sideways, controls: [field("VKORG", 60, { width: 120 }), field("BSTNK", 5)] }, listed));
+      // VKORG from 10 to 130 px, the area to 100 px: boxed to 100; BSTNK, over the menu bar, boxed.
+      expect({ cut: pixel(out, 99, 65), past: pixel(out, 110, 65), over: pixel(out, 20, 10) }).toEqual({ cut: BLACK, past: WHITE, over: BLACK });
+    });
     test("drawn but where the picture is not: no picture, and why", () => {
       // A picture smaller than the window and no frame can explain it: the fields are not where SAP GUI said.
-      expect(() => boxSapGui(white(120, 60), { window: { ...WIN, user: USER }, controls: [field("VKORG", 60)] }, listed)).toThrow("outside the picture SAP GUI took");
-      expect(() => boxSapGui(white(120, 60), { window: { ...WIN, user: USER }, controls: [field("NETWR", -40)] }, listed)).not.toThrow();
-      // A user area SAP GUI did not give: what lies outside the window cannot be told from a field scrolled out.
+      expect(() => boxSapGui(white(120, 60), { window: SCROLLED, controls: [field("VKORG", 60)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(120, 60), { window: SCROLLED, controls: [field("NETWR", -40)] }, listed)).not.toThrow();
+      // A user area SAP GUI did not give, or one that does not check out: what lies outside the window cannot be told
+      // from a field scrolled out.
       expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, listed)).toThrow("outside the picture SAP GUI took");
-      expect(() => boxSapGui(white(200, 120), { window: { ...WIN, user: { ...USER, width: 0, height: 0 } }, controls: [ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 10, -40)] }, by())).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(200, 120), { window: { ...SCROLLED, user: { ...USER, vertical: false } }, controls: [field("NETWR", -40)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(200, 120), { window: { ...SCROLLED, user: { ...USER, width: 0, height: 0 } }, controls: [ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 10, -40)] }, by())).toThrow("outside the picture SAP GUI took");
+      // A field SAP GUI gave no size: left where SAP GUI says, outside the picture.
+      expect(() => boxSapGui(white(200, 120), { window: SCROLLED, controls: [field("NETWR", -40, { width: 0, height: 0 })] }, listed)).toThrow("outside the picture SAP GUI took");
       // Without a list, a password field only.
       expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, by())).not.toThrow();
     });

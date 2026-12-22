@@ -1658,25 +1658,44 @@ function Mask-Walk($o, [bool]$all, $list) {
   for ($i = 0; $i -lt $count; $i++) { Mask-Walk (G $kids 'ElementAt' @($i)) $all $list }
 }
 
-# The window as a screenshot's boxes need it: where it is, its title bar and user area, and its controls (Mask-Walk).
+# Where a control is on screen; $null when SAP GUI does not say.
+function Screen-Rect($o) {
+  $l = T $o 'ScreenLeft'; $tp = T $o 'ScreenTop'; $wd = T $o 'Width'; $ht = T $o 'Height'
+  if ($null -eq $l -or $null -eq $tp -or $null -eq $wd -or $null -eq $ht) { return $null }
+  @{ left = [int]$l; top = [int]$tp; width = [int]$wd; height = [int]$ht }
+}
+
+# The window as a screenshot's boxes need it: where it is, its title bar, its user area and other parts (menu bar,
+# toolbars, status bar), and its controls (Mask-Walk). src/sapgui/mask.ts drops a field's box outside the user area
+# only when the area checks out against the window and its parts, so the area is sent only when each part has a place.
 function Shot-Mask($w, [bool]$all) {
   $controls = New-List
   Mask-Walk $w $all $controls
   $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
   if ($all) { $win.title = [string](T $w 'Text') }
+  $user = $null; $bars = New-List; $placed = $true
   $kids = T $w 'Children'
   if ($null -ne $kids) {
     for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
       $k = G $kids 'ElementAt' @($i)
-      $y = [int](T $k 'ScreenTop')
+      $at = Screen-Rect $k
+      if ($null -eq $at) { $placed = $false; continue }
       # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
-      if ($all -and $y -gt $win.top -and (-not $win.ContainsKey('inner') -or $y -lt $win.inner)) { $win.inner = $y }
-      # The user area: a field scrolled out of it keeps a place outside it, where it is not drawn.
-      if ([string](T $k 'Type') -eq 'GuiUserArea') {
-        $win.user = @{ id = Rel ([string](T $k 'Id')); left = [int](T $k 'ScreenLeft'); top = $y; width = [int](T $k 'Width'); height = [int](T $k 'Height') }
+      if ($at.top -gt $win.top -and (-not $win.ContainsKey('inner') -or $at.top -lt $win.inner)) { $win.inner = $at.top }
+      if ([string](T $k 'Type') -ne 'GuiUserArea') { [void]$bars.Add($at); continue }
+      # The user area: a field scrolled out of it keeps a place outside it, where it is not drawn. Only an area
+      # that scrolls (a scrollbar with a range) can have one.
+      $user = $at
+      $user.id = Rel ([string](T $k 'Id'))
+      foreach ($way in 'Vertical', 'Horizontal') {
+        $sb = T $k ($way + 'Scrollbar')
+        if ($null -eq $sb) { continue }
+        $max = T $sb 'Maximum'
+        if ($null -ne $max -and [int]$max -gt 0) { $user[$way.ToLower()] = $true }
       }
     }
   }
+  if ($null -ne $user -and $placed) { $win.user = $user; $win.bars = $bars }
   @{ window = $win; controls = $controls }
 }
 
