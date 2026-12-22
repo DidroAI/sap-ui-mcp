@@ -208,6 +208,7 @@ before and after each step is read as for an agent's step.
 | a dropdown entry | `combo` |
 | F4 on a field | `f4` |
 | a tree node, selected or double-clicked | `tree` |
+| a tree folder opened or closed (its expander) | `tree` with `"how": "expand"` or `"collapse"`, a read |
 | a grid cell double-clicked | `grid` with `"how": "double"` |
 | a right-click on a grid cell, then an entry of its menu | `grid` with `"how": "context"`, then `select` of the entry |
 | a button of a grid's own toolbar | `toolbar` |
@@ -282,7 +283,8 @@ A replay decides every step live, as always: with `SAP_WRITE=off`, a step
 that may write is refused at replay, whoever recorded it.
 
 The [ledger](../concepts/safety.md#the-ledger) lists your steps with
-`via: "person"`.
+`via: "person"`. `ledger --writes` lists those that may have written, such
+as a Save you did by hand, marked `person`.
 
 ## Replay
 

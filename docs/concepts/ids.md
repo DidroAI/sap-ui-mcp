@@ -88,6 +88,9 @@ of the control each step acts on, and a replay acts on the one control of
 that class and label in the app on screen, on the page or in the popup of
 the recorded title. A row goes by its cells. None or several, or a step
 recorded with no class: the step fails, says why, and nothing is sent.
+A check or a capture on such a control reads it the same way; the recorder
+refuses one on a control a replay could not tell apart (two of that class
+and label). A launchpad tile's label is its header and subheader.
 
 ## Web Dynpro
 

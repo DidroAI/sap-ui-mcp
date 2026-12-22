@@ -24,7 +24,7 @@ import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour, openable } from "./replay.js";
-import { generatedId } from "./fiori-screen.js";
+import { generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
 import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
@@ -142,7 +142,7 @@ async function rowsAround(driver: Driver, action: NormalizedAction, before: Pars
 
 /** A step's target from the control on `screen`: on Fiori with its UI5 class and popup, which a replay finds it by again. */
 function targetOf(c: Control, screen: ParsedScreen, handle?: string): NonNullable<Step["target"]> {
-  const popup = screen.surface === "fiori" && c.window !== "main" ? (screen.windows.find((w) => w.id === c.window)?.title ?? "") : undefined;
+  const popup = popupTitle(screen, c);
   return { id: c.id, type: c.type, ...(c.label ? { label: c.label } : {}), ...(handle ? { handle } : {}), ...(c.ui5 ? { ui5: c.ui5 } : {}), ...(popup !== undefined ? { popup } : {}) };
 }
 
@@ -793,6 +793,12 @@ export class Recorder {
         const handle = handleOn(screen, c.id);
         if (handle) c.handle = handle;
       }
+      // Fiori, an id UI5 numbers anew on each load: the control's class and popup, which a replay reads it by (SAP-51).
+      if (input.check !== "cell") {
+        const kept = keptByClass(screen, c.id, found?.control);
+        if ("refused" in kept) throw new Error(`Not recorded: ${kept.refused}. Check a control with an id or a label of its own.`);
+        Object.assign(c, kept);
+      }
       if (input.check === "cell") {
         if (!input.col) throw new Error('A cell check needs "col", the column\'s id or title, and "row": its number now, or its cells ({"VBELN":"4711"}).');
         c.col = input.col;
@@ -846,6 +852,9 @@ export class Recorder {
       if (found.control.label) c.label = found.control.label;
       const handle = handleOn(screen, c.id);
       if (handle) c.handle = handle;
+      const kept = keptByClass(screen, c.id, found.control);
+      if ("refused" in kept) throw new Error(`Not recorded: ${kept.refused}. Capture from a control with an id or a label of its own.`);
+      Object.assign(c, kept);
     }
     const got = captureValue(screen, c);
     if ("error" in got) throw new Error(`Not recorded: ${got.error}.`);
