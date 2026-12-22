@@ -25,8 +25,9 @@ const APP = "so::Obj--";
 function labelled(f: Field, editable: boolean, parent?: FakeControl, path?: string): FakeControl[] {
   const id = `${APP}${f.key}`;
   const label = new FakeControl({ type: "sap.m.Label", id: `${id}-label`, isA: ["sap.m.Label"], props: { text: f.label }, methods: { getLabelFor: () => id }, ...(parent ? { parent } : {}) });
-  // The field's binding context (the object page's entity), as UI5 gives it: its path, and IsActiveEntity read from it.
-  const ctx = path ? { getPath: () => path, getProperty: (p: string) => (p === "IsActiveEntity" ? !/IsActiveEntity=false/.test(path) : undefined) } : undefined;
+  // The field's binding context (the object page's entity), as UI5 gives it: its path, and IsActiveEntity read from it
+  // when its entity has one (a key that names it).
+  const ctx = path ? { getPath: () => path, getProperty: (p: string) => (p === "IsActiveEntity" && /IsActiveEntity=/.test(path) ? !/IsActiveEntity=false/.test(path) : undefined) } : undefined;
   const methods = ctx ? { getBindingContext: (() => ctx) as never } : undefined;
   const input = new FakeControl({ type: "sap.m.Input", id, isA: ["sap.m.InputBase"], props: { value: f.value, editable }, ...(parent ? { parent } : {}), ...(methods ? { methods } : {}) });
   return [label, input];
@@ -57,8 +58,11 @@ const inside = (child: FakeControl, parent: FakeControl) => {
 };
 
 /** The fake app and launchpad of one Fiori tab. */
-/** Fiori's own places: the order's object page with Edit, and the draft Edit made of it. */
-export type FioriPlace = Place | "after" | "object" | "draft";
+/**
+ * Fiori's own places: the order's object page with Edit, the draft Edit made of it, and a new order open for input
+ * that shows no sign of a draft (`create`).
+ */
+export type FioriPlace = Place | "after" | "object" | "draft" | "create";
 
 export class FioriWorld {
   place: FioriPlace;
@@ -102,6 +106,19 @@ export class FioriWorld {
       const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
       const own = draft ? [button("activate", "Save"), ...(this.quiet ? [] : [button("discard", "Discard Draft")])] : [button("edit", "Edit")];
       this.controls = [layout, ...s.display.header.flatMap((f) => labelled(f, draft && f.key !== "order", undefined, entity)), ...own];
+      return;
+    }
+    if (this.place === "create") {
+      // A new order open for input in a Fiori elements V4 app that names an order by its number (live 2026-12-22, S/4
+      // 2025 Manage Sales Orders V2): its address and its fields' binding name no draft (SalesOrderManage(''), no
+      // IsActiveEntity), and it has Create and Cancel, no Discard Draft. Only the object page's "ui" model says it is
+      // open for edit; the server may keep each change.
+      this.title = "New Object";
+      this.hash = "#SalesOrder-manageV2?preferredMode=create&/SalesOrderManage('')?i-action=create";
+      const ui = { getProperty: (p: string) => (p === "/isEditable" ? true : undefined) };
+      const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
+      const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id: `${APP}fe::FooterBar::StandardAction::${id}`, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
+      this.controls = [layout, ...s.display.header.flatMap((f) => labelled({ ...f, value: "" }, f.key !== "order", undefined, "/SalesOrderManage('')")), button("Save", "Create"), button("Cancel", "Cancel")];
       return;
     }
     if (this.place === "entry" || this.place === "after") {
@@ -176,6 +193,10 @@ export class FioriWorld {
     const id = what === "enter" ? "" : what.getId();
     if (this.place === "object" && id === `${APP}edit`) {
       this.place = "draft";
+      this.draw();
+    } else if (this.place === "create" && id.startsWith(`${APP}fe::FooterBar::StandardAction::`)) {
+      // Create saves the order; Cancel leaves it, unsaved: either way the list again.
+      this.place = "display";
       this.draw();
     } else if (this.place === "draft" && (id === `${APP}discard` || id === `${APP}activate`)) {
       this.place = "object";

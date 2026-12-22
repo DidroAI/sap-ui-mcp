@@ -193,8 +193,9 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   const marked = step !== undefined && (step.risk === "commit" || step.wrote === "observed");
   const prepared = marked || step?.observed === true ? preparedStep(policy, action, assessment, marked) : undefined;
   if (!verdict.run) throw refuse(verdict.refused, assessment.risk, prepared);
-  // From here SAP has it: a write counts as sent even if the act then fails.
-  if (assessment.risk === "commit" || marked) onWrite?.();
+  // From here SAP has it: a write counts as sent even if the act then fails. A changed Fiori draft is on the server at
+  // once: it counts too, as in the ledger and the runner (SAP-46).
+  if (assessment.risk === "commit" || assessment.changesDraft || marked) onWrite?.();
   const acting = asJudged(action, assessment);
   return driver.act(fresh ? asFresh(acting) : acting);
 }

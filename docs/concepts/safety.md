@@ -527,8 +527,11 @@ a step the server sent itself): the ledger cannot tell those apart, so it
 shows them, marked `(not rated)`. A change to a Fiori draft, or its
 Discard, is also marked "may write": the server keeps the draft change at
 once, even where the guard lets it run with writes off (a draft you opened
-when the agent handed Edit over to you). Refusals are left out: they never
-reached SAP.
+when the agent handed Edit over to you). So is a change or Cancel on a
+Fiori object page open for edit that shows no draft (an app that names the
+object by its number): the server may keep it there too. The test runner
+and replay count all of these as "may have written". Refusals are left out:
+they never reached SAP.
 
 It is one file per day (`2026-12-05.jsonl`) in your local state folder
 (`ledger --path` prints it), never sent anywhere. It holds the values that
@@ -570,7 +573,11 @@ Each is accepted for now, or open as named:
   button, or a field open for input bound to a draft entity
   (`IsActiveEntity` false). An app that keeps drafts in its own way,
   with none of these, is not known to be one, such as Create Supplier
-  Invoice (its draft is bound by a node key). In such an app, the
+  Invoice (its draft is bound by a node key), or an app that names the
+  object by its number and binds no `IsActiveEntity`, such as Manage
+  Sales Orders V2 on S/4HANA 2025 (seen on a new order). The ledger and
+  the test runner still count a change there as "may write" when its
+  object page is open for edit. In such an app, the
   session's own draft is known by its fields' binding paths and draft
   ids: an item page whose entity names no parent draft id, and whose
   items were not open on the page where the draft was opened, is not
