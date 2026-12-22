@@ -252,7 +252,8 @@ export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(
 /**
  * A copy of the test without the values of fields in SAP_MASK_FIELDS (core/mask.ts), one that can still be replayed:
  * a hidden value that is typed or checked becomes a secret variable, which a replay asks for, never "[masked]". So
- * does one that an earlier version wrote as "[masked]". Screens, titles and messages say [masked].
+ * does one that an earlier version wrote as "[masked]". An empty value typed (a field cleared) stays empty: it hides
+ * nothing. Screens, titles and messages say [masked].
  */
 export function maskTest(given: SapTest): SapTest {
   const m = masker();
@@ -289,7 +290,7 @@ export function maskTest(given: SapTest): SapTest {
         const v = a[k];
         if (typeof v === "string" && isVariable(v)) {
           if (listed && k !== "node") empty(v.slice(2, -1));
-        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && (typeof v === "string" || typeof v === "number"))) {
+        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && ((typeof v === "string" && v !== "") || typeof v === "number"))) {
           a[k] = `\${${variable(`typed into ${String(a.id ?? s.target?.id ?? "the command field")}`)}}`;
           delete s.code;
         }

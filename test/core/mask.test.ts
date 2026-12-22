@@ -106,6 +106,20 @@ describe("SAP GUI scripting views", () => {
     expect(k.action({ do: "set", id: "cmbVBAK-LIFSK", value: "01" }).value).toBe("01");
   });
 
+  test("a listed field cleared: the empty value is said as it is, the field's line on the screen stays hidden (defect J)", () => {
+    const k = m("VBAK-VBELN");
+    const id = "wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/txtVBAK-VBELN";
+    const cleared = { do: "set", id, value: "" };
+    expect(k.action(cleared)).toBe(cleared);
+    expect(k.action({ do: "combo", id: "cmbVBAK-VBELN", key: "" })).toEqual({ do: "combo", id: "cmbVBAK-VBELN", key: "" });
+    expect(k.text(`await sap.set("${id}", "");`)).toBe(`await sap.set("${id}", "");`);
+    expect(k.text(`{"do":"set","id":"${id}","value":""}`)).toBe(`{"do":"set","id":"${id}","value":""}`);
+    // A value typed is hidden, a blank one too: only nothing at all is said.
+    for (const value of ["4712", " ", "0"]) expect(k.action({ do: "set", id, value }).value).toBe(MASKED);
+    expect(k.action<Record<string, unknown>>({ do: "set", id, value: 0 }).value).toBe(MASKED);
+    expect(k.text(`txtVBAK-VBELN  field  Order = ""  (edit)`)).toBe(`txtVBAK-VBELN  field  Order = "${MASKED}"  (edit)`);
+  });
+
   test("a table control's column, by title: compact rows and full-view cells", () => {
     const k = m("Material");
     const out = k.text(view);

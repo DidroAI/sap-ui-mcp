@@ -6,18 +6,19 @@
  *   status       that success message (any long number matched as a number)
  *   title        the last screen's window title
  *   transaction  the last screen's transaction
- *   field        a few labelled fields with a value on the last screen, read-only ones first
+ *   field        a few labelled fields with a value on the last screen, read-only ones first, each by its own name
  *
  * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting adds
  * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
  * and a replay still sends every action, with its values filled in, through the guard.
  */
-import { lastSegment } from "../core/ids.js";
+import { sapName } from "../core/assess-helpers.js";
+import { lastSegment, parentId } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
 import { masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
 import { type Check, parametriseStep, type Proposal, type SapTest, withVariable } from "./format.js";
-import { handleOn, type ParsedScreen } from "./screen.js";
+import { type Control, handleOn, type ParsedScreen } from "./screen.js";
 
 const MAX_FIELDS = 5;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
@@ -37,6 +38,17 @@ const varFrom = (word: string | undefined): string => {
   const w = (word ?? "").toLowerCase().replace(/[^a-z0-9_]/g, "");
   return /^[a-z_]/.test(w) ? w : "document";
 };
+
+/**
+ * The name a check on a field goes by: its label, or its SAP name (ZORD-WAERK) when the label is another field's.
+ * SAP GUI and Web GUI give a field with no label of its own the label left of it on its row: VA03's currency right
+ * of "Net value [250,00]" reads "Net value". Such a label names the first field of its container that has it; cells
+ * of one column (one SAP name) share their title.
+ */
+function ownLabel(screen: ParsedScreen, f: Control): string {
+  const first = screen.controls.find((c) => (c.type === "field" || c.type === "dropdown") && c.window === f.window && c.label === f.label && parentId(c.id) === parentId(f.id));
+  return !first || sapName(first.id) === sapName(f.id) ? f.label : sapName(f.id) || f.label;
+}
 
 /**
  * The proposals for a person recording that just stopped. `last`: the screen its last step led to.
@@ -91,7 +103,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
     const readOnly = (c: { rest: string }) => /read-only/.test(c.rest);
     const chosen = [...fields.filter(readOnly), ...fields.filter((c) => !readOnly(c))].slice(0, MAX_FIELDS);
     for (const f of chosen) {
-      const c: Check = { check: "field", id: f.id, label: f.label, type: f.type, op: "equals", value: withVars(f.value) };
+      const c: Check = { check: "field", id: f.id, label: ownLabel(last, f), type: f.type, op: "equals", value: withVars(f.value) };
       const handle = handleOn(last, f.id);
       if (handle) c.handle = handle;
       screenCheck(c);

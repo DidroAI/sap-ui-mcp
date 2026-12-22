@@ -1086,6 +1086,45 @@ describe("checks proposed at Stop (SAP-225)", () => {
     expect(got[2]?.expect?.value).toBe("BENCH");
   });
 
+  test("a field checked goes by its own name, not by the label of the field left of it on its row (defect Q)", async () => {
+    const { propose, proposalText } = await import("../../src/record/propose.js");
+    const { parseScreen } = await import("../../src/record/screen.js");
+    const t: SapTest = { format: FORMAT, name: "s", recorded: { at: "", surface: "sapgui", actor: "person" }, start: {}, variables: {}, steps: [{ action: { do: "key", key: 0 } }] };
+    const last = parseScreen(
+      [
+        "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4001",
+        'WINDOW wnd[0]  "Display Order 4711: Overview"',
+        'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZORD-VBELN  field  Order = "4711"  (read-only)',
+        // SAP gives the currency, the sold-to party's name and the address the label left of them on their row.
+        'wnd[0]/usr/sub:SAPMZA03:4021/txtZORD-NETWR  field  Net value = "250,00"  (read-only)',
+        'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZORD-WAERK  field  Net value = "EUR"  (read-only)',
+        'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZPART-KUNNR  field  Sold-To Party = "CUST-01"  (read-only)',
+        'wnd[0]/usr/sub:SAPMZA03:4021/txtZPART-NAME  field  Sold-To Party = "Example Trading Ltd"  (read-only)',
+      ].join("\n"),
+    );
+    const fields = propose(t, last).filter((p) => p.expect?.check === "field");
+    expect(fields.map((p) => [p.expect?.label, p.expect?.value])).toEqual([
+      ["Order", "4711"],
+      ["Net value", "250,00"],
+      ["ZORD-WAERK", "EUR"],
+      ["Sold-To Party", "CUST-01"],
+      ["ZPART-NAME", "Example Trading Ltd"],
+    ]);
+    expect(fields.map((p) => proposalText(p))).toContain('field "ZORD-WAERK" is "EUR" after step 1');
+    // Cells of one column share its title, which is theirs; fields of two subscreens may share a label too.
+    const cells = parseScreen(
+      [
+        "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4001",
+        'WINDOW wnd[0]  "Display Order 4711: Overview"',
+        'wnd[0]/usr/tblSAPMZA03TC/txtZITEM-TEXT[0,0]  field  View = "Basic data"  (read-only)',
+        'wnd[0]/usr/tblSAPMZA03TC/txtZITEM-TEXT[0,1]  field  View = "Sales"  (read-only)',
+        'wnd[0]/usr/subA:SAPMZA03:0100/ctxtZORD-WERKS  field  Plant = "1000"  (read-only)',
+        'wnd[0]/usr/subB:SAPMZA03:0200/ctxtZITEM-WERKS  field  Plant = "1200"  (read-only)',
+      ].join("\n"),
+    );
+    expect(propose(t, cells).flatMap((p) => (p.expect?.check === "field" ? [p.expect.label] : []))).toEqual(["View", "View", "Plant", "Plant"]);
+  });
+
   test("sap_record assert with accept, after stop: the recording just stopped by default", async () => {
     const dir = await tmp("sapperson-");
     const p = personSap();

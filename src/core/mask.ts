@@ -340,7 +340,7 @@ export class Masker {
 
   /**
    * An action with the value typed into a listed field hidden (and learned). A reference to a variable (`${name}`)
-   * stays: it is no value, and a replay asks for it.
+   * stays: it is no value, and a replay asks for it. So does an empty value: a field cleared holds nothing to hide.
    */
   action<A extends Action | Record<string, unknown>>(a: A): A {
     if (!this.on || !a || typeof a !== "object") return a;
@@ -348,7 +348,7 @@ export class Masker {
     let hid = false;
     const hide = (o: Record<string, unknown>, k: string) => {
       const v = o[k];
-      if (v === undefined || v === null || typeof v === "boolean" || typeof v === "object" || (typeof v === "string" && isVariable(v))) return;
+      if (v === undefined || v === null || v === "" || typeof v === "boolean" || typeof v === "object" || (typeof v === "string" && isVariable(v))) return;
       this.learn(String(v));
       o[k] = MASKED;
       hid = true;
@@ -504,7 +504,7 @@ export class Masker {
   private typed(id: string, value: string, more: string): boolean {
     const v = unJson(value);
     const col = /"?\bcol"?: ?("(?:[^"\\]|\\.)*"|\d+)/.exec(more)?.[1];
-    if (!(this.listedId(unJson(id)) || this.listedCell(unJson(id), col && unJson(col))) || isVariable(v)) return false;
+    if (!v || !(this.listedId(unJson(id)) || this.listedCell(unJson(id), col && unJson(col))) || isVariable(v)) return false;
     this.learn(v);
     return true;
   }
