@@ -20,7 +20,7 @@ import { extractFacts, type PageFacts } from "./page.js";
 import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
-import { endedText, fromWebGui, WebGuiSession } from "./session.js";
+import { endedText, fromWebGui, frozenAt, tabAnswers, WebGuiSession } from "./session.js";
 import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
 
 type Env = Record<string, string | undefined>;
@@ -89,7 +89,8 @@ async function describe(page: Page, id: string, f: PageFacts | undefined): Promi
   const cookie = (f?.system && f.client) || f?.logon ? {} : await cookieIdentity(page, page.url());
   const system = f?.system || cookie.system;
   const client = f?.client || cookie.client || url.searchParams.get("sap-client") || undefined;
-  const title = f?.title || (await page.title().catch(() => ""));
+  // A tab whose page does not answer gives no title either (SAP-235).
+  const title = f?.title || (await within(page.title(), FACTS_TIMEOUT_MS, ""));
   return {
     id,
     surface: "webgui",
@@ -131,6 +132,8 @@ export function endedView(said: string): string {
  * step (one given up on after its timeout) says that it is from before it.
  */
 export async function webguiView(session: WebGuiSession, options: LookOptions): Promise<string> {
+  // A tab known not to answer is asked once, briefly: said at once while it still does not (SAP-235).
+  await session.answering();
   if (!options.id) {
     // The whole screen: the end of the session, the screen and the lock come from one read of the page.
     const r = await lookRead(session, true);
@@ -156,8 +159,12 @@ class WebGuiDriver implements Driver {
 
   readonly openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
 
-  /** The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). */
-  valid(): Promise<boolean> {
+  /**
+   * The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). A tab known not to
+   * answer stays this session's: its page cannot have moved, and look and act say it does not answer (SAP-235).
+   */
+  async valid(): Promise<boolean> {
+    if (!this.page.isClosed() && frozenAt(this.page) !== undefined) return true;
     return stillOwned(this.page, "webgui", this.env);
   }
 
@@ -168,6 +175,8 @@ class WebGuiDriver implements Driver {
 
   /** Reads the tab again: after an okcode the transaction differs, and the tab may have left Web GUI. */
   async refresh(): Promise<SessionInfo> {
+    // A tab known not to answer is asked once, briefly; while it does not, its last facts stand (look and act say so).
+    if (frozenAt(this.page) !== undefined && (await tabAnswers(this.page, this.frame).then(() => false, () => true))) return this.info;
     const f = await facts(this.frame);
     if (!isWebGuiTab(this.page.url(), f)) throw new Error(`${this.info.where} is no longer a Web GUI session. Call sap_sessions to list the open sessions.`);
     this.info = await describe(this.page, this.info.id, f);
@@ -225,6 +234,7 @@ class WebGuiDriver implements Driver {
   }
 
   async assess(action: Action): Promise<Assessment> {
+    await sessionOf(this.frame).answering();
     const gone = await sessionOf(this.frame).ended();
     if (gone) throw new ActionError(endedText(gone));
     if (action.do === "open") {
