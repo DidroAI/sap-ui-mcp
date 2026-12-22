@@ -377,8 +377,9 @@ sap-results/
 `error-context.md` is written for each failed test, next to the last run's trace. It
 holds the error, where it failed (check, drift, refused, timeout), the file and line,
 expected and actual, the screen and status bar at the failure, the last SDK lines,
-the `SAP_WRITE` mode, and the next command to try. A value an SDK line typed that the
-screen at the failure shows is given there only: the line reads `…` in its place. It
+the `SAP_WRITE` mode, and the next command to try. A value an SDK line typed that its
+field shows on the screen at the failure is given there only: the line reads `…` in its
+place. A value of a field in `SAP_MASK_FIELDS` reads `[masked]` in both. It
 ends with a fixed line: never work around a refusal of the guard. When the run may have written to SAP, it says to
 check there first instead of running the test again. The next run of the test removes
 the old file. It is built from the run's result and trace, after

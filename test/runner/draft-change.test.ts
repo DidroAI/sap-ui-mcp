@@ -14,13 +14,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { normalizeAction } from "../../src/core/action.js";
+import { MASKED, resetMasker, useMasker } from "../../src/core/mask.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment, Driver } from "../../src/core/types.js";
 import { ledgerCommand } from "../../src/ledger.js";
 import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { type ReplayResult, replay } from "../../src/record/replay.js";
-import { errorContextMarkdown, replayFailureContext, testFailureContext } from "../../src/runner/error-context.js";
+import { errorContextMarkdown, replayFailureContext, testFailureContext, writeErrorContext } from "../../src/runner/error-context.js";
 import type { TestResult } from "../../src/runner/run.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { ledgerWithTestSurfaces } from "../../src/sdk/session.js";
@@ -239,7 +240,8 @@ describe("W: a value the test typed is in error-context.md once", () => {
 describe("W: the failing step's line too", () => {
   const SET = { do: "set", id: "ctxtZORD-KUNNR", value: "2299" };
   const CODE = 'await sap.set("ctxtZORD-KUNNR", "2299");';
-  const SHOWS = 'wnd[0]/usr/ctxtZORD-KUNNR  field  Customer = "2299"  (edit)';
+  const HEAD = 'TRANSACTION ZA01  PROGRAM SAPMZORD  SCREEN 0100  SYSTEM T01 (100)\nWINDOW wnd[0]  "Create Order"';
+  const SHOWS = `${HEAD}\nwnd[0]/usr/ctxtZORD-KUNNR  field  Customer = "2299"  (edit)`;
   const count = (text: string, v: string) => text.split(v).length - 1;
 
   test("a drift: the screen it shows is the screen now, and the drifted line says the value there", () => {
@@ -250,9 +252,9 @@ describe("W: the failing step's line too", () => {
     expect(count(shown, "2299")).toBe(1);
     expect(shown).toContain('action 1: `await sap.set("ctxtZORD-KUNNR", …);`');
     // The other way: the screen now does not show it, so the lines keep it.
-    const hidden = errorContextMarkdown(testFailureContext(result("wnd[0]/usr/ctxtZORD-KUNNR  field  Customer = \"\"  (edit)"), { trace }));
+    const hidden = errorContextMarkdown(testFailureContext(result(`${HEAD}\nwnd[0]/usr/ctxtZORD-KUNNR  field  Customer = ""  (edit)`), { trace }));
     expect(hidden).toContain(`action 1: \`${CODE}\``);
-    expect(hidden).not.toContain("the value typed, as the screen above shows it");
+    expect(hidden).not.toContain("the value typed, which its field");
   });
 
   test("a replay that failed on the step that typed it", () => {
@@ -262,5 +264,105 @@ describe("W: the failing step's line too", () => {
     const md = errorContextMarkdown(replayFailureContext("t.saptest.json", t, r, "on"));
     expect(count(md, "2299")).toBe(1);
     expect(md).toContain('Step 1: `{"do":"set","id":"ctxtZORD-KUNNR","value":…}`');
+  });
+});
+
+/**
+ * Review of #310: the value counts as shown only in the field the line typed into (any "1000", or "[1]" of an id such
+ * as tbar[1], is not it), and a value SAP_MASK_FIELDS hides keeps its line, which teaches the masker to hide it on the
+ * whole page. Synthetic screens and values.
+ */
+describe("W: only the field typed into gives the value, and a listed value stays masked", () => {
+  const HEAD = 'TRANSACTION ZA01  PROGRAM SAPMZORD  SCREEN 0100  SYSTEM T01 (100)\nWINDOW wnd[0]  "Create Order"';
+  const traceOf = (action: Record<string, unknown>, screen: string) =>
+    ({ format: "sap-gui-test/1", name: "t", recorded: { at: "2026-12-22T00:00:00Z", surface: "webgui" }, start: {}, variables: {}, steps: [{ action, code: `await sap.set(${JSON.stringify(action.id)}, ${JSON.stringify(action.value)});`, screen }] }) as unknown as SapTest;
+  const failed = { title: "t", titlePath: ["t"], file: "a.sap.ts", status: "failed", ms: 1, attempts: [{ status: "failed", ms: 1 }], error: { name: "Error", message: "expected Customer 1000" } } as unknown as TestResult;
+  const md = (action: Record<string, unknown>, screen: string) => errorContextMarkdown(testFailureContext(failed, { trace: traceOf(action, screen) }));
+  const NOTE = "the value typed";
+
+  test("another field shows the same value, the field typed into is empty: the line keeps it", () => {
+    const out = md({ do: "set", id: "ctxtZORD-KUNNR", value: "1000" }, `${HEAD}\nwnd[0]/usr/ctxtZORD-KUNNR  field  Customer = ""  (edit)\nwnd[0]/usr/ctxtZORD-VKORG  field  Sales Org. = "1000"  (edit)`);
+    expect(out).toContain('- `await sap.set("ctxtZORD-KUNNR", "1000");`');
+    expect(out).not.toContain(NOTE);
+  });
+
+  test('a cell typed "1": the "[1]" of tbar[1] and another field\'s "1" are not it', () => {
+    const cell = md({ do: "set", id: "txtRV45A-KWMENG[2,0]", value: "1" }, `${HEAD}\nwnd[0]/tbar[1]/btn[8]  button  Display\nwnd[0]/usr/txtRV45A-KWMENG[2,0]  field  Order Quantity = ""  (edit)`);
+    expect(cell).toContain('- `await sap.set("txtRV45A-KWMENG[2,0]", "1");`');
+    expect(cell).not.toContain(NOTE);
+    const item = md({ do: "set", id: "ctxtVBAP-KWMENG", value: "1" }, `${HEAD}\nwnd[0]/usr/txtVBAP-POSNR  field  Item = "1"  (read-only)\nwnd[0]/usr/ctxtVBAP-KWMENG  field  Order Quantity = ""  (edit)`);
+    expect(item).toContain('- `await sap.set("ctxtVBAP-KWMENG", "1");`');
+    expect(item).not.toContain(NOTE);
+  });
+
+  test("the other way: the field typed into shows it (SAP GUI by its short id, DIAG in brackets)", () => {
+    const gui = md({ do: "set", id: "ctxtZORD-KUNNR", value: "1000" }, `${HEAD}\nwnd[0]/usr/ctxtZORD-KUNNR  field  Customer = "1000"  (edit)`);
+    expect(gui).toContain('- `await sap.set("ctxtZORD-KUNNR", …);`');
+    expect(gui).toContain(NOTE);
+    const diag = md({ do: "set", id: "ZHDR-KUNNR", value: "PO-77" }, 'WINDOW 0  "Create Order"\nr2  Customer  ZHDR-KUNNR@17=[PO-77]  ZHDR-NAME@29="B1"');
+    expect(diag).toContain('- `await sap.set("ZHDR-KUNNR", …);`');
+    // DIAG, another field shows it: the line keeps it.
+    const other = md({ do: "set", id: "ZHDR-KUNNR", value: "PO-77" }, 'WINDOW 0  "Create Order"\nr2  Customer  ZHDR-KUNNR@17=[]  ZHDR-NAME@29="PO-77"');
+    expect(other).toContain('- `await sap.set("ZHDR-KUNNR", "PO-77");`');
+  });
+
+  test("Fiori's compact view: by the field's handle, not by a label or another field", () => {
+    const page = (ref: string, other: string) => `FIORI  SalesOrder-manage  system T01/100\nPAGE New Object (#SalesOrder-manage&/SalesOrderManage(''))\nInput #reference "Cust. Reference": ${ref}\nInput #soldTo "Sold-To Party": ${other}`;
+    expect(md({ do: "set", id: "reference", value: "PO-8R" }, page('"PO-8R"', ""))).toContain('- `await sap.set("reference", …);`');
+    // The whole UI5 id of the control the handle names.
+    expect(md({ do: "set", id: "so::Obj--reference", value: "PO-8R" }, page('"PO-8R"', ""))).toContain('- `await sap.set("so::Obj--reference", …);`');
+    expect(md({ do: "set", id: "reference", value: "PO-8R" }, page("", '"PO-8R"'))).toContain('- `await sap.set("reference", "PO-8R");`');
+    // A cell by its row: the row holds it, not the line of the table the id names.
+    const rows = `FIORI  SalesOrder-manage  system T01/100\nTable #items columns: Material | Quantity (1 loaded)\n  row 1 #items-row1: R-1120 | "4"`;
+    expect(md({ do: "set", id: "items", row: 1, col: "Quantity", value: "4" }, rows)).not.toContain(NOTE);
+  });
+
+  describe("SAP_MASK_FIELDS", () => {
+    afterEach(() => resetMasker());
+    const write = async (action: Record<string, unknown>, screen: string) => {
+      const path = join(await tmp("sap-draft-change-mask-"), "error-context.md");
+      await writeErrorContext(path, testFailureContext(failed, { trace: traceOf(action, screen) }));
+      return readFile(path, "utf8");
+    };
+    const SECRET = { do: "set", id: "ctxtZORD-KUNNR", value: "SECRET-7Q" };
+
+    test("a listed value another field shows is hidden there too, with a fresh masker", async () => {
+      useMasker({ SAP_MASK_FIELDS: "ctxtZORD-KUNNR" });
+      const out = await write(SECRET, `${HEAD}\nwnd[0]/usr/txtZORD-NOTE  field  Note = "SECRET-7Q"  (read-only)`);
+      expect(out).not.toContain("SECRET-7Q");
+      expect(out).toContain(`Note = "${MASKED}"`);
+      expect(out).toContain(`- \`await sap.set("ctxtZORD-KUNNR", "${MASKED}");\``);
+    });
+
+    test("the listed field shows it: the line stays masked, not `…`; by id and by label", async () => {
+      for (const list of ["ctxtZORD-KUNNR", "Customer"]) {
+        resetMasker();
+        useMasker({ SAP_MASK_FIELDS: list });
+        const out = await write(SECRET, `${HEAD}\nwnd[0]/usr/txtZORD-NOTE  field  Note = "SECRET-7Q"  (read-only)\nwnd[0]/usr/ctxtZORD-KUNNR  field  Customer = "SECRET-7Q"  (edit)`);
+        expect(out).not.toContain("SECRET-7Q");
+        expect(out).toContain(`- \`await sap.set("ctxtZORD-KUNNR", "${MASKED}");\``);
+        expect(out).not.toContain(NOTE);
+      }
+    });
+
+    test("the runner on Fiori with the field listed: the value typed is in none of the reports, error-context.md, the trace or the terminal", async () => {
+      process.env.SAP_WRITE = "on";
+      process.env.SAP_MASK_FIELDS = "Cust. Reference";
+      try {
+        useMasker(process.env);
+        const o = await openFiori(ORDER_EN, "create");
+        const dir = await project(`test("types, then an error", async ({ sap }) => {\n  await sap.set("reference", "PO-DRAFT-5L");\n  throw new Error("no");\n});\n`);
+        const lines: string[] = [];
+        await testCommand(["--reporter", "list,json,junit,html"], { cwd: dir, surfaces: [surfaceOf("fiori", o)], print: (l) => lines.push(l) });
+        expect(o.world.inputs).toContain("fill so::Obj--reference PO-DRAFT-5L");
+        const out = join(dir, "sap-results");
+        const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+        expect(files.map((f) => f.name)).toEqual(expect.arrayContaining(["results.json", "junit.xml", "index.html", "error-context.md"]));
+        for (const f of files) expect(`${f.name}: ${await readFile(join(f.parentPath, f.name), "utf8")}`).not.toContain("PO-DRAFT-5L");
+        expect(lines.join("\n")).not.toContain("PO-DRAFT-5L");
+      } finally {
+        delete process.env.SAP_MASK_FIELDS;
+      }
+    });
   });
 });

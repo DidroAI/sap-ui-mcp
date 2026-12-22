@@ -17,6 +17,7 @@ import { atomicWrite } from "../core/files.js";
 import { masker } from "../core/mask.js";
 import type { SapTest } from "../record/format.js";
 import type { ReplayResult } from "../record/replay.js";
+import { locate, parseScreen } from "../record/screen.js";
 import { literal } from "../sdk/code.js";
 import { refText } from "../sdk/lock.js";
 import { screenLabel, stepCode } from "../trace/summary.js";
@@ -43,7 +44,7 @@ export interface FailureContext {
   screen?: string;
   /** The last SDK lines before the failure, oldest first. */
   last?: string[];
-  /** A last line holds TYPED_SHOWN for the value it typed: the screen shows it (typedOnce). */
+  /** A last line holds TYPED_SHOWN for the value it typed: its field shows it on the screen (typedOnce). */
   typedShown?: true;
   write?: string;
   trace?: string;
@@ -70,7 +71,7 @@ export function errorContextMarkdown(c: FailureContext): string {
     if (c.status) out.push(`Status bar: ${c.status}`, "");
     if (c.screen) out.push(fenced(c.screen));
   }
-  if (c.last?.length) out.push("", "## Last SDK lines", "", ...c.last.map((l) => `- \`${l.replace(/`/g, "'")}\``), ...(c.typedShown ? ["", `\`${TYPED_SHOWN}\`: the value typed, as the screen above shows it.`] : []));
+  if (c.last?.length) out.push("", "## Last SDK lines", "", ...c.last.map((l) => `- \`${l.replace(/`/g, "'")}\``), ...(c.typedShown ? ["", `\`${TYPED_SHOWN}\`: the value typed, which its field on the screen above shows.`] : []));
   out.push("", "## Next", "", ...c.next.map((n) => `- ${n}`), `- ${NO_WORKAROUND}`, "");
   return out.join("\n");
 }
@@ -97,25 +98,52 @@ function kindOf(e: { name?: string; stack?: string } | undefined): string {
   return e?.name ?? /^(\w+):/.exec(e?.stack ?? "")?.[1] ?? "Error";
 }
 
-/** What stands in a last line for a value it typed that the screen at the failure shows. */
+/** What stands in a last line for a value it typed that its field shows on the screen at the failure. */
 export const TYPED_SHOWN = "…";
 
+/** Fiori's compact view: `Input #<handle> "<label>": "<value>" (states)`, after a diff's mark and an indent. */
+const FIORI_COMPACT = /^(?:[+~=-] )?\s*(?:POPUP )?[A-Za-z][\w.]* #(\S+)(.*)$/;
+
 /**
- * A last line with the value its action typed (set, fill) as TYPED_SHOWN when the screen at the failure shows that
- * value (quoted, or in brackets as DIAG shows an input field): the value is in the file once (SAP-46, defect W, live
- * 2026-12-22: a value typed into a Fiori draft was in it twice). The line as it is otherwise.
+ * Does the control `id` names show `v` on the screen, on its own line? The control a replay acts on (record/screen.ts
+ * locate: SAP GUI, Web GUI, DIAG, Web Dynpro, Fiori's full view), else the line of Fiori's compact view whose handle
+ * is the id or its tail after "--" or "::". Another field with the same value, or the "[1]" of tbar[1], is not it.
  */
-function typedOnce(line: string, action: { do?: unknown; value?: unknown } | undefined, screen: string | undefined): string {
+function showsTyped(screen: string, id: string, v: string): boolean {
+  const c = locate(parseScreen(screen), id)?.control;
+  if (c) return (c.type === "field" || c.type === "dropdown") && c.value === v;
+  const want = id.trim().replace(/^#|^id=/, "");
+  return screen.split("\n").some((l) => {
+    const m = FIORI_COMPACT.exec(l);
+    const h = m?.[1];
+    if (!h || !(want === h || want.endsWith(`--${h}`) || want.endsWith(`::${h}`))) return false;
+    // Its label ("Cust. Reference":), then its value in quotes.
+    return `${(m[2] ?? "").replace(/^ "[^"]*":(?= |$)/, "")} `.includes(` "${v}" `);
+  });
+}
+
+/**
+ * A last line with the value its action typed (set, fill) as TYPED_SHOWN when the field it typed into shows that value
+ * on the screen at the failure: the value is in the file once (SAP-46, defect W, live 2026-12-22: a value typed into a
+ * Fiori draft was in it twice). The line as it is otherwise, and when SAP_MASK_FIELDS hides the value: writeErrorContext
+ * learns it from the line and hides it on the whole page, whatever this process learned before.
+ */
+function typedOnce(line: string, action: Record<string, unknown> | undefined, screen: string | undefined): string {
   const v = action && (action.do === "set" || action.do === "fill") ? action.value : undefined;
-  if (typeof v !== "string" || !v.trim() || !screen || !(screen.includes(`"${v}"`) || screen.includes(`[${v}]`))) return line;
+  // A cell by row or column: its value is in the row, not on the line of the control the id names.
+  const id = typeof action?.id === "string" && action.row === undefined && action.col === undefined ? action.id : undefined;
+  if (!action || typeof v !== "string" || !v.trim() || !screen || !id || !showsTyped(screen, id, v)) return line;
+  const m = masker();
+  m.learnView(screen);
+  if (m.action(action) !== action || m.holds(v)) return line;
   const lit = literal(v);
   const at = line.lastIndexOf(lit);
   return at < 0 ? line : `${line.slice(0, at)}${TYPED_SHOWN}${line.slice(at + lit.length)}`;
 }
 
-type Typed = { line: string; action?: { do?: unknown; value?: unknown } | undefined };
+type Typed = { line: string; action?: Record<string, unknown> | undefined };
 
-/** The last lines, each typed value the screen shows said there only (typedOnce). */
+/** The last lines, each typed value its field shows on the screen said there only (typedOnce). */
 function lastOnce(lines: Typed[], screen: string | undefined): Pick<FailureContext, "last" | "typedShown"> {
   if (!lines.length) return {};
   const last = lines.map((l) => typedOnce(l.line, l.action, screen));
@@ -142,10 +170,10 @@ function fromTrace(t: SapTest | undefined, shows?: { screen: string | undefined 
 }
 
 /** An action's text (actionText, JSON) read back; undefined when it is no object. */
-function actionOf(text: string): { do?: unknown; value?: unknown } | undefined {
+function actionOf(text: string): Record<string, unknown> | undefined {
   try {
     const a: unknown = JSON.parse(text);
-    return a && typeof a === "object" ? (a as { do?: unknown; value?: unknown }) : undefined;
+    return a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }
