@@ -35,7 +35,7 @@ import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../re
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
-import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
+import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
 
 /** Where `sap.at` asks the session to be: "SAPLATP4/0500", "SAPLATP4", or the parts by name. */
 export type Place = string | { program?: string; screen?: string; transaction?: string };
@@ -714,11 +714,25 @@ export class Sap {
     return this.asks(async () => isAt(await this.screen(), place));
   }
 
-  /** The popup in front, if one is open: its title and text. */
+  /**
+   * The popup in front, if one is open: its title and text. Read again while what it shows has not loaded (Fiori:
+   * data that has not come), up to `timeout`; then an Error, never a text without it.
+   */
   async popup(): Promise<{ title: string; text: string } | undefined> {
-    const s = await this.asks(() => this.screen());
+    const pending = (x: ParsedScreen) => {
+      const p = popupOf(x);
+      return p ? x.controls.filter((c) => c.window === p.id && c.notLoaded) : [];
+    };
+    const until = Date.now() + this.timeout;
+    let s = await this.asks(() => this.screen());
+    while (pending(s).length && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 200));
+      s = await this.asks(() => this.screen());
+    }
     const p = popupOf(s);
     if (!p) return undefined;
+    const left = pending(s);
+    if (left.length) throw new Error(`the popup "${p.title}" is open, but its content has not loaded yet (waited ${this.timeout} ms): ${notLoadedTodo(left.map((c) => c.rest).join(" "))}.`);
     const text = s.controls
       .filter((c) => c.window === p.id && (c.type === "label" || c.type === "text" || (c.type === "field" && /\(read-only\)/.test(c.rest))))
       .map((c) => (c.type === "field" || c.type === "text" ? c.value : c.label || c.rest))

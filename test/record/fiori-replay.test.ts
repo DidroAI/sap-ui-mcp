@@ -256,6 +256,20 @@ describe("recording on Fiori", () => {
     expect(load({ id: SECTION }, "Items", "webgui")).toThrow("is not the control the action acts on");
   });
 
+  test("T (SAP-230, 2026-12-22): assert refuses a field whose data has not come, with or without a value; loaded, it records", async () => {
+    const sap = new FakeFiori();
+    const d = sap.driver();
+    const r = await recorder();
+    await r.start(d, await d.refresh(), "checks");
+    for (const a of [OPEN, FILTER, GO]) await act(r, d, a.action as Record<string, unknown>);
+    const view = sap.view.bind(sap);
+    sap.view = () => view().replace(/value="S-01" \{value:Supplier\}\n.*\n/, "(not loaded yet: select its section) {value:Supplier}\n");
+    await expect(r.assert(d, { check: "field", id: "Supplier::Field" })).rejects.toThrow("its value has not loaded yet: select its section first");
+    for (const equals of ["", "Test Supplier (S-01)"]) await expect(r.assert(d, { check: "field", id: "Supplier::Field", equals })).rejects.toThrow("not loaded");
+    sap.view = view;
+    expect(await r.assert(d, { check: "field", id: "Supplier::Field" })).toContain('is "Test Supplier (S-01)"');
+  });
+
   test("B7: field, title, visible, editable and checked checks hold and replay; the id is kept as written", async () => {
     const sap = new FakeFiori();
     const d = sap.driver();

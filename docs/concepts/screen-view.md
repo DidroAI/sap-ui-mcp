@@ -297,7 +297,9 @@ Limits of long lists:
   one still loading says `(loading: its rows are not read yet; look again)`,
   and one an object page's lazy section has not bound yet says `(rows not
   loaded yet: select its section)`, where a loaded table gives its row count.
-  A look waits up to 3 s for such tables on screen first.
+  A look waits up to 3 s for such tables on screen first. A field or text
+  whose data has not come shows no value and says `(not loaded yet: select its
+  section)`, or `(not loaded yet: look again)` outside an object page section.
 - On Web Dynpro, a table or tree shows the rows the page has drawn;
   `sap_look` with its `id` and `rows` scrolls it there to read others, and
   leaves it scrolled.

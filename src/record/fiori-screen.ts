@@ -24,6 +24,8 @@ const WRAPPER = /(?:^|\.)(?:SmartField|Field|FilterField|FieldWrapper)$/;
 const TEXT = /(?:^|\.)(?:Text|ExpandableText|FormattedText|Link|SmartLink|ObjectNumber|ObjectStatus|ObjectIdentifier|ObjectAttribute)$/;
 const TOKEN = /(?:^|\.)Token$/;
 const MESSAGE = /(?:^|\.)Message(?:ListItem|Item)$/;
+/** A control whose data has not come: "(not loaded yet: select its section)". */
+const NOT_LOADED = /\(not loaded yet\b/;
 
 interface Line {
   c: Control;
@@ -93,7 +95,9 @@ function read(line: string, window: string, inButton: boolean): Line | undefined
   } else if (TEXT.test(ui5)) type = "text";
   else if (states.startsWith(" columns: ")) type = "table";
   else if (/^ row(?: \d+)?: /.test(states)) type = "row";
-  return { c: { id, type, rest: after.trim(), label, value, window, ui5 }, depth: indent.length, props, states };
+  // Its data has not come (ui5.ts unbound): no value, whatever the line holds.
+  const notLoaded = NOT_LOADED.test(states);
+  return { c: { id, type, rest: after.trim(), label, value: notLoaded && type !== "button" ? "" : value, window, ui5, ...(notLoaded ? { notLoaded } : {}) }, depth: indent.length, props, states };
 }
 
 /** The controls, windows, title and messages of the full view `lines` (without its header), into `out`. */
@@ -146,10 +150,13 @@ export function readFiori(lines: string[], out: ParsedScreen): void {
       if (field) {
         x.c.value = field.c.value;
         takes &&= !/\((?:read-only|disabled)\)/.test(field.c.rest);
+        if (field.c.notLoaded) x.c.notLoaded = true;
       } else {
         // Shown only: the text on screen ("Domestic Supplier (17300001)", an amount and its unit), not the raw value.
-        x.c.value = said(...held.filter((h) => h.c.type === "text").map((h) => h.c.value)) || x.c.value;
+        const texts = held.filter((h) => h.c.type === "text");
+        x.c.value = said(...texts.map((h) => h.c.value)) || x.c.value;
         takes = false;
+        if (texts.some((h) => h.c.notLoaded)) x.c.notLoaded = true;
       }
     } else {
       // What a filter holds: its tokens, also those folded away, then what is typed and no token yet.
@@ -157,6 +164,7 @@ export function readFiori(lines: string[], out: ParsedScreen): void {
       const tokens = [...held.filter((h) => TOKEN.test(h.c.ui5 ?? "")).map((h) => h.props.text ?? ""), ...(more ? more.slice(1, -1).split('", "') : [])];
       x.c.value = [...tokens, x.c.value].filter(Boolean).join(", ");
     }
+    if (x.c.notLoaded) x.c.value = "";
     x.c.rest += takes ? " (edit)" : " (read-only)";
   }
   // A popup without a title of its own shows one in its header.

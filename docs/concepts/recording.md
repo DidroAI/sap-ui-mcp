@@ -390,7 +390,9 @@ Not run:
   fails when it leaves an error dialog or a field in error, and a replay
   starts clean. All of this is unit-tested and not run live yet. Only the
   part of the page in view is read, so scroll to a field before you check
-  it. A step on an id UI5 generates (`__input4`, `__clone12`) acts on the
+  it. A field whose data has not come (a section the page has not loaded)
+  fails its check and its capture, whatever they expect, and `assert`
+  without a value refuses it. A step on an id UI5 generates (`__input4`, `__clone12`) acts on the
   one control of its recorded class and label in the app on screen, or
   fails and sends nothing; a row goes by its cells. Unit-tested, not run
   live. Recordings made before this keep no class or label for such a
