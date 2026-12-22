@@ -207,10 +207,11 @@ function Get-Engine {
 }
 
 # Puts the engine in the Global Interface Table. A thread that takes it from there gets a proxy of its own, to SAP
-# GUI's process: its calls do not pass through this thread (as a proxy handed over as it is would: the runtime calls
-# it in the thread that made it), so a session that does not answer still holds that thread only. A read thread takes
-# it once at once, so that the table is known to work before a read depends on it. Where it does not, each read thread
-# asks SAP GUI for the engine, as it did before ("bind").
+# GUI's process: its calls do not pass through this thread (live, 2026-12-22: a read thread read the connections while
+# this thread slept without pumping), so a session that does not answer still holds that thread only. (The runtime's
+# wrapper handed over as it is did as much there, but how it gets there is the runtime's affair; the table is explicit,
+# and its failure is seen.) A read thread takes it once at once, so that the table is known to work before a read
+# depends on it. Where it does not, each read thread asks SAP GUI for the engine, as it did before ("bind").
 $TAKE_ENGINE = {
   param([int]$cookie)
   $e = [SapUiNative]::Take($cookie)
