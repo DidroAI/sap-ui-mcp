@@ -429,6 +429,26 @@ describe("sapgui doctor", () => {
     expect(checks[2]).toEqual({ ok: true, check: "Scripting is allowed on the SAP system", detail: "yes, 2 session(s) on DEM; none visible on PRD" });
   });
 
+  test("says how the reads on threads reach SAP GUI's engine: shared, or asked again (and why)", async () => {
+    const local: DoctorLocal = { processes: ["saplogon"], settings: { UserScripting: on, WarnOnAttach: off, WarnOnConnection: off } };
+    const cons = [{ description: "DEM", disabledByServer: false, sessions: 1 }];
+    const line = async (share: DoctorEngine["share"]) => (await doctor(host(local, { engine: true, connections: cons, ...(share ? { share } : {}) }))).find((c) => c.check === "Reads on threads share SAP GUI's engine");
+    expect(await line({ via: "git", asks: 1 })).toEqual({ ok: true, check: "Reads on threads share SAP GUI's engine", detail: "yes (COM's Global Interface Table): the host asks SAP GUI for it once" });
+    const compile = await line({ via: "bind", asks: 1, why: "C# does not compile here (Add-Type: no csc.exe)." });
+    expect(compile).toMatchObject({ ok: false, detail: "no (C# does not compile here (Add-Type: no csc.exe)): each asks SAP GUI again, and a SAP system that forces the scripting notice makes SAP GUI ask you each time", fix: "Let Windows PowerShell compile C# (Add-Type)." });
+    expect((await line({ via: "bind", asks: 3, why: "Catastrophic failure" }))?.fix).toBeUndefined();
+    // The test fake has no threads; an older host says nothing: no line.
+    expect(await line({ via: "none", asks: 1 })).toBeUndefined();
+    expect(await line(undefined)).toBeUndefined();
+  });
+
+  test("the notice fix says a system can force it", async () => {
+    const checks = await doctor(host({ processes: ["saplogon"], settings: { UserScripting: on, WarnOnAttach: on, WarnOnConnection: off } }, { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 1 }] }));
+    expect(checks.find((c) => c.check === 'Notice "a script is attaching" is off')?.fix).toBe(
+      'Untick "Notify when a script attaches to SAP GUI" in SAP Logon > Options > Accessibility & Scripting > Scripting. If SAP GUI still asks each time, the SAP system forces it (sapgui/user_scripting_force_notification): ask your SAP basis team.',
+    );
+  });
+
   test("notices on", async () => {
     const checks = await doctor(
       host(

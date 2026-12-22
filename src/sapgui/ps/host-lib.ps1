@@ -13,6 +13,7 @@
 #   on failure                                       -> {"id":3,"ok":false,"error":"CODE: text"}
 #
 # Ops: ping, sessions, info, screen, describe, act, screenshot, record-start, record-stop, doctor-local, doctor-engine.
+# SAP GUI's scripting engine is asked for once and kept (Get-Engine): a system may make SAP GUI ask the person each time.
 # Act kinds beyond SAP GUI's own verbs: selectrow (a table control's row, by its absolute number),
 # cell (an ALV grid cell: modifyCell, then triggerModified).
 # An act answers {done:true}; a scroll adds where the control was and is (from, first, visible, total).
@@ -157,11 +158,61 @@ function Get-SapGui {
   }
 }
 
+# ---- the scripting engine, asked for once -----------------------------------------
+# A system with sapgui/user_scripting_force_notification on makes SAP GUI ask the person on every GetScriptingEngine
+# call, for each of its connections, whatever SAP GUI's options say (SAP GUI Scripting Security Guide 8.10,
+# "Enforcing the Notification"). So this host asks once and keeps the engine: one cheap call checks it before each
+# request, and it is asked for again only when that call fails (SAP Logon was closed or started again).
+$script:eng = $null
+# GetScriptingEngine calls this host made (doctor-engine says how many).
+$script:engAsks = 0
+# The engine in the COM Global Interface Table, for the reads on threads (0: not there; Share-Engine says why).
+$script:engCookie = 0
+$script:shareWhy = ''
+# The read threads take the engine from that table. (test/sapgui/fake-host.ps1 turns it off where each thread binds a
+# fake of its own: the fake lives in this thread, so a proxy to it would call back here.)
+$script:gitOn = $true
+
 function Get-Engine {
+  if ($null -ne $script:eng) {
+    try { [void](G $script:eng 'Type'); return , $script:eng } catch { Drop-Engine }
+  }
   $rot = Get-SapGui
+  $script:engAsks++
   $eng = T $rot 'GetScriptingEngine'
   if ($null -eq $eng) { throw 'NO_ENGINE: SAP GUI did not give its scripting engine (scripting is switched off in the SAP GUI options)' }
+  $script:eng = $eng
+  Share-Engine
   , $eng
+}
+
+# Puts the engine in the Global Interface Table. A thread that takes it from there gets a proxy of its own, to SAP
+# GUI's process: its calls do not pass through this thread (as a proxy handed over as it is would: the runtime calls
+# it in the thread that made it), so a session that does not answer still holds that thread only. Where the table
+# cannot be used, each read thread asks SAP GUI for the engine, as it did before ("bind").
+function Share-Engine {
+  $script:engCookie = 0
+  if (-not $script:moniker) { $script:shareWhy = ''; return }
+  if (-not $script:gitOn) { $script:shareWhy = 'switched off'; return }
+  if (-not (Box-Api)) { $script:shareWhy = "C# does not compile here ($script:boxError)"; return }
+  try { $script:engCookie = [SapUiNative]::Share($script:eng); $script:shareWhy = '' }
+  catch { $script:shareWhy = Error-Text $_ }
+}
+
+function Drop-Engine {
+  if ($script:engCookie) { try { [SapUiNative]::Unshare($script:engCookie) } catch { } }
+  $script:engCookie = 0
+  $script:eng = $null
+}
+
+# How the read threads reach the engine: "git" (the Global Interface Table), "bind" (each asks SAP GUI, with why),
+# "none" (no threads: the test fake).
+function Engine-Facts {
+  $via = 'bind'
+  if (-not $script:moniker) { $via = 'none' } elseif ($script:engCookie) { $via = 'git' }
+  $f = @{ via = $via; asks = $script:engAsks }
+  if ($via -eq 'bind' -and $script:shareWhy) { $f.why = $script:shareWhy }
+  $f
 }
 
 # ---- sessions that do not answer -------------------------------------------------
@@ -179,22 +230,35 @@ $script:stuck = @{}
 $script:known = @{}
 $READ_MS = 1500
 
-# Run on a thread of the pool: one session, by id, by place ($c, $s), or the active one ($c -lt 0).
+# Run on a thread of the pool: one session, by id, by place ($c, $s), or the active one ($c -lt 0). The engine comes
+# from the Global Interface Table ($cookie, Share-Engine); without it, or when that fails, the thread asks SAP GUI.
 $READ_SESSION = {
-  param([string]$moniker, [int]$c, [int]$s, [string]$sid)
+  param([string]$moniker, [int]$c, [int]$s, [string]$sid, [int]$cookie)
   $ErrorActionPreference = 'Stop'
   $COM = [System.__ComObject]
   # Not $F: PowerShell's names ignore case, and $f below is the session's facts.
   $HOW = [System.Reflection.BindingFlags]::GetProperty -bor [System.Reflection.BindingFlags]::InvokeMethod
   function G($o, [string]$n, $a) { $r = $COM.InvokeMember($n, $HOW, $null, $o, $a); if ($r -is [System.DBNull]) { return , $null }; , $r }
   function T($o, [string]$n, $a) { try { $r = G $o $n $a; , $r } catch { , $null } }
-  $rot = [System.Runtime.InteropServices.Marshal]::BindToMoniker($moniker)
-  $eng = G $rot 'GetScriptingEngine'
+  $eng = $null
+  $gitError = $null
+  if ($cookie) {
+    try { $eng = [SapUiNative]::Take($cookie) }
+    catch { $x = $_.Exception; while ($null -ne $x.InnerException) { $x = $x.InnerException }; $gitError = [string]$x.Message; if (-not $gitError) { $gitError = 'no reason given' } }
+  }
+  $asked = $false
+  if ($null -eq $eng) {
+    $rot = [System.Runtime.InteropServices.Marshal]::BindToMoniker($moniker)
+    $asked = $true
+    $eng = G $rot 'GetScriptingEngine'
+  }
   if ($sid) { $ses = G $eng 'FindById' @($sid, $false) }
   elseif ($c -lt 0) { $ses = G $eng 'ActiveSession' }
   else { $ses = G (G (G (G $eng 'Children') 'ElementAt' @($c)) 'Children') 'ElementAt' @($s) }
-  if ($null -eq $ses) { return @{ none = $true } }
+  if ($null -eq $ses) { return @{ none = $true; asked = $asked; gitError = $gitError } }
   $f = @{ id = [string](G $ses 'Id'); busy = [bool](G $ses 'Busy') }
+  if ($asked) { $f.asked = $true }
+  if ($gitError) { $f.gitError = $gitError }
   if ($f.busy) { return $f }
   $info = G $ses 'Info'
   $f.program = [string](T $info 'Program')
@@ -269,8 +333,8 @@ function Start-Read([string]$key, [int]$c, [int]$s, [string]$sid) {
   }
   $ps = [PowerShell]::Create()
   $ps.RunspacePool = $script:pool
-  [void]$ps.AddScript($READ_SESSION).AddArgument($script:moniker).AddArgument($c).AddArgument($s).AddArgument($sid)
-  @{ key = $key; ps = $ps; handle = $ps.BeginInvoke() }
+  [void]$ps.AddScript($READ_SESSION).AddArgument($script:moniker).AddArgument($c).AddArgument($s).AddArgument($sid).AddArgument($script:engCookie)
+  @{ key = $key; ps = $ps; handle = $ps.BeginInvoke(); cookie = $script:engCookie }
 }
 
 # The read's answer; $null when it did not end by the deadline (it is kept: its key does not answer until it ends);
@@ -285,6 +349,15 @@ function End-Read($job, [DateTime]$deadline) {
   if ($null -eq $out -or $out.Count -eq 0) { return @{ failed = $true } }
   # .PSObject.BaseObject, not .BaseObject: on a hashtable that reads its key "BaseObject" ($null).
   $r = $out[0].PSObject.BaseObject
+  if ($r -is [hashtable]) {
+    if ($r['asked']) { $script:engAsks++ }
+    # The table failed a thread (its cookie still the engine's: not one revoked since): the threads ask SAP GUI from now on.
+    if ($r['gitError'] -and $job.cookie -and $job.cookie -eq $script:engCookie) {
+      try { [SapUiNative]::Unshare($script:engCookie) } catch { }
+      $script:engCookie = 0
+      $script:shareWhy = [string]$r['gitError']
+    }
+  }
   , $r
 }
 
@@ -357,10 +430,11 @@ function Rel([string]$id) {
   $id
 }
 
-# ---- Windows message boxes ------------------------------------------------------
+# ---- Windows message boxes, and the engine for the read threads ------------------------
 # SAP GUI says that SAP dropped the connection ("connection to partner '...' broken") only in a Windows dialog box:
 # scripting still answers with the screen from before and takes keys that reach nothing (live, 2026-12-08). The
 # dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/sapgui/dropped.ts judges them.
+# The same C# puts the engine in COM's Global Interface Table for the read threads (Share-Engine).
 $script:boxApi = $null
 $script:boxError = ''
 function Box-Api {
@@ -389,16 +463,25 @@ public static class SapUiBoxes {
   public static List<string[]> List(long[] mine) {
     var own = new HashSet<long>(mine); var pids = new HashSet<uint>(); uint p;
     foreach (var m in mine) { GetWindowThreadProcessId((IntPtr)m, out p); if (p != 0) pids.Add(p); }
+    return Find(pids, own);
+  }
+  // The visible dialogs of these processes (SAP GUI's, when scripting does not answer: boxes.ps1), owner "".
+  public static List<string[]> OfProcesses(int[] ids) {
+    var pids = new HashSet<uint>(); foreach (var i in ids) pids.Add((uint)i);
+    return Find(pids, null);
+  }
+  static List<string[]> Find(HashSet<uint> pids, HashSet<long> own) {
+    uint p;
     var found = new List<string[]>();
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h) || Cls(h) != "#32770") return true;
-      if (own.Contains((long)h)) return true;
+      if (own != null && own.Contains((long)h)) return true;
       // SAP GUI keeps some dialogs alive far off the screen (sapgui-diag/ps/input-lib.ps1 Sap-Windows): they are not open.
       RECT rc; if (!GetWindowRect(h, out rc) || rc.L <= -4000 || rc.R - rc.L <= 0) return true;
       GetWindowThreadProcessId(h, out p);
       if (!pids.Contains(p)) return true;
       var root = GetAncestor(h, 3);
-      var owner = root == h || root == IntPtr.Zero ? "" : own.Contains((long)root) ? "session" : "other";
+      var owner = own == null || root == h || root == IntPtr.Zero ? "" : own.Contains((long)root) ? "session" : "other";
       var text = new StringBuilder();
       EnumChildWindows(h, (c, x) => {
         var k = Cls(c);
@@ -410,6 +493,31 @@ public static class SapUiBoxes {
     }, IntPtr.Zero);
     return found;
   }
+}
+// COM's Global Interface Table (Share-Engine): SAP GUI's engine registered once on the host's thread; a read thread
+// takes a proxy of its own from it, which calls SAP GUI's process directly, not through the host's thread.
+public static class SapUiNative {
+  [ComImport, Guid("00000146-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IGlobalInterfaceTable {
+    void RegisterInterfaceInGlobal(IntPtr unk, [In] ref Guid iid, out int cookie);
+    void RevokeInterfaceFromGlobal(int cookie);
+    void GetInterfaceFromGlobal(int cookie, [In] ref Guid iid, out IntPtr unk);
+  }
+  static readonly Guid Dispatch = new Guid("00020400-0000-0000-C000-000000000046");
+  static IGlobalInterfaceTable Table() {
+    return (IGlobalInterfaceTable)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00000323-0000-0000-C000-000000000046")));
+  }
+  public static int Share(object o) {
+    IntPtr d = Marshal.GetIDispatchForObject(o);
+    try { var iid = Dispatch; int cookie; Table().RegisterInterfaceInGlobal(d, ref iid, out cookie); return cookie; }
+    finally { Marshal.Release(d); }
+  }
+  public static object Take(int cookie) {
+    var iid = Dispatch; IntPtr d;
+    Table().GetInterfaceFromGlobal(cookie, ref iid, out d);
+    try { return Marshal.GetObjectForIUnknown(d); } finally { Marshal.Release(d); }
+  }
+  public static void Unshare(int cookie) { Table().RevokeInterfaceFromGlobal(cookie); }
 }
 '@
       $script:boxApi = $true
@@ -1872,6 +1980,7 @@ function Op-DoctorEngine {
   $res = @{ engine = $false; connections = (New-List) }
   try { $eng = Get-Engine } catch { $res.error = Error-Text $_; return $res }
   $res.engine = $true
+  $res.share = Engine-Facts
   foreach ($con in (Items (T $eng 'Children'))) {
     $kids = T $con 'Children'
     $count = 0

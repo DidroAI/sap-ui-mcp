@@ -24,6 +24,13 @@
   waits 30 s. The host reads sessions on threads of their own with a time
   limit (fake-host.ps1 with SAPGUI_MCP_FAKE_THREADS=1); each thread binds its
   own fake, built from the same world file.
+
+  SAPGUI_MCP_FAKE_ENGINE stands for a SAP system that makes SAP GUI ask the
+  person on each GetScriptingEngine call (sapgui/user_scripting_force_notification):
+  "once" answers the first call and blocks every later one for 70 s, as a
+  notice nobody answers; "asks" shows a dialog box on every call (for 60 s,
+  or until it is answered), then answers; "restart" gives an engine whose
+  first check fails, as one of a SAP Logon that was closed and started again.
 -->
 <component>
 <public>
@@ -275,8 +282,18 @@ function build() {
   };
 }
 
+var asks = 0;
 function get_GetScriptingEngine() {
-  if (!engine) engine = build();
+  var shell = new ActiveXObject("WScript.Shell");
+  var mode = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_ENGINE%");
+  asks++;
+  if (mode == "once" && asks > 1) shell.Run("ping -n 71 127.0.0.1", 0, true);
+  if (mode == "asks") shell.Popup("Allow scripting access to this connection? (fake)", 60, "SAP GUI Scripting (fake)", 1);
+  if (!engine) {
+    engine = build();
+    var checks = 0;
+    if (mode == "restart") engine.Type = function () { if (!checks++) throw new Error("The RPC server is unavailable. (fake)"); return "GuiApplication"; };
+  }
   return engine;
 }
 ]]>

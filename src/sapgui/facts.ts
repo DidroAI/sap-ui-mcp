@@ -190,6 +190,12 @@ export interface DoctorEngine {
   engine: boolean;
   error?: string;
   connections: { description: string; disabledByServer: boolean; sessions: number }[];
+  /**
+   * How the host's reads on threads reach SAP GUI's engine (ps/host-lib.ps1 Share-Engine): "git", from COM's Global
+   * Interface Table; "bind", each asks SAP GUI again (`why`); "none", no threads (the test fake). `asks`: the
+   * GetScriptingEngine calls this host made.
+   */
+  share?: { via: "git" | "bind" | "none"; asks: number; why?: string };
 }
 
 /** record-start: SAP GUI's recorder is on; the name of the script it writes in %APPDATA%\\SAP\\SAP GUI\\Scripts. */

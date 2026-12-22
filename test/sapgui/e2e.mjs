@@ -30,7 +30,9 @@ if (real) {
   const { policyFromEnv } = await import(dist("core/guard.js"));
   const { sapguiSurface } = await import(dist("sapgui/index.js"));
   const { PsHost, powershellExe } = await import(dist("sapgui/host.js"));
-  const env = { ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json") };
+  // SAPGUI_MCP_FAKE_ENGINE=once: SAP GUI's engine answers the host's first GetScriptingEngine call and blocks every
+  // later one (a system that makes SAP GUI ask the person each time): every check below needs the host to ask once.
+  const env = { ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), SAPGUI_MCP_FAKE_ENGINE: "once" };
   host = new PsHost(env, { command: powershellExe(env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] });
   // SAP_WRITE=off, set here and not read from the environment: the checks below include off's refusals (Save, "Yes"
   // on the save popup, a button not known to be safe), which the default (on) lets through.
@@ -387,8 +389,72 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     const sc = await threads.request("screen", { session: "/app/con[0]/ses[2]" }, 60_000);
     const all = sc.windows.flatMap((w) => w.controls);
     check("the classic debugger's screen: the arrow and an untouched value field", all.some((x) => x.id.endsWith("txtABDBG-ACTUAL[1,0]") && x.icon === "B_ARRI") && all.some((x) => x.id.endsWith("txtABDBG-V1VALUE") && x.modified === false));
+    const bound = await threads.request("doctor-engine", {}, 60_000);
+    check("threads: each binds a fake of its own here, and the host says so", bound.share?.via === "bind" && bound.share?.why === "switched off", JSON.stringify(bound.share));
   } finally {
     threads.close();
+  }
+
+  // SAP GUI's engine, asked for once per host (host-lib.ps1 Get-Engine): a system with
+  // sapgui/user_scripting_force_notification makes SAP GUI ask the person on each GetScriptingEngine call.
+  const engine = await host.request("doctor-engine", {}, 60_000);
+  check("engine: the host asked SAP GUI for its engine once, for every check above", engine.share?.asks === 1 && engine.share?.via === "none", JSON.stringify(engine.share));
+  const fakeHost = (extra, options) =>
+    new hosts.PsHost({ ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), ...extra }, { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] }, options);
+  // The read threads take the engine from COM's Global Interface Table: none asks SAP GUI again. The fake lives in
+  // the host's thread, so this world has no session that answers no call (the debugger world, none stopped).
+  {
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const world = JSON.parse(readFileSync(join(here, "fixtures", "debugger-world.json"), "utf8"));
+    for (const c of world.connections) for (const x of c.sessions) delete x.stopped;
+    const file = join(mkdtempSync(join(tmpdir(), "git-world-")), "world.json");
+    writeFileSync(file, JSON.stringify(world));
+    const git = fakeHost({ SAPGUI_MCP_FAKE_THREADS: "git", SAPGUI_MCP_FAKE_WORLD: file, SAPGUI_MCP_FAKE_ENGINE: "once" });
+    try {
+      let facts;
+      for (let i = 0; i < 8; i++) {
+        facts = await git.request("sessions", {}, 60_000);
+        if ((facts.connections[0]?.sessions ?? []).filter((x) => x.debugger).length >= 2) break;
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      const read = facts.connections[0]?.sessions ?? [];
+      const d = read.find((x) => x.id === "/app/con[0]/ses[1]")?.debugger;
+      check("git: the threads read the sessions with the engine from the Global Interface Table", read.length === 3 && d?.program === "SAPMV45A" && d.line === "19", JSON.stringify(read.map((x) => [x.id, x.debugger?.program])));
+      const shared = await git.request("doctor-engine", {}, 60_000);
+      check("git: SAP GUI was asked for its engine once, by the host's thread", shared.share?.via === "git" && shared.share?.asks === 1, JSON.stringify(shared.share));
+    } finally {
+      git.close();
+    }
+  }
+  // An engine that stops answering (SAP Logon closed and started again) is asked for again, once.
+  {
+    const again = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "restart" });
+    try {
+      await again.request("sessions", {}, 60_000);
+      const second = await again.request("sessions", {}, 60_000).catch((x) => x);
+      const e = await again.request("doctor-engine", {}, 60_000);
+      check("engine: a stale one is asked for again", !(second instanceof Error) && e.share?.asks === 2, `${second?.message ?? "ok"} ${JSON.stringify(e.share)}`);
+    } finally {
+      again.close();
+    }
+  }
+  // SAP GUI asks the person before it gives its engine, and nobody answers: the timeout names the dialog box, read with
+  // Windows' calls (ps/boxes.ps1, here on the host's own process, where the fake shows it), and offers no screenshot.
+  {
+    const asks = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "asks" }, { boxes: (pid) => hosts.sapGuiBoxes(process.env, pid ? [pid] : []) });
+    try {
+      const t0 = Date.now();
+      const e = await asks.request("sessions", {}, 10_000).catch((x) => x);
+      const said = String(e?.message ?? e);
+      check(
+        "timeout: names the dialog box SAP GUI shows, and says it is the scripting notice",
+        e instanceof hosts.HostTimeout && said.includes('It shows a dialog box "SAP GUI Scripting (fake)" (Allow scripting access to this connection? (fake))') && said.includes("scripting notice") && !said.includes("sap_screenshot"),
+        `${Date.now() - t0} ms: ${said}`,
+      );
+    } finally {
+      asks.close();
+    }
   }
 }
 await client.close();

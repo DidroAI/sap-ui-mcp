@@ -18,8 +18,13 @@ $script:fake = $null
 # The shipped host reads sessions on threads of their own (Start-Read), each binding SAP GUI by its name. Here
 # each thread binds a fake of its own, built from the same world file (SAPGUI_MCP_FAKE_THREADS=1); otherwise
 # those reads are switched off and every session is read on this thread, as on a SAP GUI without them.
+# The engine reaches those threads through COM's Global Interface Table in the shipped host (Share-Engine): a proxy to
+# this thread's fake would call back into this thread, which a session that answers no call then holds. So with
+# SAPGUI_MCP_FAKE_THREADS=1 each thread binds its own fake, as where that table cannot be used; with
+# SAPGUI_MCP_FAKE_THREADS=git the threads take this thread's fake from the table (a world where every session answers).
 $script:moniker = $null
-if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1') { $script:moniker = 'script:' + (Join-Path $PSScriptRoot 'fake-sapgui.wsc') }
+if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1' -or $env:SAPGUI_MCP_FAKE_THREADS -eq 'git') { $script:moniker = 'script:' + (Join-Path $PSScriptRoot 'fake-sapgui.wsc') }
+if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1') { $script:gitOn = $false }
 
 function Get-SapGui {
   if ($null -eq $script:fake) {
