@@ -25,6 +25,8 @@ $script:fake = $null
 $script:moniker = $null
 if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1' -or $env:SAPGUI_MCP_FAKE_THREADS -eq 'git') { $script:moniker = 'script:' + (Join-Path $PSScriptRoot 'fake-sapgui.wsc') }
 if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1') { $script:gitOn = $false }
+# A table that hands nothing to a thread (SAPGUI_MCP_FAKE_GIT=broken): Share-Engine's first take fails, the threads bind.
+if ($env:SAPGUI_MCP_FAKE_GIT -eq 'broken') { $TAKE_ENGINE = { throw 'fake: the table gave this thread nothing' } }
 
 function Get-SapGui {
   if ($null -eq $script:fake) {

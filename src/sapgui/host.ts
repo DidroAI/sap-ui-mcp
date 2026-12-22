@@ -35,12 +35,16 @@ export interface SapGuiBoxes {
   warnOnAttach?: { value: number; where: string } | null;
 }
 
-/** SAP GUI did not answer in time. `boxes`: what SAP GUI showed then, when it could be read. */
+/**
+ * SAP GUI did not answer in time. `boxes`: the dialog boxes it showed then, when they could be read; `notice`: one of
+ * them looks like SAP GUI's scripting notice, which SAP GUI shows again on the next attach.
+ */
 export class HostTimeout extends Error {
   override name = "HostTimeout";
   constructor(
     message: string,
     readonly boxes?: SapGuiBox[],
+    readonly notice = false,
   ) {
     super(message);
   }
@@ -53,6 +57,7 @@ export const MAX_TIMEOUT_MS = 600_000;
 
 interface Job {
   id: number;
+  op: string;
   line: string;
   timeoutMs: number;
   resolve: (v: unknown) => void;
@@ -62,46 +67,68 @@ interface Job {
 export const HOST_SCRIPT = fileURLToPath(new URL("./ps/host.ps1", import.meta.url));
 export const BOXES_SCRIPT = fileURLToPath(new URL("./ps/boxes.ps1", import.meta.url));
 
-/** SAP GUI's scripting notice ("Allow scripting access to this connection?", "A script is trying to attach..."). */
-const SCRIPT_WORD = /script|skript/i;
+/**
+ * SAP GUI's scripting notice, by its words: "Allow scripting access to this connection?" (a system that forces it,
+ * sapgui/user_scripting_force_notification), "A script is trying to attach to the GUI", "A script is opening a
+ * connection". Not any box that says "script": SAP GUI's options and texts such as "Description" say it too.
+ */
+const NOTICE = [/\bscripting access\b/i, /\bscript\b[^\n]*\b(?:attach|attaches|attaching|opening a connection|opens a connection)\b/i, /\bSkript\b[^\n]*\b(?:verbind|anbind|anmeld|zugreif|zugriff)/i];
+export const isScriptingNotice = (b: SapGuiBox): boolean => NOTICE.some((r) => r.test(`${b.title}\n${b.text}`));
+
+/** Windows of SAP GUI's process that wait for nobody: SAP Logon itself (its main window is a dialog box too) and its options. */
+const NOT_A_BOX = /^SAP Logon\b|^SAP GUI[ -](?:Options|Optionen)\b/i;
+
+/** The boxes as the answer names them: strings only, none without a word, none of SAP Logon's own windows. */
+export function namedBoxes(boxes: unknown): SapGuiBox[] {
+  if (!Array.isArray(boxes)) return [];
+  return boxes
+    .map((b) => ({ title: typeof b?.title === "string" ? b.title.trim() : "", text: typeof b?.text === "string" ? b.text.trim() : "" }))
+    .filter((b) => (b.title || b.text) && !NOT_A_BOX.test(b.title));
+}
 
 /**
  * The answer to a request SAP GUI did not answer in time: what SAP GUI shows then (`found`: undefined when it could
  * not be read), and what to do. A box is named as open, not as the cause: SAP GUI's own popups are dialog boxes too.
- * No screenshot is offered: it would wait on SAP GUI the same way.
+ * No screenshot is offered: it goes through SAP GUI scripting too. After an action: look before sending it again.
  */
-export function timeoutText(seconds: number, found: SapGuiBoxes | undefined): string {
+export function timeoutText(seconds: number, found: SapGuiBoxes | undefined, act = false): string {
   const head = `SAP GUI did not answer within ${seconds} s`;
-  if (!found) return `${head} (a step still running, or a dialog box waiting for a person). Ask the user what the SAP GUI window shows, then try again.`;
-  const boxes = found.boxes.filter((b) => b.title.trim() || b.text.trim());
-  if (!boxes.length) return `${head} and shows no dialog box: a step may still be running. Try again in a while, or ask the user what SAP GUI shows.`;
-  const one = (b: SapGuiBox) => `"${b.title.trim()}"${b.text.trim() ? ` (${b.text.trim().replace(/\s+/g, " ").slice(0, 200)})` : ""}`;
+  const then = act ? "then look (sap_look) before you send the step again: it may have reached SAP" : "then try again";
+  if (!found) return `${head} (a step still running, or a dialog box waiting for a person). Ask the user what the SAP GUI window shows, ${then}.`;
+  const boxes = namedBoxes(found.boxes);
+  if (!boxes.length) return `${head} and shows no dialog box: a step may still be running. Wait a little, or ask the user what SAP GUI shows; ${then}.`;
+  const one = (b: SapGuiBox) => `"${b.title.replace(/\s+/g, " ").slice(0, 100)}"${b.text ? ` (${b.text.replace(/\s+/g, " ").slice(0, 200)})` : ""}`;
   const shown = boxes.length > 1 ? `${boxes.length} dialog boxes: ${boxes.slice(0, 3).map(one).join("; ")}` : `a dialog box ${one(boxes[0] as SapGuiBox)}`;
-  const said = `${head}. It shows ${shown}. Ask the user to answer it in SAP GUI, then try again.`;
-  if (!boxes.some((b) => SCRIPT_WORD.test(`${b.title} ${b.text}`))) return said;
-  // The notice that a script attaches: SAP GUI's option, or a system that forces it on each attach (SAP GUI Scripting Security Guide).
-  const notice = `${said} It is SAP GUI's scripting notice; the next call attaches again, and SAP GUI asks once more.`;
-  const param = "profile parameter sapgui/user_scripting_force_notification";
-  return found.warnOnAttach?.value === 0
-    ? `${notice} SAP GUI's options have it off, so the SAP system forces it (${param}): an administrator can turn that off.`
-    : `${notice} To stop it, untick "Notify when a script attaches to SAP GUI" in SAP GUI's options; if the SAP system forces it (${param}), only an administrator can turn it off.`;
+  const said = `${head}. It shows ${shown}. Ask the user to answer it in SAP GUI, ${then}.`;
+  const notice = boxes.find(isScriptingNotice);
+  if (!notice) return said;
+  // SAP GUI asks on each attach while its option is on, or always where the system forces it (SAP GUI Scripting Security Guide).
+  const why =
+    found.warnOnAttach?.value === 0
+      ? "SAP GUI's options have it off, so the SAP system may force it"
+      : found.warnOnAttach?.where === "HKLM"
+        ? "An administrator turned it on for this PC, and the SAP system may force it too"
+        : 'Untick "Notify when a script attaches to SAP GUI" in SAP GUI\'s options to stop it, unless the SAP system forces it';
+  return `${said} "${notice.title.replace(/\s+/g, " ").slice(0, 100)}" looks like SAP GUI's scripting notice: the next call attaches again, and SAP GUI asks again; answer that one within ${seconds} s. ${why} (profile parameter sapgui/user_scripting_force_notification, which only an administrator can turn off).`;
 }
 
 /**
  * The dialog boxes of SAP GUI's processes (or of `pids`), read by a PowerShell of its own with Windows' calls only:
  * the host is stuck in a call to SAP GUI then. Undefined when they cannot be read.
  */
-export function sapGuiBoxes(env: Record<string, string | undefined> = process.env, pids?: number[]): Promise<SapGuiBoxes | undefined> {
+export function sapGuiBoxes(env: Record<string, string | undefined> = process.env, pids?: number[], signal?: AbortSignal): Promise<SapGuiBoxes | undefined> {
   const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", BOXES_SCRIPT, ...(pids?.length ? ["-ProcessIds", pids.join(",")] : [])];
   return new Promise((resolve) => {
     try {
-      execFile(powershellExe(env), args, { windowsHide: true, timeout: 20_000, env: env as NodeJS.ProcessEnv }, (_err, stdout) => {
+      execFile(powershellExe(env), args, { windowsHide: true, timeout: 20_000, env: env as NodeJS.ProcessEnv, ...(signal ? { signal } : {}) }, (_err, stdout) => {
         const line = String(stdout ?? "")
           .split(/\r?\n/)
           .find((l) => l.startsWith("{"));
         try {
-          const r = JSON.parse(line ?? "") as Partial<SapGuiBoxes>;
-          resolve(Array.isArray(r.boxes) ? { boxes: r.boxes, ...(r.warnOnAttach !== undefined ? { warnOnAttach: r.warnOnAttach } : {}) } : undefined);
+          const r = JSON.parse(line ?? "") as { boxes?: unknown; warnOnAttach?: SapGuiBoxes["warnOnAttach"] };
+          const w = r.warnOnAttach;
+          const warnOnAttach = w && typeof w.value === "number" && typeof w.where === "string" ? { value: w.value, where: w.where } : null;
+          resolve(Array.isArray(r.boxes) ? { boxes: namedBoxes(r.boxes), warnOnAttach } : undefined);
         } catch {
           resolve(undefined);
         }
@@ -112,9 +139,12 @@ export function sapGuiBoxes(env: Record<string, string | undefined> = process.en
   });
 }
 
+/** How long the boxes may take to be read after a timeout (sapGuiBoxes' own PowerShell has 20 s). */
+const BOXES_MS = 25_000;
+
 export interface PsHostOptions {
-  /** Reads SAP GUI's dialog boxes after a request ran out of time (tests); `pid` is the stuck host's. Default: sapGuiBoxes. */
-  boxes?: (pid: number | undefined) => Promise<SapGuiBoxes | undefined>;
+  /** Reads SAP GUI's dialog boxes after a request ran out of time (tests). Default: sapGuiBoxes, SAP GUI's processes. */
+  boxes?: (signal: AbortSignal) => Promise<SapGuiBoxes | undefined>;
 }
 
 /** Windows PowerShell 5.1, by its full path when Windows says where it is. */
@@ -130,8 +160,8 @@ export class PsHost implements Transport {
   private current: (Job & { timer: NodeJS.Timeout }) | undefined;
   private next = 1;
   private stderr = "";
-  /** A host that ran out of time, let go and killed once SAP GUI's dialog boxes are read. */
-  private dying: ChildProcessWithoutNullStreams | undefined;
+  /** SAP GUI's dialog boxes being read after a request ran out of time: stopped by close(). */
+  private reading: AbortController | undefined;
 
   /** @param launch another command that speaks the host's protocol (tests). */
   constructor(
@@ -221,19 +251,28 @@ export class PsHost implements Transport {
     // The clock starts now, when the request goes to the host.
     const timer = setTimeout(() => {
       if (this.current?.id !== job.id) return;
-      // A stuck call blocks the host: it is let go (what it still writes is ignored), SAP GUI's dialog boxes are read,
-      // then it is stopped and the next request starts a new one. Nothing is sent meanwhile: the request stays current.
+      // A stuck call blocks the host: it is stopped at once (were it let go on, an answered dialog could still run its
+      // step), then SAP GUI's dialog boxes are read. Nothing is sent meanwhile: the request stays current until then.
       this.child = undefined;
-      this.dying = child;
-      const read = this.options.boxes ?? (() => sapGuiBoxes(this.env));
-      void read(child.pid)
+      child.kill();
+      const reading = (this.reading = new AbortController());
+      const read = this.options.boxes ?? ((signal: AbortSignal) => sapGuiBoxes(this.env, undefined, signal));
+      let cap: ReturnType<typeof setTimeout> | undefined;
+      void Promise.race([read(reading.signal), new Promise<undefined>((r) => (cap = setTimeout(() => r(undefined), BOXES_MS)))])
         .catch(() => undefined)
         .then((found) => {
-          child.kill();
-          if (this.dying === child) this.dying = undefined;
+          clearTimeout(cap);
+          if (this.reading === reading) this.reading = undefined;
           // Closed or aborted meanwhile: that already settled it.
           if (this.current?.id !== job.id) return;
-          this.finish((j) => j.reject(new HostTimeout(timeoutText(Math.round(job.timeoutMs / 1000), found), found?.boxes)));
+          let error: HostTimeout;
+          try {
+            const boxes = found ? namedBoxes(found.boxes) : undefined;
+            error = new HostTimeout(timeoutText(Math.round(job.timeoutMs / 1000), found, job.op === "act"), boxes, !!boxes?.some(isScriptingNotice));
+          } catch {
+            error = new HostTimeout(timeoutText(Math.round(job.timeoutMs / 1000), undefined, job.op === "act"));
+          }
+          this.finish((j) => j.reject(error));
         });
     }, job.timeoutMs);
     this.current = { ...job, timer };
@@ -261,7 +300,7 @@ export class PsHost implements Transport {
     return new Promise<T>((resolve, reject) => {
       const id = this.next++;
       const limit = Math.min(Math.max(1, timeoutMs), MAX_TIMEOUT_MS);
-      this.queue.push({ id, line: `${JSON.stringify({ id, op, ...params })}\n`, timeoutMs: limit, resolve: resolve as (v: unknown) => void, reject });
+      this.queue.push({ id, op, line: `${JSON.stringify({ id, op, ...params })}\n`, timeoutMs: limit, resolve: resolve as (v: unknown) => void, reject });
       this.pump();
     });
   }
@@ -271,8 +310,8 @@ export class PsHost implements Transport {
    * never reads it: it is killed after `graceMs`. Resolves when it is gone.
    */
   close(graceMs = 1000): Promise<void> {
-    this.dying?.kill();
-    this.dying = undefined;
+    this.reading?.abort();
+    this.reading = undefined;
     const c = this.child;
     this.child = undefined;
     const closed = new Error("The SAP GUI host was closed.");

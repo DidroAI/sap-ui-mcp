@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { HostError, HostTimeout, MAX_TIMEOUT_MS, parsePolicy, PsHost, type PsHostOptions, READ_TIMEOUT_MS, type SapGuiBoxes, timeoutText } from "../../src/sapgui/host.js";
+import { HostError, HostTimeout, isScriptingNotice, MAX_TIMEOUT_MS, namedBoxes, parsePolicy, PsHost, type PsHostOptions, READ_TIMEOUT_MS, type SapGuiBoxes, timeoutText } from "../../src/sapgui/host.js";
 
 const launch = { command: process.execPath, args: [fileURLToPath(new URL("./echo-host.mjs", import.meta.url))] };
 type Pong = { pid: number; echo: string | null };
@@ -99,28 +99,33 @@ describe("sapgui host process", () => {
     host.close();
   }, START);
 
-  test("after a timeout SAP GUI's dialog boxes are read, from the stuck host's process, before anything else is sent", async () => {
-    let asked: number | undefined;
+  test("after a timeout the stuck host is stopped first, then SAP GUI's dialog boxes are read; nothing else is sent meanwhile", async () => {
     let release: (v: SapGuiBoxes) => void = () => {};
+    let stuckPid = 0;
     const host = newHost({
-      boxes: (pid) => {
-        asked = pid;
+      boxes: async () => {
+        // Stopped before the read: an answered dialog cannot let it run its step any more.
+        for (let i = 0; i < 50 && alive(stuckPid); i++) await new Promise((r) => setTimeout(r, 20));
+        stoppedFirst = !alive(stuckPid);
         return new Promise((r) => (release = r));
       },
     });
+    let stoppedFirst = false;
     const first = await host.request<Pong>("ping");
+    stuckPid = first.pid;
     const stuck = host.request("hang", {}, 600).catch((x: unknown) => x);
     const next = host.request<Pong>("ping", { text: "after" });
     let sent = false;
     void next.then(() => (sent = true));
-    await new Promise((r) => setTimeout(r, 1000));
-    // The boxes are being read: the stuck host is its pid, still alive, and the next request waits.
-    expect(asked).toBe(first.pid);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(stoppedFirst).toBe(true);
     expect(sent).toBe(false);
-    release({ boxes: [{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }], warnOnAttach: { value: 0, where: "HKCU" } });
+    release({ boxes: [{ title: "SAP Logon 800", text: "" }, { title: "SAP GUI Security", text: "Allow scripting access to this connection?" }], warnOnAttach: { value: 0, where: "HKCU" } });
     const e = (await stuck) as HostTimeout;
     expect(e).toBeInstanceOf(HostTimeout);
+    // SAP Logon's own window is no box to answer.
     expect(e.boxes).toEqual([{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }]);
+    expect(e.notice).toBe(true);
     expect(e.message).toStartWith('SAP GUI did not answer within 1 s. It shows a dialog box "SAP GUI Security" (Allow scripting access to this connection?). Ask the user to answer it in SAP GUI, then try again.');
     const answer = await next;
     expect(answer.echo).toBe("after");
@@ -128,17 +133,66 @@ describe("sapgui host process", () => {
     host.close();
   }, START);
 
-  test("closing while the boxes are read stops the stuck host too", async () => {
-    let release: (v: undefined) => void = () => {};
-    const host = newHost({ boxes: () => new Promise((r) => (release = r)) });
+  test("an action that timed out is said so: look before sending it again", async () => {
+    const host = newHost({ boxes: async () => ({ boxes: [] }) });
+    const e = (await host.request("hang", { action: { do: "key", key: 8 } }, 600).catch((x: unknown) => x)) as HostTimeout;
+    expect(e.message).toBe("SAP GUI did not answer within 1 s and shows no dialog box: a step may still be running. Wait a little, or ask the user what SAP GUI shows; then try again.");
+    const act = (await host.request("act", { action: { do: "key", key: 8 }, hang: true }, 600).catch((x: unknown) => x)) as HostTimeout;
+    expect(act.message).toEndWith("then look (sap_look) before you send the step again: it may have reached SAP.");
+    expect(act.notice).toBe(false);
+    host.close();
+  }, START);
+
+  test("a box read that never ends is given up: the request still fails, and the host takes the next one", async () => {
+    const host = newHost({ boxes: () => new Promise(() => {}) });
+    const t0 = Date.now();
+    const stuck = host.request("hang", {}, 100).catch((x: unknown) => x);
+    const next = host.request<Pong>("ping", { text: "after" });
+    expect(await stuck).toBeInstanceOf(HostTimeout);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(25_000);
+    expect((await next).echo).toBe("after");
+    host.close();
+  }, 60_000);
+
+  test("a box read that throws or answers junk still fails the request with the plain answer", async () => {
+    for (const boxes of [async () => Promise.reject(new Error("no")), async () => ({ boxes: [{ title: 5, text: null }] }) as unknown as SapGuiBoxes]) {
+      const host = newHost({ boxes });
+      const e = (await host.request("hang", {}, 100).catch((x: unknown) => x)) as HostTimeout;
+      expect(e).toBeInstanceOf(HostTimeout);
+      expect(e.message).toStartWith("SAP GUI did not answer within 0 s");
+      expect((await host.request<Pong>("ping", { text: "ok" })).echo).toBe("ok");
+      host.close();
+    }
+  }, START);
+
+  test("abort while the boxes are read settles the request with the abort's error; the next request gets a host", async () => {
+    const host = newHost({ boxes: () => new Promise(() => {}) });
+    const first = await host.request<Pong>("ping");
+    const stuck = host.request("hang", {}, 100).catch((x: unknown) => (x as Error).message);
+    await new Promise((r) => setTimeout(r, 300));
+    host.abort(new Error("stopped at a breakpoint"));
+    expect(await stuck).toBe("stopped at a breakpoint");
+    const again = await host.request<Pong>("ping");
+    expect(again.pid).not.toBe(first.pid);
+    host.close();
+  }, START);
+
+  test("closing while the boxes are read settles the request and stops the read", async () => {
+    let signal: AbortSignal | undefined;
+    const host = newHost({
+      boxes: (s) => {
+        signal = s;
+        return new Promise(() => {});
+      },
+    });
     const { pid } = await host.request<Pong>("ping");
     const stuck = host.request("stuck", {}, 100).catch((x: unknown) => (x as Error).message);
     await new Promise((r) => setTimeout(r, 300));
     await host.close(0);
     expect(await stuck).toBe("The SAP GUI host was closed.");
+    expect(signal?.aborted).toBe(true);
     for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 20));
     expect(alive(pid)).toBe(false);
-    release(undefined);
   }, START);
 
   test("requests are sent one at a time, and a request's clock starts when it is sent", async () => {
@@ -225,14 +279,16 @@ describe("closing the host", () => {
 
 describe("the answer to a timeout", () => {
   const notice = { title: "SAP GUI Security", text: "Allow scripting access to this connection?" };
-  test("names no dialog box when they could not be read, and offers no screenshot (it would wait too)", () => {
+  const forced = "profile parameter sapgui/user_scripting_force_notification, which only an administrator can turn off";
+  test("names no dialog box when they could not be read, and offers no screenshot (it goes through scripting too)", () => {
     const t = timeoutText(60, undefined);
     expect(t).toBe("SAP GUI did not answer within 60 s (a step still running, or a dialog box waiting for a person). Ask the user what the SAP GUI window shows, then try again.");
     expect(t).not.toContain("sap_screenshot");
+    expect(timeoutText(180, undefined, true)).toEndWith("Ask the user what the SAP GUI window shows, then look (sap_look) before you send the step again: it may have reached SAP.");
   });
-  test("says when SAP GUI shows no dialog box", () => {
-    expect(timeoutText(60, { boxes: [] })).toBe("SAP GUI did not answer within 60 s and shows no dialog box: a step may still be running. Try again in a while, or ask the user what SAP GUI shows.");
-    expect(timeoutText(60, { boxes: [{ title: " ", text: "" }] })).toContain("shows no dialog box");
+  test("says when SAP GUI shows no dialog box; SAP Logon's own windows and empty ones are none", () => {
+    expect(timeoutText(60, { boxes: [] })).toBe("SAP GUI did not answer within 60 s and shows no dialog box: a step may still be running. Wait a little, or ask the user what SAP GUI shows; then try again.");
+    for (const title of [" ", "SAP Logon 800", "SAP Logon Pad 770", "SAP GUI Options", "SAP GUI-Optionen"]) expect(timeoutText(60, { boxes: [{ title, text: "" }] })).toContain("shows no dialog box");
   });
   test("names a dialog box it found, as open, not as the cause", () => {
     const t = timeoutText(60, { boxes: [{ title: "Save As", text: "" }] });
@@ -243,18 +299,36 @@ describe("the answer to a timeout", () => {
     const t = timeoutText(60, { boxes: [{ title: "A", text: "one\r\ntwo" }, { title: "B", text: "" }, { title: "C", text: "" }, { title: "D", text: "" }] });
     expect(t).toContain('It shows 4 dialog boxes: "A" (one two); "B"; "C".');
   });
-  test("the scripting notice with SAP GUI's option off: the system forces it, an administrator turns it off", () => {
-    const t = timeoutText(60, { boxes: [notice], warnOnAttach: { value: 0, where: "HKCU" } });
+  test("a box that only says \"script\" somewhere is no scripting notice", () => {
+    for (const b of [
+      { title: "Change Description", text: "Enter a description" },
+      { title: "SAP GUI Security", text: "A JavaScript wants to open the file C:\\temp\\x.txt. Allow?" },
+      { title: "Subscription", text: "" },
+      { title: "Script Recording and Playback", text: "Record script to file" },
+    ])
+      expect(timeoutText(60, { boxes: [b], warnOnAttach: { value: 0, where: "HKCU" } })).not.toContain("scripting notice");
+  });
+  test("the scripting notice with SAP GUI's option off: the system may force it", () => {
+    const t = timeoutText(60, { boxes: [{ title: "Save As", text: "" }, notice], warnOnAttach: { value: 0, where: "HKCU" } });
     expect(t).toBe(
-      'SAP GUI did not answer within 60 s. It shows a dialog box "SAP GUI Security" (Allow scripting access to this connection?). Ask the user to answer it in SAP GUI, then try again. It is SAP GUI\'s scripting notice; the next call attaches again, and SAP GUI asks once more. SAP GUI\'s options have it off, so the SAP system forces it (profile parameter sapgui/user_scripting_force_notification): an administrator can turn that off.',
+      `SAP GUI did not answer within 60 s. It shows 2 dialog boxes: "Save As"; "SAP GUI Security" (Allow scripting access to this connection?). Ask the user to answer it in SAP GUI, then try again. "SAP GUI Security" looks like SAP GUI's scripting notice: the next call attaches again, and SAP GUI asks again; answer that one within 60 s. SAP GUI's options have it off, so the SAP system may force it (${forced}).`,
     );
   });
-  test("the scripting notice with SAP GUI's option on, or not known: the option first, then the system", () => {
+  test("the scripting notice with SAP GUI's option on or not known: untick it, unless the system forces it; set by an administrator: theirs", () => {
     for (const warnOnAttach of [{ value: 1, where: "HKCU" }, null, undefined]) {
       const t = timeoutText(60, { boxes: [{ title: "SAP GUI", text: "A script is trying to attach to the GUI." }], ...(warnOnAttach !== undefined ? { warnOnAttach } : {}) });
-      expect(t).toContain('To stop it, untick "Notify when a script attaches to SAP GUI" in SAP GUI\'s options; if the SAP system forces it (profile parameter sapgui/user_scripting_force_notification), only an administrator can turn it off.');
+      expect(t).toEndWith(`Untick "Notify when a script attaches to SAP GUI" in SAP GUI's options to stop it, unless the SAP system forces it (${forced}).`);
     }
-    expect(timeoutText(60, { boxes: [{ title: "Skript", text: "Ein Skript versucht, sich mit dem GUI zu verbinden" }] })).toContain("scripting notice");
+    expect(timeoutText(60, { boxes: [notice], warnOnAttach: { value: 1, where: "HKLM" } })).toEndWith(`An administrator turned it on for this PC, and the SAP system may force it too (${forced}).`);
+    expect(timeoutText(60, { boxes: [{ title: "SAP GUI", text: "A script is opening a connection to system ABC" }] })).toContain("looks like SAP GUI's scripting notice");
+  });
+  test("namedBoxes keeps strings, words, and no SAP Logon window", () => {
+    expect(namedBoxes([{ title: " A ", text: " b " }, { title: 1, text: {} }, null, { title: "SAP Logon 800", text: "x" }, { title: "", text: "only text" }])).toEqual([
+      { title: "A", text: "b" },
+      { title: "", text: "only text" },
+    ]);
+    expect(namedBoxes("no")).toEqual([]);
+    expect(isScriptingNotice(notice)).toBe(true);
   });
 });
 

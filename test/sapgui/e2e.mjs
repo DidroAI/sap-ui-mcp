@@ -427,6 +427,18 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       git.close();
     }
   }
+  // A table that hands the engine to no thread is found when the engine is shared, not on a read: the threads ask SAP
+  // GUI themselves, as before, and the host says why.
+  {
+    const broken = fakeHost({ SAPGUI_MCP_FAKE_THREADS: "git", SAPGUI_MCP_FAKE_GIT: "broken" });
+    try {
+      const facts = await broken.request("sessions", {}, 60_000).catch((x) => x);
+      const e = await broken.request("doctor-engine", {}, 60_000);
+      check("git: a table that fails a thread is found at once; the threads bind", !(facts instanceof Error) && e.share?.via === "bind" && /the table gave this thread nothing/.test(e.share?.why ?? ""), JSON.stringify(e.share));
+    } finally {
+      broken.close();
+    }
+  }
   // An engine that stops answering (SAP Logon closed and started again) is asked for again, once.
   {
     const again = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "restart" });
@@ -439,21 +451,52 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       again.close();
     }
   }
-  // SAP GUI asks the person before it gives its engine, and nobody answers: the timeout names the dialog box, read with
-  // Windows' calls (ps/boxes.ps1, here on the host's own process, where the fake shows it), and offers no screenshot.
+  // Scripting switched off in SAP GUI's options while the host keeps the engine: the next request is refused, as a new
+  // ask would be. (CI only: it writes SAP GUI's setting UserScripting for this Windows user, and puts it back.)
+  if (process.env.CI) {
+    const { execFileSync } = await import("node:child_process");
+    const key = "HKCU\\Software\\SAP\\SAPGUI Front\\SAP Frontend Server\\Security";
+    let had;
+    try {
+      had = /REG_DWORD\s+0x([0-9a-f]+)/i.exec(execFileSync("reg", ["query", key, "/v", "UserScripting"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))?.[1];
+    } catch {}
+    const kept = fakeHost({});
+    try {
+      await kept.request("sessions", {}, 60_000);
+      execFileSync("reg", ["add", key, "/v", "UserScripting", "/t", "REG_DWORD", "/d", "0", "/f"], { stdio: "ignore" });
+      const off = await kept.request("sessions", {}, 60_000).catch((x) => x);
+      check("engine: scripting switched off in SAP GUI's options drops the kept engine", off instanceof hosts.HostError && off.code === "NO_ENGINE", String(off?.message ?? "answered"));
+    } finally {
+      kept.close();
+      if (had !== undefined) execFileSync("reg", ["add", key, "/v", "UserScripting", "/t", "REG_DWORD", "/d", String(Number.parseInt(had, 16)), "/f"], { stdio: "ignore" });
+      else execFileSync("reg", ["delete", key, "/v", "UserScripting", "/f"], { stdio: "ignore" });
+    }
+  }
+  // SAP GUI asks the person before it gives its engine, and nobody answers: the host is stopped, then the timeout names
+  // the dialog box, read with Windows' calls (ps/boxes.ps1; here on the fake's wscript.exe, where the box is), and
+  // offers no screenshot.
   {
-    const asks = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "asks" }, { boxes: (pid) => hosts.sapGuiBoxes(process.env, pid ? [pid] : []) });
+    const { execFileSync } = await import("node:child_process");
+    const wscripts = () =>
+      execFileSync("tasklist", ["/FI", "IMAGENAME eq wscript.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" })
+        .split(/\r?\n/)
+        .map((l) => Number(/^"wscript\.exe","(\d+)"/i.exec(l)?.[1]))
+        .filter((n) => n > 0);
+    const before = new Set(wscripts());
+    const mine = () => wscripts().filter((n) => !before.has(n));
+    const asks = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "asks" }, { boxes: (signal) => hosts.sapGuiBoxes(process.env, mine(), signal) });
     try {
       const t0 = Date.now();
       const e = await asks.request("sessions", {}, 10_000).catch((x) => x);
       const said = String(e?.message ?? e);
       check(
-        "timeout: names the dialog box SAP GUI shows, and says it is the scripting notice",
-        e instanceof hosts.HostTimeout && said.includes('It shows a dialog box "SAP GUI Scripting (fake)" (Allow scripting access to this connection? (fake))') && said.includes("scripting notice") && !said.includes("sap_screenshot"),
+        "timeout: the host stopped, names the dialog box SAP GUI shows, and says it looks like the scripting notice",
+        e instanceof hosts.HostTimeout && e.notice && said.includes('It shows a dialog box "SAP GUI Scripting (fake)" (Allow scripting access to this connection? (fake))') && said.includes("looks like SAP GUI's scripting notice") && !said.includes("sap_screenshot"),
         `${Date.now() - t0} ms: ${said}`,
       );
     } finally {
       asks.close();
+      for (const pid of mine()) execFileSync("taskkill", ["/F", "/PID", String(pid)], { stdio: "ignore" });
     }
   }
 }

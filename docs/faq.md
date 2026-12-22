@@ -172,8 +172,9 @@ in the ABAP Debugger cannot hold the server up, and those threads share the
 engine through COM's Global Interface Table. Here that did not work: most
 often PowerShell may not compile the small C# class it needs (`Add-Type`).
 The server then works as before, and each read thread asks SAP GUI again.
-That only matters on a system that forces the scripting notice (see the
-next entry).
+That matters when SAP GUI asks you on each attach: with "Notify when a
+script attaches to SAP GUI" ticked (next entry), or on a system that forces
+that notice.
 
 **Fix.** Let Windows PowerShell compile C# (your IT team, if a policy
 stops it). For another reason, report the line.
@@ -192,13 +193,13 @@ untick *Notify when a script attaches to SAP GUI* and *Notify when a script
 opens a connection*.
 
 A SAP system can force the first notice: with the profile parameter
-`sapgui/user_scripting_force_notification = TRUE`, SAP GUI asks on every
-attach, for each connection to that system, and the options above cannot
-turn it off. `doctor` cannot see that parameter. You then see SAP GUI ask
-whether to allow scripting access to the connection when the agent starts
-working in SAP GUI, and again whenever the server starts its PowerShell
-process anew. Answer it in SAP GUI; to stop it, ask your SAP basis team to
-set the parameter to `FALSE` (transaction RZ11).
+`sapgui/user_scripting_force_notification = TRUE`, the notice is always
+shown, whatever the options above say, and `doctor` cannot see that
+parameter. SAP GUI then asks whether to allow scripting when the agent
+first works in SAP GUI, and again whenever the server starts a PowerShell
+process ([SAP GUI for Windows](guides/sap-gui-windows.md) lists when).
+Answer it in SAP GUI. To stop it, ask your SAP basis team to set the
+parameter to `FALSE` (in RZ11, and in the default profile to keep it).
 
 ### SAP GUI for Windows: needs Windows
 
@@ -530,17 +531,19 @@ browser` with a note.
 
 ### SAP GUI did not answer within 60 s
 
-A read waits up to 60 seconds for SAP GUI, an action up to 180. When SAP
-GUI does not answer in that time, the server stops its PowerShell process
-and reads, with Windows' own calls, the dialog boxes SAP GUI shows. The
-answer names them: a dialog box waiting for a person holds SAP GUI
-scripting until someone answers it. Answer it in SAP GUI, then let the
-agent try again. When the box is SAP GUI's scripting notice, the next call
-attaches again, and SAP GUI asks once more; if SAP GUI's options have the
-notice off, the SAP system forces it (see [Notice "a script is
+A read waits up to 60 seconds for SAP GUI, an action up to 180 (or its
+`timeout`, up to 600). When SAP GUI does not answer in that time, the
+server stops its PowerShell process, then reads the dialog boxes SAP GUI
+shows, with Windows' own calls, and names them in the answer. One of them
+may be what SAP GUI waits on: answer it in SAP GUI, then let the agent go
+on. After an action, look (`sap_look`) before sending it again: it may
+have reached SAP. When a box looks like SAP GUI's scripting notice, the
+next call attaches again and SAP GUI asks once more: answer that one in
+time (see [Notice "a script is
 attaching"](#notice-a-script-is-attaching-is-off-a-script-opens-a-connection-is-off)).
 With no dialog box open, a step may still be running: look again in a
-while. `sap_screenshot` cannot help then: it waits on SAP GUI the same way.
+while. `sap_screenshot` does not help here: it goes through SAP GUI
+scripting too.
 
 ### A session is stopped in the ABAP Debugger
 

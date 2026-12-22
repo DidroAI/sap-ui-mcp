@@ -169,13 +169,33 @@ $script:engAsks = 0
 # The engine in the COM Global Interface Table, for the reads on threads (0: not there; Share-Engine says why).
 $script:engCookie = 0
 $script:shareWhy = ''
+# Reads in a row whose thread could not take the engine from the table (End-Read).
+$script:takeFailures = 0
 # The read threads take the engine from that table. (test/sapgui/fake-host.ps1 turns it off where each thread binds a
 # fake of its own: the fake lives in this thread, so a proxy to it would call back here.)
 $script:gitOn = $true
 
+# A SAP GUI security setting's value as the machine has it (Sap-Setting's order: the machine-wide value wins), read
+# with .NET's registry calls: fast enough for every request. $null when it is not set.
+function Sap-Value([string]$name) {
+  foreach ($k in 'HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node', 'HKEY_LOCAL_MACHINE\SOFTWARE', 'HKEY_CURRENT_USER\Software') {
+    try { $v = [Microsoft.Win32.Registry]::GetValue("$k\SAP\SAPGUI Front\SAP Frontend Server\Security", $name, $null); if ($null -ne $v) { return $v } } catch { }
+  }
+  $null
+}
+
 function Get-Engine {
   if ($null -ne $script:eng) {
-    try { [void](G $script:eng 'Type'); return , $script:eng } catch { Drop-Engine }
+    # The user switched scripting off in SAP GUI's options: the kept engine is dropped, as a new ask would get none.
+    if ((Sap-Value 'UserScripting') -eq 0) { Drop-Engine; throw 'NO_ENGINE: SAP GUI did not give its scripting engine (scripting is switched off in the SAP GUI options)' }
+    try { [void](G $script:eng 'Type'); return , $script:eng }
+    catch {
+      # SAP GUI busy with a call of its own (RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER): the engine is kept, and
+      # the request goes on (it fails or waits as it would). Any other failure: SAP Logon was closed or started again.
+      $x = $_.Exception; while ($null -ne $x.InnerException) { $x = $x.InnerException }
+      if ($x.HResult -eq -2147418111 -or $x.HResult -eq -2147417846) { return , $script:eng }
+      Drop-Engine
+    }
   }
   $rot = Get-SapGui
   $script:engAsks++
@@ -188,15 +208,34 @@ function Get-Engine {
 
 # Puts the engine in the Global Interface Table. A thread that takes it from there gets a proxy of its own, to SAP
 # GUI's process: its calls do not pass through this thread (as a proxy handed over as it is would: the runtime calls
-# it in the thread that made it), so a session that does not answer still holds that thread only. Where the table
-# cannot be used, each read thread asks SAP GUI for the engine, as it did before ("bind").
+# it in the thread that made it), so a session that does not answer still holds that thread only. A read thread takes
+# it once at once, so that the table is known to work before a read depends on it. Where it does not, each read thread
+# asks SAP GUI for the engine, as it did before ("bind").
+$TAKE_ENGINE = {
+  param([int]$cookie)
+  $e = [SapUiNative]::Take($cookie)
+  [string][System.__ComObject].InvokeMember('Type', [System.Reflection.BindingFlags]'GetProperty, InvokeMethod', $null, $e, $null)
+}
 function Share-Engine {
   $script:engCookie = 0
+  $script:takeFailures = 0
   if (-not $script:moniker) { $script:shareWhy = ''; return }
   if (-not $script:gitOn) { $script:shareWhy = 'switched off'; return }
   if (-not (Box-Api)) { $script:shareWhy = "C# does not compile here ($script:boxError)"; return }
-  try { $script:engCookie = [SapUiNative]::Share($script:eng); $script:shareWhy = '' }
-  catch { $script:shareWhy = Error-Text $_ }
+  try { $cookie = [SapUiNative]::Share($script:eng) } catch { $script:shareWhy = Error-Text $_; return }
+  $ps = [PowerShell]::Create()
+  $ps.RunspacePool = (Read-Pool)
+  [void]$ps.AddScript($TAKE_ENGINE).AddArgument($cookie)
+  $h = $ps.BeginInvoke()
+  $why = 'a read thread did not get it within 10 s'
+  if ($h.AsyncWaitHandle.WaitOne(10000)) {
+    try { $out = $ps.EndInvoke($h); if ($out.Count -and [string]$out[0]) { $why = '' } else { $why = 'a read thread got no answer from it' } }
+    catch { $why = Error-Text $_ }
+    $ps.Dispose()
+  }
+  if ($why) { try { [SapUiNative]::Unshare($cookie) } catch { }; $script:shareWhy = $why; return }
+  $script:engCookie = $cookie
+  $script:shareWhy = ''
 }
 
 function Drop-Engine {
@@ -231,7 +270,7 @@ $script:known = @{}
 $READ_MS = 1500
 
 # Run on a thread of the pool: one session, by id, by place ($c, $s), or the active one ($c -lt 0). The engine comes
-# from the Global Interface Table ($cookie, Share-Engine); without it, or when that fails, the thread asks SAP GUI.
+# from the Global Interface Table ($cookie, Share-Engine); without a cookie the thread asks SAP GUI for it.
 $READ_SESSION = {
   param([string]$moniker, [int]$c, [int]$s, [string]$sid, [int]$cookie)
   $ErrorActionPreference = 'Stop'
@@ -240,14 +279,13 @@ $READ_SESSION = {
   $HOW = [System.Reflection.BindingFlags]::GetProperty -bor [System.Reflection.BindingFlags]::InvokeMethod
   function G($o, [string]$n, $a) { $r = $COM.InvokeMember($n, $HOW, $null, $o, $a); if ($r -is [System.DBNull]) { return , $null }; , $r }
   function T($o, [string]$n, $a) { try { $r = G $o $n $a; , $r } catch { , $null } }
-  $eng = $null
-  $gitError = $null
-  if ($cookie) {
-    try { $eng = [SapUiNative]::Take($cookie) }
-    catch { $x = $_.Exception; while ($null -ne $x.InnerException) { $x = $x.InnerException }; $gitError = [string]$x.Message; if (-not $gitError) { $gitError = 'no reason given' } }
-  }
   $asked = $false
-  if ($null -eq $eng) {
+  if ($cookie) {
+    # The table failed this thread: said at once, not asked of SAP GUI here (End-Read counts it; the read has failed).
+    try { $eng = [SapUiNative]::Take($cookie) }
+    catch { $x = $_.Exception; while ($null -ne $x.InnerException) { $x = $x.InnerException }; $m = [string]$x.Message; if (-not $m) { $m = 'no reason given' }; return @{ gitError = $m } }
+  }
+  else {
     $rot = [System.Runtime.InteropServices.Marshal]::BindToMoniker($moniker)
     $asked = $true
     $eng = G $rot 'GetScriptingEngine'
@@ -255,10 +293,9 @@ $READ_SESSION = {
   if ($sid) { $ses = G $eng 'FindById' @($sid, $false) }
   elseif ($c -lt 0) { $ses = G $eng 'ActiveSession' }
   else { $ses = G (G (G (G $eng 'Children') 'ElementAt' @($c)) 'Children') 'ElementAt' @($s) }
-  if ($null -eq $ses) { return @{ none = $true; asked = $asked; gitError = $gitError } }
+  if ($null -eq $ses) { return @{ none = $true; asked = $asked } }
   $f = @{ id = [string](G $ses 'Id'); busy = [bool](G $ses 'Busy') }
   if ($asked) { $f.asked = $true }
-  if ($gitError) { $f.gitError = $gitError }
   if ($f.busy) { return $f }
   $info = G $ses 'Info'
   $f.program = [string](T $info 'Program')
@@ -313,6 +350,18 @@ $READ_SESSION = {
   $f
 }
 
+# The threads the reads run on.
+function Read-Pool {
+  if ($null -eq $script:pool) {
+    # STA, as this thread: SAP GUI's scripting object answers DISP_E_UNKNOWNNAME to a thread of the multithreaded apartment.
+    $p = [RunspaceFactory]::CreateRunspacePool(1, 16)
+    $p.ApartmentState = [System.Threading.ApartmentState]::STA
+    $p.Open()
+    $script:pool = $p
+  }
+  $script:pool
+}
+
 # Starts a read on a thread; $null when the last read of that key still waits (the session still does not answer).
 function Start-Read([string]$key, [int]$c, [int]$s, [string]$sid) {
   # No name to bind (the test fake, which lives on this thread only): every read is said to have failed.
@@ -324,15 +373,8 @@ function Start-Read([string]$key, [int]$c, [int]$s, [string]$sid) {
     $old.ps.Dispose()
     $script:stuck.Remove($key)
   }
-  if ($null -eq $script:pool) {
-    # STA, as this thread: SAP GUI's scripting object answers DISP_E_UNKNOWNNAME to a thread of the multithreaded apartment.
-    $p = [RunspaceFactory]::CreateRunspacePool(1, 16)
-    $p.ApartmentState = [System.Threading.ApartmentState]::STA
-    $p.Open()
-    $script:pool = $p
-  }
   $ps = [PowerShell]::Create()
-  $ps.RunspacePool = $script:pool
+  $ps.RunspacePool = (Read-Pool)
   [void]$ps.AddScript($READ_SESSION).AddArgument($script:moniker).AddArgument($c).AddArgument($s).AddArgument($sid).AddArgument($script:engCookie)
   @{ key = $key; ps = $ps; handle = $ps.BeginInvoke(); cookie = $script:engCookie }
 }
@@ -351,12 +393,20 @@ function End-Read($job, [DateTime]$deadline) {
   $r = $out[0].PSObject.BaseObject
   if ($r -is [hashtable]) {
     if ($r['asked']) { $script:engAsks++ }
-    # The table failed a thread (its cookie still the engine's: not one revoked since): the threads ask SAP GUI from now on.
-    if ($r['gitError'] -and $job.cookie -and $job.cookie -eq $script:engCookie) {
-      try { [SapUiNative]::Unshare($script:engCookie) } catch { }
-      $script:engCookie = 0
-      $script:shareWhy = [string]$r['gitError']
+    if ($r['gitError']) {
+      # The table failed a thread: that read failed. Twice in a row (its cookie still the engine's: not one revoked
+      # since), and the threads ask SAP GUI from now on, until the engine is asked for again.
+      if ($job.cookie -and $job.cookie -eq $script:engCookie) {
+        $script:takeFailures += 1
+        if ($script:takeFailures -ge 2) {
+          try { [SapUiNative]::Unshare($script:engCookie) } catch { }
+          $script:engCookie = 0
+          $script:shareWhy = [string]$r['gitError']
+        }
+      }
+      return @{ failed = $true }
     }
+    if ($job.cookie) { $script:takeFailures = 0 }
   }
   , $r
 }

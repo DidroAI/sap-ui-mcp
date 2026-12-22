@@ -28,8 +28,8 @@
   SAPGUI_MCP_FAKE_ENGINE stands for a SAP system that makes SAP GUI ask the
   person on each GetScriptingEngine call (sapgui/user_scripting_force_notification):
   "once" answers the first call and blocks every later one for 70 s, as a
-  notice nobody answers; "asks" shows a dialog box on every call (for 60 s,
-  or until it is answered), then answers; "restart" gives an engine whose
+  notice nobody answers; "asks" shows a dialog box on every call, from a
+  wscript.exe of its own (for 60 s, or until it is answered), then answers; "restart" gives an engine whose
   first check fails, as one of a SAP Logon that was closed and started again.
 -->
 <component>
@@ -288,7 +288,14 @@ function get_GetScriptingEngine() {
   var mode = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_ENGINE%");
   asks++;
   if (mode == "once" && asks > 1) shell.Run("ping -n 71 127.0.0.1", 0, true);
-  if (mode == "asks") shell.Popup("Allow scripting access to this connection? (fake)", 60, "SAP GUI Scripting (fake)", 1);
+  // The box is shown by a process of its own, as SAP GUI shows it in its own: it stays when the host is stopped.
+  if (mode == "asks") {
+    var file = shell.ExpandEnvironmentStrings("%TEMP%") + "\\sapgui-mcp-fake-notice.js";
+    var out = new ActiveXObject("Scripting.FileSystemObject").CreateTextFile(file, true);
+    out.WriteLine('new ActiveXObject("WScript.Shell").Popup("Allow scripting access to this connection? (fake)", 60, "SAP GUI Scripting (fake)", 1);');
+    out.Close();
+    shell.Run('wscript.exe //nologo "' + file + '"', 1, true);
+  }
   if (!engine) engine = build();
   // The engine of a SAP Logon that is gone: the same objects, but the host's check (its Type) fails. (A JScript
   // function member read with no arguments is the function itself, not its call: so a member that is missing.)

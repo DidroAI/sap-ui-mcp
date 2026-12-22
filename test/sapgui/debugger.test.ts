@@ -159,12 +159,12 @@ describe("ABAP Debugger", () => {
     expect(main.aborted()).toBeUndefined();
   });
 
-  test("a watch that ran out of time while SAP GUI showed a dialog box goes quiet; the step goes on", async () => {
+  test("a watch that ran out of time while SAP GUI showed its scripting notice goes quiet; the step goes on", async () => {
     let finish: (v: unknown) => void = () => {};
     const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : new Promise((r) => (finish = r))));
     // A new watch host would attach again: SAP GUI asks the person on each attach where the system forces its notice.
     const side = host(async () => {
-      throw new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }]);
+      throw new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }], true);
     });
     const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
     const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
@@ -177,11 +177,12 @@ describe("ABAP Debugger", () => {
     expect(main.aborted()).toBeUndefined();
   });
 
-  test("a watch whose read failed otherwise asks again", async () => {
+  test("a watch whose read failed otherwise asks again: no box, or a box that is no scripting notice", async () => {
     let finish: (v: unknown) => void = () => {};
     const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : new Promise((r) => (finish = r))));
+    let n = 0;
     const side = host(async () => {
-      throw new HostTimeout("SAP GUI did not answer within 20 s and shows no dialog box.", []);
+      throw n++ % 2 ? new HostTimeout("SAP GUI did not answer within 20 s and shows no dialog box.", []) : new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "Save As", text: "" }], false);
     });
     const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
     const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });

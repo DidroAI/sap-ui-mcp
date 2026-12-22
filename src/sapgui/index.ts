@@ -52,11 +52,10 @@ const FRESH_MS = 1500;
 const ACT_MS = 180_000;
 
 /**
- * Whether the watch's own read ran out of time while SAP GUI showed a dialog box: the watch of this step then goes
- * quiet (the step itself goes on). A new watch host would attach again, and a system that forces the scripting notice
- * makes SAP GUI ask the person on each attach.
+ * Whether the watch's own read ran out of time while SAP GUI showed its scripting notice: the watch of this step then
+ * goes quiet (the step itself goes on). A new watch host would attach again, and SAP GUI would ask the person again.
  */
-const sideStuck = (e: unknown): boolean => e instanceof HostTimeout && !!e.boxes?.length;
+const sideStuck = (e: unknown): boolean => e instanceof HostTimeout && e.notice;
 
 /** What discovery says when SAP GUI is open but gives scripting nothing. */
 export const SCRIPTING_OFF = "SAP GUI is running but scripting is off (in SAP GUI options, or sapgui/user_scripting on the server)";

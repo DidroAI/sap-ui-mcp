@@ -40,16 +40,16 @@ Then restart SAP Logon.
 
 A SAP system can force the first notice back on: with the profile
 parameter `sapgui/user_scripting_force_notification = TRUE`, SAP GUI asks
-on every attach to a connection of that system whether to allow scripting
-access, and these options cannot turn it off (SAP GUI Scripting Security
-Guide). The server attaches once per PowerShell process and keeps the
-attachment, so you are asked when the agent starts working in SAP GUI, and
-again only when the server starts its process anew: after SAP GUI did not
-answer a request in time, for the second process that watches a long step
-for a breakpoint, or after a restart. Answer the dialog in SAP GUI. While
-it is open, SAP GUI answers no script, and a request that runs out of time
-names the dialog. To stop the questions, ask your SAP basis team to set the
-parameter to `FALSE`.
+whether to allow scripting each time a script attaches, whatever its
+options say (SAP GUI Scripting Security Guide). The server attaches once
+per PowerShell process and keeps the attachment. You are then asked when
+the agent first works in SAP GUI, after SAP Logon was started again, and
+each time the server starts such a process: a second one watches long
+steps for a breakpoint; one is started anew after SAP GUI did not answer a
+request in time, or after the watch stopped a step held in the debugger;
+and `doctor` runs one of its own. Answer the question in SAP GUI.
+To stop it, ask your SAP basis team to set the parameter to `FALSE` (in
+RZ11, and in the default profile to keep it).
 
 SAP GUI keeps these settings in the Windows registry, under
 `SAP\SAPGUI Front\SAP Frontend Server\Security` (values `UserScripting`,
@@ -80,7 +80,7 @@ Check their exact meaning in SAP's documentation for your release:
 | `sapgui/user_scripting_per_user` | when TRUE, only users with the authorisation object `S_SCR` may use scripting |
 | `sapgui/user_scripting_set_readonly` | when TRUE, scripts may only read: actions that change the screen fail |
 | `sapgui/user_scripting_disable_recording` | when TRUE, SAP GUI's own script recorder is off (the server does not use it) |
-| `sapgui/user_scripting_force_notification` | when TRUE, SAP GUI asks the user to allow scripting on every attach, whatever its options say (see above) |
+| `sapgui/user_scripting_force_notification` | when TRUE, the notice that a script attaches is always shown, whatever SAP GUI's options say (see above) |
 
 ## 3. Run the server as you
 
