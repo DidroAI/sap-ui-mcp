@@ -9,6 +9,7 @@
 import { isVariable, MASKED, holdsPlaceholder, masker } from "../core/mask.js";
 import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
+import { sapName } from "../core/assess-helpers.js";
 import type { Action } from "../core/types.js";
 import { locate, type ParsedScreen } from "./screen.js";
 import { namesSid } from "../webdynpro/ids.js";
@@ -252,7 +253,8 @@ export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(
 /**
  * A copy of the test without the values of fields in SAP_MASK_FIELDS (core/mask.ts), one that can still be replayed:
  * a hidden value that is typed or checked becomes a secret variable, which a replay asks for, never "[masked]". So
- * does one that an earlier version wrote as "[masked]". Screens, titles and messages say [masked].
+ * does one that an earlier version wrote as "[masked]". An empty value typed (a field cleared) stays empty: it hides
+ * nothing. Screens, titles and messages say [masked].
  */
 export function maskTest(given: SapTest): SapTest {
   const m = masker();
@@ -289,7 +291,7 @@ export function maskTest(given: SapTest): SapTest {
         const v = a[k];
         if (typeof v === "string" && isVariable(v)) {
           if (listed && k !== "node") empty(v.slice(2, -1));
-        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && (typeof v === "string" || typeof v === "number"))) {
+        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && ((typeof v === "string" && v !== "") || typeof v === "number"))) {
           a[k] = `\${${variable(`typed into ${String(a.id ?? s.target?.id ?? "the command field")}`)}}`;
           delete s.code;
         }
@@ -315,7 +317,9 @@ export function maskTest(given: SapTest): SapTest {
     for (const c of s.expect) {
       if (c.row) c.row = cells(c.id, c.row);
       if (typeof c.value !== "string" || isVariable(c.value)) continue;
-      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${c.label || c.id || "the screen"}`)}}`;
+      // Two fields under one label (SAP lends a field the label left of it on its row): a variable each.
+      const on = c.check === "field" && c.label && c.id ? `${c.label} (${sapName(c.id) || c.id})` : c.label || c.id || "the screen";
+      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${on}`)}}`;
     }
   }
   return m.json(t);

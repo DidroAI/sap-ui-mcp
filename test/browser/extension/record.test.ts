@@ -339,8 +339,8 @@ describe("Start and Stop on the server", () => {
     expect(off.proposed?.map((p) => p.text)).toEqual([
       'the window title is "Display Order 5000: Overview" after step 3',
       'the transaction is "ZA03" after step 3',
-      'field "Order" is "5000" after step 3',
-      'field "Customer" is "2200" after step 3',
+      'field "Order" (ZORD-VBELN) is "5000" after step 3',
+      'field "Customer" (ZORD-KUNNR) is "2200" after step 3',
     ]);
     expect(off.message).toContain("Tick the checks");
     const added = await panelRecord({ action: "accept", name: "by hand", accept: [1, 4] });

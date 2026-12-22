@@ -1086,6 +1086,69 @@ describe("checks proposed at Stop (SAP-225)", () => {
     expect(got[2]?.expect?.value).toBe("BENCH");
   });
 
+  // SAP gives the currency and the sold-to party's name the label left of them on their row.
+  const borrowed = [
+    "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4001",
+    'WINDOW wnd[0]  "Display Order 4711: Overview"',
+    'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZORD-VBELN  field  Order = "4711"  (read-only)',
+    'wnd[0]/usr/sub:SAPMZA03:4021/txtZORD-NETWR  field  Net value = "250,00"  (read-only)',
+    'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZORD-WAERK  field  Net value = "EUR"  (read-only)',
+    'wnd[0]/usr/sub:SAPMZA03:4021/ctxtZPART-KUNNR  field  Sold-To Party = "CUST-01"  (read-only)',
+    'wnd[0]/usr/sub:SAPMZA03:4021/txtZPART-NAME  field  Sold-To Party = "Example Trading Ltd"  (read-only)',
+  ].join("\n");
+  const oneStep = (): SapTest => ({ format: FORMAT, name: "s", recorded: { at: "", surface: "sapgui", actor: "person" }, start: {}, variables: {}, steps: [{ action: { do: "key", key: 0 } }] });
+
+  test("a field checked keeps the label its screen shows; the proposal names the field too (defect Q)", async () => {
+    const { propose, proposalText } = await import("../../src/record/propose.js");
+    const { parseScreen } = await import("../../src/record/screen.js");
+    const fields = propose(oneStep(), parseScreen(borrowed)).filter((p) => p.expect?.check === "field");
+    expect(fields.map((p) => [p.expect?.label, p.expect?.value])).toEqual([
+      ["Order", "4711"],
+      ["Net value", "250,00"],
+      ["Net value", "EUR"],
+      ["Sold-To Party", "CUST-01"],
+      ["Sold-To Party", "Example Trading Ltd"],
+    ]);
+    expect(fields.map((p) => proposalText(p))).toEqual([
+      'field "Order" (ZORD-VBELN) is "4711" after step 1',
+      'field "Net value" (ZORD-NETWR) is "250,00" after step 1',
+      'field "Net value" (ZORD-WAERK) is "EUR" after step 1',
+      'field "Sold-To Party" (ZPART-KUNNR) is "CUST-01" after step 1',
+      'field "Sold-To Party" (ZPART-NAME) is "Example Trading Ltd" after step 1',
+    ]);
+    // A cell by its column's name, without its row; a label that is the name already, once.
+    const named = (id: string, label: string) => proposalText({ step: 2, expect: { check: "field", id, label, op: "equals", value: "x" } });
+    expect(named("wnd[0]/usr/tblSAPMZA03TC/txtZITEM-TEXT[0,1]", "View")).toBe('field "View" (ZITEM-TEXT) is "x" after step 2');
+    expect(named("wnd[0]/usr/ctxtP_WERKS", "P_WERKS")).toBe('field "P_WERKS" is "x" after step 2');
+  });
+
+  test("SAP_MASK_FIELDS set after the recording: a field under a listed label is in no file or export (defect Q)", async () => {
+    const { propose, acceptProposals } = await import("../../src/record/propose.js");
+    const { parseScreen } = await import("../../src/record/screen.js");
+    const { serializeTest } = await import("../../src/record/format.js");
+    const { resetMasker, useMasker } = await import("../../src/core/mask.js");
+    const values = ["CUST-01", "Example Trading Ltd"];
+    try {
+      // Recorded without the list; the list names the label both fields show on the screen.
+      useMasker({});
+      const t = oneStep();
+      t.proposed = propose(t, parseScreen(borrowed));
+      const accepted = structuredClone(t);
+      acceptProposals(accepted, "all");
+      expect(JSON.stringify(accepted)).toContain("Example Trading Ltd");
+      const m = useMasker({ SAP_MASK_FIELDS: "Sold-To Party" });
+      expect(m.text(borrowed)).not.toContain("Example Trading Ltd");
+      const out = [serializeTest(t), serializeTest(accepted), ...["sap-ts", "gherkin", "calm"].map((to) => exportTest(accepted, to).text)];
+      for (const text of out) for (const v of values) expect(text).not.toContain(v);
+      expect(out.join("\n")).toContain("250,00");
+      expect(parseTest(serializeTest(accepted)).steps[0]?.expect?.filter((c) => c.label === "Sold-To Party").map((c) => c.value)).toEqual(["${masked}", "${masked_2}"]);
+      // Set at Stop, the list leaves both out of the proposals.
+      expect(propose(oneStep(), parseScreen(borrowed)).flatMap((p) => (p.expect?.check === "field" ? [p.expect.label] : []))).toEqual(["Order", "Net value", "Net value"]);
+    } finally {
+      resetMasker();
+    }
+  });
+
   test("sap_record assert with accept, after stop: the recording just stopped by default", async () => {
     const dir = await tmp("sapperson-");
     const p = personSap();
@@ -1112,7 +1175,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
     const file = join(dir, "create-and-display.saptest.json");
     const out: string[] = [];
     expect(await checksCommand([file], (l) => out.push(l))).toBe(0);
-    expect(out.join("\n")).toContain("6. field \"Customer\" is \"2200\" after step 7");
+    expect(out.join("\n")).toContain("6. field \"Customer\" (ZORD-KUNNR) is \"2200\" after step 7");
     out.length = 0;
     expect(await checksCommand([file, "--accept", "all"], (l) => out.push(l))).toBe(0);
     expect(out.join("\n")).toContain("6 checks added");

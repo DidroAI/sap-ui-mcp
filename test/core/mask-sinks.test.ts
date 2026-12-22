@@ -332,6 +332,30 @@ describe("recording, then replay (defect C)", () => {
     const t = JSON.parse(await readFile(join(s.dir, "rec", "short.saptest.json"), "utf8"));
     expect(t.steps[1].action.value).toBe("${masked}");
   });
+
+  test("a listed field cleared is an empty value, not a second variable; a value typed stays one (defect J)", async () => {
+    const s = await serverOn(CASES[0] as Case);
+    await s.call("sap_record", { op: "start", name: "cleared" });
+    await s.call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-4455-Z" } });
+    const cleared = await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "" } });
+    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-6677-W" } });
+    await s.call("sap_record", { op: "stop" });
+    const file = join(s.dir, "rec", "cleared.saptest.json");
+    const t = JSON.parse(await readFile(file, "utf8"));
+    expect(t.steps.slice(1).map((x: { action: Action }) => x.action.value)).toEqual(["${masked}", "", "${masked}"]);
+    expect(Object.keys(t.variables)).toEqual(["masked"]);
+    const text = await readFile(file, "utf8");
+    for (const v of ["TYPED-4455-Z", "TYPED-6677-W"]) expect(text.includes(v)).toBe(false);
+    // The replay asks for that one value, types it, clears the field and types it again.
+    const fake = new FakeSap("sapgui");
+    const out: string[] = [];
+    const code = await replayCommand([file, "--var", "masked=TYPED-9999-Q"], [fake], policyFromEnv({ SAP_WRITE: "off" }), (l) => out.push(l), undefined, join(s.dir, "state"));
+    expect({ code, typed: fake.acts.filter((a) => a.do === "set").map((a) => a.value) }).toEqual({ code: 0, typed: ["TYPED-9999-Q", "", "TYPED-9999-Q"] });
+    expect(out.join("\n")).not.toContain("TYPED-9999-Q");
+    // The answer's code says what was typed: nothing. The field's line on the screen stays hidden, empty or not.
+    expect(cleared.text).toContain('sap.set("ctxtZORD-KUNNR", "")');
+  });
 });
 
 describe("files read back: a trace written before the list", () => {

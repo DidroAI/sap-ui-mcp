@@ -12,6 +12,7 @@
  * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
  * and a replay still sends every action, with its values filled in, through the guard.
  */
+import { sapName } from "../core/assess-helpers.js";
 import { lastSegment } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
 import { masker } from "../core/mask.js";
@@ -37,6 +38,17 @@ const varFrom = (word: string | undefined): string => {
   const w = (word ?? "").toLowerCase().replace(/[^a-z0-9_]/g, "");
   return /^[a-z_]/.test(w) ? w : "document";
 };
+
+/**
+ * `"Net value" (VBAK-WAERK)`: a field as a proposal names it, as the exports do (export/words.ts). SAP GUI and Web GUI
+ * give a field with no label of its own the label left of it on its row (VA03's currency reads "Net value"): its SAP
+ * name says which field it is. The check keeps the label the screen shows, which SAP_MASK_FIELDS matches (maskTest).
+ */
+function fieldName(c: Check): string {
+  const tech = sapName(c.id ?? "");
+  const named = /[A-Z]/.test(tech) && !/[.:]/.test(tech) && tech !== c.label;
+  return c.label ? `"${c.label}"${named ? ` (${tech})` : ""}` : `"${c.id ?? ""}"`;
+}
 
 /**
  * The proposals for a person recording that just stopped. `last`: the screen its last step led to.
@@ -104,7 +116,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
 export function proposalText(p: Proposal): string {
   if (p.capture) return `capture \${${p.capture.var}} from the status bar after step ${p.step} (now "${p.value ?? ""}"): later steps use it`;
   const c = p.expect as Check;
-  const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field "${c.label ?? c.id}"` : "the screen";
+  const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field ${fieldName(c)}` : "the screen";
   const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
   return `${what} ${verb} "${c.value}" after step ${p.step}`;
 }
