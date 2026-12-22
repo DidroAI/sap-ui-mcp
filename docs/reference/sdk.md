@@ -492,7 +492,7 @@ A `Drift` names where and what:
 | `callOf(action, on?)` | the same expression without `await` and `;` |
 | `draftTest({ name, lines, from? })` | a whole `*.sap.ts` file with one test made of these lines. `from` is where it imports from, default `"sap-ui-automation/test"` |
 | `bareLabel(label)` | a button's label without the key SAP shows after it: `"Continue (Enter)"` → `"Continue"` |
-| `findButton(screen, label)` | the lookup `sap.button` uses: `{ control }`, `{ several }`, or `{}` when none |
+| `findButton(screen, label)` | the lookup `sap.button` uses: `{ control }`, `{ several }`, `{ unloaded }` when none has the label and these buttons have not loaded theirs (whether it is there is not known yet), or `{}` when none |
 | `parseGrid(text, id)` | reads the text of one control, as `look({ id })` gives it, into a `GridState` |
 | `Verifier` | the class of `sap.lock`: `result` (the summary so far), `finish(passed)`, `settle()`, `key`, `mode` |
 | `LOCK_FORMAT` | `"sap-gui-lock/1"`, the format of lock files |
