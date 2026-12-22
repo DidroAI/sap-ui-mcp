@@ -194,8 +194,9 @@ Names stay: a field's label, a column title and its tooltip, a button.
 
 `[masked]` is never sent to SAP. A recording and its exports keep a hidden
 value as a variable with no value, which a replay asks for
-(`--var masked=...`), as for a password. A listed field cleared stays an
-empty value: there is nothing to hide or ask for. An action whose value holds
+(`--var masked=...`), as for a password: one variable per value, so two
+values typed into one field are `${masked}` and `${masked_2}`. A listed field
+cleared stays an empty value: there is nothing to hide or ask for. An action whose value holds
 `[masked]` is refused on every surface, by the server, a replay and the SDK,
 with a list or without.
 

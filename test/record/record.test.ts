@@ -926,6 +926,13 @@ describe("exports", () => {
     expect(() => exportTest({ ...t, recorded: { ...t.recorded, surface: "fiori" } }, "vbs")).toThrow("Fiori");
   });
 
+  test("SAP GUI scripting: the export leaves the window as it is (SAP GUI keeps a maximized window so at later logons)", async () => {
+    const { test: t } = await recordCreateAndDisplay();
+    const v = exportTest(t, "vbs").text;
+    for (const state of ["maximize", "restore", "iconify", "resizeWorkingPane"]) expect(v).not.toMatch(new RegExp(`\\.${state}\\b`, "i"));
+    expect(v).toContain("Set session    = connection.Children(0)");
+  });
+
   test("Playwright: controls by SAP id, variables from the environment, checks as expect", async () => {
     const { test: t } = await recordCreateAndDisplay();
     const p = exportTest(t, "playwright").text;

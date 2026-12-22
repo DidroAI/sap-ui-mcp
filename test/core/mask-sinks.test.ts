@@ -17,6 +17,7 @@ import type { Action, Assessment, Surface } from "../../src/core/types.js";
 import { Ledger } from "../../src/ledger.js";
 import { TARGET_NAMES } from "../../src/record/export/index.js";
 import { replayCommand } from "../../src/record/cli.js";
+import { FORMAT, parseTest, type SapTest, serializeTest, type Step } from "../../src/record/format.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { writeLibrary } from "../../src/cli/library.js";
@@ -339,14 +340,14 @@ describe("recording, then replay (defect C)", () => {
     await s.call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
     await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-4455-Z" } });
     const cleared = await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "" } });
-    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-6677-W" } });
+    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-4455-Z" } });
     await s.call("sap_record", { op: "stop" });
     const file = join(s.dir, "rec", "cleared.saptest.json");
     const t = JSON.parse(await readFile(file, "utf8"));
     expect(t.steps.slice(1).map((x: { action: Action }) => x.action.value)).toEqual(["${masked}", "", "${masked}"]);
     expect(Object.keys(t.variables)).toEqual(["masked"]);
     const text = await readFile(file, "utf8");
-    for (const v of ["TYPED-4455-Z", "TYPED-6677-W"]) expect(text.includes(v)).toBe(false);
+    expect(text.includes("TYPED-4455-Z")).toBe(false);
     // The replay asks for that one value, types it, clears the field and types it again.
     const fake = new FakeSap("sapgui");
     const out: string[] = [];
@@ -355,6 +356,49 @@ describe("recording, then replay (defect C)", () => {
     expect(out.join("\n")).not.toContain("TYPED-9999-Q");
     // The answer's code says what was typed: nothing. The field's line on the screen stays hidden, empty or not.
     expect(cleared.text).toContain('sap.set("ctxtZORD-KUNNR", "")');
+  });
+
+  test("two values typed into one listed field are a variable each; one value typed twice stays one (defect R)", async () => {
+    const s = await serverOn(CASES[0] as Case);
+    await s.call("sap_record", { op: "start", name: "two values" });
+    await s.call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    // As a filter and its exclusion: two values of one field, then the first again.
+    for (const value of ["=TYPED-1730-A", "!=TYPED-1730-B", "=TYPED-1730-A"]) await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value } });
+    await s.call("sap_record", { op: "stop" });
+    const file = join(s.dir, "rec", "two-values.saptest.json");
+    const text = await readFile(file, "utf8");
+    const t = JSON.parse(text);
+    expect(t.steps.slice(1).map((x: { action: Action }) => x.action.value)).toEqual(["${masked}", "${masked_2}", "${masked}"]);
+    expect(Object.keys(t.variables)).toEqual(["masked", "masked_2"]);
+    expect(text).not.toMatch(/TYPED-1730/);
+    for (const said of s.said) expect(said).not.toMatch(/TYPED-1730/);
+    const run = async (...vars: string[]) => {
+      const fake = new FakeSap("sapgui");
+      const out: string[] = [];
+      const code = await replayCommand([file, ...vars.flatMap((v) => ["--var", v])], [fake], policyFromEnv({ SAP_WRITE: "off" }), (l) => out.push(l), undefined, join(s.dir, "state"));
+      return { code, out: out.join("\n"), typed: fake.acts.filter((a) => a.do === "set").map((a) => a.value) };
+    };
+    // The replay types each value where it was typed, and asks for both.
+    const both = await run("masked==GIVEN-1", "masked_2=!=GIVEN-2");
+    expect({ code: both.code, typed: both.typed }).toEqual({ code: 0, typed: ["=GIVEN-1", "!=GIVEN-2", "=GIVEN-1"] });
+    const one = await run("masked==GIVEN-1");
+    expect({ code: one.code, typed: one.typed }).toEqual({ code: 1, typed: [] });
+    expect(one.out).toContain("masked_2");
+  });
+
+  test("set after the recording, the list makes each value of a field its own variable, typed or checked (defect R)", async () => {
+    const steps: Step[] = ["=TYPED-1730-A", "!=TYPED-1730-B", "=TYPED-1730-A"].map((value, i) => ({
+      action: { do: "set", id: "wnd[0]/usr/ctxtZORD-KUNNR", value },
+      target: { id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer" },
+      expect: [{ check: "field", id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer", op: "equals", value: ["CUST-A-1", "CUST-B-2", "CUST-A-1"][i] as string }],
+    }));
+    const t: SapTest = { format: FORMAT, name: "later", recorded: { at: "", surface: "sapgui" }, start: {}, variables: {}, steps };
+    useMasker({ SAP_MASK_FIELDS: "Customer" });
+    const text = serializeTest(t);
+    expect(text).not.toMatch(/TYPED-1730|CUST-[AB]/);
+    const back = parseTest(text);
+    expect(back.steps.map((x) => x.action?.value)).toEqual(["${masked}", "${masked_3}", "${masked}"]);
+    expect(back.steps.map((x) => x.expect?.[0]?.value)).toEqual(["${masked_2}", "${masked_4}", "${masked_2}"]);
   });
 });
 

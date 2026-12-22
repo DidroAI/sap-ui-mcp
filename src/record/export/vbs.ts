@@ -161,6 +161,8 @@ function actual(c: Check | Capture, known: ReadonlySet<string>, n = 0): string |
   return undefined;
 }
 
+// SAP GUI's recorder starts its scripts with the window maximized; this one leaves the window as it is: SAP GUI keeps a
+// window state a script set for the logons after it on that machine (SAP-67, U).
 const HEADER = `If Not IsObject(application) Then
    Set SapGuiAuto  = GetObject("SAPGUI")
    Set application = SapGuiAuto.GetScriptingEngine
@@ -175,7 +177,6 @@ If IsObject(WScript) Then
    WScript.ConnectObject session,     "on"
    WScript.ConnectObject application, "on"
 End If
-session.findById("wnd[0]").maximize
 
 Function Var(name, default)
    Var = default

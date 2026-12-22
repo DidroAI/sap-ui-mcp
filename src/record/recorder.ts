@@ -259,8 +259,11 @@ export class Recorder {
   group: string | undefined;
   /** The screens read around the last action recorded: the SDK's verified mode (sdk/verify.ts) judges it on them instead of reading again. */
   last: { before?: ParsedScreen | undefined; after?: ParsedScreen | undefined } | undefined;
-  /** The secret variable each secret field's value went to, per recording. */
-  private readonly secretIds = new WeakMap<SapTest, Map<string, string>>();
+  /**
+   * The secret variable each value typed into a secret field went to, per recording, by field and value (in memory
+   * only): one variable per value, so that a replay types each where it was typed (SAP-43 R).
+   */
+  private readonly secretIds = new WeakMap<SapTest, Map<string, Map<string, string>>>();
   /** The secret values typed in each recording, kept in memory only: masked wherever SAP repeats them (a status bar, a screen). */
   private readonly secretValues = new WeakMap<SapTest, string[]>();
   /** The screen the last step of each person recording led to: what Stop proposes checks from (propose.ts). */
@@ -520,13 +523,13 @@ export class Recorder {
     const unsure = !known && unlabelled && masker().on && (action.do === "set" || action.do === "combo") && [action.value, action.key].some((v) => typeof v === "number" || (typeof v === "string" && !!v && !isVariable(v)));
     const secret = known ?? (unsure ? "masked" : undefined);
     if (secret && step.action) {
-      const name = this.secretVariable(test, String(action.id), secret, unsure);
+      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
+      const name = this.secretVariable(test, String(action.id), secret, String(action[said] ?? ""), unsure);
       // As the ledger's mask: shorter than 3 characters, not looked for in other text.
       if (typeof action.value === "string" && action.value.length >= 3) {
         const known = this.secretValues.get(test) ?? [];
         if (!known.includes(action.value)) this.secretValues.set(test, [...known, action.value]);
       }
-      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
       if (action.do === "combo") for (const k of ["key", "value"]) if (k !== said) delete step.action[k];
       step.action[said] = `\${${name}}`;
     }
@@ -567,16 +570,24 @@ export class Recorder {
     return { ...ref, ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
-  /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
-  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked", unsure = false): string {
+  /**
+   * The variable a value typed into a secret field goes to, "password" (or "secret", "masked") first: one per field
+   * and value. The same value typed again there takes the same one; another value, its own (SAP-43 R: a filter and
+   * its exclusion in one field were one variable, so a replay typed the first value twice).
+   */
+  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked", value: string, unsure = false): string {
     let ids = this.secretIds.get(test);
     if (!ids) this.secretIds.set(test, (ids = new Map()));
-    const known = ids.get(id);
+    let values = ids.get(id);
+    if (!values) ids.set(id, (values = new Map()));
+    const known = values.get(value);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
-    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? (unsure ? ", a field SAP_MASK_FIELDS may list by its label" : ", a field in SAP_MASK_FIELDS") : ""}: never recorded. Give it at replay (--var ${name}=...).` };
-    ids.set(id, name);
+    // Which of the field's values it is, from the second on: the variables of one field are told apart.
+    const nth = values.size ? ` (value ${values.size + 1} typed there)` : "";
+    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${nth}${kind === "masked" ? (unsure ? ", a field SAP_MASK_FIELDS may list by its label" : ", a field in SAP_MASK_FIELDS") : ""}: never recorded. Give it at replay (--var ${name}=...).` };
+    values.set(value, name);
     return name;
   }
 

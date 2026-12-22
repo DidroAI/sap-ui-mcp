@@ -506,7 +506,9 @@ Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
 
 A VBScript in the style of SAP GUI's own recorder (Customize Local Layout →
 Script Recording and Playback): the recorder's header that attaches to the
-running session, then `session.findById("<id>")` calls.
+running session, then `session.findById("<id>")` calls. Unlike the recorder's
+own scripts, it does not maximize the window: SAP GUI would keep it maximized
+at later logons on that machine.
 
 | Action | Script |
 | --- | --- |

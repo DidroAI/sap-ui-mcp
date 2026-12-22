@@ -51,9 +51,20 @@ const line = (id: string, what: string) => `session.findById("${id}").${what}`;
 const OKCD = "wnd[0]/tbar[0]/okcd";
 const KUNNR = "wnd[0]/usr/ctxtZORD-KUNNR";
 
-/** ZA01: screen 100 (customer) -> Enter -> 200 -> Ctrl+S saves and is back on 100. */
+/** DD.MM.YYYY, `days` after today: a date as SAP GUI shows it. */
+const dayAfter = (days: number) => {
+  const d = new Date(Date.now() + days * 86_400_000);
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+};
+
+/**
+ * ZA01: screen 100 (customer) -> Enter -> 200 -> Ctrl+S saves and is back on 100. Screen 200 shows the requested
+ * delivery date SAP sets from the day (`shift`: the days since the recording). /o<transaction> opens another window.
+ */
 function world() {
-  const s = { transaction: "SESSION_MANAGER", screen: "100", customer: "", status: "", saved: 0 };
+  const s = { transaction: "SESSION_MANAGER", screen: "100", customer: "", status: "", saved: 0, shift: 0 };
+  /** The windows opened with /o, after ses[0]. */
+  const others: { id: string; busy: boolean; transaction: string; sessionNumber: number; windows: { id: string; title: string }[] }[] = [];
   const asked: string[] = [];
   /** The script SAP GUI writes: on disk from record-start to record-stop, as in %APPDATA%. */
   const disk = new Map<string, string[]>();
@@ -63,6 +74,7 @@ function world() {
     const f = (id: string, label: string, text: string, changeable: boolean): Control => ({ id, type: "GuiCTextField", name: id.slice(id.lastIndexOf("ctxt") + 4), label, text, changeable });
     const controls: Control[] = [{ id: OKCD, type: "GuiOkCodeField", name: "okcd", text: "", changeable: true }];
     if (s.transaction === "ZA01") controls.push(f(KUNNR, "Customer", s.customer, s.screen === "100"));
+    if (s.transaction === "ZA01" && s.screen === "200") controls.push(f("wnd[0]/usr/ctxtZORD-KETDAT", "Req. deliv.date", dayAfter(s.shift + 1), true));
     if (s.transaction === "ZA01" && s.screen === "200") controls.push({ id: "wnd[0]/tbar[0]/btn[11]", type: "GuiButton", name: "btn[11]", text: "Save", tip: "Save   (Ctrl+S)", changeable: true });
     controls.push({ id: "wnd[0]/sbar", type: "GuiStatusbar", name: "sbar", text: s.status, messageType: s.status ? "S" : "" });
     return {
@@ -72,7 +84,11 @@ function world() {
   };
   const run = (a: Record<string, unknown>) => {
     s.status = "";
-    if (a.do === "okcode") Object.assign(s, { transaction: String(a.value).slice(2).toUpperCase() || "SESSION_MANAGER", screen: "100", customer: "" });
+    const other = a.do === "okcode" ? /^\/o(\w+)$/i.exec(String(a.value))?.[1]?.toUpperCase() : undefined;
+    if (other) {
+      const n = others.length + 1;
+      others.push({ id: `/app/con[0]/ses[${n}]`, busy: false, transaction: other, sessionNumber: n + 1, windows: [{ id: "wnd[0]", title: other === "ZA03" ? "Display Order: Initial Screen" : other }] });
+    } else if (a.do === "okcode") Object.assign(s, { transaction: String(a.value).slice(2).toUpperCase() || "SESSION_MANAGER", screen: "100", customer: "" });
     else if (a.do === "set") s.customer = String(a.value);
     else if (a.do === "key" && a.key === 0) s.screen = "200";
     else if (a.do === "key" && a.key === 3) s.screen = "100";
@@ -83,7 +99,7 @@ function world() {
       asked.push(op);
       if (op === "screen") return screen() as T;
       if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1, windows: [{ id: "wnd[0]", title: "t" }] } as T;
-      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1 }] }] } as T;
+      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1 }, ...others] }] } as T;
       if (op === "describe") return { found: false } as T;
       if (op === "record-start") {
         if (on) throw new HostError("RECORDING: SAP GUI already records a script in this session");
@@ -120,7 +136,7 @@ function world() {
     disk.get(on ?? "")?.push(...lines);
   };
   return {
-    s, asked, disk, person, surface, info,
+    s, asked, disk, person, surface, info, others,
     open: () => surface.open(info),
     /** The host was killed: its successor knows no recording. SAP GUI stopped with it; the file stays. */
     restart: () => (on = undefined),
@@ -184,6 +200,29 @@ describe("a person recording in SAP GUI", () => {
     expect(text).toContain("Proposed checks, not added yet");
     await recorder.accept("checks", "all");
     expect((await recorder.load("checks")).steps[3]?.capture).toHaveLength(1);
+  });
+
+  test("a date SAP fills from the day is proposed as a date, not as that day: accepted, it passes on another day (SAP-225 R)", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    const d = await w.open();
+    await recorder.watch(d, w.info, "dated", { busy: () => false });
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    w.person({ do: "set", value: "2200" }, line(KUNNR, 'text = "2200"'));
+    w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+    const { text } = await recorder.stop();
+    const tomorrow = dayAfter(1);
+    expect(text).toContain(`field "Req. deliv.date" (ZORD-KETDAT) is a date after step 3 (not "${tomorrow}": no step typed it, and SAP may set it from the day it runs)`);
+    expect(text).not.toContain(`is "${tomorrow}"`);
+    await recorder.accept("dated", "all");
+    const t = await recorder.load("dated");
+    expect(t.steps[2]?.expect?.find((c) => c.id?.endsWith("KETDAT"))).toMatchObject({ op: "matches", value: "^\\d{2}\\.\\d{2}\\.\\d{4}$" });
+    // Five days later, SAP sets another date: the checks still hold.
+    w.s.shift = 5;
+    await d.act({ do: "okcode", value: "/n" });
+    const r = await replay(d, off, t, { pollMs: 5 });
+    expect(r.steps.flatMap((x) => x.failures)).toEqual([]);
+    expect(r.passed).toBe(true);
   });
 
   test("the save recorded stops the replay as PREPARED with writes off, and runs with writes on", async () => {
@@ -272,6 +311,29 @@ describe("a person recording in SAP GUI", () => {
       } finally {
         resetMasker();
       }
+    }
+  });
+
+  test("two values typed into a listed field are a variable each; one typed twice stays one (SAP-43 R)", async () => {
+    useMasker({ SAP_MASK_FIELDS: "ZORD-KUNNR" });
+    try {
+      const w = world();
+      const { dir, recorder } = await recorderIn();
+      await recorder.watch(await w.open(), w.info, "two", { busy: () => false });
+      w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+      for (const v of ["Miller-77", "Smith-88", "Miller-77"]) w.person({ do: "set", value: v }, line(KUNNR, `text = "${v}"`));
+      w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
+      const { test: t, text } = await recorder.stop();
+      expect(t.steps.slice(1, 4).map((x) => x.action?.value)).toEqual(["${masked}", "${masked_2}", "${masked}"]);
+      expect(Object.keys(t.variables)).toEqual(["masked", "masked_2"]);
+      for (const out of [everything(dir), text]) expect(out).not.toMatch(/Miller-77|Smith-88/);
+      // The replay types each value where it was typed.
+      const d = await w.open();
+      const r = await replay(d, off, t, { pollMs: 5, variables: { masked: "A-1", masked_2: "B-2" } });
+      expect(r.steps.map((x) => x.outcome)).toEqual(["pass", "pass", "pass", "pass", "pass"]);
+      expect(w.s.customer).toBe("A-1");
+    } finally {
+      resetMasker();
     }
   });
 
@@ -453,6 +515,59 @@ describe("a person recording in SAP GUI", () => {
     expect(t.proposed).toBeUndefined();
     expect(text).not.toContain("50001");
     expect(text).toContain("no check is proposed");
+  });
+
+  test("work in a window opened with /o is not in SAP GUI's script: stop says so and names the window (SAP-67 S)", async () => {
+    const w = world();
+    const { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "two windows", { busy: () => false });
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    w.person({ do: "okcode", value: "/oZA03" }, line(OKCD, 'text = "/oza03"'), line("wnd[0]", "sendVKey 0"));
+    // What the person does in the new window goes to its own session: no line of the script.
+    const { test: t, text } = await recorder.stop();
+    expect(t.steps.map((x) => x.action?.value)).toEqual(["/nza01", "/oza03"]);
+    expect(text).toContain('Not recorded: what was done in another SAP GUI window, "Display Order: Initial Screen" (ses[1], ZA03), opened by step 2 (/oza03).');
+    expect(text).toContain("only the window it was started in");
+    expect(t.steps[1]?.note).toContain("another window");
+  });
+
+  test("a window opened during the recording without /o, and a /o window closed before stop, are said too (SAP-67 S)", async () => {
+    // Opened from the menu (System > Create Session): no line of the script, the window is there at stop.
+    let w = world();
+    let { recorder } = await recorderIn();
+    await recorder.watch(await w.open(), w.info, "menu", { busy: () => false });
+    w.person({ do: "okcode", value: "/nZA01" }, line(OKCD, 'text = "/nza01"'), line("wnd[0]", "sendVKey 0"));
+    w.others.push({ id: "/app/con[0]/ses[1]", busy: false, transaction: "SESSION_MANAGER", sessionNumber: 2, windows: [{ id: "wnd[0]", title: "SAP Easy Access" }] });
+    let text = (await recorder.stop()).text;
+    expect(text).toContain('Not recorded: what was done in another SAP GUI window, "SAP Easy Access" (ses[1], SESSION_MANAGER), opened during the recording.');
+    // Opened with /o and closed again: the step that opened it is named.
+    w = world();
+    ({ recorder } = await recorderIn());
+    await recorder.watch(await w.open(), w.info, "closed", { busy: () => false });
+    w.person({ do: "okcode", value: "/oZA03" }, line(OKCD, 'text = "/oza03"'), line("wnd[0]", "sendVKey 0"));
+    w.others.length = 0;
+    text = (await recorder.stop()).text;
+    expect(text).toContain("Not recorded: what was done in the window opened by step 1 (/oza03).");
+    // With SAP_MASK_FIELDS set, by its session and transaction: the masker never read that window's title.
+    useMasker({ SAP_MASK_FIELDS: "ZORD-KUNNR" });
+    try {
+      w = world();
+      ({ recorder } = await recorderIn());
+      await recorder.watch(await w.open(), w.info, "masked", { busy: () => false });
+      w.person({ do: "okcode", value: "/oZA03" }, line(OKCD, 'text = "/oza03"'), line("wnd[0]", "sendVKey 0"));
+      for (const o of w.others) o.windows = [{ id: "wnd[0]", title: "Display Order 70001 of Miller-77" }];
+      text = (await recorder.stop()).text;
+      expect(text).toContain("Not recorded: what was done in another SAP GUI window, ses[1] (ZA03), opened by step 1 (/oza03).");
+      expect(text).not.toMatch(/70001|Miller-77/);
+    } finally {
+      resetMasker();
+    }
+    // One window all along: nothing said.
+    w = world();
+    ({ recorder } = await recorderIn());
+    await recorder.watch(await w.open(), w.info, "one", { busy: () => false });
+    saveByHand(w);
+    expect((await recorder.stop()).text).not.toContain("Not recorded");
   });
 
   test("while it records: no action of the agent, and no mark, is taken; a look is", async () => {

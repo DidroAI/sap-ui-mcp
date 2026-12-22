@@ -245,6 +245,25 @@ describe("recordings", () => {
     expect(k.action({ do: "open", app: "#PO-manage&/C_PO(PurchaseOrder='45%2F1',IsActiveEntity=true)" })).toEqual({ do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${MASKED}',IsActiveEntity=true)` });
     expect(k.text("order 45/1")).toBe(`order ${MASKED}`);
   });
+
+  test("apps opened with different keys are a variable each; a key opened again keeps its own (SAP-43 R)", () => {
+    useMasker({ SAP_MASK_FIELDS: "PurchaseOrder" });
+    const route = (n: string) => ({ action: { do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${n}',IsActiveEntity=true)` } });
+    const t = maskTest(
+      recording({
+        steps: [route("4500000001"), route("4500000002"), route("4500000001"), { action: { do: "open", app: "#PO-manage", key: { PurchaseOrder: "4500000002" } } }, { action: { do: "open", app: "#PO-manage?PurchaseOrder=4500000003&PurchaseOrder=4500000001" } }],
+      }),
+    );
+    expect(t.steps.map((s) => s.action?.app)).toEqual([
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked_2}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage",
+      "#PO-manage?PurchaseOrder=${masked_3}&PurchaseOrder=${masked}",
+    ]);
+    expect(t.steps[3]?.action?.key).toEqual({ PurchaseOrder: "${masked_2}" });
+    expect(JSON.stringify(t)).not.toMatch(/450000000/);
+  });
 });
 
 describe("a field without a label", () => {
