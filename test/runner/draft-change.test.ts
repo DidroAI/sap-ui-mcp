@@ -358,6 +358,7 @@ describe("W: only the field typed into gives the value, and a listed value stays
         const out = join(dir, "sap-results");
         const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
         expect(files.map((f) => f.name)).toEqual(expect.arrayContaining(["results.json", "junit.xml", "index.html", "error-context.md"]));
+        expect(files.some((f) => f.name.endsWith(".saptest.json"))).toBe(true);
         for (const f of files) expect(`${f.name}: ${await readFile(join(f.parentPath, f.name), "utf8")}`).not.toContain("PO-DRAFT-5L");
         expect(lines.join("\n")).not.toContain("PO-DRAFT-5L");
       } finally {
