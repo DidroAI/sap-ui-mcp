@@ -182,17 +182,17 @@ function sentText(a: Action): string {
 
 /** Where /n leads: nothing to leave there. */
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+/** The transaction SAP names for the screen: not Web GUI's "VA03 (start)", the one its tab was started with (parsed as VA03). */
+const sapNamed = (s: ParsedScreen): string | undefined => (s.transaction && !/^TRANSACTION \S+ \(start\) {2}/.test(s.text) ? s.transaction : undefined);
 /**
  * Is the session where /n leads, with nothing to leave: SAP Easy Access, or SAP's start screen, which S/4 reports with
- * no transaction (ECC: S000; lab 2026-12-22). Where SAP names no transaction of its own (none, or Web GUI's "VA03
- * (start)": the one its tab was started with), the program says it, never the missing name alone: a transaction that
- * does not name itself is still one /n must leave.
+ * no transaction (ECC: S000; lab 2026-12-22). Where SAP names no transaction (none, or Web GUI's "SMEN (start)"), the
+ * program says it, never the name alone: a transaction that does not name itself is still one /n must leave.
  */
 function atHome(s: ParsedScreen): boolean {
-  if (HOME.has((s.transaction ?? "").toUpperCase())) return true;
-  // The parsed transaction of "VA03 (start)" is VA03: the header says which it is.
-  const unnamed = !s.transaction || /^TRANSACTION \S+ \(start\) {2}/.test(s.text);
-  return unnamed && (isStartScreen(s.program, s.screen) || (s.program ?? "").toUpperCase() === "SAPLSMTR_NAVIGATION");
+  const t = sapNamed(s);
+  if (t) return HOME.has(t.toUpperCase());
+  return isStartScreen(s.program, s.screen) || (s.program ?? "").toUpperCase() === "SAPLSMTR_NAVIGATION";
 }
 /** At most this many popups are cancelled by one reset. */
 const MAX_POPUPS = 5;
@@ -384,7 +384,7 @@ export class Sap {
       const now = await clear();
       // Cancelling a question /n raised ("Unsaved data will be lost") cancels the leaving too: the leftover input is still there.
       if (!atHome(now) && (cancelled !== undefined || now.transaction === s.transaction))
-        throw new Error(`/n did not leave ${s.transaction ?? "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
+        throw new Error(`/n did not leave ${s.transaction && !HOME.has(s.transaction.toUpperCase()) ? s.transaction : "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
     }
     // Not the test's actions.
     this.history.length = 0;

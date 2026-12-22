@@ -49,7 +49,7 @@ export interface LedgerEntry {
   write?: WriteMode;
   /** The version of sap-ui-automation that sent it. */
   version?: string;
-  /** "sent": SAP had the action, and the process ended before SAP answered (a test that timed out, a script that exited). */
+  /** "sent": SAP had the action, and the process ended before SAP answered (a test that timed out, a script that exited); `at` is when it was sent. */
   outcome: "ran" | "failed" | "refused" | "sent";
   session: string;
   surface: string;
@@ -237,8 +237,7 @@ export class Ledger {
     this.version = version;
   }
 
-  write(e: Omit<LedgerEntry, "at" | "via" | "agent" | "write" | "version">, blind = false, via: LedgerVia = this.via): void {
-    const at = this.now();
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent" | "write" | "version">, blind = false, via: LedgerVia = this.via, at: Date = this.now()): void {
     // A person's step is no agent's.
     const agent = via === "person" ? undefined : this.agent?.();
     // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
@@ -303,10 +302,11 @@ export class Ledger {
       rated = undefined;
       const t0 = Date.now();
       const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
-      // From here SAP has it: written at the exit if the process ends before SAP answers.
+      // From here SAP has it: written at the exit if the process ends before SAP answers, with the time it was sent.
+      const at = this.now();
       const sent = () => {
         unwritten.delete(sent);
-        this.write({ outcome: "sent", ...base, note: NO_ANSWER });
+        this.write({ outcome: "sent", ...base, note: NO_ANSWER }, false, this.via, at);
       };
       untilWritten(sent);
       try {
@@ -419,14 +419,24 @@ export async function ledgerCommand(argv: string[], env: Record<string, string |
     return 0;
   }
   const writes = argv.includes("--writes");
+  // By time: an action SAP had not answered when its process ended is written then, with the time it was sent. A line
+  // that cannot be read keeps its place after the entries before it.
+  let last = "";
+  const lines = text
+    .split("\n")
+    .filter((raw) => raw.trim())
+    .map((raw) => {
+      let e: LedgerEntry | undefined;
+      try {
+        const v = JSON.parse(raw) as LedgerEntry;
+        if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
+      } catch {}
+      if (e && e.at > last) last = e.at;
+      return { raw, e, at: e?.at ?? last };
+    })
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   let shown = 0;
-  for (const raw of text.split("\n")) {
-    if (!raw.trim()) continue;
-    let e: LedgerEntry | undefined;
-    try {
-      const v = JSON.parse(raw) as LedgerEntry;
-      if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
-    } catch {}
+  for (const { raw, e } of lines) {
     // A line that cannot be read may be a write: --writes keeps it.
     if (writes && e && !mayHaveWritten(e)) continue;
     shown++;

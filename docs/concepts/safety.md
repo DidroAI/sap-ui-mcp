@@ -507,7 +507,7 @@ guard's rating, SAP's status bar after it ("Standard Order 12345 has
 been saved"), the `SAP_WRITE` setting it ran under and the version of
 sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it.
 An action SAP had not answered when the process ended, such as one a test's timeout cut off,
-is written as `sent`, with no answer.
+is written then as `sent`, with no answer and the time it was sent; `ledger` lists a day by time.
 Steps a person did while a [person recording](../guides/record-a-person.md)
 ran are written too, with `person` in place of the agent.
 

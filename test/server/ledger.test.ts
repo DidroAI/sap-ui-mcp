@@ -128,7 +128,8 @@ describe("Ledger.watch", () => {
   });
 
   // SAP-46 T: `test` exits once its run is over; a reset cut off by the test's timeout was still sending.
-  test("when the process exits, each entry not written yet is written: not answered as sent, not read after as ran; none twice", async () => {
+  // An entry written at the exit has the time the action was sent: in that day's file, listed in its place by `ledger`.
+  test("when the process exits, each entry not written yet is written: not answered as sent, at the time sent; not read after as ran; none twice", async () => {
     const dir = await tmp("sap-ledger-exit-");
     const src = (p: string) => JSON.stringify(join(import.meta.dir, "../..", p));
     const script = join(dir, "exit.ts");
@@ -146,38 +147,54 @@ class Hangs extends FakeSap {
     return d;
   }
 }
-const ledger = new Ledger(${JSON.stringify(join(dir, "ledger"))}, "sdk");
+let clock = Date.parse("2026-12-22T23:59:59.000Z");
+const ledger = new Ledger(${JSON.stringify(join(dir, "ledger"))}, "sdk", () => new Date(clock));
 const open = async (s: FakeSap) => (await new Registry([s], policyFromEnv({}), (d) => ledger.watch(d)).session()).driver;
 const read = await open(new FakeSap());
 await read.act({ do: "okcode", value: "/nZA03" });
 await read.look({ compact: true });
-await read.act({ do: "okcode", value: "/nZA01" });
 const hangs = await open(new Hangs());
+clock = Date.parse("2026-12-22T23:59:59.200Z");
 void hangs.act({ do: "key", key: 0 });
+clock = Date.parse("2026-12-22T23:59:59.500Z");
+await read.act({ do: "okcode", value: "/nZA01" });
+await read.look({ compact: true });
+clock = Date.parse("2026-12-23T00:00:01.000Z");
+await read.act({ do: "okcode", value: "/nZA02" });
 await new Promise((r) => setTimeout(r, 20));
 process.exit(0);
 `,
     );
-    const r = Bun.spawnSync([process.execPath, script], { cwd: dir, env: { ...process.env, SAP_PASSWORD: "", SAP_LEDGER: "on" }, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync([process.execPath, script], { cwd: dir, env: { ...process.env, SAP_PASSWORD: "", SAP_LEDGER: "on" }, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
     expect(r.exitCode).toBe(0);
-    const files = await readdir(join(dir, "ledger"));
-    const e = (await Promise.all(files.map((f) => readFile(join(dir, "ledger", f), "utf8"))))
-      .join("")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as LedgerEntry);
-    expect(e.map((x) => [x.outcome, x.action.value ?? x.action.key])).toEqual([
-      ["ran", "/nZA03"],
-      ["ran", "/nZA01"],
-      ["sent", 0],
+    const read = async (day: string) =>
+      (await readFile(join(dir, "ledger", `${day}.jsonl`), "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as LedgerEntry);
+    expect((await readdir(join(dir, "ledger"))).sort()).toEqual(["2026-12-22.jsonl", "2026-12-23.jsonl"]);
+    const sentDay = await read("2026-12-22");
+    // Written in this order: the sent one last, at the exit.
+    expect(sentDay.map((x) => [x.outcome, x.action.value ?? x.action.key, x.at.slice(11)])).toEqual([
+      ["ran", "/nZA03", "23:59:59.000Z"],
+      ["ran", "/nZA01", "23:59:59.500Z"],
+      ["sent", 0, "23:59:59.200Z"],
     ]);
-    const sent = e[2] as LedgerEntry;
+    expect((await read("2026-12-23")).map((x) => [x.outcome, x.action.value])).toEqual([["ran", "/nZA02"]]);
+    const sent = sentDay[2] as LedgerEntry;
     expect(sent.note).toBe(NO_ANSWER);
     expect(sent.ms).toBeUndefined();
     // Not rated, and SAP may have run it: `ledger --writes` keeps it.
     expect(mayHaveWritten(sent)).toBe(true);
     expect(ledgerLine(sent)).toContain(`sent     ABA/800 SMEN  key 0 (not rated)  → ${NO_ANSWER}`);
-  });
+    // `ledger` lists the day by time, as sent.
+    for (const args of [[], ["--json"]]) {
+      const out: string[] = [];
+      await ledgerCommand(["--day", "2026-12-22", ...args], { SAP_LEDGER_DIR: join(dir, "ledger") }, (l) => out.push(l));
+      expect(out.map((l) => (args.length ? (JSON.parse(l) as LedgerEntry).at.slice(11, 23) : l.slice(11, 19)))).toEqual(args.length ? ["23:59:59.000", "23:59:59.200", "23:59:59.500"] : ["23:59:59", "23:59:59", "23:59:59"]);
+      expect(out.map((l) => /key"?:? ?0|nZA0\d/.exec(l)?.[0]?.replace(/\W+/, " "))).toEqual(["nZA03", "key 0", "nZA01"]);
+    }
+  }, 30_000);
 
   test("a driver is watched once, however often it is handed over", async () => {
     const { ledger, entries } = await ledgerIn();

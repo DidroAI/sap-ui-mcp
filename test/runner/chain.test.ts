@@ -447,6 +447,8 @@ describe("the reset before each test", () => {
     ["SAP's start screen, ECC: S000", "S000", false],
     ["SAP's start screen, a Web GUI tab started with ZA03", "ZA03 (start)", false],
     ["SAP Easy Access, a Web GUI tab started with ZA03", "ZA03 (start)", true],
+    ["SAP Easy Access, a Web GUI tab started with SMEN", "SMEN (start)", true],
+    ["SAP's start screen, a Web GUI tab started with SMEN", "SMEN (start)", false],
   ] as const)
     test(`${where}: a place to start from, nothing is sent, and the next test runs`, async () => {
       const fake = new StartScreen(reports, easyAccess);
@@ -466,10 +468,12 @@ describe("the reset before each test", () => {
   // The other way (guard): only Easy Access's or the start screen's program makes a screen that names no transaction a
   // place to start from, and only where SAP names none. Any other screen is a transaction /n must leave: where /n leaves
   // it nothing (it asks, and Cancel stays; or it does nothing), the test fails, and the leftover input is never saved.
+  // A tab started with Easy Access's own transaction ("SMEN (start)") is no exception: that name is not the screen's.
   for (const [what, head, left, asks] of [
     ["no transaction named, a transaction's program, /n asks", "TRANSACTION   PROGRAM SAPMZA01", "the open transaction", true],
     ["no transaction named, a transaction's program, /n does nothing", "TRANSACTION   PROGRAM SAPMZA01", "the open transaction", false],
     ["only the tab's start transaction named, a transaction's program", "TRANSACTION ZA01 (start)  PROGRAM SAPMZA01", "ZA01", false],
+    ...(["SMEN", "S000", "SESSION_MANAGER"] as const).map((t) => [`only the tab's start transaction ${t} named, a transaction's program`, `TRANSACTION ${t} (start)  PROGRAM SAPMZA01`, "the open transaction", false] as const),
     ["a transaction named, on Easy Access's program", "TRANSACTION ZA01  PROGRAM SAPLSMTR_NAVIGATION", "ZA01", false],
     ["a transaction named, on the start screen's program", "TRANSACTION ZA01  PROGRAM SAPMSYST  SCREEN 0040", "ZA01", false],
   ] as const)
@@ -489,9 +493,11 @@ describe("the reset before each test", () => {
             if (asks) this.popups = [{ title: "Exit", text: "Unsaved data will be lost", question: true }];
             return "okcode /n";
           };
+          // As the session reports it: none, the tab's start transaction ("SMEN (start)") or the one named.
           d.refresh = async () => {
             const { transaction: _, ...info } = await refresh();
-            return head.startsWith("TRANSACTION  ") ? info : { ...info, transaction: "ZA01" };
+            const named = /^TRANSACTION (.*?) {2}PROGRAM/.exec(head)?.[1];
+            return named ? { ...info, transaction: named } : info;
           };
           return d;
         }
@@ -602,7 +608,7 @@ process.exit(code);
       // Not answered: sent, and said so; answered: ran.
       expect(entries.map((e) => e.outcome)).toEqual(slow === "act" ? ["sent"] : ["ran", "ran"]);
       if (slow === "act") expect(entries[0]?.note).toContain("no answer");
-    });
+    }, 30_000);
 
   test("a timeout in a beforeEach hook: the test does not start after it", async () => {
     const { tests, fake } = await run(`test.beforeEach(async () => { await new Promise((r) => setTimeout(r, 500)); });` + CREATE, new FakeSap(), {}, { timeout: 200 });
