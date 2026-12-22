@@ -1331,8 +1331,9 @@ export class FioriDriver implements Driver {
         .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`));
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
-      // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172).
-      else if (options.id && options.rows && LOADED_SHORT.test(r)) r = await this.growRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
+      // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172). Not for a read
+      // that must leave the page as it is (asIs: the recorder's, between the guard's judgement and the act).
+      else if (options.id && options.rows && !options.asIs && LOADED_SHORT.test(r)) r = await this.growRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       if (r) parts.push(r);
     }
     // The home page while the address names an app that has not opened: the header names the page shown.
