@@ -303,8 +303,8 @@ modes (attach, launch, extension): VA03 done by scripted keyboard and
 mouse input in the tab, with the 8 checks proposed at Stop accepted
 (`checks --accept all`, or the panel's Add checks command). Each recording passed 3 of 3 steps and its 8 checks
 with `SAP_WRITE=off`: right after the recording, in a new session, and
-after a full logoff in a new browser profile. A replay on another day was
-not run. Details:
+after a full logoff in a new browser profile. On 2026-12-22, a day later,
+each passed again with build `cd6de660`. Details:
 [What was checked](../concepts/recording.md#live-matrix-2026-12-21).
 
 ## See all your recordings

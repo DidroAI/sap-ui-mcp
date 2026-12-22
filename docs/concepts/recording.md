@@ -274,10 +274,17 @@ build `1cdce524`. Every replay ran with `SAP_WRITE=off`, except the one
 that writes (below). For each run with writes off, the ledger showed no
 action that may have written.
 
-Another day was not run. The last replay stands in for it: it ran after a
-full logoff (`/nex` in Web GUI, SAP Logon closed for SAP GUI), in a new
-browser profile or a new SAP GUI logon, 9 to 19 minutes after the
-recording. A replay on another day is still to run.
+The last replay of the day ran after a full logoff (`/nex` in Web GUI,
+SAP Logon closed for SAP GUI), in a new browser profile or a new SAP GUI
+logon, 9 to 19 minutes after the recording.
+
+On 2026-12-22, a day later, the same recording files were replayed with
+build `cd6de660`, writes off, after a full logoff in a new browser profile
+or a new SAP GUI logon. Each Web GUI recording passed 3 of 3 steps and its
+8 checks, in all three modes, on ECC and on S/4HANA. Each SAP GUI recording
+passed 3 of 3 steps and its 4 checks. The recording that writes stopped at
+the Save, PREPARED, with no write in the ledger. It was not replayed with
+writes on. The Fiori recordings were not replayed on another day.
 
 The person's input was scripted: keyboard and mouse input in the browser
 tab (Playwright), outside sap-ui-automation, stood in for a person.
@@ -381,7 +388,8 @@ Not run:
   fails and sends nothing; a row goes by its cells. Unit-tested, not run
   live. Recordings made before this keep no class or label for such a
   step: a replay refuses it and sends nothing, so record them again.
-- **A replay on another day** ([above](#live-matrix-2026-12-21)).
+- **A replay on another day of a Fiori recording**, and of a recording
+  with writes on ([above](#live-matrix-2026-12-21)).
 - **A replay that writes** through SAP GUI scripting, the network reader,
   Fiori, or a person's recording.
 - **An ECC recording replayed on S/4HANA**, and so the claim that
