@@ -67,6 +67,18 @@ built from the same world file. `e2e.mjs` runs that host on
 `"stopped"` that answers no call for 30 s, the new debugger's session and
 a classic debugger's.
 
+The shipped host asks SAP GUI for its scripting engine once and keeps it,
+because a SAP system can make SAP GUI ask the person on every
+`GetScriptingEngine` call (`sapgui/user_scripting_force_notification`). Its
+read threads take the engine from COM's Global Interface Table instead of
+asking again. `SAPGUI_MCP_FAKE_ENGINE` makes the fake such a system:
+`once` blocks every call after the first for 70 s (`e2e.mjs` runs its main
+checks on it), `asks` shows a dialog box on each call (the timeout's answer
+must name it), and `restart` gives an engine whose first check fails, as
+after SAP Logon was started again. With `SAPGUI_MCP_FAKE_THREADS=git` the
+threads take the host thread's fake from that table; the fake then lives in
+one thread, so that world has no stopped session.
+
 CI runs `e2e.mjs` on the Windows runners (Node 22 and 24), and a failed
 check fails the build. It runs the server with `SAP_WRITE=off`, because
 some checks are off's refusals. An action's answer shows only what changed

@@ -7,7 +7,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { assessDebugger, debuggerPosition, sourceAround } from "../../src/sapgui/debugger.js";
 import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
+import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { OWN_MS, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
 import { screen as fixture } from "./fixtures.js";
@@ -309,6 +309,29 @@ describe("ABAP Debugger: stepping", () => {
     // The sessions list and a look at the debugger say it is idle, not that it holds a session.
     const list = await s.discover();
     expect(list.find((x) => x.id === `sapgui:${DBG}`)?.title).toContain("idle");
+  });
+
+  test("a step whose watch ran out of time on SAP GUI's scripting notice is not watched further: the step's own answer ends it", async () => {
+    let quiet = false;
+    let finish: (v: unknown) => void = () => {};
+    const notice = new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }], true);
+    const { dbg, main, side } = await stoppedByAgent(
+      () => new Promise((r) => (finish = r)),
+      () => {
+        if (quiet) throw notice;
+        return RUNNING;
+      },
+    );
+    quiet = true;
+    const before = side.asked.length;
+    const step = dbg.act({ do: "key", key: 8 });
+    for (const end = Date.now() + 2_000; side.asked.length <= before && Date.now() < end; ) await Bun.sleep(5);
+    await Bun.sleep(100);
+    // Asked once, then quiet: a new watch host would attach again, and SAP GUI would ask the person again.
+    expect(side.asked.length).toBe(before + 1);
+    finish({ done: true });
+    expect(await step).toStartWith("Continue (F8): stopped at");
+    expect(main.aborted()?.message).not.toContain("watched to its end");
   });
 
   test("a look at an idle debugger says so", async () => {

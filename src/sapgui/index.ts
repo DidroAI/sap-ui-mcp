@@ -33,7 +33,7 @@ import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { vkeyName } from "../core/vkeys.js";
 import { listAction } from "./list.js";
-import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
+import { HostError, HostTimeout, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { type CellRow, cellHint, cellParts, cellRow, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
@@ -50,6 +50,12 @@ const ARM_MS = 5000;
 const FRESH_MS = 1500;
 /** A step in SAP can run long (a report, a large list): actions get more time than reads. */
 const ACT_MS = 180_000;
+
+/**
+ * Whether the watch's own read ran out of time while SAP GUI showed its scripting notice: the watch of this step then
+ * goes quiet (the step itself goes on). A new watch host would attach again, and SAP GUI would ask the person again.
+ */
+const sideStuck = (e: unknown): boolean => e instanceof HostTimeout && e.notice;
 
 /** What discovery says when SAP GUI is open but gives scripting nothing. */
 export const SCRIPTING_OFF = "SAP GUI is running but scripting is off (in SAP GUI options, or sapgui/user_scripting on the server)";
@@ -430,7 +436,9 @@ class SapguiDriver implements Driver {
     const watcher = async (): Promise<never> => {
       await pause(this.watchMs.first);
       while (!over) {
-        const held = await this.heldByDebugger(watch()).catch(() => undefined);
+        let quiet = false;
+        const held = await this.heldByDebugger(watch()).catch((e: unknown) => void (quiet = sideStuck(e)));
+        if (quiet) break;
         if (held !== undefined && !over) {
           // The server sent this step and the guard judged it: the agent may move it on in the debugger, the one
           // whose title names this session's number (another stopped session's debugger is the user's).
@@ -555,7 +563,9 @@ class SapguiDriver implements Driver {
     const watcher = async (): Promise<{ ended: boolean; debugged?: string }> => {
       await pause(this.watchMs.first);
       while (!over) {
-        const end = await this.stepEnded(watch(), before).catch(() => undefined);
+        let quiet = false;
+        const end = await this.stepEnded(watch(), before).catch((e: unknown) => void (quiet = sideStuck(e)));
+        if (quiet) break;
         if (end && !over) {
           decided = end;
           this.host.abort?.(new ActionError("the debugger step was watched to its end"));
@@ -1359,9 +1369,25 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
           : { ok: false, check: system, detail: `no, scripting sees no session on ${blocked.map(name).join(", ")}`, fix: param(blocked.map(name).join(", ")) },
   );
 
-  const notice = (s: { value: number | undefined; where: string }, check: string, box: string) =>
-    out.push(s.value === 0 ? { ok: true, check, detail: `yes${s.where}` } : { ok: false, check, detail: `no, it is on${s.where}, so SAP GUI asks for a click each time`, fix: `Untick "${box}" in ${OPTIONS}.` });
-  notice(attach, 'Notice "a script is attaching" is off', "Notify when a script attaches to SAP GUI");
+  // The host asks SAP GUI for its engine once; its reads on threads share it, or each asks again (host-lib.ps1 Share-Engine).
+  const share = engine?.share;
+  if (share && share.via !== "none") {
+    const check = "Reads on threads share SAP GUI's engine";
+    out.push(
+      share.via === "git"
+        ? { ok: true, check, detail: "yes (COM's Global Interface Table): the host asks SAP GUI for it once" }
+        : {
+            ok: false,
+            check,
+            detail: `no (${(share.why || "no reason given").replace(/\.$/, "")}): each asks SAP GUI again, and a SAP system that forces the scripting notice makes SAP GUI ask you each time`,
+            ...(/compile|Add-Type/i.test(share.why ?? "") ? { fix: "Let Windows PowerShell compile C# (Add-Type)." } : {}),
+          },
+    );
+  }
+
+  const notice = (s: { value: number | undefined; where: string }, check: string, box: string, more = "") =>
+    out.push(s.value === 0 ? { ok: true, check, detail: `yes${s.where}` } : { ok: false, check, detail: `no, it is on${s.where}, so SAP GUI asks for a click each time`, fix: `Untick "${box}" in ${OPTIONS}.${more}` });
+  notice(attach, 'Notice "a script is attaching" is off', "Notify when a script attaches to SAP GUI", " If SAP GUI still asks each time, the SAP system forces it (sapgui/user_scripting_force_notification): ask your SAP basis team.");
   notice(connection, 'Notice "a script opens a connection" is off', "Notify when a script opens a connection");
   return out;
 }

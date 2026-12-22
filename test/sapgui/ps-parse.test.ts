@@ -35,9 +35,38 @@ describe("PowerShell scripts parse", () => {
   // The dialog boxes are read through C# compiled at run time (host-lib.ps1 Box-Api): a compile error would only
   // switch the reading off, with no word. No window of the test's process is a session's, so nothing is found.
   test.skipIf(!onWindows)("host-lib.ps1 compiles its reader of dialog boxes", () => {
-    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }; $n = @([SapUiBoxes]::List([long[]]@(0))).Count; "boxes=$n"`;
+    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }; $n = @([SapUiBoxes]::List([long[]]@(0))).Count; $m = @([SapUiBoxes]::OfProcesses([int[]]@(0))).Count; "boxes=$n,$m"`;
     const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
-    expect(r.stdout.trim()).toBe("boxes=0");
+    expect(r.stdout.trim()).toBe("boxes=0,0");
+    expect(r.status).toBe(0);
+  }, 60_000);
+
+  // The same C# shares SAP GUI's engine with the read threads through COM's Global Interface Table (Share-Engine):
+  // an object put in it on this thread is taken on a thread of a pool, as the host does, and answers there.
+  test.skipIf(!onWindows)("host-lib.ps1 shares a COM object with its read threads through the Global Interface Table", () => {
+    const ps = [
+      ". (Resolve-Path 'src/sapgui/ps/host-lib.ps1')",
+      "if (-not (Box-Api)) { \"no Box-Api: $script:boxError\"; exit 1 }",
+      "$d = New-Object -ComObject Scripting.Dictionary; $d.Add('a', 1)",
+      "$cookie = [SapUiNative]::Share($d)",
+      "$p = [RunspaceFactory]::CreateRunspacePool(1, 2); $p.ApartmentState = [System.Threading.ApartmentState]::STA; $p.Open()",
+      "$ps = [PowerShell]::Create(); $ps.RunspacePool = $p",
+      "[void]$ps.AddScript({ param([int]$c) $t = [SapUiNative]::Take($c); $t.Add('b', 2); [string]$t.Count }).AddArgument($cookie)",
+      // As End-Read waits: a wait on this thread, which lets a call to an object of this thread through.
+      "$h = $ps.BeginInvoke(); $n = 'stuck'; if ($h.AsyncWaitHandle.WaitOne(20000)) { $n = $ps.EndInvoke($h) }",
+      "[SapUiNative]::Unshare($cookie)",
+      "$gone = 'kept'; try { [void][SapUiNative]::Take($cookie) } catch { $gone = 'revoked' }",
+      "\"thread=$n here=$($d.Count) $gone\"",
+    ].join("; ");
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
+    expect(r.stdout.trim()).toBe("thread=2 here=2 revoked");
+    expect(r.status).toBe(0);
+  }, 60_000);
+
+  // After a timeout, SAP GUI's dialog boxes are read by ps/boxes.ps1 alone: one line of JSON, here with no SAP GUI.
+  test.skipIf(!onWindows)("boxes.ps1 answers one line of JSON", () => {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "src/sapgui/ps/boxes.ps1", "-ProcessIds", String(process.pid)], { encoding: "utf8", input: "" });
+    expect(JSON.parse(r.stdout.trim())).toMatchObject({ boxes: [] });
     expect(r.status).toBe(0);
   }, 60_000);
 
