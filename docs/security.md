@@ -270,6 +270,9 @@ known by its `autocomplete`, its name or its id. One that says none of these
 is not boxed.
 
 The boxes come from where the page's elements or SAP GUI's controls are.
+An SAP GUI field scrolled out of the window's user area is not drawn and
+gets no box, if the area scrolls and its place fits the window's menu bar,
+toolbars and status bar; otherwise each field is boxed where SAP GUI says.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;
@@ -283,7 +286,9 @@ There is none either, with a list or without, when
 - a field to box is on a page zoomed with two fingers, or in a frame that
   CSS scales or turns (the browser's own zoom, Ctrl and +, is fine);
 - the screen changed under the picture twice;
-- the picture is of a kind that cannot be boxed.
+- the picture is of a kind that cannot be boxed;
+- in SAP GUI for Windows, a field to box is outside the picture SAP GUI
+  took.
 
 The first five limits above hold for pictures too: outside its own field
 a value under 3 characters, or written another way, can still show. So can

@@ -1658,6 +1658,47 @@ function Mask-Walk($o, [bool]$all, $list) {
   for ($i = 0; $i -lt $count; $i++) { Mask-Walk (G $kids 'ElementAt' @($i)) $all $list }
 }
 
+# Where a control is on screen; $null when SAP GUI does not say.
+function Screen-Rect($o) {
+  $l = T $o 'ScreenLeft'; $tp = T $o 'ScreenTop'; $wd = T $o 'Width'; $ht = T $o 'Height'
+  if ($null -eq $l -or $null -eq $tp -or $null -eq $wd -or $null -eq $ht) { return $null }
+  @{ left = [int]$l; top = [int]$tp; width = [int]$wd; height = [int]$ht }
+}
+
+# The window as a screenshot's boxes need it: where it is, its title bar, its user area and other parts (menu bar,
+# toolbars, status bar), and its controls (Mask-Walk). src/sapgui/mask.ts drops a field's box outside the user area
+# only when the area checks out against the window and its parts, so the area is sent only when each part has a place.
+function Shot-Mask($w, [bool]$all) {
+  $controls = New-List
+  Mask-Walk $w $all $controls
+  $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
+  if ($all) { $win.title = [string](T $w 'Text') }
+  $user = $null; $bars = New-List; $placed = $true
+  $kids = T $w 'Children'
+  if ($null -ne $kids) {
+    for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
+      $k = G $kids 'ElementAt' @($i)
+      $at = Screen-Rect $k
+      if ($null -eq $at) { $placed = $false; continue }
+      # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
+      if ($at.top -gt $win.top -and (-not $win.ContainsKey('inner') -or $at.top -lt $win.inner)) { $win.inner = $at.top }
+      if ([string](T $k 'Type') -ne 'GuiUserArea') { [void]$bars.Add($at); continue }
+      # The user area: a field scrolled out of it keeps a place outside it, where it is not drawn. Only an area
+      # that scrolls (a scrollbar with a range) can have one.
+      $user = $at
+      $user.id = Rel ([string](T $k 'Id'))
+      foreach ($way in 'Vertical', 'Horizontal') {
+        $sb = T $k ($way + 'Scrollbar')
+        if ($null -eq $sb) { continue }
+        $max = T $sb 'Maximum'
+        if ($null -ne $max -and [int]$max -gt 0) { $user[$way.ToLower()] = $true }
+      }
+    }
+  }
+  if ($null -ne $user -and $placed) { $win.user = $user; $win.bars = $bars }
+  @{ window = $win; controls = $controls }
+}
+
 function Op-Screenshot($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
@@ -1666,23 +1707,7 @@ function Op-Screenshot($req) {
   # Rel cuts this session's prefix, not the one the host's last request left (another session's).
   $script:prefix = [string](T $ses 'Id') + '/'
   $mask = $null
-  if ($req['mask']) {
-    $controls = New-List
-    Mask-Walk $w ([string]$req['mask'] -eq 'all') $controls
-    $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
-    if ([string]$req['mask'] -eq 'all') {
-      # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
-      $win.title = [string](T $w 'Text')
-      $kids = T $w 'Children'
-      if ($null -ne $kids) {
-        for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
-          $y = [int](T (G $kids 'ElementAt' @($i)) 'ScreenTop')
-          if ($y -gt $win.top -and (-not $win.ContainsKey('inner') -or $y -lt $win.inner)) { $win.inner = $y }
-        }
-      }
-    }
-    $mask = @{ window = $win; controls = $controls }
-  }
+  if ($req['mask']) { $mask = Shot-Mask $w ([string]$req['mask'] -eq 'all') }
   [string]$file = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'sap-ui-automation-' + [guid]::NewGuid().ToString('N') + '.png')
   $ret = G $w 'HardCopy' @($file, 2)   # 2 = PNG
   $path = $file
