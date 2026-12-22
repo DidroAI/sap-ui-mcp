@@ -235,6 +235,29 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     expect(pixel(out, 70, 35)).toEqual(WHITE);
     expect(pixel(out, 120, 80)).toEqual(WHITE);
   });
+  // SAP-38 N: VA03's header fields, scrolled out of a small window, were boxed at its top edge, over the menu bar.
+  describe("fields scrolled out of the user area", () => {
+    // The user area from 30 px to 110 px of the window: menu bar and toolbars above it, the status bar below.
+    const USER = { id: "wnd[0]/usr", left: WIN.left, top: WIN.top + 30, width: WIN.width, height: 80 };
+    const field = (name: string, top: number, more: Partial<SapGuiMask["controls"][number]> = {}) => ctl(`wnd[0]/usr/txtVBAK-${name}`, "GuiTextField", 10, top, more);
+    const controls = [field("NETWR", -40), field("BSTNK", 5), field("KUNNR", 25), field("VKORG", 60), field("SPART", 105), ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 100, 10)];
+    const listed = by("VBAK-NETWR, VBAK-BSTNK, VBAK-KUNNR, VBAK-VKORG, VBAK-SPART");
+    test("not drawn: no box; in part: boxed where it shows; the menu bar, toolbar and status bar untouched", () => {
+      const out = decodePng(boxSapGui(white(200, 120), { window: { ...WIN, user: USER }, controls }, listed));
+      expect({ top: pixel(out, 20, 0), menu: pixel(out, 20, 10), toolbar: pixel(out, 20, 27), status: pixel(out, 20, 114), password: pixel(out, 110, 15) }).toEqual({ top: WHITE, menu: WHITE, toolbar: WHITE, status: WHITE, password: WHITE });
+      expect({ inPart: pixel(out, 20, 33), whole: pixel(out, 20, 65), atTheBottom: pixel(out, 20, 108) }).toEqual({ inPart: BLACK, whole: BLACK, atTheBottom: BLACK });
+    });
+    test("drawn but where the picture is not: no picture, and why", () => {
+      // A picture smaller than the window and no frame can explain it: the fields are not where SAP GUI said.
+      expect(() => boxSapGui(white(120, 60), { window: { ...WIN, user: USER }, controls: [field("VKORG", 60)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(120, 60), { window: { ...WIN, user: USER }, controls: [field("NETWR", -40)] }, listed)).not.toThrow();
+      // A user area SAP GUI did not give: what lies outside the window cannot be told from a field scrolled out.
+      expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(200, 120), { window: { ...WIN, user: { ...USER, width: 0, height: 0 } }, controls: [ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 10, -40)] }, by())).toThrow("outside the picture SAP GUI took");
+      // Without a list, a password field only.
+      expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, by())).not.toThrow();
+    });
+  });
   test("a host that says nothing of where the fields are: no picture, and why", () => {
     expect(() => boxSapGui(white(10, 10), undefined, by())).toThrow("SAP GUI did not say where its fields are");
   });

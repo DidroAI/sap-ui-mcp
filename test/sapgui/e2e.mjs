@@ -255,8 +255,11 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   const listed = (await host.request("sessions", {}, 60_000)).connections.flatMap((c) => c.sessions.map((x) => x.id));
   const [one, two] = listed;
   await host.request("screen", { session: two }, 60_000);
-  const pictured = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask.controls.map((c) => c.id);
+  const shotMask = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask;
+  const pictured = shotMask.controls.map((c) => c.id);
   check("a screenshot after another session's read: short ids", !!two && one !== two && pictured.length > 0 && pictured.every((id) => id.startsWith("wnd[")), `${pictured.length} controls, ${pictured[0]}`);
+  // The user area, which boxes are clipped to: a field scrolled out of it is not drawn (sapgui/mask.ts).
+  check("a screenshot says where the user area is", /^wnd\[\d\]\/usr$/.test(shotMask.window.user?.id ?? ""), JSON.stringify(shotMask.window.user));
 
   // SAP GUI's own recorder, for a person recording (host-lib.ps1 record-start, record-stop): the person's steps are
   // lines this test adds to the script the fake wrote. The script holds a password, so what counts is that it is gone.

@@ -1658,6 +1658,28 @@ function Mask-Walk($o, [bool]$all, $list) {
   for ($i = 0; $i -lt $count; $i++) { Mask-Walk (G $kids 'ElementAt' @($i)) $all $list }
 }
 
+# The window as a screenshot's boxes need it: where it is, its title bar and user area, and its controls (Mask-Walk).
+function Shot-Mask($w, [bool]$all) {
+  $controls = New-List
+  Mask-Walk $w $all $controls
+  $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
+  if ($all) { $win.title = [string](T $w 'Text') }
+  $kids = T $w 'Children'
+  if ($null -ne $kids) {
+    for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
+      $k = G $kids 'ElementAt' @($i)
+      $y = [int](T $k 'ScreenTop')
+      # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
+      if ($all -and $y -gt $win.top -and (-not $win.ContainsKey('inner') -or $y -lt $win.inner)) { $win.inner = $y }
+      # The user area: a field scrolled out of it keeps a place outside it, where it is not drawn.
+      if ([string](T $k 'Type') -eq 'GuiUserArea') {
+        $win.user = @{ id = Rel ([string](T $k 'Id')); left = [int](T $k 'ScreenLeft'); top = $y; width = [int](T $k 'Width'); height = [int](T $k 'Height') }
+      }
+    }
+  }
+  @{ window = $win; controls = $controls }
+}
+
 function Op-Screenshot($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
@@ -1666,23 +1688,7 @@ function Op-Screenshot($req) {
   # Rel cuts this session's prefix, not the one the host's last request left (another session's).
   $script:prefix = [string](T $ses 'Id') + '/'
   $mask = $null
-  if ($req['mask']) {
-    $controls = New-List
-    Mask-Walk $w ([string]$req['mask'] -eq 'all') $controls
-    $win = @{ left = [int](T $w 'ScreenLeft'); top = [int](T $w 'ScreenTop'); width = [int](T $w 'Width'); height = [int](T $w 'Height') }
-    if ([string]$req['mask'] -eq 'all') {
-      # The title bar: from the window's top to its first child (menu bar, toolbar, user area).
-      $win.title = [string](T $w 'Text')
-      $kids = T $w 'Children'
-      if ($null -ne $kids) {
-        for ($i = 0; $i -lt [int](T $kids 'Count'); $i++) {
-          $y = [int](T (G $kids 'ElementAt' @($i)) 'ScreenTop')
-          if ($y -gt $win.top -and (-not $win.ContainsKey('inner') -or $y -lt $win.inner)) { $win.inner = $y }
-        }
-      }
-    }
-    $mask = @{ window = $win; controls = $controls }
-  }
+  if ($req['mask']) { $mask = Shot-Mask $w ([string]$req['mask'] -eq 'all') }
   [string]$file = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'sap-ui-automation-' + [guid]::NewGuid().ToString('N') + '.png')
   $ret = G $w 'HardCopy' @($file, 2)   # 2 = PNG
   $path = $file
