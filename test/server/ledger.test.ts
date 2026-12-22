@@ -726,6 +726,36 @@ describe("the write setting in the ledger", () => {
       expect(out).toEqual([`No action that may have written on ${DAY}.`]);
     });
 
+    test("a person's step that may have written is listed, marked person (a Save by hand); one rated read (a tree folder opened by hand) is not", async () => {
+      const tree = "wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell/shellcont[0]/shell";
+      const person = { via: "person" as const, write: "off" as const, version: "0.8.4", session: "s", surface: "webgui", system: "S4H", client: "300", transaction: "SMEN" };
+      const folder: LedgerEntry[] = [
+        { ...person, at: `${DAY}T10:00:06.000Z`, outcome: "ran", action: { do: "tree", id: tree, node: "0000000013", how: "expand" }, risk: "read" },
+        { ...person, at: `${DAY}T10:00:07.000Z`, outcome: "ran", action: { do: "tree", id: tree, node: "0000000013", how: "collapse" }, risk: "read" },
+      ];
+      const save: LedgerEntry = { ...person, at: `${DAY}T10:00:08.000Z`, transaction: "VA01", outcome: "ran", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Standard Order 12345 has been saved" } };
+      // A click the recorder could not map: it cannot tell what it did, so it may have written.
+      const unmapped: LedgerEntry = { ...person, at: `${DAY}T10:00:09.000Z`, outcome: "ran", action: { do: "by hand", value: `action/8/${tree}` }, risk: "commit" };
+      const run = async (lines: LedgerEntry[], ...args: string[]) => {
+        const dir = await tmp("sap-ledger-writes-");
+        await Bun.write(join(dir, `${DAY}.jsonl`), `${lines.map((e) => JSON.stringify(e)).join("\n")}\n`);
+        const out: string[] = [];
+        await ledgerCommand(["--day", DAY, "--writes", ...args], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
+        return out;
+      };
+      const writes = await run([...entries, ...folder, save, unmapped]);
+      expect(writes.map((l) => l.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05", "10:00:08", "10:00:09"]);
+      expect(writes[3]).toBe(`${DAY} 10:00:08  ran      S4H/300 VA01  key 11 (may write)  → S: Standard Order 12345 has been saved  · person, writes off`);
+      expect(writes[4]).toContain(`by hand "action/8/${tree}" (may write)`);
+      expect(writes.join("\n")).not.toContain("tree ");
+      const json = await run([...entries, ...folder, save, unmapped], "--json");
+      expect(json.map((l) => (JSON.parse(l) as LedgerEntry).at.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05", "10:00:08", "10:00:09"]);
+      // Two-way: a day with only the person's Save lists it, as text and as JSON; with only the folders, none.
+      expect(await run([...folder, save])).toEqual(writes.slice(3, 4));
+      expect((await run([...folder, save], "--json")).map((l) => JSON.parse(l) as LedgerEntry)).toEqual([save]);
+      expect(await run(folder)).toEqual([`No action that may have written on ${DAY}.`]);
+    });
+
     test("writes off through the server: --writes lists no save, the refused one stays in the plain listing", async () => {
       const s = await server("off");
       await order(s);

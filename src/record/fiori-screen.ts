@@ -92,6 +92,9 @@ function read(line: string, window: string, inButton: boolean): Line | undefined
   } else if (name === "Label") {
     type = "label";
     label = text;
+  } else if (/Tile$/.test(name)) {
+    // A launchpad tile says what it opens by its header and subheader (SAP-51 defect S: a tile's id UI5 numbers per load).
+    label = named || [props.header ?? props.title, props.subheader].filter(Boolean).join(" - ");
   } else if (TEXT.test(ui5)) type = "text";
   else if (states.startsWith(" columns: ")) type = "table";
   else if (/^ row(?: \d+)?: /.test(states)) type = "row";
@@ -228,13 +231,52 @@ const appOf = (id: string): string | undefined => /(?:^|-)application-([\w.]+-[\
 /** A label or title as it is compared: case, spaces and a count in parentheses aside ("Items (3)" is "Items (4)"; "Order 1" is not "Order 2"). */
 const labelShape = (s: string): string => s.replace(/\(\d+(?:[.,]\d+)*\)/g, "(#)").replace(/\s+/g, " ").trim().toLowerCase();
 
+/** What a recording keeps of a Fiori control to find it again: its kind, label, UI5 class, and the popup it was in (absent: the page). */
+export interface FioriTarget {
+  type?: string | undefined;
+  label?: string | undefined;
+  ui5?: string | undefined;
+  popup?: string | undefined;
+}
+
+/**
+ * The one control of the recorded class (else type) and label in the window it was in (the page, or the popup of the
+ * recorded title in front) and in the app on screen: what a step or a check on an id UI5 generates names now. A list
+ * of suggestions (no title) in front is passed over; another popup in front is not. `filled`: the recorded popup title
+ * with the replay's variables in it.
+ */
+export function findByClass(screen: ParsedScreen, t: FioriTarget, filled: (recorded: string) => string = (x) => x): { control: Control } | { what: string; where: string; shown?: string; hits?: number } {
+  const now = screen.transaction;
+  const label = t.label ?? "";
+  const what = `${t.type ?? t.ui5?.replace(/^.*\./, "") ?? "control"}${label ? ` "${label}"` : ""}`;
+  const kind = (c: Control) => (t.ui5 && c.ui5 ? c.ui5 === t.ui5 : c.type === t.type);
+  let window: string | undefined = t.popup === undefined ? "main" : undefined;
+  const front = screen.windows.filter((w) => w.id !== "main").reverse();
+  if (t.popup !== undefined)
+    for (const w of front) {
+      if (labelShape(w.title) === labelShape(filled(t.popup))) {
+        window = w.id;
+        break;
+      }
+      if (w.title) break;
+    }
+  const where = window === "main" ? "on the page" : `in the popup${t.popup ? ` "${t.popup}"` : ""}`;
+  if (!window) {
+    const shown = front.find((w) => w.title)?.title;
+    return { what, where, ...(shown ? { shown } : {}) };
+  }
+  const hits = screen.controls.filter((c) => c.window === window && kind(c) && labelShape(c.label) === labelShape(label) && (!appOf(c.id) || !now || appOf(c.id)?.toLowerCase() === now.toLowerCase()));
+  if (hits.length === 1 && hits[0]) return { control: hits[0] };
+  return { what, where, hits: hits.length };
+}
+
 /**
  * The control a replayed Fiori step acts on (SAP-51), from the screen before it: `id` (the step's, as written) or the
  * whole id of the one control of the recorded class and label; `why` when there is none to act on, said to the user.
  * An id UI5 generates names another control on each load, so the step's control is the one control of its recorded
- * class and label in the window it was in (the page, or the popup of the recorded title in front), and in the app on
- * screen; a step that recorded no class for it is refused. `filled`: a recorded title with the replay's variables in it. An id of the app's own must still name a control of that
- * class and label. Undefined: an id of the app's own with nothing recorded to compare with, or not in view (the driver decides).
+ * class and label in the window it was in (findByClass); a step that recorded no class for it is refused. An id of the
+ * app's own must still name a control of that class and label. Undefined: an id of the app's own with nothing recorded
+ * to compare with, or not in view (the driver decides).
  */
 export function fioriControl(screen: ParsedScreen, step: Step, id: string, filled: (recorded: string) => string = (x) => x): { id: string } | { why: string } | undefined {
   const now = screen.transaction;
@@ -251,33 +293,56 @@ export function fioriControl(screen: ParsedScreen, step: Step, id: string, fille
   }
   const label = t.label ?? "";
   const what = `${t.type}${label ? ` "${label}"` : ""}`;
-  const kind = (c: Control) => (t.ui5 && c.ui5 ? c.ui5 === t.ui5 : c.type === t.type);
-  const same = (c: Control) => kind(c) && labelShape(c.label) === labelShape(label);
   if (!generated) {
     const c = locateFiori(screen.controls, id);
-    if (!c || same(c)) return undefined;
+    const kind = t.ui5 && c?.ui5 ? c.ui5 === t.ui5 : c?.type === t.type;
+    if (!c || (kind && labelShape(c.label) === labelShape(label))) return undefined;
     return { why: `${id} is ${c.type}${c.label ? ` "${c.label}"` : ""} now, the recording ${what}: nothing was sent` };
   }
-  // The window the control was in: the page, or the popup of its title, from the front. A list of suggestions (no
-  // title) over it is passed over; another popup in front of it is not.
-  let window: string | undefined = t.popup === undefined ? "main" : undefined;
-  const front = screen.windows.filter((w) => w.id !== "main").reverse();
-  if (t.popup !== undefined)
-    for (const w of front) {
-      if (labelShape(w.title) === labelShape(filled(t.popup))) {
-        window = w.id;
-        break;
-      }
-      if (w.title) break;
-    }
-  const where = window === "main" ? "on the page" : `in the popup${t.popup ? ` "${t.popup}"` : ""}`;
-  if (!window) {
-    const shown = front.find((w) => w.title)?.title;
-    return { why: `the step was done ${where}, and ${shown ? `the popup in front is "${shown}"` : "none is open now"} (${id} is a number UI5 gives anew on each load): nothing was sent` };
-  }
-  const hits = screen.controls.filter((c) => c.window === window && same(c) && (!appOf(c.id) || !now || appOf(c.id)?.toLowerCase() === now.toLowerCase()));
+  const found = findByClass(screen, t, filled);
+  if ("control" in found) return { id: found.control.id };
+  const { where, shown, hits } = found;
+  if (hits === undefined) return { why: `the step was done ${where}, and ${shown ? `the popup in front is "${shown}"` : "none is open now"} (${id} is a number UI5 gives anew on each load): nothing was sent` };
   const why = `${id} is a number UI5 gives anew on each load, so the step acts on the one ${what} ${where}`;
-  if (hits.length === 1 && hits[0]) return { id: hits[0].id };
-  if (!hits.length) return { why: `no ${what} ${where} now (${why}): nothing was sent` };
-  return { why: `${hits.length} controls are ${what} ${where} (${why}): nothing was sent. Record the step on a control with an id or a label of its own` };
+  if (!hits) return { why: `no ${what} ${where} now (${why}): nothing was sent` };
+  return { why: `${hits} controls are ${what} ${where} (${why}): nothing was sent. Record the step on a control with an id or a label of its own` };
+}
+
+/**
+ * The control a check or a capture on a Fiori control reads (SAP-51 defect R): by an id UI5 generates, the one control
+ * of the class and label it recorded, in the window it was in, as a step finds its control (findByClass). `missing`:
+ * there is none (a "not visible" check holds), and what was looked for; `why`: it cannot be told (a check of an earlier
+ * version, without the class; several controls). Undefined: an id that is no number UI5 gives, read by the id as before.
+ */
+export function checkedControl(screen: ParsedScreen, c: { id?: string | undefined } & FioriTarget, filled?: (recorded: string) => string): { control: Control } | { missing: string } | { why: string } | undefined {
+  const id = c.id ?? "";
+  if (screen.surface !== "fiori" || !generatedId(id)) return undefined;
+  const number = `${id} is a number UI5 gives anew on each load`;
+  if (!c.ui5) return { why: `${number}, and the recording keeps no class to find the control by (recorded by an earlier version): record it again` };
+  const found = findByClass(screen, c, filled);
+  if ("control" in found) return found;
+  const { what, where, shown, hits } = found;
+  if (hits === undefined) return { missing: `it was ${where}, and ${shown ? `the popup in front is "${shown}"` : "none is open now"} (${number})` };
+  if (!hits) return { missing: `no ${what} ${where} now (${number}: the one of that class and label is read)` };
+  return { why: `${hits} controls are ${what} ${where} (${number}: the one of that class and label is read), so which one is meant cannot be told` };
+}
+
+/** The title of the popup a Fiori control is in ("" for one without a title); undefined on the page. */
+export const popupTitle = (screen: ParsedScreen, c: Control): string | undefined => (screen.surface === "fiori" && c.window !== "main" ? (screen.windows.find((w) => w.id === c.window)?.title ?? "") : undefined);
+
+/**
+ * What a check or a capture on a Fiori control keeps to be read again (SAP-51 defect R): by an id UI5 generates, the
+ * control's class and the title of the popup it is in, and only when a replay finds it alone by them (checkedControl).
+ * `refused`: why it cannot be kept. Nothing for an id the app set: it is read by its id, as before.
+ */
+export function keptByClass(screen: ParsedScreen, id: string, control: Control | undefined): { ui5?: string; popup?: string } | { refused: string } {
+  if (screen.surface !== "fiori" || !generatedId(id)) return {};
+  const number = `${id} is a number UI5 gives anew on each load`;
+  if (!control?.ui5) return { refused: `${number}, and no control has it now, so a replay could not tell which control is meant` };
+  const popup = popupTitle(screen, control);
+  const kept = { ui5: control.ui5, ...(popup !== undefined ? { popup } : {}) };
+  const found = findByClass(screen, { type: control.type, label: control.label, ...kept });
+  if ("control" in found && found.control.id === control.id) return kept;
+  if (!("control" in found) && found.hits && found.hits > 1) return { refused: `${found.hits} controls are ${found.what} ${found.where}, and ${number}: a replay could not tell them apart` };
+  return { refused: `${number}, and a replay could not find it alone by its class and label` };
 }

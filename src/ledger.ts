@@ -379,7 +379,8 @@ export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--wri
 /**
  * An action that may have written: it ran, failed (a failure may come after SAP saved) or got no answer before the
  * process ended (sent), and the guard rated it "commit", or it changed a draft on the server (`draft`), or nobody
- * rated it (a step the server sent itself, a person's step), so the ledger cannot tell.
+ * rated it (a step the server sent itself, a person's step), so the ledger cannot tell. A person's step is rated as an
+ * agent's would be: a Save done by hand is kept, a tree folder opened by hand is not.
  */
 export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft">): boolean {
   return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.risk === undefined);

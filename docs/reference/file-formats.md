@@ -146,7 +146,7 @@ is refused.
 | --- | --- | --- | --- |
 | `id` | string | yes | the control's full SAP id when recorded (`wnd[0]/usr/ctxtVBAK-VBELN`). When the screen moved it, replay finds it by its last segment or field name, and says so |
 | `type` | string | no | its type (`field`, `button`, `checkbox`, `tab`...) |
-| `label` | string | no | its label. On Fiori, a step that names a section by its title (`select` "Items") has that title here |
+| `label` | string | no | its label. On Fiori, a step that names a section by its title (`select` "Items") has that title here; a launchpad tile has its header, and its subheader after ` - ` |
 | `handle` | string | no | the shortest tail of the id that named this control alone on that screen. Never for a numbered control (`btn[0]`). Tidy uses it for short ids |
 | `ui5` | string | no | Fiori: the control's UI5 class (`sap.m.Input`). Replay acts on the one control of this class and `label` (`type`, in older files) in the app on screen, in the window of `popup`. An id UI5 generates (`__input4`, `__clone12`) is found that way on each load, and a step on one without `ui5` (an earlier version, or a control not in view when recorded) is refused; another id must still name a control of that class and label. None or several: the step fails and nothing is sent |
 | `popup` | string | no | Fiori: the title of the popup the control was in (`""` for one without a title, such as a list of suggestions); absent, the page. Replay looks in the popup of this title in front, passing over a list of suggestions; another popup in front fails the step |
@@ -196,6 +196,8 @@ not hold. It also fails when `transaction`, `program` or `screen` differ from `a
 | `label` | string | no | for `field`: the control's label |
 | `type` | string | no | for `field`: the control's type; exports read a `checkbox` or `radio` as ticked or not |
 | `handle` | string | no | for `field`: the shortest unique id, as in `target.handle` |
+| `ui5` | string | no | Fiori, an id UI5 generates (`__box20`): the control's UI5 class. Replay reads the one control of this class and `label` in the window of `popup`, as for [`target.ui5`](#target). None: the control is not on the screen (a `visible` check of `false` holds); several, or such an id without `ui5` (an earlier version): the check fails and says why |
+| `popup` | string | no | with `ui5`: the title of the popup the control was in; absent, the page |
 
 ### `capture[]` entries
 
@@ -207,6 +209,7 @@ not hold. It also fails when `transaction`, `program` or `screen` differ from `a
 | `label` | string | no | for `field`: the control's label |
 | `pattern` | string | no | a regular expression: its first group is the value, else the whole match. Without it, the whole text, trimmed. No match or an empty value fails the step |
 | `handle` | string | no | for `field`: the shortest unique id, as in `target.handle` |
+| `ui5`, `popup` | string | no | Fiori, an id UI5 generates: as in [`expect[]`](#expect-entries) |
 
 ### Traces
 

@@ -15,7 +15,7 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { assessAction } from "../../src/fiori/risk.js";
 import { fioriControl, generatedId } from "../../src/record/fiori-screen.js";
 import { parseTest, type SapTest } from "../../src/record/format.js";
-import { hints, Recorder } from "../../src/record/recorder.js";
+import { type AssertInput, type CaptureInput, hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { locate, parseScreen } from "../../src/record/screen.js";
 
@@ -35,6 +35,10 @@ class StockFiori implements Surface {
   dialog = false;
   /** The labels of the value help's two inputs, in the order UI5 numbers them. */
   fields = ["Material", "Batch"];
+  /** The value help's checkboxes (ids UI5 generates, numbered after its inputs): label and state, in that order. */
+  boxes: { label: string; on: boolean }[] = [{ label: "Supplier information only", on: true }];
+  /** A field on the page whose id UI5 generates (a freestyle app's own input): its value. */
+  plant = "1710";
   typed: Record<string, string> = {};
   material = "";
   rows = [
@@ -55,6 +59,7 @@ class StockFiori implements Surface {
       `PAGE Stock - Single Material (#${APP})`,
       `sap.m.Input id=${C}MaterialInput "Material": value="${this.material}" (f4)`,
       `sap.m.Button id=__button${this.n(7)} text="Post"`,
+      `sap.m.Input id=__input${this.n(1)} "Plant": value="${this.plant}"`,
       `sap.m.Table id=${TABLE} "Materials": columns: Material | Plant (${this.rows.length} rows)`,
       ...this.rows.map((r, i) => `  sap.m.ColumnListItem id=${this.rowId(i)} row: ${r.m} | ${r.p}`),
       ...(this.opened ? [`sap.m.Text id=${C}opened text="Opened ${this.opened}"`] : []),
@@ -62,6 +67,7 @@ class StockFiori implements Surface {
         ? [
             `POPUP sap.m.Dialog id=__dialog${this.n(2)} "Select Material": title="Select Material"`,
             ...this.fields.map((f, i) => `  sap.m.Input id=__input${this.n(4 + 2 * i)} "${f}": value="${i === this.fields.indexOf(f) ? (this.typed[f] ?? "") : ""}"`),
+            ...this.boxes.map((b, i) => `  sap.m.CheckBox id=__box${this.n(20 + i)} text="${b.label}" ${b.on ? "[x] checked" : "[ ] unchecked"}`),
             `  sap.m.Button id=__dialog${this.n(2)}-ok text="OK"`,
           ]
         : []),
@@ -103,7 +109,8 @@ class StockFiori implements Surface {
     const c = this.control(id);
     if (a.do === "f4") this.dialog = true;
     else if (a.do === "set") {
-      if (c.window === "main") this.material = String(a.value);
+      if (c.window === "main" && c.label === "Plant") this.plant = String(a.value);
+      else if (c.window === "main") this.material = String(a.value);
       else this.typed[c.label] = String(a.value);
     } else if (c.type === "row") this.opened = c.rest.replace(/^row: /, "").split(" | ")[0];
     else if (c.label === "OK") {
@@ -157,7 +164,10 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
 });
 
-/** Records `actions` as the server does while a recording is on: the whole id is acted on, the handle written is kept. */
+/**
+ * Records `actions` as the server does while a recording is on: the whole id is acted on, the handle written is kept.
+ * An entry `{assert}` or `{capture}` marks a check or a capture on the screen the step before led to.
+ */
 async function record(sap: StockFiori, actions: Record<string, unknown>[]): Promise<{ t: SapTest; file: string }> {
   const dir = await mkdtemp(join(tmpdir(), "fiori-selectors-"));
   dirs.push(dir);
@@ -165,6 +175,14 @@ async function record(sap: StockFiori, actions: Record<string, unknown>[]): Prom
   const d = sap.driver();
   await r.start(d, await d.refresh(), "stock");
   for (const raw of actions) {
+    if (raw.assert) {
+      await r.assert(d, raw.assert as AssertInput);
+      continue;
+    }
+    if (raw.capture) {
+      await r.capture(d, raw.capture as CaptureInput);
+      continue;
+    }
     const a = normalizeAction(raw);
     const j = await d.assess(a);
     const acting = j.resolved ? { ...a, id: j.resolved } : a;
@@ -318,6 +336,227 @@ describe("a step finds its control by type and label (B3)", () => {
     expect(fioriControl(screen, step("Order 4500000001", "sap.m.Button", "button"), "__x1")).toMatchObject({ why: expect.stringContaining('no button "Order 4500000001" on the page now') });
     expect(fioriControl(screen, step("Plant 1710", "sap.m.Link", "text"), "__x1")).toMatchObject({ why: expect.stringContaining("nothing was sent") });
     expect(fioriControl(screen, step("Items (3)", "sap.m.Button", "button"), "__x1")).toEqual({ id: "__button4" });
+  });
+});
+
+describe("a check on a control whose id UI5 generates (SAP-51 defect R)", () => {
+  /** The value help open, then a check on its checkbox by the id it has on this load. */
+  const CHECKED = [OPEN, { do: "f4", id: "MaterialInput" }, { assert: { check: "checked", id: "__box120" } }];
+
+  test("the check keeps the checkbox's class and popup next to its label, as a step's target does", async () => {
+    const { t } = await record(new StockFiori(), CHECKED);
+    expect(t.steps[1]?.expect).toEqual([{ check: "checked", op: "equals", value: "true", id: "__box120", type: "checkbox", label: "Supplier information only", ui5: "sap.m.CheckBox", popup: "Select Material" }]);
+  });
+
+  test("another load, other numbers: the check reads the checkbox of that label, not the id it had (live: __box20 was __box0)", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, CHECKED);
+    sap.base = 300;
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect([r.passed, r.steps.flatMap((s) => s.failures)]).toEqual([true, []]);
+    expect(r.steps[1]?.passed.join(" ")).toContain('"Supplier information only" (__box120) is checked');
+    expect(r.steps[1]?.warnings.join(" ")).toContain("__box120 was found as __box320");
+  });
+
+  test("the number names another checkbox now: the check reads its own one and fails, never ok on the other", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, CHECKED);
+    // Same numbers, other order: __box120 is "Batches only" (ticked) on this load, and the recorded one is not ticked.
+    sap.boxes = [
+      { label: "Batches only", on: true },
+      { label: "Supplier information only", on: false },
+    ];
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[1]?.failures.join(" ")).toContain('"Supplier information only" (__box120) is not checked');
+  });
+
+  test("no checkbox of that label, or two: the check fails and says why", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, CHECKED);
+    sap.boxes = [{ label: "Batches only", on: true }];
+    const none = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(none.steps[1]?.failures.join(" ")).toContain('no checkbox "Supplier information only" in the popup "Select Material" now');
+    sap.boxes = [
+      { label: "Supplier information only", on: true },
+      { label: "Supplier information only", on: true },
+    ];
+    const two = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(two.passed).toBe(false);
+    expect(two.steps[1]?.failures.join(" ")).toContain('2 controls are checkbox "Supplier information only" in the popup "Select Material"');
+  });
+
+  test("a check of a file without the class (recorded before) fails and says to record it again, never reads the number", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, CHECKED);
+    for (const c of t.steps[1]?.expect ?? []) delete c.ui5;
+    // The number still names a ticked checkbox, of another label: no pass on it.
+    sap.boxes = [
+      { label: "Batches only", on: true },
+      { label: "Supplier information only", on: false },
+    ];
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[1]?.failures.join(" ")).toContain("__box120 is a number UI5 gives anew on each load");
+    expect(r.steps[1]?.failures.join(" ")).toContain("record it again");
+  });
+
+  test("refused when recorded on a control a replay could not tell apart: two of that label, or a number not on the screen", async () => {
+    const sap = new StockFiori();
+    sap.boxes = [
+      { label: "Supplier information only", on: true },
+      { label: "Supplier information only", on: false },
+    ];
+    await expect(record(sap, CHECKED)).rejects.toThrow('Not recorded: 2 controls are checkbox "Supplier information only" in the popup "Select Material"');
+    await expect(record(new StockFiori(), [OPEN, { do: "f4", id: "MaterialInput" }, { assert: { check: "visible", id: "__box999", equals: "false" } }])).rejects.toThrow("__box999 is a number UI5 gives anew on each load, and no control has it now");
+  });
+
+  test("a field on the page by a generated id: checked by its label on the page, not in a popup of the same label", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, [OPEN, { assert: { check: "field", id: "__input101" } }]);
+    expect(t.steps[0]?.expect?.[0]).toMatchObject({ id: "__input101", label: "Plant", ui5: "sap.m.Input", value: "1710" });
+    expect(t.steps[0]?.expect?.[0]?.popup).toBeUndefined();
+    sap.base = 700;
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect([r.passed, r.steps.flatMap((s) => s.failures)]).toEqual([true, []]);
+  });
+
+  test("a capture from a field by a generated id reads the field of that label on the next load", async () => {
+    const sap = new StockFiori();
+    const { t } = await record(sap, [OPEN, { capture: { name: "plant", from: "field", id: "__input101" } }]);
+    expect(t.steps[0]?.capture?.[0]).toMatchObject({ var: "plant", id: "__input101", label: "Plant", ui5: "sap.m.Input" });
+    sap.base = 700;
+    sap.plant = "1010";
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(r.passed).toBe(true);
+    expect(r.steps[0]?.passed).toContain('${plant} = "1010"');
+  });
+});
+
+const SPACE = "Launchpad-openFLPPage";
+
+/**
+ * A launchpad spaces page: tiles whose ids UI5 numbers on each load (`__tile247`), each a GenericTile line with its
+ * header and subheader, as fiori/ui5.ts writes the full view. Pressing one opens its app. Judged by the real rules.
+ */
+class SpaceFiori implements Surface {
+  readonly name = "fiori" as const;
+  base = 240;
+  tiles = [
+    { header: "Manage Purchase Orders", sub: "", href: "#PurchaseOrder-manage" },
+    { header: "Manage Sales Orders", sub: "", href: "#SalesOrder-manage" },
+    { header: "Manage Sales Orders", sub: "Version 2", href: "#SalesOrder-manageV2" },
+    { header: "Create Purchase Order", sub: "Advanced", href: "#PurchaseOrder-manage?preferredMode=create" },
+  ];
+  opened: string | undefined;
+  acts: Action[] = [];
+  judged: string[] = [];
+
+  get info(): SessionInfo {
+    const t = this.opened?.replace(/^#/, "").replace(/\?.*$/, "") ?? SPACE;
+    return { id: "fake:space", surface: "fiori", system: "ZTS", client: "100", where: "fake tab", transaction: t, title: this.opened ? "App" : "Purchasing" };
+  }
+  private tileId = (i: number) => `__tile${this.base + i}`;
+  view(): string {
+    if (this.opened) return [`FIORI  ${this.info.transaction}  system ZTS/100  user TESTER`, `PAGE App (${this.opened})`, `sap.m.Title id=__title1 text="App"`].join("\n");
+    return [
+      `FIORI  ${SPACE}  system ZTS/100  user TESTER`,
+      `PAGE Purchasing (#${SPACE}?pageId=P1&spaceId=S1)`,
+      ...this.tiles.map((t, i) => `sap.m.GenericTile id=${this.tileId(i)} header="${t.header}"${t.sub ? ` subheader="${t.sub}"` : ""}`),
+    ].join("\n");
+  }
+  driver(): Driver {
+    const self = this;
+    const tileOf = (id: string) => self.tiles.find((_, i) => self.tileId(i) === id);
+    return {
+      get info() {
+        return self.info;
+      },
+      refresh: async () => self.info,
+      valid: async () => true,
+      look: async () => self.view(),
+      assess: async (a: Action): Promise<Assessment> => {
+        self.judged.push(String(a.id ?? a.do));
+        const t = tileOf(String(a.id));
+        return assessAction(a, t && { type: "sap.m.GenericTile", id: String(a.id), text: t.header, href: t.href }, { language: "EN" });
+      },
+      act: async (a: Action) => {
+        self.acts.push(a);
+        const t = tileOf(String(a.id));
+        if (!t) throw new ActionError(`No control ${String(a.id)} on this screen.`);
+        self.opened = t.href;
+        return `press ${String(a.id)}`;
+      },
+      screenshot: async () => Buffer.from(""),
+      close: async () => {},
+    };
+  }
+  async discover() {
+    return [{ ...this.info }];
+  }
+  async open() {
+    return this.driver();
+  }
+  async doctor() {
+    return [];
+  }
+}
+
+/** Records presses on a spaces page; the page is back on the space, numbered anew, before the replay. */
+async function recordSpace(sap: SpaceFiori, ids: string[]): Promise<SapTest> {
+  const dir = await mkdtemp(join(tmpdir(), "fiori-tiles-"));
+  dirs.push(dir);
+  const r = new Recorder({ dir, auto: false, by: "test", pollMs: 1 });
+  const d = sap.driver();
+  await r.start(d, await d.refresh(), "tile");
+  for (const id of ids) {
+    const a = normalizeAction({ do: "press", id });
+    const j = await d.assess(a);
+    await r.act(d, a, j.risk, () => d.act(a), a.id);
+  }
+  const { path } = await r.stop();
+  Object.assign(sap, { acts: [], judged: [], opened: undefined });
+  return parseTest(await readFile(path, "utf8"));
+}
+
+describe("a launchpad tile is recorded with its header and subheader (SAP-51 defect S)", () => {
+  test("the tile's header is its label; a subheader is kept with it", async () => {
+    const sap = new SpaceFiori();
+    expect((await recordSpace(sap, ["__tile240"])).steps[0]?.target).toEqual({ id: "__tile240", type: "GenericTile", label: "Manage Purchase Orders", ui5: "sap.m.GenericTile" });
+    expect((await recordSpace(sap, ["__tile242"])).steps[0]?.target?.label).toBe("Manage Sales Orders - Version 2");
+  });
+
+  test("replayed on a page that numbered its tiles anew and in another order: the tile of that header and subheader opens", async () => {
+    const sap = new SpaceFiori();
+    const t = await recordSpace(sap, ["__tile242"]);
+    expect(hints(t).join(" ")).not.toContain("without a label");
+    sap.tiles.reverse();
+    sap.base = 900;
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect([r.passed, r.steps.flatMap((s) => s.failures)]).toEqual([true, []]);
+    expect(sap.opened).toBe("#SalesOrder-manageV2");
+    expect(sap.acts.map((a) => a.id)).toEqual(["__tile901"]);
+  });
+
+  test("writes off: a tile that opens an app in create mode, found by its header on another load, is refused and not pressed", async () => {
+    const sap = new SpaceFiori();
+    const t = await recordSpace(sap, ["__tile243"]);
+    expect(t.steps[0]).toMatchObject({ risk: "commit", target: { label: "Create Purchase Order - Advanced" } });
+    sap.base = 500;
+    const r = await replay(sap.driver(), off, t, { pollMs: 1 });
+    expect(r.passed).toBe(false);
+    expect(["refused", "prepared"]).toContain(r.steps[0]?.outcome ?? "");
+    expect([sap.acts, sap.opened]).toEqual([[], undefined]);
+    expect(sap.judged).toContain("__tile503");
+  });
+
+  test("writes on: that tile is pressed once, by its new id", async () => {
+    const sap = new SpaceFiori();
+    const t = await recordSpace(sap, ["__tile243"]);
+    sap.base = 500;
+    const r = await replay(sap.driver(), on, t, { pollMs: 1 });
+    expect([r.passed, sap.opened]).toEqual([true, "#PurchaseOrder-manage?preferredMode=create"]);
+    expect(sap.acts.map((a) => a.id)).toEqual(["__tile503"]);
   });
 });
 

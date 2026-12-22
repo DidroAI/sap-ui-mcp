@@ -524,7 +524,9 @@ npx sap-ui-automation ledger --day 2026-12-05 --json
 `--writes` keeps the actions that ran, failed or were sent with no answer and that the guard rated
 "may write", and those nobody rated (a step a person did while recording,
 a step the server sent itself): the ledger cannot tell those apart, so it
-shows them, marked `(not rated)`. A change to a Fiori draft, or its
+shows them, marked `(not rated)`. A step a person did while a recording
+ran is rated as an agent's would be and marked `person`: a Save done by
+hand is listed, a tree folder opened by hand is not. A change to a Fiori draft, or its
 Discard, is also marked "may write": the server keeps the draft change at
 once, even where the guard lets it run with writes off (a draft you opened
 when the agent handed Edit over to you). So is a change or Cancel on a

@@ -900,7 +900,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       }
       // Captures first: a check on the same step may use what was captured.
       for (const c of step.capture ?? []) {
-        const got = captureValue(screen, c);
+        const got = captureValue(screen, c, vars);
         if ("error" in got) {
           r.failures.push(got.error);
           (r.missed ??= []).push({ expected: `a value for \${${c.var}}${c.pattern ? ` that matches ${c.pattern}` : ""}`, actual: got.error });

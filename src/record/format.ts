@@ -57,6 +57,12 @@ const check = z.object({
   value: z.string(),
   /** For field: the shortest id unique on the screen when recorded (see `target.handle`). */
   handle: z.string().optional(),
+  /**
+   * Fiori, a control whose id UI5 numbers anew on each load: its UI5 class, and the title of the popup it was in
+   * (absent: the page). A replay reads the one control of that class and label there (fiori-screen.ts checkedControl).
+   */
+  ui5: z.string().optional(),
+  popup: z.string().optional(),
 });
 
 /** A value read from the screen a step leads to, kept as a variable for the steps after it. */
@@ -69,6 +75,9 @@ const capture = z.object({
   pattern: z.string().optional(),
   /** For field: the shortest id unique on the screen when recorded (see `target.handle`). */
   handle: z.string().optional(),
+  /** Fiori, by an id UI5 generates: as a check's `ui5` and `popup`. */
+  ui5: z.string().optional(),
+  popup: z.string().optional(),
 });
 
 const step = z.object({
@@ -424,7 +433,9 @@ export function parametriseStep(s: Step, name: string, value: string, opts: { ac
   for (const c of s.expect ?? []) {
     if (c.op !== "matches") c.value = sub(c.value);
     if (c.row && opts.captured) c.row = capturedKey(c.row, name, value);
+    if (c.popup && opts.actions) c.popup = sub(c.popup);
   }
+  for (const c of s.capture ?? []) if (c.popup && opts.actions) c.popup = sub(c.popup);
   if (s.row && opts.actions && opts.captured) s.row.key = capturedKey(s.row.key, name, value);
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);

@@ -2,6 +2,7 @@
 import { masker } from "../core/mask.js";
 import { columnOf, keyText, notLoadedTodo, parseGrid } from "../sdk/locators.js";
 import { type Capture, type Check, fill, YES_NO_CHECKS } from "./format.js";
+import { checkedControl, type FioriTarget } from "./fiori-screen.js";
 import { findRow, type RowLook } from "./rows.js";
 import { editableOf, locate, type ParsedScreen } from "./screen.js";
 
@@ -18,7 +19,11 @@ export interface Verdict {
 /** What an "editable" check says of a control whose line has no state (a label, a button). */
 const NO_STATE = "the screen does not say whether it takes input: check a field, dropdown, checkbox or radio button";
 
-function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: string | undefined; label?: string | undefined; type?: string | undefined }): { name: string; actual?: string; relocated?: string; unknown?: string } {
+function subject(
+  screen: ParsedScreen,
+  c: { check?: string; from?: string; id?: string | undefined; label?: string | undefined; type?: string | undefined } & FioriTarget,
+  vars: Record<string, string> = {},
+): { name: string; actual?: string; relocated?: string; unknown?: string; missing?: string } {
   const what = c.check ?? c.from;
   if (what === "status") return { name: "the status bar", actual: screen.status?.text ?? "" };
   if (what === "title") return { name: "the window title", actual: screen.title ?? "" };
@@ -26,11 +31,14 @@ function subject(screen: ParsedScreen, c: { check?: string; from?: string; id?: 
   if (what === "text") return { name: "the screen", actual: screen.text };
   if (what === "statusType") return { name: "the status bar's message type", actual: screen.status?.type ?? "" };
   const id = c.id ?? "";
-  const found = locate(screen, id);
   const name = `${c.label ? `"${c.label}" ` : ""}(${id})`;
+  // Fiori, an id UI5 numbers anew on each load: the control of the recorded class and label, never another one the number names now.
+  const byClass = checkedControl(screen, c, (x) => fill(x, vars));
+  if (byClass && "why" in byClass) return { name, unknown: byClass.why };
+  const found = byClass ? ("control" in byClass ? { control: byClass.control, by: byClass.control.id === id ? "exact" : "class" } : undefined) : locate(screen, id);
   // Not on the screen is an answer for "visible", not a missing control.
   if (what === "visible") return { name, actual: String(!!found), ...(found && found.by !== "exact" ? { relocated: found.control.id } : {}) };
-  if (!found) return { name };
+  if (!found) return { name, ...(byClass && "missing" in byClass ? { missing: byClass.missing } : {}) };
   // Its data has not come: it holds no value, editable or checked state yet (SAP-230 T).
   if (found.control.notLoaded) return { name, unknown: `its value has not loaded yet: ${notLoadedTodo(found.control.rest)}` };
   const editable = what === "editable" ? editableOf(found.control) : undefined;
@@ -49,7 +57,7 @@ const show = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}...` : s);
 
 export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, string>): Verdict {
   if (c.check === "cell") return { ok: false, text: `the cell check on ${c.id ?? "?"} reads the grid's rows: it is judged by evaluateCell` };
-  const s = subject(screen, c);
+  const s = subject(screen, c, vars);
   const expected = fill(c.value, vars);
   if (s.unknown) {
     const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
@@ -71,10 +79,11 @@ export function evaluate(screen: ParsedScreen, c: Check, vars: Record<string, st
 }
 
 /** An `equals`, `contains` or `matches` of what is there against what is expected. */
-function compare(s: { name: string; actual?: string; relocated?: string }, c: Check, expected: string): Verdict {
+function compare(s: { name: string; actual?: string; relocated?: string; missing?: string }, c: Check, expected: string): Verdict {
   const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
   const want = `${s.name} ${verb} "${expected}"`;
-  if (s.actual === undefined) return { ok: false, text: `${s.name} is not on the screen; expected it to ${c.op === "equals" ? "be" : c.op === "contains" ? "contain" : "match"} "${expected}"`, missed: { expected: want, actual: "it is not on the screen" } };
+  const gone = `${s.name} is not on the screen${s.missing ? `: ${s.missing}` : ""}`;
+  if (s.actual === undefined) return { ok: false, text: `${gone}; expected it to ${c.op === "equals" ? "be" : c.op === "contains" ? "contain" : "match"} "${expected}"`, missed: { expected: want, actual: s.missing ? `it is not on the screen: ${s.missing}` : "it is not on the screen" } };
   let ok: boolean;
   if (c.op === "equals") ok = s.actual.trim() === expected.trim();
   else if (c.op === "contains") ok = s.actual.includes(expected);
@@ -124,11 +133,11 @@ export async function readCell(look: RowLook, c: Check, vars: Record<string, str
   }
 }
 
-/** The captured value, or why there is none. */
-export function captureValue(screen: ParsedScreen, c: Capture): { value: string } | { error: string } {
-  const s = subject(screen, c);
+/** The captured value, or why there is none. `vars`: the replay's, for a popup title recorded with one. */
+export function captureValue(screen: ParsedScreen, c: Capture, vars: Record<string, string> = {}): { value: string } | { error: string } {
+  const s = subject(screen, c, vars);
   if (s.unknown) return { error: `${s.name}: ${s.unknown}; \${${c.var}} could not be read` };
-  if (s.actual === undefined) return { error: `${s.name} is not on the screen, so \${${c.var}} could not be read` };
+  if (s.actual === undefined) return { error: `${s.name} is not on the screen${s.missing ? `: ${s.missing}` : ""}, so \${${c.var}} could not be read` };
   if (!c.pattern && masker().listed(c.id, c.label)) masker().learn(s.actual);
   if (!c.pattern) return s.actual.trim() ? { value: s.actual.trim() } : { error: `${s.name} is empty, so \${${c.var}} could not be read` };
   let m: RegExpExecArray | null;
