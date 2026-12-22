@@ -262,7 +262,7 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   // The fake gives none, so a field's box stays where SAP GUI says. Where it is sent: test/sapgui/screenshot-host.test.ts.
   check("a screenshot names no user area SAP GUI gave no place for", shotMask.window.user === undefined && shotMask.window.bars === undefined, JSON.stringify(shotMask.window));
 
-  // ses[13]: VA05 with the ALV Details popup in front. SAP GUI has F12 off there and refuses the key (fake-sapgui.wsc
+  // ses[13]: an ALV list with the Details popup in front. SAP GUI has F12 off there and refuses the key (fake-sapgui.wsc
   // "keysOff"); its Close window button closes it ("closes"). SAP-47 O: an agent's Escape is refused with the popup
   // and its buttons named; a replay that starts on it closes it with Close window, writes off, and runs.
   const details = "sapgui:/app/con[0]/ses[13]";
@@ -274,11 +274,11 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     const { policyFromEnv } = await import(dist("core/guard.js"));
     const { sapguiSurface } = await import(dist("sapgui/index.js"));
     const d = await sapguiSurface({}, { transport: host }).open({ id: details, surface: "sapgui", where: "fake" });
-    const recorded = { format: FORMAT, name: "va05", recorded: { at: "2026-12-22T00:00:00.000Z", surface: "sapgui" }, start: { transaction: "VA05" }, variables: {}, steps: [{ action: { do: "okcode", value: "/nVA05" } }] };
+    const recorded = { format: FORMAT, name: "va05", recorded: { at: "2026-12-22T00:00:00.000Z", surface: "sapgui" }, start: { transaction: "ZORDERS" }, variables: {}, steps: [{ action: { do: "okcode", value: "/nZORDERS" } }] };
     const run = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(recorded)));
     check("a replay started on it closes it with Close window (writes off), then runs", run.passed && run.before?.[0] === 'popup "Details" was open: key 12 is off there: pressed Close window', JSON.stringify({ passed: run.passed, aborted: run.aborted, before: run.before }));
     r = await call("sap_look", { session: details });
-    check("the popup is gone, and the step reached SAP GUI", !r.text.includes("WINDOW wnd[1]") && r.text.includes("fake: SendVKey 0 on wnd[0] okcode /nVA05"), r.text.split("\n").find((l) => l.includes("status")));
+    check("the popup is gone, and the step reached SAP GUI", !r.text.includes("WINDOW wnd[1]") && r.text.includes("fake: SendVKey 0 on wnd[0] okcode /nZORDERS"), r.text.split("\n").find((l) => l.includes("status")));
   }
 
   // SAP GUI's own recorder, for a person recording (host-lib.ps1 record-start, record-stop): the person's steps are

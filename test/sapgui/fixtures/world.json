@@ -4855,7 +4855,7 @@
       "SystemName": "DEM",
       "Client": "100",
       "User": "TESTER",
-      "Transaction": "VA05",
+      "Transaction": "ZORDERS",
       "Program": "SAPLSLVC_FULLSCREEN",
       "ScreenNumber": 500,
       "SessionNumber": 14,
@@ -4865,7 +4865,7 @@
      "windows": [
       {
        "Type": "GuiMainWindow",
-       "Text": "List of Sales Orders",
+       "Text": "Orders: List",
        "kids": [
         {
          "Type": "GuiMenubar",
@@ -4992,7 +4992,7 @@
         },
         {
          "Type": "GuiTitlebar",
-         "Text": "List of Sales Orders",
+         "Text": "Orders: List",
          "kids": [],
          "Id": "/app/con[0]/ses[13]/wnd[0]/titl",
          "Name": "titl"

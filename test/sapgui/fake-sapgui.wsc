@@ -15,6 +15,9 @@
   A window with "keysOff" refuses those virtual keys, as SAP GUI does where a
   screen has the key off ("The virtual key is not enabled": the ALV Details
   popup has no F12). A button with "closes" closes its window when pressed.
+  An error meant to reach the caller with its text is thrown with a number
+  (E_FAIL) and a description: one with no number reaches PowerShell only as
+  "Exception from HRESULT: 0x800A139E".
 
   A session with "stopped": true answers no call, as one stopped in the ABAP
   Debugger: reaching it (its connection's ElementAt, the engine's FindById)
@@ -78,7 +81,7 @@ function control(node, ses, index) {
   o.SetFocus = function () { ses.focus = o.Id.substr(ses.Id.length + 1); };
   if (o.Type == "GuiMainWindow" || o.Type == "GuiModalWindow") {
     o.SendVKey = function (n) {
-      for (var v = 0; o.keysOff && v < o.keysOff.length; v++) if (o.keysOff[v] == n) throw new Error("The virtual key is not enabled.");
+      for (var v = 0; o.keysOff && v < o.keysOff.length; v++) if (o.keysOff[v] == n) throw new Error(-2147467259, "The virtual key is not enabled.");
       var ok = ses.find("wnd[0]/tbar[0]/okcd"), code = ok ? ok.Text : "";
       if (ok) ok.Text = "";
       ses.say("SendVKey " + n + " on " + o.Name + (code ? " okcode " + code : "") + (ses.focus ? " focus " + ses.focus : ""));

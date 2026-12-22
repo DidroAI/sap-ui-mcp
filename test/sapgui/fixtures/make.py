@@ -289,11 +289,11 @@ ASK_POPUP = popup(
     N("btnSPOP-OPTION_CAN", "GuiButton", Text="Cancel", Tooltip="Cancel   (F12)", Changeable=True),
 )
 
-# VA05's ALV list with the popup of a row's Details in front: a grid, Close window (its Enter) and Find. SAP GUI has
-# F12 off there and refuses the key (fake-sapgui.wsc "keysOff"); Close window closes it ("closes"). Live ECC VA05,
-# 2026-12-21 (SAP-47 O).
+# An ALV list with the popup of a row's Details in front: a grid, Close window (its Enter) and Find. SAP GUI has F12
+# off there and refuses the key (fake-sapgui.wsc "keysOff"); Close window closes it ("closes"). As live on ECC VA05,
+# 2026-12-21 (SAP-47 O); a transaction of its own here, so that "VA05" still names one session.
 DETAILS_MAIN = chrome(
-    "List of Sales Orders",
+    "Orders: List",
     N("cntlGRID1", "GuiCustomControl",
       N("shellcont", "GuiContainerShell",
         N("shell", "GuiShell", SubType="GridView",
@@ -345,7 +345,7 @@ WORLD = {
             # A tree that hears a node's double-click (e2e.mjs only); the last communication made 1 round trip.
             {"name": "heard", "Info": {**info("SE80", "SAPLSEO_CLEDITOR", 100, 13), "RoundTrips": 1, "Flushes": 1, "ResponseTime": 80}, "active": "wnd[0]", "windows": [HEARD]},
             # The ALV Details popup with F12 off (e2e.mjs only): an agent's Escape, then a replay that starts on it.
-            {"name": "details", "Info": info("VA05", "SAPLSLVC_FULLSCREEN", 500, 14), "active": "wnd[1]", "windows": [DETAILS_MAIN, DETAILS_POPUP]},
+            {"name": "details", "Info": info("ZORDERS", "SAPLSLVC_FULLSCREEN", 500, 14), "active": "wnd[1]", "windows": [DETAILS_MAIN, DETAILS_POPUP]},
         ]},
         {"Description": "Server without scripting", "DisabledByServer": True, "sessions": []},
     ],
