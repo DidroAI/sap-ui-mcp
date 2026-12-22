@@ -8,8 +8,9 @@
  *   transaction  the last screen's transaction
  *   field        a few labelled fields with a value on the last screen, read-only ones first
  *
- * A date near the day of the recording that no step typed, and a time of day, are SAP's from the day and time it
- * runs (a requested delivery date, a document date): checked by their shape, never as that day (SAP-225 R).
+ * A date near the day of the recording that no step typed there, and a time of day, are SAP's from the day and time
+ * it runs (a requested delivery date, a document date): checked by their shape, never as that day (SAP-225 R). For a
+ * field "there" is that field: the day typed into a PO date leaves the document date SAP's.
  *
  * A proposal is not a check: a replay and the exports leave `proposed` out until it is accepted. Accepting adds
  * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
@@ -18,9 +19,9 @@
 import { sapName } from "../core/assess-helpers.js";
 import { lastSegment } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
-import { masker } from "../core/mask.js";
+import { isVariable, MASKED, masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
-import { type Check, parametriseStep, type Proposal, type SapTest, withVariable } from "./format.js";
+import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "./format.js";
 import { handleOn, type ParsedScreen } from "./screen.js";
 
 const MAX_FIELDS = 5;
@@ -51,7 +52,7 @@ function nearDay(m: RegExpMatchArray, today: Date): boolean {
 
 /**
  * The parts of `text` SAP sets from the day and time it runs: dates near `today`, and times of day, that are no part
- * of a value a step typed (one typed is typed again at replay).
+ * of a value in `typed` (one typed is typed again at replay).
  */
 function clocked(text: string, today: Date, typed: readonly string[]): string[] {
   const parts = [...[...text.matchAll(DATE)].filter((m) => nearDay(m, today)), ...text.matchAll(TIME)].map((m) => m[0]);
@@ -68,6 +69,17 @@ function patternOf(text: string, parts: readonly string[], numbers: boolean): st
 
 /** "date" or "time" for a text that is one date or one time of day, else undefined. */
 const shapeOf = (text: string): "date" | "time" | undefined => (new RegExp(`^${DATE_SRC}$`).test(text.trim()) ? "date" : new RegExp(`^${TIME_SRC}$`).test(text.trim()) ? "time" : undefined);
+/** The same for a pattern of one date's or one time's shape (patternOf): `^\d{2}\.\d{2}\.\d{4}$` is a date. */
+const shapeOfPattern = (re: string) =>
+  shapeOf(
+    re
+      .replace(/^\^|\$$/g, "")
+      .replace(/\\d\{(\d+)\}/g, (_all, n: string) => "0".repeat(Number(n)))
+      .replace(/\\(.)/g, "$1"),
+  );
+
+/** The values the steps typed (a combo's key too). */
+const typedIn = (steps: readonly Step[]): string[] => steps.flatMap((s) => [s.action?.value, s.action?.key].flatMap((v) => (typeof v === "string" || typeof v === "number" ? [String(v)] : [])));
 
 /** A variable name not taken yet: `base`, then base_2... */
 function freeVar(test: SapTest, base: string, taken: Set<string> = new Set()): string {
@@ -102,8 +114,10 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
   const n = test.steps.length;
   if (!n) return [];
   const out: Proposal[] = [];
-  const typed = test.steps.flatMap((s) => [s.action?.value, s.action?.key].flatMap((v) => (typeof v === "string" || typeof v === "number" ? [String(v)] : [])));
-  const varies = (text: string) => clocked(text, today, typed);
+  // A date in the status bar or the title may be one typed anywhere; in a field, only one typed into that field.
+  const typed = typedIn(test.steps);
+  const typedInto = (id: string) => typedIn(test.steps.filter((s) => [s.action?.id, s.target?.id].some((x) => typeof x === "string" && sameControl(x, id))));
+  const varies = (text: string, into: readonly string[] = typed) => clocked(text, today, into);
   const vars = Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value]));
   const withVars = (value: string) => Object.entries(test.variables).reduce((t, [k, v]) => (v.secret ? t : withVariable(t, k, v.value)), value);
   const safe = (text: string) => !!text.trim() && !text.includes("***") && !holdsSecret(text);
@@ -152,7 +166,7 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
     const readOnly = (c: { rest: string }) => /read-only/.test(c.rest);
     const chosen = [...fields.filter(readOnly), ...fields.filter((c) => !readOnly(c))].slice(0, MAX_FIELDS);
     for (const f of chosen) {
-      const dated = varies(f.value);
+      const dated = varies(f.value, typedInto(f.id));
       const c: Check = { check: "field", id: f.id, label: f.label, type: f.type, ...(dated.length ? { op: "matches" as const, value: `^${patternOf(f.value, dated, false)}$` } : { op: "equals" as const, value: withVars(f.value) }) };
       const handle = handleOn(last, f.id);
       if (handle) c.handle = handle;
@@ -167,14 +181,20 @@ export function proposalText(p: Proposal): string {
   if (p.capture) return `capture \${${p.capture.var}} from the status bar after step ${p.step} (now "${p.value ?? ""}"): later steps use it`;
   const c = p.expect as Check;
   const what = c.check === "status" ? "the status bar" : c.check === "title" ? "the window title" : c.check === "transaction" ? "the transaction" : c.check === "field" ? `field ${fieldName(c)}` : "the screen";
+  // A field SAP_MASK_FIELDS lists, in a file written before the list: its value is not said, and is hidden wherever
+  // else it stands (the masker learns it). A date's shape holds none.
+  const m = masker();
+  const listed = m.on && ((c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col)));
+  const said = (v: string) => (listed && !isVariable(v) ? (m.learn(v), MASKED) : v);
   // A check by the shape of a date or time SAP sets (propose): what it was, and why it is not checked as that.
-  if (p.value !== undefined && c.op === "matches") {
-    const shape = shapeOf(p.value);
-    const why = shape ? `no step typed it, and SAP may set it from the ${shape === "date" ? "day" : "time"} it runs` : "no step typed its date or time, and SAP may set it from when it runs";
-    return `${what} ${shape ? `is a ${shape}` : `matches "${c.value}"`} after step ${p.step} (not "${p.value}": ${why})`;
+  const shape = c.op === "matches" ? (p.value !== undefined ? shapeOf(p.value) : shapeOfPattern(String(c.value))) : undefined;
+  if (c.op === "matches" && (p.value !== undefined || shape)) {
+    const why = !shape ? "no step typed its date or time, and SAP may set it from when it runs" : `no step typed it${c.check === "field" ? " there" : ""}, and SAP may set it from the ${shape === "date" ? "day" : "time"} it runs`;
+    const was = p.value !== undefined && said(p.value) !== MASKED ? `not "${p.value}": ` : "";
+    return `${what} ${shape ? `is a ${shape}` : `matches "${c.value}"`} after step ${p.step} (${was}${why})`;
   }
   const verb = c.op === "equals" ? "is" : c.op === "contains" ? "contains" : "matches";
-  return `${what} ${verb} "${c.value}" after step ${p.step}`;
+  return `${what} ${verb} "${typeof c.value === "string" && c.op !== "matches" ? said(c.value) : c.value}" after step ${p.step}`;
 }
 
 /** The numbered list of a recording's proposals. */

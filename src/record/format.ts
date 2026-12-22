@@ -264,6 +264,15 @@ export function maskTest(given: SapTest): SapTest {
   m.json(given);
   const t = structuredClone(given);
   const hidden = (v: unknown) => typeof v === "string" && (v.includes(MASKED) || m.hides(v));
+  // A check proposed by a date's shape keeps the date it had (propose.ts): not one of a listed field, which is hidden
+  // wherever else it stands, as the value of its check would be; nor one hidden.
+  for (const p of t.proposed ?? []) {
+    const c = p.expect;
+    if (!c || p.value === undefined || (c.check !== "field" && c.check !== "cell")) continue;
+    const listed = c.check === "field" ? m.listed(c.id, c.label) : m.listedCell(c.id, c.col);
+    if (listed) m.learn(p.value);
+    if (listed || hidden(p.value)) delete p.value;
+  }
   const captured = new Set(t.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
   // One variable per place and value (in memory only): another value typed or checked there has its own (SAP-43 R).
   const names = new Map<string, Map<string, string>>();
@@ -330,7 +339,8 @@ export function maskTest(given: SapTest): SapTest {
     s.expect = s.expect.filter((c) => !(c.op === "matches" && hidden(c.value)));
     for (const c of s.expect) {
       if (c.row) c.row = cells(c.id, c.row);
-      if (typeof c.value !== "string" || isVariable(c.value)) continue;
+      // A pattern left is a date's shape, or holds nothing hidden: it stays (the masker hides one with a value).
+      if (typeof c.value !== "string" || isVariable(c.value) || c.op === "matches") continue;
       // Two fields under one label (SAP lends a field the label left of it on its row): a variable each.
       const on = c.check === "field" && c.label && c.id ? `${c.label} (${sapName(c.id) || c.id})` : c.label || c.id || "the screen";
       if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${on}`, c.value)}}`;

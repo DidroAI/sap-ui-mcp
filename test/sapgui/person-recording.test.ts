@@ -212,7 +212,7 @@ describe("a person recording in SAP GUI", () => {
     w.person({ do: "key", key: 0 }, line("wnd[0]", "sendVKey 0"));
     const { text } = await recorder.stop();
     const tomorrow = dayAfter(1);
-    expect(text).toContain(`field "Req. deliv.date" (ZORD-KETDAT) is a date after step 3 (not "${tomorrow}": no step typed it, and SAP may set it from the day it runs)`);
+    expect(text).toContain(`field "Req. deliv.date" (ZORD-KETDAT) is a date after step 3 (not "${tomorrow}": no step typed it there, and SAP may set it from the day it runs)`);
     expect(text).not.toContain(`is "${tomorrow}"`);
     await recorder.accept("dated", "all");
     const t = await recorder.load("dated");

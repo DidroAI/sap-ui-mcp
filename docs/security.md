@@ -196,7 +196,9 @@ Names stay: a field's label, a column title and its tooltip, a button.
 value as a variable with no value, which a replay asks for
 (`--var masked=...`), as for a password: one variable per value, so two
 values typed into one field are `${masked}` and `${masked_2}`. A listed field
-cleared stays an empty value: there is nothing to hide or ask for. An action whose value holds
+cleared stays an empty value: there is nothing to hide or ask for. A check of
+a listed field by a date's or a time's shape (`^\d{2}\.\d{2}\.\d{4}$`, as
+proposed at Stop) holds no value and stays as it is. An action whose value holds
 `[masked]` is refused on every surface, by the server, a replay and the SDK,
 with a list or without.
 

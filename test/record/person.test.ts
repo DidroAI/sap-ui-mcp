@@ -1158,8 +1158,8 @@ describe("checks proposed at Stop (SAP-225)", () => {
       ["Req. deliv.date", "matches", "^\\d{2}\\.\\d{2}\\.\\d{4}$", "23.12.2026"],
       ["PO date", "equals", "20.12.2026", undefined],
     ]);
-    expect(proposalText(fields[3] as Proposal)).toBe('field "Req. deliv.date" (ZORD-KETDAT) is a date after step 2 (not "23.12.2026": no step typed it, and SAP may set it from the day it runs)');
-    expect(proposalText(fields[1] as Proposal)).toBe('field "Time" (ZORD-ERZET) is a time after step 2 (not "12:51:03": no step typed it, and SAP may set it from the time it runs)');
+    expect(proposalText(fields[3] as Proposal)).toBe('field "Req. deliv.date" (ZORD-KETDAT) is a date after step 2 (not "23.12.2026": no step typed it there, and SAP may set it from the day it runs)');
+    expect(proposalText(fields[1] as Proposal)).toBe('field "Time" (ZORD-ERZET) is a time after step 2 (not "12:51:03": no step typed it there, and SAP may set it from the time it runs)');
     expect(proposalText(fields[2] as Proposal)).toBe('field "Valid to" (ZORD-GUEBG) is "31.12.9999" after step 2');
     // The status bar's date as well as its number.
     const status = t.proposed.find((p) => p.expect?.check === "status");
@@ -1174,6 +1174,37 @@ describe("checks proposed at Stop (SAP-225)", () => {
       const one = propose(t, parseScreen(view(shown, "x", "y")), undefined, today).find((p) => p.expect?.label === "Req. deliv.date");
       expect([shown, one?.expect?.op]).toEqual([shown, near ? "matches" : "equals"]);
     }
+  });
+
+  test("a date typed into one field keeps by value that field only: another field SAP fills with the day is checked by its shape (defect R)", async () => {
+    const { propose, acceptProposals } = await import("../../src/record/propose.js");
+    const { parseScreen } = await import("../../src/record/screen.js");
+    const { evaluate } = await import("../../src/record/checks.js");
+    const view = (doc: string) =>
+      ["TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 4001", 'WINDOW wnd[0]  "Create Order: Overview"', `wnd[0]/usr/ctxtZORD-AUDAT  field  Doc. date = "${doc}"  (read-only)`, 'wnd[0]/usr/ctxtZORD-BSTDK  field  PO date = "22.12.2026"'].join("\n");
+    const t: SapTest = {
+      format: FORMAT,
+      name: "s",
+      recorded: { at: "", surface: "sapgui", actor: "person" },
+      start: {},
+      variables: {},
+      // The person types the day into the PO date; SAP fills the document date with it too.
+      steps: [{ action: { do: "set", id: "wnd[0]/usr/ctxtZORD-BSTDK", value: "22.12.2026" } }, { action: { do: "key", key: 0 }, after: { transaction: "ZA01", status: { type: "S", text: "Order of 22.12.2026 checked" } } }],
+    };
+    t.proposed = propose(t, parseScreen(view("22.12.2026")), undefined, new Date("2026-12-22T12:00:00Z"));
+    expect(t.proposed.filter((p) => p.expect?.check === "field").map((p) => [p.expect?.label, p.expect?.op, p.expect?.value])).toEqual([
+      ["Doc. date", "matches", "^\\d{2}\\.\\d{2}\\.\\d{4}$"],
+      ["PO date", "equals", "22.12.2026"],
+    ]);
+    // The status bar's date is the one typed: checked as it is, as before.
+    expect(t.proposed.find((p) => p.expect?.check === "status")?.expect).toEqual({ check: "status", op: "contains", value: "Order of 22.12.2026 checked" });
+    // Accepted, both pass the next day: SAP's date moved on, the replay types the PO date it recorded.
+    acceptProposals(t, "all");
+    const next = parseScreen(view("23.12.2026"));
+    expect((t.steps[1]?.expect ?? []).filter((c) => c.check === "field").map((c) => [c.label, evaluate(next, c, {}).ok])).toEqual([
+      ["Doc. date", true],
+      ["PO date", true],
+    ]);
   });
 
   test("SAP_MASK_FIELDS set after the recording: a field under a listed label is in no file or export (defect Q)", async () => {

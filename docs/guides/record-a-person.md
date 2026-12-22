@@ -159,12 +159,15 @@ checks from what the recording saw:
 - up to five labelled fields with a value on the last screen, read-only
   ones first.
 
-A date near the day of the recording that no step typed, and a time of day,
-are proposed by their shape, not as recorded: SAP may set them from the day
-and time it runs (a requested delivery date, a document date). The proposal
-says so, for example `field "Req. deliv.date" (RV45A-KETDAT) is a date after
-step 8 (not "23.12.2026": no step typed it, and SAP may set it from the day
-it runs)`. Accepted, the check passes on any later day.
+A date near the day of the recording that no step typed into that field,
+and a time of day, are proposed by their shape, not as recorded: SAP may set
+them from the day and time it runs (a requested delivery date, a document
+date). The proposal says so, for example `field "Req. deliv.date"
+(RV45A-KETDAT) is a date after step 8 (not "23.12.2026": no step typed it
+there, and SAP may set it from the day it runs)`. Accepted, the check passes
+on any later day. A date typed into a field is checked there as typed: the
+replay types it again. With `SAP_MASK_FIELDS` set after the recording, the
+proposal of a listed field leaves its date out.
 
 A value with a password or a secret in it is never proposed. Proposals are
 saved in the file under `proposed`, and are not checks until you accept
