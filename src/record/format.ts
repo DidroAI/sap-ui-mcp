@@ -310,7 +310,7 @@ export function maskTest(given: SapTest): SapTest {
           // The parameter's value in the address as recorded (its nth, for a parameter given twice): a variable per value.
           const nth = seen.get(param ?? "") ?? 0;
           seen.set(param ?? "", nth + 1);
-          const value = param ? [...given.matchAll(new RegExp(`(?:^|[?&(,/])${param.replace(/[.]/g, "\\.")}='?([^'&,)]*)`, "g"))][nth]?.[1] : undefined;
+          const value = param ? [...given.matchAll(new RegExp(`(?:^|[?&(,/])${reEscape(param)}='?([^'&,)]*)`, "g"))][nth]?.[1] : undefined;
           return `\${${variable(`the ${param ?? "address"} of the app opened`, value ?? given)}}`;
         });
         delete s.code;
