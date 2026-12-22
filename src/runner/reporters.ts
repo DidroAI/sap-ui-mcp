@@ -13,7 +13,8 @@ import { renderTraceHtml, type TraceFailure } from "../trace/html.js";
 import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseTest } from "../record/format.js";
 import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
@@ -57,35 +58,66 @@ export function driftLines(r: TestResult): string[] {
   return [`drift: step ${d.step ? `"${d.step}"` : "(outside any sap.step)"}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1} ${d.code} (${d.phase})`, `lock: ${d.lock}`];
 }
 
-/** The line of the stack that is in the test's file, if any: where it failed. */
-export function failedAt(r: TestResult, rootDir: string): string | undefined {
-  const file = r.file.split("/").join(sep);
-  const line = r.error?.stack?.split("\n").find((l) => l.includes(file));
-  const at = line === undefined ? undefined : stackPlace(line);
-  if (!at) return undefined;
-  const rel = relative(rootDir, at);
-  if (!rel.startsWith("..")) return rel;
-  // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
-  // or a short name (Windows: RUNNER~1); the native realpath resolves both.
-  try {
-    const real = relative(realpathSync.native(rootDir), at);
-    return real.startsWith("..") ? rel : real;
-  } catch {
-    return rel;
+const WINDOWS = process.platform === "win32";
+
+/**
+ * The line of the stack that is in the test's file, if any: where it failed, relative to `rootDir`, or the whole path
+ * on another drive. `windows`: read the paths as Windows'.
+ */
+export function failedAt(r: TestResult, rootDir: string, windows = WINDOWS): string | undefined {
+  const p = windows ? win32 : posix;
+  const file = p.normalize(r.file);
+  const whole = p.resolve(rootDir, file);
+  // Windows' paths: either case, and "/" or "\".
+  const same = windows ? (a: string, b: string) => a.toLowerCase() === b.toLowerCase() : (a: string, b: string) => a === b;
+  for (const line of r.error?.stack?.split("\n") ?? []) {
+    const place = placeOf(line, windows);
+    if (!place) continue;
+    const path = p.normalize(place.path);
+    if (!same(path, whole) && !same(path.slice(-file.length - 1), p.sep + file)) continue;
+    const rel = p.relative(rootDir, path);
+    if (!rel.startsWith("..")) return rel + place.at;
+    // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
+    // or a short name (Windows: RUNNER~1); the native realpath resolves both.
+    try {
+      const real = p.relative(realpathSync.native(rootDir), path);
+      return (real.startsWith("..") ? rel : real) + place.at;
+    } catch {
+      return rel + place.at;
+    }
   }
+  return undefined;
 }
 
 /**
- * "    at fn (file:///x/a.sap.ts:5:60)" or "    at /x/a.sap.ts:5:60" -> "/x/a.sap.ts:5:60".
- * Cut with lastIndexOf, not one regex over the line: that is slow on a long line that does not end in a place.
+ * "    at fn (file:///x/a.sap.ts:5:60)" or "    at /x/a.sap.ts:5:60" -> "/x/a.sap.ts:5:60". A file URL (Node names ES
+ * modules by theirs) becomes a path, of Windows with `windows`: "file:///C:/my%20x/a.sap.ts?q" -> "C:\my x\a.sap.ts".
  */
-export function stackPlace(line: string): string | undefined {
+export function stackPlace(line: string, windows = WINDOWS): string | undefined {
+  const place = placeOf(line, windows);
+  return place && place.path + place.at;
+}
+
+/** Cut with lastIndexOf, not one regex over the line: that is slow on a long line that does not end in a place. */
+function placeOf(line: string, windows: boolean): { path: string; at: string } | undefined {
   const t = line.trim().replace(/\)$/, "");
-  const place = t
-    .slice(t.lastIndexOf("(") + 1)
-    .replace(/^at /, "")
-    .replace(/^file:\/\//, "");
-  return /:\d+:\d+$/.test(place) ? place : undefined;
+  const place = t.slice(t.lastIndexOf("(") + 1).replace(/^at /, "");
+  const at = /:\d+:\d+$/.exec(place);
+  if (!at) return undefined;
+  const path = place.slice(0, at.index);
+  return { path: path.startsWith("file://") ? fromFileUrl(path, windows) : path, at: at[0] };
+}
+
+function fromFileUrl(href: string, windows: boolean): string {
+  try {
+    const url = new URL(href);
+    url.search = "";
+    url.hash = "";
+    return fileURLToPath(url, { windows });
+  } catch {
+    // Not a path on this system ("file:///tmp/x" on Windows): as written.
+    return href.slice("file://".length);
+  }
 }
 
 /** The failures, numbered, then the counts. */
