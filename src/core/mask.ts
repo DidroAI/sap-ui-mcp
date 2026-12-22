@@ -103,6 +103,12 @@ export function refusePlaceholder(action: object): void {
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * A check's pattern of digits by their count and the marks between them, no letter or digit of its own: a date's or a
+ * time's shape (`^\d{2}\.\d{2}\.\d{4}$`, record/propose.ts). It holds no value.
+ */
+const SHAPE = /^\^?(?:\\d(?:\{\d+\})?|\\[./: -]|[/: -])+\$?$/;
+
 /** SAP GUI's type prefixes of a field id: "txtQ0008-BET01" is the field Q0008-BET01. */
 const TYPE_PREFIX = /^(?:txt|ctxt|cmb|chk|rad|lbl|pwd|cntl|tbl|btn)(?=[A-Z0-9_/])/i;
 
@@ -354,7 +360,9 @@ export class Masker {
       hid = true;
     };
     const id = typeof a.id === "string" ? a.id : undefined;
-    if (this.listedId(id) || (typeof a.label === "string" && this.listedLabel(a.label)) || this.listedCell(id, a.col)) for (const k of ["value", "key"]) hide(out, k);
+    // A check of a listed field by a date's shape: no value to hide or learn (one learned would drop every such check).
+    const shape = a.op === "matches" && typeof a.value === "string" && SHAPE.test(a.value);
+    if (!shape && (this.listedId(id) || (typeof a.label === "string" && this.listedLabel(a.label)) || this.listedCell(id, a.col))) for (const k of ["value", "key"]) hide(out, k);
     // open's key by its properties: {"Employee":"1001"}.
     if (a.key && typeof a.key === "object" && !Array.isArray(a.key)) {
       const key = { ...(a.key as Record<string, unknown>) };

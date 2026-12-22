@@ -17,6 +17,7 @@ import { captureValue } from "../../src/record/checks.js";
 import { checksCommand } from "../../src/record/cli.js";
 import { exportTest } from "../../src/record/export/index.js";
 import { actionWith, FORMAT, inputsOf, maskTest, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { proposalText } from "../../src/record/propose.js";
 import { Recorder, recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { workflowEnv } from "../../src/runner/isolated-workflow.js";
@@ -185,6 +186,49 @@ describe("recordings", () => {
     expect(identity({ do: "combo", id: "cmbVBAK-NETWR", key: "Z030" })).not.toContain("Z030");
   });
 
+  test("a check's pattern that is only a date's or a time's shape holds no value: kept and not learned; a pattern with a value is hidden", () => {
+    const k = useMasker({ SAP_MASK_FIELDS: "Req. deliv.date" });
+    const id = "wnd[0]/usr/ctxtZORD-KETDAT";
+    const shapes = ["^\\d{2}\\.\\d{2}\\.\\d{4}$", "^\\d{4}-\\d{2}-\\d{2}$", "^\\d{2}/\\d{2}/\\d{4}$", "^\\d{2}:\\d{2}:\\d{2}$", "^\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}$"];
+    for (const value of shapes) {
+      const c = { check: "field", id, label: "Req. deliv.date", op: "matches", value };
+      expect(k.json(c)).toEqual(c);
+      expect(k.hides(value)).toBe(false);
+    }
+    // A pattern with a part of the value: hidden and learned, as the value of an "equals" check.
+    expect(k.json({ check: "field", id, label: "Req. deliv.date", op: "matches", value: "^23\\.12\\.\\d{4}$" }).value).toBe(MASKED);
+    expect(k.hides("^23\\.12\\.\\d{4}$")).toBe(true);
+    expect(k.json({ check: "field", id, label: "Req. deliv.date", op: "equals", value: "23.12.2026" }).value).toBe(MASKED);
+    // In a file: a shape check stays, on the listed field and on another (it was dropped with the other); a value
+    // becomes a variable.
+    const t = maskTest(
+      recording({
+        steps: [
+          {
+            action: { do: "key", key: 0 },
+            expect: [
+              { check: "field", id, label: "Req. deliv.date", op: "matches", value: shapes[0] as string },
+              { check: "field", id: "wnd[0]/usr/ctxtZORD-AUDAT", label: "Doc. date", op: "matches", value: shapes[0] as string },
+              { check: "field", id, label: "Req. deliv.date", op: "equals", value: "24.12.2026" },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(t.steps[0]?.expect?.map((c) => [c.label, c.op, c.value])).toEqual([
+      ["Req. deliv.date", "matches", shapes[0]],
+      ["Doc. date", "matches", shapes[0]],
+      ["Req. deliv.date", "equals", "${masked}"],
+    ]);
+    expect(Object.keys(t.variables)).toEqual(["masked"]);
+    // A proposal of a file written before the list: the listed field's value is not said, and is hidden elsewhere.
+    const proposal = { step: 1, expect: { check: "field" as const, id, label: "Req. deliv.date", op: "equals" as const, value: "25.12.2026" } };
+    expect(proposalText(proposal)).toBe(`field "Req. deliv.date" (ZORD-KETDAT) is "${MASKED}" after step 1`);
+    expect(k.text("delivery on 25.12.2026")).toBe(`delivery on ${MASKED}`);
+    useMasker({});
+    expect(proposalText(proposal)).toBe('field "Req. deliv.date" (ZORD-KETDAT) is "25.12.2026" after step 1');
+  });
+
   test("no step screenshot when only the full view has the field (a popup in front)", async () => {
     const lines = Array.from({ length: 8 }, (_, i) => `wnd[0]/usr/txtA-F${i}  field  Field ${i} = "v${i}"  (read-only)`);
     const full = [HEAD, 'WINDOW wnd[0]  "Order"', ...lines, 'wnd[0]/usr/txtVBAK-NETWR  field  Net value = "2.880,00"  (read-only)', 'WINDOW wnd[1]  "Note"', "wnd[1]/tbar[0]/btn[0]  button  Continue"].join("\n");
@@ -244,6 +288,25 @@ describe("recordings", () => {
     const k = m("PurchaseOrder");
     expect(k.action({ do: "open", app: "#PO-manage&/C_PO(PurchaseOrder='45%2F1',IsActiveEntity=true)" })).toEqual({ do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${MASKED}',IsActiveEntity=true)` });
     expect(k.text("order 45/1")).toBe(`order ${MASKED}`);
+  });
+
+  test("apps opened with different keys are a variable each; a key opened again keeps its own (SAP-43 R)", () => {
+    useMasker({ SAP_MASK_FIELDS: "PurchaseOrder" });
+    const route = (n: string) => ({ action: { do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${n}',IsActiveEntity=true)` } });
+    const t = maskTest(
+      recording({
+        steps: [route("4500000001"), route("4500000002"), route("4500000001"), { action: { do: "open", app: "#PO-manage", key: { PurchaseOrder: "4500000002" } } }, { action: { do: "open", app: "#PO-manage?PurchaseOrder=4500000003&PurchaseOrder=4500000001" } }],
+      }),
+    );
+    expect(t.steps.map((s) => s.action?.app)).toEqual([
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked_2}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage",
+      "#PO-manage?PurchaseOrder=${masked_3}&PurchaseOrder=${masked}",
+    ]);
+    expect(t.steps[3]?.action?.key).toEqual({ PurchaseOrder: "${masked_2}" });
+    expect(JSON.stringify(t)).not.toMatch(/450000000/);
   });
 });
 

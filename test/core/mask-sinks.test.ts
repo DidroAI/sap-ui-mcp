@@ -5,7 +5,7 @@
  * replay's (printed result, JUnit) are below. Every value is made up.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -16,8 +16,11 @@ import { Masker, MASKED, parseMaskFields, resetMasker, useMasker } from "../../s
 import type { Action, Assessment, Surface } from "../../src/core/types.js";
 import { Ledger } from "../../src/ledger.js";
 import { TARGET_NAMES } from "../../src/record/export/index.js";
-import { replayCommand } from "../../src/record/cli.js";
+import { checksCommand, replayCommand } from "../../src/record/cli.js";
+import { FORMAT, parseTest, type SapTest, serializeTest, type Step } from "../../src/record/format.js";
+import { propose } from "../../src/record/propose.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
+import { parseScreen } from "../../src/record/screen.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { writeLibrary } from "../../src/cli/library.js";
 import { showTraceCommand, traceCommand } from "../../src/trace/cli.js";
@@ -339,14 +342,14 @@ describe("recording, then replay (defect C)", () => {
     await s.call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
     await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-4455-Z" } });
     const cleared = await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "" } });
-    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-6677-W" } });
+    await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "TYPED-4455-Z" } });
     await s.call("sap_record", { op: "stop" });
     const file = join(s.dir, "rec", "cleared.saptest.json");
     const t = JSON.parse(await readFile(file, "utf8"));
     expect(t.steps.slice(1).map((x: { action: Action }) => x.action.value)).toEqual(["${masked}", "", "${masked}"]);
     expect(Object.keys(t.variables)).toEqual(["masked"]);
     const text = await readFile(file, "utf8");
-    for (const v of ["TYPED-4455-Z", "TYPED-6677-W"]) expect(text.includes(v)).toBe(false);
+    expect(text.includes("TYPED-4455-Z")).toBe(false);
     // The replay asks for that one value, types it, clears the field and types it again.
     const fake = new FakeSap("sapgui");
     const out: string[] = [];
@@ -355,6 +358,49 @@ describe("recording, then replay (defect C)", () => {
     expect(out.join("\n")).not.toContain("TYPED-9999-Q");
     // The answer's code says what was typed: nothing. The field's line on the screen stays hidden, empty or not.
     expect(cleared.text).toContain('sap.set("ctxtZORD-KUNNR", "")');
+  });
+
+  test("two values typed into one listed field are a variable each; one value typed twice stays one (defect R)", async () => {
+    const s = await serverOn(CASES[0] as Case);
+    await s.call("sap_record", { op: "start", name: "two values" });
+    await s.call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    // As a filter and its exclusion: two values of one field, then the first again.
+    for (const value of ["=TYPED-1730-A", "!=TYPED-1730-B", "=TYPED-1730-A"]) await s.call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value } });
+    await s.call("sap_record", { op: "stop" });
+    const file = join(s.dir, "rec", "two-values.saptest.json");
+    const text = await readFile(file, "utf8");
+    const t = JSON.parse(text);
+    expect(t.steps.slice(1).map((x: { action: Action }) => x.action.value)).toEqual(["${masked}", "${masked_2}", "${masked}"]);
+    expect(Object.keys(t.variables)).toEqual(["masked", "masked_2"]);
+    expect(text).not.toMatch(/TYPED-1730/);
+    for (const said of s.said) expect(said).not.toMatch(/TYPED-1730/);
+    const run = async (...vars: string[]) => {
+      const fake = new FakeSap("sapgui");
+      const out: string[] = [];
+      const code = await replayCommand([file, ...vars.flatMap((v) => ["--var", v])], [fake], policyFromEnv({ SAP_WRITE: "off" }), (l) => out.push(l), undefined, join(s.dir, "state"));
+      return { code, out: out.join("\n"), typed: fake.acts.filter((a) => a.do === "set").map((a) => a.value) };
+    };
+    // The replay types each value where it was typed, and asks for both.
+    const both = await run("masked==GIVEN-1", "masked_2=!=GIVEN-2");
+    expect({ code: both.code, typed: both.typed }).toEqual({ code: 0, typed: ["=GIVEN-1", "!=GIVEN-2", "=GIVEN-1"] });
+    const one = await run("masked==GIVEN-1");
+    expect({ code: one.code, typed: one.typed }).toEqual({ code: 1, typed: [] });
+    expect(one.out).toContain("masked_2");
+  });
+
+  test("set after the recording, the list makes each value of a field its own variable, typed or checked (defect R)", async () => {
+    const steps: Step[] = ["=TYPED-1730-A", "!=TYPED-1730-B", "=TYPED-1730-A"].map((value, i) => ({
+      action: { do: "set", id: "wnd[0]/usr/ctxtZORD-KUNNR", value },
+      target: { id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer" },
+      expect: [{ check: "field", id: "wnd[0]/usr/ctxtZORD-KUNNR", label: "Customer", op: "equals", value: ["CUST-A-1", "CUST-B-2", "CUST-A-1"][i] as string }],
+    }));
+    const t: SapTest = { format: FORMAT, name: "later", recorded: { at: "", surface: "sapgui" }, start: {}, variables: {}, steps };
+    useMasker({ SAP_MASK_FIELDS: "Customer" });
+    const text = serializeTest(t);
+    expect(text).not.toMatch(/TYPED-1730|CUST-[AB]/);
+    const back = parseTest(text);
+    expect(back.steps.map((x) => x.action?.value)).toEqual(["${masked}", "${masked_3}", "${masked}"]);
+    expect(back.steps.map((x) => x.expect?.[0]?.value)).toEqual(["${masked_2}", "${masked_4}", "${masked_2}"]);
   });
 });
 
@@ -386,6 +432,57 @@ describe("files read back: a trace written before the list", () => {
       expect(text).not.toContain(c.shown);
       expect(text).not.toContain(c.typed);
     }
+  });
+
+  test("a person recording's checks proposed by a date's shape: the date of a listed field is in no file, answer or page", async () => {
+    // Recorded on 2026-12-22 without the list: SAP filled both dates from that day, the status bar repeats one.
+    const view = [
+      "TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 4001",
+      'WINDOW wnd[0]  "Create Order: Overview"',
+      'wnd[0]/usr/ctxtZORD-AUDAT  field  Doc. date = "22.12.2026"  (read-only)',
+      'wnd[0]/usr/ctxtZORD-KUNNR  field  Customer = "2200"  (read-only)',
+      'wnd[0]/usr/ctxtZORD-KETDAT  field  Req. deliv.date = "23.12.2026"',
+    ].join("\n");
+    const t: SapTest = { format: FORMAT, name: "dated", recorded: { at: "2026-12-22T12:00:00Z", surface: "sapgui", actor: "person" }, start: {}, variables: {}, steps: [{ action: { do: "key", key: 0 }, after: { transaction: "ZA01", status: { type: "S", text: "Delivery on 23.12.2026" } } }] };
+    t.proposed = propose(t, parseScreen(view), undefined, new Date("2026-12-22T12:00:00Z"));
+    const raw = JSON.stringify(t, null, 2);
+    const customer = t.proposed.findIndex((p) => p.expect?.label === "Customer") + 1;
+    const read = async (list: string) => {
+      const s = await serverOn(CASES[0] as Case, list);
+      const file = join(s.dir, "rec", "dated.saptest.json");
+      const out: string[] = [];
+      const said: string[] = [];
+      // Each sink reads the file as it was written, before the list.
+      await mkdir(join(s.dir, "rec"), { recursive: true });
+      await writeFile(file, raw);
+      await checksCommand([file], (l) => out.push(l));
+      const lib = await writeLibrary(join(s.dir, "rec"), join(s.dir, "state"));
+      said.push(await readFile(lib.page, "utf8"), await allText(join(s.dir, "state", "library")));
+      await writeFile(file, raw);
+      await checksCommand([file, "--accept", String(customer)], (l) => out.push(l));
+      said.push(await readFile(file, "utf8"));
+      await writeFile(file, raw);
+      await s.call("sap_record", { op: "assert", name: "dated", accept: "all" });
+      said.push(...s.said);
+      const accepted = parseTest(await readFile(file, "utf8"));
+      said.push(JSON.stringify(accepted));
+      return { out: out.join("\n"), said: said.join("\n"), checks: (accepted.steps[0]?.expect ?? []).filter((c) => c.check === "field").map((c) => [c.label, c.op, c.value]) };
+    };
+    const shape = "^\\d{2}\\.\\d{2}\\.\\d{4}$";
+    const plain = await read("");
+    expect(plain.out).toContain('field "Req. deliv.date" (ZORD-KETDAT) is a date after step 1 (not "23.12.2026": no step typed it there, and SAP may set it from the day it runs)');
+    expect(plain.said).toContain("23.12.2026");
+    expect(plain.checks).toEqual([
+      ["Doc. date", "matches", shape],
+      ["Customer", "equals", "2200"],
+      ["Req. deliv.date", "matches", shape],
+    ]);
+    const masked = await read("Req. deliv.date");
+    for (const text of [masked.out, masked.said]) expect(text).not.toContain("23.12.2026");
+    expect(masked.out).toContain('field "Req. deliv.date" (ZORD-KETDAT) is a date after step 1 (no step typed it there, and SAP may set it from the day it runs)');
+    // The unlisted date stays readable, and every check is kept: a shape holds no value.
+    expect(masked.out).toContain('(not "22.12.2026"');
+    expect(masked.checks).toEqual(plain.checks);
   });
 });
 
