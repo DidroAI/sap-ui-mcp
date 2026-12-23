@@ -512,9 +512,12 @@ export interface LaunchpadApp {
  * a semantic object, the only app, or its only "manage", or its only "display" app; else the one app of that exact
  * title; else for a transaction code (`tcode`), the one tile that starts it, else Shell-startGUI with it when the
  * launchpad can open that and no app matches the word (else offered among the apps). `gui` false: the launchpad
- * cannot start the code with Shell-startGUI. `searched`: the catalogs were read. Runs in the browser: it uses nothing from outside itself.
+ * cannot start the code with Shell-startGUI. `searched`: the catalogs were read. `apps` names an address once: a tile
+ * under a second title opens the same app (0.9.0 open-ended set: 10 of the 19 lists named an address twice, 11 of
+ * their 95 entries). `more`: how many more apps have those words than `apps` names. Runs in the browser: it uses nothing from
+ * outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false; searched?: true }> {
+export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; more?: number; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false; searched?: true }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -673,12 +676,19 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   const sameApp = a.hash && !/[?&]/.test(a.hash) ? one(live(checked.filter((i) => base(i).toLowerCase() === a.hash?.toLowerCase()))) : undefined;
   const liveObjects = live(objects);
   let pick = sameApp ?? one(liveObjects) ?? one(liveObjects.filter((i) => /-manage(?:[?&]|$)/.test(i))) ?? one(liveObjects.filter((i) => /-display(?:[?&]|$)/.test(i))) ?? one(live([...exact])) ?? one(live([...byTcode.keys()]));
-  const apps = candidates
+  // An answer names each address once, under the first of its titles (a tile's second title: "Manage Free Goods
+  // (Sales)" and "Manage Free Goods - Sales" open the same). Only the list: what is picked above is judged on every
+  // entry, as before. Tiles that pass other parameters are other addresses, and stay.
+  const distinct = candidates.filter((x, i) => candidates.findIndex((y) => y.intent === x.intent) === i);
+  const apps = distinct
     .filter((x) => startable.has(x.intent))
     .slice(0, 5)
     // A long intent is named by its title when an open by that title picks it: the title names it alone, is no
     // semantic object, and the app is no Shell- tile.
     .map((x) => (x.intent.length > 100 && pickable(x.intent) && titles.get(norm(x.title))?.size === 1 && !sos.has(norm(x.title).replace(/[\s_]+/g, "")) ? { ...x, open: x.title } : x));
+  // The apps with those words that the answer does not name. What the launchpad says it cannot open is not counted;
+  // what it was not asked about (past the first 10) is.
+  const more = distinct.filter((x) => startable.has(x.intent) || !checked.includes(x.intent)).length - apps.length;
   // A transaction code no tile starts: Shell-startGUI with it, which the launchpad allows for any code (it does not
   // check the transaction exists). Picked only when nothing of the catalogs matches the word ("MRP" can be words of
   // titles); else offered beside the apps. `gui` false: the launchpad cannot start it so.
@@ -690,7 +700,7 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     if (gui && !scored.some((x) => x.every)) pick = address;
     else if (gui) apps.push({ title: `transaction ${a.tcode} in Web GUI`, intent: address });
   }
-  return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}), searched: true };
+  return { ...(ok === undefined ? {} : { ok }), apps, ...(more > 0 ? { more } : {}), ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}), searched: true };
 }
 
 /** What SAP's browser dialog says for a Shell-startGUI code that is no transaction ("Invalid transaction code X ... (rc=1)"). */
@@ -797,6 +807,12 @@ export function openDialogText(app: string, dialogs: string[]): string {
     : " Look at the screen, then choose another app.";
   return `open ${app}: SAP answered in a browser dialog ${said} (closed by the server), and nothing was opened.${instead}`;
 }
+
+/** After the apps a guessed intent's words name: the way to the app when it is none of them. */
+const NOT_LISTED = 'If none is the app, search by words of its title ({"do":"open","app":"<words>"}), not by another intent.';
+
+/** " (the 5 closest of 23)", when the catalogs have more apps with those words than the answer names; `how`: what narrows them. */
+const closest = (found: { apps: LaunchpadApp[]; more?: number }, how = ""): string => (found.more ? ` (the ${found.apps.length} closest of ${found.apps.length + found.more}${how})` : "");
 
 /** The apps an answer names: title, subtitle and the open action for each. */
 export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":${JSON.stringify(x.open ?? x.intent)}}`).join("; ");
@@ -2068,7 +2084,7 @@ export class FioriDriver implements Driver {
       if (!app && found?.apps.length) {
         const words = String(action.app).trim();
         const titled = found.apps.some((x) => x.title.toLowerCase() === words.toLowerCase());
-        throw new AppsListed(`Apps ${titled ? "titled" : "with the words"} ${JSON.stringify(words.slice(0, 80))}; nothing was opened: ${appsText(found.apps)}.`);
+        throw new AppsListed(`Apps ${titled ? "titled" : "with the words"} ${JSON.stringify(words.slice(0, 80))}${closest(found, "; more words narrow it")}; nothing was opened: ${appsText(found.apps)}.`);
       }
       if (!app)
         throw new ActionError(
@@ -2089,7 +2105,9 @@ export class FioriDriver implements Driver {
         const params = /\?(.+)$/.exec(app)?.[1];
         const named = params ? `${app.slice(0, app.indexOf("?"))} that takes ${params}` : app;
         const key = params ? ` An object's key goes in "key", not in the address: {"do":"open","app":"<intent>","key":${JSON.stringify(params)}}.` : "";
-        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : ' No app has most of its words: search by the words of the app\'s title ({"do":"open","app":"<words>"} names the apps that have them), or take the intent from a tile or a link.'}${key}`);
+        // With a list, what to do when none of it is the app (0.9.0 open-ended set: after 2 of 13 such lists, and 5 of 16
+        // on M5, the next call guessed another intent; the 4 answers that named the search by words were all followed).
+        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words${closest(found)}: ${appsText(found.apps)}. ${NOT_LISTED}` : ' No app has most of its words: search by the words of the app\'s title ({"do":"open","app":"<words>"} names the apps that have them), or take the intent from a tile or a link.'}${key}`);
       }
       return judged(assessAction(action, undefined), app);
     }

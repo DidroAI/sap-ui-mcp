@@ -528,3 +528,61 @@ export function startScreenNote(action: { do: string }, before: string, view: st
   if (action.do !== "okcode" || !START_SCREEN.test(view) || START_SCREEN.test(before)) return "";
   return 'this is SAP\'s start screen, not SAP Easy Access: {"do":"okcode","value":"/nSMEN"} opens Easy Access';
 }
+
+/** The popup in front of a view: SAP GUI's, Web GUI's or Web Dynpro's last popup window, else a Fiori view's last POPUP. */
+function frontPopup(view: string): { head: string; lines: string[]; fiori: boolean } | undefined {
+  const lines = view.split("\n");
+  const wnd = lines.findLastIndex((l) => /^WINDOW (?:wnd\[[1-9]\d*\]|popup\d+) /.test(l));
+  if (wnd >= 0) {
+    const end = lines.findIndex((l, i) => i > wnd && l.startsWith("WINDOW "));
+    return { head: lines[wnd] ?? "", lines: lines.slice(wnd + 1, end < 0 ? undefined : end), fiori: false };
+  }
+  const at = lines.findLastIndex((l) => l.startsWith("POPUP "));
+  if (at < 0) return undefined;
+  const end = lines.findIndex((l, i) => i > at && !l.startsWith(" "));
+  return { head: lines[at] ?? "", lines: lines.slice(at + 1, end < 0 ? undefined : end), fiori: true };
+}
+
+/**
+ * The control that closes a popup without taking anything, by the id the view writes for it. SAP GUI and Web GUI:
+ * the popup's F12 (btn[12], in any logon language), or the Cancel of a Web GUI value help's own toolbar (btnCLOSE).
+ * Fiori: a dialog's button whose id ends in "cancel", or that says Cancel or Close; a popover has none (it closes
+ * when the agent acts elsewhere). undefined when the popup shows none: SAP's own message ("Information", Continue).
+ */
+function popupCancel(p: { head: string; lines: string[]; fiori: boolean }): string | undefined {
+  if (p.fiori) {
+    if (!/^POPUP \w*Dialog\b/.test(p.head)) return undefined;
+    for (const l of p.lines) {
+      const id = /^\s+\w*Button #(\S+)/.exec(l)?.[1];
+      if (id && (/cancel(?:btn|button)?$/i.test(id) || /"(?:Cancel|Close)"$/.test(l))) return id;
+    }
+    return undefined;
+  }
+  // Not one SAP shows greyed out: a button line's "(greyed out: ...)", a toolbar entry's "Cancel {btn[12]} (F12) (greyed out)".
+  const line = /^(\S*(?:btn\[12\]|btnCLOSE)) {2}button {2}(?!.*\(greyed out\b)/;
+  const entry = /\{((?:wnd\[\d+\]\/)?(?:tbar\[0\]\/)?(?:btn\[12\]|btnCLOSE))\}((?: \([^()]*\))*)/;
+  for (const l of p.lines) {
+    const own = line.exec(l)?.[1];
+    if (own) return own;
+    const m = /^\S+ {2}toolbar {2}/.test(l) ? entry.exec(l) : null;
+    if (m?.[1] && !/\(greyed out\b/.test(m[2] ?? "")) return m[1];
+  }
+  return undefined;
+}
+
+/**
+ * After an f4 that left its popup open in front (a hit list, a search form, a Fiori value help dialog): how to go on,
+ * for the f4's line. 0.9.0 field test: 13 of 15 "behind a popup" failures came right after the agent's own f4; it
+ * had read the values and sent its next step to the window behind. The server closes nothing itself (that changes
+ * the screen): the line names the call that does. "" when the f4 opened no popup, or one that has no Cancel.
+ * `before`: the screen the f4 ran on; `view`: the screen of the answer.
+ */
+export function valueHelpNote(action: { do: string }, before: string, view: string): string {
+  if (action.do !== "f4") return "";
+  const popup = frontPopup(view);
+  if (!popup || popup.head === frontPopup(before)?.head) return "";
+  const close = popupCancel(popup);
+  if (!close) return "";
+  const rows = popup.lines.some((l) => (popup.fiori ? /^\s+(?:\w*Table|\w*List|Tree\w*) #/.test(l) : /^\S+ {2}(?:list|grid|table|tree) {2}/.test(l)));
+  return `its popup stays open: choose ${rows ? "a row " : ""}in it, or close it before any step behind it: {"do":"press","id":${JSON.stringify(close)}}`;
+}
