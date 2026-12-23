@@ -241,7 +241,9 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               if (a.tidy) {
                 const name = a.name ?? last;
                 const tidied = t ?? (name ? await recorder.load(name) : undefined);
-                return tidied ? text(tidyAnswer(tidied)) : fail('code with tidy needs a recording: one that is on, or "name".');
+                if (!tidied) return fail('code with tidy needs a recording: one that is on, or "name".');
+                const { code: tidyCode, notes } = tidyAnswer(tidied);
+                return { content: [...code(tidyCode).content, ...text(notes).content] };
               }
               if (t) return code(exportSapTs(t));
               // No recording: what this server ran on the session, as a draft.
@@ -300,8 +302,9 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                   if (!exists(e)) throw e;
                   return fail(a.to === "sap-ts" ? `${path} exists: a workflow in the library. Update it with sap_workflow_save, or pass "replace": true to write over it.` : `${path} exists and may hold edits. Pass "replace": true to write over it.`);
                 }
-              const shown = out.text.length > SHOWN_MAX ? `${out.text.slice(0, SHOWN_MAX)}\n... (${out.text.length - SHOWN_MAX} more characters in the file)` : out.text;
-              return text(`Written to ${path}\n\n${shown}`);
+              // The code shown is masked as the code it is (an export: maskTest masked it), not as text.
+              const more = out.text.length > SHOWN_MAX ? text(`... (${out.text.length - SHOWN_MAX} more characters in the file)`).content : [];
+              return { content: [...text(`Written to ${path}`).content, asSource({ type: "text" as const, text: out.text.slice(0, SHOWN_MAX) }, out.lang, true), ...more] };
             }
           }
         }),

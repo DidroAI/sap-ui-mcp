@@ -272,7 +272,8 @@ export function maskTest(given: SapTest): SapTest {
   // Every typed value first: it is hidden wherever it stands.
   m.json(given);
   const t = structuredClone(given);
-  const hidden = (v: unknown) => typeof v === "string" && (v.includes(MASKED) || m.hides(v));
+  // A number typed (`"value": 61234`) too: an export writes it as a number, which maskCode leaves as it is.
+  const hidden = (v: unknown) => (typeof v === "string" && (v.includes(MASKED) || m.hides(v))) || (typeof v === "number" && m.hides(String(v)));
   // A check proposed by a date's shape keeps the date it had (propose.ts): not one of a listed field, which is hidden
   // wherever else it stands, as the value of its check would be; nor one hidden.
   for (const p of t.proposed ?? []) {
@@ -352,17 +353,25 @@ export function maskTest(given: SapTest): SapTest {
     }
   }
   // A row's cells, once every variable is known: a hidden one is the variable that holds the same value (the order typed
-  // is the order in the key), else it names no row (record/rows.ts HIDDEN_CELL).
-  const holding = (v: string): string | undefined => {
+  // is the order in the key), else it names no row (record/rows.ts HIDDEN_CELL). A variable holds it by then if the
+  // replay asks for it (a secret above, an input) or a step before captured it; one captured later is still empty there.
+  const capturedBy = new Map<string, number>();
+  t.steps.forEach((s, i) => s.capture?.forEach((c) => capturedBy.has(c.var) || capturedBy.set(c.var, i)));
+  const holding = (v: string, known: (name: string) => boolean): string | undefined => {
     for (const values of names.values()) if (values.has(v)) return values.get(v);
-    return Object.entries(given.variables).find(([k, x]) => v && x.value === v && t.variables[k])?.[0];
+    const name = Object.entries(given.variables).find(([k, x]) => v && x.value === v && t.variables[k] && known(k))?.[0];
+    // Its value is the hidden cell's: the file keeps it no more than the cell.
+    if (name) empty(name);
+    return name;
   };
-  const cells = (id: string | undefined, key: Record<string, string>) =>
-    Object.fromEntries(Object.entries(key).map(([k, v]) => [k, isVariable(v) || !(m.listedCell(id, k) || hidden(v)) ? v : ((n) => (n ? `\${${n}}` : MASKED))(holding(v.trim()))]));
-  for (const s of t.steps) {
-    if (s.row) s.row.key = cells(s.row.table, s.row.key);
-    for (const c of s.expect ?? []) if (c.row) c.row = cells(c.id, c.row);
-  }
+  const cells = (id: string | undefined, key: Record<string, string>, known: (name: string) => boolean) =>
+    Object.fromEntries(Object.entries(key).map(([k, v]) => [k, isVariable(v) || !(m.listedCell(id, k) || hidden(v)) ? v : ((n) => (n ? `\${${n}}` : MASKED))(holding(v.trim(), known))]));
+  t.steps.forEach((s, i) => {
+    const at = (name: string) => capturedBy.get(name) ?? -1;
+    // The row is looked for before the step's captures; its checks are judged after them (replay.ts).
+    if (s.row) s.row.key = cells(s.row.table, s.row.key, (name) => !captured.has(name) || at(name) < i);
+    for (const c of s.expect ?? []) if (c.row) c.row = cells(c.id, c.row, (name) => !captured.has(name) || at(name) <= i);
+  });
   return m.json(t);
 }
 

@@ -201,6 +201,28 @@ describe("code answers", () => {
     expect((await s.call("sap_record", { op: "status" })).text.includes("sap-ui-automation/test")).toBe(false);
   });
 
+  test("sap_record's export shows the code it wrote, and its tidy code is code: masked as code, not as text", async () => {
+    const c = CASES[0] as Case;
+    const s = await serverOn(c);
+    await s.call("sap_record", { op: "start", name: "masked" });
+    for (const step of c.steps) await s.call("sap_act", { action: step });
+    expect((await s.call("sap_record", { op: "stop" })).error).toBe(false);
+    for (const w of ["test", "expect", "session", "Error", "100"]) s.mask.learn(w);
+    for (const to of TARGET_NAMES) {
+      const { error, text } = await s.call("sap_record", { op: "export", name: "masked", to, replace: true });
+      expect({ to, error }).toEqual({ to, error: false });
+      const file = (/^Written to (.+)$/m.exec(text)?.[1] ?? "").trim();
+      // What the answer shows is what the file holds (its start, for a long one).
+      const shown = text.slice(text.indexOf("\n") + 1).replace(/\n\.\.\. \(\d+ more characters in the file\)$/, "");
+      expect({ to, shown: shown.length > 100 && (await readFile(file, "utf8")).startsWith(shown) }).toEqual({ to, shown: true });
+    }
+    const tidy = await s.call("sap_record", { op: "code", tidy: true, name: "masked" });
+    expect(tidy.error).toBe(false);
+    expect(tidy.text).toContain('import { expect, test } from "sap-ui-automation/test";');
+    expect(tidy.text).toContain("Changes (tidy):");
+    expect(tidy.text.includes(c.typed)).toBe(false);
+  });
+
   test("sap_library's source is masked as code", async () => {
     const before = process.env.SAP_CODE_TOOLS;
     process.env.SAP_CODE_TOOLS = "on";
@@ -209,12 +231,14 @@ describe("code answers", () => {
       s.mask.learn("test");
       s.mask.learn("CUST-7781-X");
       await mkdir(join(s.dir, "rec"), { recursive: true });
-      const src = 'import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {\n  await sap.set("ctxtZORD-KUNNR", "TYPED-4455-Z");\n  await expect(sap.status()).toContainText("CUST-7781-X");\n});\n';
+      const src = 'import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {\n  await sap.set("ctxtZORD-KUNNR", "TYPED-4455-Z");\n  await expect(sap.status()).toContainText("CUST-7781-X");\n  await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue(/^CUST-7781-X$/);\n});\n';
       await writeFile(join(s.dir, "rec", "lookup.sap.ts"), src);
       const { text } = await s.call("sap_library", { name: "lookup" });
       expect(text).toContain('import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {');
       expect(text).toContain(`sap.set("ctxtZORD-KUNNR", "${MASKED}")`);
       expect(text).toContain(`toContainText("${MASKED}")`);
+      expect(text).toContain(`toHaveValue(/^${MASKED}$/)`);
+      expect(text.includes("CUST-7781-X")).toBe(false);
     } finally {
       if (before === undefined) delete process.env.SAP_CODE_TOOLS;
       else process.env.SAP_CODE_TOOLS = before;

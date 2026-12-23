@@ -7,7 +7,7 @@
  * An entry names a field by its DDIC name (`PA0008-BETRG`, or the field alone, `BETRG`), its screen id or
  * handle (`txtQ0008-BET01`, a Fiori id or a part of it between `::`), its label (`Annual Salary`) or a table or
  * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count: the
- * label "Net Value" names Fiori's property `NetValue` too.
+ * label "Net Value" names Fiori's property `NetValue` too; a blank beside `*` does ("Net *" is no "Network").
  *
  * Masking runs on what goes out, never on what the guard reads: a driver's `look` and `assess` are unchanged, so
  * every verdict is the same with and without the list (test/guard/mask.test.ts). The masker:
@@ -176,8 +176,9 @@ export class Masker {
   constructor(readonly entries: readonly string[]) {
     const glob = (e: string) => new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i");
     for (const e of entries) {
-      const j = e.replaceAll(" ", "");
-      if (e.includes("*")) (this.globs.push(glob(e)), this.joinedGlobs.push(glob(j)));
+      // A blank goes only between two other characters: "* Value" stays a label that ends in " Value", not every "::Value".
+      const j = e.replace(/(?<=[^*\s]) +(?=[^*\s])/g, "");
+      if (e.includes("*")) (this.globs.push(glob(e)), j !== e && this.joinedGlobs.push(glob(j)));
       else (this.exact.add(e), this.joined.add(j));
       const dash = e.lastIndexOf("-");
       if (dash > 0 && !e.includes(" ")) this.fields.add(e.slice(dash + 1));
@@ -299,16 +300,21 @@ export class Masker {
   /**
    * The text with every learned value hidden, as a whole word (not inside a longer number or word). In a caption only
    * values with a digit or of several words: a one-word value ("Complete") is also a word of field names ("Complete dlv.").
+   * `code`: a text of code, where "_" and "$" join a one-word value without a digit to the word beside it (CODE_WORD).
    */
-  private hideLearned(text: string, caption = false, spare = true, word = WORD): string {
+  private hideLearned(text: string, caption = false, spare = true, code = false): string {
     if (!this.learned.size || text.length < LEARN_MIN) return text;
     let out = "";
     let from = 0;
     let places: [number, number][] | undefined;
     for (let i = 0; i + LEARN_MIN <= text.length; i++) {
       const known = this.byStart.get(text.slice(i, i + LEARN_MIN));
-      if (!known || (i > 0 && word.test(charBefore(text, i)))) continue;
-      const v = known.find((x) => text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
+      if (!known) continue;
+      const before = i > 0 ? charBefore(text, i) : "";
+      const v = known.find((x) => {
+        const word = code && !/[\d\s]/.test(x) ? CODE_WORD : WORD;
+        return !word.test(before) && text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x));
+      });
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
       places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
@@ -333,18 +339,21 @@ export class Masker {
   }
 
   /**
-   * Code (an exported test, a saved workflow, a code draft): learned values hidden only in its string literals and
-   * comments, and a value typed into a listed field by an SDK call (`sap.set(id, "...")`); its names, numbers and import
-   * paths stay, so it still compiles. `generated`: code written from a recording that maskTest masked already, whose
-   * template has words of its own ("test", "Error"): a one-word value without a digit is not hidden there, as in a caption.
+   * Code (an exported test, a saved workflow, a code draft): learned values hidden only in its string literals,
+   * comments, regular expressions and numbers, and a value typed into a listed field by an SDK call
+   * (`sap.set(id, "...")`); its names and import paths stay, so it still reads as code. `generated`: code written from a
+   * recording that maskTest masked already, whose template has words and numbers of its own ("test", "Error", a
+   * timeout): its numbers stay, and a one-word value without a digit is not hidden there, as in a caption.
    */
   maskCode(src: string, lang: CodeLang = "ts", generated = false): string {
     if (!this.on || !src) return src;
     const code = src.split("\n").map((l) => this.typedCalls(l)).join("\n");
     let out = "";
     let from = 0;
-    for (const [a, b] of codeTexts(code, lang)) {
-      out += code.slice(from, a) + this.hideLearned(code.slice(a, b), generated, true, CODE_WORD);
+    // A number in code a person or the agent wrote may be a value (`toBe(61234)`); one in generated code is the
+    // template's (a timeout): maskTest made each value of the recording a variable.
+    for (const [a, b] of codeTexts(code, lang, !generated)) {
+      out += code.slice(from, a) + this.hideLearned(code.slice(a, b), generated, true, true);
       from = b;
     }
     return out + code.slice(from);
@@ -1033,15 +1042,30 @@ const GUI_ID = /^(?:wnd\[|[a-z]{3,8}[A-Z0-9_%*\\/[]|@\d|[A-Z0-9_/]+-[A-Z0-9_]+$)
 
 /** The languages maskCode reads: TypeScript, VBScript, JSON, Gherkin. */
 export type CodeLang = "ts" | "vbs" | "json" | "gherkin";
-/** A word of code: an identifier holds "_" ("calm_create_test_case"), a value as a word in it is no value. */
+/**
+ * A word of code: an identifier holds "_" ("calm_create_test_case"), so a one-word value without a digit is no word of
+ * its own beside one. A value with a digit or a blank ("4711" in "order_4711") still is, as in any text.
+ */
 const CODE_WORD = /[\p{L}\p{N}_$]/u;
+/** A number literal of code: 300, 61234.56, 1e3, 0x1F, 10n. */
+const CODE_NUMBER = /0[xXoObB][\da-fA-F_]+n?|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?n?/y;
 /** Before a regular expression literal (not a division): an operator, an opening bracket, a keyword. */
 const BEFORE_REGEX = /^(?:[(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|in|of|new|delete|void|throw|else|yield|await)?$/;
 
-/** Where a program's string literals and comments hold their text, as [start, end) spans; an import's path is none. */
-function codeTexts(src: string, lang: CodeLang): [number, number][] {
+/**
+ * Where a program's string literals, comments and regular expressions hold their text, as [start, end) spans; an
+ * import's path is none. `numbers`: its number literals too.
+ */
+function codeTexts(src: string, lang: CodeLang, numbers: boolean): [number, number][] {
   const out: [number, number][] = [];
   const n = src.length;
+  /** A number literal at `i` (not inside a name): where it ends, as a span if numbers count. */
+  const number = (i: number): number => {
+    CODE_NUMBER.lastIndex = i;
+    const end = CODE_NUMBER.exec(src) ? CODE_NUMBER.lastIndex : i + 1;
+    if (numbers) out.push([i, end]);
+    return end;
+  };
   /** The end of a quoted text from `i` (after its quote): its closing quote, or the line's end. */
   const quoted = (i: number, q: string, doubled: boolean, escapes: boolean): number => {
     let j = i;
@@ -1066,11 +1090,12 @@ function codeTexts(src: string, lang: CodeLang): [number, number][] {
         const end = quoted(i + 1, '"', lang === "vbs", lang === "json");
         out.push([i + 1, end]);
         i = end;
-      }
+      } else if (/\d/.test(c as string) && !CODE_WORD.test(src[i - 1] ?? "")) i = number(i) - 1;
     }
     return out;
   }
-  // TypeScript: strings, template literals (their text, not what ${} holds), comments; a regular expression is code.
+  // TypeScript: strings, template literals (their text, not what ${} holds), comments, regular expressions (their body:
+  // "[masked]" in one is a class, so it still compiles).
   const braces: number[] = [];
   let depth = 0;
   let last = "";
@@ -1116,8 +1141,13 @@ function codeTexts(src: string, lang: CodeLang): [number, number][] {
         else if (src[j] === "]") inClass = false;
         else if (src[j] === "/" && !inClass) break;
       }
+      out.push([i + 1, Math.min(j, n)]);
       last = "/re";
       i = j + 1;
+    } else if (/\d/.test(c)) {
+      const j = number(i);
+      last = src.slice(i, j);
+      i = j;
     } else if (/[\p{L}\p{N}_$]/u.test(c)) {
       let j = i;
       while (j < n && /[\p{L}\p{N}_$]/u.test(src[j] as string)) j++;
@@ -1171,18 +1201,26 @@ export function setMasker(m: Masker): void {
 /** With a list, beside each screenshot: what its boxes may miss. */
 export const SHOT_LIMIT = "Listed fields and their values are boxed black. Outside its own field a value under 3 characters, or written another way, can still show.";
 
-const SOURCE = new WeakSet<object>();
+const SOURCE = new WeakMap<object, { lang: CodeLang; generated: boolean }>();
 
-/** Marks a tool answer's text as source code (a saved workflow, a code draft): maskResult masks it as code (maskCode). */
-export function asSource<C extends object>(content: C): C {
-  SOURCE.add(content);
+/**
+ * Marks a tool answer's text as source code (a saved workflow, a code draft, an export): maskResult masks it as code of
+ * that language (maskCode). `generated`: an export, which maskTest masked (see maskCode).
+ */
+export function asSource<C extends object>(content: C, lang: CodeLang = "ts", generated = false): C {
+  SOURCE.set(content, { lang, generated });
   return content;
 }
 
 /** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
-  const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: SOURCE.has(c) ? m.maskCode(c.text) : m.text(c.text) } : c)) : r.content;
+  const one = (c: { type?: string; text?: unknown }) => {
+    if (c?.type !== "text" || typeof c.text !== "string") return c;
+    const code = SOURCE.get(c);
+    return { ...c, text: code ? m.maskCode(c.text, code.lang, code.generated) : m.text(c.text) };
+  };
+  const content = Array.isArray(r.content) ? r.content.map(one) : r.content;
   return { ...r, content, ...(r.structuredContent !== undefined ? { structuredContent: m.json(r.structuredContent) } : {}) };
 }
 

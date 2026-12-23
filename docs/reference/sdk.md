@@ -296,7 +296,8 @@ of it for the `toContain...` ones.
 | `toBeChecked()` | the checkbox is ticked |
 | `toHaveLabel(text)` | the label is `text` |
 
-Each needs the control on the screen to pass, so a negated one passes when the control is
+Each needs the control on the screen to pass, negated or not: `.not.toBeChecked()` fails
+while the box is gone, as a replay does. Only `.not.toBeVisible()` passes when the control is
 gone. On a control whose data has not come (`loaded: false`), none passes, negated or not,
 except `toBeVisible`; the error says so.
 

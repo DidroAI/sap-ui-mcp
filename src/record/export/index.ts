@@ -19,12 +19,12 @@ export const TARGETS = {
 export type Target = keyof typeof TARGETS;
 export const TARGET_NAMES = Object.keys(TARGETS) as Target[];
 
-export function exportTest(test: SapTest, to: string): { text: string; suffix: string } {
+export function exportTest(test: SapTest, to: string): { text: string; suffix: string; lang: CodeLang } {
   const target = TARGETS[to as Target];
   if (!target) throw new Error(`Unknown export target "${to}". Use one of: ${TARGET_NAMES.join(", ")}.`);
   // SAP_MASK_FIELDS: a recording written before the list still exports no listed value, and asks for each (maskTest).
   // A last pass over the code's strings and comments only: its names, numbers and import paths stay, so it still runs.
-  return { text: masker().maskCode(target.run(maskTest(test)), target.lang, true), suffix: target.suffix };
+  return { text: masker().maskCode(target.run(maskTest(test)), target.lang, true), suffix: target.suffix, lang: target.lang };
 }
 
 export { exportCalm, toCalm } from "./calm.js";

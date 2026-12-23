@@ -182,7 +182,8 @@ An entry names a field by its DDIC name (`PA0008-BETRG`, or the field
 alone, `BETRG`), its screen id or the handle the view shows, its label, or
 a table or grid column (title or id). `*` matches any characters. Case
 and spaces do not count: the label `Net Value` names the Fiori property
-`NetValue` too. Press F1 on a field, then Technical Information, to read
+`NetValue` too. A blank next to `*` does count: `Net *` names `Net Price`,
+not `Network`. Press F1 on a field, then Technical Information, to read
 its DDIC name.
 
 The server still reads the screen as SAP shows it, and the guard judges
@@ -205,7 +206,7 @@ with a list or without.
 
 | Sink | With `SAP_MASK_FIELDS` |
 | --- | --- |
-| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked; code (a `sap_library` source, a `sap_record` code draft) in its strings and comments, so it still compiles |
+| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked; code (a `sap_library` source, a `sap_record` code draft or export) in its strings, comments, regular expressions and numbers, so it still reads as code |
 | Agent CLI: what it prints, `.sap-gui/screens` files | masked |
 | Ledger | masked |
 | Side panel activity | masked |
@@ -255,6 +256,11 @@ with a list or without.
   check of a listed field expected.
 - A listed value that equals other text on the screen hides that text too,
   and a row whose cells cannot be told apart is hidden whole.
+- In code, a value is not hidden in a name (`const order4711`), nor a
+  one-word value without a digit beside `_` or `$` (`test` in
+  `calm_create_test_case`). An export hides no one-word value without a
+  digit (it can be a word of the code: `test`) and no number (a timeout):
+  every value of the recording is a variable there.
 
 ### Screenshots
 

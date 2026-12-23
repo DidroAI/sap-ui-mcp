@@ -319,6 +319,41 @@ describe("recordings", () => {
     expect(vbs).not.toContain('"[masked]"');
   }, 30_000);
 
+  test("a row's key takes a variable only if it holds the value by then: never one captured at that step or later", () => {
+    useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const grid = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const double = (row: number, VBELN: string) => ({ action: { do: "grid", id: grid, row, col: "VBELN", how: "double" }, row: { table: grid, key: { VBELN, KUNNR: "C1" } } }) as SapTest["steps"][number];
+    const capture = (v: string) => [{ var: v, from: "field" as const, id: "wnd[0]/usr/ctxtVBAK-VBELN" }];
+    const t = maskTest(
+      recording({
+        recorded: { at: "2026-12-01T00:00:00Z", surface: "sapgui", system: "DEM", client: "100" },
+        // A recording made before the list: its variables still hold the values.
+        variables: { order: { value: "0001" }, first: { value: "0002" }, typed: { value: "0003" } },
+        steps: [
+          { action: { do: "key", key: 0 }, capture: capture("first") },
+          // Captured from the screen this double-click opens: not known when the row is looked for.
+          { ...double(0, "0001"), capture: capture("order") },
+          // Captured at step 1: known here.
+          double(1, "0002"),
+          // A variable no step captures: an input, which the replay asks for.
+          double(2, "0003"),
+          // The check of a step runs after its captures: it may use one.
+          { action: { do: "key", key: 0 }, capture: capture("order"), expect: [{ check: "cell", id: grid, row: { VBELN: "0001" }, col: "KUNNR", op: "equals", value: "C1" }] },
+        ],
+      }),
+    );
+    expect(t.steps[1]?.row?.key).toEqual({ VBELN: MASKED, KUNNR: "C1" });
+    expect(t.steps[2]?.row?.key).toEqual({ VBELN: "${first}", KUNNR: "C1" });
+    expect(t.steps[3]?.row?.key).toEqual({ VBELN: "${typed}", KUNNR: "C1" });
+    expect(t.steps[4]?.expect?.[0]?.row).toEqual({ VBELN: "${order}" });
+    // The input lost its value: a secret the replay asks for, not an empty text that finds an empty cell.
+    expect(t.variables.typed).toMatchObject({ value: "", secret: true });
+    expect(inputsOf(t)).toEqual(["typed"]);
+    const ts = exportTest(t, "sap-ts").text;
+    expect(ts).not.toContain('row({"VBELN":vars.order,"KUNNR":"C1"})');
+    expect(ts).toContain('row({"VBELN":vars.order}).cell("KUNNR")');
+  });
+
   test("a title that contains a hidden text: exported as a text to contain, not a pattern", async () => {
     useMasker({ SAP_MASK_FIELDS: "MAKT-MAKTX" });
     masker().learnView('wnd[0]/usr/txtMAKT-MAKTX  field  Description = "Display Material 100-100 (Finished product)"  (read-only)');
