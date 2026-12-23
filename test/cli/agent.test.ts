@@ -158,6 +158,14 @@ describe("look", () => {
     expect(r.out).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
     expect(r.out).not.toContain("ctxtZHDR-ORG");
   });
+  test("--id help:<id> prints SAP's help as sap_look answers it (SAP-24)", async () => {
+    const { surface, run } = setup({ SAP_WRITE: "off" });
+    const help = `${SCREEN}\nWINDOW wnd[1]  "Performance Assistant"\nwnd[1]/usr/cntlH/shellcont/shell  html-viewer\n  Order type of the synthetic order.\nwnd[1]/tbar[0]/btn[12]  button  Cancel (F12)`;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN, fullView: SCREEN, onAct: (a, s) => void (s.fullView = a.do === "key" && a.key === "F1" ? help : a.id === "wnd[1]/tbar[0]/btn[12]" ? SCREEN : (s.fullView ?? SCREEN)) });
+    const r = await run(["look", "--id", "help:ctxtZHDR-TYPE"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('F1 help of ctxtZHDR-TYPE "Order Type" (SAP\'s help window, closed again):\nOrder type of the synthetic order.');
+  });
   test("a second look of the same screen with --diff says nothing changed", async () => {
     const { surface, run } = setup();
     surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN });

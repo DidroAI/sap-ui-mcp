@@ -22,6 +22,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, wri
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
+import { helpTarget } from "../core/help.js";
 import { listHint } from "../core/views.js";
 import { surfacesFromEnv } from "../surfaces.js";
 import { ledgerFromEnv, stateHome } from "../ledger.js";
@@ -213,8 +214,8 @@ function callOf(cmd: string, p: Parsed): Call {
       for (const k of ["id", "rows", "cols", "query"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
       if (p.flags.get("full")) args.full = true;
       if (p.flags.get("diff")) args.diff = true;
-      // A query's answer is the few lines it found: printed, as grep prints them.
-      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query"), tag: cmd };
+      // A query's answer is the few lines it found: printed, as grep prints them. So is SAP's help (--id help:<id>): it is no screen.
+      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query") || !!helpTarget(String(p.flags.get("id") ?? "")), tag: cmd };
     }
     case "act": {
       only(p, ["session", "full", "print"], cmd);

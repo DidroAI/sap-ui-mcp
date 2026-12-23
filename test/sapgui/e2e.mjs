@@ -105,6 +105,9 @@ if (real) {
   check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
+  // SAP-24: a field's F1 help goes through the shipped host (SetFocus, then SendVKey 1). The fake opens no help window: said, with its trace.
+  r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[0]", id: "help:ctxtVBAK-AUART" });
+  check("help: the cursor on the field, then F1, through the host", !r.error && r.text.includes("showed no help window in this session") && r.text.includes("SendVKey 1") && r.text.includes("focus wnd[0]/usr/ctxtVBAK-AUART"), r.text.split("\n")[0]);
   r = await act({ do: "press", id: "tbar[1]/btn[8]" }, "sapgui:/app/con[0]/ses[0]");
   check("a button that is not known to be safe is refused", r.error && r.text.startsWith("Refused:"), r.text.split("\n")[0]);
   r = await act({ do: "set", id: "pwdDEMO-SECRET", value: "x" }, "sapgui:/app/con[0]/ses[0]");

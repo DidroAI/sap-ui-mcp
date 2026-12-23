@@ -148,7 +148,7 @@ See [The screen view](../concepts/screen-view.md).
 | `session` | string | no | the session; default the active one |
 | `full` | boolean | no | the full view: every id, every column, each toolbar button and its key on a line of its own. Larger |
 | `diff` | boolean | no | only what changed since the view you got last |
-| `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
+| `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry. `"help:<id>"`: SAP's F1 help of that field; `"help"`: the transaction's documentation (see below) |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
 | `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
 | `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view. With `id` of a grid, table control, tree or list: its rows that hold the text, among all its rows (read as `rows` reads them, 1,000 at most per call); `"BUKRS=1000"` (`<column>=<value>`) matches the rows whose cell in that column is the value; `"VKORG=1710&VTWEG=10"`: both (`&` binds before `\|`). With `rows`, those rows only (`"120"`: row 120). At most 200 rows are shown, without a grid's columns empty in all of them (named in its line); the answer names the call that shows the others, or that searches on, and on a maintenance view with a term on its first column, Position |
@@ -176,6 +176,19 @@ Returns: text.
 - `rows` or `cols` without `id` read the only grid, table, tree or list of
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.
+- With `id` `"help:<id>"` (SAP GUI by scripting and Web GUI), SAP's own help
+  of a field, read as a person reads it: the cursor on the field, F1, the help
+  window's text, its Technical Information (table, field, data element,
+  program, screen), then every window it opened closed again. Each of these
+  steps is an action the guard judges as it judges `sap_act`, so it runs with
+  writes off and stops where the guard refuses; nothing else is sent. A window
+  that cannot be closed is said, with the screen, as an error. SAP GUI
+  scripting cannot read the help text (it is HTML): the answer says so and
+  gives the technical information. `"help"` presses the documentation button
+  of a report's selection screen, reads the documentation and closes it (or
+  goes Back from it); a screen without one is said, and nothing is sent. An
+  answer is kept per system, logon and screen: asked again, it comes back
+  without a step. Not in a step of `actions`.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 
