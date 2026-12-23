@@ -229,7 +229,10 @@ session is dropped.**
   Close or Close window toolbar button, but no button of a popup that asks a question. A popup still
   open after that fails the test, with its title and buttons.
 - If `/n` does not leave the transaction, such as when SAP asks whether to drop the input, the test fails and does not run.
-- Its actions go through the guard, and one that may write is refused, with writes on too.
+- Its actions go through the guard, which rates each as with writes off: one that may write is never sent, with
+  writes on too, as it would run outside the test. A replay's clean start follows the same rule
+  ([recording](../concepts/recording.md)); it also confirms a plain information popup, but only a Continue the guard
+  rates no write.
 - It also drops what a `prepared` test left on the screen for the person to save: run such a
   test alone.
 - It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in

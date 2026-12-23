@@ -409,6 +409,37 @@ describe("replay on Fiori: the clean start (B5), under the guard", () => {
     expect([r2.passed, r2.before]).toEqual([true, ['popup "Notice" was open: pressed Close']]);
   });
 
+  // Review of 0.9.0: as on SAP GUI, the start sends no action the guard rates a write with writes off, writes on too: it
+  // would run unrecorded, before step 1. Two ways: Escape rated a write is refused and nothing is sent; navigate, sent.
+  for (const what of ["Escape", "Close"] as const)
+    for (const writes of [true, false])
+      test(`writes on, a popup's ${what} the guard rates ${writes ? "a write (with writes off): refused, nothing sent before step 1 (guard)" : "navigate: sent, the replay runs"}`, async () => {
+        const sap = new FakeFiori();
+        Object.assign(sap, { page: "list", dialog: { title: "Notice", text: "Old.", escape: what === "Escape" } });
+        const d = sap.driver();
+        const assess = d.assess.bind(d);
+        const asked: string[] = [];
+        const rated = (a: Action) => (what === "Escape" ? a.do === "key" && a.key === "Escape" : a.do === "press" && a.id === "__mbox-btn-1");
+        d.assess = async (a, o) => {
+          if (rated(a)) asked.push(o?.writes ?? "");
+          return writes && rated(a) && o?.writes === "off" ? { risk: "commit", reason: "posts the draft" } : assess(a, o);
+        };
+        const r = await replay(d, on, recording([OPEN]), { pollMs: 1 });
+        expect(asked).toContain("off");
+        const sent = sap.acts.map((a) => (a.do === "key" ? `key ${String(a.key)}` : `${a.do} ${String(a.id ?? a.app)}`));
+        if (writes) {
+          expect(r.passed).toBe(false);
+          expect(r.aborted).toStartWith('popup "Notice" is open, and the replay could not close it: refused: ');
+          expect(r.aborted).toContain("it may write (posts the draft), and the replay start never sends such an action");
+          expect(r.aborted).toEndWith(". Close it in SAP, then run the replay again");
+          expect(sent).toEqual(what === "Escape" ? [] : ["key Escape"]);
+          expect(sap.dialog?.title).toBe("Notice");
+        } else {
+          expect(r.passed).toBe(true);
+          expect(sent.slice(0, what === "Escape" ? 1 : 2)).toEqual(what === "Escape" ? ["key Escape"] : ["key Escape", "press __mbox-btn-1"]);
+        }
+      });
+
   test("a failed replay closes its popup and leaves for the home page; with leaveOnFailure false it stays", async () => {
     const t = recording([OPEN, FILTER, step({ do: "press", id: "nothing-there" })]);
     const sap = new FakeFiori();

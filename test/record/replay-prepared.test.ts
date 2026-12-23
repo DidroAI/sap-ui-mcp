@@ -164,6 +164,72 @@ describe("replay up to the write (writes off)", () => {
     expect(sap.orders.size).toBe(orders + 1);
   });
 
+  // Review of 0.9.0: a transaction, title, field, visible or editable check holds on the screen Back leads to, and on
+  // the PREPARED screen itself where a save does not change screens. Only a capture, a status check or the recorded
+  // success message shows the save. Two ways: Back fails and the receipt stays prepared; Save passes.
+  test("verify: a transaction check on the save step is no proof of the save; Back fails, the receipt stays prepared; Save passes (guard)", async () => {
+    const { sap, path, dir, test: t } = await recorded();
+    const state = join(dir, "state");
+    const checked: SapTest = structuredClone(t);
+    checked.steps = checked.steps.slice(0, 5);
+    delete checked.steps[4]!.capture;
+    checked.steps[4]!.expect = [{ check: "transaction", op: "equals", value: "ZA01" }];
+    checked.steps[4]!.after!.status = { type: "S", text: "Order 5001 has been saved" };
+    await writeFile(path, serializeTest(checked));
+    const orders = sap.orders.size;
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    // As the command reads it: the receipt is for the file's content.
+    const file = parseTest(await readFile(path, "utf8"));
+    const prepared = await readReceipt(state, path, file);
+    expect(prepared?.latest).toMatchObject({ status: "prepared", prepared: 5 });
+    // Back (F3), not Save: ZA01 still, nothing saved.
+    await sap.driver().act(normalizeAction({ do: "key", key: 3 }));
+    const out: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => out.push(s), undefined, state)).toBe(1);
+    const said = out.join("\n");
+    expect(said).toStartWith("FAIL");
+    expect(said).toContain("nothing shows that step 5 was saved");
+    expect(await readReceipt(state, path, file)).toEqual(prepared);
+    expect(sap.orders.size).toBe(orders);
+    // Save: the recorded success message is the proof.
+    await replay(sap.driver(), off, checked, { pollMs: 5 });
+    await personSaves(sap);
+    const saved: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => saved.push(s), undefined, state)).toBe(0);
+    expect(saved.join("\n")).toStartWith("PASS");
+    expect(await readReceipt(state, path, file)).toMatchObject({ latest: { status: "passed", steps: { passed: 5, total: 5 } } });
+    expect(sap.orders.size).toBe(orders + 1);
+  });
+
+  test("verify: a status check or a capture on the save step is proof; a title, field, visible or editable check alone is not", async () => {
+    const { sap, test: t } = await recorded();
+    const base: SapTest = structuredClone(t);
+    base.steps = base.steps.slice(0, 5);
+    delete base.steps[4]!.capture;
+    delete base.steps[4]!.after!.status;
+    const run = async (expect_: SapTest["steps"][number]["expect"], capture?: SapTest["steps"][number]["capture"]) => {
+      const x: SapTest = structuredClone(base);
+      x.steps[4]!.expect = expect_;
+      if (capture) x.steps[4]!.capture = capture;
+      await replay(sap.driver(), off, x, { pollMs: 5 });
+      await personSaves(sap);
+      return replay(sap.driver(), off, x, { pollMs: 5, from: 5, verify: true });
+    };
+    const notProof = [
+      { check: "title", op: "contains", value: "Create Order" },
+      { check: "field", id: "ctxtZORD-KUNNR", op: "equals", value: "" },
+      { check: "visible", id: "ctxtZORD-KUNNR", op: "equals", value: "true" },
+      { check: "editable", id: "ctxtZORD-KUNNR", op: "equals", value: "true" },
+    ] as const;
+    for (const c of notProof) {
+      const v = await run([{ ...c }]);
+      expect([c.check, v.passed, v.steps[0]?.failures[0]]).toEqual([c.check, false, expect.stringContaining("nothing shows that step 5 was saved")]);
+    }
+    expect((await run([{ check: "status", op: "contains", value: "has been saved" }])).passed).toBe(true);
+    expect((await run([{ check: "statusType", op: "equals", value: "S" }])).passed).toBe(true);
+    expect((await run(undefined, [{ var: "order", from: "status", pattern: "Order (\\d+)" }])).passed).toBe(true);
+  });
+
   test("verify goes through the same guard: a later write is PREPARED again and the steps between it run", async () => {
     const { sap, test: t } = await recorded();
     const twice: SapTest = structuredClone(t);
