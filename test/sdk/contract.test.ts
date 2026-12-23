@@ -368,6 +368,7 @@ describe("what the contract test catches", () => {
       base,
     ),
   );
+  const taggedType = contract(program({ "src/sdk/locators.ts": (t) => t.replace("export interface StatusState", "/** @experimental */\nexport interface StatusState") }, base));
 
   test("a frozen field whose type changes, a frozen method marked @experimental, a new export without the tag, a type used but not exported", () => {
     expect(changes(now.text, changed.text).split("\n").sort()).toEqual(
@@ -387,8 +388,7 @@ describe("what the contract test catches", () => {
   });
 
   test("a frozen signature that uses an @experimental type", () => {
-    const c = contract(program({ "src/sdk/locators.ts": (t) => t.replace("export interface StatusState", "/** @experimental */\nexport interface StatusState") }, base));
-    expect(c.experimentalUsed.some((u) => u.endsWith(" uses StatusState")), c.experimentalUsed.join("\n")).toBe(true);
+    expect(taggedType.experimentalUsed.some((u) => u.endsWith(" uses StatusState")), taggedType.experimentalUsed.join("\n")).toBe(true);
   });
 
   test("a file field that changes, goes or comes", () => {
