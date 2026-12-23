@@ -851,6 +851,26 @@ export function buttonOfKey(screen: Screen, key: unknown): Control | undefined {
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+/**
+ * The screen's own button a "toolbar" action names on a grid, a tree or a toolbar control that has no button of that
+ * id or text (campaign REP-01 in the 0.8.4, M5 and 0.9.0 checks: {"do":"toolbar","id":"cntlGRID1/shell","button":
+ * "Total"} on a full-screen list, whose functions are the screen's buttons): the one button of the control's window
+ * with that id, or whose text or tooltip, without its key, is that text. A name written as a function code (entryCode:
+ * no lower case, no space) is no text: a toolbar's own code is never taken for a screen button. Undefined when the
+ * control has such a button (toolbarButton decides, also between several), and when no button of the window or
+ * several fit.
+ */
+export function buttonBesideToolbar(screen: Screen, target: Control | undefined, button: unknown): Control | undefined {
+  if (target?.type !== "GuiShell" || typeof button !== "string") return undefined;
+  const id = button.trim();
+  const want = bareLabel(button);
+  if (!want || (target.buttons ?? []).some((x) => x.id === id || [x.text, x.tip].some((t) => bareLabel(t) === want))) return undefined;
+  const text = (c: Control) => !entryCode(id) && [c.text, c.tip].some((t) => bareLabel(t) === want);
+  const window = screen.windows.find((w) => target.id.startsWith(`${w.id}/`));
+  const hits = (window?.controls ?? []).filter((c) => c.type === "GuiButton" && (c.id === id || tail(c.id) === id || text(c)));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */
 const tail = lastSegment;
 
@@ -1006,6 +1026,10 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       if (target?.type === "GuiButton") throw new ActionError(`"${action.id ?? ""}" is a button of the screen, not a grid's or a tree's toolbar. Press it: {"do":"press","id":"${action.id ?? ""}"}.`);
       // The button by its id, or by its text where the agent wrote that (CJ20N's "Open" for OPEN): judged, and pressed, as that button.
       const b = toolbarButton(target, action.button);
+      // The same with the screen's button named in "button", on a grid or a tree that has no button of that name
+      // (buttonBesideToolbar): nothing there to press, so the answer gives the press, and no write is refused.
+      const beside = b ? undefined : buttonBesideToolbar(screen, target, action.button);
+      if (beside) throw new ActionError(`"${String(action.button).trim()}" is a button of the screen, not of the toolbar of "${String(action.id ?? "").trim()}". Press it: {"do":"press","id":"${beside.id}"}.`);
       const id = b?.id ?? String(action.button ?? "");
       const label = b ? [b.text, b.tip].map((s) => s.trim()).find(Boolean) ?? id : id;
       // Trimmed as the host reads it (ps/host-lib.ps1 Toolbar-Act), so the value judged is the value chosen.
