@@ -86,6 +86,8 @@ if (real) {
   // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
+  // Past the 300 ms a read may serve a look again with nothing sent since (sapgui/index.ts SAME_MS): a read of its own.
+  await new Promise((done) => setTimeout(done, 400));
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
   // ses[9]: the grid's scroll opens a popup (fake-sapgui.wsc, "opens"). The first read already shows it as the active
@@ -310,7 +312,8 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     try {
       await rec.request("ping", {}, 60_000);
       check("recorder: a host that starts deletes the script of a host that is gone, and no other", JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
-      const surface = sapguiSurface({}, { transport: rec, watchTransport: rec });
+      // The recording's host is this one too: the checks below ask it directly. It stays open after stop.
+      const surface = sapguiSurface({}, { transport: rec, watchTransport: rec, recordTransport: () => ({ request: (...a) => rec.request(...a), close() {} }) });
       const info = { id: `sapgui:${sid}`, surface: "sapgui", where: "fake" };
       const d = await surface.open(info);
       const recorder = new Recorder({ dir: join(dir, "tests"), auto: false, by: "e2e" });
@@ -318,7 +321,7 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       const script = files().find((f) => !kept.includes(f)) ?? "";
       check("recorder: SAP GUI's recorder is on, under a name of letters and digits", said.startsWith("Recording a person") && /^SAPUI\d+X[0-9A-F]{8}\.VBS$/.test(script), script);
       const twice = await rec.request("record-start", { session: sid }, 60_000).catch((x) => x);
-      check("recorder: a session that records already is refused", twice instanceof hosts.HostError && twice.code === "RECORDING", String(twice?.message));
+      check("recorder: a session that records already is refused, saying how to stop it", twice instanceof hosts.HostError && twice.code === "RECORDING" && twice.message.includes("in the client or shell that started it") && twice.message.includes("sap-ui-automation record stop"), String(twice?.message));
       const acted = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
       check("recorder: no action of the server while it records", acted instanceof hosts.HostError && acted.code === "RECORDING", String(acted?.message));
       appendFileSync(join(scripts, script), typed);
@@ -350,6 +353,26 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       const there = existsSync(join(scripts, last.file));
       await rec.close(10_000);
       check("recorder: a host that ends deletes its script", there && !existsSync(join(scripts, last.file)) && JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
+
+      // SAP GUI records the session for another process (a script of this package's: the CLI's record start --person,
+      // another client's sap_record watch), or for the person (Alt+F12): this host started neither, and sends no step
+      // there. Which process holds it the host cannot tell: the answer sends the agent to the one that started it.
+      for (const [file, says] of [[`SAPUI${process.pid}XCCCCCCCC.VBS`, "in the client or shell that started it"], ["SCRIPT2.VBS", "Alt+F12"]]) {
+        const other = new hosts.PsHost(
+          { ...process.env, SAPGUI_MCP_FAKE_SCRIPTS: scripts, SAPGUI_MCP_FAKE_RECORDING: file },
+          { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] },
+        );
+        try {
+          const acted = await other.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+          check(`recorder: no action where another process records (${file})`, acted instanceof hosts.HostError && acted.code === "RECORDING" && acted.message.includes(says), String(acted?.message));
+          const started = await other.request("record-start", { session: sid }, 60_000).catch((x) => x);
+          check(`recorder: no second recording there, and the answer says how to stop the first (${file})`, started instanceof hosts.HostError && started.code === "RECORDING" && started.message.includes(says), String(started?.message));
+          const elsewhere = await other.request("act", { session: "/app/con[0]/ses[2]", action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+          check(`recorder: another session still acts (${file})`, elsewhere?.done === true, String(elsewhere?.message ?? ""));
+        } finally {
+          await other.close();
+        }
+      }
     } finally {
       await rec.close();
     }

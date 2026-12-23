@@ -28,7 +28,7 @@ import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
-import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
+import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { vkeyName } from "../core/vkeys.js";
@@ -51,6 +51,27 @@ const ARM_MS = 5000;
 const FRESH_MS = 1500;
 /** A step in SAP can run long (a report, a large list): actions get more time than reads. */
 const ACT_MS = 180_000;
+/**
+ * How long a screen read may serve a look (the judge's, a read step of a batch; never the check right before an
+ * action, LookOptions.fresh): only with nothing sent since, and SAP GUI saying the same screen then (sameScreen).
+ */
+const SAME_MS = 300;
+
+/** Leading zeros aside: "0100" and "100" are one screen number. */
+const screenNumber = (n: string | undefined) => (n ?? "").replace(/^0+(?=\d)/, "");
+
+/**
+ * Whether the session's facts, read now (op "info": cheap, no walk of the controls), say the screen `read` shows:
+ * not busy, no box that blocks it, the same transaction, program, screen number, active window and windows with
+ * their titles. A popup in front, another dynpro, a busy session: not the same.
+ */
+export function sameScreen(facts: SessionFacts, read: Screen): boolean {
+  if (facts.busy || blockingBox(facts.boxes, facts.connectionString, facts.windows)) return false;
+  if ((facts.transaction ?? "") !== (read.transaction ?? "") || (facts.program ?? "") !== (read.program ?? "")) return false;
+  if (screenNumber(facts.screen) !== screenNumber(read.screen) || (facts.activeWindow ?? "wnd[0]") !== (read.activeWindow ?? "wnd[0]")) return false;
+  const now = facts.windows ?? [];
+  return now.length === read.windows.length && now.every((w, i) => w.id === read.windows[i]?.id && w.title === read.windows[i]?.title);
+}
 
 /**
  * Whether the watch's own read ran out of time while SAP GUI showed its scripting notice: the watch of this step then
@@ -92,6 +113,24 @@ export interface SapguiOptions {
   watchTransport?: Transport;
   /** When the watch first asks, then how often, in ms. Default: 2000, 3000. */
   watchMs?: { first: number; every: number };
+  /** The host of a person's recording: a new one for each, closed once it stopped. Default: a PowerShell host. Tests pass a fake. */
+  recordTransport?: () => Transport;
+}
+
+/** An action in a session SAP GUI records for a person: its recorder would write the step down as theirs (person.ts). */
+export const RECORDING_REFUSAL =
+  'Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}, or: sap-ui-automation record stop), or act in another session.';
+
+/**
+ * The hosts of person recordings, shared by the drivers of one surface. SAP GUI ends a recording when the client that
+ * started it goes away, and the sessions' host is killed by any request that runs out of time and by the debugger
+ * watch: each recording has a host of its own, which is sent nothing else.
+ */
+export interface PersonHosts {
+  open(): Transport;
+  close(host: Transport): Promise<void>;
+  /** The sessions SAP GUI records for a person now, with how many recordings: no action of the agent goes there. */
+  recorded: Map<string, number>;
 }
 
 /** The main window's place, as the last read with no popup open saw it: see mainScreen. */
@@ -383,8 +422,13 @@ export function typed(screen: Screen, action: Record<string, unknown>): Screen |
 class SapguiDriver implements Driver {
   info: SessionInfo;
   private sid: string;
-  /** The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between). */
-  private last: { at: number; screen: Screen; typed?: boolean } | undefined;
+  /**
+   * The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between);
+   * `sent`: the count of steps sent to SAP GUI before it was read.
+   */
+  private last: { at: number; screen: Screen; typed?: boolean; sent: number } | undefined;
+  /** Every step sent to SAP GUI (send: an action, a scroll, a debugger step), answered or not: a read before one is old. */
+  private sent = 0;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
   private treeFrom: Record<string, number> = {};
   /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
@@ -401,6 +445,8 @@ class SapguiDriver implements Driver {
   private stopNote: string | undefined;
   /** A Windows box that keeps this session from taking input (dropped.ts), as the last read saw it: no action is sent. */
   private blocked: Blocking | undefined;
+  /** Where the last scroll left its control, as SAP GUI answered it: a read of rows reuses a page it took there. */
+  private scrolled: { id: string; first?: number } | undefined;
 
   constructor(
     info: SessionInfo,
@@ -413,6 +459,8 @@ class SapguiDriver implements Driver {
     private debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() },
     /** SAP_WRITE=off: said in the texts of a stop (the guard decides). */
     private writesOff = false,
+    /** The hosts of person recordings, and the sessions they record. */
+    private person: PersonHosts = { open: () => host, close: async () => {}, recorded: new Map() },
   ) {
     this.info = info;
     this.sid = info.id.slice(PREFIX.length);
@@ -631,7 +679,10 @@ class SapguiDriver implements Driver {
    * the answer never claims the step ran.
    */
   private async send<T>(action: Record<string, unknown>, timeoutMs: number, server = true): Promise<T> {
+    this.notRecorded();
     if (this.blocked) throw new ActionError(blockedText(this.blocked));
+    // Counted before it goes: one that fails or times out may still have reached SAP GUI.
+    this.sent++;
     // The host's answer carries the boxes it found right after the step (ps/host-lib.ps1, op "act").
     const r = await this.ask<T & Pick<Screen, "boxes" | "connectionString">>("act", { action }, timeoutMs);
     if (!server) return r;
@@ -643,10 +694,11 @@ class SapguiDriver implements Driver {
   private async screen(reuse = false): Promise<Screen> {
     if (reuse && this.last && Date.now() - this.last.at < FRESH_MS) return this.last.screen;
     const paged = Object.keys(this.treeFrom).length > 0;
+    const sent = this.sent;
     const screen = listsOnly(await this.ask<Screen>("screen", paged ? { treeFrom: this.treeFrom } : {}));
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
-    this.last = { at: Date.now(), screen };
+    this.last = { at: Date.now(), screen, sent };
     this.blocked = blockingBox(screen.boxes, screen.connectionString, screen.windows);
     const armed = this.armed !== undefined && Date.now() - this.armed <= ARM_MS;
     this.armed = undefined;
@@ -718,10 +770,41 @@ class SapguiDriver implements Driver {
     return this.debug.exited?.get(this.sid);
   }
 
-  async look(options: LookOptions): Promise<string> {
+  /**
+   * Where the time went in the host (SAP_TIMINGS=on, or "timing":true): this session's requests since the call began,
+   * by op, with how many and how long, e.g. "host: screen 3× 2,100 ms, act 1× 450, info 3× 90".
+   */
+  timing(since = 0): string | undefined {
+    return hostTiming(this.host.ops?.(since).filter((o) => o.session === this.sid) ?? []);
+  }
+
+  /**
+   * The screen for a look: the last read when it is under SAME_MS old, nothing was sent since, and SAP GUI says the
+   * same screen now (one "info", no walk of the controls); else a new read. The judge's look and a batch's read steps
+   * come ms after a read: each read walks every control over COM. Never for `fresh`, the check right before an action
+   * (server.ts actAsJudged): info says no tick, button or field, and that check must see them.
+   */
+  private async lookScreen(fresh = false): Promise<Screen> {
+    const last = this.last;
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
+    if (last?.typed === true) return this.screen(true);
+    if (!fresh && last && last.sent === this.sent && Date.now() - last.at < SAME_MS && !this.blocked && !isDebugger(last.screen)) {
+      // SAP GUI did not answer: that is the answer, not a wait of a read more. Another failure: the read says it.
+      const facts = await this.ask<SessionFacts>("info").catch((e: unknown) => {
+        if (e instanceof HostTimeout) throw e;
+        return undefined;
+      });
+      if (facts && this.last === last && this.sent === last.sent && sameScreen(facts, last.screen)) {
+        if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
+        return last.screen;
+      }
+    }
+    return this.screen();
+  }
+
+  async look(options: LookOptions): Promise<string> {
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
-    const screen = await this.screen(this.last?.typed === true).catch((e: unknown) => {
+    const screen = await this.lookScreen(options.fresh === true).catch((e: unknown) => {
       if (!options.id && e instanceof ActionError && this.debug.idle.has(this.sid)) return e.message;
       throw e;
     });
@@ -801,6 +884,7 @@ class SapguiDriver implements Driver {
     const titles = bar ? ((await listTitleRows(this.rowSource(target)).catch(() => undefined)) ?? 0) : 0;
     const sent = bar && titles ? listLine(to, bar, titles) : to;
     const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to: sent }, timeoutMs);
+    this.scrolled = { id, ...(typeof r.first === "number" ? { first: r.first } : {}) };
     if (bar && titles) r.from = bar.position;
     if (r.first === undefined) return `scrolled ${id}`;
     // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
@@ -822,19 +906,48 @@ class SapguiDriver implements Driver {
     return scrollAnswer({ id, unit, from: row(from), first: row(r.first), last: shownLast, total, aimed: aimed === undefined ? undefined : row(aimed), why });
   }
 
+  /**
+   * Whether the last read, moments ago and with nothing sent since, shows `id` with `row` as its first row: a table
+   * control's first row, a list's scrollbar (SAP's lines). A scroll there would move nothing.
+   */
+  private standsAt(id: string, row: number): boolean {
+    const last = this.last;
+    if (!last || last.sent !== this.sent || Date.now() - last.at >= FRESH_MS) return false;
+    const c = last.screen.windows.flatMap((w) => w.controls).find((x) => x.id === id);
+    if (c?.type === "GuiTableControl") return (c.firstRow ?? 0) === row;
+    if (c?.type === "GuiUserArea" && c.scroll) return c.scroll.position === row;
+    return false;
+  }
+
   /** A list's rows for a read of "rows" or a measure of its title rows: moved by SAP's scrollbar, read from the screen. */
   private rowSource(target: Control): RowSource {
+    // The last read serves the next block: the control already stood where scrollTo was asked to put it.
+    let kept = false;
+    let landed: number | undefined;
     return {
       scrollTo: async (row) => {
+        kept = false;
+        landed = undefined;
         // A list with no scrollbar (all its rows on screen, MI24 live) has nothing to scroll: its rows are read as they are.
         if (target.type === "GuiUserArea" && !target.scroll) return;
+        if (this.standsAt(target.id, row)) {
+          kept = true;
+          landed = row;
+          return;
+        }
+        this.scrolled = undefined;
         await this.scroll(target, row, ACT_MS, true);
+        const s = this.scrolled as { id: string; first?: number } | undefined;
+        if (s?.id === target.id) landed = s.first;
       },
       block: async () => {
-        const now = fullView(await this.screen());
+        const read = kept && this.last ? this.last.screen : await this.screen();
+        kept = false;
+        const now = fullView(read);
         const block = controlBlock(now, target.id);
         return block === undefined ? undefined : { block, screen: now };
       },
+      landed: () => landed,
     };
   }
 
@@ -915,7 +1028,13 @@ class SapguiDriver implements Driver {
     );
   }
 
+  /** No action goes to a session SAP GUI records for a person, whichever host would carry it. */
+  private notRecorded(): void {
+    if (this.person.recorded.has(this.sid)) throw new ActionError(RECORDING_REFUSAL);
+  }
+
   async act(action: Action): Promise<string> {
+    this.notRecorded();
     let ok = false;
     try {
       const done = await this.acting(action);
@@ -1255,7 +1374,7 @@ class SapguiDriver implements Driver {
     await this.watched(this.send(action, timeoutMs, !local));
     if (arm) this.armed = Date.now();
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
-    if (local) this.last = { at: Date.now(), screen: local, typed: true };
+    if (local) this.last = { at: Date.now(), screen: local, typed: true, sent: this.sent };
     return note;
   }
 
@@ -1269,14 +1388,50 @@ class SapguiDriver implements Driver {
     return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, screen);
   }
 
-  /** What a person does in this window, as SAP GUI's own recorder writes it down, read at stop (person.ts). */
-  watchPerson(_busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
-    return watchSapGui((op, params) => this.host.request(op, { session: this.sid, ...params }), explain, () => this.look({ compact: false }), on);
+  /**
+   * What a person does in this window, as SAP GUI's own recorder writes it down, read at stop (person.ts). The
+   * recording has a host of its own (PersonHosts), closed once SAP GUI's recorder is off.
+   */
+  async watchPerson(_busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+    const rec = this.person.open();
+    const recorded = this.person.recorded;
+    recorded.set(this.sid, (recorded.get(this.sid) ?? 0) + 1);
+    let held = true;
+    const over = async () => {
+      if (held) {
+        held = false;
+        const n = (recorded.get(this.sid) ?? 1) - 1;
+        if (n > 0) recorded.set(this.sid, n);
+        else recorded.delete(this.sid);
+      }
+      await this.person.close(rec);
+    };
+    try {
+      return await watchSapGui((op, params) => rec.request(op, { session: this.sid, ...params }), explain, () => this.look({ compact: false }), on, over);
+    } catch (e) {
+      await over();
+      throw e;
+    }
   }
 
   async close(): Promise<void> {
     // The host is shared by every session of the surface and stops with the server.
   }
+}
+
+/** A session's host requests as one line, the longest op first; undefined when there are none. */
+export function hostTiming(ops: HostOp[]): string | undefined {
+  if (!ops.length) return undefined;
+  const by = new Map<string, { n: number; ms: number }>();
+  for (const o of ops) {
+    const s = by.get(o.op) ?? { n: 0, ms: 0 };
+    s.n++;
+    s.ms += o.ms;
+    by.set(o.op, s);
+  }
+  const ms = (n: number) => n.toLocaleString("en-US");
+  const parts = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms).map(([op, s], i) => `${op} ${s.n}× ${ms(s.ms)}${i === 0 ? " ms" : ""}`);
+  return `host: ${parts.join(", ")}`;
 }
 
 const OPTIONS = 'SAP Logon > Options > Accessibility & Scripting > Scripting';
@@ -1444,6 +1599,20 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
   // The second host that watches an action for a breakpoint: started on the first action that takes a while.
   let side = options.watchTransport;
   const watch = (): Transport => (side ??= new PsHost(env));
+  // The hosts of person recordings still open: closed with the surface too.
+  const recording = new Set<Transport>();
+  const person: PersonHosts = {
+    open: () => {
+      const h = options.recordTransport?.() ?? new PsHost(env);
+      recording.add(h);
+      return h;
+    },
+    close: async (h) => {
+      recording.delete(h);
+      await h.close();
+    },
+    recorded: new Map(),
+  };
   // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
   const seen = new Set<string>();
   const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
@@ -1502,7 +1671,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session));
+      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session), person);
     },
     async doctor() {
       if (!windows)
@@ -1510,7 +1679,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       return doctor(transport(), () => powershellPolicy(env));
     },
     async close() {
-      await Promise.all([host?.close(), side?.close()]);
+      await Promise.all([host?.close(), side?.close(), ...[...recording].map((h) => person.close(h))]);
     },
   };
 }

@@ -1524,10 +1524,12 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
 function Op-Act($req) {
   # SAP GUI's recorder takes a step made through scripting for the person's: none is made (src/sapgui/person.ts).
   foreach ($r in $script:recs.Values) {
-    if ($r.sid -eq [string]$req['session']) { throw 'RECORDING: Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}), or act in another session.' }
+    if ($r.sid -eq [string]$req['session']) { throw 'RECORDING: Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}, or: sap-ui-automation record stop), or act in another session.' }
   }
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
+  # A recording another process started (the CLI's record start --person, another client's server, the person's own).
+  Rec-Refuse $ses
   $script:actSes = $ses
   $script:textCol = @{}
   $a = $req['action']
@@ -1960,6 +1962,20 @@ function Rec-End([string]$name, [bool]$read) {
   $res
 }
 
+# Whether SAP GUI records this session into a script of this package's, whichever process started it: by its name.
+function Rec-Ours($ses) {
+  $f = ''
+  try { $f = [System.IO.Path]::GetFileName([string](T $ses 'RecordFile')) } catch { }
+  $f -match $REC_NAME
+}
+
+# No step goes to a session SAP GUI records, whoever turned its recorder on: it only ever refuses, it sends nothing.
+function Rec-Refuse($ses) {
+  if (-not [bool](T $ses 'Record')) { return }
+  if (Rec-Ours $ses) { throw 'RECORDING: Not sent: another process of this package records a person in this session, and SAP GUI would record this step as theirs. Stop that recording in the client or shell that started it (sap_record {"op":"stop"}, or sap-ui-automation record stop), or act in another session.' }
+  throw 'RECORDING: Not sent: SAP GUI''s script recorder is on in this session (Script Recording and Playback, Alt+F12), and would record this step as the person''s. Ask them to stop it, or act in another session.'
+}
+
 # Deletes the scripts of hosts that are gone (killed, or the machine went down). A host that still runs and is older
 # than its file keeps it: a process id may have been given to another program since.
 function Rec-Sweep {
@@ -1984,7 +2000,10 @@ function Op-RecordStart($req) {
   $eng = Get-Engine
   $ses = Get-Session $eng $sid
   Wait-Ready $ses
-  if ([bool](T $ses 'Record')) { throw 'RECORDING: SAP GUI already records a script in this session. Stop that first (Alt+F12 > Script Recording and Playback), then start again.' }
+  if ([bool](T $ses 'Record')) {
+    if (Rec-Ours $ses) { throw 'RECORDING: A person recording of this package already runs in this session. Stop it in the client or shell that started it (sap_record {"op":"stop"}, or sap-ui-automation record stop), then start again.' }
+    throw 'RECORDING: SAP GUI already records a script in this session. Stop that first (Alt+F12 > Script Recording and Playback), then start again.'
+  }
   $name = 'SAPUI' + $PID + 'X' + [guid]::NewGuid().ToString('N').Substring(0, 8).ToUpperInvariant() + '.VBS'
   $path = [System.IO.Path]::Combine((Rec-Folder), $name)
   $script:recs[$name] = @{ ses = $ses; eng = $eng; sid = $sid }

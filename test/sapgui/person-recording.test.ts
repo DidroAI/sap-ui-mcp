@@ -21,7 +21,7 @@ import { tidy } from "../../src/record/tidy.js";
 import { refuseUnmapped } from "../../src/record/export/words.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import { RECORDING_REFUSAL, sapguiSurface } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -94,41 +94,56 @@ function world() {
     else if (a.do === "key" && a.key === 3) s.screen = "100";
     else if (a.do === "key" && a.key === 11) Object.assign(s, { screen: "100", customer: "", status: `Order ${50000 + ++s.saved} has been saved` });
   };
+  /** What the recording's own host was asked (watchPerson opens one per recording). */
+  const recAsked: string[] = [];
+  let recClosed = 0;
   const host: Transport = {
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
       asked.push(op);
-      if (op === "screen") return screen() as T;
-      if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1, windows: [{ id: "wnd[0]", title: "t" }] } as T;
-      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1 }, ...others] }] } as T;
-      if (op === "describe") return { found: false } as T;
-      if (op === "record-start") {
-        if (on) throw new HostError("RECORDING: SAP GUI already records a script in this session");
-        on = "SAPUI1X0A1B2C3D.VBS";
-        disk.set(on, [...HEADER]);
-        return { file: on } as T;
-      }
-      if (op === "record-stop") {
-        const file = String(params.file);
-        if (stopAnswer) {
-          const r = stopAnswer();
-          if (r !== undefined) return r as T;
-        }
-        const vbs = disk.get(file);
-        disk.delete(file);
-        const mine = on === file;
-        on = undefined;
-        return (mine && vbs ? { lost: false, vbs: Buffer.from(vbs.join("\r\n")).toString("base64") } : { lost: true }) as T;
-      }
-      if (op === "act") {
-        if (on) throw new HostError("RECORDING: SAP GUI is recording a person in this session");
-        run(params.action as Record<string, unknown>);
-        return { done: true } as T;
-      }
-      throw new HostError(`UNKNOWN_OP: ${op}`);
+      return answer<T>(op, params);
     },
     close() {},
   };
-  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  const recHost = (): Transport => ({
+    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+      recAsked.push(op);
+      return answer<T>(op, params);
+    },
+    close() {
+      recClosed++;
+    },
+  });
+  async function answer<T>(op: string, params: Record<string, unknown>): Promise<T> {
+    if (op === "screen") return screen() as T;
+    if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1, windows: [{ id: "wnd[0]", title: "t" }] } as T;
+    if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: s.transaction, sessionNumber: 1 }, ...others] }] } as T;
+    if (op === "describe") return { found: false } as T;
+    if (op === "record-start") {
+      if (on) throw new HostError("RECORDING: SAP GUI already records a script in this session");
+      on = "SAPUI1X0A1B2C3D.VBS";
+      disk.set(on, [...HEADER]);
+      return { file: on } as T;
+    }
+    if (op === "record-stop") {
+      const file = String(params.file);
+      if (stopAnswer) {
+        const r = stopAnswer();
+        if (r !== undefined) return r as T;
+      }
+      const vbs = disk.get(file);
+      disk.delete(file);
+      const mine = on === file;
+      on = undefined;
+      return (mine && vbs ? { lost: false, vbs: Buffer.from(vbs.join("\r\n")).toString("base64") } : { lost: true }) as T;
+    }
+    if (op === "act") {
+      if (on) throw new HostError("RECORDING: SAP GUI is recording a person in this session");
+      run(params.action as Record<string, unknown>);
+      return { done: true } as T;
+    }
+    throw new HostError(`UNKNOWN_OP: ${op}`);
+  }
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host, recordTransport: recHost });
   const info = { id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui" as const, where: "test", system: "ABA", client: "800", transaction: "SESSION_MANAGER" };
   /** The person does `a`; SAP GUI writes `lines`. */
   const person = (a: Record<string, unknown> | undefined, ...lines: string[]) => {
@@ -136,7 +151,7 @@ function world() {
     disk.get(on ?? "")?.push(...lines);
   };
   return {
-    s, asked, disk, person, surface, info, others,
+    s, asked, recAsked, recClosed: () => recClosed, disk, person, surface, info, others,
     open: () => surface.open(info),
     /** The host was killed: its successor knows no recording. SAP GUI stopped with it; the file stays. */
     restart: () => (on = undefined),
@@ -165,8 +180,12 @@ describe("a person recording in SAP GUI", () => {
     const { dir, recorder } = await recorderIn();
     const d = await w.open();
     const said = await recorder.watch(d, w.info, "by hand", { busy: () => false });
+    // The recording has a host of its own: the session's host is asked nothing about it.
+    expect(w.recAsked).toContain("record-start");
+    expect(w.asked).not.toContain("record-start");
     expect(said).toContain("Recording a person on sapgui ABA/800");
     expect(said).toContain("in the SAP GUI window");
+    expect(said).toContain("every server of this package refuses an agent's action in this session");
     expect(said).not.toContain("browser");
     expect(recorder.watching).toBe(true);
     expect(recorder.status()).toContain("read at stop");
@@ -187,6 +206,8 @@ describe("a person recording in SAP GUI", () => {
     expect(t.steps.at(-1)?.after).toMatchObject({ transaction: "ZA01", screen: "100", status: { type: "S", text: "Order 50001 has been saved" } });
     expect(r.text).toContain('Recorded "by hand" (4 steps)');
     expect(recorder.watching).toBe(false);
+    expect(w.asked).not.toContain("record-stop");
+    expect(w.recClosed()).toBe(1);
   });
 
   test("checks are proposed at stop from the last screen, the document number too", async () => {
@@ -488,8 +509,11 @@ describe("a person recording in SAP GUI", () => {
     });
     expect((await failed(recorder.stop())).message).toContain("busy");
     expect(recorder.watching).toBe(true);
+    // SAP GUI still records: its host stays.
+    expect(w.recClosed()).toBe(0);
     busy = false;
     expect((await recorder.stop()).test.steps).toHaveLength(4);
+    expect(w.recClosed()).toBe(1);
   });
 
   test("a script the host could not delete, or a recorder stopped by hand, is said", async () => {
@@ -575,7 +599,10 @@ describe("a person recording in SAP GUI", () => {
     const { recorder } = await recorderIn();
     const d = await w.open();
     await recorder.watch(d, w.info, "marks", { busy: () => false });
+    const acts = w.asked.filter((op) => op === "act").length;
     expect((await failed(recorder.act(d, { do: "key", key: 0 }, "navigate", () => d.act({ do: "key", key: 0 })))).message).toContain("recording a person in this session");
+    // Refused before any host is sent it: another process's host would not know of this recording.
+    expect(w.asked.filter((op) => op === "act").length).toBe(acts);
     await expect(recorder.assert(d, { check: "title" })).rejects.toThrow("read at stop");
     // Stop may propose none: what then is said too (review of 0.9.0).
     await expect(recorder.assert(d, { check: "title" })).rejects.toThrow(`if it proposes none, add checks by editing "expect" in the file, or with {"op":"code","tidy":true}`);
@@ -594,6 +621,8 @@ describe("a person recording in SAP GUI", () => {
     expect((await failed(recorder.watch(d, w.info, "twice", { busy: () => false }))).message).toContain("already records a script");
     expect(recorder.recording).toBe(false);
     expect(readdirSync(dir)).toEqual([]);
+    // The host opened for the refused start is closed; the first recording's is not.
+    expect(w.recClosed()).toBe(1);
   });
 
   test("the server ends: what was recorded is saved, marked incomplete, and the script is gone", async () => {
@@ -647,5 +676,20 @@ describe("host-lib.ps1: the recorder", () => {
     const act = fn("Op-Act");
     expect(act.indexOf("RECORDING:")).toBeGreaterThan(0);
     expect(act.indexOf("RECORDING:")).toBeLessThan(act.indexOf("'SendVKey'"));
+    // The same words as the server's own refusal (sapgui/index.ts), which comes first.
+    expect(act).toContain(`'RECORDING: ${RECORDING_REFUSAL}'`);
+  });
+  test("also a recording another process started: by the session's own Record flag, which any host reads", () => {
+    const act = fn("Op-Act");
+    expect(act.indexOf("Rec-Refuse $ses")).toBeGreaterThan(act.indexOf("Get-Session"));
+    expect(act.indexOf("Rec-Refuse $ses")).toBeLessThan(act.indexOf("'SendVKey'"));
+    const refuse = fn("Rec-Refuse");
+    // It only refuses: off, it returns; on, it throws, ours or not.
+    expect(refuse).toMatch(/if \(-not \[bool\]\(T \$ses 'Record'\)\) \{ return \}/);
+    expect(refuse.match(/throw 'RECORDING: Not sent:/g)).toHaveLength(2);
+    // A script under this server's name: the CLI's record start --person, stopped with record stop.
+    expect(fn("Rec-Ours")).toContain("-match $REC_NAME");
+    expect(refuse).toMatch(/if \(Rec-Ours \$ses\) \{ throw '[^']*sap-ui-automation record stop/);
+    expect(fn("Op-RecordStart")).toMatch(/if \(Rec-Ours \$ses\) \{ throw '[^']*sap-ui-automation record stop/);
   });
 });

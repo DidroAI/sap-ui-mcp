@@ -6,7 +6,8 @@
  * stop on every path, when it ends, and at its next start when it was killed. Here its text goes to the import and
  * nowhere else: no error, answer or log repeats any of it.
  *
- * SAP GUI ends a recording when the host that started it is gone: the recording is lost then (RecordingLost).
+ * SAP GUI ends a recording when the host that started it is gone: the recording is lost then (RecordingLost). So
+ * each recording has a host of its own (index.ts watchPerson), which `ask` reaches and nothing else is sent to.
  *
  * SAP GUI records one window, the session it was started in: what is done in another (/o<transaction>, System >
  * Create Session) is in no script. Stop says so and names the window (SAP-67 S): nothing polls SAP GUI meanwhile.
@@ -54,7 +55,8 @@ function otherWindows(opened: SessionFacts[], by: { n: number; value: string }[]
 
 const leftText = (file: string) => `The raw script could not be deleted, and may hold what was typed, a password too: delete %APPDATA%\\SAP\\SAP GUI\\Scripts\\${file} yourself.`;
 
-export async function watchSapGui(ask: Ask, explain: (e: unknown) => Error, look: () => Promise<string>, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+/** `over`: SAP GUI's recorder is off, after a stop (its host may be closed then). */
+export async function watchSapGui(ask: Ask, explain: (e: unknown) => Error, look: () => Promise<string>, on: (step: ObservedStep) => void | Promise<void>, over: () => Promise<void> = async () => {}): Promise<PersonWatcher> {
   // Loaded here and not at the top: record/ imports this folder. Before the recorder is on, so that stop cannot fail on it.
   const { importVbs, scriptText } = await import("../record/import-vbs.js");
   // The windows open before: one opened since is one the recorder does not see.
@@ -83,34 +85,42 @@ export async function watchSapGui(ask: Ask, explain: (e: unknown) => Error, look
     atStop: true,
     stop: async () => {
       const r = await end();
-      const left = r.left ? ` ${leftText(file)}` : "";
-      if (r.lost) throw new RecordingLost(`the server's SAP GUI host (PowerShell) restarted while it was on, and SAP GUI ends a recording with the host that started it. Nothing was saved.${left}`);
-      let steps: Step[] | undefined;
       try {
-        if (r.vbs !== undefined) steps = importVbs(scriptText(Buffer.from(r.vbs, "base64")), { name: "recorded", at: "", recorded: true }).test.steps;
-      } catch {
-        // Not said why: the reason could repeat a line of the script.
+        return await read(r);
+      } finally {
+        await over();
       }
-      if (!steps) throw new RecordingLost(`SAP GUI's script could not be read. Nothing was saved.${left}`);
-      // The screen the last step led to: what checks are proposed from. None when the session was closed, or when SAP
-      // GUI's recorder was stopped before: what was done since is not in the script, and the screen may come from that.
-      const after = r.early ? undefined : await look().catch(() => undefined);
-      const now = before && (await sessionsNow(ask));
-      const opened = now ? [...now.values()].filter((x) => !before?.has(x.id)) : [];
-      const by = steps.flatMap((s, i) => (s.action?.do === "okcode" && OTHER_WINDOW.test(String(s.action.value)) ? [{ n: i + 1, value: String(s.action.value) }] : []));
-      for (const [i, s] of steps.entries()) {
-        const note = [s.note, by.some((x) => x.n === i + 1) ? "opened another window: what was done there is not in this recording" : ""].filter(Boolean).join(". ");
-        await on({
-          ...(s.action ? { action: s.action as ObservedStep["action"] & object } : { unmapped: s.unmapped ?? "a step" }),
-          ...(note ? { note } : {}),
-          ...(s.risk ? { risk: s.risk as Risk } : {}),
-          unlabelled: true,
-          ...(s.action?.do === "set" && LIST_CELL.test(String(s.action.id)) ? { password: true } : {}),
-          ...(i === steps.length - 1 && after !== undefined ? { after } : {}),
-        });
-      }
-      const said = [r.early ? "SAP GUI's recorder had already been stopped, or its session closed: the steps are those until then, and no check is proposed." : "", otherWindows(opened, by) ?? "", left.trim()].filter(Boolean).join(" ");
-      return said || undefined;
     },
   };
+
+  async function read(r: RecordStop): Promise<string | undefined> {
+    const left = r.left ? ` ${leftText(file)}` : "";
+    if (r.lost) throw new RecordingLost(`the server's SAP GUI host (PowerShell) restarted while it was on, and SAP GUI ends a recording with the host that started it. Nothing was saved.${left}`);
+    let steps: Step[] | undefined;
+    try {
+      if (r.vbs !== undefined) steps = importVbs(scriptText(Buffer.from(r.vbs, "base64")), { name: "recorded", at: "", recorded: true }).test.steps;
+    } catch {
+      // Not said why: the reason could repeat a line of the script.
+    }
+    if (!steps) throw new RecordingLost(`SAP GUI's script could not be read. Nothing was saved.${left}`);
+    // The screen the last step led to: what checks are proposed from. None when the session was closed, or when SAP
+    // GUI's recorder was stopped before: what was done since is not in the script, and the screen may come from that.
+    const after = r.early ? undefined : await look().catch(() => undefined);
+    const now = before && (await sessionsNow(ask));
+    const opened = now ? [...now.values()].filter((x) => !before?.has(x.id)) : [];
+    const by = steps.flatMap((s, i) => (s.action?.do === "okcode" && OTHER_WINDOW.test(String(s.action.value)) ? [{ n: i + 1, value: String(s.action.value) }] : []));
+    for (const [i, s] of steps.entries()) {
+      const note = [s.note, by.some((x) => x.n === i + 1) ? "opened another window: what was done there is not in this recording" : ""].filter(Boolean).join(". ");
+      await on({
+        ...(s.action ? { action: s.action as ObservedStep["action"] & object } : { unmapped: s.unmapped ?? "a step" }),
+        ...(note ? { note } : {}),
+        ...(s.risk ? { risk: s.risk as Risk } : {}),
+        unlabelled: true,
+        ...(s.action?.do === "set" && LIST_CELL.test(String(s.action.id)) ? { password: true } : {}),
+        ...(i === steps.length - 1 && after !== undefined ? { after } : {}),
+      });
+    }
+    const said = [r.early ? "SAP GUI's recorder had already been stopped, or its session closed: the steps are those until then, and no check is proposed." : "", otherWindows(opened, by) ?? "", left.trim()].filter(Boolean).join(" ");
+    return said || undefined;
+  }
 }
