@@ -1078,7 +1078,7 @@ describe("exports", () => {
       expect(k).toContain("vars.class = /Order (\\d+)/.exec");
       expect(k).toContain("  const cust = await sap.field(\"ctxtZORD-KUNNR\").value();");
       expect(k).toContain("toHaveTitle(/Order \\d+|a\\/b/)");
-      expect(k).toContain("toHaveTitle(new RegExp(`Order ${vars.order}`))");
+      expect(k).toContain('expect((await sap.screen()).title ?? "").toContain(`Order ${vars.order}`);');
       expect(k).toContain("await expect(sap).toContainText(cust);");
       // Type-checked as the repository is, against the SDK's own types.
       // A test that checks nothing still imports expect: an unused import, which the repository's own code may not have.

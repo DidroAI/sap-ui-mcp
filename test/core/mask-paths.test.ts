@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { compact } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { MASKED, Masker, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
+import { MASKED, Masker, masker, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
 import type { Action, Assessment, Driver, ObservedStep, SurfaceName } from "../../src/core/types.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
 import { Ledger } from "../../src/ledger.js";
@@ -21,7 +21,7 @@ import { proposalText } from "../../src/record/propose.js";
 import { Recorder, recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { workflowEnv } from "../../src/runner/isolated-workflow.js";
-import { identity } from "../../src/sdk/lock.js";
+import { identity, sameIdentity } from "../../src/sdk/lock.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -186,6 +186,24 @@ describe("recordings", () => {
     expect(identity({ do: "combo", id: "cmbVBAK-NETWR", key: "Z030" })).not.toContain("Z030");
   });
 
+  test("the lock's identity of an action is the same before and after its value is learned; the lock's placeholder stands for it", () => {
+    const k = useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const open = { do: "open", app: "#SalesOrder-display?SalesOrder=4711" };
+    const before = identity(open);
+    k.learnView('wnd[0]/usr/ctxtVBAK-VBELN  field  Order = "4711"  (read-only)');
+    expect(identity(open)).toBe(before);
+    expect(identity({ do: "combo", id: "cmbX-Y", key: "4711" })).toBe(identity({ do: "combo", id: "cmbX-Y", key: "4711" }));
+    // The lock keeps no learned value: its entry, written at the end of the run, has the placeholder there.
+    const kept = identity(k.json(open));
+    expect(kept).toBe(`open:#SalesOrder-display?SalesOrder=${MASKED}`);
+    expect(sameIdentity(kept, before)).toBe(true);
+    expect(sameIdentity(kept, identity({ do: "open", app: "#PurchaseOrder-display?PurchaseOrder=4711" }))).toBe(false);
+    expect([sameIdentity(`open:#A?x=${MASKED}&y=${MASKED}`, "open:#A?x=1&y=2&y=3"), sameIdentity(`open:#A?x=${MASKED}&y=${MASKED}`, "open:#A?x=1&z=2")]).toEqual([true, false]);
+    // A listed parameter is hidden on both sides, whatever was learned.
+    useMasker({ SAP_MASK_FIELDS: "Sales Order" });
+    expect(identity(open)).toBe(`open:#SalesOrder-display?SalesOrder=${MASKED}`);
+  });
+
   test("a check's pattern that is only a date's or a time's shape holds no value: kept and not learned; a pattern with a value is hidden", () => {
     const k = useMasker({ SAP_MASK_FIELDS: "Req. deliv.date" });
     const id = "wnd[0]/usr/ctxtZORD-KETDAT";
@@ -261,6 +279,67 @@ describe("recordings", () => {
     const t = parseTest(await readFile(join(s.dir, "rec", "rows.saptest.json"), "utf8"));
     expect(t.steps[0]?.row?.key).toEqual({ VBELN: "4711", CITY: "Ulm" });
     expect([...s.said, JSON.stringify(t)].join("\n")).not.toContain("Miller");
+  });
+
+  test("a row's key with a listed cell: the variable of the value typed before; a key left hidden is exported as the replay's error", async () => {
+    useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const grid = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const t = maskTest(
+      recording({
+        recorded: { at: "2026-12-01T00:00:00Z", surface: "sapgui", system: "DEM", client: "100" },
+        steps: [
+          { action: { do: "set", id: "wnd[0]/usr/ctxtVBAK-VBELN", value: "4711" }, target: { id: "wnd[0]/usr/ctxtVBAK-VBELN", type: "field", label: "Order" } },
+          {
+            action: { do: "key", key: 0 },
+            expect: [
+              { check: "cell", id: grid, row: { VBELN: "4711", POSNR: "10" }, col: "MATNR", op: "equals", value: "M-01" },
+              { check: "cell", id: grid, row: { VBELN: "4712", POSNR: "20" }, col: "MATNR", op: "equals", value: "M-02" },
+            ],
+          },
+          { action: { do: "grid", id: grid, row: 0, col: "MATNR", how: "double" }, row: { table: grid, key: { VBELN: "4711", POSNR: "10" } } },
+          { action: { do: "grid", id: grid, row: 1, col: "MATNR", how: "double" }, row: { table: grid, key: { VBELN: "4712", POSNR: "20" } } },
+        ],
+      }),
+    );
+    // The order typed and the order in the key are one value: one variable.
+    expect(t.steps[0]?.action?.value).toBe("${masked}");
+    expect(t.steps[1]?.expect?.[0]?.row).toEqual({ VBELN: "${masked}", POSNR: "10" });
+    expect(t.steps[2]?.row?.key).toEqual({ VBELN: "${masked}", POSNR: "10" });
+    // Another order, never typed: no variable holds it.
+    expect(t.steps[3]?.row?.key).toEqual({ VBELN: MASKED, POSNR: "20" });
+    const ts = exportTest(t, "sap-ts").text;
+    expect(ts).toContain(`sap.grid(${JSON.stringify(grid)}).row({"VBELN":vars.masked,"POSNR":"10"}).double("MATNR")`);
+    expect(ts).toContain('throw new Error("the recording does not keep VBELN (a masked or secret value)');
+    expect(ts).not.toContain('"VBELN":"[masked]"');
+    const { workflowTypeProblems } = await import("../../src/record/workflow-types.js");
+    expect(await workflowTypeProblems(ts)).toEqual([]);
+    const vbs = exportTest(t, "vbs").text;
+    expect(vbs).toContain('Array("VBELN", "POSNR"), Array(v_masked, "10")');
+    expect(vbs).toContain('Fail 4, "the recording does not keep VBELN (a masked or secret value)');
+    expect(vbs).not.toContain('"[masked]"');
+  }, 30_000);
+
+  test("a title that contains a hidden text: exported as a text to contain, not a pattern", async () => {
+    useMasker({ SAP_MASK_FIELDS: "MAKT-MAKTX" });
+    masker().learnView('wnd[0]/usr/txtMAKT-MAKTX  field  Description = "Display Material 100-100 (Finished product)"  (read-only)');
+    const t = maskTest(recording({ steps: [{ action: { do: "key", key: 0 }, expect: [{ check: "title", op: "contains", value: "Display Material 100-100 (Finished product)" }, { check: "transaction", op: "contains", value: "MM0" }] }] }));
+    const code = exportTest(t, "sap-ts").text;
+    expect(code).toContain('expect((await sap.screen()).title ?? "").toContain(vars.masked);');
+    expect(code).toContain('expect((await sap.screen()).transaction ?? "").toContain("MM0");');
+    expect(code).not.toContain("new RegExp(vars.");
+    // It runs: the title it was recorded on passes.
+    const surface = new FakeSurface("sapgui");
+    const view = 'TRANSACTION MM03  PROGRAM SAPLMGMM  SCREEN 4004\nWINDOW wnd[0]  "Display Material 100-100 (Finished product)"';
+    surface.add({ id: "s1", system: "DEM", client: "100", transaction: "MM03" }, { view, fullView: view });
+    const sap = await connect({ surfaces: [surface], env: {} } as never);
+    try {
+      const vars = { masked: "Display Material 100-100 (Finished product)" };
+      const { expect: sdkExpect } = await import("../../src/sdk/index.js");
+      sdkExpect((await sap.screen()).title ?? "").toContain(vars.masked);
+      sdkExpect((await sap.screen()).transaction ?? "").toContain("MM0");
+    } finally {
+      await sap.close();
+    }
   });
 
   test("open with the key in the address: ledger, recording, answers and exports; the replay asks for it", async () => {

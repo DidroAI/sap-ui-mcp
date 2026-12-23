@@ -128,7 +128,8 @@ async function serverOn(c: Case, list = c.list) {
   const panel: Record<string, unknown>[] = [];
   const systems = { list: async () => [], logon: async () => ({}) as never, panel: () => {}, activity: (e: Record<string, unknown>) => panel.push(e) };
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: join(dir, "rec") }, "test");
-  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], record, ledger, systems, pollMs: 5, mask: new Masker(parseMaskFields(list)) });
+  const mask = new Masker(parseMaskFields(list));
+  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], record, ledger, systems, pollMs: 5, mask });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -139,7 +140,7 @@ async function serverOn(c: Case, list = c.list) {
     said.push(text, JSON.stringify(r.structuredContent ?? null));
     return { error: r.isError === true, text };
   };
-  return { dir, call, said, panel, surface };
+  return { dir, call, said, panel, surface, mask };
 }
 
 describe.each(CASES)("SAP_MASK_FIELDS on $name", (c) => {
@@ -181,6 +182,43 @@ describe.each(CASES)("SAP_MASK_FIELDS on $name", (c) => {
     const { acts, log } = s.surface as { acts?: unknown; log?: { op: string; action?: Action }[] };
     const sent = Array.isArray(acts) ? (acts as Action[]) : (log ?? []).filter((l) => l.op === "act").map((l) => l.action as Action);
     expect(sent.some((a) => a.value === c.typed)).toBe(true);
+  });
+});
+
+describe("code answers", () => {
+  test("sap_record's code is masked as code: a learned value that is a word of the code leaves it as it is, the typed value goes", async () => {
+    const c = CASES[0] as Case;
+    const s = await serverOn(c);
+    await s.call("sap_record", { op: "start", name: "masked" });
+    for (const step of c.steps) await s.call("sap_act", { action: step });
+    s.mask.learn("test");
+    s.mask.learn("expect");
+    const { text } = await s.call("sap_record", { op: "code" });
+    expect(text).toContain('import { expect, test } from "sap-ui-automation/test";');
+    expect(text).toContain('test("masked", async ({ sap }) => {');
+    expect(text.includes(c.typed)).toBe(false);
+    // Any other answer is masked as text.
+    expect((await s.call("sap_record", { op: "status" })).text.includes("sap-ui-automation/test")).toBe(false);
+  });
+
+  test("sap_library's source is masked as code", async () => {
+    const before = process.env.SAP_CODE_TOOLS;
+    process.env.SAP_CODE_TOOLS = "on";
+    try {
+      const s = await serverOn(CASES[0] as Case, "ZORD-KUNNR");
+      s.mask.learn("test");
+      s.mask.learn("CUST-7781-X");
+      await mkdir(join(s.dir, "rec"), { recursive: true });
+      const src = 'import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {\n  await sap.set("ctxtZORD-KUNNR", "TYPED-4455-Z");\n  await expect(sap.status()).toContainText("CUST-7781-X");\n});\n';
+      await writeFile(join(s.dir, "rec", "lookup.sap.ts"), src);
+      const { text } = await s.call("sap_library", { name: "lookup" });
+      expect(text).toContain('import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {');
+      expect(text).toContain(`sap.set("ctxtZORD-KUNNR", "${MASKED}")`);
+      expect(text).toContain(`toContainText("${MASKED}")`);
+    } finally {
+      if (before === undefined) delete process.env.SAP_CODE_TOOLS;
+      else process.env.SAP_CODE_TOOLS = before;
+    }
   });
 });
 

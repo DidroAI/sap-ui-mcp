@@ -208,6 +208,39 @@ function diagCells(body: string, handles: string[][]): string[] {
 }
 
 /**
+ * The cells of a table control's row, "Item=10; Description=Pump; large; Rej [x]", one per column; `handles` holds each
+ * column's titles. As diagCells: a row is cut only where "; " is followed by a title of a column further right, so a
+ * text holding "; ", or another column's "Title=", stays in its cell.
+ */
+function legendCells(body: string, handles: string[][]): string[] {
+  type Start = { p: number; col: number; key: string; box?: string };
+  const at = (p: number): Start | undefined => {
+    let hit: Start | undefined;
+    handles.forEach((hs, col) => {
+      for (const key of hs) {
+        if (!key || (hit && key.length <= hit.key.length)) continue;
+        const box = /^ \[(x| )\](?=; |$)/.exec(body.slice(p + key.length, p + key.length + 6))?.[1];
+        if (body.startsWith(`${key}=`, p) || (body.startsWith(key, p) && box !== undefined)) hit = { p, col, key, ...(box !== undefined && !body.startsWith(`${key}=`, p) ? { box } : {}) };
+      }
+    });
+    return hit;
+  };
+  const chain: Start[] = [];
+  const take = (s: Start | undefined) => {
+    const last = chain[chain.length - 1];
+    if (s && (!last || s.col > last.col)) chain.push(s);
+  };
+  take(at(0));
+  for (let i = body.indexOf("; "); i >= 0; i = body.indexOf("; ", i + 2)) take(at(i + 2));
+  const cells = handles.map(() => "");
+  chain.forEach((s, j) => {
+    const end = (chain[j + 1]?.p ?? body.length + 2) - 2;
+    cells[s.col] = s.box !== undefined ? (s.box === "x" ? "true" : "false") : body.slice(s.p + s.key.length + 1, end);
+  });
+  return cells;
+}
+
+/**
  * Reads the compact text of one control (as `look({ id })` gives it) into rows and cells.
  * Three row formats: an ALV grid writes "row 0: 4700 | 01.02.2005 | 100.00" under a head
  * "columns: VBELN=Sales Doc. | ..."; a table control writes "row 0: Item=10; Material=M-01; Rej [x]"
@@ -275,23 +308,16 @@ export function parseGrid(text: string, id: string): GridState {
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
   }
   for (const l of lines) {
-    const m = /^ {2}row (\d+)(?: r\d+| #\S+)?(?: \([^)]*\))*: (.*)$/.exec(l);
+    // A Fiori grid table's row fixed at its bottom says so before its id: "row 3 (fixed at the bottom) #id: ...".
+    const m = /^ {2}row (\d+)(?: \([^)]*\))*(?: r\d+| #\S+)?(?: \([^)]*\))*: (.*)$/.exec(l);
     if (!m) continue;
     const body = m[2] ?? "";
     let cells: string[];
     if (diagTable) cells = diagCells(body, handles);
-    else if (legend) {
-      // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row.
-      const named = new Map<string, string>();
-      for (const part of body.split("; ")) {
-        const eq = part.indexOf("=");
-        const box = /^(.*) \[(x| )\]$/.exec(part);
-        if (box) named.set(box[1] ?? "", box[2] === "x" ? "true" : "false");
-        else if (eq >= 0) named.set(part.slice(0, eq), part.slice(eq + 1));
-      }
-      // Two columns with one title are written "Description [col 4]=...": matched by number.
-      cells = titles.map((t, i) => named.get(`${t} [col ${numbers[i]}]`) ?? named.get(t) ?? "");
-    } else {
+    // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row. Two columns with one
+    // title are written "Description [col 4]=...".
+    else if (legend) cells = legendCells(body, titles.map((t, i) => [`${t} [col ${numbers[i]}]`, t]));
+    else {
       // Web Dynpro: a selected row ends with "  (selected)"; a tree row's first cell starts with [+] or [-].
       cells = body
         .replace(/ {2}\(selected\)$/, "")

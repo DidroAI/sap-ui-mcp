@@ -7,6 +7,7 @@
 import { literal, templateSafe } from "../../sdk/code.js";
 import type { Action } from "../../core/types.js";
 import type { Check, SapTest, Step } from "../format.js";
+import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { envName, oneLine } from "./words.js";
 
 const q = literal;
@@ -108,6 +109,9 @@ const YES_NO_MATCHER: Readonly<Record<string, string>> = { visible: "toBeVisible
  */
 export function rowLine(s: Step, refs: Refs): string | undefined {
   if (!s.row || !s.action) return undefined;
+  // A cell the recording does not keep names no row: the replay's error, not a search for "[masked]".
+  const hidden = hiddenCells(s.row.key);
+  if (hidden.length) return `throw new Error(${q(hiddenCellsError(hidden))});`;
   const { row: _row, ...rest } = s.action as Action;
   const on = `sap.grid(${q(s.row.table)}).row(${q(s.row.key)})`;
   const a: Action = rest.id === s.row.table ? (({ id: _id, ...x }) => x as Action)(rest) : rest;
@@ -123,26 +127,28 @@ export function rowLine(s: Step, refs: Refs): string | undefined {
 /** One check as an `expect` line. */
 export function checkLine(c: Check, refs: Refs): string {
   const v = c.op === "matches" ? regex(c.value, refs) : str(c.value, refs);
-  // A "contains" on the title or the transaction has no matcher of its own: an escaped regular expression.
-  const part = () => regex(c.value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/\\\$\\\{([A-Za-z_][A-Za-z0-9_]*)\\\}/g, "${$1}"), refs);
   switch (c.check) {
     case "status":
       return `await expect(sap.status()).${c.op === "contains" ? "toContainText" : "toHaveText"}(${v});`;
     case "field":
       return `await expect(sap.field(${q(c.id ?? "")})).${c.op === "contains" ? "toContainValue" : "toHaveValue"}(${v});`;
+    // A "contains" on the title or the transaction has no matcher of its own: the text read, to contain it as it is.
     case "title":
-      return `await expect(sap).toHaveTitle(${c.op === "contains" ? part() : v});`;
+      return c.op === "contains" ? `expect(${reading(c)}).toContain(${v});` : `await expect(sap).toHaveTitle(${v});`;
     case "transaction":
-      return c.op === "equals" ? `await expect(sap).toHaveTransaction(${v});` : `expect(${reading(c)}).toMatch(${c.op === "contains" ? part() : v});`;
+      return c.op === "equals" ? `await expect(sap).toHaveTransaction(${v});` : `expect(${reading(c)}).${c.op === "contains" ? "toContain" : "toMatch"}(${v});`;
     case "editable":
       // toBeReadOnly, not ".not.toBeEditable": that passes too when the screen does not say.
       return `await expect(sap.field(${q(c.id ?? "")})).${c.value === "true" ? "toBeEditable" : "toBeReadOnly"}();`;
+    // `.not.toBeChecked()` fails while the box is not on the screen, as the replay does; only `.not.toBeVisible()` passes then.
     case "visible":
     case "checked":
       return `await expect(sap.field(${q(c.id ?? "")}))${c.value === "true" ? "" : ".not"}.${YES_NO_MATCHER[c.check]}();`;
     case "statusType":
       return `await expect(sap.status()).toHaveType(${q(c.value)});`;
     case "cell": {
+      const hidden = hiddenCells(c.row ?? {});
+      if (hidden.length) return `throw new Error(${q(hiddenCellsError(hidden))});`;
       const cell = withRefs(`await sap.grid(${q(c.id ?? "")}).row(${q(c.row ?? {})}).cell(${q(c.col ?? "")})`, refs);
       return `expect(${c.op === "equals" ? `(${cell}).trim()` : cell}).${c.op === "equals" ? "toBe" : c.op === "contains" ? "toContain" : "toMatch"}(${c.op === "equals" ? str(c.value.trim(), refs) : v});`;
     }

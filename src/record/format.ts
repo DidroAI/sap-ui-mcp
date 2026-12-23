@@ -340,20 +340,28 @@ export function maskTest(given: SapTest): SapTest {
         a.key = key;
       }
     }
-    // A row's cells: one that is hidden names no row (record/rows.ts HIDDEN_CELL).
-    const cells = (id: string | undefined, key: Record<string, string>) => Object.fromEntries(Object.entries(key).map(([k, v]) => [k, !isVariable(v) && (m.listedCell(id, k) || hidden(v)) ? MASKED : v]));
-    if (s.row) s.row.key = cells(s.row.table, s.row.key);
     if (!s.expect) continue;
     // A pattern has no place for a variable: that check goes.
     s.expect = s.expect.filter((c) => !(c.op === "matches" && hidden(c.value)));
     for (const c of s.expect) {
-      if (c.row) c.row = cells(c.id, c.row);
       // A pattern left is a date's shape, or holds nothing hidden: it stays (the masker hides one with a value).
       if (typeof c.value !== "string" || isVariable(c.value) || c.op === "matches") continue;
       // Two fields under one label (SAP lends a field the label left of it on its row): a variable each.
       const on = c.check === "field" && c.label && c.id ? `${c.label} (${sapName(c.id) || c.id})` : c.label || c.id || "the screen";
       if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${on}`, c.value)}}`;
     }
+  }
+  // A row's cells, once every variable is known: a hidden one is the variable that holds the same value (the order typed
+  // is the order in the key), else it names no row (record/rows.ts HIDDEN_CELL).
+  const holding = (v: string): string | undefined => {
+    for (const values of names.values()) if (values.has(v)) return values.get(v);
+    return Object.entries(given.variables).find(([k, x]) => v && x.value === v && t.variables[k])?.[0];
+  };
+  const cells = (id: string | undefined, key: Record<string, string>) =>
+    Object.fromEntries(Object.entries(key).map(([k, v]) => [k, isVariable(v) || !(m.listedCell(id, k) || hidden(v)) ? v : ((n) => (n ? `\${${n}}` : MASKED))(holding(v.trim()))]));
+  for (const s of t.steps) {
+    if (s.row) s.row.key = cells(s.row.table, s.row.key);
+    for (const c of s.expect ?? []) if (c.row) c.row = cells(c.id, c.row);
   }
   return m.json(t);
 }

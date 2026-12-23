@@ -300,15 +300,15 @@ export class Masker {
    * The text with every learned value hidden, as a whole word (not inside a longer number or word). In a caption only
    * values with a digit or of several words: a one-word value ("Complete") is also a word of field names ("Complete dlv.").
    */
-  private hideLearned(text: string, caption = false, spare = true): string {
+  private hideLearned(text: string, caption = false, spare = true, word = WORD): string {
     if (!this.learned.size || text.length < LEARN_MIN) return text;
     let out = "";
     let from = 0;
     let places: [number, number][] | undefined;
     for (let i = 0; i + LEARN_MIN <= text.length; i++) {
       const known = this.byStart.get(text.slice(i, i + LEARN_MIN));
-      if (!known || (i > 0 && WORD.test(charBefore(text, i)))) continue;
-      const v = known.find((x) => text.startsWith(x, i) && !WORD.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
+      if (!known || (i > 0 && word.test(charBefore(text, i)))) continue;
+      const v = known.find((x) => text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
       places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
@@ -330,6 +330,24 @@ export class Masker {
     return this.lines(text)
       .map((parts) => parts.map((p) => (p.raw ? p.t : this.hideLearned(p.t, p.caption))).join(""))
       .join("\n");
+  }
+
+  /**
+   * Code (an exported test, a saved workflow, a code draft): learned values hidden only in its string literals and
+   * comments, and a value typed into a listed field by an SDK call (`sap.set(id, "...")`); its names, numbers and import
+   * paths stay, so it still compiles. `generated`: code written from a recording that maskTest masked already, whose
+   * template has words of its own ("test", "Error"): a one-word value without a digit is not hidden there, as in a caption.
+   */
+  maskCode(src: string, lang: CodeLang = "ts", generated = false): string {
+    if (!this.on || !src) return src;
+    const code = src.split("\n").map((l) => this.typedCalls(l)).join("\n");
+    let out = "";
+    let from = 0;
+    for (const [a, b] of codeTexts(code, lang)) {
+      out += code.slice(from, a) + this.hideLearned(code.slice(a, b), generated, true, CODE_WORD);
+      from = b;
+    }
+    return out + code.slice(from);
   }
 
   /** Does this text hold a value that is hidden (for a sink that cannot replace it, such as a picture)? */
@@ -512,13 +530,14 @@ export class Masker {
     const f = FIORI_LINE.exec(line);
     if (f) return this.fioriLine(f, before);
     // The SDK line of an action and an action as JSON, in an error or a note: a short value too.
-    return [
-      val(
-        line
-          .replace(/(\.(?:set|combo)\()("(?:[^"\\]|\\.)*")(, )("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, call: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, upTo(line.slice(at + all.length), /\)/)) ? `${call}${id}${sep}"${MASKED}"` : all))
-          .replace(/("id":)("(?:[^"\\]|\\.)*")([^{}]*?"(?:value|key)":)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, k: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, sep + upTo(line.slice(at + all.length), /\}/)) ? `${k}${id}${sep}"${MASKED}"` : all)),
-      ),
-    ];
+    return [val(this.typedCalls(line))];
+  }
+
+  /** The SDK line of an action (`.set("id", "v")`) and an action as JSON, with the value typed into a listed field hidden. */
+  private typedCalls(line: string): string {
+    return line
+      .replace(/(\.(?:set|combo)\()("(?:[^"\\]|\\.)*")(, )("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, call: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, upTo(line.slice(at + all.length), /\)/)) ? `${call}${id}${sep}"${MASKED}"` : all))
+      .replace(/("id":)("(?:[^"\\]|\\.)*")([^{}]*?"(?:value|key)":)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, k: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, sep + upTo(line.slice(at + all.length), /\}/)) ? `${k}${id}${sep}"${MASKED}"` : all));
   }
 
   /** A value (as a JSON literal) typed into this id: is it hidden? It is learned then. `more`: the call's other arguments, which may name a column. */
@@ -1012,6 +1031,112 @@ const PLACE_VALUE = /^[\w/.:*+-]{0,40}$/;
 /** An id of SAP GUI, Web GUI or DIAG: technical, whatever numbers it holds. */
 const GUI_ID = /^(?:wnd\[|[a-z]{3,8}[A-Z0-9_%*\\/[]|@\d|[A-Z0-9_/]+-[A-Z0-9_]+$)/;
 
+/** The languages maskCode reads: TypeScript, VBScript, JSON, Gherkin. */
+export type CodeLang = "ts" | "vbs" | "json" | "gherkin";
+/** A word of code: an identifier holds "_" ("calm_create_test_case"), a value as a word in it is no value. */
+const CODE_WORD = /[\p{L}\p{N}_$]/u;
+/** Before a regular expression literal (not a division): an operator, an opening bracket, a keyword. */
+const BEFORE_REGEX = /^(?:[(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|in|of|new|delete|void|throw|else|yield|await)?$/;
+
+/** Where a program's string literals and comments hold their text, as [start, end) spans; an import's path is none. */
+function codeTexts(src: string, lang: CodeLang): [number, number][] {
+  const out: [number, number][] = [];
+  const n = src.length;
+  /** The end of a quoted text from `i` (after its quote): its closing quote, or the line's end. */
+  const quoted = (i: number, q: string, doubled: boolean, escapes: boolean): number => {
+    let j = i;
+    for (; j < n && src[j] !== "\n"; j++) {
+      if (escapes && src[j] === "\\") j++;
+      else if (src[j] === q) {
+        if (!doubled || src[j + 1] !== q) return j;
+        j++;
+      }
+    }
+    return j;
+  };
+  const eol = (i: number) => (src.indexOf("\n", i) < 0 ? n : src.indexOf("\n", i));
+  if (lang !== "ts") {
+    for (let i = 0; i < n; i++) {
+      const c = src[i];
+      const comment = (lang === "vbs" && c === "'") || (lang === "gherkin" && c === "#" && /^\s*$/.test(src.slice(src.lastIndexOf("\n", i - 1) + 1, i)));
+      if (comment) {
+        out.push([i + 1, eol(i)]);
+        i = eol(i);
+      } else if (c === '"') {
+        const end = quoted(i + 1, '"', lang === "vbs", lang === "json");
+        out.push([i + 1, end]);
+        i = end;
+      }
+    }
+    return out;
+  }
+  // TypeScript: strings, template literals (their text, not what ${} holds), comments; a regular expression is code.
+  const braces: number[] = [];
+  let depth = 0;
+  let last = "";
+  /** A template's text from `i` up to its end or a `${`; returns where the code goes on, and whether it is in ${}. */
+  const template = (i: number): number => {
+    let j = i;
+    for (; j < n; j++) {
+      if (src[j] === "\\") j++;
+      else if (src[j] === "`") break;
+      else if (src[j] === "$" && src[j + 1] === "{") {
+        out.push([i, j]);
+        braces.push(depth);
+        depth = 0;
+        last = "{";
+        return j + 2;
+      }
+    }
+    out.push([i, Math.min(j, n)]);
+    last = "`";
+    return j + 1;
+  };
+  for (let i = 0; i < n; ) {
+    const c = src[i] as string;
+    if (c === "/" && src[i + 1] === "/") {
+      out.push([i + 2, eol(i)]);
+      i = eol(i);
+    } else if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      out.push([i + 2, end < 0 ? n : end]);
+      i = end < 0 ? n : end + 2;
+    } else if (c === '"' || c === "'") {
+      const end = quoted(i + 1, c, false, true);
+      if (!/(?:\bfrom|\bimport|\b(?:require|import)\s*\()\s*$/.test(src.slice(Math.max(0, i - 24), i))) out.push([i + 1, end]);
+      last = c;
+      i = end + 1;
+    } else if (c === "`") i = template(i + 1);
+    else if (c === "/" && BEFORE_REGEX.test(last)) {
+      // A regular expression literal: to its closing slash, outside a [class].
+      let j = i + 1;
+      for (let inClass = false; j < n && src[j] !== "\n"; j++) {
+        if (src[j] === "\\") j++;
+        else if (src[j] === "[") inClass = true;
+        else if (src[j] === "]") inClass = false;
+        else if (src[j] === "/" && !inClass) break;
+      }
+      last = "/re";
+      i = j + 1;
+    } else if (/[\p{L}\p{N}_$]/u.test(c)) {
+      let j = i;
+      while (j < n && /[\p{L}\p{N}_$]/u.test(src[j] as string)) j++;
+      last = src.slice(i, j);
+      i = j;
+    } else {
+      if (c === "{") depth++;
+      else if (c === "}" && depth === 0 && braces.length) {
+        depth = braces.pop() as number;
+        i = template(i + 1);
+        continue;
+      } else if (c === "}") depth--;
+      if (!/\s/.test(c)) last = c;
+      i++;
+    }
+  }
+  return out;
+}
+
 const WATCHED = Symbol("mask");
 
 let current: Masker | undefined;
@@ -1046,10 +1171,18 @@ export function setMasker(m: Masker): void {
 /** With a list, beside each screenshot: what its boxes may miss. */
 export const SHOT_LIMIT = "Listed fields and their values are boxed black. Outside its own field a value under 3 characters, or written another way, can still show.";
 
+const SOURCE = new WeakSet<object>();
+
+/** Marks a tool answer's text as source code (a saved workflow, a code draft): maskResult masks it as code (maskCode). */
+export function asSource<C extends object>(content: C): C {
+  SOURCE.add(content);
+  return content;
+}
+
 /** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
-  const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: m.text(c.text) } : c)) : r.content;
+  const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: SOURCE.has(c) ? m.maskCode(c.text) : m.text(c.text) } : c)) : r.content;
   return { ...r, content, ...(r.structuredContent !== undefined ? { structuredContent: m.json(r.structuredContent) } : {}) };
 }
 

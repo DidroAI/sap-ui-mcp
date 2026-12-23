@@ -27,7 +27,7 @@
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
  * workflow's worker gets only the guard's settings as its environment.
  */
-import { masker } from "../core/mask.js";
+import { asSource, masker } from "../core/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
@@ -354,7 +354,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       const path = await savedPath(dir, a.name);
       const src = await readRegular(path);
       if (src === undefined) return fail(`No workflow "${a.name}". List the library to choose a name.`);
-      return { content: [...text(src).content, ...text(await verification(path, src)).content] };
+      return { content: [...text(src).content.map(asSource), ...text(await verification(path, src)).content] };
     }
     const files = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];

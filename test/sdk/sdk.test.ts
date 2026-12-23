@@ -147,6 +147,26 @@ describe("acting and asserting", () => {
     bunExpect(sap.history.every((h) => h.ms >= 0)).toBe(true);
     await sap.close();
   });
+  test("a negated matcher on a control that is not on the screen fails; only .not.toBeVisible passes then", async () => {
+    const { FakeSurface } = await import("../helpers/fakes.js");
+    const view = (box: string) => ["TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001", 'WINDOW wnd[0]  "Display Standard Order 4711: Overview"', 'wnd[0]/usr/txtVBAK-VBELN  field  Standard Order = "4711"  (read-only)', box, "wnd[0]/sbar  status  S: ok"].filter(Boolean).join("\n");
+    const surface = new FakeSurface("sapgui");
+    const s = surface.add({ id: "s1", system: "DEM", client: "100", transaction: "VA03" }, { fullView: view(""), view: view("") });
+    const sap = await connect({ surfaces: [surface], ...quick });
+    const box = "wnd[0]/usr/chkVBAK-AUTLF";
+    try {
+      await bunExpect(expect(sap.field(box)).not.toBeChecked()).rejects.toThrow(`expect(control ${box}).not.toBeChecked(): it is not on the screen`);
+      for (const negated of [() => expect(sap.field(box)).not.toHaveValue("x"), () => expect(sap.field(box)).not.toContainValue("x"), () => expect(sap.field(box)).not.toBeEmpty(), () => expect(sap.field(box)).not.toBeEditable(), () => expect(sap.field(box)).not.toBeReadOnly(), () => expect(sap.field(box)).not.toHaveLabel("x")])
+        await bunExpect(negated()).rejects.toThrow("it is not on the screen");
+      await expect(sap.field(box)).not.toBeVisible();
+      // On the screen and unticked: it passes.
+      Object.assign(s, { fullView: view(`${box}  checkbox  [ ] Complete dlv.  (edit)`), view: view(`${box}  checkbox  [ ] Complete dlv.  (edit)`) });
+      await expect(sap.field(box)).not.toBeChecked();
+      await expect(sap.field(box)).not.toHaveValue("true");
+    } finally {
+      await sap.close();
+    }
+  });
   test("a regex with /g or /y gives the same answer on every reading (review P2)", async () => {
     const sap = await connect({ surfaces: [new FakeSap()], ...quick });
     await sap.okcode("/nZA03");

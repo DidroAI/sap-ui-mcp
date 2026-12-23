@@ -74,10 +74,11 @@ class ControlAssertions {
   }
   /**
    * A control whose data has not come (`loaded` false) holds no value yet: a matcher on it, negated too, does not pass
-   * (SAP-230 T: toBeEmpty() passed on a field that held a supplier). Only `toBeVisible` (`known`) is told by then.
+   * (SAP-230 T: toBeEmpty() passed on a field that held a supplier). Nor does one on a control not on the screen: it is
+   * not unticked, nor of another value (an exported `.not.toBeChecked()`). Only `toBeVisible` (`known`) is told by then.
    */
   private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions, known = false, expected?: Text) {
-    const unknown = (s: ControlState) => !known && s.loaded === false;
+    const unknown = (s: ControlState) => !known && (s.loaded === false || !s.found);
     // SAP_MASK_FIELDS: the value a listed field is checked against is as hidden as the one it holds, in every message.
     const read = async () => {
       const s = await this.l.state();

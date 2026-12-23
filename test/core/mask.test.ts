@@ -6,12 +6,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
-import { MASKED, Masker, idNames, masker, parseMaskFields, resetMasker, useMasker } from "../../src/core/mask.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { asSource, MASKED, Masker, idNames, masker, maskResult, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
-import { FORMAT, inputsOf, maskTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/record/format.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
 import { orderItems, purchaseOrder } from "../diag/scenarios.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -618,6 +620,76 @@ describe("the placeholder is never a value (defect C)", () => {
       const { text } = exportTest(old("812,40"), to);
       expect({ to, held: /812,40|\[masked\]/.test(text) }).toEqual({ to, held: false });
     }
+  });
+});
+
+describe("generated code (maskCode)", () => {
+  const file = join(import.meta.dir, "../../examples/recorded-test/va03-display-order.saptest.json");
+
+  test("an export differs from the unmasked one only where the recording's own values stand; the sap-ts export type-checks", async () => {
+    const recorded = readFileSync(file, "utf8");
+    const t = parseTest(recorded);
+    setMasker(new Masker([]));
+    const plain = Object.fromEntries(TARGET_NAMES.map((to) => [to, exportTest(structuredClone(t), to).text]));
+    const learned = ["300", "test", "Error", "100"];
+    // A list that names no field of the recording: the values are learned from other screens.
+    const k = new Masker(parseMaskFields("PA0008-BETRG"));
+    for (const v of learned) k.learn(v);
+    setMasker(k);
+    // The recording's own values: what it holds, not the name of its format.
+    const word = (v: string) => new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
+    const own = learned.filter((v) => word(v).test(JSON.stringify({ ...JSON.parse(recorded), format: "" })));
+    expect(own).toEqual(["100"]);
+    for (const to of TARGET_NAMES) {
+      const out = exportTest(structuredClone(t), to).text.split("\n");
+      const was = (plain[to] as string).split("\n");
+      expect({ to, lines: out.length }).toEqual({ to, lines: was.length });
+      for (const [i, line] of out.entries()) {
+        const before = was[i] as string;
+        if (line !== before) expect({ to, line }).toEqual({ to, line: own.reduce((s, v) => s.replace(word(v), MASKED), before) });
+      }
+    }
+    const { workflowTypeProblems } = await import("../../src/record/workflow-types.js");
+    expect(await workflowTypeProblems(exportTest(structuredClone(t), "sap-ts").text)).toEqual([]);
+  }, 30_000);
+
+  test("learned values go in strings and comments, never in names, numbers or import paths; a value typed into a listed field goes", () => {
+    const k = m("Pay scale type");
+    k.learnView('ctxtP0008-TRFAR  field  Pay scale type = "01"  (read-only)');
+    for (const v of ["test", "300", "Becker"]) k.learn(v);
+    const src = [
+      'import { expect, test } from "sap-ui-automation/test";',
+      "// a note on Becker",
+      'test("Becker 300", async ({ sap }) => {',
+      "  await page.waitForTimeout(300);",
+      '  await sap.set("ctxtP0008-TRFAR", "01");',
+      "  const re = /['\"]test['\"]/;",
+      "  await sap.set(\"txtNAME\", `${vars.test} Becker`); /* test */",
+      "  const test_case = 'calm_create_test_case';",
+      "});",
+    ].join("\n");
+    expect(k.maskCode(src).split("\n")).toEqual([
+      'import { expect, test } from "sap-ui-automation/test";',
+      `// a note on ${MASKED}`,
+      `test("${MASKED} ${MASKED}", async ({ sap }) => {`,
+      "  await page.waitForTimeout(300);",
+      `  await sap.set("ctxtP0008-TRFAR", "${MASKED}");`,
+      "  const re = /['\"]test['\"]/;",
+      `  await sap.set("txtNAME", \`\${vars.test} ${MASKED}\`); /* ${MASKED} */`,
+      "  const test_case = 'calm_create_test_case';",
+      "});",
+    ]);
+    // VBScript and JSON: their own strings and comments.
+    expect(k.maskCode('\' Becker\nsession.findById("wnd[0]").text = "say ""Becker"""\nIf x = 300 Then', "vbs")).toBe(`' ${MASKED}\nsession.findById("wnd[0]").text = "say ""${MASKED}"""\nIf x = 300 Then`);
+    expect(k.maskCode('{ "test": 300, "title": "Becker \\"300\\"" }', "json")).toBe(`{ "${MASKED}": 300, "title": "${MASKED} \\"${MASKED}\\"" }`);
+  });
+
+  test("a tool's answer marked as source is masked as code, any other text as text", () => {
+    const k = m("X");
+    k.learn("test");
+    const src = 'import { test } from "sap-ui-automation/test";\ntest("test", async () => {});';
+    const r = maskResult(k, { content: [asSource({ type: "text", text: src }), { type: "text", text: src }] });
+    expect((r.content as { text: string }[]).map((c) => c.text)).toEqual([`import { test } from "sap-ui-automation/test";\ntest("${MASKED}", async () => {});`, k.text(src)]);
   });
 });
 

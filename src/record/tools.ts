@@ -15,6 +15,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
+import { asSource } from "../core/mask.js";
 import type { Registry } from "../core/registry.js";
 import type { SessionInfo } from "../core/types.js";
 import { ledgerOf } from "../ledger.js";
@@ -31,6 +32,8 @@ import { type StepResult, realVariablesOf, replay, resultText } from "./replay.j
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
+/** Code, which the masker masks as code (core/mask.ts maskCode). */
+const code = (t: string): CallToolResult => ({ content: [asSource({ type: "text" as const, text: t })] });
 const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: t }] });
 async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
@@ -240,7 +243,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 const tidied = t ?? (name ? await recorder.load(name) : undefined);
                 return tidied ? text(tidyAnswer(tidied)) : fail('code with tidy needs a recording: one that is on, or "name".');
               }
-              if (t) return text(exportSapTs(t));
+              if (t) return code(exportSapTs(t));
               // No recording: what this server ran on the session, as a draft.
               const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.active;
               const done = id ? await history(id) : [];
@@ -248,10 +251,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 if (!id) return fail("Choose a session with recent actions before drafting a workflow.");
                 const { actions, digest } = selectedHistory(id, done, a.lastSteps);
                 const source = { session: id, lastSteps: a.lastSteps, digest };
-                return text(`// sap_workflow_save source: ${JSON.stringify(source)}\n${draftTest({ name: "draft", lines: actions.map(x => codeOf(x)) })}`);
+                return code(`// sap_workflow_save source: ${JSON.stringify(source)}\n${draftTest({ name: "draft", lines: actions.map(x => codeOf(x)) })}`);
               }
               if (!done.length) return text("No recording is on, and no action ran on this session yet.");
-              return text(draftTest({ name: "draft", lines: done.filter(e => !("error" in e.outcome)).map(e => codeOf(e.action)) }));
+              return code(draftTest({ name: "draft", lines: done.filter(e => !("error" in e.outcome)).map(e => codeOf(e.action)) }));
             }
             case "assert": {
               if (a.accept !== undefined) {

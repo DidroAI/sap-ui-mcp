@@ -181,8 +181,9 @@ SAP_MASK_FIELDS=PA0008-BETRG,Q0008-BET*,BNKA-IBAN,"Annual Salary"
 An entry names a field by its DDIC name (`PA0008-BETRG`, or the field
 alone, `BETRG`), its screen id or the handle the view shows, its label, or
 a table or grid column (title or id). `*` matches any characters. Case
-and spaces do not count. Press F1 on a field, then Technical Information,
-to read its DDIC name.
+and spaces do not count: the label `Net Value` names the Fiori property
+`NetValue` too. Press F1 on a field, then Technical Information, to read
+its DDIC name.
 
 The server still reads the screen as SAP shows it, and the guard judges
 that: masking runs on what goes out, after the verdict. With the list and
@@ -204,7 +205,7 @@ with a list or without.
 
 | Sink | With `SAP_MASK_FIELDS` |
 | --- | --- |
-| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked |
+| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked; code (a `sap_library` source, a `sap_record` code draft) in its strings and comments, so it still compiles |
 | Agent CLI: what it prints, `.sap-gui/screens` files | masked |
 | Ledger | masked |
 | Side panel activity | masked |
@@ -213,7 +214,7 @@ with a list or without.
 | `sap_history` and history evidence (`.actions.json`) | masked |
 | Workflow locks | masked |
 | Test reports (list output, JUnit, `results.json`, `index.html`), `replay` output and `--junit` | masked |
-| Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value |
+| Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value; a row named only by a hidden cell stops with the replay's error |
 | Workflow worker | gets `SAP_MASK_FIELDS`, so what it writes is masked |
 | `sap_screenshot`, CLI `screenshot`, SDK `screenshot()` | listed fields and their values boxed black, or no picture: see [Screenshots](#screenshots) |
 | Downloads, DIAG captures | not masked: SAP's own files and raw traffic |
@@ -250,7 +251,8 @@ with a list or without.
 - A Fiori binding path (`{ctx:...}`) is no name to list; secrets by name are
   not covered.
 - SDK code that reads a field gets its value (the script is the user's own);
-  what the runner writes from it is masked.
+  what the runner writes from it is masked, and so is the value a failed
+  check of a listed field expected.
 - A listed value that equals other text on the screen hides that text too,
   and a row whose cells cannot be told apart is hidden whole.
 
