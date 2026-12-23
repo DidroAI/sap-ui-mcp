@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
+import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
 import { tempDirs } from "../helpers/tmp.js";
@@ -335,5 +335,28 @@ describe("SapguiDriver.look: when a read serves again", () => {
       await d.look({ compact: true });
       expect(w.log).toEqual(["info", "screen"]);
     }
+  });
+});
+
+describe("SapguiDriver.look: an info that times out", () => {
+  test("is the look's answer: SAP GUI is not waited for twice", async () => {
+    const log: string[] = [];
+    let stuck = false;
+    const scr = (): Screen => ({ transaction: "ZT", program: "ZPROG", screen: "100", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Screen 100", controls: [ctl("wnd[0]/tbar[0]/okcd", "GuiOkCodeField")] }] });
+    const host: Transport = {
+      async request<T>(op: string): Promise<T> {
+        log.push(op);
+        if (stuck) throw new HostTimeout("SAP GUI did not answer within 60 s");
+        if (op === "screen") return scr() as T;
+        throw new HostError(`UNKNOWN_OP: ${op}`);
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: SID, surface: "sapgui", where: "test" });
+    await d.look({ compact: true });
+    stuck = true;
+    log.length = 0;
+    await expect(d.look({ compact: true })).rejects.toThrow("did not answer");
+    expect(log).toEqual(["info"]);
   });
 });

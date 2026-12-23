@@ -49,6 +49,8 @@ const PREFIX = "sapgui:";
 const ARM_MS = 5000;
 /** How long a screen read may serve the step that follows it (assess, then act). */
 const FRESH_MS = 1500;
+/** A step in SAP can run long (a report, a large list): actions get more time than reads. */
+const ACT_MS = 180_000;
 /**
  * How long a screen read may serve a look (the check right before an action, a read step of a batch): only with
  * nothing sent since, and SAP GUI saying the same screen then (sameScreen).
@@ -70,8 +72,6 @@ export function sameScreen(facts: SessionFacts, read: Screen): boolean {
   const now = facts.windows ?? [];
   return now.length === read.windows.length && now.every((w, i) => w.id === read.windows[i]?.id && w.title === read.windows[i]?.title);
 }
-/** A step in SAP can run long (a report, a large list): actions get more time than reads. */
-const ACT_MS = 180_000;
 
 /**
  * Whether the watch's own read ran out of time while SAP GUI showed its scripting notice: the watch of this step then
@@ -788,7 +788,11 @@ class SapguiDriver implements Driver {
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
     if (last?.typed === true) return this.screen(true);
     if (last && last.sent === this.sent && Date.now() - last.at < SAME_MS && !this.blocked && !isDebugger(last.screen)) {
-      const facts = await this.ask<SessionFacts>("info").catch(() => undefined);
+      // SAP GUI did not answer: that is the answer, not a wait of a read more. Another failure: the read says it.
+      const facts = await this.ask<SessionFacts>("info").catch((e: unknown) => {
+        if (e instanceof HostTimeout) throw e;
+        return undefined;
+      });
       if (facts && this.last === last && this.sent === last.sent && sameScreen(facts, last.screen)) {
         if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
         return last.screen;
@@ -907,7 +911,7 @@ class SapguiDriver implements Driver {
    */
   private standsAt(id: string, row: number): boolean {
     const last = this.last;
-    if (!last || Date.now() - last.at >= FRESH_MS) return false;
+    if (!last || last.sent !== this.sent || Date.now() - last.at >= FRESH_MS) return false;
     const c = last.screen.windows.flatMap((w) => w.controls).find((x) => x.id === id);
     if (c?.type === "GuiTableControl") return (c.firstRow ?? 0) === row;
     if (c?.type === "GuiUserArea" && c.scroll) return c.scroll.position === row;
