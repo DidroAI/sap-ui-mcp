@@ -87,7 +87,7 @@
  */
 import { lastSegment, lastSeparator, parentId, shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
-import { lookCall, MAX_READ_ROWS, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
+import { hasPosition, lookCall, MAX_READ_ROWS, positionCall, ROW_CAP, SEARCH_ROWS, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
 
 export { ROW_CAP, STUB_ROWS, VIEW_BUDGET };
 
@@ -551,7 +551,7 @@ function entriesOf(screen: string): { count: number; text: string } | undefined 
  * something are blank lines, not rows to read. With a maintenance view's count (entriesOf), SAP's number.
  * By the index in `out` of the entry to put the line after.
  */
-function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType<typeof entriesOf>): Map<number, string> {
+function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType<typeof entriesOf>, position = false): Map<number, string> {
   const trails = new Map<number, string>();
   // SAP's count is the count of the screen's one table control.
   const count = tables.size === 1 ? entries : undefined;
@@ -581,7 +581,12 @@ function tableTrails(out: Out[], tables: Map<string, Table>, entries: ReturnType
     // when every row is on the screen: Web GUI draws no cell in a blank line, and MIGO's item table of 3 rows, 1 item
     // and 2 blank lines said "1 to 2 below" (bench 2026-12-16, SAP-150).
     const allOnScreen = t.first + Number(m[2]) > end;
-    if (lastFilled === last && last < end && !allOnScreen) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all`);
+    // More rows than one search reads (SEARCH_ROWS): "finds rows in all" was not true, and on a maintenance view Position
+    // goes to a key at once, as the call that does it (M5, 2026-12-22: 25 turns in 13 of 86 open-ended runs).
+    const many = end + 1 > SEARCH_ROWS;
+    const query = many ? `"query":"<column>=<value>" in place of "rows" searches ${String(SEARCH_ROWS).replace(/\B(?=(\d{3})+$)/g, ",")} rows a call` : '"query":"<column>=<value>" in place of "rows" finds rows in all';
+    const jump = many && position && count ? `; Position goes to a key at once: ${positionCall("<first key>")}` : "";
+    if (lastFilled === last && last < end && !allOnScreen) parts.push(`${last + 1} to ${end} below: ${lookCall(t.handle, last + 1, end)} reads them, ${query}${jump}`);
     const blank = count && rows > count.count ? `SAP counts ${count.count} entries ("${count.text}"), the other ${rows - count.count} rows are blank` : "";
     if (!parts.length && !blank) continue;
     // No entries ("Entry 0 of 0"): every row is blank, not "rows 0 to -1".
@@ -1326,7 +1331,8 @@ export function compact(full: string, options: CompactOptions = {}): string {
     shared.set(l, typeof sig === "string" ? { cols: sig.split(",").map(Number) } : sig);
   }
   // The line after a table control's rows that says which rows of it are not shown (not in a read of rows: its note says).
-  const trails = opt.screenRows ? new Map<number, string>() : tableTrails(out, tables, entriesOf(opt.screen ?? full));
+  const screenText = opt.screen ?? full;
+  const trails = opt.screenRows ? new Map<number, string>() : tableTrails(out, tables, entriesOf(screenText), hasPosition(screenText));
   let text = out.flatMap((x, i): string[] => {
     const trail = trails.get(i);
     return trail === undefined ? line(x, i) : [...line(x, i), trail];

@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -68,8 +68,8 @@ export interface BatchContext {
  * 177 failed calls were such ids, most written right after an okcode ("MARA-MATNR" on MM02's ctxtRMMG1-MATNR).
  * Only for "No control": a refusal, a field SAP closed or any other failure stays what it is.
  */
-export function unseenScreenStop(message: string, n: number, ran: number, start: ParsedScreen | undefined, before: ParsedScreen | undefined, movedBy: number | undefined): { why: "screen"; text: string; error: false; next: number } | undefined {
-  if (!ran || !start || !before || samePlace(start, before) || !/^No control "/.test(message)) return undefined;
+export function unseenScreenStop(message: string, n: number, acted: boolean, start: ParsedScreen | undefined, before: ParsedScreen | undefined, movedBy: number | undefined): { why: "screen"; text: string; error: false; next: number } | undefined {
+  if (!acted || !start || !before || samePlace(start, before) || !/^No control "/.test(message)) return undefined;
   // `movedBy`: the action after which the screen was last another one (not the last that ran: the steps after an
   // okcode whose ids are on the new screen run). The answer's rest() says action n did not run.
   const moved = movedBy === undefined ? "the screen is not the one you last saw" : `after action ${movedBy}, the screen changed`;
@@ -110,6 +110,16 @@ async function goesOnAfter(ctx: BatchContext, d: Driver, session: string, next: 
   }
   try {
     const j = await judge(session, a, true);
+    return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
+  } catch {
+    return false;
+  }
+}
+
+/** Would the guard let `action` run on the screen as it is now, and judge it no write? A look-ahead: nothing is recorded. */
+async function readsOn(ctx: BatchContext, session: string, action: NormalizedAction): Promise<boolean> {
+  try {
+    const j = await ctx.judge(session, action, true);
     return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
   } catch {
     return false;
@@ -162,10 +172,10 @@ async function acceptWarnings(ctx: BatchContext, d: Driver, session: string, bef
  * What a batch is refused for without a screen: a step that does not parse (thrown), a command or list the
  * policy refuses, a "/o". Checked before anything runs, also before newSession opens the session.
  */
-export async function batchRefusal(ctx: BatchContext, ref: string | undefined, input: unknown): Promise<string | undefined> {
+export async function batchRefusal(ctx: BatchContext, ref: string | undefined, input: unknown, first = 1): Promise<string | undefined> {
   const { policy, refusedBefore } = ctx;
-  const steps = parseBatch(input);
-  const total = Array.isArray(input) ? input.length : steps.length;
+  const steps = parseBatch(input, first);
+  const total = (Array.isArray(input) ? input.length : steps.length) + first - 1;
   for (const [i, s] of steps.entries()) {
     // A read step is no action: nothing to refuse, and it never reaches the guard.
     if (s.read) continue;
@@ -176,7 +186,7 @@ export async function batchRefusal(ctx: BatchContext, ref: string | undefined, i
       (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
     if (no) {
       void refusedBefore(ref, s.action, no).catch(() => {});
-      return `Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`;
+      return `Refused: action ${steps[i]?.n ?? i + first} of ${total}: ${no}\nNothing ran.`;
     }
   }
   return undefined;
@@ -190,15 +200,20 @@ export async function batchRefusal(ctx: BatchContext, ref: string | undefined, i
  * or SAP moved after it was judged, and when the screen is not what the agent could
  * foresee (`stopAfter`). The answer says what ran and why it ended, then
  * the screen once.
+ *
+ * `first` 0: the first entry is a step the server put before the agent's list (a top-level "okcode"): it is step 0, and
+ * the agent's steps keep their numbers, in the answer's lines, its stop and its counts.
  */
-export async function runBatch(ctx: BatchContext, ref: string | undefined, input: unknown, whole = false, call?: CallContext): Promise<CallToolResult> {
+export async function runBatch(ctx: BatchContext, ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1): Promise<CallToolResult> {
   const { views, recorder, queue, policy, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, leave, settled, unsettledText, said, codeLine, data, asWritten, youWrote, actShown, fingerprint, actAsJudged } = ctx;
   const token = call?._meta?.progressToken;
-  const steps = parseBatch(input);
-  const total = Array.isArray(input) ? input.length : steps.length;
-  if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
+  const steps = parseBatch(input, first);
+  const total = (Array.isArray(input) ? input.length : steps.length) + first - 1;
+  /** Okcodes with no command, with only looks after them: not sent (batch.ts parseBatch). */
+  const unsent = (steps.emptyOkcodes ?? []).map((n) => `${n}. okcode with no "value": nothing was sent`);
+  if (!steps.length) return current(ref, unsent.length ? `${unsent.join("\n")}\nThis is the screen.` : total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
   // What can be refused without a screen is refused before anything runs.
-  const no = await batchRefusal(ctx, ref, input);
+  const no = await batchRefusal(ctx, ref, input, first);
   if (no) return fail(no);
   const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
   const at = await laneOf(ref);
@@ -206,9 +221,10 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const t0 = Date.now();
     /** When each step began (SAP_TIMINGS), by its number. */
     const began: [number, number][] = [];
-    const lines: string[] = [];
+    const lines: string[] = [...unsent];
     const codes: string[] = [];
-    let ran = 0;
+    /** The number of the last step that ran (`first - 1`: none). */
+    let ran = first - 1;
     /** An action sent the screen to SAP: the status bar is said, even unchanged (answers.ts withStatus). */
     let submitted = false;
     /** Why the batch ended early (`why`: one word for code); `error` when an action failed or was refused; `next` is the first action after the one it names. */
@@ -245,6 +261,11 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     };
     for (const [i, s] of steps.entries()) {
       const n = s.n;
+      // Past the first MAX_BATCH entries: the rest is the agent's next call (M5, 2026-12-22: a list of 24 was refused whole).
+      if (n > MAX_BATCH) {
+        end ??= held ?? { why: "limit", text: `a call runs ${MAX_BATCH} actions at most; send ${n === total ? `action ${n}` : `actions ${n} to ${total}`} next`, error: false, next: total + 1 };
+        break;
+      }
       began.push([n, Date.now()]);
       const what = `action ${n} (${actionText(s.action)})`;
       // The client cancelled the call (the user pressed Esc): the actions after the one running end here.
@@ -314,7 +335,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       } catch (e) {
         // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
         if (i === 0) return withTurn(await failedOn(at, e), turn);
-        const unseen = unseenScreenStop(messageOf(e), n, ran, start, before, movedBy);
+        const unseen = unseenScreenStop(messageOf(e), n, ran >= first, start, before, movedBy);
         end = unseen ?? { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
         view = undefined;
         break;
@@ -370,7 +391,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
       } catch (e) {
         if (!(e instanceof NotRun)) {
-          end = unseenScreenStop(messageOf(e), n, ran, start, before, movedBy) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
+          end = unseenScreenStop(messageOf(e), n, ran >= first, start, before, movedBy) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
@@ -527,12 +548,20 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           // later in the batch still waits (erred).
           erred.push(after.status.text);
           lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the next action leaves this transaction, so the batch went on)`;
-        } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
-          // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
-          held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };
         } else {
-          end = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: n + 1 };
-          break;
+          // A key names no control to check on the new screen (goesOnAfter): the stop says how to go on (M5, 2026-12-22:
+          // 13 such stops, each a turn), when the guard would let the key run there and it may not write. The key and the
+          // steps after it, sent now, are judged on the screen the answer shows; the actions that ran are not named, as
+          // sent again they would act on this screen (review of #321: an Execute sent again was a Post on the list). With
+          // the "expect" in a later batch the key is still judged when its turn comes; a write there waits for "unseen".
+          const key = stop.why === "screen" && next.action.do === "key" && typeof next.action.id !== "string" && (await readsOn(ctx, id, next.action));
+          const text = `after action ${n}, ${stop.text}${key ? `; a key is sent only to the screen it was written for: send it now, from action ${next.n} (in a later batch, "expect":{"screen":"*"} on the action before such a key lets it go on)` : ""}`;
+          // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
+          if (readsNext && stop.why !== "busy" && stop.why !== "lost") held = { why: stop.why, text, error: false, next: next.n };
+          else {
+            end = { why: stop.why, text, error: false, next: n + 1 };
+            break;
+          }
         }
       }
       // Nothing follows the last action: only what it said it expects is worth a line.
@@ -543,9 +572,12 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     }
     // All ran: the actions run (a look is none), and the Enters left out after an okcode.
     const skipped = steps.filter((s) => s.note).length;
+    /** Step 0 (the server's okcode) ran: the head names it, and counts the agent's steps. */
+    const lead = steps[0]?.n === 0 && ran >= 0 ? `the ${steps[0].action.do} and ` : "";
+    const count = steps.length - (steps[0]?.n === 0 ? 1 : 0);
     const head = end
-      ? `Ran ${ran} of ${total} actions. Stopped: ${end.text.replace(/[.\s]+$/, "")}.${rest(end.next)}`
-      : `Ran ${steps.length} action${steps.length === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
+      ? `Ran ${lead}${Math.max(ran, 0)} of ${total} actions. Stopped: ${end.text.replace(/[.\s]+$/, "")}.${rest(end.next)}`
+      : `Ran ${lead}${count} action${count === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
     const stopped = end ? { why: end.why, text: end.text } : undefined;
     const answering = Date.now();
     let screen = "";
@@ -571,7 +603,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     }
     const timing = ctx.timings ? batchTiming(t0, began, answering, driver?.timing?.(t0)) : undefined;
     const body = [head, ...(note ? [note] : []), ...lines, ...(timing ? [timing] : []), ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
-    const out = data((): ActOutput => ({ ran, total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
+    const out = data((): ActOutput => ({ ran: Math.max(ran, 0), total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
     const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
     return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);
   });

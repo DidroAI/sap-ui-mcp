@@ -274,6 +274,10 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
 - `sap_look` with the control's `id` and `query` finds rows among all of
   them: `{"id":"tblSAPL0F00TCTRL_V_T043T","query":"BUKRS=1000"}` answers the
   rows of company code 1000, wherever they are, with their numbers.
+- A query reads 1,000 rows a call. On a maintenance view with more entries
+  than that and a Position button, the line says so and gives the batch
+  that goes to a key at once, through Position's popup:
+  `{"actions":[{"do":"press","id":"btnVIM_POSI_PUSH"},{"do":"set","id":"ctxtSVALD-VALUE[0,21]","value":"<first key>"},{"do":"key","key":"Enter"}]}`.
 
 An agent should not conclude from the rows on screen that an entry is
 missing.

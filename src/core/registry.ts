@@ -8,6 +8,14 @@ import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, typ
 
 const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
 
+const NO_SESSION = new Set(["", "active", "current", "default", "*"]);
+/**
+ * A "session" that names no session: blank, "active", "current", "default", or "*" (the mark sap_sessions puts on the
+ * active one). The field says "default: the active session", and agents wrote that (M5, 2026-12-22: 11 calls failed
+ * with 'No open SAP session matches "active"'). It is the session a call that leaves the field out uses.
+ */
+export const namesNoSession = (ref: string): boolean => NO_SESSION.has(ref.trim().toLowerCase());
+
 /** A Web GUI tab and a Fiori tab can carry the same id (the Chrome target): the surface is part of the key. */
 /** A surface and the way it is read ("sapgui (diag)"): SAP GUI can be read two ways at once, and each fails on its own. */
 const readerOf = (s: { surface?: string; name?: string; method?: string | undefined }) => {
@@ -172,8 +180,8 @@ export class Registry {
    * or a loose reference ("ABA", "VA03", part of a title).
    */
   resolve(ref: string): SessionInfo | undefined {
+    if (namesNoSession(ref)) return this.last.find((s) => s.id === this.active);
     const r = ref.trim().toLowerCase();
-    if (!r) return undefined;
     const n = /^\d+$/.test(r) ? Number(r) : undefined;
     if (n !== undefined && this.last[n - 1]) return this.last[n - 1];
     const exact = this.last.find((s) => s.id.toLowerCase() === r);
@@ -194,14 +202,14 @@ export class Registry {
   }
 
   private find(ref: string | undefined): SessionInfo | undefined {
-    return ref !== undefined ? this.resolve(ref) : this.last.find((s) => s.id === this.active);
+    return ref !== undefined && !namesNoSession(ref) ? this.resolve(ref) : this.last.find((s) => s.id === this.active);
   }
 
   /** Resolve once before queuing so an alias or list number cannot move while the call waits. */
   async target(ref?: string): Promise<SessionInfo> {
     if (!this.find(ref)) await this.discover();
     const info = this.find(ref);
-    if (!info) throw this.notFound(ref);
+    if (!info) throw this.notFound(ref !== undefined && namesNoSession(ref) ? undefined : ref);
     return info;
   }
 

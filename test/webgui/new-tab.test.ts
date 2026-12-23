@@ -14,7 +14,7 @@ import { disconnectChrome } from "../../src/browser/chrome.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { createServer } from "../../src/server.js";
-import { webguiSurface } from "../../src/webgui/index.js";
+import { notFromHere, webguiSurface } from "../../src/webgui/index.js";
 import { devToolsActivePort } from "../helpers/devtools-port.js";
 import { FakeSurface, type FakeSession } from "../helpers/fakes.js";
 
@@ -52,7 +52,7 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and
         () => "",
         (e: unknown) => (e instanceof Error ? e.message : String(e)),
       );
-      expect(err).toContain("Verify the source system and client");
+      expect(err).toStartWith("No second tab was opened: the tab is still waiting for SAP, so its system cannot be read: wait and look again (sap_look), or ask the user.");
       expect(context.pages()).toHaveLength(3);
     } finally {
       await disconnectChrome();
@@ -63,6 +63,28 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }
 }, 20_000);
+
+describe("the source tab does not show its logon: the answer names what is missing and the next step (M5, 2026-12-22)", () => {
+  const source: SessionInfo = { id: "chrome:1", surface: "webgui", where: "tab", system: "AAA", client: "100", user: "TEST" };
+  const facts = { webgui: true, system: "AAA", client: "100", user: "TEST", transaction: "VA03", title: "Display", program: "SAPMV45A", language: "EN", logon: false };
+  test("the same logon: nothing to say, the tab opens", () => {
+    expect(notFromHere(facts, source)).toBeUndefined();
+    expect(notFromHere({ ...facts, user: "test" }, source)).toBeUndefined();
+  });
+  test("SAP still working (no system, client or program in the header): wait and look again, or ask the user", () => {
+    const why = notFromHere({ ...facts, system: "", client: "", program: "" }, source);
+    expect(why).toBe("the tab is still waiting for SAP, so its system and client cannot be read: wait and look again (sap_look), or ask the user");
+  });
+  test("a header that names a program but no client: that fact, and the same next step", () => {
+    expect(notFromHere({ ...facts, client: "" }, source)).toBe("the tab's screen does not show its client: wait and look again (sap_look), or ask the user");
+  });
+  test("SAP's logon page, no Web GUI screen, another logon: each said with what to do", () => {
+    expect(notFromHere({ ...facts, logon: true }, source)).toContain("shows SAP's logon page: the user logs on there first");
+    expect(notFromHere(undefined, source)).toContain("shows no Web GUI screen now");
+    expect(notFromHere({ ...facts, client: "200" }, source)).toBe("the tab shows AAA/200 now, not AAA/100 as sap_sessions listed it: call sap_sessions and name the session to open it from");
+    expect(notFromHere({ ...facts, user: "OTHER" }, source)).toBe("the tab shows user OTHER now, not TEST as sap_sessions listed it: call sap_sessions and name the session to open it from");
+  });
+});
 
 describe("the navigation queued for the new tab: refused unless the tab is still the same logon", () => {
   const logon = { system: "AAA", client: "100", user: "TEST", url: "https://a.example.invalid/sap/bc/gui/sap/its/webgui" };

@@ -208,6 +208,25 @@ const stepSchema = z
 /** The keys of sap_act's input that are not part of the action. */
 const CALL_KEYS = new Set(["session", "full", "actions", "action"]);
 
+/**
+ * Are two actions the same once normalised (normalizeAction), leaving out the fields of a batch step ("expect", "show",
+ * "unseen"), with a number for its text (1800000000 is "1800000000")? A copy of the first step of "actions" at the top
+ * level is that step (act). Not when either is no valid action.
+ */
+function sameAction(a: unknown, b: unknown): boolean {
+  const key = (x: unknown): string | undefined => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return undefined;
+    try {
+      const n = normalizeAction(Object.fromEntries(Object.entries(x).filter(([k]) => !["expect", "show", "unseen"].includes(k)))) as Record<string, unknown>;
+      return JSON.stringify(Object.keys(n).sort().map((k) => [k, typeof n[k] === "number" ? String(n[k]) : n[k]]));
+    } catch {
+      return undefined;
+    }
+  };
+  const x = key(a);
+  return x !== undefined && x === key(b);
+}
+
 export interface ServerOptions {
   policy: Policy;
   surfaces: Surface[];
@@ -1003,7 +1022,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 
   async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
     const source = await registry.target(ref);
-    if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+    // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
+    // another app, twice). What works in this tab, said plainly.
+    if (source.surface === "fiori")
+      return fail(`No second session opens from a Fiori tab. {"do":"open","app":"${transaction}"} opens it in this tab, and Back returns; leaving a page with input loses that input. Nothing ran.`);
     if (source.surface === "webdynpro") return fail("A Web Dynpro tab runs one app and has no transactions: for a transaction, use a Web GUI or SAP GUI session (sap_sessions lists them).");
     if (source.surface === "webgui") {
       const tab = await queue.run(source.id, "open Web GUI tab", async () => {
@@ -1298,7 +1320,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
   const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
-  const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext) => runBatchIn(batch, ref, input, whole, call);
+  const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 
   server.registerTool(
     "sap_act",
@@ -1430,6 +1452,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // leaves the transaction the agent is in (a parallel {"app":"SMEN","actions":[]} while in MIGO), or nothing at all.
     const gui = where === "okcode" || where === "okcode here" || where === "no transaction";
     let opensApp = false;
+    /** The number of the first entry of "actions" in the answer: 0 when a top-level "okcode" was put before the agent's list. */
+    let first = 1;
     // A name that may be a Web Dynpro application's too, opened as a transaction first (wdaAfterOkcode).
     let orWda: string | undefined;
     if (where === "open alone") {
@@ -1505,9 +1529,19 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // action field ("unseen" too: it lets a write run) is still refused.
       const { expect: e, show: _show, app: _app, do: d, ...rest } = flat;
       if (d === undefined || isLook({ do: d })) {
-        flat = rest;
+        // M5 (2026-12-22): "timeout" beside "actions" is the wait of every step that names none; "okcode" beside them
+        // ({"okcode":"/nMM02","actions":[set, Enter]}) is the okcode run first, as step 0, judged as any step: the
+        // answer numbers the agent's steps as its list does (review of #321).
+        const { timeout, okcode, ...others } = rest;
+        flat = others;
+        if (Array.isArray(actions) && typeof timeout === "number") actions = actions.map((x) => (x && typeof x === "object" && !Array.isArray(x) && !isLook(x) && (x as Record<string, unknown>).timeout === undefined ? { ...x, timeout } : x));
+        else if (timeout !== undefined) flat.timeout = timeout;
+        if (Array.isArray(actions) && typeof okcode === "string" && okcode.trim()) {
+          actions = [{ do: "okcode", value: okcode }, ...actions];
+          first = 0;
+        } else if (okcode !== undefined) flat.okcode = okcode;
         // {"do":"look","id":...} beside "actions": a read after them (only its read fields; anything else is still refused).
-        const read = d !== undefined && Object.keys(rest).every((k) => ["id", "rows", "cols"].includes(k)) ? readArgsOf(rest) : undefined;
+        const read = d !== undefined && Object.keys(flat).every((k) => ["id", "rows", "cols"].includes(k)) ? readArgsOf(flat) : undefined;
         if (read && Array.isArray(actions)) {
           actions = [...(actions as unknown[]), { do: "look", ...read }];
           flat = {};
@@ -1515,6 +1549,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const last = Array.isArray(actions) ? actions.at(-1) : undefined;
         if (e !== undefined && last && typeof last === "object" && !Array.isArray(last) && (last as Record<string, unknown>).expect === undefined)
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
+      } else if (Array.isArray(actions) && !actions.length) {
+        // One action beside an empty "actions" (field test M5: 5 calls): that action.
+        actions = undefined;
+      } else if (Array.isArray(actions) && sameAction(flat, actions[0])) {
+        // A copy of the first step at the top level (M5: 7 calls): the batch, which runs it once.
+        flat = {};
       }
     }
     const dropped = sentApp !== undefined && !opensApp && !onScreen && !gui && (flat.do !== "open" || flat.app !== sentApp);
@@ -1525,7 +1565,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (one && action !== undefined) return fail('Send the action\'s fields ("do", "id", ...) at the top level, not also inside "action".');
     if (actions !== undefined) {
       actions = await opensAsOkcode(ref, actions);
-      return said(withAnyData(await runBatch(ref, actions, full === true, call), actions));
+      return said(withAnyData(await runBatch(ref, actions, full === true, call, first), Array.isArray(actions) ? actions.slice(1 - first) : actions));
     }
     // {"do":"look"}: not an action; the screen. With "id", "rows", "cols" or "full": what sap_look with them answers.
     if (isLook(one ? flat : action)) {
@@ -1536,7 +1576,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].
     if (!one && action === undefined) return said(withAnyData(await current(ref, "No action sent: this is the screen.")));
-    const r = await run(ref, one ? flat : action, full === true);
+    let single = one ? flat : action;
+    if (single && typeof single === "object" && !Array.isArray(single)) {
+      // "show" on one action asks for the screen its answer shows anyway (M5: 9 calls): dropped. "expect" on one action
+      // runs it as the one-step batch [{...action, expect}], the call the refusal gave, judged as that batch. "unseen"
+      // stays refused (run): it lets a write run on a screen the agent has not seen.
+      const { show: _show, ...rest } = single as Record<string, unknown>;
+      single = rest;
+      if ("expect" in rest && !("unseen" in rest)) return said(withAnyData(await runBatch(ref, [rest], full === true, call), [rest]));
+    }
+    const r = await run(ref, single, full === true);
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));
   }
 

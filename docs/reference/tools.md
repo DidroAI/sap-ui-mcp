@@ -214,7 +214,12 @@ The action's fields go at the top level of the call:
 Every verb and field: [Actions reference](actions.md). No field is required
 by the schema; the server checks the rest (a `do` it knows, a whole `row`,
 a known `key`) and says what is missing. Sending `do` and `actions` in the
-same call is refused.
+same call is refused, unless the action is a copy of the first step (the
+batch runs) or `actions` is empty (the action runs). Beside `actions`, a
+`timeout` goes to every step that has none, and an `okcode` runs first, as
+step 0 (the answer keeps the numbers of your list). On one action, `show` is ignored (the answer shows the screen),
+`expect` runs it as a batch of one step, and `unseen` is refused (it
+belongs to a step of `actions`).
 
 With `"timing": true` (or `SAP_TIMINGS=on`) the answer adds a line that
 says where the time went; a batch says it with `SAP_TIMINGS=on`, step by
@@ -287,7 +292,9 @@ gives the whole script with or without the line.
 
 ### Several actions in one call
 
-`actions` runs up to 20 actions in order and answers once:
+`actions` runs up to 20 actions in order and answers once (a longer list
+is checked whole, its first 20 run, and the answer names the rest to send
+next):
 
 ```json
 {"actions": [
@@ -326,7 +333,12 @@ other call runs in between. It ends before the next action when:
   (Save may have raised it), nor one SAP shows again, nor after an Enter
   that may write. An action that may
   write does not run after such warnings in the same batch;
-- the screen is another one (transaction, program or screen number);
+- the screen is another one (transaction, program or screen number; in
+  the launchpad's Web GUI frame, also the frame's transaction). The next
+  action goes on when its id is on the new screen and it may not write; a
+  key names no control there, so it waits: send it in the next call. In a
+  later batch, `"expect":{"screen":"*"}` on the action before such a key
+  lets it go on;
 - a step's `expect` is not met;
 - a tab a step selected is not the open tab after it (SAP keeps the tab
   when a field of it is wrong);
@@ -355,7 +367,8 @@ last action. No `expect` lets a batch go on past a write.
 
 An `okcode` that opens a transaction (`/nVA03`, `/*VA03`) needs no
 `expect`: the batch goes on into that transaction's first screen, as if
-the step said `{"transaction":"VA03"}`. So a batch can start with the
+the step said `{"transaction":"VA03"}` (in the launchpad's Web GUI frame, the
+frame's transaction meets it). So a batch can start with the
 transaction and fill its first screen in the same call. The actions after
 it are still checked one by one: an id that is not on that screen fails
 and ends the batch, and a write there needs `unseen`. In a transaction,
@@ -709,7 +722,7 @@ default should not cost tokens.
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
-(the action closed the session), `read` (a read step failed before more
+(the action closed the session), `limit` (more than 20 actions: the answer names the ones to send next), `read` (a read step failed before more
 actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no

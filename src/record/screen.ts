@@ -81,6 +81,11 @@ export interface ParsedScreen extends ScreenRef {
   errors?: string[];
   /** Fiori: SAP Companion's tour covers the page, so nothing on it can be clicked. */
   covered?: boolean;
+  /**
+   * Fiori: the transaction of the launchpad's Web GUI frame (Shell-startGUI, or an okcode typed in it), beside the
+   * intent `transaction` holds. A batch's expected transaction is met by either (batch.ts stopAfter).
+   */
+  frameTransaction?: string;
 }
 
 /** A window of the view: SAP GUI and Web GUI number them (wnd[0], wnd[1]), Web Dynpro names them (main, popup1). */
@@ -192,6 +197,7 @@ export function parseScreen(text: string): ParsedScreen {
     if (at >= 0) {
       const end = lines.findIndex((l, i) => i > at && /^WEB(?:GUI|DYNPRO) FRAME\b/.test(l));
       const frame = parseScreen(lines.slice(at + 1, end < 0 ? undefined : end).join("\n"));
+      if (frame.transaction) out.frameTransaction = frame.transaction;
       if (frame.program) out.program = frame.program;
       if (frame.screen) out.screen = frame.screen;
       out.windows = frame.windows;

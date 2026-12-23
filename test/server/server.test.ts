@@ -336,14 +336,22 @@ describe("the tools and the instructions say the write setting the server runs w
     });
 });
 
-describe("fields of a batch step on a single action (review, 2026-11-24)", () => {
-  test("are refused, with the batch form, and nothing runs", async () => {
+describe("fields of a batch step on a single action (review, 2026-11-24; M5, 2026-12-22)", () => {
+  test('"unseen" is refused, with the batch form, and nothing runs', async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA" });
-    const r = await call("sap_act", { action: { do: "key", key: 0, expect: { screen: "4001" } } });
+    const r = await call("sap_act", { action: { do: "key", key: 0, unseen: true } });
     expect(r.error).toBe(true);
-    expect(r.text).toContain('"expect" belongs to a step of "actions"');
+    expect(r.text).toContain('"unseen" belongs to a step of "actions"');
     expect(surface.acts()).toEqual([]);
+  });
+  test('"expect" runs the action as a one-step batch, in the older shape too', async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA" });
+    const r = await call("sap_act", { action: { do: "key", key: 0, expect: { screen: "*" } } });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("Ran 1 action.");
+    expect(surface.acts().map((a) => a.do)).toEqual(["key"]);
   });
 });
 

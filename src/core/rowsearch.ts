@@ -13,12 +13,12 @@
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either; "A=1&B=2": both
  * (SAP-161). A grid's columns empty in every row found are named in its line, not repeated.
  */
-import { legendColumns, MAX_READ_ROWS, pickColumns, rowControls, VIEW_BUDGET } from "./reads.js";
+import { hasPosition, legendColumns, MAX_READ_ROWS, pickColumns, POSITION_BUTTON, positionCall, rowControls, SEARCH_ROWS, VIEW_BUDGET } from "./reads.js";
 import { spans } from "./compact.js";
 import { listCells, listColumnOf, listHeading, onlyColumns, type Page, type Row, selectionBox } from "./rows.js";
 
 /** The most rows one search reads. A longer control is searched in parts: the answer names the call that goes on. */
-export const SEARCH_ROWS = 1000;
+export { SEARCH_ROWS };
 
 /** One term of a query: a text, or a value in a column. */
 type Term = { text: string } | { col: string; value: string; text: string };
@@ -450,7 +450,7 @@ export interface SearchMore {
 
 /** The id of a maintenance view's Position button in a view of the screen, if it has one. */
 export function positionButton(view: string): string | undefined {
-  return /(?:^|\/)(btnVIM_POSI_PUSH)\b/m.test(view) ? "btnVIM_POSI_PUSH" : undefined;
+  return hasPosition(view) ? POSITION_BUTTON : undefined;
 }
 
 /** Is `col` the first column of the control a read shows (a table control's legend, a grid's head)? */
@@ -908,6 +908,9 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const lastShown = shownRows.at(-1)?.n ?? from - 1;
   // Rows past the part searched, up to the end asked for: not searched yet, and the call that searches on.
   const rowsLeft = !done && !caveats.length && end < to && reached >= from;
+  // Not all rows read: rows past the part searched, or a caveat ended the read (SAP GUI with a window of 2 rows reads
+  // 120 rows a call: VTLA, M5 2026-12-22, "Rows 120 to 199 are not read in one call" after 21 s, and no Position).
+  const unfinished = rowsLeft || (!done && caveats.length > 0);
   const lastRow = total !== undefined ? Math.min(to, total - 1) : to < Number.MAX_SAFE_INTEGER ? to : undefined;
   // A term searched as text needs the columns out of view: only then are those not read said.
   const needHidden = terms.some((t) => !("col" in t)) || unknown.size > 0 || unread.some((c) => !offNames.has(c.toLowerCase()));
@@ -915,17 +918,19 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   // A maintenance view's Position goes to a key at once, where a search reads 1,000 rows in some 30 s (field test
   // 2026-12-16: V_T184's OR rows start at row 4046 of 13,498). Said when a term is on the first column, the key.
   // One group only: with "a|b", a row before the key could match the other group, and Position would skip it.
-  const key = rowsLeft && more.position && groups.length === 1 ? terms.find((t): t is Extract<Term, { col: string }> => "col" in t && isFirstColumn(page, t.col) && !t.value.includes("*") && t.value !== "") : undefined;
+  const key = unfinished && more.position && groups.length === 1 ? terms.find((t): t is Extract<Term, { col: string }> => "col" in t && isFirstColumn(page, t.col) && !t.value.includes("*") && t.value !== "") : undefined;
   const button = key ? await more.position?.().catch(() => undefined) : undefined;
-  const positionHint = key && button ? `; ${key.col} is the first column: Position... (${button}) goes to a key at once: press it, type ${JSON.stringify(key.value)}, Enter; then this query with "rows" from the row it lands on` : "";
+  // The call that goes there, not prose (M5: 14 of 16 Position presses were sent alone, to learn the popup's ids).
+  const positionHint = key && button ? `${key.col} is the first column: Position goes to a key at once, ${positionCall(key.value, button)}; then this query with "rows" from the row it lands on` : "";
   const gaps = [
-    rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on${positionHint}` : "",
+    rowsLeft ? `rows ${reached + 1} to ${lastRow ?? "the end"} are not searched yet, ${call(reached + 1)} searches on${positionHint ? `; ${positionHint}` : ""}` : "",
     !hidden.length && uncounted(page) && needHidden ? `${uncounted(page)} columns are out of view and not searched, sap_look ${JSON.stringify({ id, cols: "<title>" })} reads one by its title` : "",
     unsearched.length ? `columns ${spans(unsearched)} are out of view and not searched${unsearched.some((c) => unreached.has(c)) ? " (the table did not scroll to all of them)" : ""}${byTitle}` : "",
     ...unsure,
     ...unread.map((c) => (offNames.has(c.toLowerCase()) ? `column ${c} is out of view and could not be read: not searched` : `no column ${c} among the columns read: not searched`)),
     // Not "Column X is not on show" of a read by title: the column's own gap says it.
     ...new Set([...caveats, ...passCaveats.filter((c) => !unread.some((u) => c.toLowerCase() === `column ${u.toLowerCase()} is not on show: not read`))]),
+    !rowsLeft ? positionHint : "",
   ].filter(Boolean);
   const found = matches.length;
   const span = readTo < from ? `no rows from ${from}` : `rows ${from} to ${readTo}${all && !gaps.length ? " (all rows read)" : total !== undefined ? ` of ${total}` : ""}`;

@@ -186,7 +186,8 @@ describe("a search that stops at 1,000 rows of a maintenance view names Position
     });
     expect(r.found).toBe(0);
     expect(r.text).toContain(`rows 1000 to 13497 are not searched yet, sap_look {"id":"${V}","query":"AUART=OR","rows":"1000-1999"} searches on`);
-    expect(r.text).toContain('AUART is the first column: Position... (btnVIM_POSI_PUSH) goes to a key at once: press it, type "OR", Enter; then this query with "rows" from the row it lands on');
+    // The call that does it, not prose (M5, 2026-12-22: 14 of 16 Position presses were sent alone, to learn the popup's ids).
+    expect(r.text).toContain('AUART is the first column: Position goes to a key at once, sap_act {"actions":[{"do":"press","id":"btnVIM_POSI_PUSH"},{"do":"set","id":"ctxtSVALD-VALUE[0,21]","value":"OR"},{"do":"key","key":"Enter"}]}; then this query with "rows" from the row it lands on');
     expect(asked).toBe(1);
   });
   test("a term on another column: no word of Position, and the screen is not read for it", async () => {
@@ -216,6 +217,30 @@ describe("a search that stops at 1,000 rows of a maintenance view names Position
   test("all rows searched: no word of Position", async () => {
     const r = await searchRows(reader(t184(), V), V, "AUART=OR", 4000, 4100, undefined, { position: async () => "btnVIM_POSI_PUSH" });
     expect(r.text).not.toContain("Position");
+  });
+  test("a read a caveat ended (SAP GUI, a window of 2 rows: 120 rows a call): Position is said too, as the call", async () => {
+    // VTLA (M5, 2026-12-22): "no match in rows 0 to 119 of 7861 ... Rows 120 to 199 are not read in one call", after 21 s, no Position.
+    const C = "wnd[0]/usr/tblSAPLV0V1TCTRL_V_TVCPL";
+    let first = 0;
+    const total = 7861;
+    const src: RowSource = {
+      scrollTo: async (row) => {
+        first = Math.min(row, total - 2);
+      },
+      block: async () => {
+        const s = [
+          "TRANSACTION VTLA  PROGRAM SAPLV0V1  SCREEN 100",
+          'WINDOW wnd[0]  "Display View "Copying Control": Overview"',
+          `${C}  table  rows ${total} (visible 2${first ? `, first ${first}` : ""}); rows can be selected; columns: TgtDelTyp | Source`,
+          ...Array.from({ length: 2 }, (_, r) => [`${C}/ctxtV_TVCPL-LFARN[0,${r}]  field   = "${first + r >= 5000 ? "LF" : "EL"}"  (read-only)`, `${C}/ctxtV_TVCPL-AUARV[1,${r}]  field   = "OR"  (read-only)`]).flat(),
+        ].join("\n");
+        return { block: s, screen: s };
+      },
+    };
+    const r = await searchRows(reader(src, C), C, "LFARN=LF", 0, Number.MAX_SAFE_INTEGER, undefined, { position: async () => "btnVIM_POSI_PUSH" });
+    expect(r.found).toBe(0);
+    expect(r.text).toContain("not read in one call");
+    expect(r.text).toContain('LFARN is the first column: Position goes to a key at once, sap_act {"actions":[{"do":"press","id":"btnVIM_POSI_PUSH"},{"do":"set","id":"ctxtSVALD-VALUE[0,21]","value":"LF"},{"do":"key","key":"Enter"}]}; then this query with "rows" from the row it lands on');
   });
   test("the Position button is found in the screen's view by its id", () => {
     expect(positionButton("wnd[0]/usr/btnVIM_POSI_PUSH  button  Position...")).toBe("btnVIM_POSI_PUSH");
@@ -249,7 +274,7 @@ describe("sap_look: the server finds the Position button on the screen for a sea
       const r = (await client.callTool({ name: "sap_look", arguments: { id: V, query: "SaTy=OR" } })) as { content: { text?: string }[] };
       const text = r.content.map((c) => c.text ?? "").join("\n");
       expect(text).toContain("rows 1000 to 4999 are not searched yet");
-      if (button) expect(text).toContain('SaTy is the first column: Position... (btnVIM_POSI_PUSH) goes to a key at once: press it, type "OR", Enter');
+      if (button) expect(text).toContain('SaTy is the first column: Position goes to a key at once, sap_act {"actions":[{"do":"press","id":"btnVIM_POSI_PUSH"},{"do":"set","id":"ctxtSVALD-VALUE[0,21]","value":"OR"},{"do":"key","key":"Enter"}]}');
       else expect(text).not.toContain("Position");
     });
 });
