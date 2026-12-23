@@ -102,7 +102,7 @@ with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
 | Field | Meaning |
 | --- | --- |
 | `table` | the table's name in the ABAP Dictionary |
-| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too |
+| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too. An empty value is refused: SE16N reads it as no filter |
 | `cols` | optional: the columns to read, as `sap_look` takes them; `columns` and a list are taken too. Default `"*"`, every column |
 
 The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits
@@ -118,8 +118,9 @@ The answer's first line says how many rows matched (SE16N's Number of
 hits): `readTable T001 (SE16N, where LAND1): 3 rows match.`, or
 `more than 200 rows match; rows 0 to 199 are read`. Every column of 200
 rows is cut at 30,000 characters, with the call that reads on. A field
-SE16N does not list, a table it does not take, or a step that did not run
-stops the run: the answer says why and shows the screen. The session stays
+SE16N does not list, a table it does not take, SAP still working after
+the wait, or a step that did not run stops the run: the answer says why
+and shows the screen. The session stays
 on SE16N's list.
 
 The batch ends before the next action when an action fails or is

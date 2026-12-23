@@ -50,6 +50,9 @@ export class FakeSe16n implements Surface {
   hits: Record<string, string>[] = [];
   acts: Action[] = [];
   assessed: Action[] = [];
+  /** SAP stays busy after F8: every view says so (the server's wait runs out). */
+  busyAfterF8 = false;
+  private busy = false;
   /** A test's own rating, else the real one of Web GUI on the view. */
   rate?: (a: Action, view: string) => Assessment | undefined;
 
@@ -105,6 +108,7 @@ export class FakeSe16n implements Surface {
       );
     }
     if (this.status) out.push(`wnd[0]/sbar  status  ${this.status}`);
+    if (this.busy) out.unshift("NOTE SAP is still working on a step: the screen below may change");
     return out.join("\n");
   }
 
@@ -164,6 +168,10 @@ export class FakeSe16n implements Surface {
       this.loaded = !!this.def();
       this.status = this.loaded ? "" : `E: Table ${this.tab} is not in the ABAP Dictionary`;
       return "key Enter";
+    }
+    if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded && this.busyAfterF8) {
+      this.busy = true;
+      return "key F8";
     }
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded) {
       const d = this.def() as FakeTable;

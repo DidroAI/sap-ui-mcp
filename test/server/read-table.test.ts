@@ -22,10 +22,10 @@ import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 
-async function setup(env: Record<string, string> = {}, surfaces?: Surface[], options: { ledger?: Ledger } = {}) {
+async function setup(env: Record<string, string> = {}, surfaces?: Surface[], options: { ledger?: Ledger; busyWaitMs?: number } = {}) {
   const sap = new FakeSe16n();
   resetMasker();
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: surfaces ?? [sap], pollMs: 5, mask: maskerFromEnv(env), ...(options.ledger ? { ledger: options.ledger } : {}) });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: surfaces ?? [sap], pollMs: 5, mask: maskerFromEnv(env), ...(options.ledger ? { ledger: options.ledger } : {}), ...(options.busyWaitMs ? { busyWaitMs: options.busyWaitMs } : {}) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -87,6 +87,16 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     const r = await call("sap_act", { do: "readTable", table: "T001" });
     expect(r.text.length).toBeLessThanOrEqual(READ_BUDGET + 200);
     expect(r.text).toMatch(/cut after row \d+: an answer holds 30,000 characters at most; sap_look \{"id":"[^"]+","rows":"\d+-199","cols":"\*"\} reads on/);
+  });
+
+  test("SAP still busy after F8 (the wait ran out): stopped with what to do, never \"no row matches\"", async () => {
+    const sap = new FakeSe16n();
+    sap.busyAfterF8 = true;
+    const { call } = await setup({}, [sap], { busyWaitMs: 40 });
+    const r = await call("sap_act", { do: "readTable", table: "T001", where: { LAND1: "US" } });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("readTable T001 stopped: SAP is still working, or its answer was lost (waited 15 s): look again in a moment (sap_look)");
+    expect(r.text).not.toContain("no row matches");
   });
 
   test("no row matches: said, with SAP's message; F8 ran and nothing else after it", async () => {
@@ -157,6 +167,8 @@ describe("readTable and the guard, both ways", () => {
       [{ do: "readTable", table: "T001", where: ["LAND1"] }, '"where" is an object of field and value'],
       [{ do: "readTable", table: "T001", where: { "LAND1 OR 1": "US" } }, "is no field name"],
       [{ do: "readTable", table: "T001", where: { LAND1: "US\n/nSE38" } }, "is one line"],
+      // SE16N reads an empty From value as no filter: every row would come back under "where LOEVM".
+      [{ do: "readTable", table: "T001", where: { LAND1: "" } }, "SE16N reads an empty value as no filter"],
       [{ do: "readTable", table: "T001", id: "x" }, 'readTable takes "table", "where" and "cols", not "id"'],
     ] as [Record<string, unknown>, string][]) {
       const { sap, call } = await setup();
@@ -200,6 +212,22 @@ describe("readTable: masking and the ledger", () => {
     expect(rowLines(r.text)).toHaveLength(3);
     expect(r.text).not.toContain("Atlantis");
     expect(r.text).toContain("[masked]");
+  });
+
+  test("SAP_MASK_FIELDS by the field's label (Country): the filter's value is hidden in the ledger line of its step", async () => {
+    // The step's line is written before the grid shows the column: the value is learned from SE16N's label first.
+    const dir = await tmp("sap-rt-label-");
+    const ledger = new Ledger(dir, "mcp", () => new Date("2026-12-23T10:00:00Z"));
+    const sap = new FakeSe16n();
+    for (const row of sap.tables.T001!.rows) if (row.LAND1 === "US") row.LAND1 = "Atlantis";
+    const { call } = await setup({ SAP_MASK_FIELDS: "Country" }, [sap], { ledger });
+    const r = await call("sap_act", { do: "readTable", table: "T001", where: { LAND1: "Atlantis" }, cols: "BUKRS" });
+    expect(r.error).toBe(false);
+    expect(rowLines(r.text)).toHaveLength(3);
+    expect(r.text).not.toContain("Atlantis");
+    const raw = await readFile(join(dir, "2026-12-23.jsonl"), "utf8");
+    expect(raw.split("\n").filter(Boolean)).toHaveLength(6);
+    expect(raw).not.toContain("Atlantis");
   });
 
   test("every step is a line of the ledger, the listed value masked there too", async () => {

@@ -16,13 +16,14 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { fail, text } from "./answers.js";
 import type { BatchContext } from "./batch-runner.js";
-import { NotRun } from "./batch.js";
+import { lostAnswer, NotRun } from "./batch.js";
 import { normalizeAction, READ_TABLE } from "./core/action.js";
 import { asJudged, sessionRefusal } from "./core/guard.js";
 import { masker, refusePlaceholder } from "./core/mask.js";
 import { ALL_COLUMNS, allColumns, capRows, MAX_READ_ROWS, readCols, rowControls } from "./core/reads.js";
 import { ActionError, type Driver, messageOf } from "./core/types.js";
 import { refusedOn } from "./ledger.js";
+import { stillWorking } from "./record/screen.js";
 
 /** Is this `{"do":"readTable",...}`, in any case? */
 export const isReadTable = (raw: unknown): boolean =>
@@ -64,6 +65,8 @@ export function readTableArgs(raw: Record<string, unknown>): ReadTable {
       if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") throw new ActionError(`"where" gives ${field} one value, a text or a number: ${HOW}.`);
       const value = String(v).trim();
       if (/[\r\n]/.test(value)) throw new ActionError(`The value of ${field} in "where" is one line.`);
+      // SE16N reads an empty From value as no filter: every row would come back under "where".
+      if (!value) throw new ActionError(`"where" gives ${field} no value, and SE16N reads an empty value as no filter: leave ${field} out, or read the rows and look for its blank cells.`);
       refusePlaceholder({ value });
       if (where.some(([f]) => f === field)) throw new ActionError(`${field} is twice in "where".`);
       where.push([field, value]);
@@ -79,14 +82,17 @@ export function readTableArgs(raw: Record<string, unknown>): ReadTable {
 
 // ---- SE16N's screens, as the compact views write them ----------------------------------------------------------------
 
+/** A text as a pattern that matches it literally. */
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+
 /** The id of the field whose id ends with `name` ("GD-TAB", "GD-MAX_LINES"), as the view writes it. */
 export function fieldId(view: string, name: string): string | undefined {
-  const re = new RegExp(`^(\\S*?(?:ctxt|txt)${name.replace(/[-]/g, "\\-")}) {2}field\\b`, "m");
+  const re = new RegExp(`^(\\S*?(?:ctxt|txt)${literal(name)}) {2}field\\b`, "m");
   return re.exec(view)?.[1];
 }
 
 /** A field's value in the view ("txtGD-NUMBER  field  Number of hits = \"25\""). */
-const fieldValue = (view: string, name: string): string | undefined => new RegExp(`^\\S*?(?:ctxt|txt)${name.replace(/[-]/g, "\\-")} {2}field {2}.*?= "([^"]*)"`, "m").exec(view)?.[1];
+const fieldValue = (view: string, name: string): string | undefined => new RegExp(`^\\S*?(?:ctxt|txt)${literal(name)} {2}field {2}.*?= "([^"]*)"`, "m").exec(view)?.[1];
 
 /** SE16N's list of the table's fields (Selection Criteria), by its id. */
 export const fieldList = (view: string): string | undefined => rowControls(view).find((c) => c.kind === "table" && /SE16NSELFIELDS_TC$/i.test(c.id))?.id;
@@ -119,12 +125,15 @@ export function statusOf(view: string): { type: string; text: string } | undefin
 /** A popup in front ("WINDOW wnd[1] ..."). */
 export const popupIn = (view: string): boolean => /^WINDOW wnd\[[1-9]\d*\] /m.test(view);
 
-/** The fields of a read of the field list's FIELDNAME column ("  row 5: Technical name=LAND1"), by row. */
-export function fieldRows(read: string): Map<string, number> {
-  const out = new Map<string, number>();
+/**
+ * The fields of a read of the field list's label and FIELDNAME columns ("  row 5: Fld name=Country; Technical
+ * name=LAND1"): each field's row and label.
+ */
+export function fieldRows(read: string): Map<string, { row: number; label: string }> {
+  const out = new Map<string, { row: number; label: string }>();
   for (const l of read.split("\n")) {
-    const m = /^ {2}row (\d+)\b[^:]*: (?:.*?=)?([A-Z0-9_/]+)\s*$/.exec(l);
-    if (m && !out.has(m[2] as string)) out.set(m[2] as string, Number(m[1]));
+    const m = /^ {2}row (\d+)\b[^:]*: (?:(?:[^=;]*=)?([^;]*); )?(?:[^=;]*=)?([A-Z0-9_/]+)\s*$/.exec(l);
+    if (m && !out.has(m[3] as string)) out.set(m[3] as string, { row: Number(m[1]), label: (m[2] ?? "").trim() });
   }
   return out;
 }
@@ -155,7 +164,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       throw new Stopped(why);
     }
   };
-  const look = () => ctx.settled(driver);
+  // The screen once SAP is done; still busy after the wait, or its answer lost: stopped, never read as "no rows".
+  const look = async () => {
+    const v = await ctx.settled(driver);
+    if (stillWorking(v) || lostAnswer(v)) throw new Stopped(`SAP is still working, or its answer was lost (waited 15 s): look again in a moment (sap_look) before anything else`);
+    return v;
+  };
   try {
     await step({ do: "okcode", value: "/nSE16N" });
     let v = await look();
@@ -173,12 +187,14 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     if (max) await step({ do: "set", id: max, value: String(TABLE_ROWS + 1) });
     if (args.where.length) {
       const rows = await rowsOfFields(driver, v, list, args.where.map(([f]) => f));
+      // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
+      for (const [field, value] of args.where) if (m.listedLabel(rows.get(field)?.label)) m.learn(value);
       const missing = args.where.map(([f]) => f).filter((f) => !rows.has(f));
       if (missing.length) {
         const known = [...rows.keys()];
         throw new Stopped(`${args.table} has no field ${missing.join(", ")} in SE16N's field list; ${known.length ? `its fields: ${known.slice(0, 40).join(", ")}${known.length > 40 ? ", ..." : ""}` : "it lists none"}. Nothing was selected.`);
       }
-      for (const [field, value] of args.where) await step({ do: "set", id: list, row: rows.get(field), col: "LOW", value }, field);
+      for (const [field, value] of args.where) await step({ do: "set", id: list, row: rows.get(field)?.row, col: "LOW", value }, field);
     }
     await step({ do: "key", key: "F8" });
     v = await look();
@@ -225,13 +241,13 @@ function said(view: string): string {
 
 /**
  * The rows of SE16N's field list that hold `fields`, by their technical names (the FIELDNAME column, the same in every
- * language), read a page of the list at a time until all are found or the list ends.
+ * language), with their labels (SCRTEXT_M), read a page of the list at a time until all are found or the list ends.
  */
-async function rowsOfFields(d: Driver, view: string, list: string, fields: string[]): Promise<Map<string, number>> {
+async function rowsOfFields(d: Driver, view: string, list: string, fields: string[]): Promise<Map<string, { row: number; label: string }>> {
   const total = fieldListRows(view, list) ?? MAX_READ_ROWS;
-  const found = new Map<string, number>();
+  const found = new Map<string, { row: number; label: string }>();
   for (let from = 0; from < total && fields.some((f) => !found.has(f)); from += MAX_READ_ROWS) {
-    const read = await d.look({ compact: true, id: list, rows: { from, to: Math.min(total, from + MAX_READ_ROWS) - 1 }, cols: ["FIELDNAME"] });
+    const read = await d.look({ compact: true, id: list, rows: { from, to: Math.min(total, from + MAX_READ_ROWS) - 1 }, cols: ["SCRTEXT_M", "FIELDNAME"] });
     for (const [f, r] of fieldRows(read)) if (!found.has(f)) found.set(f, r);
   }
   return found;
