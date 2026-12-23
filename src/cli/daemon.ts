@@ -148,14 +148,17 @@ export function daemonAddress(env: Env, cwd: string, platform: NodeJS.Platform =
 export type Request =
   | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown> }
   | { token: string; op: "status" }
-  | { token: string; op: "stop" };
+  | { token: string; op: "stop" }
+  /** `pick`: the full view, masked, and the id of the control with the cursor (Driver `focused`). A read. */
+  | { token: string; op: "pick"; settings: Record<string, string>; session?: string };
 
 /** What the daemon answers: one line of JSON. */
 export type Response =
   | { ok: true; result: CallToolResult }
   | { ok: true; status: DaemonStatus }
   | { ok: true; stopped: true }
-  | { ok: false; code: "token" | "settings" | "bad-request"; error: string };
+  | { ok: true; pick: { view: string; focus?: string } }
+  | { ok: false; code: "token" | "settings" | "bad-request" | "failed"; error: string };
 
 export interface DaemonStatus {
   pid: number;
@@ -217,6 +220,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
   // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
   wantInspect();
+  const mask = useMasker(o.env);
   const { server, registry, recorder, panelRecord } = createServer({
     policy: policyFromEnv(o.env),
     surfaces: o.surfaces,
@@ -231,7 +235,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     hints: false,
     // sap-ui-automation record and replay call sap_record and sap_replay; no model reads this tools/list.
     recordTools: true,
-    mask: useMasker(o.env),
+    mask,
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
   if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);
@@ -276,7 +280,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       setImmediate(() => void close());
       return { ok: true, stopped: true };
     }
-    if (req.op !== "call" || typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
+    if (req.op !== "call" && req.op !== "pick") return { ok: false, code: "bad-request", error: "Unknown request." };
+    if (req.op === "call" && typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
     // The settings a call was made under must be the daemon's, exactly.
     //
     // The daemon's guard (SAP_WRITE, the system and transaction lists, the
@@ -299,6 +304,19 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       };
     calls++;
     lastCallAt = new Date();
+    if (req.op === "pick") {
+      const read = chain.then(async () => {
+        const { driver } = await registry.session(req.session);
+        const view = await driver.look({ compact: false });
+        const focus = await driver.focused?.().catch(() => undefined);
+        return { view: mask.text(view), ...(focus ? { focus } : {}) };
+      });
+      chain = read.catch(() => {});
+      return read.then(
+        (pick): Response => ({ ok: true, pick }),
+        (e: unknown): Response => ({ ok: false, code: "failed", error: (e as Error).message }),
+      );
+    }
     const run = chain.then(async () => {
       try {
         return (await client.callTool({ name: req.tool, arguments: req.args ?? {} }, undefined, { timeout: CALL_TIMEOUT_MS })) as CallToolResult;

@@ -2275,6 +2275,11 @@ export class FioriDriver implements Driver {
     return noControl(id, closestFioriIds(handles, id));
   }
 
+  async focused(): Promise<string | undefined> {
+    const { answers } = await this.focusFacts((await this.frames()).ui5);
+    return answers.find((r) => r.id)?.id;
+  }
+
   /**
    * What each UI5 frame says about its focus and its open dialog (a frame whose focus is in a frame of its own says no
    * control), and how many did not answer: what a key lands on there is not known.

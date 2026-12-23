@@ -119,6 +119,22 @@ export function withReset<T extends ConnectOptions>(options: T, started: (sap: S
   resets.set(options, started);
   return options;
 }
+/**
+ * `test --debug` (runner/debug.ts): asked before each action a test sends (`run` sends it, through the guard), and when
+ * a check fails (`run` checks again). What it answers is what the action or the check gives the test.
+ */
+export interface DebugHook {
+  act(sap: Sap, action: NormalizedAction, run: () => Promise<string>): Promise<string>;
+  check(sap: Sap, run: () => Promise<void>): Promise<void>;
+}
+const debuggers = new WeakMap<ConnectOptions, DebugHook>();
+/** Where a session keeps its debug hook: a symbol, so it is no member of the SDK's API. */
+export const DEBUG_HOOK: unique symbol = Symbol.for("sap-ui-automation.debugHook");
+/** The runner's `test --debug`: connect() gives the session this hook, without extending ConnectOptions. */
+export function withDebugger<T extends ConnectOptions>(options: T, hook: DebugHook): T {
+  debuggers.set(options, hook);
+  return options;
+}
 const ledgerSecrets = new WeakMap<ConnectOptions, Record<string, string>>();
 /** Masks the secret-named ones of these variables in the ledger (the runner's --var inputs), without extending ConnectOptions. */
 export function withLedgerSecrets<T extends ConnectOptions>(options: T, vars: Record<string, string>): T {
@@ -338,7 +354,11 @@ export class Sap {
   ) {
     this.timeout = options.timeout ?? 5000;
     this.pollMs = pollOverrides.get(options);
+    this[DEBUG_HOOK] = debuggers.get(options);
   }
+
+  /** `test --debug`'s hook (withDebugger), when the runner set one. */
+  readonly [DEBUG_HOOK]: DebugHook | undefined;
 
   /** Opens the driver and, when asked, resets the session (withReset) and starts the trace. */
   async attach(resetting?: (sap: Sap) => void): Promise<void> {
@@ -499,10 +519,11 @@ export class Sap {
    */
   async act(input: Action): Promise<string> {
     const action = normalizeAction(input);
-    if (!this.verifier) return (await this.perform(action)).note;
     // Before any await: the stack still holds the test's line.
-    const site = callSite();
-    return this.verifier.act(action, site);
+    const site = this.verifier ? callSite() : undefined;
+    const run = async () => (this.verifier ? this.verifier.act(action, site ?? callSite()) : (await this.perform(action)).note);
+    const debug = this[DEBUG_HOOK];
+    return debug ? debug.act(this, action, run) : run();
   }
 
   /** What the verifier runs actions and reads screens with. */

@@ -281,6 +281,8 @@ export interface Driver {
   notation?(): Promise<{ sign?: "," | "."; spaced?: boolean; date?: string } | undefined>;
   /** PNG of the session's window or tab. */
   screenshot(): Promise<Buffer>;
+  /** The id of the control with the keyboard focus, as the full view writes it; undefined when none (`pick`). A read. */
+  focused?(): Promise<string | undefined>;
   close(): Promise<void>;
   /**
    * Web GUI, and SAP GUI through scripting: watch what a person does in this

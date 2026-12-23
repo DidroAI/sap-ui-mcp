@@ -16,7 +16,8 @@ import { compact } from "../core/compact.js";
 import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
-import { extractFacts, type PageFacts } from "./page.js";
+import { extractFacts, focusedControl, type PageFacts } from "./page.js";
+import { evalLs } from "./controls.js";
 import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
@@ -80,6 +81,12 @@ export async function webguiActInFrame(frame: Frame, action: Action): Promise<st
 export async function webguiAssessInFrame(frame: Frame, action: Action): Promise<Assessment> {
   // reader.ts reads the view, the menus, the logon language and the focused control; it refuses on a logon screen.
   return assess(sessionOf(frame), action);
+}
+
+/** The id of the control with the keyboard focus in this frame, as the full view writes it; undefined: none, or one of Web GUI's own. */
+export async function webguiFocusInFrame(frame: Frame): Promise<string | undefined> {
+  const f = await evalLs(sessionOf(frame), focusedControl, undefined).catch(() => null);
+  return f?.sid || undefined;
 }
 
 /**
@@ -270,6 +277,10 @@ class WebGuiDriver implements Driver {
       return { risk: "navigate", reason: `open the Web Dynpro application ${app} at its first screen, in a new tab` };
     }
     return webguiAssessInFrame(this.frame, action);
+  }
+
+  focused(): Promise<string | undefined> {
+    return webguiFocusInFrame(this.frame);
   }
 
   act(action: Action): Promise<string> {

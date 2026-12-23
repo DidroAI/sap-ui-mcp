@@ -806,6 +806,11 @@ class SapguiDriver implements Driver {
     return this.screen();
   }
 
+  async focused(): Promise<string | undefined> {
+    const screen = await this.lookScreen();
+    return screen.focus || undefined;
+  }
+
   async look(options: LookOptions): Promise<string> {
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
     const screen = await this.lookScreen(options.fresh === true).catch((e: unknown) => {

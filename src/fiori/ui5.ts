@@ -1851,7 +1851,7 @@ export interface ControlResult {
   edit?: boolean;
   /** select of an object-page section: its id, for the driver to see that the page stays there. */
   section?: string;
-  /** FACTS for a handle: the whole id of the control it names, the one an action on it goes to. */
+  /** FACTS: the whole id of the control a handle names (the one an action on it goes to), or of the focused one. */
   id?: string;
   /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
   several?: string[];
@@ -2802,7 +2802,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const dd = dialogDefault();
     const lang = language();
     if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
-    return { status: "FACTS", note: "", facts: factsOf(c), ...(h ? { id: String(c.getId()) } : {}), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+    return { status: "FACTS", note: "", facts: factsOf(c), id: String(c.getId()), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
   }
 
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);
