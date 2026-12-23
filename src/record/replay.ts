@@ -229,6 +229,9 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
   return new RegExp(`^${shape}$`).test(screen.status.text ?? "");
 }
 
+/** A verify run on Fiori after the save's toast went (UI5 shows it some seconds). */
+const TOAST_GONE = "--verify cannot see a save on Fiori once its toast is gone (it shows for some seconds): check the object in the app, or replay with writes on";
+
 /**
  * Can the step's own checks show that it saved (a verify run)? A check of the status bar, or a capture from it (the new
  * document number): they differ between the screen before a save and the one after it. A title, transaction, field,
@@ -899,8 +902,9 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // bar, or the success message the recording had, is.
         if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen)) {
           const was = judged.after?.status;
+          const fiori = screen.surface === "fiori";
           r.failures.push(
-            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the status bar that would. Save it and verify again, or replay with writes on`,
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the ${fiori ? "toast" : "status bar"} that would. ${fiori && !screen.status?.text ? TOAST_GONE : "Save it and verify again, or replay with writes on"}`,
           );
         }
         // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.
@@ -943,6 +947,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);
       }
+      // Fiori shows a save's toast for some seconds only, and nothing else on the page tells a save from a cancel.
+      if (byHand && r.failures.length && screen.surface === "fiori" && !screen.status?.text && savedProof(step)) r.failures.push(TOAST_GONE);
     } catch (e) {
       if (e instanceof GuardRefusal && !r.repair) phase = "refused";
       // A write with writes off: the run is PREPARED here, not failed. The rest is the person's (and a verify run's).

@@ -547,16 +547,7 @@ export function sinceJudged(judged: string, now: string): { why: "busy" | "lost"
   return { why: "screen", text: `the screen changed after it was judged: it is now ${where(parseScreen(now))}. Read the screen below; send it again only if it is still what you want here` };
 }
 
-/** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
-export class NotRun extends ActionError {
-  constructor(
-    readonly why: string,
-    message: string,
-    readonly view: string,
-  ) {
-    super(message);
-  }
-}
+export { NotRun } from "./core/types.js";
 
 /** Where a table control of a view begins: the first row it shows (numbered in the whole table), how many it shows, that row's text. */
 export interface TableTop {

@@ -392,6 +392,20 @@ export class ActionError extends Error {
 }
 
 /**
+ * An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`), or a person recorded in the tab
+ * acted there meanwhile (fiori/driver.ts). `view`: the screen read then.
+ */
+export class NotRun extends ActionError {
+  constructor(
+    readonly why: string,
+    message: string,
+    readonly view: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
  * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
  * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (server.ts failedOn,
  * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.

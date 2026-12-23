@@ -64,11 +64,11 @@ export interface PageNotes {
 
 /**
  * In the page: puts the listeners in once per document ("take" where there are none yet) and gives the notes after
- * `ack` (those up to it were handed on). "server": the server acts on the tab from now on (`on`) or no more; what the
- * page sees meanwhile is the server's, not noted. "stop": the last notes, and the listeners are taken off.
- * Self-contained (Playwright's evaluate).
+ * `ack` (those up to it were handed on); `commit`: a field typed in and not left yet is noted first. "server": the
+ * server acts on the tab from now on (`on`) or no more; what the page sees meanwhile is the server's, not noted.
+ * "stop": the last notes, and the listeners are taken off. Self-contained (Playwright's evaluate).
  */
-export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc: string; n: number }; on?: boolean; server?: false }): PageNotes {
+export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc: string; n: number }; on?: boolean; server?: false; commit?: true }): PageNotes {
   // Nothing from outside this function: Playwright sends its text alone.
   /** The listeners take themselves off when no call came for this long (the server ended, or its stop did not reach the page). */
   const ORPHAN_MS = 120_000;
@@ -88,18 +88,23 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
     if (!r) return { doc: "", events: [] };
     if (o.op === "server") {
       r.seen = Date.now();
-      // The server's input from here: a field the person left before it is noted first. At its end, what its own
-      // input left pending (a field it filled and left) is dropped.
-      if (o.on) r.flush?.();
-      else r.flush?.(true);
+      // The server's input from here: a field the person left or typed in before it is noted first. At its end, what
+      // its own input left (a field it filled and left, or filled with Enter and kept the focus in) is not the person's.
+      r.flush?.(!o.on, true);
       r.server = o.on === true;
       return { doc: r.doc, events: [] };
     }
-    r.flush?.();
+    r.flush?.(false, true);
     r.off();
     return { doc: r.doc, events: unseen(r) };
   }
-  if (r) return { doc: r.doc, events: unseen(r) };
+  if (r) {
+    if (o.commit) {
+      if (o.server === false) r.server = false;
+      r.flush?.(false, true);
+    }
+    return { doc: r.doc, events: unseen(r) };
+  }
   const sap = w.sap;
   if (!sap?.ui?.getCore) return { doc: "", events: [] };
   const rec: C = { doc: Math.random().toString(36).slice(2, 10), q: [], n: 0, on: [], vals: new WeakMap(), toks: new WeakMap(), last: { id: "", kind: "", at: 0 }, seen: Date.now(), server: false };
@@ -225,13 +230,14 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
     if (!drop) commit(p.el, false, p.before);
     else rec.vals.set(p.el, String(p.el.value ?? ""));
   };
-  /** The value (and tokens) the field shows once the app has taken in what happened (a token made, a value put back): none of the person's. */
-  const settled = (el: C) =>
-    setTimeout(() => {
-      rec.vals.set(el, String(el.value ?? ""));
-      const toks = tokensOf(controlOf(el));
-      if (toks) rec.toks.set(el, toks.length);
-    }, 0);
+  /** The value (and tokens) the field shows now: none of the person's. */
+  const keep = (el: C) => {
+    rec.vals.set(el, String(el.value ?? ""));
+    const toks = tokensOf(controlOf(el));
+    if (toks) rec.toks.set(el, toks.length);
+  };
+  /** The value the field shows once the app has taken in what happened (a token made, a value put back). */
+  const settled = (el: C) => setTimeout(() => keep(el), 0);
   /** Can a press of it do something: a control of its own kind, or one the app listens to (a toolbar, an icon, an image only then). */
   const pressable = (p: C): boolean => {
     try {
@@ -435,7 +441,12 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       push({ kind: "key", key: ev.key === "Enter" ? "Control+Enter" : "Control+S" });
     }
   };
-  rec.flush = (drop = false) => flush(drop);
+  // `active`: the field with the focus too, typed in and not left yet: noted (or, with `drop`, its value is no one's step).
+  rec.flush = (drop = false, active = false) => {
+    flush(drop);
+    const el = active ? w.document?.activeElement : null;
+    if (typable(el)) drop ? keep(el) : commit(el);
+  };
   for (const [type, f] of [
     ["focusin", focusin],
     ["focusout", focusout],
@@ -507,8 +518,11 @@ export function launchpadOpen(before: string, after: string): Action | undefined
 
 /** What a watch needs of a Fiori tab. */
 export interface FioriWatchSource {
-  /** The notes of each UI5 frame not handed on yet; "stop": the last of them, and the listeners are taken off. */
-  take(op: "take" | "stop"): Promise<PageEvent[]>;
+  /**
+   * The notes of each UI5 frame not handed on yet; "drain": a field typed in and not left yet too; "stop": the last of
+   * them, and the listeners are taken off.
+   */
+  take(op: "take" | "drain" | "stop"): Promise<PageEvent[]>;
   /** The watch ended. */
   end?(): void;
   /** The full view, as `sap_look` reads it whole. */
@@ -535,6 +549,9 @@ export class FioriPersonWatch implements PersonWatcher {
   private stopped = false;
   /** The server acted since the last take: its screen is the next "before". */
   private serverActed = false;
+  /** Notes taken, and steps handed on, since the start. */
+  private taken = 0;
+  private handed = 0;
 
   constructor(
     private readonly source: FioriWatchSource,
@@ -566,23 +583,38 @@ export class FioriPersonWatch implements PersonWatcher {
   }
 
   private async takeAndStep(): Promise<void> {
-    const events = await this.source.take("take");
+    await this.steps(await this.source.take("take"));
+  }
+
+  private async steps(events: PageEvent[]): Promise<void> {
+    this.taken += events.length;
     // The server acted since the last take (served): what the person did after it was done on the screen it left.
     if (this.serverActed) {
       this.serverActed = false;
       this.last = await this.source.look().catch(() => this.last);
     }
-    for (const e of events) await this.step(e);
+    for (const e of events) {
+      await this.step(e).catch(() => {});
+      this.handed++;
+    }
   }
 
   /**
-   * Before an action of the server's: what the person did until now is handed on, each on the screen it was done on,
-   * so it comes before the server's step, not after it on the screen it left.
+   * Before an action of the server's: what the person did until now (a field typed in and not left yet too) is handed
+   * on, each on the screen it was done on, so it comes before the server's step, not after it on the screen it left.
+   * True when there was any, or a take before was still handing steps on: the action was judged on a screen before
+   * them, and must not run (fiori/driver.ts personAround). With none, nothing is read or waited for.
    */
-  drain(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    this.chain = this.chain.then(() => this.takeAndStep()).catch(() => {});
-    return this.chain;
+  drain(): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
+    const handed = this.handed;
+    this.chain = this.chain
+      .then(async () => {
+        const events = await this.source.take("drain");
+        if (events.length) await this.steps(events);
+      })
+      .catch(() => {});
+    return this.chain.then(() => this.taken > handed);
   }
 
   /** An action of the server's ended: the screen it left is the "before" of what the person does next. */

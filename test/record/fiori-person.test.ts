@@ -42,7 +42,15 @@ class OrdersFiori implements Surface {
   status = "Open";
   blocked = false;
   note = "";
-  toast = "";
+  /** A toast goes after some seconds, as UI5's MessageToast does (about 3 s). */
+  toastMs = 3000;
+  private shown = { text: "", at: 0 };
+  get toast(): string {
+    return Date.now() - this.shown.at < this.toastMs ? this.shown.text : "";
+  }
+  set toast(text: string) {
+    this.shown = { text, at: Date.now() };
+  }
   opened = "";
   saved = 0;
   rows = [
@@ -287,17 +295,52 @@ describe("what the page notes, as actions", () => {
     }
   });
 
-  test("before an action of the server's, the person's steps until then are handed on, each on the screen it was done on", async () => {
+  test("before an action of the server's, the person's steps until then are handed on, each on the screen it was done on; any of them stops the action", async () => {
     const notes: PageEvent[] = [];
     const seen: ObservedStep[] = [];
+    const ops: string[] = [];
     let view = "FIORI  A-b\nPAGE Before (#A-b)";
-    const w = new FioriPersonWatch({ take: async () => notes.splice(0), look: async () => view, settle: async () => {}, rate: () => ({ risk: "navigate", reason: "" }), pollMs: 60_000 }, () => true, (x) => void seen.push(x));
+    const w = new FioriPersonWatch(
+      {
+        take: async (op) => (ops.push(op), notes.splice(0)),
+        look: async () => (ops.push("look"), view),
+        settle: async () => void ops.push("settle"),
+        rate: () => ({ risk: "navigate", reason: "" }),
+        pollMs: 60_000,
+      },
+      () => true,
+      (x) => void seen.push(x),
+    );
     await w.start();
     notes.push({ kind: "press", id: "a::V--btnGo", ui5: "sap.m.Button", label: "Go" });
     view = "FIORI  A-b\nPAGE After (#A-b)";
-    // busy() is true: the server's call runs, and its action is about to begin (fiori/driver.ts personAround).
-    await w.drain();
+    // busy() is true: the server's call runs, and its action is about to begin (fiori/driver.ts personAround). The
+    // action was judged on the screen before the person's Go: it must not be sent.
+    expect(await w.drain()).toBe(true);
     expect(seen.map((x) => [x.action, x.before?.includes("PAGE Before")])).toEqual([[{ do: "press", id: "a::V--btnGo" }, true]]);
+    // Nothing since: the action may run, and nothing was read or waited for between its judgement and its input.
+    ops.length = 0;
+    w.served();
+    expect(await w.drain()).toBe(false);
+    expect(ops).toEqual(["drain"]);
+    await w.stop();
+  });
+
+  test("a take still handing on the person's steps when the server's action begins: the action is not sent", async () => {
+    const notes: PageEvent[] = [];
+    let busy = false;
+    let settled!: () => void;
+    const waits = new Promise<void>((r) => (settled = r));
+    const w = new FioriPersonWatch({ take: async () => notes.splice(0), look: async () => "FIORI  A-b\nPAGE P (#A-b)", settle: () => waits, rate: () => ({ risk: "navigate", reason: "" }), pollMs: 2 }, () => busy, () => {});
+    await w.start();
+    // A poll took the person's Delete and waits for the page; then the server's call begins.
+    notes.push({ kind: "press", id: "a::V--btnDelete", ui5: "sap.m.Button", label: "Delete" });
+    for (let i = 0; i < 200 && notes.length; i++) await new Promise((r) => setTimeout(r, 2));
+    busy = true;
+    const drained = w.drain();
+    settled();
+    expect(await drained).toBe(true);
+    expect(await w.drain()).toBe(false);
     await w.stop();
   });
 
@@ -415,6 +458,28 @@ describe("a person recording in Fiori", () => {
     expect(fresh.saved).toBe(0);
     // The value help's field and OK were found by class, label and popup; the row by its cells.
     expect(fresh.acts.map((a) => a.id ?? a.app)).toEqual(["#Order-manage", `${L}Order`, `${L}Customer`, "__input305", "__dialog302-ok", `${L}Status`, "__box304", `${L}btnGo`, "list", `${O}Note`]);
+  });
+
+  test("writes off, the person saves, then a verify run: passes while the save's toast shows; once it is gone, says --verify cannot see the save on Fiori", async () => {
+    const { t, r } = await recorded();
+    await r.accept(t.name, "all");
+    const accepted = await r.load(t.name);
+    const fresh = new OrdersFiori();
+    fresh.base = 300;
+    expect((await replay(fresh.driver(), off, accepted, { pollMs: 1 })).prepared?.step).toBe(11);
+    fresh.run({ do: "press", id: "__button307" });
+    expect(fresh.saved).toBe(1);
+    const shown = await replay(fresh.driver(), off, accepted, { pollMs: 1, from: 11, verify: true });
+    expect(shown.passed).toBe(true);
+    // Some seconds later the toast is gone, and with it the only proof of the save on the page.
+    fresh.toastMs = 0;
+    const later = await replay(fresh.driver(), off, accepted, { pollMs: 1, from: 11, verify: true });
+    expect(later.passed).toBe(false);
+    const said = later.steps.at(-1)?.failures.join("\n") ?? "";
+    expect(said).toContain("the toast is");
+    expect(said).not.toContain("status bar");
+    expect(said).toContain("--verify cannot see a save on Fiori once its toast is gone");
+    expect(fresh.saved).toBe(1);
   });
 
   test("with writes on, the Save is pressed once and the accepted checks pass on the new document", async () => {

@@ -23,7 +23,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -83,6 +83,8 @@ const OPS: Record<string, ControlRequest["op"]> = {
   scroll: "scroll",
 };
 
+/** An action of the server's not sent: during a person recording, the person acted in the tab after it was judged. */
+const PERSON_ACTED = "the user acted in the tab after it was judged (recorded as their step). Read the screen below; send it again only if it is still what you want here";
 const KEY_HELP = "Fiori keys: Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Back, Control+S, Control+Enter (or SAP GUI's 0, 3, 4, 11, 12).";
 const unknownKey = (action: Action) => new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")}. ${KEY_HELP}`);
 /** "config" in a launchpad tab: a Web Dynpro configuration, opened with that app's address. */
@@ -3081,12 +3083,12 @@ export class FioriDriver implements Driver {
     // Actions of the server's running on the tab now (personAround).
     let serving = 0;
     // The frames are asked at once: one that does not answer holds the others up for its time-out only.
-    const take = async (op: "take" | "stop"): Promise<PageEvent[]> => {
+    const take = async (op: "take" | "drain" | "stop"): Promise<PageEvent[]> => {
       const all = await frames();
       const got = await Promise.all(
         all.map((f) => {
           const ack = acks.get(f);
-          return ask(f, { op, ...(ack ? { ack } : {}), ...(serving ? {} : { server: false as const }) });
+          return ask(f, { op: op === "drain" ? "take" : op, ...(op === "drain" ? { commit: true as const } : {}), ...(ack ? { ack } : {}), ...(serving ? {} : { server: false as const }) });
         }),
       );
       const out: PageEvent[] = [];
@@ -3105,8 +3107,10 @@ export class FioriDriver implements Driver {
     };
     let watch: FioriPersonWatch | undefined;
     this.personAround = async <T>(run: () => Promise<T>): Promise<T> => {
-      // What the person did before this action is handed on first, on its own screens.
-      await watch?.drain();
+      // What the person did before this action is handed on first, on its own screens. Any such step: the action was
+      // judged on the screen before it, and is not sent. (The wait for that step here let an Enter judged in a field
+      // press the Delete of the dialog the person opened meanwhile.)
+      if (await watch?.drain()) throw new NotRun("screen", PERSON_ACTED, await this.look({ compact: true }).catch(() => ""));
       serving++;
       try {
         await mark(true);

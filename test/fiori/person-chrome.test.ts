@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { ObservedStep, PersonWatcher } from "../../src/core/types.js";
+import { NotRun } from "../../src/batch.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5PersonEvents } from "../../src/fiori/person.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
@@ -110,13 +111,15 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
   let driver: FioriDriver;
   let watch: PersonWatcher;
   const steps: ObservedStep[] = [];
+  // A call of the server's runs (server.ts queue.acting): the watch does not take the page's notes meanwhile.
+  let busy = false;
   beforeAll(async () => {
     ({ context, page } = await openTestPage());
     await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
     await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Order-manage");
     driver = new FioriDriver({ id: "T1", title: "Orders", url: page.url(), page } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
     watch = await driver.watchPerson(
-      () => false,
+      () => busy,
       (s) => void steps.push(s),
     );
   }, 60_000);
@@ -260,6 +263,41 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     expect(await seen(1)).toEqual([{ do: "press", id: "app--keep" }]);
   }, 30_000);
 
+  test("a value the person typed and did not leave, or left a moment before, is their step before the server's action, which is then not sent", async () => {
+    // (A page with a password field is a logon page to the driver.)
+    await page.evaluate(() => document.getElementById("app--Pin")?.remove());
+    const act = () => driver.act({ do: "press", id: "app--btnGo" }).then((said) => said.split("\n")[0] ?? "", (e: unknown) => `not run: ${(e as Error).message}`);
+    // Typed, the focus still in the field: the server's click would take it out, and the value went unnoted.
+    await page.click("#app--Order-inner");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("4500003");
+    busy = true;
+    expect(await act()).toContain("not run: the user acted in the tab after it was judged");
+    busy = false;
+    expect(await seen(1)).toEqual([{ do: "set", id: "app--Order", value: "4500003" }]);
+    // Looked at again and sent again: it runs, and nothing of it is the person's.
+    expect(await act()).toContain("press");
+    await page.click("#app--keep");
+    expect(await seen(1)).toEqual([{ do: "press", id: "app--keep" }]);
+    // Typed and left for a text less than 400 ms before the action: noted first, not after it on the screen it left.
+    await page.click("#app--Customer-inner");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("C9");
+    await page.click("#plain");
+    busy = true;
+    expect(await act()).toContain("not run: the user acted");
+    busy = false;
+    expect(await seen(1)).toEqual([{ do: "set", id: "app--Customer", value: "C9" }]);
+    // A field the server filled with Enter keeps the focus: its value is the server's, not a step of the person's.
+    busy = true;
+    expect(await driver.act({ do: "set", id: "app--Customer", value: "C7", enter: true })).toContain("set");
+    expect(await page.evaluate(() => [document.activeElement?.id, (document.activeElement as HTMLInputElement | null)?.value])).toEqual(["app--Customer-inner", "C7"]);
+    expect(await act()).toContain("press");
+    busy = false;
+    await page.click("#app--keep");
+    expect(await seen(1)).toEqual([{ do: "press", id: "app--keep" }]);
+  }, 30_000);
+
   test("in the page: a note stays until a take names it handed on; a new document numbers anew; with no call for 2 minutes the listeners go", async () => {
     const other = await context.newPage();
     await other.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
@@ -312,4 +350,78 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     await page.waitForTimeout(400);
     expect(steps).toEqual([]);
   }, 30_000);
+});
+
+// The person's Delete asks SAP first (a request pending 700 ms), then opens a confirmation whose Delete takes the focus.
+const RACE = `<!doctype html><title>Order</title><body>
+<div id="app--Note" data-sap-ui="app--Note"><input id="app--Note-inner" style="width:120px"></div>
+<div id="app--Delete" data-sap-ui="app--Delete" onmousedown="event.preventDefault()" style="width:80px;height:20px">Delete</div>
+<div id="dlg"></div>
+<script>
+  window.deleted = 0; window.enterInField = 0; window.pending = false;
+  const all = {};
+  const ctl = (id, classes, o = {}) => (all[id] = {
+    getId: () => id, isA: (t) => classes.includes(t), getParent: () => null,
+    getMetadata: () => ({ getName: () => classes[0], getAllEvents: () => ({ press: {} }), getAllProperties: () => ({ text: {} }), getAllAggregations: () => ({}) }),
+    getText: () => o.text ?? "", getTitle: () => "", getType: () => "Default", getFocusDomRef: () => document.getElementById(id + "-inner"),
+    getDomRef: () => document.getElementById(id), getVisible: () => true, getTooltip_AsString: () => "", getProperty: () => undefined,
+    hasListeners: (e) => e === "press",
+  });
+  ctl("app--Note", ["sap.m.Input", "sap.m.InputBase"]);
+  ctl("app--Delete", ["sap.m.Button"], { text: "Delete" });
+  const Element = { registry: { all: () => all }, getElementById: (id) => all[id] };
+  const Component = { registry: { all: () => ({ c: { oModels: { "": { hasPendingRequests: () => window.pending } } } }) } };
+  window.sap = { ui: { getCore: () => ({ byId: (id) => all[id], getConfiguration: () => ({ getLanguage: () => "en" }) }),
+    require: (n) => (n === "sap/ui/core/Element" ? Element : n === "sap/ui/core/Component" ? Component : undefined) } };
+  document.getElementById("app--Delete").addEventListener("click", () => {
+    window.pending = true;
+    setTimeout(() => {
+      window.pending = false;
+      document.getElementById("dlg").innerHTML = '<div class="sapMDialog">Delete order?<button id="confirm">Delete</button></div>';
+      const b = document.getElementById("confirm");
+      b.addEventListener("keydown", (e) => { if (e.key === "Enter") window.deleted++; });
+      b.focus();
+    }, 700);
+  });
+  document.getElementById("app--Note-inner").addEventListener("keydown", (e) => { if (e.key === "Enter") window.enterInField++; });
+</script></body>`;
+
+describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a person recording leaves no wait between the guard's judgement and the server's input", () => {
+  const contexts: BrowserContext[] = [];
+  afterAll(async () => {
+    for (const c of contexts) await c.close();
+  });
+  /** The Note field has the focus: Enter there was judged; the server's call runs (busy), and its act begins. */
+  const judgedEnter = async (personClicksDelete: boolean) => {
+    const { context, page } = await openTestPage();
+    contexts.push(context);
+    await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: RACE }));
+    await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Order-manage");
+    const driver = new FioriDriver({ id: "T1", title: "Order", url: page.url(), page } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: false, idleTimeoutMs: 5000 });
+    const steps: ObservedStep[] = [];
+    const watch = await driver.watchPerson(() => true, (s) => void steps.push(s));
+    await page.click("#app--Note-inner");
+    expect(await driver.look({ compact: true })).not.toContain("Delete order?");
+    // Between the judgement and the act, the person clicks Delete: SAP is asked, the dialog comes 700 ms later.
+    if (personClicksDelete) await page.click("#app--Delete");
+    const said = await driver.act({ do: "key", key: "Enter" }).then((x) => x, (e: unknown) => e);
+    await page.waitForTimeout(1000);
+    const r = await page.evaluate(() => ({ deleted: (window as unknown as { deleted: number }).deleted, enterInField: (window as unknown as { enterInField: number }).enterInField }));
+    await watch.stop();
+    return { said, ...r, steps: steps.map((s) => s.action) };
+  };
+
+  test("no step of the person's since: the judged Enter goes to the field", async () => {
+    const r = await judgedEnter(false);
+    expect(typeof r.said).toBe("string");
+    expect([r.deleted, r.enterInField]).toEqual([0, 1]);
+  }, 60_000);
+
+  test("the person clicked Delete meanwhile: the Enter is not sent (it would have pressed the dialog's Delete), and the click is their step", async () => {
+    const r = await judgedEnter(true);
+    expect(r.said).toBeInstanceOf(NotRun);
+    expect((r.said as NotRun).message).toContain("the user acted in the tab after it was judged");
+    expect([r.deleted, r.enterInField]).toEqual([0, 0]);
+    expect(r.steps).toEqual([{ do: "press", id: "app--Delete" }]);
+  }, 60_000);
 });
