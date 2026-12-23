@@ -706,7 +706,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
         diff: z.boolean().optional().describe("only what changed since your last view"),
-        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus; help:<id>: SAP's F1 help of a field; help: the transaction's documentation"),
+        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus; help:<id>: SAP's F1 help of a field; help: a report's documentation"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
         query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
@@ -847,7 +847,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   const HELP_KEPT_MAX = 200;
 
   /**
-   * SAP's F1 help of `field`, or the transaction's documentation without one (core/help.ts), on SAP GUI by scripting and
+   * SAP's F1 help of `field`, or a report's documentation without one (core/help.ts), on SAP GUI by scripting and
    * Web GUI. Each step (the cursor, F1, Technical Information, the closing) goes through the guard as an action of
    * sap_act does: normalised, judged by the surface and decide on the screen as it is, refused as it would be. A step
    * rated a write is never sent, writes on or off: help is a read (sap_look is marked read-only). Steps are written in
@@ -907,6 +907,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         }
       },
       wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+      // SAP GUI sends a key to the session's active window, which need not be the one in front (an amodal window).
+      ...(driver.activeWindow ? { front: driver.activeWindow.bind(driver) } : {}),
     };
     const r = field === undefined ? await screenHelp(steps) : await fieldHelp(steps, field);
     if (!r.closed) {

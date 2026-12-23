@@ -774,6 +774,11 @@ class SapguiDriver implements Driver {
     return this.debug.exited?.get(this.sid);
   }
 
+  /** The window the host sends a key to (ps/host-lib.ps1: ActiveWindow.SendVKey), from "info": no walk of the controls. */
+  async activeWindow(): Promise<string> {
+    return (await this.ask<SessionFacts>("info")).activeWindow ?? "wnd[0]";
+  }
+
   /**
    * Where the time went in the host (SAP_TIMINGS=on, or "timing":true): this session's requests since the call began,
    * by op, with how many and how long, e.g. "host: screen 3× 2,100 ms, act 1× 450, info 3× 90".

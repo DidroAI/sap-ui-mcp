@@ -22,10 +22,12 @@ const button = (id: string, tip: string, text = ""): Control => ({ id, type: "Gu
 /**
  * A SAP GUI session on a made-up order screen. F1 on the order type opens the Performance Assistant (its text an HTML
  * viewer, F12 off, Continue and Technical Information in its toolbar); Technical Information opens its window (Cancel
- * closes it). Every action the host gets is kept.
+ * closes it). Every action the host gets is kept. `amodal`: the Performance Assistant is an amodal window and the main
+ * window stays the active one, which gets every key (F12 there leaves the screen).
  */
-function sapgui() {
+function sapgui({ amodal = false } = {}) {
   let open: "none" | "help" | "tech" = "none";
+  let left = false;
   let focus: string | undefined;
   const acts: Record<string, unknown>[] = [];
   const screen = (): Screen => {
@@ -37,14 +39,14 @@ function sapgui() {
       client: "800",
       user: "TESTER",
       language: "EN",
-      activeWindow: open === "none" ? "wnd[0]" : open === "help" ? "wnd[1]" : "wnd[2]",
+      activeWindow: open === "none" || (amodal && open === "help") ? "wnd[0]" : open === "help" ? "wnd[1]" : "wnd[2]",
       ...(focus ? { focus } : {}),
       windows: [
         {
           id: "wnd[0]",
-          title: "Create Sales Order: Initial Screen",
+          title: left ? "SAP Easy Access" : "Create Sales Order: Initial Screen",
           controls: [
-            { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "Create Sales Order: Initial Screen" },
+            { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: left ? "SAP Easy Access" : "Create Sales Order: Initial Screen" },
             { id: "wnd[0]/tbar[0]/okcd", type: "GuiOkCodeField", name: "okcd", text: "", changeable: true },
             button("wnd[0]/tbar[0]/btn[11]", "Save   (Ctrl+S)"),
             button("wnd[0]/tbar[0]/btn[12]", "Cancel   (F12)"),
@@ -59,7 +61,7 @@ function sapgui() {
         id: "wnd[1]",
         title: "Performance Assistant",
         controls: [
-          { id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: "Performance Assistant" },
+          { id: "wnd[1]", type: amodal ? "GuiMainWindow" : "GuiModalWindow", name: "wnd[1]", text: "Performance Assistant" },
           button("wnd[1]/tbar[0]/btn[0]", "Continue   (Enter)"),
           button("wnd[1]/tbar[0]/btn[9]", "Technical Information   (F9)"),
           { id: "wnd[1]/usr", type: "GuiUserArea", name: "usr" },
@@ -98,6 +100,7 @@ function sapgui() {
         acts.push(a);
         if (a.do === "focus") focus = String(a.id);
         else if (a.do === "key" && a.key === 1 && open === "none" && focus === FIELD) open = "help";
+        else if (a.do === "key" && a.key === 12 && now.activeWindow === "wnd[0]") left = true;
         else if (a.do === "key" && a.key === 12) throw new HostError("The virtual key is not enabled.");
         else if (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[9]" && open === "help") open = "tech";
         else if (a.do === "press" && a.id === "wnd[2]/tbar[0]/btn[12]" && open === "tech") open = "help";
@@ -151,6 +154,22 @@ describe("help through the server: SAP GUI, writes off", () => {
     expect(s.open()).toBe("none");
   });
 
+  test("an amodal help window, the main window active: never F12 (it would leave the main screen), Continue by id", async () => {
+    const s = sapgui({ amodal: true });
+    const call = await serve([s.surface]);
+    const r = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("Technical information: Table Name: VBAK; Field Name: AUART; Data Element: AUART");
+    expect(s.acts).toEqual([
+      { do: "focus", id: FIELD },
+      { do: "key", key: 1 },
+      { do: "press", id: "wnd[1]/tbar[0]/btn[9]" },
+      { do: "press", id: "wnd[2]/tbar[0]/btn[12]" },
+      { do: "press", id: "wnd[1]/tbar[0]/btn[0]" },
+    ]);
+    expect(s.open()).toBe("none");
+  });
+
   test("asked again on the same screen of the same system: the kept answer, nothing sent", async () => {
     const s = sapgui();
     const call = await serve([s.surface]);
@@ -178,7 +197,7 @@ describe("help through the server: SAP GUI, writes off", () => {
     expect(s.acts).toEqual([]);
   });
 
-  test("the transaction's documentation on a screen without one: said, nothing sent", async () => {
+  test("a report's documentation on a screen without one: said, nothing sent", async () => {
     const s = sapgui();
     const call = await serve([s.surface]);
     const r = await call("sap_look", { id: "help" });

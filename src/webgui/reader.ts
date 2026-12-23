@@ -847,11 +847,14 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         // nothing about the popup's buttons.
         if (top > 0 && n === 12 && (await closeWindow(session))) return `key ${k} (closed the popup with the x in its title, which cancels it: nothing was answered)`;
         // No such button in the popup: give the popup the keyboard focus (a click on its title bar
-        // does nothing else), so the key reaches it and not the screen behind.
+        // does nothing else), so the key reaches it and not the screen behind. A control of the popup
+        // that has the focus keeps it: F1 on a popup's field is that field's help.
         if (top > 0) {
           // Said, so the agent knows the key went to the popup and that no button of it is bound to this key by id.
           const title = /^WINDOW wnd\[\d+\]  "(.*)"$/m.exec(windowBlock(await freshView(session).catch(() => ""), top))?.[1];
-          await f.locator(".urPWTitleText, .lsPWNewHeader [role='heading']").filter({ visible: true }).last().click({ timeout: 3000 }).catch(() => {});
+          const held = await focusOf(session).catch(() => undefined);
+          if (!held?.sid.startsWith(`wnd[${top}]/`) || held.type === "html")
+            await f.locator(".urPWTitleText, .lsPWNewHeader [role='heading']").filter({ visible: true }).last().click({ timeout: 3000 }).catch(() => {});
           const sent = await sendKey(session, k);
           return `key ${k}${asSent(k, sent)} (sent to the popup${title === undefined ? "" : ` "${title}"`}, which has no toolbar button for it)`;
         }

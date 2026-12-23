@@ -276,11 +276,63 @@ describe("help: a field's F1 help, start to end", () => {
     const empty = lines(MAIN, 'WINDOW wnd[1]  "Performance Assistant"', "wnd[1]/usr/cntlHELP/shellcont/shell  html-viewer", "wnd[0]/dialogshell/shell/shellcont[0]/shell/btnCLOSE  button  Close");
     const s = scripted(MAIN, (st) => (st.do === "focus" ? undefined : st.do === "key" && st.key === "F1" ? empty : String(st.id).endsWith("btnCLOSE") ? MAIN : new Error("no")));
     const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
-    expect(r).toEqual({ closed: true, keep: false, text: lines('F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type" (SAP\'s help window, closed again):', "(The help window shows no text.)") });
+    expect(r).toEqual({ closed: true, keep: false, text: lines('F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type" (SAP\'s help window, closed again):', "(The help window shows no text.)", "(No Technical Information button found in the help window.)") });
     const bare = lines(MAIN, SAPGUI_HELP, 'WINDOW wnd[2]  "Technical Information"', "wnd[2]/tbar[0]/btn[12]  button  Cancel   (F12)");
     const t = scripted(MAIN, (st, v) => (st.id === "wnd[1]/tbar[0]/btn[9]" ? bare : st.id === "wnd[2]/tbar[0]/btn[12]" ? V1 : sapguiHelp(st, v)));
     const u = await fieldHelp(t.io, "ctxtVBAK-AUART");
     expect([u.closed, u.keep]).toEqual([true, false]);
+    expect(u.text).toEndWith("(Its Technical Information window shows no field.)");
+  });
+
+  test("a help window without a Technical Information button the help knows: said, and not kept", async () => {
+    // SAP GUI's text is HTML it cannot read: without the technical information the answer would hold nothing.
+    const other = V1.replace("Technical Information   (F9)", "Technical Data   (F9)");
+    const s = scripted(MAIN, (st, v) => (st.do === "key" && st.key === "F1" ? other : st.id === "wnd[1]/tbar[0]/btn[0]" ? MAIN : sapguiHelp(st, v)));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r).toEqual({
+      closed: true,
+      keep: false,
+      text: lines('F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type" (SAP\'s help window, closed again):', "(Its text is HTML, which SAP GUI scripting cannot read.)", "(No Technical Information button found in the help window.)"),
+    });
+    expect(s.sent.map((x) => x.id ?? x.key)).toEqual(["ctxtVBAK-AUART", "F1", "wnd[1]/tbar[0]/btn[0]"]);
+  });
+
+  test("keys go where SAP GUI sends them: F12 only to a help window that gets keys; else its own buttons by id", async () => {
+    // An amodal help window with the main window active: F12 would cancel the main screen. Never sent; Continue by id closes it.
+    const s = scripted(MAIN, sapguiHelp);
+    s.io.front = async () => "wnd[0]";
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.tried.filter((x) => x.do === "key").map((x) => x.key)).toEqual(["F1"]);
+    expect(s.sent.map((x) => x.id ?? x.key)).toEqual(["ctxtVBAK-AUART", "F1", "wnd[1]/tbar[0]/btn[9]", "wnd[2]/tbar[0]/btn[12]", "wnd[1]/tbar[0]/btn[0]"]);
+    expect([r.closed, r.keep]).toEqual([true, true]);
+    // With the help window the one that gets keys, F12 is tried there first, as before.
+    const t = scripted(MAIN, sapguiHelp);
+    t.io.front = async () => (t.now() === V2 ? "wnd[2]" : t.now() === V1 ? "wnd[1]" : "wnd[0]");
+    await fieldHelp(t.io, "ctxtVBAK-AUART");
+    expect(t.tried.filter((x) => x.key === "F12")).toHaveLength(1);
+    // Where keys go cannot be read: F12 is not sent, the buttons by id are.
+    const u = scripted(MAIN, sapguiHelp);
+    u.io.front = async () => (u.now() === MAIN ? "wnd[0]" : Promise.reject(new Error("host gone")));
+    const v = await fieldHelp(u.io, "ctxtVBAK-AUART");
+    expect(u.tried.filter((x) => x.key === "F12")).toHaveLength(0);
+    expect(v.closed).toBe(true);
+  });
+
+  test("F1 only where keys reach the field's window: another active window gets nothing, and the answer says so", async () => {
+    const s = scripted(MAIN, sapguiHelp);
+    s.io.front = async () => "wnd[1]";
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.sent).toEqual([{ do: "focus", id: "ctxtVBAK-AUART" }]);
+    expect(r).toEqual({ closed: true, keep: false, text: 'No F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type": F1 not sent: keys go to wnd[1], not to wnd[0].' });
+  });
+
+  test("a main window that is not as before once the help closed: said with the screen, never kept", async () => {
+    const left = MAIN.replace('"Create Sales Order: Initial Screen"', '"SAP Easy Access"');
+    const s = scripted(MAIN, (st, v) => (st.id === "wnd[1]/tbar[0]/btn[0]" && v === V1 ? left : sapguiHelp(st, v)));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect([r.closed, r.keep]).toEqual([false, false]);
+    expect(r.text).toEndWith('NOT AS BEFORE: the main window shows "SAP Easy Access" now, not "Create Sales Order: Initial Screen". Look at the screen before anything else.');
+    expect(r.text).toContain("Technical information: Program Name: SAPMV45A");
   });
 
   test("no window after F1: said, with the status bar's message", async () => {
@@ -350,7 +402,7 @@ describe("help: a field's F1 help, start to end", () => {
   });
 });
 
-describe("help: the transaction's documentation", () => {
+describe("help: a report's documentation", () => {
   const REPORT = lines(
     "TRANSACTION ZREP  PROGRAM ZREPORT  SCREEN 1000  SYSTEM ABA (800)",
     'WINDOW wnd[0]  "Open Orders"',
@@ -373,6 +425,15 @@ describe("help: the transaction's documentation", () => {
     const r = await screenHelp(s.io);
     expect(r).toEqual({ closed: true, keep: true, text: lines("Documentation of ZREP (SAP's window, closed again):", "Lists the open sales orders of a sales organization.") });
     expect(s.now()).toBe(REPORT);
+  });
+
+  test("the documentation window closed, and the selection screen is not as before: said, never kept", async () => {
+    const doc = lines(REPORT, 'WINDOW wnd[1]  "Open Orders"', "wnd[1]/usr/lbl[1,1]  label  Lists the open sales orders.", "wnd[1]/tbar[0]/btn[12]  button  Cancel   (F12)");
+    const left = lines("TRANSACTION ZREP  PROGRAM SAPMSYST  SCREEN 40  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Open Orders"');
+    const s = scripted(REPORT, (st) => (st.id === "wnd[0]/tbar[1]/btn[17]" ? doc : st.id === "wnd[1]/tbar[0]/btn[12]" ? left : new Error("no")));
+    const r = await screenHelp(s.io);
+    expect([r.closed, r.keep]).toEqual([false, false]);
+    expect(r.text).toEndWith("NOT AS BEFORE: the main window is on another screen now (TRANSACTION ZREP  PROGRAM SAPMSYST  SCREEN 40  SYSTEM ABA (800)). Look at the screen before anything else.");
   });
 
   test("the documentation on a screen of its own: read, then Back, and the selection screen is there again", async () => {

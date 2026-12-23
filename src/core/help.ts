@@ -1,6 +1,6 @@
 /**
  * SAP's own help, on request only (SAP-24): sap_look with id "help:<id>" gives a field's F1 help and its technical
- * information (table, field, data element), id "help" the transaction's documentation where the screen offers it.
+ * information (table, field, data element), id "help" a report's documentation where the screen offers it.
  *
  * Read as a person does it, on SAP GUI (scripting) and Web GUI: the cursor on the field, F1, the help window read;
  * its Technical Information pressed and read; then every window it opened closed again. Each of those steps is an
@@ -12,7 +12,7 @@
  * Everything here reads the full view (the format record/screen.ts describes), so the two surfaces share it.
  */
 
-/** The look target: `{ field }` for "help:<id>", `{}` for "help" (the transaction's), undefined for any other id. */
+/** The look target: `{ field }` for "help:<id>", `{}` for "help" (a report's documentation), undefined for any other id. */
 export function helpTarget(id: string | undefined): { field?: string } | undefined {
   const m = /^\s*help\s*(?::(.*))?$/is.exec(id ?? "");
   if (!m) return undefined;
@@ -37,6 +37,8 @@ export interface HelpSteps {
   step(action: Record<string, unknown>): Promise<Stopped | undefined>;
   /** A pause before the next read: an HTML viewer's text comes after its window. */
   wait(ms: number): Promise<void>;
+  /** The window a key goes to now, where it is not the one in front (SAP GUI: the session's active window). */
+  front?(): Promise<string>;
 }
 
 export interface HelpAnswer {
@@ -284,8 +286,9 @@ const statusOf = (view: string): string => {
   const s = /^(?:wnd\[0\]\/)?sbar {2}status {2}(.+)$/m.exec(view)?.[1];
   return s ? ` Status bar: ${s}` : "";
 };
-const headOf = (view: string) => view.split("\n")[0] ?? "";
-const transactionOf = (view: string) => /^TRANSACTION (\S+)/.exec(view)?.[1] ?? "This screen";
+/** The view's header line (a driver's note may come before it). */
+const headOf = (view: string) => /^TRANSACTION .*$/m.exec(view)?.[0] ?? view.split("\n")[0] ?? "";
+const transactionOf = (view: string) => /^TRANSACTION (\S+)/m.exec(view)?.[1] ?? "This screen";
 const mainTitle = (view: string) => windowsOf(view).find((w) => w.n === 0)?.title ?? "";
 /** `wnd[1] "Performance Assistant"`. */
 const windowName = (w: HelpWindow) => `${w.id} "${w.title}"`;
@@ -314,28 +317,47 @@ const opened = (io: HelpSteps, before: string) => readWindow(io, (v) => newWindo
 /** Did the window give text: some read, or text said to be unreadable (SAP GUI's HTML)? An empty answer may be one read too early. */
 const gaveText = (t: { lines: string[]; unread: boolean }) => t.lines.length > 0 || t.unread;
 
+/** Why a key would not reach window `id` now (SAP GUI sends it to the session's active window, which may be another), or undefined. */
+async function keyElsewhere(io: HelpSteps, id: string): Promise<string | undefined> {
+  if (!io.front) return undefined;
+  const front = await io.front().catch(() => undefined);
+  return front === id ? undefined : `keys go to ${front ?? "a window the server could not read"}, not to ${id}`;
+}
+
 /**
- * Closes window `w` (closeSteps, each through the guard), until a window below it is the top one again. F12 goes only
- * while `w` is still in front, read right before it: sent to another window it would cancel that one. A step that opens
- * another window ends it: that one is the caller's to name, not one to close blindly.
+ * Closes window `w` (closeSteps, each through the guard), until a window below it is the top one again; `view` is the
+ * last read. F12 goes only while `w` is still in front, read right before it, and gets keys: sent to another window it
+ * would cancel that one. A step that opens another window ends it: that one is the caller's to name, not one to close blindly.
  */
-async function close(io: HelpSteps, w: HelpWindow): Promise<{ closed: true } | { closed: false; why: string }> {
+async function close(io: HelpSteps, w: HelpWindow): Promise<{ closed: true; view: string } | { closed: false; why: string }> {
   let why = "nothing closes it";
   let last: Step | undefined;
   for (const s of closeSteps(w)) {
     // Each step only while `w` is the window in front: another one there (a popup SAP showed in its place, or above it)
     // is not the help's to press buttons on.
-    const top = topOf(await io.full());
-    if (!top || top.n < w.n) return { closed: true };
+    const view = await io.full();
+    const top = topOf(view);
+    if (!top || top.n < w.n) return { closed: true, view };
     if (top.n !== w.n || top.title !== w.title) return { closed: false, why: `${last ? `${stepName(last)} left` : "SAP shows"} ${windowName(top)} in front` };
+    const off = s.do === "key" ? await keyElsewhere(io, w.id) : undefined;
+    if (off) {
+      why = `${stepName(s)} not sent: ${off}`;
+      continue;
+    }
     const stopped = await io.step(s);
     last = s;
     why = stopped?.why ?? `${stepName(s)} left it open`;
   }
-  const top = topOf(await io.full());
-  if (!top || top.n < w.n) return { closed: true };
+  const view = await io.full();
+  const top = topOf(view);
+  if (!top || top.n < w.n) return { closed: true, view };
   return { closed: false, why: top.n !== w.n || top.title !== w.title ? `${last ? stepName(last) : "it"} left ${windowName(top)} in front` : why };
 }
+
+/** The main window is not as it was before the help: a step went to it. Said with the screen, never as a help answer. */
+const mainMoved = (before: string, now: string) => headOf(now) !== headOf(before) || mainTitle(now) !== mainTitle(before);
+const movedText = (before: string, now: string) =>
+  `NOT AS BEFORE: the main window ${mainTitle(now) !== mainTitle(before) ? `shows "${mainTitle(now)}" now, not "${mainTitle(before)}"` : `is on another screen now (${headOf(now)})`}. Look at the screen before anything else.`;
 
 const notClosed = (w: HelpWindow, why: string) => `NOT CLOSED: ${windowName(w)} is still open (${why}). Close it before anything else.`;
 /** A step that may have reached SAP and opened nothing yet: what it opens may still come. */
@@ -347,6 +369,10 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
   const name = named(before, id);
   const focus = await io.step({ do: "focus", id });
   if (focus) return { text: `No F1 help of ${name}: ${focus.why}`, closed: !focus.sent, keep: false };
+  // F1 goes where keys go: not to the field's window, it would show another window's help as this field's.
+  const at = /^wnd\[\d+\]/.exec(controlOf(before, id)?.id ?? "")?.[0];
+  const off = at ? await keyElsewhere(io, at) : undefined;
+  if (off) return { text: `No F1 help of ${name}: F1 not sent: ${off}.`, closed: true, keep: false };
   const f1 = await io.step({ do: "key", key: "F1" });
   // A refused F1 sent nothing; one whose act failed may have reached SAP: what it opened is read and closed as usual.
   const help = f1 && !f1.sent ? undefined : await opened(io, before);
@@ -354,12 +380,13 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
     if (f1) return f1.sent ? { text: mayOpen(`F1 on ${name}`, f1.why), closed: false, keep: false } : { text: `No F1 help of ${name}: ${f1.why}`, closed: true, keep: false };
     const now = await io.full();
     // A field whose help is a screen of its own (its POH module calls one): not pressed away blindly, said with the screen.
-    if (headOf(now) !== headOf(before) || mainTitle(now) !== mainTitle(before)) return { text: `F1 on ${name} led to another screen, "${mainTitle(now)}". Look at it before anything else.`, closed: false, keep: false };
+    if (mainMoved(before, now)) return { text: `F1 on ${name} led to another screen, "${mainTitle(now)}". Look at it before anything else.`, closed: false, keep: false };
     return { text: `F1 on ${name} showed no help window in this session.${statusOf(now)}`, closed: true, keep: false };
   }
   const doc = helpText(help.win);
   const out = [...doc.lines];
   if (doc.unread) out.push("(Its text is HTML, which SAP GUI scripting cannot read.)");
+  else if (!out.length) out.push("(The help window shows no text.)");
   const tech = techButton(help.win);
   let whole = gaveText(doc);
   if (tech) {
@@ -371,20 +398,27 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
     } else {
       const fields = techFields(info.win);
       if (fields) out.push(`Technical information: ${fields}`);
-      else whole = false;
+      else {
+        whole = false;
+        out.push("(Its Technical Information window shows no field.)");
+      }
       const c = await close(io, info.win);
       // The help window is not closed while the window above it is open: its F12 or Continue would go to that one.
       if (!c.closed) return { text: [`F1 help of ${name}:`, ...out, notClosed(info.win, c.why)].join("\n"), closed: false, keep: false };
     }
+  } else {
+    // Not found (no such button, or one named otherwise): said, and not kept.
+    whole = false;
+    out.push("(No Technical Information button found in the help window.)");
   }
-  if (!out.length) out.push("(The help window shows no text.)");
   const c = await close(io, help.win);
   if (!c.closed) return { text: [`F1 help of ${name}:`, ...out, notClosed(help.win, c.why)].join("\n"), closed: false, keep: false };
+  if (mainMoved(before, c.view)) return { text: [`F1 help of ${name}:`, ...out, movedText(before, c.view)].join("\n"), closed: false, keep: false };
   return { text: [`F1 help of ${name} (SAP's help window, closed again):`, ...out].join("\n"), closed: true, keep: whole };
 }
 
 /**
- * The transaction's documentation, where the screen offers it: the documentation button of a report's selection screen.
+ * A report's documentation, where the screen offers it: the documentation button of its selection screen.
  * SAP shows it in a window (read, then closed) or on a screen of its own (read, then Back, and the screen must be the one
  * before). A screen without one: said, and nothing sent.
  */
@@ -401,10 +435,11 @@ export async function screenHelp(io: HelpSteps): Promise<HelpAnswer> {
     const lines = t.lines.length ? t.lines : [t.unread ? "(Its text is HTML, which SAP GUI scripting cannot read.)" : "(The window shows no text.)"];
     const c = await close(io, doc.win);
     if (!c.closed) return { text: [`Documentation of ${tcode}:`, ...lines, notClosed(doc.win, c.why)].join("\n"), closed: false, keep: false };
+    if (mainMoved(before, c.view)) return { text: [`Documentation of ${tcode}:`, ...lines, movedText(before, c.view)].join("\n"), closed: false, keep: false };
     return { text: [`Documentation of ${tcode} (SAP's window, closed again):`, ...lines].join("\n"), closed: true, keep: gaveText(t) };
   }
   const now = await io.full();
-  const moved = headOf(now) !== headOf(before) || mainTitle(now) !== mainTitle(before);
+  const moved = mainMoved(before, now);
   if (stopped && !moved) return { text: mayOpen(`The documentation button of ${tcode}`, stopped.why), closed: false, keep: false };
   if (!moved) return { text: `The documentation button of ${tcode} opened nothing.${statusOf(now)}`, closed: true, keep: false };
   // A screen of its own: read once its text came, then Back.
@@ -413,7 +448,7 @@ export async function screenHelp(io: HelpSteps): Promise<HelpAnswer> {
   const lines = t.lines.length ? t.lines : [t.unread ? "(Its text is HTML, which SAP GUI scripting cannot read.)" : "(The screen shows no text.)"];
   const back = await io.step({ do: "key", key: "F3" });
   const after = await io.full();
-  if (back || headOf(after) !== headOf(before) || mainTitle(after) !== mainTitle(before))
+  if (back || mainMoved(before, after))
     return { text: [`Documentation of ${tcode}:`, ...lines, `NOT BACK: ${back ? `Back did not run (${back.why})` : `Back led to "${mainTitle(after)}", not to "${mainTitle(before)}"`}. Look at the screen before anything else.`].join("\n"), closed: false, keep: false };
   return { text: [`Documentation of ${tcode} (SAP's screen, left again with Back):`, ...lines].join("\n"), closed: true, keep: gaveText(t) };
 }
