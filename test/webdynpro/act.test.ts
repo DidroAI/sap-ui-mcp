@@ -13,7 +13,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { sinceJudged } from "../../src/batch.js";
 import { stillWorking } from "../../src/record/screen.js";
 import { ActionError } from "../../src/core/types.js";
-import { afterFirst, clickFailed, tokensGone } from "../../src/webdynpro/act.js";
+import { afterFirst, clickFailed, inputFailed, tokensGone } from "../../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";
 import { wdaInFlight, wdaWait, watchWda } from "../../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
@@ -192,6 +192,23 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
       expect(await rejected(act({ do: "f4", id: "fgl2_8d3d2f11" }))).toThrow("has no value help");
     });
+
+    test("f4, and select with an entry, on a dropdown run as its combo, as the judge rated them (MDG inbox field test)", async () => {
+      expect(await act({ do: "f4", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
+      const a = await assess({ do: "select", id: "ddlb_priority", value: "Low" });
+      expect([a.risk, decide(off, normalizeAction({ do: "select", id: "ddlb_priority", value: "Low" }), a).run]).toEqual(["navigate", true]);
+      expect(await act({ do: "select", id: a.resolved ?? "ddlb_priority", value: "Low" })).toBe('combo "Priority" = "Low"; idle');
+      expect(await pg().locator("#WD1E").inputValue()).toBe("Low");
+    });
+
+    test("a field a frame covers: the set fails in words, not with Playwright's call log (OE-wda-tm-fo-compare)", async () => {
+      // As live: an empty frame of Lightspeed's lies over the app and takes the click.
+      await pg().evaluate(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="id1797-frame" src="about:blank" style="position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;border:0"></iframe>'));
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const said = await act({ do: "set", id: "fgl2_20ac4711.1", value: "CARRIER1" }).then(() => "", (e: Error) => e.message);
+      expect(said).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
+      expect(said).not.toContain("Call log");
+    }, 30_000);
 
     test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {
       expect(await act({ do: "combo", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
@@ -518,6 +535,18 @@ describe("a click Playwright cannot make", () => {
   test("Web Dynpro's error page over the control is named (SAP-157)", () => {
     const log = 'locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator(\'[data-sap-wda-act]\').first()\n      - <iframe id="--ls-errorFrame"></iframe> intercepts pointer events\n    - retrying click action';
     expect(clickFailed(new Error(log))).toBe("The click did not reach the control: Web Dynpro shows a server error page over the app (sap_look shows its text), so nothing was sent. Start the app again.");
+  });
+
+  test("any input of an action (a set's click and typing too) is said in words; other errors stay as they are", () => {
+    const words = (m: string) => (inputFailed(new Error(m)) as Error).message;
+    expect(words('click: Timeout 8000ms exceeded.\nCall log:\n  - <iframe id="id1797-frame"></iframe> intercepts pointer events')).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
+    expect(words("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator")).toBe("The control did not take the typing in time, so nothing was sent. Look again.");
+    expect(words("locator.press: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).toBe("The control did not take the key in time, so nothing was sent. Look again.");
+    expect(inputFailed(new Error("locator.click: Timeout 8000ms exceeded."))).toBeInstanceOf(ActionError);
+    const own = new ActionError("ddlb_x is read-only.");
+    expect(inputFailed(own)).toBe(own);
+    const other = new TypeError("x is not a function");
+    expect(inputFailed(other)).toBe(other);
   });
 
   test("is said in one line, with what to do, not as Playwright's call log", () => {

@@ -10,7 +10,8 @@
  *   select   a tab or roadmap step by "value", a radio button, a row of a table or tree by "row"
  *   set      a field: typed, then Tab, which is when Web Dynpro takes the value (no Enter)
  *   check    a checkbox, "value" true (default) or false
- *   combo    a dropdown entry by its text or key; without one, lists the entries
+ *   combo    a dropdown entry by its text or key; without one, lists the entries (f4, and select with an entry, on a
+ *            dropdown are its combo)
  *   f4       the value help of a field (F4 in it)
  *   tree     a tree's row by "row": "how" expand (default), collapse or select
  *   scroll   a table or tree, "to" a row (from 0), next, prev, first or last
@@ -22,7 +23,7 @@ import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
 import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
-import { hotkeyPress, menuEntry } from "./assess.js";
+import { dropdownAsCombo, hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaAnswer, wdaAnswerLeft, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
@@ -102,7 +103,7 @@ export async function wdaActing(frame: Frame, action: Action, run: () => Promise
       if (since === undefined && a.reached) throw new SentAnswer(sent ? takenLateText(a.label, false) : reachedLateText(a.label));
     }
     if (since !== undefined) throw new SentAnswer(frozenText(a.label, since, a.given, sent, false));
-    throw e;
+    throw inputFailed(e);
   } finally {
     if (acting.get(frame) === a) acting.delete(frame);
   }
@@ -153,6 +154,20 @@ export function clickFailed(e: Error): string {
   if (/intercepts pointer events/.test(msg)) return "The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.";
   if (/Timeout \d+ms exceeded/.test(msg)) return "The control did not take the click in time, so nothing was sent. Look again.";
   return msg.split("\n")[0]?.slice(0, 200) ?? "The click failed.";
+}
+
+/**
+ * An input Playwright could not give (a click, typing, a key) said in one line, as clickFailed says a click: not
+ * Playwright's call log (OE-wda-tm-fo-compare: "locator.click: Timeout 8000ms exceeded. Call log: ..." on a set). Any
+ * other error is returned as it is.
+ */
+export function inputFailed(e: unknown): unknown {
+  if (!(e instanceof Error) || e instanceof ActionError) return e;
+  const msg = e.message ?? "";
+  if (!/Call log:|Timeout \d+ms exceeded|intercepts pointer events/.test(msg)) return e;
+  const typing = /^(?:locator\.|elementHandle\.)?(fill|type|press)\b/.exec(msg)?.[1];
+  if (typing && !/intercepts pointer events/.test(msg)) return new ActionError(`The control did not take the ${typing === "press" ? "key" : "typing"} in time, so nothing was sent. Look again.`);
+  return new ActionError(clickFailed(e));
 }
 
 /**
@@ -239,9 +254,11 @@ function rowOf(a: Action): number | undefined {
 const greyed = (c: WdaControl) => c.states.includes("greyed out");
 
 /** Runs one action on the control it names, on a screen just read; the answer's first words say what was done. */
-export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Promise<string> {
+export async function wdaActOn(frame: Frame, page: WdaPage, sent: Action): Promise<string> {
   // Lightspeed's error page covers the app: a click would wait for its whole timeout and fail (SAP-157).
   if (page.error !== undefined) throw new ActionError(errorPageRefusal(page.error));
+  // f4, and select with an entry, on a dropdown: its combo, as the judge rated it (assess.ts dropdownAsCombo).
+  const action = dropdownAsCombo(sent, page);
   const t = wdaFind(page, String(action.id ?? ""));
   const { c, id } = t;
   const what = `${c.kind} ${id}`;

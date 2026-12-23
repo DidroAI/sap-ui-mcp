@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction, writtenTransactionOf } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { appsText, ui5Apps } from "../../src/fiori/driver.js";
+import { AppsListed } from "../../src/core/types.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { removePage } from "../helpers/fiori-fixtures.js";
@@ -90,8 +91,11 @@ describe("open by an app's title, or an intent the launchpad does not have", () 
     expect(withKey).toStartWith("This launchpad has no app #CustomerLineItem-manage that takes Customer=17100001 (not in the user's catalogs); nothing was opened. Apps with those words: ");
     expect(withKey).toEndWith(' An object\'s key goes in "key", not in the address: {"do":"open","app":"<intent>","key":"Customer=17100001"}.');
     expect(intent).not.toContain('goes in "key"');
+    // A search by words of a title that lists apps is an answer, not a failure (M5 field test: answered as an error).
     const title = await refused("Manage Customer Line Items");
-    expect(title).toStartWith('"Manage Customer Line Items" is no launchpad intent. Apps of that title: Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
+    expect(title).toStartWith('Apps titled "Manage Customer Line Items"; nothing was opened: Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
+    expect(await o.driver.assess(normalizeAction({ do: "open", app: "Manage Customer Line Items" })).catch((e: unknown) => e)).toBeInstanceOf(AppsListed);
+    expect(await o.driver.assess(normalizeAction({ do: "open", app: "#CustomerLineItem-manage" })).catch((e: unknown) => e)).not.toBeInstanceOf(AppsListed);
     expect(ran).toContain("ui5Apps");
     expect(ran).not.toContain("ui5Open");
   });

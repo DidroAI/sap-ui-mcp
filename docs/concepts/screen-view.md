@@ -74,7 +74,7 @@ See [Web Dynpro](../guides/web-dynpro.md#the-view).
 | greyed out, takes no click | the buttons of a window share a line, `greyed out (SAP does not offer these now): Text {id}, ...` (full view: a line each); in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
-| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | columns UI5 hides for width: `(hidden for width: <titles>; sap_look {"id":...,"rows":"0-9"} reads their cells)`; a read of rows gives them as columns |
 | dropdown entries | `N options: K:Text, ...` (network reader: the current key only; SAP does not send the texts) | `sap_look` with its id | |
 
 The network reader marks fewer fields: only those SAP's screen data flags
@@ -111,7 +111,11 @@ On a Fiori page a `query` searches the whole page, also the part scrolled out
 of view: a line drawn off screen ends with `(off screen: below)` (or `above`),
 and the answer names the scroll that brings it into view. When nothing
 matches and some sections have not loaded their tables yet, the answer names
-them.
+them. The rows of a table the last view showed stay in the compact view when
+a scroll or taller rows take them out of the viewport, marked the same way,
+while their table is on screen; a diff does not count the mark as a change.
+The bar read alone (`sap_look` with a filter bar's id) lists the filters that
+are not in it one per line, so a `query` keeps only the ones it names.
 
 ## What an answer holds
 
