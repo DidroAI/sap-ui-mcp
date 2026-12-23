@@ -13,6 +13,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
@@ -29,7 +30,7 @@ import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
-import { hiddenLines, namesNoSession, Registry } from "./core/registry.js";
+import { hiddenLines, Registry } from "./core/registry.js";
 import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -262,7 +263,7 @@ export interface ServerOptions {
   pollMs?: number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
-  /** The least time a session's answers say it does not answer before one says to stop (core/stuck.ts), in ms (tests). Default: 15 s. */
+  /** The least time a session's answers say it does not answer before one starts with the line of core/stuck.ts, in ms (tests). Default: 15 s. */
   stuckMinMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
@@ -515,6 +516,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
+    // The screen this answer was read from, also when it gives one control or a query's lines of it (watched).
+    views.read(session, view);
     await learn(d, session, view).catch(() => {});
     const n = notations.get(session);
     const whole = notationLine(n);
@@ -527,25 +530,36 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 
   /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
   const stuck = new Stuck(Date.now, stuckMinMs);
+  /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
+  const callOn = new AsyncLocalStorage<{ session?: SessionInfo }>();
   /**
-   * The answer of a call on a session, which starts with the line that says to stop once the session's answers have
-   * said for long enough that it does not answer. Told from the answer's text, and from the screen the call read
-   * for the agent when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done.
+   * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
+   * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
+   * read for it when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done,
+   * and nothing here can fail it. Counted on the session the call ran on, not on what its reference names by now:
+   * a loose one (a system, a transaction) may fit several sessions once the call has ended.
    */
-  async function watched(ref: string | undefined, call: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  async function watched(call: () => Promise<CallToolResult>): Promise<CallToolResult> {
     const mark = views.mark;
-    const r = await call();
+    const on: { session?: SessionInfo } = {};
+    const r = await callOn.run(on, call);
     const first = r.content[0];
-    // The session the call was for, as it is now (sap_use made it the active one).
-    const info = ref !== undefined && !namesNoSession(ref) ? registry.resolve(ref) : registry.active ? registry.resolve(registry.active) : undefined;
-    if (!info || first?.type !== "text") return r;
-    const text = stuck.said(info.id, first.text, views.givenSince(info.id, mark) ? views.lastComplete(info.id) : undefined, info.surface);
+    if (!on.session || first?.type !== "text") return r;
+    const text = stuck.said(on.session.id, first.text, views.readSince(on.session.id, mark), on.session.surface);
     return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
+  }
+
+  /** The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`). */
+  async function targetOf(ref: string | undefined): Promise<SessionInfo> {
+    const info = await registry.target(ref);
+    const call = callOn.getStore();
+    if (call) call.session ??= info;
+    return info;
   }
 
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
   async function laneOf(ref: string | undefined): Promise<string> {
-    return (await registry.target(ref)).id;
+    return (await targetOf(ref)).id;
   }
 
   /** The result, with a first line that says how long it waited for the call before it, when it did. */
@@ -703,7 +717,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     ({ session: raw }) =>
-      watched(raw, () =>
+      watched(() =>
         answer(() =>
           serial(raw, "sap_use", async (at) => {
             const { driver, info } = await attach(at);
@@ -736,7 +750,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      watched(raw, () => answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS))).then(settingNotice),
+      watched(() => answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS))).then(settingNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
@@ -1041,7 +1055,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
-    const source = await registry.target(ref);
+    const source = await targetOf(ref);
     // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
     // another app, twice). What works in this tab, said plainly.
     if (source.surface === "fiori")
@@ -1368,7 +1382,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     (input, extra) =>
-      watched((input as { session?: string }).session, () => answer(async () => {
+      watched(() => answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);

@@ -287,8 +287,11 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
   timed out shows as a `WINDOW browser` with a note. When a session's
   answers have said three times in a row, over 15 seconds or more, that
   SAP is still working, that the tab does not answer or that the page
-  shows nothing, the next answers start with a line that tells the agent
-  to stop and to tell you: you wait for the step, or reload the tab.
+  shows nothing, each time on the same screen, the next answers start
+  with a line that says so. The agent then waits once for as long as the
+  step may take and looks again, or stops and tells you: you wait for
+  the step, or reload the tab. An answer that reads the screen without
+  such a state ends the count.
 
 ## Fiori
 

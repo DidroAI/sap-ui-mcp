@@ -34,7 +34,7 @@ describe("blankPageNote", () => {
 });
 
 // M5 open-ended set (Opus OE-wda-tm-fo): "FRAME Web Dynpro app FRE_ORDER: see WEBDYNPRO FRAME below" with no frame
-// below, three answers in a row, then sap_sessions and a second open. 0.9.0 check: the same line on the home page.
+// below, three answers in a row, then sap_sessions and a second open.
 describe("framePointers: a Web Dynpro app's line points below only when its frame is read there", () => {
   const SHELL = 'PAGE /SCMTMS/FRE_ORDER (#Shell-startWDA)\nSHELL #shellAppTitle "/SCMTMS/FRE_ORDER"\nButton #backBtn tooltip="Back"';
   const POINTER = "FRAME Web Dynpro app FRE_ORDER: see WEBDYNPRO FRAME below";
@@ -49,9 +49,16 @@ describe("framePointers: a Web Dynpro app's line points below only when its fram
     expect(framePointers(["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`])).toEqual(["FIORI  Shell-startWDA", `${SHELL}\n${said}`]);
     expect(framePointers(["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`]).join("\n")).not.toContain("below");
   });
-  test("a container the launchpad kept of an app that was left (no app named, no frame): no line", () => {
+  // 0.9.0 check and M5 (OE-wda-tm-fo): after a Back that did nothing, "open #Shell-home" answered the home page with
+  // a line that names no app and the frame of the app below it. The frame was read, so the view is as it was read.
+  test("the home page over the frame of an app the launchpad did not close: as read, the line and the frame's view", () => {
     const home = 'PAGE Home (#Shell-home)\nIconTabFilter #__header0-0 "My Home" (selected)\nFRAME Web Dynpro app: see WEBDYNPRO FRAME below\nTitle #forMeToday-title "To-Dos"';
-    expect(framePointers(["FIORI  Shell-home", home])).toEqual(["FIORI  Shell-home", 'PAGE Home (#Shell-home)\nIconTabFilter #__header0-0 "My Home" (selected)\nTitle #forMeToday-title "To-Dos"']);
+    const parts = ["FIORI  Shell-home", home, `${FRAME}\nfgl2_1  field  Freight Order = "4711"  (edit, required, f4)`];
+    expect(framePointers(parts)).toEqual(parts);
+  });
+  test("a line that names no app and has no frame below (seen in no answer) is left as it is", () => {
+    const parts = ["FIORI  Shell-home", 'PAGE Home (#Shell-home)\nFRAME Web Dynpro app: see WEBDYNPRO FRAME below\nTitle #forMeToday-title "To-Dos"'];
+    expect(framePointers(parts)).toEqual(parts);
   });
   test("a Web GUI frame below is not the Web Dynpro app's", () => {
     const parts = ["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`, "WEBGUI FRAME (SAP GUI for HTML inside the launchpad)\nTRANSACTION VA03"];

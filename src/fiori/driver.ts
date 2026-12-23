@@ -764,15 +764,15 @@ export function blankPageNote(parts: string[]): string | undefined {
  * the line that points to the frame's view below (ui5.ts): M5 open-ended set, three answers in a row pointed to a
  * frame that was not there, and the agent listed the sessions and opened the app again.
  */
-export const FRAME_NOT_LOADED = (app: string): string =>
-  `FRAME Web Dynpro app${app ? ` ${app}` : ""}: its frame has not loaded yet, so nothing of the app can be read. Look again in a few seconds; if it stays so, open the app again.`;
+export const FRAME_NOT_LOADED = (app: string): string => `FRAME Web Dynpro app ${app}: its frame has not loaded yet, so nothing of the app can be read. Look again in a few seconds; if it stays so, open the app again.`;
 
-const FRAME_POINTER = /^FRAME Web Dynpro app(?: (\S+))?: see WEBDYNPRO FRAME below$/;
+const FRAME_POINTER = /^FRAME Web Dynpro app (\S+): see WEBDYNPRO FRAME below$/;
 
 /**
- * The parts of a view, with each line that points to a Web Dynpro frame's view kept only when such a view follows.
- * Without one: FRAME_NOT_LOADED for the app it names; no line for a container that names none (the launchpad keeps
- * the container of an app that was left, seen on its home page in the 0.9.0 check).
+ * The parts of a view, with the line that points to a Web Dynpro app's view kept only when such a view follows;
+ * without one it is FRAME_NOT_LOADED for the app it names. A view with the frame's part is as it was read, also the
+ * launchpad's home page over the frame of an app it did not close (0.9.0 check, after a Back that did nothing): the
+ * frame is drawn there, and whether the user sees it is not known from the page.
  */
 export function framePointers(parts: string[]): string[] {
   if (parts.some((p) => p.startsWith(WEBDYNPRO_MARK))) return parts;
@@ -780,9 +780,9 @@ export function framePointers(parts: string[]): string[] {
     p.includes("see WEBDYNPRO FRAME below")
       ? p
           .split("\n")
-          .flatMap((l) => {
+          .map((l) => {
             const m = FRAME_POINTER.exec(l);
-            return !m ? [l] : m[1] ? [FRAME_NOT_LOADED(m[1])] : [];
+            return m ? FRAME_NOT_LOADED(m[1] as string) : l;
           })
           .join("\n")
       : p,
