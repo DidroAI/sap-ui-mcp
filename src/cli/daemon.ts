@@ -96,6 +96,7 @@ export const SETTINGS = [
   "SAP_VIEW",
   "SAP_WEBGUI_URL",
   "SAP_WRITE",
+  "SAP_WRITE_SYSTEMS",
 ] as const;
 const SETTING_NAMES = new Set<string>(SETTINGS);
 

@@ -810,7 +810,7 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
  * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"]): SessionInfo {
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"], innerToo = false): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -829,7 +829,8 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
   if (started) s.gui = started;
   if (wda) s.wda = wda;
-  if (!s.system && inner?.length) s.inner = inner;
+  // `innerToo`: also in a launchpad that names its system, for SAP_WRITE_SYSTEMS (FioriDriver.readsInner).
+  if ((!s.system || innerToo) && inner?.length) s.inner = inner;
   return s;
 }
 
@@ -1029,9 +1030,10 @@ export class FioriDriver implements Driver {
     }
     const i: Ui5Info = read ?? { ui5: false, launchpad: false, title: "", sources: {} };
     // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
-    const inner = i.system ? undefined : await this.innerSystems();
+    // With SAP_WRITE_SYSTEMS (readsInner) also in one that names its system: a write in an app's frame goes to the app's system.
+    const inner = i.system && !this.readsInner ? undefined : await this.innerSystems();
     // A tab whose page does not answer gives no title either (SAP-235).
-    this.info = sessionOf({ id: this.tab.id, title: await within(this.page.title(), 3000, this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner);
+    this.info = sessionOf({ id: this.tab.id, title: await within(this.page.title(), 3000, this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner, this.readsInner);
     return this.info;
   }
 
@@ -1066,6 +1068,13 @@ export class FioriDriver implements Driver {
    * while a list is set (core/registry.ts); undefined otherwise.
    */
   systemCheck: ((info: SessionInfo) => string | undefined) | undefined = undefined;
+
+  /**
+   * SAP_WRITE_SYSTEMS is set: the session's facts name the systems of the apps in the launchpad's frames (`inner`) also
+   * when the launchpad names its own, so the write list judges the system a write in a frame goes to (a hub launchpad
+   * runs its Web GUI apps on a back end). Set by the registry (core/registry.ts).
+   */
+  readsInner = false;
 
   private async checkedFrame(): Promise<void> {
     if (!this.systemCheck || this.info.system) return;

@@ -161,7 +161,8 @@ export async function serveHttp(env: Env = process.env, portFlag?: string): Prom
   const http = await listen(mcpHttpHandler(server, token, port), port);
   process.on("SIGINT", () => http.close());
   process.on("SIGTERM", () => http.close());
-  const writes = policyFromEnv(env).write === "off" ? "off (read-only)" : "on";
+  const policy = policyFromEnv(env);
+  const writes = policy.write === "off" ? "off (read-only)" : policy.writeSystems?.length ? `on only on ${policy.writeSystems.join(", ")}` : "on";
   process.stderr.write(
     [
       `sap-ui-automation: MCP server on http://127.0.0.1:${port}${HTTP_PATH}`,

@@ -18,7 +18,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { masker } from "../core/mask.js";
 import { basename } from "node:path";
-import type { Policy } from "../core/guard.js";
+import { type Policy, writesOn } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
@@ -84,7 +84,10 @@ async function load(path: string) {
 /** `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts. */
 export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
   // The write setting each entry says is the one the replay runs under (the version is the caller's: cli.ts).
-  if (ledger) ledger.writes = policy.write;
+  if (ledger) {
+    ledger.writes = policy.write;
+    ledger.writeSystems = policy.writeSystems ?? [];
+  }
   const { files, flags } = parseArgs(argv);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};
@@ -128,7 +131,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       ...(from !== undefined ? { from } : {}),
       ...(verify ? { verify } : {}),
     });
-    const receipt = receiptWriter(state, policy.write);
+    // The setting on the session replayed: off on a system SAP_WRITE_SYSTEMS does not name.
+    const receipt = receiptWriter(state, writesOn(policy, driver.info));
     for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r, { from, verify });
     // A failed run leaves error-context.md for an agent (SAP-42); a pass or PREPARED run removes a stale one.
     const contexts: string[] = [];
@@ -139,7 +143,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
         if (r.passed || r.prepared) await clearErrorContext(at).catch(() => {});
         else {
           privateDir(receiptsDir(state), process.platform);
-          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, policy.write)).catch(() => undefined);
+          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, writesOn(policy, driver.info))).catch(() => undefined);
           if (written) contexts.push(written);
         }
       }

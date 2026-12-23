@@ -416,14 +416,26 @@ export interface WriteMode {
   text: string;
 }
 
-/** The write mode of a SAP_WRITE value: of this shell, or of an agent's MCP entry (undefined or "": none set; null: the entry could not be read). */
-export function writeMode(value: string | null | undefined): WriteMode {
+/**
+ * The write mode of a SAP_WRITE value: of this shell, or of an agent's MCP entry (undefined or "": none set; null: the
+ * entry could not be read). `env`: the rest of that environment, for SAP_WRITE_SYSTEMS (and SAP_ALLOW_SYSTEMS, which it
+ * must lie inside); setup reads only SAP_WRITE of an entry.
+ */
+export function writeMode(value: string | null | undefined, env: Record<string, string | undefined> = {}): WriteMode {
   if (value === null) return { ok: true, text: "not read: see SAP_WRITE in its entry" };
-  if (!value?.trim()) return { ok: true, text: "on (default; SAP_WRITE=off for read-only)" };
+  let listed: string[] = [];
+  try {
+    listed = policyFromEnv({ SAP_WRITE_SYSTEMS: env.SAP_WRITE_SYSTEMS, SAP_ALLOW_SYSTEMS: env.SAP_ALLOW_SYSTEMS }).writeSystems ?? [];
+  } catch (e) {
+    return { ok: false, text: `${(e as Error).message.replace(/\.$/, "")}: the server does not start` };
+  }
+  const only = listed.length ? `on only on ${listed.join(", ")} (SAP_WRITE_SYSTEMS); off on every other system` : "";
+  if (!value?.trim()) return { ok: true, text: only ? `${only} (SAP_WRITE=off for read-only everywhere)` : "on (default; SAP_WRITE=off for read-only)" };
   try {
     const p = policyFromEnv({ SAP_WRITE: value });
-    if (p.confirmRemoved) return { ok: true, text: "off: SAP_WRITE=confirm was removed and reads as off" };
-    return p.write === "off" ? { ok: true, text: "off (SAP_WRITE=off): read-only" } : { ok: true, text: "on (SAP_WRITE=on)" };
+    const ignored = listed.length ? "; SAP_WRITE_SYSTEMS has no effect" : "";
+    if (p.confirmRemoved) return { ok: true, text: `off: SAP_WRITE=confirm was removed and reads as off${ignored}` };
+    return p.write === "off" ? { ok: true, text: `off (SAP_WRITE=off): read-only${ignored}` } : { ok: true, text: only || "on (SAP_WRITE=on)" };
   } catch {
     return { ok: false, text: `SAP_WRITE=${value.trim()} is not on or off: the server does not start` };
   }

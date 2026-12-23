@@ -38,6 +38,7 @@ export interface SessionInfo {
   /**
    * Fiori: the apps in frames of a launchpad that names no system (a cloud launchpad allowed by its origin), each by
    * the system it names, else by its frame's origin; neither: it could not be read. SAP_ALLOW_SYSTEMS checks each.
+   * With SAP_WRITE_SYSTEMS set, also those of a launchpad that names its system: the write list checks each.
    */
   inner?: { system?: string; client?: string; origin?: string }[];
 }

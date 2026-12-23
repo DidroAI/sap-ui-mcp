@@ -121,7 +121,7 @@ Names given on the command line win over both.
 | `--no-skills` | the MCP server only |
 | `--no-mcp` | the skills only |
 | `--extension` | through the Chrome extension: new entries get `SAP_BROWSER=extension`, an existing entry of ours is switched to it (see below), and the extension's helper is installed too |
-| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1 |
+| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1. `SAP_WRITE=off` wins over an entry's `SAP_WRITE_SYSTEMS`: writes are off on every system. Setup never writes `SAP_WRITE_SYSTEMS`; add it to the entry's `env` yourself |
 
 It prints a short summary, the agents grouped by what they got:
 
@@ -261,7 +261,7 @@ screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
 and the time it took). A route before `4/4` has one `→` next step under it;
 when a failed check holds it back, that check's fix is this step, said only
-there. Then the `Writes` block: `SAP_WRITE` as this shell sets it. Nothing is
+there. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code

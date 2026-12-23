@@ -3,7 +3,7 @@
  * - which systems the server may touch (SAP_ALLOW_SYSTEMS);
  * - which transactions it may open or work in (SAP_ALLOW_TCODES / SAP_BLOCK_TCODES);
  * - the command field, which only {"do":"okcode"} may use;
- * - what happens to actions that may write to the database (SAP_WRITE);
+ * - what happens to actions that may write to the database (SAP_WRITE), and on which systems (SAP_WRITE_SYSTEMS);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
@@ -40,6 +40,17 @@ export interface Policy {
   allowLogoff?: boolean;
   /** SAP_WRITE was "confirm", now read as off: refusals say so (CONFIRM_REMOVED). */
   confirmRemoved?: boolean;
+  /**
+   * SAP_WRITE_SYSTEMS: with writes on, the only systems they run on, written as SAP_ALLOW_SYSTEMS is ("SBX", "SBX/100",
+   * "origin:https://host[:port]"); empty or absent: every system. On any other session writes are off (policyOn). It only
+   * narrows: SAP_WRITE=off holds on every system, the list or not.
+   */
+  writeSystems?: string[];
+  /**
+   * Set by policyOn only: writes are off on this session because SAP_WRITE_SYSTEMS does not name it (`here`: its system,
+   * or why it is not known). Refusals name the list.
+   */
+  writesOnlyOn?: { systems: string[]; here: string };
 }
 
 /** The entries of a list setting, upper case; an origin entry ("origin:https://...") keeps its case for its error. */
@@ -123,14 +134,42 @@ export function policyFromEnv(env: Record<string, string | undefined> = process.
   if (w !== "off" && w !== "on" && !confirmRemoved) throw new Error(`SAP_WRITE must be on or off (got "${env.SAP_WRITE}")`);
   const off = (env.SAP_ALLOW_LOGOFF?.trim() || "off").toLowerCase();
   if (off !== "off" && off !== "on") throw new Error(`SAP_ALLOW_LOGOFF must be off or on (got "${env.SAP_ALLOW_LOGOFF}")`);
+  const allowSystems = checkedList("SAP_ALLOW_SYSTEMS", list(env.SAP_ALLOW_SYSTEMS), "system");
+  const writeSystems = checkedList("SAP_WRITE_SYSTEMS", list(env.SAP_WRITE_SYSTEMS), "system");
+  writeSystemsWithin("SAP_WRITE_SYSTEMS", writeSystems, "SAP_ALLOW_SYSTEMS", allowSystems);
   return {
     write: confirmRemoved ? "off" : w,
     ...(confirmRemoved ? { confirmRemoved } : {}),
     allowLogoff: off === "on",
-    allowSystems: checkedList("SAP_ALLOW_SYSTEMS", list(env.SAP_ALLOW_SYSTEMS), "system"),
+    allowSystems,
     allowTcodes: checkedList("SAP_ALLOW_TCODES", list(env.SAP_ALLOW_TCODES)),
     blockTcodes: checkedList("SAP_BLOCK_TCODES", list(env.SAP_BLOCK_TCODES)),
+    ...(writeSystems.length ? { writeSystems } : {}),
   };
+}
+
+/**
+ * Is system entry `e` ("DEV", "DEV/100" or "origin:https://host") inside what `limit` allows? An empty limit allows all.
+ * An origin entry is inside only when the limit names that same origin: no system entry allows a session that names none.
+ */
+export function systemWithin(limit: readonly string[], e: string): boolean {
+  if (!limit.length) return true;
+  if (e.startsWith(ORIGIN)) return limit.includes(e);
+  const [sys, cl] = e.split("/");
+  return sidAllowed(limit, sys, cl);
+}
+
+/**
+ * The write list must lie inside the list of systems the server may touch at all: an entry outside it ("PRD" with
+ * SAP_ALLOW_SYSTEMS=SBX, or "SBX" with SAP_ALLOW_SYSTEMS=SBX/100) names a system the server never works in, a mistake
+ * that is said at start, as any other wrong entry is.
+ */
+export function writeSystemsWithin(name: string, writeSystems: readonly string[], allowName: string, allowSystems: readonly string[]): void {
+  const outside = writeSystems.filter((e) => !systemWithin(allowSystems, e));
+  if (outside.length)
+    throw new Error(
+      `${name}: ${outside.map((x) => `"${x}"`).join(", ")} ${outside.length === 1 ? "is" : "are"} not inside ${allowName} (${allowSystems.join(", ")}): the server never works there. Remove ${outside.length === 1 ? "it" : "them"} from ${name}, or add ${outside.length === 1 ? "it" : "them"} to ${allowName}.`,
+    );
 }
 
 /** Does a system entry ("ABA", "ABA/800") of the list allow this system and client? Origin entries allow no system. */
@@ -177,6 +216,67 @@ export function systemRefusal(policy: Policy, s: Partial<SessionInfo>): string |
 export function systemAllowed(policy: Policy, s: Partial<SessionInfo>): boolean {
   return systemRefusal(policy, s) === undefined;
 }
+
+/**
+ * The system this session writes to when SAP_WRITE_SYSTEMS does not name it ("PRD/100"), or why it is not known;
+ * undefined when the list names it or no list is set. Fail closed: what the server cannot read is not listed.
+ * - A session that names its system is judged by the system entries only: "SBX" names every client of SBX,
+ *   "SBX/100" only client 100, so a session that shows no client is not in it.
+ * - A browser tab that names no system (a cloud launchpad, a Web GUI or Web Dynpro tab whose system SAP does not
+ *   show) by an origin entry of exactly its origin; any other session that names none is not listed.
+ * - Each app in a launchpad tab (`inner`: Web GUI, Web Dynpro, a UI5 app of another origin) is judged the same way,
+ *   as a write there goes to its system; one that could not be read is not listed.
+ */
+export function unlistedWriteSystem(policy: Pick<Policy, "writeSystems">, s: Partial<SessionInfo>): string | undefined {
+  const entries = policy.writeSystems ?? [];
+  if (!entries.length) return undefined;
+  const one = (system: string | undefined, client: string | undefined, origin: string | undefined): string | undefined => {
+    if (system?.trim()) return sidAllowed(entries, system, client) ? undefined : systemName(system, client);
+    if (origin && entries.includes(`${ORIGIN}${origin}`)) return undefined;
+    return origin ? `${origin} (SAP names no system there)` : "a system the server cannot read";
+  };
+  const self = one(s.system, s.client, originOf(s));
+  if (self) return self;
+  for (const x of s.inner ?? []) {
+    const r = one(x.system, x.client, x.origin);
+    if (r) return `${r}, which the app in this launchpad tab runs on`;
+  }
+  return undefined;
+}
+
+/**
+ * The policy as it holds on this session. With writes on and SAP_WRITE_SYSTEMS set, a session the list does not name
+ * (unlistedWriteSystem) gets writes off, and `writesOnlyOn` so that its refusals name the list: a write there is
+ * refused and handed over exactly as with SAP_WRITE=off. A session it names gets the policy marked as judged on its
+ * session (`decide` runs a write under a list only then). Without a list, or with writes off, the policy as it is.
+ * Every judgement of an action on a session (assess's `writes`, decide, preparedStep) takes the session's policy, read
+ * right before it.
+ */
+export function policyOn(policy: Policy, s: Partial<SessionInfo>): Policy {
+  if (policy.write !== "on" || !policy.writeSystems?.length) return policy;
+  const here = unlistedWriteSystem(policy, s);
+  return here === undefined ? onListed(policy) : { ...policy, write: "off", writesOnlyOn: { systems: policy.writeSystems, here } };
+}
+
+/**
+ * The policies policyOn gave for a session SAP_WRITE_SYSTEMS names. A policy with a write list that did not come from
+ * policyOn (a caller that forgot the session, a copy) runs no write: `decide` judges it as off. A missed caller then
+ * refuses writes on the listed systems too, which shows, instead of writing on every system, which would not.
+ */
+const LISTED = new WeakSet<Policy>();
+const onListed = (policy: Policy): Policy => {
+  const p = Object.freeze({ ...policy });
+  LISTED.add(p);
+  return p;
+};
+/** The policy `decide` judges by: one with a write list that policyOn did not scope to a listed session is off. */
+function scoped(policy: Policy): Policy {
+  if (policy.write !== "on" || !policy.writeSystems?.length || LISTED.has(policy)) return policy;
+  return { ...policy, write: "off", writesOnlyOn: { systems: policy.writeSystems, here: "a session the server did not check" } };
+}
+
+/** The write setting on this session: SAP_WRITE, off where SAP_WRITE_SYSTEMS does not name it (policyOn). */
+export const writesOn = (policy: Policy, s: Partial<SessionInfo>): WriteMode => policyOn(policy, s).write;
 
 /**
  * What a command typed into the command field does, as far as the guard cares, read by words.ts as the
@@ -589,7 +689,7 @@ export function preparedStep(policy: Policy, action: Action, assessment: Assessm
   if (policy.write === "on" || action.do === "open" || assessment.risk !== "commit" || assessment.closes || assessment.refusal || unknownEffect(assessment)) return undefined;
   if (!marked && (unclassified(assessment) || /is not a key the server knows/.test(assessment.reason))) return undefined;
   // Refused now, and run with writes on: the refusal is the write setting's alone.
-  if (decide(policy, action, assessment).run || !decide({ ...policy, write: "on" }, action, assessment).run) return undefined;
+  if (decide(policy, action, assessment).run || !decide(onListed({ ...policy, write: "on" }), action, assessment).run) return undefined;
   return stepOf(action, assessment);
 }
 
@@ -603,9 +703,12 @@ export const UNSURE = "To only move or read (another tab, view or list), use a c
  * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,
  * the older form of the flag). `visible`: where the user sees this session (their SAP GUI "window" or a browser "tab"),
  * so a refused write is left on the screen for them (`handoff`); otherwise (DIAG, a headless window, a replay or a
- * script) the agent is told to leave as before.
+ * script) the agent is told to leave as before. With SAP_WRITE_SYSTEMS set, pass the session's policy (policyOn): any
+ * other runs no write.
  */
-export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
+export function decide(given: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
+  // With SAP_WRITE_SYSTEMS, the policy of the session (policyOn); any other is judged as writes off.
+  const policy = scoped(given);
   const fiori = surface === true || surface === "fiori";
   const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
@@ -630,7 +733,9 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
     };
   }
   if (policy.write === "on") return { run: true };
-  const how = policy.confirmRemoved ? CONFIRM_REMOVED : "Only the user can allow writes (SAP_WRITE=on).";
+  const only = policy.writesOnlyOn;
+  const how = policy.confirmRemoved ? CONFIRM_REMOVED : only ? `SAP_WRITE_SYSTEMS allows writes only on ${only.systems.join(", ")}; only the user can change it.` : "Only the user can allow writes (SAP_WRITE=on).";
+  const off = only ? `writes are off on ${only.here}` : "writes are off";
   // No write for the user to save (/h starts the debugger, a step of a non-exclusive debugger): the surface's own
   // refusal, not the hand-off; whatever risk the assessment says.
   if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${how}` };
@@ -651,12 +756,12 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // Every refusal of a write hands it over: what to tell the user and the control they press (stepOf). A write the
   // server knows is the user's step; one only not known to be safe is theirs if it is the step the task needs.
   const step = stepOf(action, assessment, !!visible);
-  const head = `this action may write to SAP (${assessment.reason}) and writes are off.`;
+  const head = `this action may write to SAP (${assessment.reason}) and ${off}.`;
   const confirmNote = policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : "";
   // Nothing is open for change here (Assessment.editing false: a display screen, a list, a selection screen, a value
   // help over one, a Fiori page with no draft): no lock to release, nothing the user saves. Field test 2026-12-12 (F8):
   // the lock and save text on XD03's value help, SUIM or the App Finder misled agents. Text only: the verdict is the same.
-  if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure, visible, again, how, step, confirmNote }) };
+  if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure, visible, again, how, step, confirmNote, off }) };
   // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
   // first): said in place of the handoff, which is for a write the user saves.
   if (visible && unsure && assessment.instead) return { run: false, refused: `${head} ${assessment.instead} Otherwise ${handover(step, visible, false)} ${how}` };
@@ -692,12 +797,12 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
  */
 function idleRefusal(
   assessment: Assessment,
-  o: { fiori: boolean; wda: boolean; popup: boolean; unsure: boolean; visible?: "window" | "tab" | undefined; again: boolean; how: string; step: string; confirmNote: string },
+  o: { fiori: boolean; wda: boolean; popup: boolean; unsure: boolean; visible?: "window" | "tab" | undefined; again: boolean; how: string; step: string; confirmNote: string; off: string },
 ): string {
   const where = o.fiori ? "No draft is open on this page, so nothing is locked." : `Nothing on this ${o.wda ? "page" : "screen"}${o.popup ? " behind the popup" : ""} is open for change, so nothing is locked.`;
   // A popup takes no Back and no command until it is closed (decide's `close`).
   const close = o.popup ? `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} (Cancel/Escape)` : "";
-  const head = `this action may write to SAP (${assessment.reason}) and writes are off. ${where}`;
+  const head = `this action may write to SAP (${assessment.reason}) and ${o.off}. ${where}`;
   const mine = o.unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
   if (o.again) return `${head} ${mine}${handover(o.step, o.visible, false)} Do not retry it${close ? `; to go on without it, ${close}` : ""}; actions that only read still run.${o.confirmNote}`;
   const way = o.unsure ? `${assessment.instead ?? UNSURE} ` : "";

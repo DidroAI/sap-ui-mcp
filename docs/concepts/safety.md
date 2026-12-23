@@ -27,6 +27,7 @@ you registered, with a password it keeps; the server never sees it.)
 | --- | --- |
 | `SAP_WRITE=on` (default) | actions that may write (Save, Post, Delete, Release, Approve, "Yes" on a save popup) run. Your MCP client's tool approval is the only question before them ([below](#approval-in-the-client)) |
 | `SAP_WRITE=off` | read-only: every such action is refused. Navigation, display transactions, reports, filling fields and value help still run |
+| `SAP_WRITE_SYSTEMS=SBX/100` | with `SAP_WRITE=on`, writes run only on these systems; on every other one they are refused as with `SAP_WRITE=off` ([below](#writes-on-some-systems-only)) |
 | `SAP_ALLOW_SYSTEMS=ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. A cloud launchpad that names no system: `origin:https://host[:port]`. Checked on every tool, each time: a session that moves to another system is refused from then on |
 | `SAP_ALLOW_ORIGINS=https://myhost:44300` | only browser tabs of these origins are looked at |
 | `SAP_ALLOW_TCODES=VA03,MM03` | the agent may open and work in only these transactions |
@@ -34,12 +35,13 @@ you registered, with a password it keeps; the server never sees it.)
 | `SAP_ALLOW_LOGOFF=on` | the agent may end SAP sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the Log Off popup). Off by default, also with `SAP_WRITE=on`: logging off drops the unsaved work of every session, and only you can log on again |
 
 Lists are separated by commas (or spaces) and are not case-sensitive. A
-value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know stops
-it at start. Every setting: [Configuration](../reference/configuration.md).
+value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know, or a
+malformed list entry, stops it at start. Every setting: [Configuration](../reference/configuration.md).
 
 Writes are on by default. The agent is told the setting in the server's
 instructions and on the first line of the server's first answer
-(`WRITES on (SAP_WRITE=on): ...` or `WRITES off (SAP_WRITE=off): ...`).
+(`WRITES on (SAP_WRITE=on): ...`, `WRITES off (SAP_WRITE=off): ...` or
+`WRITES on only on SBX/100 (SAP_WRITE_SYSTEMS): ...`).
 You see it under `Writes` in `npx sap-ui-automation setup`, for each
 agent's MCP entry, which is what the agent's server runs with. `doctor`
 shows only the setting of the shell it runs in; a client such as Codex
@@ -100,6 +102,60 @@ launchpad. A malformed entry stops the server at start.
 
 For browser tabs, `SAP_ALLOW_ORIGINS` narrows what is looked at before any
 of this: tabs of other origins are not read at all.
+
+## Writes on some systems only
+
+`SAP_WRITE_SYSTEMS` names the systems where writes run, for an agent that
+should post in a sandbox and only look things up elsewhere:
+
+```sh
+SAP_WRITE=on                 # the default
+SAP_WRITE_SYSTEMS=SBX/100    # writes run only in SBX, client 100
+```
+
+On every other system, a write is refused and handed to you exactly as
+with `SAP_WRITE=off` ([The agent prepares, you save](#the-agent-prepares-you-save)).
+The refusal says why:
+
+```
+Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off on PRD/100. It is left for the user: stop and ask the user to press "Save (Ctrl+S)" in their SAP window; ... SAP_WRITE_SYSTEMS allows writes only on SBX/100; only the user can change it.
+```
+
+Reads, navigation, filling fields and value help run on every system.
+
+- **It only narrows.** `SAP_WRITE=off` turns writes off on every system,
+  the list or not. Without the list, nothing changes.
+- **Entries as in `SAP_ALLOW_SYSTEMS`.** `SBX` is every client of SBX,
+  `SBX/100` only client 100. No wildcards.
+- **Fail closed.** A session whose system the server cannot read, or whose
+  client it cannot read for an entry with a client, is not listed: its
+  writes are refused.
+- **Browser tabs that name no system** (a cloud launchpad; a Web GUI or Web
+  Dynpro tab whose system SAP does not show) are listed only by an origin
+  entry of exactly their origin: `origin:https://sbx.example.com`. A tab
+  that names its system is judged by its system only.
+- **Apps inside a launchpad.** Each Web GUI, Web Dynpro or UI5 app of
+  another origin inside a Fiori launchpad tab is judged by its own system
+  (or origin), also when the launchpad names a listed system: a write in a
+  Web GUI app that runs on a back end the list leaves out is refused.
+- **Judged on the session as it is now.** Every action is judged on the
+  system its session shows at that moment, also each step of a batch: a
+  session that moves to another system writes only if that one is listed.
+- **Inside `SAP_ALLOW_SYSTEMS`.** When `SAP_ALLOW_SYSTEMS` is set, every
+  entry must lie inside it (`SBX/100` inside `SBX`, not `SBX` inside
+  `SBX/100`); otherwise the server does not start and says which entry.
+
+It holds for everything that acts: `sap_act` and its batches, the agent
+CLI (a daemon started with another list refuses the call), `sap_replay`
+and `replay` (a replay that reaches a write on a system the list leaves out
+ends PREPARED there), workflows, SDK scripts (`writeSystems`, inside
+`SAP_WRITE_SYSTEMS` when the process sets it) and `test`, chains of tests
+included. `sap_sessions` marks a session it leaves out with `writes off
+(not in SAP_WRITE_SYSTEMS)`; `doctor` shows the setting of its shell; the
+side panel shows the systems; the ledger writes `off` for an action on a
+system it leaves out. `setup --read-only` writes `SAP_WRITE=off`, which
+wins over the list; setup does not write `SAP_WRITE_SYSTEMS`: add it to the
+entry's `env` yourself.
 
 ## Transactions
 
@@ -504,7 +560,8 @@ Every action sent to SAP, and every action the guard refused, is one line
 in a local file: when, which agent (the MCP client's name) or `replay` or
 `sdk`, the system, client, user and transaction, the action as sent, the
 guard's rating, SAP's status bar after it ("Standard Order 12345 has
-been saved"), the `SAP_WRITE` setting it ran under and the version of
+been saved"), the `SAP_WRITE` setting it ran under on its system (`off`
+on a system `SAP_WRITE_SYSTEMS` leaves out) and the version of
 sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it.
 An action SAP had not answered when the process ended, such as one a test's timeout cut off,
 is written then as `sent`, with no answer and the time it was sent; `ledger` lists a day by time.

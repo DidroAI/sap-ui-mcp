@@ -115,9 +115,12 @@ function agentOf(s) {
 function placeOf(s, e) {
   return (s.agent && s.agent.system) || (e && e.system) || "SAP";
 }
+/** The systems saves run on, when the server allows them only there (SAP_WRITE_SYSTEMS). */
+const writeSystemsOf = (p) => (p && Array.isArray(p.writeSystems) && p.writeSystems.length ? p.writeSystems.join(", ") : "the listed systems");
 const WRITE_LINE = {
   off: () => "Saves are off: the agent only reads and fills in.",
   on: () => "Saves run without asking.",
+  listed: (_agent, p) => `Saves run without asking only on ${writeSystemsOf(p)}; elsewhere the agent only reads and fills in.`,
 };
 
 // What the status shows now. The poll draws it every second: drawn again only when it changed, else its
@@ -187,10 +190,10 @@ function renderStatus(s) {
     return setStatus({ dot: "spin", title: `Logging on to ${loggingOn.name}`, detail: "The extension fills in SAP's logon page. Your agent sees the tab once you're logged on." });
   }
   if (connected && last && Date.now() - last.at < RECENT_MS) {
-    return setStatus({ dot: "accent", title: `${agent} is working in ${placeOf(s, last)}`, shimmer: true, detail: write ? write(agent) : "" });
+    return setStatus({ dot: "accent", title: `${agent} is working in ${placeOf(s, last)}`, shimmer: true, detail: write ? write(agent, s.agentInfo.policy) : "" });
   }
   if (connected) {
-    return setStatus({ dot: "green", title: s.agentInfo && s.agentInfo.agent ? `${agent} is connected` : "Your agent is connected", detail: write ? write(agent) : s.systems.length ? "It opens your systems when it needs them." : "Add an SAP system below so it can work in it." });
+    return setStatus({ dot: "green", title: s.agentInfo && s.agentInfo.agent ? `${agent} is connected` : "Your agent is connected", detail: write ? write(agent, s.agentInfo.policy) : s.systems.length ? "It opens your systems when it needs them." : "Add an SAP system below so it can work in it." });
   }
   return setStatus({
     title: "Ready. No agent connected.",
@@ -854,7 +857,7 @@ $("edit-view").addEventListener("submit", (e) => {
 
 // ---------------------------------------------------------------- settings
 
-const WRITE_SETTING = { off: "are off: the agent only reads", on: "run without asking" };
+const WRITE_SETTING = { off: () => "are off: the agent only reads", on: () => "run without asking", listed: (p) => `run without asking only on ${writeSystemsOf(p)}; elsewhere the agent only reads` };
 const fact = (...parts) => el("li", {}, ...parts);
 const tags = (list) => list.map((t) => el("span", { class: "tag mono" }, t));
 
@@ -869,7 +872,7 @@ function renderSettings(s) {
   $("can-block").hidden = !(p && p.write);
   if (p && p.write) {
     $("can").replaceChildren(
-      fact("Saves: ", el("b", {}, WRITE_SETTING[p.write])),
+      fact("Saves: ", el("b", {}, (WRITE_SETTING[p.write] || WRITE_SETTING.off)(p))),
       fact("Systems: ", el("b", {}, p.systems.length ? p.systems.join(", ") : "any you open")),
       ...(p.transactions.length ? [fact("Only these transactions: ", ...tags(p.transactions))] : []),
       ...(p.blocked.length ? [fact("Blocked: ", ...tags(p.blocked))] : []),

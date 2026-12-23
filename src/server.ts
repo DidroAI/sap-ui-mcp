@@ -22,7 +22,7 @@ import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, ty
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, writesOn } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
@@ -60,14 +60,17 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
  * the server runs with: one sentence, true for this server.
  */
 export function writeRule(policy: Policy): string {
-  if (policy.write === "off")
-    return "An action that may write (save, post, delete...) is refused: the user has set writing off. Follow the refusal: where it says stop, ask the user to press the control it names and stay; where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n) to release the lock; else do what it says and go on.";
-  return "An action that may write (save, post, delete...) runs: writing is on. If the task's words match two entries (two storage locations with the same name), ask the user which before you save; do not pick one. A value SAP proposes is not open. Say what you saved, with the document number from the status bar.";
+  const follow = "Follow the refusal: where it says stop, ask the user to press the control it names and stay; where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n) to release the lock; else do what it says and go on.";
+  if (policy.write === "off") return `An action that may write (save, post, delete...) is refused: the user has set writing off. ${follow}`;
+  const care = "If the task's words match two entries (two storage locations with the same name), ask the user which before you save; do not pick one. A value SAP proposes is not open. Say what you saved, with the document number from the status bar.";
+  if (policy.writeSystems?.length) return `An action that may write (save, post, delete...) runs only on ${policy.writeSystems.join(", ")} (SAP_WRITE_SYSTEMS); on any other system it is refused. ${follow} ${care}`;
+  return `An action that may write (save, post, delete...) runs: writing is on. ${care}`;
 }
 
 /** The first line of the server's first answer: the write setting it runs with (settingNotice). */
 export function writesLine(policy: Policy): string {
   if (policy.confirmRemoved) return `NOTE: ${CONFIRM_REMOVED} Actions that may write will be refused: say so to the user before working towards a save.`;
+  if (policy.write === "on" && policy.writeSystems?.length) return `WRITES on only on ${policy.writeSystems.join(", ")} (SAP_WRITE_SYSTEMS): actions that may save, post or delete run there; on any other system they are refused and the user saves.`;
   return policy.write === "off"
     ? "WRITES off (SAP_WRITE=off): actions that may save, post or delete are refused; the user saves."
     : "WRITES on (SAP_WRITE=on): actions that may save, post or delete run.";
@@ -79,7 +82,8 @@ export function writesLine(policy: Policy): string {
  */
 export function methodLine(policy: Policy, surfaces: readonly Surface[]): string | undefined {
   if (!surfaces.some((s) => s.name === "sapgui" && s.method === "diag")) return undefined;
-  return `SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): ${policy.write === "off" ? "Execute on a report whose selection screen says it updates is not refused there, and " : ""}a screen in change mode has no MODE line.`;
+  // With a write list, writes are off on the systems it leaves out: the same gap.
+  return `SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): ${policy.write === "off" || policy.writeSystems?.length ? "Execute on a report whose selection screen says it updates is not refused there, and " : ""}a screen in change mode has no MODE line.`;
 }
 
 /**
@@ -130,13 +134,18 @@ export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | 
 /** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
 
-export function sessionLine(s: SessionInfo, i: number, active: boolean): string {
+/**
+ * One line of sap_sessions. `policy`: with SAP_WRITE_SYSTEMS set, a session it does not name says so, as the agent picks
+ * where to work (the guard judges each action on the session as it is then, apps inside a launchpad included).
+ */
+export function sessionLine(s: SessionInfo, i: number, active: boolean, policy?: Policy): string {
   const sys = [s.system && `${s.system}${s.client ? ` (${s.client})` : ""}`, s.user].filter(Boolean).join(" ");
+  const writesOff = policy?.write === "on" && policy.writeSystems?.length && writesOn(policy, s) === "off" ? "  writes off (not in SAP_WRITE_SYSTEMS)" : "";
   const origin = originOf(s);
   // A tab whose system SAP does not show yet (loading, a popup, not logged on) is not one to work in yet.
   // Fiori: some launchpads never name their system, so only Web GUI, whose status bar always does.
   const unverified = !s.system && (s.surface === "webgui" || s.surface === "webdynpro") ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
-  return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}`;
+  return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}${writesOff}`;
 }
 
 
@@ -283,9 +292,14 @@ export function agentName(client: { name?: string | undefined; title?: string | 
 }
 
 
-/** What the side panel's settings say the agent may do: the server's policy, never a secret. */
+/**
+ * What the side panel's settings say the agent may do: the server's policy, never a secret. Writes on only on the systems
+ * of SAP_WRITE_SYSTEMS are "listed", with `writeSystems`: an older extension, which knows only on and off, then shows
+ * no write setting rather than "run without asking".
+ */
 export function panelPolicy(policy: Policy): Record<string, unknown> {
-  return { write: policy.write, systems: policy.allowSystems, transactions: policy.allowTcodes, blocked: policy.blockTcodes, logoff: !!policy.allowLogoff };
+  const listed = policy.write === "on" && !!policy.writeSystems?.length;
+  return { write: listed ? "listed" : policy.write, ...(listed ? { writeSystems: policy.writeSystems } : {}), systems: policy.allowSystems, transactions: policy.allowTcodes, blocked: policy.blockTcodes, logoff: !!policy.allowLogoff };
 }
 
 const KIND_NAME: Record<string, string> = { webgui: "Web GUI", fiori: "Fiori launchpad", other: "SAP" };
@@ -327,10 +341,15 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
 
 export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
-  ledger?.runsUnder(policy.write, SERVER_VERSION);
+  ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
+  /** Each session's facts as the last call read them (attach): the write setting the mode line says is the session's (SAP_WRITE_SYSTEMS). */
+  const factsOf = new Map<string, SessionInfo>();
   // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
-  const views = new Views(view, hints, (v, session) => (registry.resolve(session)?.method === "diag" ? v : withMode(v, policy.write === "off")));
+  const views = new Views(view, hints, (v, session) => {
+    const info = factsOf.get(session) ?? registry.resolve(session);
+    return info?.method === "diag" ? v : withMode(v, writesOn(policy, info ?? {}) === "off");
+  });
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
   const recorder = new Recorder(pollMs !== undefined && recordOpts.pollMs === undefined ? { ...recordOpts, pollMs } : recordOpts);
   const server = new McpServer(
@@ -406,6 +425,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       views.forget(id);
     }
     logons.set(id, logon);
+    factsOf.set(id, hit.info);
     return hit;
   }
   function remember(session: string, action: NormalizedAction, outcome: HistoryEntry["outcome"]): HistoryEntry {
@@ -524,7 +544,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       answer(async () => {
         const found = await registry.discover();
         const { sessions, errors, hint } = found;
-        const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active));
+        const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active, policy));
         if (!sessions.length) lines.push(systems ? `No SAP session found. ${await systemsHint()}` : hint ? `No SAP session found. ${hint}` : "No SAP session found.");
         // A tab on SAP's logon page in a window nobody sees: where the user logs on.
         else if (logon && sessions.some(onLogonPage)) lines.push(logon);
@@ -626,7 +646,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
               : `verified: SAP shows ${shows}`;
           const { sessions } = await registry.discover();
           const next = newSession ? `Pass session "${info.id}" on every call in this session.` : "The session marked * is the active one: go on with sap_look or sap_act.";
-          return text([head, `Session ${info.id}: ${how}; ${verified}.`, "", ...sessions.map((s, i) => sessionLine(s, i, s.id === registry.active)), "", next].join("\n"));
+          return text([head, `Session ${info.id}: ${how}; ${verified}.`, "", ...sessions.map((s, i) => sessionLine(s, i, s.id === registry.active, policy)), "", next].join("\n"));
         }),
     );
   }
@@ -1159,10 +1179,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     action = await namedTree(action, driver, screen);
     // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
     action = await namedToolbarButton(action, driver, info.surface, screen);
-    const assessment = await driver.assess(action, { writes: policy.write });
+    // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
+    const onSession = policyOn(policy, info);
+    const assessment = await driver.assess(action, { writes: onSession.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };
-    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
+    const verdict = decide(onSession, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
     return { driver, info, assessment, verdict, screen, action };
@@ -1277,7 +1299,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to enter values, press buttons or keys, or open a transaction or app. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
+      description: `Use to enter values, press buttons or keys, or open a transaction or app. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : policy.writeSystems?.length ? `Actions that may write run only on ${policy.writeSystems.join(", ")}.` : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({

@@ -108,7 +108,9 @@ Returns: one line per session.
 - `*` marks the active session;
 - surface, system and client, user, transaction, window title;
 - where it is (`[SAP GUI ABA (800), session 1]` or the tab), the origin for
-  a browser tab, and the session id.
+  a browser tab, and the session id;
+- with `SAP_WRITE_SYSTEMS` set, `writes off (not in SAP_WRITE_SYSTEMS)` on
+  a session of a system it leaves out.
 
 It also says when no session was found, how many sessions of systems
 outside `SAP_ALLOW_SYSTEMS` are hidden (for a launchpad that names no
@@ -650,9 +652,9 @@ not a pass and no error; the answer names the control the user presses.
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if
   SAP changed ([Lock files](../guides/sdk-tests.md#lock-files)).
-- The test runs under the server's `SAP_WRITE`, `SAP_ALLOW_SYSTEMS`,
-  `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF`, on the
-  server's session. A test cannot widen them.
+- The test runs under the server's `SAP_WRITE`, `SAP_WRITE_SYSTEMS`,
+  `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and
+  `SAP_ALLOW_LOGOFF`, on the server's session. A test cannot widen them.
 - Refused while a recording is on.
 
 ## Reading answers from code
