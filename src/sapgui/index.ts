@@ -419,6 +419,8 @@ class SapguiDriver implements Driver {
   private stopNote: string | undefined;
   /** A Windows box that keeps this session from taking input (dropped.ts), as the last read saw it: no action is sent. */
   private blocked: Blocking | undefined;
+  /** Where the last scroll left its control, as SAP GUI answered it: a read of rows reuses a page it took there. */
+  private scrolled: { id: string; first?: number } | undefined;
 
   constructor(
     info: SessionInfo,
@@ -830,6 +832,7 @@ class SapguiDriver implements Driver {
     const titles = bar ? ((await listTitleRows(this.rowSource(target)).catch(() => undefined)) ?? 0) : 0;
     const sent = bar && titles ? listLine(to, bar, titles) : to;
     const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to: sent }, timeoutMs);
+    this.scrolled = { id, ...(typeof r.first === "number" ? { first: r.first } : {}) };
     if (bar && titles) r.from = bar.position;
     if (r.first === undefined) return `scrolled ${id}`;
     // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
@@ -851,19 +854,48 @@ class SapguiDriver implements Driver {
     return scrollAnswer({ id, unit, from: row(from), first: row(r.first), last: shownLast, total, aimed: aimed === undefined ? undefined : row(aimed), why });
   }
 
+  /**
+   * Whether the last read, moments ago and with nothing sent since, shows `id` with `row` as its first row: a table
+   * control's first row, a list's scrollbar (SAP's lines). A scroll there would move nothing.
+   */
+  private standsAt(id: string, row: number): boolean {
+    const last = this.last;
+    if (!last || Date.now() - last.at >= FRESH_MS) return false;
+    const c = last.screen.windows.flatMap((w) => w.controls).find((x) => x.id === id);
+    if (c?.type === "GuiTableControl") return (c.firstRow ?? 0) === row;
+    if (c?.type === "GuiUserArea" && c.scroll) return c.scroll.position === row;
+    return false;
+  }
+
   /** A list's rows for a read of "rows" or a measure of its title rows: moved by SAP's scrollbar, read from the screen. */
   private rowSource(target: Control): RowSource {
+    // The last read serves the next block: the control already stood where scrollTo was asked to put it.
+    let kept = false;
+    let landed: number | undefined;
     return {
       scrollTo: async (row) => {
+        kept = false;
+        landed = undefined;
         // A list with no scrollbar (all its rows on screen, MI24 live) has nothing to scroll: its rows are read as they are.
         if (target.type === "GuiUserArea" && !target.scroll) return;
+        if (this.standsAt(target.id, row)) {
+          kept = true;
+          landed = row;
+          return;
+        }
+        this.scrolled = undefined;
         await this.scroll(target, row, ACT_MS, true);
+        const s = this.scrolled as { id: string; first?: number } | undefined;
+        if (s?.id === target.id) landed = s.first;
       },
       block: async () => {
-        const now = fullView(await this.screen());
+        const read = kept && this.last ? this.last.screen : await this.screen();
+        kept = false;
+        const now = fullView(read);
         const block = controlBlock(now, target.id);
         return block === undefined ? undefined : { block, screen: now };
       },
+      landed: () => landed,
     };
   }
 

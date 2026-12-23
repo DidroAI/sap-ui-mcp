@@ -44,6 +44,11 @@ export interface RowSource {
   /** True when scrollTo moved nothing (a warning in the status bar, no scrollbar object): only what is on show was read. */
   stuck?(): boolean;
   /**
+   * The first row the last scrollTo left the control at, as SAP answered it (SAP GUI), undefined when not known: a
+   * page read there before serves then, unread again.
+   */
+  landed?(): number | undefined;
+  /**
    * Scrolls a table control sideways toward the columns `names` names (Web GUI draws only those in view), to
    * the first page that shows one of them. A read of columns left and right of one page reads them in more passes (SAP-155).
    */
@@ -691,13 +696,13 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   let restored = false;
   if (prior && prior.first !== last.first) {
     await source.scrollTo(prior.first);
-    const now = await source.block();
-    if (now) {
-      const back = pageOf(now.block, now.screen);
-      if (back.first === prior.first) {
-        last = back;
-        restored = true;
-      }
+    // SAP says the list is back where a page was read: that page is the screen again (nothing else was sent since).
+    const known = source.landed?.() === prior.first ? pages.find((p) => p.first === prior.first) : undefined;
+    const now = known ? undefined : await source.block();
+    const back = known ?? (now ? pageOf(now.block, now.screen) : undefined);
+    if (back && back.first === prior.first) {
+      last = back;
+      restored = true;
     }
   }
   // The screen as it is now: where a cell id finds a line.
