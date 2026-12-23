@@ -13,7 +13,15 @@
  * that is set. It starts on the first call, with that call's environment,
  * and exits after SAP_CLI_IDLE minutes without a call (default 30), but not
  * while a person recording runs (`record start --person`).
+ *
+ * Several runs (terminals, agents) may call it at once, each named by its
+ * SAP_CLI_RUN (runs.test.ts). Each run has its own active session. Calls on
+ * different browser sessions run at the same time; calls on one session, and
+ * on every SAP GUI session (one keyboard, one mouse for scripting and DIAG),
+ * take turns. A session a run used is refused to the other runs until that
+ * run has made no call for the hold time, or while it records it.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
@@ -22,7 +30,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { policyFromEnv } from "../core/guard.js";
-import type { Surface } from "../core/types.js";
+import { waitedLine } from "../core/queue.js";
+import { messageOf, type SessionInfo, type Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
@@ -146,7 +155,7 @@ export function daemonAddress(env: Env, cwd: string, platform: NodeJS.Platform =
 
 /** What a CLI call sends: one line of JSON. */
 export type Request =
-  | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown> }
+  | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown>; run?: string }
   | { token: string; op: "status" }
   | { token: string; op: "stop" };
 
@@ -166,7 +175,45 @@ export interface DaemonStatus {
   idleExitMinutes: number;
   calls: number;
   settings: Record<string, string>;
+  /** The runs with a call under way or a session held. */
+  runs?: RunStatus[];
 }
+
+export interface RunStatus {
+  /** Its SAP_CLI_RUN; "" for the run without it. */
+  name: string;
+  /** The sessions it holds. */
+  sessions: string[];
+  lastCallAt: string;
+}
+
+/** A run's name (SAP_CLI_RUN): short, and safe to print in an answer. */
+export const RUN_NAME = /^[A-Za-z0-9_.-]{1,40}$/;
+
+/** How long a session stays a run's after its last call. */
+export const HOLD_MINUTES = 10;
+
+/** A run in this daemon: its calls under way, and when its last call ended. */
+interface Run {
+  name: string;
+  calls: number;
+  lastCallAt: number;
+  /** Its last call's placing (callIn): the next is placed after it. */
+  placing?: Promise<unknown>;
+}
+
+/** "run "a"", or the run that sets no name. */
+const who = (name: string) => (name ? `run "${name}"` : "the run without SAP_CLI_RUN");
+const span = (ms: number) => (ms >= 60_000 ? `${+(ms / 60_000).toFixed(1)} min` : `${+(ms / 1000).toFixed(1)} s`);
+
+/** The tools whose "session" is the session they work in. */
+const IN_SESSION = new Set(["sap_look", "sap_act", "sap_screenshot", "sap_use", "sap_replay", "sap_history", "sap_workflow_run"]);
+/** sap_record's ops that work in a session ("assert" with "accept" works on a file). */
+const RECORD_IN_SESSION = new Set(["start", "watch", "assert", "capture", "history"]);
+/** sap_record's ops that start or change the recording that is on. */
+const RECORDING_OPS = new Set(["start", "watch", "stop", "note", "undo", "variable", "assert", "capture"]);
+/** The lane every SAP GUI session shares. */
+const DESKTOP = "sapgui";
 
 export interface DaemonOptions {
   /** The local ledger of actions (src/ledger.ts); the CLI passes ledgerFromEnv. Default: none. */
@@ -183,6 +230,8 @@ export interface DaemonOptions {
   idleMs: number;
   /** Called once the daemon has closed (after stop, idle or a signal). */
   onClosed?: () => void | Promise<void>;
+  /** How long a session stays a run's after its last call; default HOLD_MINUTES. */
+  holdMs?: number;
 }
 
 export interface Daemon {
@@ -217,6 +266,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
   // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
   wantInspect();
+  // SAP_MASK_FIELDS: the server masks its answers; the daemon's own (a refusal before the call reaches it) too.
+  const masked = useMasker(o.env);
   const { server, registry, recorder, panelRecord } = createServer({
     policy: policyFromEnv(o.env),
     surfaces: o.surfaces,
@@ -231,7 +282,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     hints: false,
     // sap-ui-automation record and replay call sap_record and sap_replay; no model reads this tools/list.
     recordTools: true,
-    mask: useMasker(o.env),
+    mask: masked,
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
   if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);
@@ -242,13 +293,50 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const startedAt = new Date();
   let lastCallAt = startedAt;
   let calls = 0;
-  // Calls run one after another, whatever session they name: the CLI is one agent's, and its steps are in order.
-  let chain: Promise<unknown> = Promise.resolve();
+  /** The calls under way: close() waits for them. */
+  const inFlight = new Set<Promise<unknown>>();
   let idle: ReturnType<typeof setTimeout> | undefined;
   let closing: Promise<void> | undefined;
   let markClosed!: () => void;
   const closed = new Promise<void>((r) => (markClosed = r));
   const sockets = new Set<Socket>();
+
+  // The runs: each has its own active session (Registry.callers) and holds the sessions it uses.
+  const holdMs = o.holdMs ?? HOLD_MINUTES * 60_000;
+  const runs = new Map<string, Run>();
+  const inRun = new AsyncLocalStorage<Run>();
+  /** Session id to the name of the run that used it last. */
+  const holds = new Map<string, string>();
+  /** The session the recording that is on records. */
+  let recording: string | undefined;
+  recorder.onChange((n) => (recording = n.state === "on" ? n.session : undefined));
+  const me = () => inRun.getStore()?.name ?? "";
+  /** Does `name` still hold session `id`: a call of it under way, its last call within the hold time, or a recording there. */
+  const holding = (name: string, id: string) => {
+    if (recording === id) return true;
+    const r = runs.get(name);
+    return !!r && (r.calls > 0 || Date.now() - r.lastCallAt < holdMs);
+  };
+  const heldText = (id: string, holder: string) => {
+    const r = runs.get(holder);
+    const doing = recording === id ? ", which is recording it" : r?.calls ? ", which has a call under way" : r ? ` (its last call ${span(Date.now() - r.lastCallAt)} ago)` : "";
+    const until = recording === id ? "it stops the recording" : `it has made no call for ${span(holdMs)}`;
+    return `Session ${id} is in use by ${who(holder)}${doing}: not run. Name another session (sessions lists them), or wait until ${until}.`;
+  };
+  registry.callers = {
+    current: () => inRun.getStore()?.name || undefined,
+    claim: (info) => {
+      const holder = holds.get(info.id);
+      if (holder !== undefined && holder !== me() && holding(holder, info.id)) throw new Error(heldText(info.id, holder));
+      holds.set(info.id, me());
+    },
+    free: (info) => {
+      const holder = holds.get(info.id);
+      return holder === undefined || holder === me() || !holding(holder, info.id);
+    },
+  };
+  /** The sessions other runs than the caller's hold now, as "chrome:1 (run "a")". */
+  const heldByOthers = () => [...holds].filter(([id, h]) => h !== me() && holding(h, id) && registry.resolve(id)?.id === id).map(([id, h]) => `${id} (${who(h)})`);
 
   const status = (): DaemonStatus => ({
     pid: process.pid,
@@ -259,14 +347,91 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     idleExitMinutes: o.idleMs / 60_000,
     calls,
     settings: shownSettings(settings),
+    runs: [...runs.values()]
+      .map((r) => ({ name: r.name, sessions: [...holds].filter(([id, h]) => h === r.name && holding(h, id)).map(([id]) => id), lastCallAt: new Date(r.lastCallAt).toISOString(), calls: r.calls }))
+      .filter((r) => r.sessions.length || r.calls)
+      .map(({ calls: _c, ...r }) => r),
   });
 
   const armIdle = () => {
     if (idle) clearTimeout(idle);
-    // A person recording holds the daemon: the person may work for longer than the idle time without a call.
-    idle = setTimeout(() => (recorder.watching ? armIdle() : void close()), o.idleMs);
+    // A person recording holds the daemon: the person may work for longer than the idle time without a call. So does
+    // a call still under way (another run's call answered meanwhile).
+    idle = setTimeout(() => (recorder.watching || inFlight.size ? armIdle() : void close()), o.idleMs);
     idle.unref?.();
   };
+
+  /** One lane per browser session, one for every SAP GUI session: the calls in a lane take turns, in the order they came. */
+  const lanes = new Map<string, { tail: Promise<unknown>; session: string }>();
+  function inLane(info: SessionInfo | undefined, f: () => Promise<CallToolResult>): Promise<CallToolResult> {
+    if (!info) return f();
+    const key = info.surface === "sapgui" ? DESKTOP : `${info.surface}|${info.id}`;
+    const before = lanes.get(key);
+    const t0 = Date.now();
+    const mine = (before?.tail ?? Promise.resolve()).then(async () => {
+      const waited = Date.now() - t0;
+      const r = await f();
+      if (waited < 100 || !before) return r;
+      const line = before.session !== info.id
+        ? `(This call waited ${(waited / 1000).toFixed(1)} s for a call on another SAP GUI session: SAP GUI sessions share one keyboard and mouse, so their calls take turns.)`
+        : waitedLine({ waited, after: undefined });
+      const first = r.content[0];
+      return first?.type === "text" ? { ...r, content: [{ ...first, text: `${line}\n${first.text}` }, ...r.content.slice(1)] } : r;
+    });
+    const lane = { tail: mine.catch(() => {}), session: info.id };
+    lanes.set(key, lane);
+    void lane.tail.then(() => {
+      if (lanes.get(key) === lane) lanes.delete(key);
+    });
+    return mine;
+  }
+
+  /** Does the call work in the session its "session" names (or the active one)? */
+  const inSession = (tool: string, args: Record<string, unknown>) =>
+    IN_SESSION.has(tool) || (tool === "sap_record" && RECORD_IN_SESSION.has(String(args.op ?? "")) && args.accept === undefined);
+
+  /** The session a call works in, resolved and claimed before it runs; undefined for a call that names none. */
+  async function sessionOf(tool: string, args: Record<string, unknown>): Promise<SessionInfo | undefined> {
+    if (inSession(tool, args)) return registry.target(typeof args.session === "string" ? args.session : undefined);
+    // stop, note...: the recording's session (the caller's: recordingRefusal).
+    if (tool === "sap_record" && recording && RECORDING_OPS.has(String(args.op ?? ""))) return registry.resolve(recording);
+    return undefined;
+  }
+
+  /** Why a call may not start or change the recording that is on: another run's. */
+  function recordingRefusal(tool: string, args: Record<string, unknown>): string | undefined {
+    if (tool !== "sap_record" || !recording || !RECORDING_OPS.has(String(args.op ?? "")) || args.accept !== undefined) return undefined;
+    const holder = holds.get(recording);
+    if (holder === undefined || holder === me()) return undefined;
+    return `Not run: the recording on session ${recording} belongs to ${who(holder)}: only that run can stop or change it, and one recording runs at a time.`;
+  }
+
+  /** One call, in its run: its session resolved and claimed in the order the run sent its calls, then its turn in the lane. */
+  async function callIn(run: Run, tool: string, given: Record<string, unknown>): Promise<CallToolResult> {
+    const failed = (text: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: masked.text(text) }] });
+    const refused = recordingRefusal(tool, given);
+    if (refused) return failed(refused);
+    const args = { ...given };
+    const placed = (run.placing ?? Promise.resolve()).then(async () => {
+      const info = await sessionOf(tool, args);
+      // The session as resolved now: a list number or the active session cannot move before the call runs.
+      if (info && inSession(tool, args)) args.session = info.id;
+      return { result: inLane(info, () => client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS }) as Promise<CallToolResult>) };
+    });
+    run.placing = placed.catch(() => {});
+    try {
+      const { result } = await placed;
+      const r = await result;
+      // sessions: which ones the other runs hold.
+      const others = tool === "sap_sessions" && !r.isError ? heldByOthers() : [];
+      const first = r.content[0];
+      if (others.length && first?.type === "text") return { ...r, content: [{ ...first, text: `${first.text}\n${masked.text(`In use by other runs: ${others.join(", ")}.`)}` }, ...r.content.slice(1)] };
+      return r;
+    } catch (e) {
+      // The session could not be resolved (none, several fit) or another run holds it.
+      return failed(messageOf(e));
+    }
+  }
 
   async function handle(req: Request): Promise<Response> {
     if (!req || typeof req !== "object" || typeof (req as { token?: unknown }).token !== "string") return { ok: false, code: "bad-request", error: "Not a request." };
@@ -297,19 +462,24 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
         code: "settings",
         error: `Not run: the sap-ui-automation daemon for this directory runs with other settings than this call (${differ.join("; ")}). Run "sap-ui-automation daemon stop", then repeat the call: a new daemon starts with this call's settings (the active session and an open recording are lost). Or call with the daemon's settings.`,
       };
+    const name = req.run ?? "";
+    if (typeof name !== "string" || (name !== "" && !RUN_NAME.test(name))) return { ok: false, code: "bad-request", error: "SAP_CLI_RUN names a run: letters, digits, '.', '_' or '-', up to 40." };
     calls++;
     lastCallAt = new Date();
-    const run = chain.then(async () => {
-      try {
-        return (await client.callTool({ name: req.tool, arguments: req.args ?? {} }, undefined, { timeout: CALL_TIMEOUT_MS })) as CallToolResult;
-      } catch (e) {
-        return { isError: true, content: [{ type: "text", text: (e as Error).message }] } as CallToolResult;
-      }
-    });
-    chain = run.catch(() => {});
-    const result = await run;
-    lastCallAt = new Date();
-    return { ok: true, result };
+    let run = runs.get(name);
+    if (!run) runs.set(name, (run = { name, calls: 0, lastCallAt: Date.now() }));
+    const mine = run;
+    mine.calls++;
+    const job = inRun.run(mine, () => callIn(mine, req.tool, req.args ?? {}));
+    inFlight.add(job);
+    try {
+      return { ok: true, result: await job };
+    } finally {
+      inFlight.delete(job);
+      mine.calls--;
+      mine.lastCallAt = Date.now();
+      lastCallAt = new Date();
+    }
   }
 
   const net: NetServer = createNetServer((socket) => {
@@ -382,8 +552,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       if (idle) clearTimeout(idle);
       await new Promise<void>((r) => net.close(() => r()));
       for (const s of sockets) s.destroy();
-      // A call still running ends first: its answer is lost, but SAP is not left halfway.
-      await chain.catch(() => {});
+      // The calls still running end first: their answers are lost, but SAP is not left halfway.
+      await Promise.allSettled([...inFlight]);
       // A recording still on is saved as it is, marked incomplete.
       await recorder.close().catch(() => {});
       await client.close().catch(() => {});

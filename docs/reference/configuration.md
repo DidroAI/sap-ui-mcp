@@ -113,6 +113,7 @@ Read by `sap-ui-automation serve --http` ([MCP clients that take a URL](../guide
 | `SAP_CLI_DIR` | `.sap-gui/screens` | where the agent CLI writes answers and screens |
 | `SAP_CLI_IDLE` | `30` | minutes without a command before the daemon exits |
 | `SAP_CLI_SESSION` | one daemon per directory | a name: one daemon for every directory that sets it |
+| `SAP_CLI_RUN` | one run | a name for this terminal's or agent's run: its own active session, and the sessions it uses are refused to other runs ([two agents at once](../guides/cli-for-agents.md#two-agents-at-once)) |
 
 See [CLI for coding agents](../guides/cli-for-agents.md).
 
