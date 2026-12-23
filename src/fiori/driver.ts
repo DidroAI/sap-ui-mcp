@@ -15,7 +15,7 @@
  * - a look on a page that has not changed since the last read gives that read again, without waiting or reading the
  *   page anew (pageWatch: its DOM, fields, address, size and requests; checked right before it is given).
  */
-import type { Dialog, Frame, Page } from "playwright-core";
+import type { Dialog, Frame, Page, Request } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
@@ -28,7 +28,7 @@ import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../cor
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
-import { FROZEN_NEXT, frozenAt, frozenFor, markFrozen, TabFrozen, tabAnswers } from "../webgui/session.js";
+import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
@@ -916,6 +916,30 @@ export async function logonState(page: Page, client?: string): Promise<"ok" | "e
   }
 }
 
+/** Services of the launchpad itself (personalization, notifications, search, the layered repository): no app's step. */
+const LAUNCHPAD_OWN = /\/sap\/(?:opu\/odata4?\/(?:UI2|iwngw)\/|opu\/odata\/sap\/ESH_SEARCH_SRV\b|bc\/(?:ui2|lrep)\/|public\/)/i;
+const sapSent = new WeakMap<Page, { n: number }>();
+
+/**
+ * How many requests the tab has sent that may change data in SAP, counted from the first ask on: none that only reads
+ * (GET, HEAD, OPTIONS), no beacon, none of the launchpad's own services. A step after which one left may have saved
+ * (SAP-235).
+ */
+export function sapRequests(page: Page): number {
+  const known = sapSent.get(page);
+  if (known) return known.n;
+  const c = { n: 0 };
+  sapSent.set(page, c);
+  if (typeof page.on === "function")
+    page.on("request", (r: Request) => {
+      if (!/^(GET|HEAD|OPTIONS)$/i.test(r.method()) && r.resourceType() !== "ping" && !LAUNCHPAD_OWN.test(r.url())) c.n++;
+    });
+  return 0;
+}
+
+/** The longest wait an action's own "timeout" asks for. */
+const MAX_WAIT_MS = 600_000;
+
 export interface FioriOptions {
   /** Use RecordReplay.waitForUI5 to know when the page is idle (default), or only UI5's busy state. */
   recordReplay: boolean;
@@ -1038,6 +1062,17 @@ export class FioriDriver implements Driver {
    */
   private wdaOwnOnly = false;
 
+  /** The least time a read of the page or an input to it is given before the tab counts as not answering (answerMs): tests shorten it. */
+  minAnswerMs = MIN_ANSWER_MS;
+  /** The wait of the action running: its "timeout" when it gives one, else the idle wait. */
+  private waitMs: number;
+  /**
+   * The action running, for its answer when the tab stops answering (SAP-235): its label, whether the page was given
+   * anything (an input, or a page function that acts), the requests to SAP counted when it was (sapRequests), and
+   * whether an input that ran out of its own time had reached the page (inputReached).
+   */
+  private acting: { label: string; given: boolean; sent: number; reached?: boolean } | undefined;
+
   constructor(
     private tab: ChromeTab,
     info: SessionInfo,
@@ -1047,6 +1082,95 @@ export class FioriDriver implements Driver {
     this.info = info;
     this.page = tab.page;
     this.recordReplay = options.recordReplay;
+    this.waitMs = options.idleTimeoutMs;
+  }
+
+  // ---- a tab that does not answer (SAP-235)
+
+  /** How long a read of the page or an input to it may take before the tab counts as not answering: the action's wait, minAnswerMs at least. */
+  private answerMs(): number {
+    return Math.max(this.waitMs, this.minAnswerMs);
+  }
+
+  /** The page is given input, or a page function that acts, for the action running: from here SAP may have the step. */
+  private gave(): void {
+    if (this.acting && !this.acting.given) Object.assign(this.acting, { given: true, sent: sapRequests(this.page) });
+  }
+
+  /** Has a request that may change data left for SAP since the action running gave the page its input? */
+  private requested(): boolean {
+    return !!this.acting?.given && sapRequests(this.page) > this.acting.sent;
+  }
+
+  /**
+   * `f.evaluate`, within answerMs: TabFrozen when the page does not answer in that time. Never sent to a tab known not
+   * to answer: it would run when the tab answers again, and a page function may act in the page.
+   */
+  private ev(f: Frame): Frame["evaluate"] {
+    return ((fn: never, arg?: never) => {
+      const since = frozenAt(this.page);
+      if (since !== undefined) return Promise.reject(new TabFrozen(since));
+      return answerWithin(this.page, f.evaluate(fn, arg), f, this.answerMs());
+    }) as Frame["evaluate"];
+  }
+
+  /** A read of frame `f` through Playwright (a locator's count or texts), within answerMs; never on a tab known not to answer. */
+  private read<T>(f: Frame, run: () => Promise<T>): Promise<T> {
+    const since = frozenAt(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    return answerWithin(this.page, Promise.resolve().then(run), f, this.answerMs());
+  }
+
+  /**
+   * An input to frame `f` (a click, keys, text, or a page function that acts), within answerMs. Never to a tab known not
+   * to answer: the browser would hold it and give it to the page when it answers again, a second Save.
+   */
+  private give<T>(f: Frame, run: () => Promise<T>): Promise<T> {
+    const since = frozenAt(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    this.gave();
+    const a = this.acting;
+    const p = Promise.resolve()
+      .then(run)
+      .catch((e: unknown) => {
+        if (a && inputReached(e)) a.reached = true;
+        throw e;
+      });
+    return answerWithin(this.page, p, f, this.answerMs());
+  }
+
+  /** A short read: `otherwise` when the page does not answer within `ms` (that marks nothing); never on a tab known not to answer. */
+  private quick<T>(read: () => Promise<T>, ms: number, otherwise: T): Promise<T> {
+    const since = frozenAt(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    return within(Promise.resolve().then(read), ms, otherwise);
+  }
+
+  /**
+   * An action's failure as it is; on a tab that stopped answering, what was sent and what to do instead (SAP-235). An
+   * answer of a frame's own surface that says so already (SentAnswer) is passed on.
+   */
+  private sentOrNot(e: unknown): unknown {
+    if (e instanceof SentAnswer || !this.acting) return e;
+    const since = e instanceof TabFrozen ? e.since : frozenAt(this.page);
+    if (since === undefined) return e;
+    return new SentAnswer(frozenText(this.acting.label, since, this.acting.given, this.requested()));
+  }
+
+  /** An answer about a step a Web GUI or Web Dynpro frame took, after which the tab stopped answering: both said. */
+  private thenFrozen(note: string, since: number): SentAnswer {
+    return new SentAnswer(`${note.split("\n")[0]}; then the tab stopped answering (no answer for ${frozenFor(since)} s). If it saves, posts or changes a draft, it may have saved: do not send it again. ${FROZEN_NEXT}`);
+  }
+
+  /** The idle wait after a frame's own step: when the tab stopped answering, when it did; else undefined. */
+  private idleAfterFrame(): Promise<number | undefined> {
+    return this.idle().then(
+      () => frozenAt(this.page),
+      (e: unknown) => {
+        if (e instanceof TabFrozen) return e.since;
+        throw e;
+      },
+    );
   }
 
   refresh(): Promise<SessionInfo> {
@@ -1058,7 +1182,7 @@ export class FioriDriver implements Driver {
     if (frozenAt(this.page) !== undefined && (await tabAnswers(this.page).then(() => false, () => true))) return this.info;
     // A launchpad whose page does not answer its first read in 8 s holds its script: known as such from here on.
     const asking = Date.now();
-    const read = await within(this.page.mainFrame().evaluate(ui5Info).then((x): Ui5Info | null => x, (): null => null), 8000, undefined);
+    const read = await within(this.page.mainFrame().evaluate(ui5Info).then((x): Ui5Info | null => x ?? null, (): null => null), 8000, undefined);
     if (read === undefined) {
       markFrozen(this.page, asking, this.page.mainFrame());
       return this.info;
@@ -1192,8 +1316,8 @@ export class FioriDriver implements Driver {
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
       const top = f === this.page.mainFrame();
-      const kind = await within(
-        f.evaluate(() => {
+      const kind = await this.quick(
+        () => f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
           // SAP GUI for HTML: Lightspeed ([lsdata]) with Web GUI's own system information or command field, as
           // classify.ts readSigns. Web Dynpro draws with Lightspeed too: its own hidden fields, and none of Web GUI's.
@@ -1205,7 +1329,7 @@ export class FioriDriver implements Driver {
           return document.getElementById("fesrAppName") || document.getElementById("sap-wd-secure-id") ? "webdynpro" : "";
         }).catch(() => ""),
         5000,
-        "silent",
+        "silent" as string,
       );
       if (kind === "silent") silent++;
       // Web Dynpro ABAP draws with Lightspeed too ([lsdata]), but it is no SAP GUI screen: the Web GUI reader would
@@ -1255,15 +1379,21 @@ export class FioriDriver implements Driver {
       let byAutowaiter = true;
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
+        // Nothing is asked of a tab known not to answer: the wait ends there (SAP-235).
+        notFrozen(this.page);
         const left = Math.max(1500, timeoutMs - (Date.now() - t0));
-        // ui5Idle answers within `left`; a frame whose page holds its script never does (a Web GUI app's Save, SAP-235):
-        // the tab is then known not to answer.
+        // ui5Idle answers within `left`; a frame whose page holds its script never does (a Save that waits for SAP,
+        // SAP-235). Given the action's wait at least: a page drawing SAP's answer is slow, not frozen.
         const asking = Date.now();
         const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
-        const r = await within(asked, left + 5000, "the page did not answer");
+        const r = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
         if (r === "the page did not answer") {
-          // The launchpad's own page: the tab is known not to answer. Another frame (one of another site) is left out.
-          if (f === this.page.mainFrame()) markFrozen(this.page, asking, f);
+          // The launchpad's own page: the tab is known not to answer, and the wait says so. Another frame (one of
+          // another site, which runs apart) is left out.
+          if (f === this.page.mainFrame()) {
+            markFrozen(this.page, asking, f);
+            throw new TabFrozen(frozenAt(this.page) ?? asking);
+          }
           note = r;
           continue;
         }
@@ -1304,7 +1434,7 @@ export class FioriDriver implements Driver {
       if (byAutowaiter && ui5.length && !moved) {
         let told = true;
         for (const f of ui5) {
-          const ms = await within(f.evaluate(ui5Settle, { maxMs: SETTLE_MAX_MS, quietMs: SETTLE_QUIET_MS }).catch(() => -1), SETTLE_MAX_MS + 1000, -1);
+          const ms = await this.quick(() => f.evaluate(ui5Settle, { maxMs: SETTLE_MAX_MS, quietMs: SETTLE_QUIET_MS }).catch(() => -1), SETTLE_MAX_MS + 1000, -1);
           if (typeof ms !== "number" || ms < 0) told = false;
         }
         if (told) {
@@ -1339,6 +1469,8 @@ export class FioriDriver implements Driver {
         const url = this.page.url();
         const marks = kind ? await this.marks("start") : undefined;
         const view = await this.lookNow(options);
+        // A tab that stopped answering while it was read: what was read of it is not the screen (SAP-235).
+        notFrozen(this.page);
         if (kind && marks?.length && marks.every(isMark)) {
           const after = await this.marks("check");
           const now = this.liveFrames();
@@ -1364,7 +1496,7 @@ export class FioriDriver implements Driver {
     return this.phases.time("watch", async () => {
       const frames = this.liveFrames();
       const out: string[] = [];
-      for (const f of frames) out.push(String((await within(f.evaluate(pageWatch, { op, ignore: TARGET_ATTR }).catch(() => ""), 2000, "")) ?? ""));
+      for (const f of frames) out.push(String((await this.quick(() => f.evaluate(pageWatch, { op, ignore: TARGET_ATTR }).catch(() => ""), 2000, "")) ?? ""));
       const now = this.liveFrames();
       return now.length === frames.length && now.every((f, i) => f === frames[i]) ? out : undefined;
     });
@@ -1383,7 +1515,7 @@ export class FioriDriver implements Driver {
       const marks = await this.marks("check");
       if (!marks || !same(marks, seen.marks)) return false;
       for (const f of frames) {
-        const r = await within(f.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: this.recordReplay, quick: true }).catch(() => "busy"), 2000, "busy");
+        const r = await this.quick(() => f.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: this.recordReplay, quick: true }).catch(() => "busy"), 2000, "busy");
         if (r !== "idle" && r !== "no UI5") return false;
       }
       return true;
@@ -1406,17 +1538,13 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      // A frame whose page holds its script never answers (SAP-235): read for as long as an idle wait, at most; then
-      // the tab is known not to answer, and said so.
-      const asking = Date.now();
-      const timeout = "[frame error] the frame did not answer";
-      let r = await this.phases.time("read", () => within(f
-        .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
-        .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`), this.options.idleTimeoutMs, timeout));
-      if (r === timeout && f === this.page.mainFrame()) {
-        markFrozen(this.page, asking, f);
-        throw new TabFrozen(frozenAt(this.page) ?? asking);
-      }
+      // A frame whose page holds its script never answers (SAP-235): read for as long as an action waits, at most; then
+      // the tab is known not to answer, and said so. A frame of another site, which runs apart, is said in the view.
+      const args = { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) };
+      const failed = (e: Error) => `[frame error] ${e.message.split("\n")[0]}`;
+      let r = await this.phases.time("read", () =>
+        f === this.page.mainFrame() ? this.ev(f)(ui5Look, args).catch((e: Error) => (e instanceof TabFrozen ? Promise.reject(e) : failed(e))) : this.quick(() => f.evaluate(ui5Look, args).catch(failed), this.answerMs(), "[frame error] the frame did not answer"),
+      );
       // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
       if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172). Not for a read
@@ -1476,7 +1604,7 @@ export class FioriDriver implements Driver {
     for (;;) {
       let left = 0;
       for (const f of frames) {
-        const ids = await within(f.evaluate(ui5TablesLoading).catch(() => [] as string[]), 2000, [] as string[]);
+        const ids = await this.quick(() => f.evaluate(ui5TablesLoading).catch(() => [] as string[]), 2000, [] as string[]);
         left += Array.isArray(ids) ? ids.length : 0;
       }
       if (!left || Date.now() > until) break;
@@ -1499,7 +1627,7 @@ export class FioriDriver implements Driver {
       if (!m) break;
       const last = Number(m[1]);
       if (last >= Math.min(to, Number(m[2]) - 1)) break;
-      const g = await f.evaluate(ui5Control, { handle: options.id, op: "grow" } as ControlRequest).catch((): null => null);
+      const g = await this.ev(f)(ui5Control, { handle: options.id, op: "grow" } as ControlRequest).catch(unlessFrozen(null));
       if (g?.status !== "DONE") break;
       await this.idle(5000);
       // Idle does not see every load: a V4 model has no pending-request state, and a busy indicator shows only after a
@@ -1507,7 +1635,7 @@ export class FioriDriver implements Driver {
       let again = "";
       let now: RegExpExecArray | null = null;
       for (let p = 0; ; p++) {
-        again = await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "");
+        again = await this.ev(f)(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(unlessFrozen(""));
         now = again ? LOADED_SHORT.exec(again) : null;
         if (!now || Number(now[1]) > last || p >= GROW_POLLS) break;
         await this.page.waitForTimeout(250);
@@ -1518,7 +1646,7 @@ export class FioriDriver implements Driver {
     }
     // More than ROW_CAP rows asked for: ROW_CAP of them, read again when the first read held more; the rows past them
     // are loaded by the next read.
-    if (options.rows.to > to && r === first) r = (await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => "")) || r;
+    if (options.rows.to > to && r === first) r = (await this.ev(f)(ui5Look, { compact: options.compact, id: options.id, rows: { from: options.rows.from, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(unlessFrozen(""))) || r;
     const m = LOADED_SHORT.exec(r);
     if (options.rows.to > to && (!m || Number(m[1]) >= to)) {
       const lines = r.split("\n");
@@ -1575,17 +1703,18 @@ export class FioriDriver implements Driver {
             break;
           }
         if (miss < 0) break;
-        const r = await f.evaluate(ui5Control, req(miss)).catch((): null => null);
+        const r = await this.ev(f)(ui5Control, req(miss)).catch(unlessFrozen(null));
         if (r?.status !== "DONE") break;
         moved = scrolled = true;
         await this.idle(5000);
         const before = rows.size;
-        take(await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: miss, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => ""));
+        take(await this.ev(f)(ui5Look, { compact: options.compact, id: options.id, rows: { from: miss, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(unlessFrozen("")));
         if (rows.size === before) break;
       }
     } finally {
-      if (moved) {
-        await f.evaluate(ui5Control, req(was)).catch(() => null);
+      // Scrolled back where it was, unless the tab stopped answering (then nothing more is sent to it).
+      if (moved && frozenAt(this.page) === undefined) {
+        await this.ev(f)(ui5Control, req(was)).catch(() => null);
         await this.idle(5000);
       }
     }
@@ -1631,7 +1760,7 @@ export class FioriDriver implements Driver {
   private async draftOn(ui5: Frame[]): Promise<OnScreenDraft | null | undefined> {
     let found: OnScreenDraft | null = null;
     for (const f of ui5) {
-      const r = await within(f.evaluate(ui5Draft, [] as string[]).catch(() => undefined), 3000, undefined);
+      const r = await this.quick(() => f.evaluate(ui5Draft, [] as string[]).catch(() => undefined), 3000, undefined);
       if (r === undefined) return undefined;
       if (found || !r) continue;
       const app = appAt(f.url());
@@ -1654,13 +1783,13 @@ export class FioriDriver implements Driver {
     }
     for (const p of draft.parts) for (const k of p.keys) this.ownDrafts.add(k);
     const paths = draft.parts.flatMap((p) => (p.path ? [p.path] : []));
-    if (paths.length) await within(draft.frame.evaluate(ui5Draft, paths).catch(() => undefined), 3000, undefined);
+    if (paths.length) await this.quick(() => draft.frame.evaluate(ui5Draft, paths).catch(() => undefined), 3000, undefined);
     return true;
   }
 
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
   private async draft(): Promise<{ title: string; hash: string; bound?: BoundDraft[] } | null> {
-    return within(this.page.mainFrame().evaluate(ui5Draft, [] as string[]), 3000, null);
+    return this.quick(() => this.page.mainFrame().evaluate(ui5Draft, [] as string[]), 3000, null);
   }
 
   // ---- routing
@@ -1675,7 +1804,7 @@ export class FioriDriver implements Driver {
       const facts = { handle: req.handle, op: "facts" } as ControlRequest;
       const hits: { frame: Frame; result: ControlResult }[] = [];
       for (const f of ui5) {
-        const result = await f.evaluate(ui5Control, facts).catch((): null => null);
+        const result = await this.ev(f)(ui5Control, facts).catch(unlessFrozen(null));
         if (result && (result.status === "SEVERAL" || (result.status === "FACTS" && result.facts))) hits.push({ frame: f, result });
       }
       const handle = String(req.handle).trim().replace(/^#/, "").replace(/^id=/, "");
@@ -1689,7 +1818,13 @@ export class FioriDriver implements Driver {
     }
     let miss: { frame: Frame; result: ControlResult } | undefined;
     for (const f of ui5) {
-      const result = await f.evaluate(ui5Control, req).catch((e: Error): ControlResult => ({ status: "NOUI5", note: e.message.split("\n")[0] ?? "" }));
+      // A request that acts (not a read of the control's facts) may change the page, a choice made through the
+      // control's API: from here SAP may have the step.
+      const ask = req.op === "facts" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
+      const result = await ask.catch((e: Error): ControlResult => {
+        if (e instanceof TabFrozen) throw e;
+        return { status: "NOUI5", note: e.message.split("\n")[0] ?? "" };
+      });
       if (result.status === "NOUI5" || result.status === "NOTFOUND") continue;
       // A request without an id (the focused control, the page's scroll area) is answered by every frame: take the first that did something.
       if (!req.handle && result.status === "FACTS" && !result.facts && !result.dialogDefault) {
@@ -1728,8 +1863,8 @@ export class FioriDriver implements Driver {
     if (WEBGUI_ONLY.has(action.do)) return frame;
     if (action.id) return (await this.control({ handle: action.id, op: "facts" }, ui5)) ? undefined : frame;
     if (action.do === "scroll") return undefined;
-    const popup = await within(
-      this.page.mainFrame().evaluate(() => Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).some((e) => (e as HTMLElement).offsetWidth > 0)),
+    const popup = await this.quick(
+      () => this.page.mainFrame().evaluate(() => Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).some((e) => (e as HTMLElement).offsetWidth > 0)),
       3000,
       false,
     );
@@ -1740,7 +1875,7 @@ export class FioriDriver implements Driver {
   private async onLogon(): Promise<boolean> {
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
-      if (await within(f.evaluate(ui5Logon), 3000, false)) return true;
+      if (await this.quick(() => f.evaluate(ui5Logon), 3000, false)) return true;
     }
     return false;
   }
@@ -1758,7 +1893,10 @@ export class FioriDriver implements Driver {
     await tabAnswers(this.page);
     await this.refuseLogon();
     const a = await this.assessHere(action, options);
-    return action.do === "open" ? a : this.refuseUnsureStart(a);
+    const judged = action.do === "open" ? a : await this.refuseUnsureStart(a);
+    // A tab that stopped answering while it was read: nothing is judged on what could not be read there (SAP-235).
+    notFrozen(this.page);
+    return judged;
   }
 
   /**
@@ -1769,7 +1907,7 @@ export class FioriDriver implements Driver {
   private async quickViewTarget(a: Assessment, facts: ControlFacts | undefined): Promise<Assessment> {
     const app = (a as { rule?: string }).rule === QUICK_VIEW_RULE ? appOf(facts?.href) : undefined;
     if (!app) return a;
-    const found: { ok?: boolean; resolved?: string | null } = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: app }), 8000, { apps: [] as LaunchpadApp[], resolved: null });
+    const found: { ok?: boolean; resolved?: string | null } = await this.quick(() => this.page.mainFrame().evaluate(ui5Apps, { hash: app }), 8000, { apps: [] as LaunchpadApp[], resolved: null });
     const why =
       typeof found.resolved === "string"
         ? targetWrites(found.resolved)
@@ -1805,7 +1943,7 @@ export class FioriDriver implements Driver {
       const code = tcode ? { tcode } : wdaName ? { tcode: wdaName, wdaOnly: true } : {};
       const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...code } : undefined;
       // A launchpad that does not answer in time is not known to start the app in display mode (`resolved` null).
-      const found: Awaited<ReturnType<typeof ui5Apps>> | undefined = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[], resolved: null }) : undefined;
+      const found: Awaited<ReturnType<typeof ui5Apps>> | undefined = ask ? await this.quick(() => this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[], resolved: null }) : undefined;
       // The address written is judged, and the one the launchpad resolves it to: a target mapping's default parameters
       // can start it in create or edit mode (a draft) that the intent does not show.
       // SAP_WRITE_SYSTEMS: where the app opens, when not the launchpad's system (a system alias, another origin, not
@@ -1947,7 +2085,7 @@ export class FioriDriver implements Driver {
 
   /** Has the launchpad not opened `app` (notOpened)? Asked twice, a second apart: an app may still come. */
   private async notOpenedNow(app: string, before: CurrentApp): Promise<boolean> {
-    const now = () => within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+    const now = () => this.quick(() => this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
     const first = await now();
     if (!first || !notOpened(app, before, first)) return false;
     await this.page.waitForTimeout(1000);
@@ -1963,13 +2101,15 @@ export class FioriDriver implements Driver {
     const hash = app.startsWith("#") ? app : `#${app}`;
     const top = this.page.mainFrame();
     // The address is set without a hashchange (a launchpad that still listens would start the app twice).
-    await top.evaluate((h) => history.replaceState(history.state, "", h), hash);
+    await this.give(top, () => top.evaluate((h) => history.replaceState(history.state, "", h), hash));
+    // A reload is no read of the page: it has its own time limit, as long as a launchpad may take to start.
+    notFrozen(this.page);
     await this.page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
     await this.page.waitForFunction(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container, undefined, { timeout: 30_000 }).catch(() => {});
     // Held as an action (ui5Idle's ACT_HOLD_MS), as ui5Open holds an open.
-    await top.evaluate(() => {
+    await this.ev(top)(() => {
       ((window as unknown as { __sapMcpInput?: { at: number } }).__sapMcpInput ??= { at: 0 }).at = Date.now();
-    }).catch(() => {});
+    }).catch(unlessFrozen(undefined));
     const note = await this.idle();
     return (await this.notOpenedNow(app, { hash: "", home: false, dirty: false })) ? undefined : note;
   }
@@ -2010,7 +2150,7 @@ export class FioriDriver implements Driver {
     if (own && w.config) throw new ActionError(`open ${sent}: the address names configuration ${w.config}, and "config" ${own}; send one of them. Nothing was opened.`);
     const config = own ?? w.config;
     const intent = `#Shell-startWDA?sap-ui2-wd-app-id=${w.app}${config ? `&sap-ui2-wd-conf-id=${config}` : ""}`;
-    const can = await within(this.page.mainFrame().evaluate(ui5Apps, { hash: intent }), 8000, { apps: [] } as Awaited<ReturnType<typeof ui5Apps>>);
+    const can = await this.quick(() => this.page.mainFrame().evaluate(ui5Apps, { hash: intent }), 8000, { apps: [] } as Awaited<ReturnType<typeof ui5Apps>>);
     if (can.ok === false) throw new ActionError(`open ${sent}: this launchpad cannot start Web Dynpro apps (#Shell-startWDA), so nothing was opened. Press a tile that starts the app (search the launchpad for its title).`);
     return intent;
   }
@@ -2024,7 +2164,7 @@ export class FioriDriver implements Driver {
     let none = false;
     let unknown = false;
     for (const f of ui5) {
-      const r = await within(f.evaluate(ui5Editing).catch((): null => null), 3000, null);
+      const r = await this.quick(() => f.evaluate(ui5Editing).catch((): null => null), 3000, null);
       if (r === "open") return true;
       if (r === "none") none = true;
       else unknown ||= r === null;
@@ -2038,7 +2178,7 @@ export class FioriDriver implements Driver {
    */
   private async noControl(id: string, ui5: Frame[]): Promise<ActionError> {
     const handles: { id: string; type: string }[] = [];
-    for (const f of ui5) handles.push(...viewHandles(await within(f.evaluate(ui5Look, { compact: true }).catch(() => ""), 8000, "")));
+    for (const f of ui5) handles.push(...viewHandles(await this.quick(() => f.evaluate(ui5Look, { compact: true }).catch(() => ""), 8000, "")));
     return noControl(id, closestFioriIds(handles, id));
   }
 
@@ -2050,7 +2190,7 @@ export class FioriDriver implements Driver {
     const answers: ControlResult[] = [];
     let unanswered = 0;
     for (const f of ui5) {
-      const r = await within(f.evaluate(ui5Control, { handle: "", op: "facts" } as ControlRequest).catch((): null => null), 5000, null);
+      const r = await this.quick(() => f.evaluate(ui5Control, { handle: "", op: "facts" } as ControlRequest).catch((): null => null), 5000, null);
       if (!r) unanswered++;
       else if (r.status === "FACTS" && (r.facts || r.dialogDefault || r.language)) answers.push(r);
     }
@@ -2072,7 +2212,7 @@ export class FioriDriver implements Driver {
     const op = fioriGridOp(action);
     if (!op) return undefined;
     for (const f of ui5) {
-      const r = await f.evaluate(ui5RowOf, { handle: String(action.id ?? ""), row: action.row as number }).catch((): RowOf => null);
+      const r = await this.ev(f)(ui5RowOf, { handle: String(action.id ?? ""), row: action.row as number }).catch(unlessFrozen<RowOf>(null));
       if (!r) continue;
       if ("why" in r) throw new ActionError(r.why);
       return { action: { do: op, id: r.id }, said: `grid row ${action.row} in a Fiori tab is ${op} on the row` };
@@ -2092,10 +2232,29 @@ export class FioriDriver implements Driver {
     this.seen.clear();
     this.actAt = this.page.url();
     this.actInFrame = false;
-    return this.phases.time("act", () => this.actNow(action)).finally(() => {
-      this.actAt = undefined;
-      this.actInFrame = false;
-    });
+    // Every read of the page and every input to it in this action waits as long as the action: its "timeout" (s) when
+    // it gives one, else the idle wait; minAnswerMs at least (SAP-235).
+    const t = Number(action.timeout);
+    this.waitMs = Number.isFinite(t) && t > 0 ? Math.min(Math.round(t * 1000), MAX_WAIT_MS) : this.options.idleTimeoutMs;
+    // The requests that may change data are counted from here on: one after the input says SAP has the step.
+    sapRequests(this.page);
+    this.acting = { label: actionLabel(action), given: false, sent: 0 };
+    return this.phases
+      .time("act", async () => {
+        const said = await this.actNow(action);
+        // An answer read from a tab that stopped answering meanwhile is not what SAP did (SAP-235).
+        notFrozen(this.page);
+        return said;
+      })
+      .catch((e: unknown) => {
+        throw this.sentOrNot(e);
+      })
+      .finally(() => {
+        this.actAt = undefined;
+        this.actInFrame = false;
+        this.acting = undefined;
+        this.waitMs = this.options.idleTimeoutMs;
+      });
   }
 
   private async actNow(action: Action): Promise<string> {
@@ -2151,7 +2310,7 @@ export class FioriDriver implements Driver {
     const what = action.do === "key" ? "key Back" : `${action.do} ${String(action.id ?? "").slice(0, 80)}`;
     const own = this.wdaInput && this.wdaOwnOnly;
     if ((await this.launchpadDirty()) && !own) throw new ActionError(leaveText(what));
-    const href = () => within(this.page.mainFrame().evaluate(() => location.href).catch(() => undefined), 3000, undefined);
+    const href = () => this.quick(() => this.page.mainFrame().evaluate(() => location.href).catch(() => undefined), 3000, undefined);
     const from = await href();
     const asked: string[] = [];
     const other: string[] = [];
@@ -2195,7 +2354,7 @@ export class FioriDriver implements Driver {
         return false;
       }
     };
-    return within(this.page.mainFrame().evaluate(ask).catch(() => false), 3000, false);
+    return this.quick(() => this.page.mainFrame().evaluate(ask).catch(() => false), 3000, false);
   }
 
   private async act1(action: Action): Promise<string> {
@@ -2210,7 +2369,9 @@ export class FioriDriver implements Driver {
         this.wdaInput = true;
       }
       const note = await webdynproActInFrame(wdf, action);
-      await this.idle();
+      // Web Dynpro answered the step, then the page stopped answering (SAP-235): both said, and the step is not to be sent again.
+      const since = await this.idleAfterFrame();
+      if (since !== undefined) throw this.thenFrozen(note, since);
       return note;
     }
     const frame = await this.toWebgui(action, ui5, wf);
@@ -2219,11 +2380,9 @@ export class FioriDriver implements Driver {
       this.actInFrame = true;
       const note = await webguiActInFrame(frame, action);
       this.inPage = webguiSessionOf(frame).stayedInPage;
-      await this.idle();
       // SAP answered the step, then the page stopped answering (SAP-235): both said, and the step is not to be sent again.
-      const since = frozenAt(this.page);
-      if (since !== undefined)
-        throw new ActionError(`${note.split("\n")[0]}; then the tab stopped answering (no answer for ${frozenFor(since)} s). If it saves or posts, it may have saved: do not send it again. ${FROZEN_NEXT}`);
+      const since = await this.idleAfterFrame();
+      if (since !== undefined) throw this.thenFrozen(note, since);
       return note;
     }
     if (WEBGUI_ONLY.has(action.do) && !fioriTreeHow(action)) {
@@ -2241,7 +2400,7 @@ export class FioriDriver implements Driver {
       if (!k) throw unknownKey(action);
       if (k.name === "back") return await this.leaving(action, async () => `key Back: ${await this.back()}; ${await this.idle()}`);
       const popupBefore = await this.popupOpen(ui5);
-      await this.page.keyboard.press(k.press);
+      await this.give(this.page.mainFrame(), () => this.page.keyboard.press(k.press));
       const idle = await this.idle();
       // Enter on a Scan button (it has the focus once set tabbed out of the field beside it) opens a scanner dialog: closed.
       return `key ${k.press}; ${idle}${popupBefore ? "" : await this.closeScanner()}`;
@@ -2277,19 +2436,20 @@ export class FioriDriver implements Driver {
     this.holdDirect.delete(id);
     const hold = required !== undefined && op === "click" ? { id, required } : undefined;
     if (hold) {
-      const armed = r.status === "TARGET" ? await f.evaluate(ui5HoldDirect, { id: hold.id, on: true }).catch(() => ({ ok: false })) : { ok: false };
+      const armed = r.status === "TARGET" ? await this.ev(f)(ui5HoldDirect, { id: hold.id, on: true }).catch(unlessFrozen({ ok: false })) : { ok: false };
       if (!armed.ok && hold.required) {
-        await f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
+        await this.ev(f)((attr: string) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
         throw new ActionError(`The smart link "${id}" was not pressed: its press may go straight to an app, and that could not be held on this page. Ask the user to press it, or open a display app of the object ({"do":"open","app":"<words>"} names the launchpad's apps).`);
       }
     }
     const addressBefore = route(this.page.url());
     const target = f.locator(`[${TARGET_ATTR}]`).first();
-    const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
+    // Not sent to a tab that stopped answering: a mark left there is taken off by the next action that marks.
+    const unmark = () => this.ev(f)((attr: string) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
     const creates =
       (op === "click" || op === "dblclick") &&
       CREATES.test(`${id} ${r.note}`) &&
-      !(await target.evaluate((e) => !!e.closest(".sapUxAPObjectPageLayout"), undefined, { timeout: 1000 }).catch(() => false));
+      !(await this.read(f, () => target.evaluate((e) => !!e.closest(".sapUxAPObjectPageLayout"), undefined, { timeout: 1000 })).catch(unlessFrozen(false)));
     try {
       switch (r.status) {
         case "DONE":
@@ -2297,62 +2457,63 @@ export class FioriDriver implements Driver {
         case "TARGET":
           if (op === "fill") {
             // A text area has lines; an input has one, and the browser would drop the line breaks and join the words.
-            const lines = await target.evaluate((e) => e.tagName === "TEXTAREA" || (e as HTMLElement).isContentEditable).catch(() => false);
+            const lines = await this.read(f, () => target.evaluate((e) => e.tagName === "TEXTAREA" || (e as HTMLElement).isContentEditable)).catch(unlessFrozen(false));
             const single = oneLine(r.text ?? (action.value == null ? "" : String(action.value)));
             if (!lines && single.had) said += ` (${ONE_LINE_NOTE})`;
             if (r.text !== undefined) said += ` (typed "${r.text}": a range, as the filter takes it)`;
-            await target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 });
+            await this.give(f, () => target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 }));
             // Tab leaves the field, which is when UI5 takes the value; a search field searches on Enter.
             const key = r.enter || action.enter === true ? "Enter" : "Tab";
             try {
-              await target.press(key, { timeout: 1500 });
+              await this.give(f, () => target.press(key, { timeout: 1500 }));
             } catch (e) {
               // UI5 drew the field again while it was filled (a date range that was cleared does), so the
-              // element that was marked is gone: the focus is still in the field, and the key goes there.
-              if ((await target.count().catch(() => 1)) > 0) throw e;
-              await this.page.keyboard.press(key);
+              // element that was marked is gone: the focus is still in the field, and the key goes there. Not when
+              // the field's own answer to the key holds the page (a draft's change sent to SAP): it has the key.
+              if (e instanceof TabFrozen || (await this.read(f, () => target.count()).catch(unlessFrozen(1))) > 0 || (this.acting?.reached && this.requested())) throw e;
+              await this.give(f, () => this.page.keyboard.press(key));
             }
-          } else if (op === "focus") await target.focus({ timeout: 8000 });
-          else if (op === "dblclick" && !r.single) await target.dblclick({ timeout: 8000 });
-          else await target.click({ timeout: 8000 });
+          } else if (op === "focus") await this.give(f, () => target.focus({ timeout: 8000 }));
+          else if (op === "dblclick" && !r.single) await this.give(f, () => target.dblclick({ timeout: 8000 }));
+          else await this.give(f, () => target.click({ timeout: 8000 }));
           break;
         case "TWOSTEP":
           if (op === "f4") {
-            await target.focus({ timeout: 8000 });
-            await this.page.keyboard.press("F4");
+            await this.give(f, () => target.focus({ timeout: 8000 }));
+            await this.give(f, () => this.page.keyboard.press("F4"));
           } else {
             // A dropdown the API cannot set: open it, then pick the entry by its text.
-            await target.click({ timeout: 8000 });
+            await this.give(f, () => target.click({ timeout: 8000 }));
             await this.page.waitForTimeout(500);
             // The dropdown's own entries: the list is a popover (tokens of a filter field are "options" too).
             const inList = f.locator(".sapMPopover").filter({ visible: true }).getByRole("option").filter({ visible: true });
-            const options = (await inList.count().catch(() => 0)) > 0 ? inList : f.getByRole("option").filter({ visible: true });
+            const options = (await this.read(f, () => inList.count()).catch(unlessFrozen(0))) > 0 ? inList : f.getByRole("option").filter({ visible: true });
             const wanted = String(value ?? "").trim();
             if (!wanted) {
               // No entry named: say what the list holds and choose nothing.
-              const texts = (await options.allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
-              await this.page.keyboard.press("Escape");
+              const texts = (await this.read(f, () => options.allInnerTexts()).catch(unlessFrozen([] as string[]))).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
+              await this.give(f, () => this.page.keyboard.press("Escape"));
               await unmark();
               return `combo ${r.note}: nothing chosen. Entries: ${texts.slice(0, 60).join(" | ") || "(none shown)"}${texts.length > 60 ? ` ... (${texts.length} in all)` : ""}; ${await this.idle()}`;
             }
-            const texts = await options.allInnerTexts().catch(() => [] as string[]);
+            const texts = await this.read(f, () => options.allInnerTexts()).catch(unlessFrozen([] as string[]));
             const picked = pickEntry(texts, wanted);
             if (typeof picked !== "number") {
               const shown = texts.map(normText).filter(Boolean);
-              await this.page.keyboard.press("Escape");
+              await this.give(f, () => this.page.keyboard.press("Escape"));
               throw new ActionError(
                 picked.length
                   ? `"${wanted}" names more than one entry in ${r.note}: ${picked.slice(0, 20).join(" | ")}. Give the entry's whole text.`
                   : `no entry "${wanted}" in ${r.note}. Entries: ${shown.slice(0, 60).join(" | ") || "(none shown)"}`,
               );
             }
-            await options.nth(picked).click({ timeout: 8000 });
+            await this.give(f, () => options.nth(picked).click({ timeout: 8000 }));
           }
           break;
         case "FOCUSENTER":
           // A row with no free place to click: Enter on the row is its press.
-          await target.focus({ timeout: 8000 });
-          await this.page.keyboard.press("Enter");
+          await this.give(f, () => target.focus({ timeout: 8000 }));
+          await this.give(f, () => this.page.keyboard.press("Enter"));
           break;
         case "SEVERAL":
           throw severalControls(id, r.several ?? []);
@@ -2368,10 +2529,14 @@ export class FioriDriver implements Driver {
       if (e instanceof ActionError) throw e;
       const m = (e as Error).message.split("\n")[0] ?? "";
       if (!/Timeout/.test(m)) throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${m}`);
-      if (await within(this.page.mainFrame().evaluate(companionTour).catch(() => false), 5000, false))
-        throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): SAP Companion's Quick Tour covers the page. Ask the user to close it with its own Close button (Escape does not close it), then try again.`);
+      // The page may have taken the input and held its script meanwhile (a Save that waits for SAP, SAP-235): it is
+      // asked within the action's wait (TabFrozen when it does not answer), and a request that left since says SAP has
+      // the step. "Could not" would be untrue then, and the agent would send it again.
       // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
-      const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
+      const popup = (await Promise.all(ui5.map((x) => this.ev(x)(ui5PopupOpen).catch(unlessFrozen(false))))).some(Boolean);
+      if (this.acting?.reached && this.requested()) throw new SentAnswer(takenLateText(this.acting.label));
+      if (await this.quick(() => this.page.mainFrame().evaluate(companionTour).catch(() => false), 5000, false))
+        throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): SAP Companion's Quick Tour covers the page. Ask the user to close it with its own Close button (Escape does not close it), then try again.`);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
       const win = popup ? "shown" : await windowCheck(this.page);
       // Tried once more only when nothing went to the page: the first input of the step, and Playwright never got to perform it.
@@ -2380,7 +2545,7 @@ export class FioriDriver implements Driver {
       const hint = windowNote(win);
       // A popup covers it only when it is outside the popup on top (field test 2026-12-12, F7: a row of the value help
       // itself was said to be covered by that value help).
-      const covered = popup && !(await Promise.resolve().then(() => target.evaluate(ui5InTopPopup, undefined, { timeout: 1000 })).catch(() => false));
+      const covered = popup && !(await this.read(f, () => target.evaluate(ui5InTopPopup, undefined, { timeout: 1000 })).catch(unlessFrozen(false)));
       const named = covered ? popupInTheWay(await this.look({ compact: true }).catch(() => "")) : undefined;
       const why = covered
         ? named
@@ -2405,7 +2570,7 @@ export class FioriDriver implements Driver {
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
     if (hold) {
-      const back = await f.evaluate(ui5HoldDirect, { id: hold.id, on: false }).catch(() => ({ ok: false }) as { ok: boolean; held?: string[] });
+      const back = await this.ev(f)(ui5HoldDirect, { id: hold.id, on: false }).catch(unlessFrozen({ ok: false } as { ok: boolean; held?: string[] }));
       const to = back.held?.[0] ? appOf(back.held[0])?.replace(/\?.*$/, "") : undefined;
       if (to) said += ` (it would have gone straight to ${to}, its one app: its popover shows it instead; its link is judged when pressed)`;
     }
@@ -2450,7 +2615,7 @@ export class FioriDriver implements Driver {
   private async editReady(f: Frame): Promise<string> {
     const until = Date.now() + 15_000;
     for (;;) {
-      const s = await within(f.evaluate(ui5EditState).catch(() => "none" as const), 3000, "none" as const);
+      const s = await this.quick(() => f.evaluate(ui5EditState).catch(() => "none" as const), 3000, "none" as const);
       if (s !== "display") return "";
       if (Date.now() > until) return "; the page is not in edit mode yet (waited 15 s): look before you set its fields";
       await this.page.waitForTimeout(300);
@@ -2465,7 +2630,7 @@ export class FioriDriver implements Driver {
    */
   private async onSection(f: Frame, id: string, idle: string): Promise<string> {
     for (let k = 0; k < 3; k++) {
-      const at = await within(f.evaluate(ui5SectionPlace, id).catch(() => "gone" as const), 3000, "gone" as const);
+      const at = await this.quick(() => f.evaluate(ui5SectionPlace, id).catch(() => "gone" as const), 3000, "gone" as const);
       if (at !== "moved") break;
       idle = await this.idle(5000);
     }
@@ -2480,7 +2645,7 @@ export class FioriDriver implements Driver {
   private async onRow(action: Action, ui5: Frame[]): Promise<{ action: Action; table?: string } | undefined> {
     if (typeof action.row !== "number" || !ROW_VERBS.has(action.do) || !action.id) return undefined;
     for (const f of ui5) {
-      const r = await f.evaluate(ui5RowOf, { handle: String(action.id), row: action.row, ...(action.col !== undefined ? { col: String(action.col) } : {}) }).catch((): RowOf => null);
+      const r = await this.ev(f)(ui5RowOf, { handle: String(action.id), row: action.row, ...(action.col !== undefined ? { col: String(action.col) } : {}) }).catch(unlessFrozen<RowOf>(null));
       if (!r) continue;
       if ("why" in r) {
         if (/is not a table or a list$/.test(r.why)) return undefined;
@@ -2493,7 +2658,7 @@ export class FioriDriver implements Driver {
   }
 
   private async popupOpen(ui5: Frame[]): Promise<boolean> {
-    for (const f of ui5) if (await f.evaluate(ui5PopupOpen).catch(() => false)) return true;
+    for (const f of ui5) if (await this.ev(f)(ui5PopupOpen).catch(unlessFrozen(false))) return true;
     return false;
   }
 
@@ -2501,7 +2666,7 @@ export class FioriDriver implements Driver {
   private async closeScanner(): Promise<string> {
     const { ui5 } = await this.frames();
     for (const f of ui5) {
-      if ((await within(f.evaluate(ui5CloseScanner).catch(() => "NONE" as const), 3000, "NONE" as const)) !== "CLOSED") continue;
+      if ((await this.quick(() => f.evaluate(ui5CloseScanner).catch(() => "NONE" as const), 3000, "NONE" as const)) !== "CLOSED") continue;
       return `; a "Scan a Barcode" dialog was open: closed, nothing scanned; ${await this.idle()}`;
     }
     return "";
@@ -2540,8 +2705,10 @@ export class FioriDriver implements Driver {
         const wdaApp = /^#?Shell-startWDA\?/i.test(app);
         return action.key !== undefined && !wdaApp ? await this.openObject(app, action.key as string | Record<string, string>) : `${said}${wdaApp ? wdaKeyNote(action) : ""}`;
       }
-      const before = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
-      let r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      const before = await this.quick(() => this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+      // The launchpad's own open: from here it may have the step.
+      this.gave();
+      let r = await this.quick(() => this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
       // A Web Dynpro app on screen stays at the object it shows, and the launchpad does not start it again for the same
       // address (0.8.2 release check: "already on screen", then a call more for Back). Started again at its first screen
       // as Back and open do it: the launchpad home, then the app.
@@ -2551,10 +2718,10 @@ export class FioriDriver implements Driver {
       let kept: string | undefined;
       if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app)) kept = await this.keepsWda(before);
       if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app) && kept === undefined) {
-        if ((await within(this.page.mainFrame().evaluate(ui5Open, "#Shell-home"), 8000, "NOANSWER")) === "OK") {
-          await this.idle().catch(() => "");
+        if ((await this.quick(() => this.page.mainFrame().evaluate(ui5Open, "#Shell-home"), 8000, "NOANSWER")) === "OK") {
+          await this.idle().catch(unlessFrozen(""));
           if (!dialogs.length) {
-            r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+            r = await this.quick(() => this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
             again = r === "OK";
           }
         }
@@ -2583,7 +2750,7 @@ export class FioriDriver implements Driver {
       let reloaded: string | undefined;
       // Also an address the launchpad already holds while it shows its home page (a "has not opened" before).
       if (before && ((r === "OK" && (await this.notOpenedNow(app, before))) || (r === "SAME" && notOpened(app, before, before)))) {
-        const after = await within(this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
+        const after = await this.quick(() => this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
         const { ui5 } = await this.frames();
         if (!after || (!after.home && after.dirty) || (await this.popupOpen(ui5)))
           throw new ActionError(`open ${app}: the launchpad did not open it; it still shows ${after?.home ? "its home page" : "the app before it"}, which may hold unsaved input, so the tab was not reloaded. ${STUCK(app)}`);
@@ -2644,10 +2811,10 @@ export class FioriDriver implements Driver {
   private async openFresh(app: string, dialogs: string[], dialogSeen: Promise<void>, late: (from: number) => Promise<void>): Promise<string | undefined> {
     const top = this.page.mainFrame();
     const kept = `open ${app}: the page holds unsaved input, which a fresh start would lose, so nothing was opened. Save or discard that input first (the user decides), then run it again.`;
-    const shell = await within(top.evaluate(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container).catch(() => false), 3000, false);
+    const shell = await this.quick(() => top.evaluate(() => !!(window as unknown as { sap?: { ushell?: { Container?: unknown } } }).sap?.ushell?.Container).catch(() => false), 3000, false);
     if (!shell) throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad.");
     if (await this.launchpadDirty()) throw new ActionError(kept);
-    const was = await top.evaluate(() => location.hash).catch(() => "");
+    const was = await this.ev(top)(() => location.hash).catch(unlessFrozen(""));
     const reload = this.reloadAt(app);
     // Ends unheard when a dialog came first.
     reload.catch(() => {});
@@ -2657,7 +2824,7 @@ export class FioriDriver implements Driver {
     if (dialogs.length) {
       if (dialogs.some(Boolean)) return undefined;
       // The page's own question before it goes has no text: the page stayed, and gets its address back.
-      await within(top.evaluate((h) => history.replaceState(history.state, "", h || "#"), was).catch(() => {}), 3000, undefined);
+      await this.quick(() => top.evaluate((h) => history.replaceState(history.state, "", h || "#"), was).catch(() => {}), 3000, undefined);
       throw new ActionError(kept);
     }
     if (note === undefined) throw new ActionError(`open ${app}: the launchpad did not open it in the tab reloaded at its address. ${STUCK(app)}`);
@@ -2675,7 +2842,7 @@ export class FioriDriver implements Driver {
     const until = Date.now() + this.keyWaitMs.start;
     let link: DeepLink = { wait: true };
     while ("wait" in link && Date.now() < until) {
-      link = await within(top.evaluate(ui5DeepLink, { intent: app, key }), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
+      link = await this.quick(() => top.evaluate(ui5DeepLink, { intent: app, key }), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
       if ("wait" in link) await this.page.waitForTimeout(500);
     }
     const given = keyText(key);
@@ -2684,12 +2851,13 @@ export class FioriDriver implements Driver {
       const hash = `${app}&/${link.route}`;
       const judged = intentOf(hash) ? assessAction({ do: "open", app: hash }, undefined) : undefined;
       if (judged?.risk === "navigate") {
-        const r = await within(top.evaluate(ui5Open, hash), 8000, "NOANSWER");
+        this.gave();
+        const r = await this.quick(() => top.evaluate(ui5Open, hash), 8000, "NOANSWER");
         if (r === "OK" || r === "SAME") {
           // The page is idle before its object has come (OData V4 loads it after): waited for, up to 10 s.
           const by = Date.now() + 10_000;
           let note = await this.idle();
-          while (Date.now() < by && !(await within(top.evaluate(ui5ObjectShown, link.set), 3000, true))) await this.page.waitForTimeout(300);
+          while (Date.now() < by && !(await this.quick(() => top.evaluate(ui5ObjectShown, link.set), 3000, true))) await this.page.waitForTimeout(300);
           if (Date.now() < by) note = await this.idle();
           return `open ${app}, ${link.set} ${link.keys} (display); ${note}`;
         }
@@ -2704,7 +2872,9 @@ export class FioriDriver implements Driver {
     let f: Awaited<ReturnType<typeof ui5FilterList>> = { wait: true };
     const by = Date.now() + this.keyWaitMs.filter;
     while ("wait" in f && Date.now() < by) {
-      f = await within(top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) }), 15_000, { why: "the filter bar did not answer within 15 s" });
+      // The filter bar is filled and searched: from here the page has the step.
+      this.gave();
+      f = await this.quick(() => top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) }), 15_000, { why: "the filter bar did not answer within 15 s" });
       if ("wait" in f) await this.page.waitForTimeout(500);
     }
     if ("done" in f) return `open ${app}; no page for key ${given} (${why}): ${f.done}; ${await this.idle()}`;
@@ -2715,21 +2885,24 @@ export class FioriDriver implements Driver {
   /** Back, the launchpad's way: its back button; without one, history, but never out of the launchpad. */
   private async back(): Promise<string> {
     const top = this.page.mainFrame();
-    const r = await within(top.evaluate(ui5Back, TARGET_ATTR), 5000, "HISTORY");
+    // ui5Back may open the home page itself: from here the page has the step. Asked within the action's wait: a page
+    // that has not answered may have gone home, and history.back() then would be a second step.
+    const r = await this.give(top, () => top.evaluate(ui5Back, TARGET_ATTR)).catch(unlessFrozen("HISTORY" as const));
     if (r === "BUTTON") {
       const target = top.locator(`[${TARGET_ATTR}]`).first();
       try {
-        await target.click({ timeout: 5000 });
+        await this.give(top, () => target.click({ timeout: 5000 }));
         return "the launchpad's back button";
-      } catch {
+      } catch (e) {
+        if (e instanceof TabFrozen) throw e;
         throw new ActionError("Back: the launchpad's back button is covered (a popup may be open); look at the screen again.");
       } finally {
-        await top.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
+        await this.ev(top)((attr: string) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
       }
     }
     if (r === "HOME") return "there is no page to go back to in this tab, so the launchpad's home page was opened";
     if (r === "ATHOME") return "this is the launchpad's home page, there is nothing to go back to";
-    await top.evaluate(() => history.back());
+    await this.give(top, () => top.evaluate(() => history.back()));
     return "browser history";
   }
 
@@ -2739,8 +2912,8 @@ export class FioriDriver implements Driver {
    * Y; date 1-6). Undefined when UI5 was not given them.
    */
   async notation(): Promise<{ sign?: "," | "."; spaced?: boolean; date?: string } | undefined> {
-    const r = await within(
-      this.page.mainFrame().evaluate(() => {
+    const r = await this.quick(
+      () => this.page.mainFrame().evaluate(() => {
         type Fmt = { getABAPNumberFormat?: () => unknown; getABAPDateFormat?: () => unknown; getLegacyNumberFormat?: () => unknown; getLegacyDateFormat?: () => unknown };
         const w = window as unknown as { sap?: { ui?: { require?: (n: string) => unknown; getCore?: () => { getConfiguration?: () => { getFormatSettings?: () => Fmt } } } } };
         let num: unknown;

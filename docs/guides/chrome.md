@@ -351,6 +351,14 @@ The server waits for Fiori to be idle after each action: busy indicators
 and UI5's own test support (RecordReplay). `SAP_FIORI_WAIT=busy` waits for
 busy indicators only, which is faster.
 
+A tab whose page stops answering (it waits for SAP's answer to a Save and
+holds everything meanwhile) does not hold the call. After the action's wait
+(30 seconds at least, or its `timeout`), the action says what was sent and
+that a Save, a Post or a draft change may have saved, so it must not be sent
+again. Nothing more is sent to that tab until it answers; the next call says
+so at once. The same holds for Web GUI and Web Dynpro, in a tab of their own
+or in the launchpad.
+
 ## What `doctor` checks
 
 - Chrome: in `launch` mode, where Chrome is and whether the SAP window
@@ -370,6 +378,9 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 
 - Chrome is supported. Microsoft Edge works in all three modes but is less
   tested; Chromium and Brave too. Firefox and Safari are not supported.
+- A new server process cannot connect to Chrome while one of its tabs does
+  not answer: the connection waits for every tab. In the SAP window and with
+  an http `SAP_CHROME_CDP`, the error names that tab.
 - Web GUI in a background tab is slower (see above).
 - Lists scroll down and up, not sideways: a grid wider than the screen
   shows the columns SAP has drawn.
