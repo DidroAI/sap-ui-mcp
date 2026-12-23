@@ -223,6 +223,8 @@ export function verbFor(type: string, sid: string): string | undefined {
   if (type === "GuiTabStrip") return `{"do":"select","id":"<one of its tabs>"}`;
   // 0.8.3 release check: a click on a grid's cell and on a field each cost a failed call and a guess.
   if (type === "GuiGridView") return `{"do":"grid","id":"${sid.replace(/^wnd\[0\]\/usr\//, "")}","how":"cell","row":0,"col":"<column id>"} for a cell ("how":"select" selects the row, "double" opens it)`;
+  // A tree click was told to use "press" for a button (bench M5, O2C-08): the tree's own call.
+  if (type === "GuiTree") return `{"do":"tree","id":"${sid.replace(/^wnd\[0\]\/usr\//, "")}","node":"<key or text>","how":"select"} ("expand", "collapse", "double" opens it)`;
   if (FIELD_TYPES.has(type)) return `{"do":"focus","id":"${id}"} to put the cursor in it, "set" to type into it`;
   return undefined;
 }

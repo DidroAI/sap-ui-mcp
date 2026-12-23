@@ -96,7 +96,9 @@ export type Resolved = { id: string } | { none: true } | { several: string[] };
  *    rule (models rebuild ids and get the path wrong), among the controls of
  *    the window the id names: `wnd[1]/tbar[0]/btn[12]` never means a button
  *    of the main window;
- * 4. an id written nearly right (`nearly`), when it then names one control.
+ * 4. a tab written as its strip and its tail (`stripTabs`), or a path through a container of the screen to one
+ *    control in it (`inContainer`): the paths agents write for a launchpad's Web GUI and a grid's toolbar;
+ * 5. an id written nearly right (`nearly`), when it then names one control.
  */
 export function resolveId(ids: Iterable<string>, ident: string): Resolved {
   const all = [...new Set(ids)];
@@ -126,7 +128,49 @@ export function resolveId(ids: Iterable<string>, ident: string): Resolved {
     );
     if (!("none" in inWindow)) return inWindow;
   }
+  const tabs = stripTabs(all, want);
+  const tab = tabs.filter((id) => tabTail(id, STRIP_TAIL.exec(want)?.[2] ?? ""));
+  if (tab.length === 1) return { id: tab[0] as string };
+  const boxed = inContainer(all, want);
+  if (boxed) return { id: boxed };
   return nearly(all, want);
+}
+
+/** A tab written as its strip, a backslash and a tail: `tabsTAXI_TABSTRIP_OVERVIEW\02`, `tabsX\tabpT\07` (the strip, the tail). */
+const STRIP_TAIL = /^((?:.*\/)?tabs[A-Z0-9_]+)\\(.+)$/i;
+
+/** Does tab `id` end with `tail` (`tabpT\02` ends with `02` and with `tabpT\02`)? */
+const tabTail = (id: string, tail: string): boolean => !!tail && (lastSegment(id) === tail || lastSegment(id).endsWith(`\\${tail}`));
+
+/**
+ * The tabs of the strip that `ident` names as a strip with a tail (STRIP_TAIL): a launchpad's Web GUI wrote its tabs so
+ * (bench M5: `tabsTAXI_TABSTRIP_OVERVIEW\02`, whose tab is `.../tabsTAXI_TABSTRIP_OVERVIEW/tabpT\02`). resolveId takes
+ * the one with that tail; an answer that finds none lists them. [] for any other id.
+ */
+export function stripTabs(ids: Iterable<string>, ident: string): string[] {
+  const m = STRIP_TAIL.exec(ident.trim());
+  if (!m?.[1]) return [];
+  const strip = m[1].replace(/^wnd\[\d+\]\//, "");
+  const wnd = ident.trim().startsWith("wnd[") ? windowOf(ident.trim()) : -1;
+  return [...new Set(ids)].filter((id) => /^tabp/.test(lastSegment(id)) && names(parentId(id), strip) && (wnd < 0 || windowOf(id) === wnd));
+}
+
+/** Containers that hold too many controls to say which one is meant: the window, its areas and toolbars, a shell. */
+const GENERIC_BOX = /^(?:wnd\[\d+\]|usr|mbar|titl|sbar|tbar(?:\[\d+\])?|shell(?:cont)?(?:\[\d+\])?)$/;
+
+/**
+ * A path the screen does not have whose first container is on the screen, and whose last segment names one control in
+ * that container (bench M5: `cntlX/shell/toolbar/btn&DETAIL` for `.../cntlX/shell/tbar/btn&DETAIL`): that control. SAP
+ * GUI's form of a toolbar button's code, `btn[SORT_DSC]`, is read as Web GUI's `btn&SORT_DSC`. Undefined otherwise.
+ */
+function inContainer(all: string[], want: string): string | undefined {
+  const segs = split(want);
+  const wnd = want.startsWith("wnd[") ? windowOf(want) : -1;
+  const box = segs.slice(0, -1).find((x) => !GENERIC_BOX.test(x));
+  const last = (segs[segs.length - 1] ?? "").replace(/^(d?btn)\[([A-Z_&%][^\]]*)\]$/, "$1&$2");
+  if (!box || !last) return undefined;
+  const hits = all.filter((id) => (wnd < 0 || windowOf(id) === wnd) && lastSegment(id) === last && split(id).slice(0, -1).includes(box));
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** The last segment of an id without its type prefix (ctxtVBAK-VBELN -> VBAK-VBELN), in lower case. */
