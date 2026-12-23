@@ -158,6 +158,11 @@ function fioriColumns(head: string): { titles: string[]; total?: number } {
       cut = p;
       break;
     }
+    // Columns hidden for width: on no row's line of the view. After the count when there is one, so the search goes on.
+    if (rest.startsWith(" (hidden for width: ", p)) {
+      cut = p;
+      continue;
+    }
     const m = /^ \((\d+) (rows|loaded|drawn)\b/.exec(rest.slice(p, p + 32));
     if (!m) continue;
     cut = p;

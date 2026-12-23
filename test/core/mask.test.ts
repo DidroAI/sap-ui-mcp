@@ -398,6 +398,19 @@ describe("Fiori columns under each row (defect B)", () => {
     expect(out).toContain(`row: [ ] 9001 | ${MASKED} | 03/16/2026`);
     expect(m("Date").text(v)).not.toMatch(/03\/1[56]\/2026/);
   });
+
+  test("a table line with columns hidden for width and no row count (static items): the last column is still masked", () => {
+    // Review of #325: "(hidden for width: ...)" was read as part of the last column's title, and its cells leaked.
+    const v = [
+      "FIORI  BusinessPartner-manage  system XYZ/100",
+      'Table #table columns: Business Partner | City; under each row: Street (hidden for width: Role; sap_look {"id":"table","rows":"0-0"} reads their cells)',
+      "  ColumnListItem #r0 row: 1000 | Berlin | Main St 1",
+    ].join("\n");
+    expect(m("Street").text(v)).toContain(`row: 1000 | Berlin | ${MASKED}`);
+    expect(m("City").text(v)).toContain(`row: 1000 | ${MASKED} | Main St 1`);
+    const flat = 'Table #table columns: Business Partner | City (hidden for width: Role)\n  ColumnListItem #r0 row: 1000 | Berlin';
+    expect(m("City").text(`FIORI  BusinessPartner-manage  system XYZ/100\n${flat}`)).toContain(`row: 1000 | ${MASKED}`);
+  });
 });
 
 describe("captions are no values (defect D)", () => {

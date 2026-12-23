@@ -49,6 +49,8 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/token-behind": wdaTokenPage({ behind: true }),
     "/sap/bc/webdynpro/ztest/token-two": wdaTokenPage({ tokens: ["*", "4500*"] }),
     "/sap/bc/webdynpro/ztest/token-loses": wdaTokenPage({ losesInput: true }),
+    "/sap/bc/webdynpro/ztest/token-covered": wdaTokenPage({ coveredAfter: true }),
+    "/sap/bc/webdynpro/ztest/token-locked": wdaTokenPage({ lockedOnClick: true }),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -439,6 +441,30 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(e?.message).not.toContain("nothing was sent");
     });
 
+    test("an input Playwright cannot give after a token went (the field covered) says the token went, in one line", async () => {
+      // Review of #325: the token's round trip went, then a frame over the app made the typing click time out; the
+      // answer said "so nothing was sent", without the token.
+      await open("/sap/bc/webdynpro/ztest/token-covered");
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const e = await act({ do: "set", id: "tk_attr_10", value: "45*" }).then(
+        () => undefined,
+        (x: Error) => x,
+      );
+      expect(e?.message).toBe('its token "*" removed, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.');
+      expect((await posts()).posts).toBeGreaterThan(0);
+    });
+
+    test("typing that times out after the action's click made a round trip does not say nothing was sent", async () => {
+      await open("/sap/bc/webdynpro/ztest/token-locked");
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const e = await act({ do: "set", id: "tk_attr_3", value: "ACME*" }).then(
+        () => undefined,
+        (x: Error) => x,
+      );
+      expect((await posts()).posts).toBeGreaterThan(0);
+      expect(e?.message).toBe("The control did not take the typing in time; a request of this action had gone to SAP before. Look again.");
+    });
+
     test("an error page over the app is in the view, and an action on the app is refused at once, not after a click timed out", async () => {
       // Field test 2026-12-16 (Opus, wda-epm-po): a 500 after Go answered "CHANGED 0 of 31 lines"; the next f4 waited
       // 8 s on "<iframe id="--ls-errorFrame"> intercepts pointer events"; a screenshot showed the error.
@@ -556,6 +582,24 @@ describe("a click Playwright cannot make", () => {
     expect(clickFailed(new Error("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator"))).toBe("The control did not take the click in time, so nothing was sent. Look again.");
     expect(clickFailed(new Error("Target page, context or browser has been closed\nmore"))).toBe("Target page, context or browser has been closed");
   });
+  test("a raw input error after a first step went is said in one line, with that step, not as \"nothing was sent\"", async () => {
+    // Review of #325: afterFirst passed Playwright's errors through, and wdaActing then said "so nothing was sent".
+    const raw = (m: string) => () => Promise.reject(new Error(m));
+    const covered = 'locator.click: Timeout 8000ms exceeded.\nCall log:\n  - <div id="urPopupWindowBlockLayer"></div> intercepts pointer events';
+    await expect(afterFirst('its token "*" removed', raw(covered))).rejects.toThrow('its token "*" removed, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.');
+    await expect(afterFirst('its token "*" removed', raw("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting"))).rejects.toThrow('its token "*" removed, but then: The control did not take the typing in time. Look again.');
+    // Not an input's error: as it is.
+    const other = new TypeError("x is not a function");
+    await expect(afterFirst("done", () => Promise.reject(other))).rejects.toBe(other);
+  });
+
+  test("a raw input error after a request of the action went does not say nothing was sent", () => {
+    const said = (m: string) => (inputFailed(new Error(m), true) as Error).message;
+    expect(said("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).toBe("The control did not take the typing in time; a request of this action had gone to SAP before. Look again.");
+    expect(said('click: Timeout 8000ms exceeded.\nCall log:\n  - <iframe id="id1797-frame"></iframe> intercepts pointer events')).toBe("The click did not reach the control: a popup or a menu covers it; a request of this action had gone to SAP before. Look again, and close what is on top first.");
+    expect(said("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).not.toContain("nothing was sent");
+  });
+
   test("after a first click was sent (a menu opened), a failure says so, not that nothing was sent", async () => {
     const fail = () => Promise.reject(new ActionError(clickFailed(new Error("locator.click: Timeout 8000ms exceeded."))));
     await expect(afterFirst("The menu of btn_x was opened", fail)).rejects.toThrow("The menu of btn_x was opened, but then: The control did not take the click in time. Look again.");

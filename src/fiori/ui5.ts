@@ -2721,16 +2721,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
   };
   /**
-   * The filters of the page's filter bars whose label is `label`, in any case and spacing: the fields they draw. A
+   * The filters of the filter bars on screen whose label is `label`, in any case and spacing: the fields they draw. A
    * smart filter bar's filters not in the bar too (only in "Adapt Filters"): a set puts the one it names there (M5
-   * field test: 14 reads of a bar in 11 of 34 Fiori runs, only for the id of such a filter).
+   * field test: 14 reads of a bar in 11 of 34 Fiori runs, only for the id of such a filter). A bar not on screen is
+   * left out: the list report Fiori elements keeps behind its object page has filters of the labels of the object
+   * page's fields (review of #325), as the view's FILTERS line counts only bars on screen.
    */
   const filtersLabelled = (label: string): C[] => {
     const want = norm(label);
     const out: C[] = [];
     if (!want) return out;
     for (const fb of all) {
-      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar")) continue;
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !shownNow(fb)) continue;
       try {
         for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
           if (it.getVisible?.() === false) continue;
@@ -2747,7 +2749,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (!isA(x, "sap.ui.mdc.FilterField") || out.includes(x) || norm(x.getLabel?.() ?? "") !== want) continue;
         for (let p = x.getParent?.(), i = 0; p && i < 8; p = p.getParent?.(), i++)
           if (isA(p, "sap.ui.mdc.FilterBar")) {
-            out.push(x);
+            if (shownNow(p)) out.push(x);
             break;
           }
       } catch {
