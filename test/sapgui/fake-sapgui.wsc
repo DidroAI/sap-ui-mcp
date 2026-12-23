@@ -135,6 +135,23 @@ function control(node, ses, index) {
     };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
+    // As SAP GUI: SelectColumn adds the column to those selected, ClearSelection empties rows and columns. The
+    // collection is made anew each time: a property read cannot run code here.
+    var picked = [];
+    o.SelectedColumns = coll(picked);
+    o.SelectColumn = function (c) {
+      var i, has = false;
+      for (i = 0; i < picked.length; i++) if (picked[i] == c) has = true;
+      if (!has) picked.push(c);
+      o.SelectedColumns = coll(picked);
+      say("SelectColumn " + c + " in");
+    };
+    o.ClearSelection = function () {
+      picked = [];
+      o.SelectedColumns = coll(picked);
+      o.SelectedRows = "";
+      say("ClearSelection at " + o.FirstVisibleRow + " in");
+    };
   }
   if (t) {
     var by = {}, keys = [];

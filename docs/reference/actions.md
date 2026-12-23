@@ -326,6 +326,14 @@ On Fiori, a field that has value help shows `(f4)`. On an input without
 one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
 
+The value help is a popup, and it stays open until a value is chosen or it
+is closed: nothing on the screen behind it runs until then. On SAP GUI and
+Web GUI, the answer to the `f4` names the call that closes it
+(`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
+says so when the value help only shows values and takes no row. On Fiori,
+the answer shows the dialog with its Cancel, and one line for the page
+behind it. The server does not close a value help by itself.
+
 On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
 the entries), and `select` with `value` or `key` is its `combo` with that
 entry: judged and run as `combo`.
@@ -432,6 +440,14 @@ A row that is not on screen is scrolled to first. A row the grid does not
 have is an error that says how many rows it has. Support differs: see the
 table below.
 
+A column selected in SAP GUI for Windows is added to the columns already
+selected, and the grid's Total, Sort and Filter take all of them. From the
+second column on, the answer lists them (`selected now: KWMENG, NETWR`) with
+the call that clears the selection: `select` with `row` and `value: false`,
+which clears the grid's rows and columns. In Web GUI the click on a header
+selects that column alone, and the grid's line shows it
+(`selected columns: NETWR`).
+
 ### toolbar
 
 Presses a button of a control's own toolbar (an ALV grid's, for example).
@@ -495,7 +511,12 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match, as an answer and not an error; nothing is opened. An intent the launchpad cannot open alone opens as its
+  apps that match, as an answer and not an error; nothing is opened. It
+  names the five closest, each once, and says how many there are when it
+  leaves some out: more words narrow the list. An intent the launchpad
+  does not have is answered with the apps that have its words; when none
+  of them is the app, search by words of its title rather than try
+  another intent. An intent the launchpad cannot open alone opens as its
   tile does, with the parameters the tile passes. Only apps the launchpad
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
@@ -551,7 +572,7 @@ part of the app's address after `#`, with parameters if needed.
 | `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
 | `tree` | yes | yes | yes | a UI5 tree's node: expand, collapse; in a Web GUI app inside the launchpad, all | by `row`: expand, collapse, select |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `grid` | `double`, `select`, `cell` with `row` and `col`; `select` with `col` alone selects the column | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
 | `open` | transaction code rewritten to `okcode /n<tcode>`; other apps no | transaction code rewritten to `okcode /n<tcode>`; other apps no | Web Dynpro app in a new tab; transaction code rewritten to `okcode /n<tcode>` | yes (intents, titles, transactions, Web Dynpro via `#Shell-startWDA`) | yes, by application name or `/sap/bc/webdynpro/...` address |
