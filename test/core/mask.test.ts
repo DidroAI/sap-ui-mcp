@@ -242,6 +242,19 @@ describe("Fiori views", () => {
     expect(out).not.toContain("120.00 EUR");
     expect(out).toContain(`row: [ ] 1007 | Example Trading Ltd (CUST-01) | REF-0007 | Open | 03/15/2026 | ${MASKED} | 03/15/2026`);
   });
+
+  test("a label entry of several words names the property Fiori writes without blanks: a chart's data, an open's address and key", () => {
+    const k = new Masker(parseMaskFields('"Purchase Order","Net Value"'));
+    const chart = 'VizFrame #chart1 "Spend": data: Supplier=ACME NetValue=71000; Supplier=Beta NetValue=120';
+    expect(k.text(chart)).toBe(`VizFrame #chart1 "Spend": data: ${MASKED}`);
+    expect(k.chart("chart1")).toBe(true);
+    expect(k.action({ do: "open", app: "#PurchaseOrder-manage?PurchaseOrder=4500000001" }).app).toBe(`#PurchaseOrder-manage?PurchaseOrder=${MASKED}`);
+    expect(k.action({ do: "open", app: "PurchaseOrder", key: { PurchaseOrder: "4500000002" } }).key).toEqual({ PurchaseOrder: MASKED });
+    expect(k.json({ do: "open", app: "#PurchaseOrder-manage?PurchaseOrder=4500000001" }).app).not.toContain("4500000001");
+    // Case does not count either; another word does.
+    expect(k.listedId("NETVALUE")).toBe(true);
+    expect(k.listedId("NetValueText")).toBe(false);
+  });
 });
 
 describe("JSON and actions", () => {
@@ -387,6 +400,44 @@ describe("captions are no values (defect D)", () => {
     const out = m("PurchaseOrderNetAmount").text(poGeneral);
     expect(out).toContain('Title #PurchaseOrderNetAmount::Label "Net Value"');
     expect(out).toContain(`"Net Value": "${MASKED}"`);
+  });
+
+  test("a cell of a classic list or a hit list in the full view is a value: a learned word goes there as in the compact view", () => {
+    const k = m("Description");
+    k.learnView('wnd[0]/usr/txtTVAKT-BEZEI  field  Description = "Returns"  (read-only)');
+    const full = fullView(forAgent(screen("f4")));
+    expect(full).toContain("wnd[1]/usr/lbl[6,5]  label  Returns");
+    const out = k.text(full);
+    expect(out).toContain(`wnd[1]/usr/lbl[6,5]  label  ${MASKED}`);
+    expect(out).not.toContain("Returns");
+    expect(k.text(compact(full))).not.toContain("Returns");
+    // A column heading stays, and a field's own label too.
+    expect(out).toContain("wnd[1]/usr/lbl[6,1]  label  Description");
+    expect(k.text("wnd[0]/usr/lblVBAK-AUGRU  label  Returns")).toBe("wnd[0]/usr/lblVBAK-AUGRU  label  Returns");
+  });
+
+  test("a recording whose pressed target is a list cell or a link: its label is a value", () => {
+    useMasker({ SAP_MASK_FIELDS: "Sold-to Party" });
+    masker().learnView(
+      [
+        'Table #LineItem-innerTable "Sales Orders (2)": columns: Sales Order | Sold-to Party | Net Value (2 rows)',
+        "  ColumnListItem #LineItem-innerTableRow-__clone700 row: [ ] 1007 | Becker | 120.00 EUR {ctx:/SalesOrderManage('1007')}",
+      ].join("\n"),
+    );
+    const on = { transaction: "SalesOrder-manageV2", title: "Manage Sales Orders" };
+    const t = maskTest({
+      format: FORMAT,
+      name: "open customer",
+      recorded: { at: "2026-12-01T10:00:00.000Z", surface: "fiori", system: "XYZ", client: "100", actor: "person" },
+      start: on,
+      variables: {},
+      steps: [
+        { action: { do: "press", id: "__link7-__clone700" }, target: { id: "__link7-__clone700", type: "Link", label: "Becker", ui5: "sap.m.Link" }, on, after: on },
+        { action: { do: "press", id: "wnd[1]/usr/lbl[6,5]" }, target: { id: "wnd[1]/usr/lbl[6,5]", type: "label", label: "Becker" }, on, after: on },
+        { action: { do: "press", id: "wnd[0]/usr/btnBECK" }, target: { id: "wnd[0]/usr/btnBECK", type: "button", label: "Becker" }, on, after: on },
+      ],
+    } as SapTest);
+    expect(t.steps.map((s) => s.target?.label)).toEqual([MASKED, MASKED, "Becker"]);
   });
 
   test("a number in a button or a group is hidden; ids and places in data stay", () => {

@@ -279,8 +279,10 @@ toolbars and status bar; otherwise each field is boxed where SAP GUI says.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;
-- the page draws in a canvas, or has a chart whose data could not be read,
-  so a field cannot be found.
+- the page draws in a canvas, has a chart whose data could not be read, or
+  shows an embedded document (a PDF in a frame, an `<embed>` or an
+  `<object>`, as an output preview or an attachment shows it), so a field
+  cannot be found.
 
 There is none either, with a list or without, when
 

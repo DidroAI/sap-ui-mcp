@@ -242,6 +242,45 @@ test("types a customer", async ({ sap }) => {
     expect(lock.includes("TYPED-4455-Z")).toBe(false);
     expect(fake.acts.some((a) => a.value === "TYPED-4455-Z")).toBe(true);
   }, 20_000);
+
+  test("a check of a listed field that fails: neither the value expected nor the value on screen is written", async () => {
+    const dir = await tmp("sap-mask-expect-");
+    await writeFile(join(dir, "sap.config.json"), JSON.stringify({ expectTimeout: 100, reporter: ["list", "junit", "json"], use: { trace: "always", reset: false } }));
+    // As an exported test checks a listed field: against the value the person gives (SAP_VAR_MASKED).
+    await writeFile(
+      join(dir, "pay.sap.ts"),
+      `import { expect, test } from ${RUNNER};
+test("checks the salary", async ({ sap }) => {
+  await expect(sap.field("wnd[0]/usr/txtQ0008-ANSAL")).toHaveValue(process.env.SAP_VAR_MASKED ?? "");
+});
+test("compares a value read", async ({ sap }) => {
+  expect((await sap.field("wnd[0]/usr/txtQ0008-ANSAL").value()).trim()).toBe(process.env.SAP_VAR_MASKED_2 ?? "");
+});
+test("compares a cell", async ({ sap }) => {
+  expect((await sap.grid("wnd[0]/usr/cntlGRID1/shellcont/shell").row({ PERNR: "1001" }).cell("ANSAL")).trim()).toBe(process.env.SAP_VAR_MASKED_3 ?? "");
+});
+`,
+    );
+    const surface = new FakeSurface("sapgui");
+    const full = ["TRANSACTION PA20  PROGRAM MP000800  SCREEN 2000", 'WINDOW wnd[0]  "Display Basic Pay"', 'wnd[0]/usr/txtQ0008-ANSAL  field  Annual salary = "61.234,56"  (read-only)', "wnd[0]/sbar  status  S: ok"].join("\n");
+    const grid = ["wnd[0]/usr/cntlGRID1/shellcont/shell  grid  2 rows, columns: PERNR=Pers.No. | ANSAL=Annual salary", "  row 0: 1001 | 62.345,67", "  row 1: 1002 | 63.456,78"].join("\n");
+    surface.add({ id: "s1", system: "DEM", client: "100", transaction: "PA20" }, { fullView: full, view: full, lookId: () => grid });
+    const lines: string[] = [];
+    const before = { ...process.env };
+    Object.assign(process.env, { SAP_MASK_FIELDS: "Annual salary", SAP_VAR_MASKED: "58.000,00", SAP_VAR_MASKED_2: "57.111,22", SAP_VAR_MASKED_3: "56.222,33" });
+    try {
+      useMasker(process.env);
+      expect(await testCommand([], { cwd: dir, surfaces: [surface], print: (l) => lines.push(l) })).toBe(1);
+    } finally {
+      for (const k of ["SAP_MASK_FIELDS", "SAP_VAR_MASKED", "SAP_VAR_MASKED_2", "SAP_VAR_MASKED_3"]) if (before[k] === undefined) delete process.env[k];
+      else process.env[k] = before[k];
+    }
+    const written = `${await allText(join(dir, "sap-results"))}\n${lines.join("\n")}`;
+    expect(written).toContain("checks the salary");
+    expect(written).toContain("compares a cell");
+    expect(written).toContain(MASKED);
+    for (const v of ["61.234,56", "58.000,00", "57.111,22", "62.345,67", "56.222,33"]) expect({ v, found: written.includes(v) }).toEqual({ v, found: false });
+  }, 20_000);
 });
 
 describe("replay's sinks", () => {

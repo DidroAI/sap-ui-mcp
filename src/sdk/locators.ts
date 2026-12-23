@@ -3,6 +3,7 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
+import { masker } from "../core/mask.js";
 import { MAX_READ_ROWS } from "../core/reads.js";
 import { SEARCH_ROWS } from "../core/rowsearch.js";
 import type { Action } from "../core/types.js";
@@ -358,8 +359,14 @@ export class GridLocator {
     return (await this.loadedState()).total;
   }
 
-  /** One cell's text, by row (from 0) and column id or title. */
+  /** One cell's text, by row (from 0) and column id or title. A cell of a column SAP_MASK_FIELDS lists is learned: a check of it hides it, and what it is compared with. */
   async cell(row: number, col: string): Promise<string> {
+    const v = await this.cellText(row, col);
+    if (masker().listedCell(this.id, col)) masker().learn(v);
+    return v;
+  }
+
+  private async cellText(row: number, col: string): Promise<string> {
     // A row already on screen is read as it is: asking for a range scrolls, a round trip of seconds on Web GUI.
     let g = await this.loadedState();
     let r = g.rows.find((x) => x.n === row);

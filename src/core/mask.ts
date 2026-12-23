@@ -6,7 +6,8 @@
  *
  * An entry names a field by its DDIC name (`PA0008-BETRG`, or the field alone, `BETRG`), its screen id or
  * handle (`txtQ0008-BET01`, a Fiori id or a part of it between `::`), its label (`Annual Salary`) or a table or
- * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count.
+ * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count: the
+ * label "Net Value" names Fiori's property `NetValue` too.
  *
  * Masking runs on what goes out, never on what the guard reads: a driver's `look` and `assess` are unchanged, so
  * every verdict is the same with and without the list (test/guard/mask.test.ts). The masker:
@@ -155,6 +156,9 @@ const raw = (t: string): Part => ({ t, raw: true });
 export class Masker {
   private readonly exact = new Set<string>();
   private readonly globs: RegExp[] = [];
+  /** The entries without their blanks: a label "Net Value" names the property Fiori writes "NetValue". */
+  private readonly joined = new Set<string>();
+  private readonly joinedGlobs: RegExp[] = [];
   /** Entries that are DDIC names: their field part names a grid column too ("VBAK-NETWR" -> NETWR). */
   private readonly fields = new Set<string>();
   /** Ids seen on a line whose label is listed: an action on them types a listed value. */
@@ -170,9 +174,11 @@ export class Masker {
   private readonly rowTables = new Map<string, Table>();
 
   constructor(readonly entries: readonly string[]) {
+    const glob = (e: string) => new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i");
     for (const e of entries) {
-      if (e.includes("*")) this.globs.push(new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i"));
-      else this.exact.add(e);
+      const j = e.replaceAll(" ", "");
+      if (e.includes("*")) (this.globs.push(glob(e)), this.joinedGlobs.push(glob(j)));
+      else (this.exact.add(e), this.joined.add(j));
       const dash = e.lastIndexOf("-");
       if (dash > 0 && !e.includes(" ")) this.fields.add(e.slice(dash + 1));
     }
@@ -189,8 +195,13 @@ export class Masker {
   }
 
   private hit(name: string): boolean {
-    // "Amount*": a required field's label as some screens write it.
-    return [norm(name), norm(withoutEnd(name.trim(), " :*"))].some((n) => !!n && (this.exact.has(n) || this.globs.some((g) => g.test(n))));
+    // "Amount*": a required field's label as some screens write it. Blanks do not count: "Net Value" is "NetValue".
+    return [norm(name), norm(withoutEnd(name.trim(), " :*"))].some((n) => {
+      if (!n) return false;
+      if (this.exact.has(n) || this.globs.some((g) => g.test(n))) return true;
+      const j = n.replaceAll(" ", "");
+      return this.joined.has(j) || this.joinedGlobs.some((g) => g.test(j));
+    });
   }
 
   /** Does this id or handle name a listed field (by its names, or a label seen beside it)? */
@@ -427,7 +438,9 @@ export class Masker {
       const masked = typeof o.do === "string" || ("id" in o && "value" in o) ? this.action(o) : o;
       const out: Record<string, unknown> = {};
       // Names a person chose (an output called "number") say nothing of what the value is.
-      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) ? "" : k);
+      // The label of a cell, a link or a text is the text it shows: a value.
+      const shown = typeof o.label === "string" && ((typeof o.id === "string" && CELL_END.test(o.id)) || VALUE_TYPE.test(String(o.type ?? "")));
+      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k);
       return out;
     };
     return walk(value) as T;
@@ -552,7 +565,8 @@ export class Masker {
     const colon = type === "label" || type === "text" || type === "textview" || type === "value" ? rest.indexOf(": ") : -1;
     const label = colon > 0 ? rest.slice(0, colon) : "";
     const byLabel = this.listedLabel(label) || this.cellColumn(id);
-    if (!byLabel && !this.listedId(id)) return [place, type === "label" ? (colon > 0 ? val(rest) : cap(rest)) : val(rest)];
+    // A label drawn in a cell ("lbl[6,5]", a classic list's or a hit list's line) is a value; a field's own label names it.
+    if (!byLabel && !this.listedId(id)) return [place, type === "label" && colon < 0 && !CELL_END.test(id) ? cap(rest) : val(rest)];
     const v = colon > 0 ? rest.slice(colon + 2) : rest;
     // "lblVBAK-NETWR  label  Net value": the field's name, not its value (a text drawn in a table's cell is one).
     if (/^icon "/.test(v) || (type === "label" && colon < 0 && !byLabel && isCaption(id) && !this.hit(lastOf(id)))) return [place, cap(rest)];
@@ -908,8 +922,12 @@ const decoded = (s: string): string => {
 };
 
 const lastOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+/** An id of a cell: "lbl[6,5]", "txtX-Y[2,0]". */
+const CELL_END = /\[\d+,\d+\]$/;
 /** A label element of SAP GUI ("lblVBAK-NETWR"), not one drawn in a table's cell ("lblX[2,0]"). */
-const isCaption = (id: string): boolean => /^lbl/.test(lastOf(id)) && !/\[\d+,\d+\]$/.test(id);
+const isCaption = (id: string): boolean => /^lbl/.test(lastOf(id)) && !CELL_END.test(id);
+/** A control whose label is the text it shows: a link, a text (SAP GUI's line types, UI5's control types). */
+const VALUE_TYPE = /^(?:link|text|textview|value)$/i;
 /** A column title without what tells it from its twin: "Description [col 4]", "Description(VBAP-ARKTX)". */
 const bareTitle = (t: string): string => t.replace(/ \[col \d+\]$|\([A-Z0-9_/-]+\)$/, "");
 
