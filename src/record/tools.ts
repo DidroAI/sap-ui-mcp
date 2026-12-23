@@ -173,9 +173,9 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
       description: `Use before performing a task to record a regression test for sap_replay, or to manage recorded tests. Recordings include typed values.`,
       inputSchema: {
         op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. watch: record what the user does by hand (Web GUI, SAP GUI). Use help for operation examples.'),
-        name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
+        name: z.string().optional().describe("the recording's (start, watch, export, assert with accept, code with tidy) or the variable's (variable, capture)"),
         description: z.string().optional().describe("Purpose of the recording or variable."),
-        replace: z.boolean().optional().describe("start, export: write over a file of the same name"),
+        replace: z.boolean().optional().describe("start, watch, export: write over a file of the same name"),
         check: z.enum(["status", "field", "title", "transaction", "text", "visible", "editable", "checked", "statusType", "cell"]).optional(),
         id: z.string().optional().describe("Control ID for a control check or a capture."),
         row: z.union([z.number().int().min(0), z.record(z.string(), z.string())]).optional().describe('cell check: row number now, or its cells {"VBELN":"4711"}'),

@@ -25,8 +25,8 @@ are listed only with `SAP_RECORD_TOOLS=on` in the server's settings
 ([Configuration](../reference/configuration.md#recording-and-files)). The
 CLI's `record` and `replay` work without it.
 
-To record what a person does by hand in Web GUI instead of an agent:
-[Record a person](record-a-person.md).
+To record what a person does by hand in Web GUI or SAP GUI for Windows
+instead of an agent: [Record a person](record-a-person.md).
 
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
@@ -164,6 +164,7 @@ Options:
 | `--junit <file>` | | JUnit XML, one case per step |
 | `--until-write` | | exit code 0 for a PREPARED run (still not a pass), when every file ran |
 | `--verify` | `"from"` + `"verify"` | after the person saved: go on from the PREPARED step ([below](#prepared-replay-up-to-the-write)) |
+| `--from <step>` | `"from"` | start at this step, on the screen as it is; with `--verify`, the step the person did |
 | `--session <ref>` | `"session"` | the session to run on |
 | several files | | run in order on one session, handing variables on |
 | | `"from"`, `"repair"` | resume at a failed step with a repair ([below](#repairing-one-step-and-going-on)) |
@@ -255,8 +256,12 @@ it can hand back a repair for that one step and let the replay go on:
             "place": "after"}}
 ```
 
-`from` resumes at that step on the screen as it is, with the variables the
-failed run ended with. `place` says how the actions relate to the recorded
+`from` resumes at that step on the screen as it is. Without `variables` it
+goes on with the variables the last run of that recording in this server
+ended with, inputs and captures; when the server has none (it restarted),
+the answer asks for `variables` again, which the failed run's `Variables`
+line lists. On the command line give the same `--var` values again.
+`place` says how the actions relate to the recorded
 action: `before` (do them, then the recorded action runs), `instead` (they
 replace it: its control has another id now), `after` (it already ran; they
 complete it: a popup it raised). The other kind of repair is a capture, for
