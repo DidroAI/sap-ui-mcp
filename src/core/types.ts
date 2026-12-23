@@ -230,6 +230,20 @@ export interface LookOptions {
    * A surface that reads anew on every look ignores it.
    */
   fresh?: boolean;
+  /**
+   * With `fresh`: the read the action was judged on, when the judge took it from before (Driver.recall). The screen
+   * read now must be that read, control for control, also in what the view does not say (the control that has the
+   * focus): else NotAsRecalled, and the action is judged again.
+   */
+  recalled?: Recalled;
+}
+
+/**
+ * A whole read of the screen a driver took before, given to the judge of an action with no new read (Driver.recall).
+ * `view`: its compact view. Whose read it is, and the read itself, are the driver's.
+ */
+export interface Recalled {
+  readonly view: string;
 }
 
 /** A live connection to one session. */
@@ -240,6 +254,8 @@ export interface LookOptions {
  */
 export interface AssessOptions {
   writes?: "on" | "off";
+  /** Judge on this read from before (Driver.recall), not on a new one. NotAsRecalled when it is not the driver's last read any more. */
+  recalled?: Recalled;
 }
 
 export interface Driver {
@@ -259,6 +275,13 @@ export interface Driver {
   look(options: LookOptions): Promise<string>;
   /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
   closed?(): string | undefined;
+  /**
+   * SAP GUI scripting, where a read walks every control over COM: the last whole read, for the judge of a call's first
+   * action (server.ts judge), when no step was sent since and the session's facts, taken just now (`refresh`), say the
+   * same screen; undefined otherwise. It asks SAP GUI nothing. An action judged on it runs only once the check right
+   * before the act (`look` with `fresh` and `recalled`) has read the screen whole and found it that very read.
+   */
+  recall?(): Recalled | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
   assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
@@ -387,6 +410,17 @@ export function messageOf(e: unknown): string {
 /** An action that could not run: the message is meant for the model. */
 export class ActionError extends Error {
   override name = "ActionError";
+}
+
+/**
+ * The screen is not the read an action was judged on (Driver.recall), or that read is not the last one any more.
+ * Nothing was sent. The server judges the action again on a new read; the message is for a caller that does not.
+ */
+export class NotAsRecalled extends ActionError {
+  override name = "NotAsRecalled";
+  constructor() {
+    super("The screen is not the one this action was judged on, so nothing was sent. Look at the screen (sap_look), then send the action again.");
+  }
 }
 
 /**
