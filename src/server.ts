@@ -38,6 +38,7 @@ import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record
 import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
 import { MASKED, type Masker, maskResult, setMasker, SHOT_LIMIT, useMasker } from "./core/mask.js";
+import { withRowTitles } from "./core/row-titles.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { libraryWriter, panelRecorder } from "./record/panel.js";
@@ -384,14 +385,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     { instructions: instructions(policy, !!systems, logon, recordTools) });
   // Every answer goes through the masker once the tool is done: the guard decided on what SAP showed, the agent reads
   // the listed values as [masked] (SAP_MASK_FIELDS, core/mask.ts). Without a list this changes nothing.
-  if (masked.on) {
+  // Then, as the last step, each ALV grid gets its titles under its line (core/row-titles.ts): after the masker,
+  // which takes a grid's rows right under its line.
+  {
     const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
     (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
       register(name, config, async (...a: unknown[]) => {
         const r = (await cb(...a)) as CallToolResult;
+        if (!masked.on) return withRowTitles(r);
         // What the call typed into a listed field, refused or not, before its answer repeats it.
         masked.json(a[0]);
-        return maskResult(masked, r);
+        return withRowTitles(maskResult(masked, r));
       });
   }
   // The extension's side panel learns who the agent is once the client said its name.
