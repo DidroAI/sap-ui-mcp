@@ -23,7 +23,7 @@ import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type DoctorCheck, type Driver, type LookOptions, NotAsRecalled, type ObservedStep, type PersonWatcher, type Recalled, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
@@ -74,6 +74,29 @@ export function sameScreen(facts: SessionFacts, read: Screen): boolean {
 }
 
 /**
+ * Whether two reads of the screen are the same, control for control and fact for fact: every window, control, text,
+ * tick and row, the active window and the control that has the focus. The order of an object's keys does not count.
+ */
+export function sameRead(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameRead(x, b[i]));
+  const of = (o: object) => o as Record<string, unknown>;
+  const keys = (o: object) => Object.keys(o).filter((k) => of(o)[k] !== undefined);
+  const ka = keys(a);
+  return ka.length === keys(b).length && ka.every((k) => sameRead(of(a)[k], of(b)[k]));
+}
+
+/** A whole read given to the judge of an action with no new read (Driver.recall): the read stays with the driver that took it. */
+class Recall implements Recalled {
+  constructor(
+    readonly view: string,
+    readonly screen: Screen,
+    readonly by: object,
+  ) {}
+}
+
+/**
  * Whether the watch's own read ran out of time while SAP GUI showed its scripting notice: the watch of this step then
  * goes quiet (the step itself goes on). A new watch host would attach again, and SAP GUI would ask the person again.
  */
@@ -115,6 +138,8 @@ export interface SapguiOptions {
   watchMs?: { first: number; every: number };
   /** The host of a person's recording: a new one for each, closed once it stopped. Default: a PowerShell host. Tests pass a fake. */
   recordTransport?: () => Transport;
+  /** false: no read from before is given to a judge (Driver.recall), so every judgement reads the screen itself. Tests. */
+  recall?: boolean;
 }
 
 /** An action in a session SAP GUI records for a person: its recorder would write the step down as theirs (person.ts). */
@@ -428,9 +453,10 @@ class SapguiDriver implements Driver {
   private sid: string;
   /**
    * The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between);
-   * `sent`: the count of steps sent to SAP GUI before it was read.
+   * `sent`: the count of steps sent to SAP GUI before it was read; `told`: when the session's facts (refresh) last
+   * said this very screen, with no step sent since it was read.
    */
-  private last: { at: number; screen: Screen; typed?: boolean; sent: number } | undefined;
+  private last: { at: number; screen: Screen; typed?: boolean; sent: number; told?: number } | undefined;
   /** Every step sent to SAP GUI (send: an action, a scroll, a debugger step), answered or not: a read before one is old. */
   private sent = 0;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
@@ -465,6 +491,8 @@ class SapguiDriver implements Driver {
     private writesOff = false,
     /** The hosts of person recordings, and the sessions they record. */
     private person: PersonHosts = { open: () => host, close: async () => {}, recorded: new Map() },
+    /** Whether the last read may serve the judge of an action (recall). */
+    private recalls = true,
   ) {
     this.info = info;
     this.sid = info.id.slice(PREFIX.length);
@@ -767,7 +795,38 @@ class SapguiDriver implements Driver {
     this.blocked = blockingBox(facts.boxes, facts.connectionString, facts.windows);
     if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
     this.info = sessionInfo(facts, this.info.where);
+    // Whether SAP GUI says the screen last read, now (recall): known with the facts every judgement begins with.
+    const last = this.last;
+    if (last && last.sent === this.sent && sameScreen(facts, last.screen)) last.told = Date.now();
+    else if (last) delete last.told;
     return this.info;
+  }
+
+  /**
+   * The last whole read, for the judge of a call's first action: no step was sent since it, it is no read with what a
+   * "set" changed, no box blocks the session, and the session's facts taken a moment ago (refresh) say that screen,
+   * not busy. A model's turn passed since that read, so anything may have changed on the screen: the action runs only
+   * once the check right before the act has read the screen whole and found it this very read (lookScreen). The
+   * debugger's screens are read each time: the program moves under them.
+   */
+  recall(): Recalled | undefined {
+    const last = this.last;
+    if (!this.recalls || !last || last.typed || last.sent !== this.sent || this.blocked || this.stopNote || isDebugger(last.screen)) return undefined;
+    if (last.told === undefined || Date.now() - last.told >= SAME_MS) return undefined;
+    return new Recall(this.agentView(last.screen), last.screen, this);
+  }
+
+  /** The read a judge took from before, as this driver gave it; `last`: only while it is still the last read, with no step sent since. */
+  private recalledRead(r: Recalled, last: boolean): Screen {
+    if (!(r instanceof Recall) || r.by !== this) throw new NotAsRecalled();
+    if (last && (this.last?.screen !== r.screen || this.last.sent !== this.sent)) throw new NotAsRecalled();
+    return r.screen;
+  }
+
+  /** The compact view of a read: what SAP GUI adds around the transaction is left out (forAgent). */
+  private agentView(screen: Screen): string {
+    const agent = forAgent(screen);
+    return compact(fullView(agent), { identity: sapguiIdentity(screen, this.info, mainScreen(screen, this.main)), shown: shownTexts(agent) });
   }
 
   closed(): string | undefined {
@@ -788,7 +847,15 @@ class SapguiDriver implements Driver {
    * come ms after a read: each read walks every control over COM. Never for `fresh`, the check right before an action
    * (server.ts actAsJudged): info says no tick, button or field, and that check must see them.
    */
-  private async lookScreen(fresh = false): Promise<Screen> {
+  private async lookScreen(fresh = false, recalled?: Recalled): Promise<Screen> {
+    // The check of an action judged on a read from before (recall): the screen is read whole, and it must be that
+    // read in everything, also in what no view says (the control that has the focus, which Enter presses).
+    if (fresh && recalled) {
+      const judged = this.recalledRead(recalled, false);
+      const now = await this.screen();
+      if (!sameRead(judged, now)) throw new NotAsRecalled();
+      return now;
+    }
     const last = this.last;
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
     if (last?.typed === true) return this.screen(true);
@@ -808,8 +875,8 @@ class SapguiDriver implements Driver {
 
   async look(options: LookOptions): Promise<string> {
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
-    const screen = await this.lookScreen(options.fresh === true).catch((e: unknown) => {
-      if (!options.id && e instanceof ActionError && this.debug.idle.has(this.sid)) return e.message;
+    const screen = await this.lookScreen(options.fresh === true, options.recalled).catch((e: unknown) => {
+      if (!options.id && e instanceof ActionError && !(e instanceof NotAsRecalled) && this.debug.idle.has(this.sid)) return e.message;
       throw e;
     });
     if (typeof screen === "string") return screen;
@@ -820,8 +887,7 @@ class SapguiDriver implements Driver {
       this.stopNote = undefined;
       const said = (view: string) => (note ? `${note}\n${view}` : view);
       if (!options.compact) return said(full);
-      const agent = forAgent(screen);
-      return said(compact(fullView(agent), { identity: sapguiIdentity(screen, this.info, mainScreen(screen, this.main)), shown: shownTexts(agent) }));
+      return said(this.agentView(screen));
     }
     const target = this.strict(screen, options.id);
     const missing = () => new ActionError(`No control "${options.id}" on this screen. Use an id from sap_look (the screen may have changed).`);
@@ -978,9 +1044,10 @@ class SapguiDriver implements Driver {
   /** Which popups a value help (F4) opened: judged in `assess`, told each act (core/value-help.ts). */
   private readonly valueHelp = new ValueHelpTrail();
 
-  async assess(action: Action): Promise<Assessment> {
+  async assess(action: Action, options?: AssessOptions): Promise<Assessment> {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
-    const read = await this.screen(true);
+    // The read a judge took from before (recall) is judged as it is: the check before the act reads the screen.
+    const read = options?.recalled ? this.recalledRead(options.recalled, true) : await this.screen(true);
     // The active popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
     const active = read.activeWindow && read.activeWindow !== "wnd[0]" ? read.activeWindow : undefined;
     const top = active ? { window: Number(/\[(\d+)\]/.exec(active)?.[1] ?? 0), title: read.windows.find((w) => w.id === active)?.title ?? "" } : undefined;
@@ -1713,7 +1780,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session), person);
+      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session), person, options.recall !== false);
     },
     async doctor() {
       if (!windows)

@@ -539,6 +539,14 @@ writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.
 
+In SAP GUI for Windows a read asks SAP GUI for every control, so the first
+action of a call is judged on the screen the server read last (the answer
+of the call before), when the server has sent nothing since. The read right
+before the action must then find that very screen, control for control,
+and the same control with the focus: Enter presses a button that has it.
+If anything differs, nothing is sent on that judgement, and the action is
+judged again on the screen as it is now.
+
 ## The agent prepares, you save
 
 With `SAP_WRITE=off`, the agent can do everything up to the step that
