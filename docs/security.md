@@ -181,8 +181,10 @@ SAP_MASK_FIELDS=PA0008-BETRG,Q0008-BET*,BNKA-IBAN,"Annual Salary"
 An entry names a field by its DDIC name (`PA0008-BETRG`, or the field
 alone, `BETRG`), its screen id or the handle the view shows, its label, or
 a table or grid column (title or id). `*` matches any characters. Case
-and spaces do not count. Press F1 on a field, then Technical Information,
-to read its DDIC name.
+and spaces do not count: the label `Net Value` names the Fiori property
+`NetValue` too. A blank next to `*` does count: `Net *` names `Net Price`,
+not `Network`. Press F1 on a field, then Technical Information, to read
+its DDIC name.
 
 The server still reads the screen as SAP shows it, and the guard judges
 that: masking runs on what goes out, after the verdict. With the list and
@@ -204,7 +206,7 @@ with a list or without.
 
 | Sink | With `SAP_MASK_FIELDS` |
 | --- | --- |
-| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked |
+| Tool answers, text and `structuredContent`, and a batch's progress notifications | masked; code (a `sap_library` source, a `sap_record` code draft or export) in its strings, comments, regular expressions and numbers, so it still reads as code |
 | Agent CLI: what it prints, `.sap-gui/screens` files | masked |
 | Ledger | masked |
 | Side panel activity | masked |
@@ -213,7 +215,7 @@ with a list or without.
 | `sap_history` and history evidence (`.actions.json`) | masked |
 | Workflow locks | masked |
 | Test reports (list output, JUnit, `results.json`, `index.html`), `replay` output and `--junit` | masked |
-| Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value |
+| Exports (Cloud ALM, Gherkin, VBS, Playwright, SAP test) | masked: the script asks for each hidden value; a row named only by a hidden cell stops with the replay's error |
 | Workflow worker | gets `SAP_MASK_FIELDS`, so what it writes is masked |
 | `sap_screenshot`, CLI `screenshot`, SDK `screenshot()` | listed fields and their values boxed black, or no picture: see [Screenshots](#screenshots) |
 | Downloads, DIAG captures | not masked: SAP's own files and raw traffic |
@@ -250,9 +252,15 @@ with a list or without.
 - A Fiori binding path (`{ctx:...}`) is no name to list; secrets by name are
   not covered.
 - SDK code that reads a field gets its value (the script is the user's own);
-  what the runner writes from it is masked.
+  what the runner writes from it is masked, and so is the value a failed
+  check of a listed field expected.
 - A listed value that equals other text on the screen hides that text too,
   and a row whose cells cannot be told apart is hidden whole.
+- In code, a value is not hidden in a name (`const order4711`), nor a
+  one-word value without a digit beside `_` or `$` (`test` in
+  `calm_create_test_case`). An export hides no one-word value without a
+  digit (it can be a word of the code: `test`) and no number (a timeout):
+  every value of the recording is a variable there.
 
 ### Screenshots
 
@@ -279,8 +287,10 @@ toolbars and status bar; otherwise each field is boxed where SAP GUI says.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;
-- the page draws in a canvas, or has a chart whose data could not be read,
-  so a field cannot be found.
+- the page draws in a canvas, has a chart whose data could not be read, or
+  shows an embedded document (a PDF in a frame, an `<embed>` or an
+  `<object>`, as an output preview or an attachment shows it), so a field
+  cannot be found.
 
 There is none either, with a list or without, when
 

@@ -13,6 +13,7 @@
  */
 import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
+import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -69,6 +70,9 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
   // A row of an ALV grid named by its cells: found by them (RowOf), not by its recorded number.
   const id0 = fullId(s);
   if (s.row && id0 && isShell(id0) && s.row.table === id0 && (a.do === "grid" || a.do === "select" || a.do === "set")) {
+    // A cell the recording does not keep names no row: the replay's error, not a search for "[masked]".
+    const hidden = hiddenCells(s.row.key);
+    if (hidden.length) return [`Fail ${n}, ${vbsText(hiddenCellsError(hidden))}`];
     const o = find(id0, known);
     const row = `RowOf(${n}, ${o}, ${keyArrays(s.row.key, known)})`;
     const col = vbsString(String(a.col ?? ""), known);
@@ -365,6 +369,11 @@ export function exportVbs(test: SapTest): string {
       if (a) known.add(c.var);
     }
     for (const c of s.expect ?? []) {
+      const hidden = c.check === "cell" && isShell(c.id ?? "") ? hiddenCells(c.row ?? {}) : [];
+      if (hidden.length) {
+        out.push(`Fail ${n}, ${vbsText(hiddenCellsError(hidden))}`);
+        continue;
+      }
       const a = actual(c, known, n);
       const name = c.check === "field" || c.check === "visible" || c.check === "editable" || c.check === "checked" ? `${c.label ?? c.id ?? "field"}${c.check === "field" ? "" : ` ${c.check}`}` : c.check === "cell" ? `column ${c.col ?? ""}` : c.check;
       out.push(a ? `Expect ${n}, ${vbsString(name, known)}, ${a}, ${vbsText(c.op)}, ${vbsString(c.value, known)}` : oneLine(`' TODO: check not exported (${c.check} ${c.op} "${c.value}"): SAP GUI scripting has no equivalent, or the id is not a full id`));

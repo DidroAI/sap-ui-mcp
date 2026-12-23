@@ -455,6 +455,29 @@ describe("browser tabs: when boxing is not possible", () => {
     await expect(maskedShot(fakePage([boom]), async () => white(4, 4), by())).rejects.toThrow(FRAME_REFUSAL);
     expect(decodePng(await maskedShot(fakePage([boom], true), async () => white(4, 4), by())).width).toBe(4);
   });
+  test("a label entry of several words boxes a Fiori chart, field and column by the property written without blanks", async () => {
+    const m = by('"Purchase Order","Net Value"', 'VizFrame #chart1 "Spend": data: Supplier=ACME NetValue=71000');
+    const at = (x: number) => ({ labels: [], secret: false, x, y: 1, w: 2, h: 2 });
+    const page = fakePage([
+      () => ({
+        items: [
+          { ...at(1), ids: ["chart1"], column: false, chart: "ui5" },
+          { ...at(5), ids: ["fe::ObjectPage::FieldGroup::PurchaseOrder::Field"], column: false },
+          { ...at(9), ids: [], column: true, labels: ["NetValue"] },
+          { ...at(13), ids: ["Supplier"], column: false },
+        ],
+        texts: [],
+        groups: [],
+        canvas: 0,
+        vw: 20,
+        vh: 10,
+        dpr: 1,
+        pinched: false,
+      }),
+    ]);
+    expect((await maskBoxes(page, m)).boxes.map((b) => b.x + 1)).toEqual([1, 5, 9]);
+  });
+
   test("a canvas with a list: no picture; without a list the picture comes", async () => {
     const canvas = () => fakePage([() => ({ items: [], texts: [], groups: [], canvas: 1, vw: 4, vh: 4, dpr: 1, pinched: false })]);
     await expect(maskedShot(canvas(), async () => white(4, 4), by("IBAN"))).rejects.toThrow(CANVAS_REFUSAL);
@@ -757,6 +780,65 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: boxes from the DOM, in 
       await s.done();
     }
   }, 20_000);
+
+  test("a PDF in an iframe, an <embed> or an <object> (an output preview) with a list: refused; the page without it is boxed", async () => {
+    // A PDF of one line that prints the listed value: its viewer draws it where no element of the page holds it.
+    const pdf = (text: string): Buffer => {
+      const stream = `BT /F1 36 Tf 20 60 Td (${text}) Tj ET`;
+      const objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 150] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      ];
+      let out = "%PDF-1.4\n";
+      const offsets = objs.map((o, i) => {
+        const at = out.length;
+        out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+        return at;
+      });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      return Buffer.from(out, "latin1");
+    };
+    const field = `<p style="margin:0;padding:10px">Net Value: <input id="NetValue" aria-label="Net Value" value="4711.00" style="width:100px;height:20px;border:0;background:#0f0"></p>`;
+    const style = `style="width:400px;height:200px;border:0"`;
+    const pages: Record<string, string> = {
+      "/iframe": `${field}<iframe src="/doc.pdf" ${style}></iframe>`,
+      "/embed": `${field}<embed src="/doc.pdf" type="application/pdf" ${style}>`,
+      "/object": `${field}<object data="/doc.pdf" type="application/pdf" ${style}></object>`,
+      "/plain": `${field}<div ${style}></div>`,
+    };
+    const { createServer: http } = await import("node:http");
+    const server = http((req, res) => {
+      if (req.url === "/doc.pdf") return void res.writeHead(200, { "content-type": "application/pdf" }).end(pdf("4711.00"));
+      const html = pages[req.url ?? ""];
+      if (!html) return void res.writeHead(404).end();
+      res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body style="margin:0">${html}</body>`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const { context, page } = await openTestPage({ viewport: { width: 500, height: 300 } });
+    try {
+      const list = by("Net Value", 'Input #NetValue "Net Value": "4711.00"');
+      for (const path of ["/iframe", "/embed", "/object"]) {
+        await page.goto(`${base}${path}`);
+        // The viewer's frames come after the page's load.
+        await page.waitForTimeout(800);
+        expect(await maskedScreenshotTab(page, undefined, list).then(() => `${path}: a picture`, (e: Error) => e.message)).toBe(CANVAS_REFUSAL);
+        // Without a list: the picture.
+        expect(decodePng(await maskedScreenshotTab(page, undefined, by())).width).toBe(500);
+      }
+      await page.goto(`${base}/plain`);
+      const out = decodePng(await maskedScreenshotTab(page, undefined, list));
+      const box = await page.locator("#NetValue").boundingBox();
+      expect(pixel(out, Math.round(box!.x + box!.width / 2), Math.round(box!.y + box!.height / 2))).toEqual(BLACK);
+    } finally {
+      await context.close();
+      server.close();
+    }
+  }, 30_000);
 
   test("a dialog that a listed word names is not boxed whole", async () => {
     const s = await shot(`<div role="dialog" aria-label="Supplier" style="width:300px;height:100px"><span id="x">Pick one</span></div>`, "Supplier");

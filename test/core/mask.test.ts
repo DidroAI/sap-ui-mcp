@@ -6,12 +6,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
-import { MASKED, Masker, idNames, masker, parseMaskFields, resetMasker, useMasker } from "../../src/core/mask.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { asSource, MASKED, Masker, idNames, masker, maskResult, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
-import { FORMAT, inputsOf, maskTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/record/format.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
 import { orderItems, purchaseOrder } from "../diag/scenarios.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -242,6 +244,34 @@ describe("Fiori views", () => {
     expect(out).not.toContain("120.00 EUR");
     expect(out).toContain(`row: [ ] 1007 | Example Trading Ltd (CUST-01) | REF-0007 | Open | 03/15/2026 | ${MASKED} | 03/15/2026`);
   });
+
+  test("a label entry of several words names the property Fiori writes without blanks: a chart's data, an open's address and key", () => {
+    const k = new Masker(parseMaskFields('"Purchase Order","Net Value"'));
+    const chart = 'VizFrame #chart1 "Spend": data: Supplier=ACME NetValue=71000; Supplier=Beta NetValue=120';
+    expect(k.text(chart)).toBe(`VizFrame #chart1 "Spend": data: ${MASKED}`);
+    expect(k.chart("chart1")).toBe(true);
+    expect(k.action({ do: "open", app: "#PurchaseOrder-manage?PurchaseOrder=4500000001" }).app).toBe(`#PurchaseOrder-manage?PurchaseOrder=${MASKED}`);
+    expect(k.action({ do: "open", app: "PurchaseOrder", key: { PurchaseOrder: "4500000002" } }).key).toEqual({ PurchaseOrder: MASKED });
+    expect(k.json({ do: "open", app: "#PurchaseOrder-manage?PurchaseOrder=4500000001" }).app).not.toContain("4500000001");
+    // Case does not count either; another word does.
+    expect(k.listedId("NETVALUE")).toBe(true);
+    expect(k.listedId("NetValueText")).toBe(false);
+  });
+
+  test("a blank next to a * stays: a pattern matches as written, not every Fiori Value or every word that starts so", () => {
+    const k = (e: string) => new Masker(parseMaskFields(e));
+    for (const [entry, yes, no] of [
+      ['"* Value"', ["Net Value", "Gross Value"], ["PurchaseOrderNetAmount::Value", "Supplier::Value", "Value", "NetValue"]],
+      ['"Net *"', ["Net Value", "Net Price"], ["Network", "Netherlands"]],
+      ['"Tax *"', ["Tax Code"], ["Taxonomy", "TaxCode"]],
+      // Blanks between two letters still go: "Net Val*" is "NetVal*" too.
+      ['"Net Val*"', ["Net Value", "NetValue", "Net Valuation"], ["Network", "Net"]],
+    ] as const) {
+      const m = k(entry);
+      expect({ entry, yes: yes.filter((n) => m.listedLabel(n) || m.listedId(n)) }).toEqual({ entry, yes: [...yes] });
+      expect({ entry, no: no.filter((n) => m.listedLabel(n) || m.listedId(n)) }).toEqual({ entry, no: [] });
+    }
+  });
 });
 
 describe("JSON and actions", () => {
@@ -387,6 +417,44 @@ describe("captions are no values (defect D)", () => {
     const out = m("PurchaseOrderNetAmount").text(poGeneral);
     expect(out).toContain('Title #PurchaseOrderNetAmount::Label "Net Value"');
     expect(out).toContain(`"Net Value": "${MASKED}"`);
+  });
+
+  test("a cell of a classic list or a hit list in the full view is a value: a learned word goes there as in the compact view", () => {
+    const k = m("Description");
+    k.learnView('wnd[0]/usr/txtTVAKT-BEZEI  field  Description = "Returns"  (read-only)');
+    const full = fullView(forAgent(screen("f4")));
+    expect(full).toContain("wnd[1]/usr/lbl[6,5]  label  Returns");
+    const out = k.text(full);
+    expect(out).toContain(`wnd[1]/usr/lbl[6,5]  label  ${MASKED}`);
+    expect(out).not.toContain("Returns");
+    expect(k.text(compact(full))).not.toContain("Returns");
+    // A column heading stays, and a field's own label too.
+    expect(out).toContain("wnd[1]/usr/lbl[6,1]  label  Description");
+    expect(k.text("wnd[0]/usr/lblVBAK-AUGRU  label  Returns")).toBe("wnd[0]/usr/lblVBAK-AUGRU  label  Returns");
+  });
+
+  test("a recording whose pressed target is a list cell or a link: its label is a value", () => {
+    useMasker({ SAP_MASK_FIELDS: "Sold-to Party" });
+    masker().learnView(
+      [
+        'Table #LineItem-innerTable "Sales Orders (2)": columns: Sales Order | Sold-to Party | Net Value (2 rows)',
+        "  ColumnListItem #LineItem-innerTableRow-__clone700 row: [ ] 1007 | Becker | 120.00 EUR {ctx:/SalesOrderManage('1007')}",
+      ].join("\n"),
+    );
+    const on = { transaction: "SalesOrder-manageV2", title: "Manage Sales Orders" };
+    const t = maskTest({
+      format: FORMAT,
+      name: "open customer",
+      recorded: { at: "2026-12-01T10:00:00.000Z", surface: "fiori", system: "XYZ", client: "100", actor: "person" },
+      start: on,
+      variables: {},
+      steps: [
+        { action: { do: "press", id: "__link7-__clone700" }, target: { id: "__link7-__clone700", type: "Link", label: "Becker", ui5: "sap.m.Link" }, on, after: on },
+        { action: { do: "press", id: "wnd[1]/usr/lbl[6,5]" }, target: { id: "wnd[1]/usr/lbl[6,5]", type: "label", label: "Becker" }, on, after: on },
+        { action: { do: "press", id: "wnd[0]/usr/btnBECK" }, target: { id: "wnd[0]/usr/btnBECK", type: "button", label: "Becker" }, on, after: on },
+      ],
+    } as SapTest);
+    expect(t.steps.map((s) => s.target?.label)).toEqual([MASKED, MASKED, "Becker"]);
   });
 
   test("a number in a button or a group is hidden; ids and places in data stay", () => {
@@ -567,6 +635,141 @@ describe("the placeholder is never a value (defect C)", () => {
       const { text } = exportTest(old("812,40"), to);
       expect({ to, held: /812,40|\[masked\]/.test(text) }).toEqual({ to, held: false });
     }
+  });
+});
+
+describe("generated code (maskCode)", () => {
+  const file = join(import.meta.dir, "../../examples/recorded-test/va03-display-order.saptest.json");
+
+  test("an export differs from the unmasked one only where the recording's own values stand; the sap-ts export type-checks", async () => {
+    const recorded = readFileSync(file, "utf8");
+    const t = parseTest(recorded);
+    setMasker(new Masker([]));
+    const plain = Object.fromEntries(TARGET_NAMES.map((to) => [to, exportTest(structuredClone(t), to).text]));
+    const learned = ["300", "test", "Error", "100"];
+    // A list that names no field of the recording: the values are learned from other screens.
+    const k = new Masker(parseMaskFields("PA0008-BETRG"));
+    for (const v of learned) k.learn(v);
+    setMasker(k);
+    // The recording's own values: what it holds, not the name of its format.
+    const word = (v: string) => new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
+    const own = learned.filter((v) => word(v).test(JSON.stringify({ ...JSON.parse(recorded), format: "" })));
+    expect(own).toEqual(["100"]);
+    for (const to of TARGET_NAMES) {
+      const out = exportTest(structuredClone(t), to).text.split("\n");
+      const was = (plain[to] as string).split("\n");
+      expect({ to, lines: out.length }).toEqual({ to, lines: was.length });
+      for (const [i, line] of out.entries()) {
+        const before = was[i] as string;
+        if (line !== before) expect({ to, line }).toEqual({ to, line: own.reduce((s, v) => s.replace(word(v), MASKED), before) });
+      }
+    }
+    const { workflowTypeProblems } = await import("../../src/record/workflow-types.js");
+    expect(await workflowTypeProblems(exportTest(structuredClone(t), "sap-ts").text)).toEqual([]);
+  }, 30_000);
+
+  test("learned values go in strings, comments and regular expressions, never in names or import paths; a value typed into a listed field goes", () => {
+    const k = m("Pay scale type");
+    k.learnView('ctxtP0008-TRFAR  field  Pay scale type = "01"  (read-only)');
+    for (const v of ["test", "300", "Becker"]) k.learn(v);
+    const src = [
+      'import { expect, test } from "sap-ui-automation/test";',
+      "// a note on Becker",
+      'test("Becker 300", async ({ sap }) => {',
+      "  await page.waitForTimeout(300);",
+      '  await sap.set("ctxtP0008-TRFAR", "01");',
+      "  const re = /['\"]test['\"]/;",
+      "  await sap.set(\"txtNAME\", `${vars.test} Becker`); /* test */",
+      "  const test_case = 'calm_create_test_case';",
+      "  const n = 300 / 3, m = 300.5;",
+      "});",
+    ].join("\n");
+    // Code a person or the agent wrote (a saved workflow, a code draft): a number may be a value too.
+    expect(k.maskCode(src).split("\n")).toEqual([
+      'import { expect, test } from "sap-ui-automation/test";',
+      `// a note on ${MASKED}`,
+      `test("${MASKED} ${MASKED}", async ({ sap }) => {`,
+      `  await page.waitForTimeout(${MASKED});`,
+      `  await sap.set("ctxtP0008-TRFAR", "${MASKED}");`,
+      `  const re = /['"]${MASKED}['"]/;`,
+      `  await sap.set("txtNAME", \`\${vars.test} ${MASKED}\`); /* ${MASKED} */`,
+      "  const test_case = 'calm_create_test_case';",
+      `  const n = ${MASKED} / 3, m = ${MASKED}.5;`,
+      "});",
+    ]);
+    // Code generated from a recording maskTest masked: its numbers are its own (a timeout), and a one-word value is
+    // a word of its template.
+    const generated = k.maskCode(src, "ts", true).split("\n");
+    expect(generated[3]).toBe("  await page.waitForTimeout(300);");
+    expect(generated[2]).toBe(`test("Becker ${MASKED}", async ({ sap }) => {`);
+    // VBScript and JSON: their own strings and comments.
+    expect(k.maskCode('\' Becker\nsession.findById("wnd[0]").text = "say ""Becker"""\nIf x = 300 Then', "vbs")).toBe(`' ${MASKED}\nsession.findById("wnd[0]").text = "say ""${MASKED}"""\nIf x = ${MASKED} Then`);
+    expect(k.maskCode('\' Becker\nIf x = 300 Then', "vbs", true)).toBe("' Becker\nIf x = 300 Then");
+    expect(k.maskCode('{ "test": 300, "title": "Becker \\"300\\"" }', "json", true)).toBe(`{ "test": 300, "title": "Becker \\"${MASKED}\\"" }`);
+  });
+
+  test("a value with a digit or a blank is a word of its own next to _ in a string; a one-word value is not", () => {
+    const k = m("ZORD-KUNNR");
+    for (const v of ["CUST-7781-X", "4711", "61234", "test"]) k.learn(v);
+    const src = [
+      'await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue(/^CUST-7781-X$/);',
+      'test("order_4711 check", async () => {});',
+      'await sap.download("report_4711.pdf");',
+      "const s = `id_CUST-7781-X`; // ticket_4711",
+      "expect(v).toBe(61234);",
+      "expect(v).toMatch(/^61234$/i);",
+      "const order_4711 = 'calm_create_test_case';",
+      'await expect(sap).toHaveTitle(/Display Standard Order 4711/);',
+    ].join("\n");
+    for (const generated of [false, true])
+      expect({ generated, out: k.maskCode(src, "ts", generated).split("\n") }).toEqual({
+        generated,
+        out: [
+          `await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue(/^${MASKED}$/);`,
+          `test("order_${MASKED} check", async () => {});`,
+          `await sap.download("report_${MASKED}.pdf");`,
+          `const s = \`id_${MASKED}\`; // ticket_${MASKED}`,
+          `expect(v).toBe(${generated ? "61234" : MASKED});`,
+          `expect(v).toMatch(/^${MASKED}$/i);`,
+          "const order_4711 = 'calm_create_test_case';",
+          `await expect(sap).toHaveTitle(/Display Standard Order ${MASKED}/);`,
+        ],
+      });
+    // A regular expression still compiles with the placeholder in it.
+    expect(new RegExp(`^${MASKED}$`).test("m")).toBe(true);
+    // A division is no regular expression: what follows is code.
+    expect(k.maskCode("const x = a / 4711 / b;")).toBe(`const x = a / ${MASKED} / b;`);
+    expect(k.maskCode("const x = a / 4711 / b;", "ts", true)).toBe("const x = a / 4711 / b;");
+  });
+
+  test("a hidden value typed as a number is a variable too: an export keeps its numbers, so it is not one of them", () => {
+    const k = new Masker(parseMaskFields("PA0008-BETRG"));
+    k.learn("61234");
+    setMasker(k);
+    const on = { transaction: "PA30", title: "Maintain HR Master Data" };
+    const t = maskTest({
+      format: FORMAT,
+      name: "pay",
+      recorded: { at: "2026-12-01T10:00:00.000Z", surface: "sapgui", system: "XYZ", client: "100", actor: "agent" },
+      start: on,
+      variables: {},
+      steps: [{ action: { do: "set", id: "wnd[0]/usr/txtQ0008-QTY", value: 61234 }, on, after: on }],
+    } as SapTest);
+    expect(t.steps[0]?.action?.value).toBe("${masked}");
+    for (const to of TARGET_NAMES) expect({ to, leaks: exportTest(structuredClone(t), to).text.includes("61234") }).toEqual({ to, leaks: false });
+  });
+
+  test("a tool's answer marked as source is masked as code of its language, any other text as text", () => {
+    const k = m("X");
+    k.learn("test");
+    k.learn("4711");
+    const src = 'import { test } from "sap-ui-automation/test";\ntest("test", async () => {});';
+    const r = maskResult(k, { content: [asSource({ type: "text", text: src }), { type: "text", text: src }] });
+    expect((r.content as { text: string }[]).map((c) => c.text)).toEqual([`import { test } from "sap-ui-automation/test";\ntest("${MASKED}", async () => {});`, k.text(src)]);
+    // VBScript: ' is a comment, not a string; generated: its numbers stay.
+    const vbs = "' a test of 4711\nsession.findById(\"wnd[0]\").sendVKey 4711";
+    const v = maskResult(k, { content: [asSource({ type: "text", text: vbs }, "vbs", true)] });
+    expect((v.content as { text: string }[])[0]?.text).toBe(`' a test of ${MASKED}\nsession.findById("wnd[0]").sendVKey 4711`);
   });
 });
 

@@ -128,7 +128,8 @@ async function serverOn(c: Case, list = c.list) {
   const panel: Record<string, unknown>[] = [];
   const systems = { list: async () => [], logon: async () => ({}) as never, panel: () => {}, activity: (e: Record<string, unknown>) => panel.push(e) };
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: join(dir, "rec") }, "test");
-  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], record, ledger, systems, pollMs: 5, mask: new Masker(parseMaskFields(list)) });
+  const mask = new Masker(parseMaskFields(list));
+  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], record, ledger, systems, pollMs: 5, mask });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -139,7 +140,7 @@ async function serverOn(c: Case, list = c.list) {
     said.push(text, JSON.stringify(r.structuredContent ?? null));
     return { error: r.isError === true, text };
   };
-  return { dir, call, said, panel, surface };
+  return { dir, call, said, panel, surface, mask };
 }
 
 describe.each(CASES)("SAP_MASK_FIELDS on $name", (c) => {
@@ -181,6 +182,67 @@ describe.each(CASES)("SAP_MASK_FIELDS on $name", (c) => {
     const { acts, log } = s.surface as { acts?: unknown; log?: { op: string; action?: Action }[] };
     const sent = Array.isArray(acts) ? (acts as Action[]) : (log ?? []).filter((l) => l.op === "act").map((l) => l.action as Action);
     expect(sent.some((a) => a.value === c.typed)).toBe(true);
+  });
+});
+
+describe("code answers", () => {
+  test("sap_record's code is masked as code: a learned value that is a word of the code leaves it as it is, the typed value goes", async () => {
+    const c = CASES[0] as Case;
+    const s = await serverOn(c);
+    await s.call("sap_record", { op: "start", name: "masked" });
+    for (const step of c.steps) await s.call("sap_act", { action: step });
+    s.mask.learn("test");
+    s.mask.learn("expect");
+    const { text } = await s.call("sap_record", { op: "code" });
+    expect(text).toContain('import { expect, test } from "sap-ui-automation/test";');
+    expect(text).toContain('test("masked", async ({ sap }) => {');
+    expect(text.includes(c.typed)).toBe(false);
+    // Any other answer is masked as text.
+    expect((await s.call("sap_record", { op: "status" })).text.includes("sap-ui-automation/test")).toBe(false);
+  });
+
+  test("sap_record's export shows the code it wrote, and its tidy code is code: masked as code, not as text", async () => {
+    const c = CASES[0] as Case;
+    const s = await serverOn(c);
+    await s.call("sap_record", { op: "start", name: "masked" });
+    for (const step of c.steps) await s.call("sap_act", { action: step });
+    expect((await s.call("sap_record", { op: "stop" })).error).toBe(false);
+    for (const w of ["test", "expect", "session", "Error", "100"]) s.mask.learn(w);
+    for (const to of TARGET_NAMES) {
+      const { error, text } = await s.call("sap_record", { op: "export", name: "masked", to, replace: true });
+      expect({ to, error }).toEqual({ to, error: false });
+      const file = (/^Written to (.+)$/m.exec(text)?.[1] ?? "").trim();
+      // What the answer shows is what the file holds (its start, for a long one).
+      const shown = text.slice(text.indexOf("\n") + 1).replace(/\n\.\.\. \(\d+ more characters in the file\)$/, "");
+      expect({ to, shown: shown.length > 100 && (await readFile(file, "utf8")).startsWith(shown) }).toEqual({ to, shown: true });
+    }
+    const tidy = await s.call("sap_record", { op: "code", tidy: true, name: "masked" });
+    expect(tidy.error).toBe(false);
+    expect(tidy.text).toContain('import { expect, test } from "sap-ui-automation/test";');
+    expect(tidy.text).toContain("Changes (tidy):");
+    expect(tidy.text.includes(c.typed)).toBe(false);
+  });
+
+  test("sap_library's source is masked as code", async () => {
+    const before = process.env.SAP_CODE_TOOLS;
+    process.env.SAP_CODE_TOOLS = "on";
+    try {
+      const s = await serverOn(CASES[0] as Case, "ZORD-KUNNR");
+      s.mask.learn("test");
+      s.mask.learn("CUST-7781-X");
+      await mkdir(join(s.dir, "rec"), { recursive: true });
+      const src = 'import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {\n  await sap.set("ctxtZORD-KUNNR", "TYPED-4455-Z");\n  await expect(sap.status()).toContainText("CUST-7781-X");\n  await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue(/^CUST-7781-X$/);\n});\n';
+      await writeFile(join(s.dir, "rec", "lookup.sap.ts"), src);
+      const { text } = await s.call("sap_library", { name: "lookup" });
+      expect(text).toContain('import { expect, test } from "sap-ui-automation/test";\ntest("lookup", async ({ sap }) => {');
+      expect(text).toContain(`sap.set("ctxtZORD-KUNNR", "${MASKED}")`);
+      expect(text).toContain(`toContainText("${MASKED}")`);
+      expect(text).toContain(`toHaveValue(/^${MASKED}$/)`);
+      expect(text.includes("CUST-7781-X")).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.SAP_CODE_TOOLS;
+      else process.env.SAP_CODE_TOOLS = before;
+    }
   });
 });
 
@@ -241,6 +303,45 @@ test("types a customer", async ({ sap }) => {
     expect(lock).toContain("ctxtZORD-KUNNR");
     expect(lock.includes("TYPED-4455-Z")).toBe(false);
     expect(fake.acts.some((a) => a.value === "TYPED-4455-Z")).toBe(true);
+  }, 20_000);
+
+  test("a check of a listed field that fails: neither the value expected nor the value on screen is written", async () => {
+    const dir = await tmp("sap-mask-expect-");
+    await writeFile(join(dir, "sap.config.json"), JSON.stringify({ expectTimeout: 100, reporter: ["list", "junit", "json"], use: { trace: "always", reset: false } }));
+    // As an exported test checks a listed field: against the value the person gives (SAP_VAR_MASKED).
+    await writeFile(
+      join(dir, "pay.sap.ts"),
+      `import { expect, test } from ${RUNNER};
+test("checks the salary", async ({ sap }) => {
+  await expect(sap.field("wnd[0]/usr/txtQ0008-ANSAL")).toHaveValue(process.env.SAP_VAR_MASKED ?? "");
+});
+test("compares a value read", async ({ sap }) => {
+  expect((await sap.field("wnd[0]/usr/txtQ0008-ANSAL").value()).trim()).toBe(process.env.SAP_VAR_MASKED_2 ?? "");
+});
+test("compares a cell", async ({ sap }) => {
+  expect((await sap.grid("wnd[0]/usr/cntlGRID1/shellcont/shell").row({ PERNR: "1001" }).cell("ANSAL")).trim()).toBe(process.env.SAP_VAR_MASKED_3 ?? "");
+});
+`,
+    );
+    const surface = new FakeSurface("sapgui");
+    const full = ["TRANSACTION PA20  PROGRAM MP000800  SCREEN 2000", 'WINDOW wnd[0]  "Display Basic Pay"', 'wnd[0]/usr/txtQ0008-ANSAL  field  Annual salary = "61.234,56"  (read-only)', "wnd[0]/sbar  status  S: ok"].join("\n");
+    const grid = ["wnd[0]/usr/cntlGRID1/shellcont/shell  grid  2 rows, columns: PERNR=Pers.No. | ANSAL=Annual salary", "  row 0: 1001 | 62.345,67", "  row 1: 1002 | 63.456,78"].join("\n");
+    surface.add({ id: "s1", system: "DEM", client: "100", transaction: "PA20" }, { fullView: full, view: full, lookId: () => grid });
+    const lines: string[] = [];
+    const before = { ...process.env };
+    Object.assign(process.env, { SAP_MASK_FIELDS: "Annual salary", SAP_VAR_MASKED: "58.000,00", SAP_VAR_MASKED_2: "57.111,22", SAP_VAR_MASKED_3: "56.222,33" });
+    try {
+      useMasker(process.env);
+      expect(await testCommand([], { cwd: dir, surfaces: [surface], print: (l) => lines.push(l) })).toBe(1);
+    } finally {
+      for (const k of ["SAP_MASK_FIELDS", "SAP_VAR_MASKED", "SAP_VAR_MASKED_2", "SAP_VAR_MASKED_3"]) if (before[k] === undefined) delete process.env[k];
+      else process.env[k] = before[k];
+    }
+    const written = `${await allText(join(dir, "sap-results"))}\n${lines.join("\n")}`;
+    expect(written).toContain("checks the salary");
+    expect(written).toContain("compares a cell");
+    expect(written).toContain(MASKED);
+    for (const v of ["61.234,56", "58.000,00", "57.111,22", "62.345,67", "56.222,33"]) expect({ v, found: written.includes(v) }).toEqual({ v, found: false });
   }, 20_000);
 });
 

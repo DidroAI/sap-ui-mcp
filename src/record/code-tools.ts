@@ -27,7 +27,7 @@
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
  * workflow's worker gets only the guard's settings as its environment.
  */
-import { masker } from "../core/mask.js";
+import { asSource, masker } from "../core/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
@@ -260,17 +260,20 @@ async function runnable(src: string, variables: Record<string, string> | undefin
 
 // ---- tidy answer -----------------------------------------------------------------
 
-/** What `sap_record {"op":"code","tidy":true}` answers: the tidied code, what was removed and why, and what to look at. */
-export function tidyAnswer(test: SapTest): string {
+/**
+ * What `sap_record {"op":"code","tidy":true}` answers: the tidied code (masked as code, core/mask.ts asSource), and as
+ * text what was removed and why, and what to look at.
+ */
+export function tidyAnswer(test: SapTest): { code: string; notes: string } {
   const r = exportTidy(test);
-  return [
-    r.text,
+  const notes = [
     "Changes (tidy):",
     ...r.log.map((l) => `- ${l}`),
     ...(r.todo.length ? ["", "TODO:", ...r.todo.map((l) => `- ${l}`)] : []),
     "",
     "Not verified on a system: run it (sap_workflow_run after sap_workflow_save, or the runner) before relying on it. A removal that was needed shows up as a failure at the step after it.",
   ].join("\n");
+  return { code: r.text, notes };
 }
 
 // Receipts hold only completion metadata. Screens, inputs, outputs and error messages
@@ -354,7 +357,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       const path = await savedPath(dir, a.name);
       const src = await readRegular(path);
       if (src === undefined) return fail(`No workflow "${a.name}". List the library to choose a name.`);
-      return { content: [...text(src).content, ...text(await verification(path, src)).content] };
+      return { content: [...text(src).content.map((c) => asSource(c)), ...text(await verification(path, src)).content] };
     }
     const files = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];
