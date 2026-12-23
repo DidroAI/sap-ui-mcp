@@ -104,7 +104,7 @@ describe("doctor and setup", () => {
     const lines = drift.text.split("\n");
     const at = lines.indexOf("Skills");
     expect(at).toBeGreaterThan(0);
-    expect(lines.slice(at, at + 3)).toEqual(["Skills", "  • ~/.agents/skills: sap-ui-automation differs from this version's", "    → Run npx -y sap-ui-automation setup to update it, then restart your agent."]);
+    expect(lines.slice(at, at + 3)).toEqual(["Skills", `  • ${join("~", ".agents", "skills")}: sap-ui-automation differs from this version's`, "    → Run npx -y sap-ui-automation setup to update it, then restart your agent."]);
     // A note, not a failure: no ✗, the same verdict and last line as without it.
     expect(drift.text).not.toContain("✗");
     expect(drift.ok).toBe(clean.ok);
@@ -115,7 +115,7 @@ describe("doctor and setup", () => {
     mkdirSync(join(claude(), "sap-ui-automation"), { recursive: true });
     writeFileSync(join(claude(), "sap-ui-automation", "SKILL.md"), "an old copy from elsewhere\n");
     const r = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(dirsHere(), pkg) });
-    expect(r.text).toContain("  • ~/.claude/skills: sap-ui-automation differs from this version's; setup did not install it and leaves it\n    → Remove it from that folder, then run npx -y sap-ui-automation setup.");
+    expect(r.text).toContain(`  • ${join("~", ".claude", "skills")}: sap-ui-automation differs from this version's; setup did not install it and leaves it\n    → Remove it from that folder, then run npx -y sap-ui-automation setup.`);
   });
 
   test("setup replaces the copies it installed, so doctor has nothing to say after it; one it did not install stays", () => {
