@@ -256,6 +256,48 @@ describe("what the page notes, as actions", () => {
     expect(actionOf({ kind: "key", key: "Escape" })).toEqual({ do: "key", key: "Escape" });
   });
 
+  test("the page's function holds all it uses: compiled as the package is (tsc), Playwright sends its text alone, and its listeners run", async () => {
+    const ts = (await import("typescript")).default;
+    const src = await readFile(new URL("../../src/fiori/person.ts", import.meta.url), "utf8");
+    const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+    // Its text alone, as evaluate sends it: nothing of the module around it (Bun would put a module's constants in).
+    const file = ts.createSourceFile("person.js", js, ts.ScriptTarget.ES2022, true);
+    const decl = file.statements.find((n) => ts.isFunctionDeclaration(n) && n.name?.text === "ui5PersonEvents");
+    const text = (decl?.getText(file) ?? "").replace(/^export\s+/, "");
+    expect(text.startsWith("function ui5PersonEvents(")).toBe(true);
+    const fn = new Function(`return (${text})`)() as (o: unknown) => { doc: string; events: unknown[] };
+    const handlers: Record<string, (e: unknown) => void> = {};
+    const g = globalThis as Record<string, unknown>;
+    const saved = g.window;
+    g.window = {
+      sap: { ui: { getCore: () => ({ byId: () => null, getConfiguration: () => ({ getLanguage: () => "en" }) }), require: () => undefined } },
+      addEventListener: (t: string, f: (e: unknown) => void) => void (handlers[t] = f),
+      removeEventListener: () => {},
+    };
+    try {
+      expect(fn({ op: "take" }).doc).not.toBe("");
+      const target = { tagName: "DIV", getAttribute: () => null, hasAttribute: () => false, parentElement: null, ownerDocument: { activeElement: null } };
+      for (const type of ["focusin", "focusout", "click", "keydown"]) expect(() => handlers[type]?.({ isTrusted: true, target, key: "Escape" })).not.toThrow();
+      expect(fn({ op: "take" }).events).toEqual([{ kind: "key", key: "Escape", n: 1 }]);
+    } finally {
+      g.window = saved;
+    }
+  });
+
+  test("before an action of the server's, the person's steps until then are handed on, each on the screen it was done on", async () => {
+    const notes: PageEvent[] = [];
+    const seen: ObservedStep[] = [];
+    let view = "FIORI  A-b\nPAGE Before (#A-b)";
+    const w = new FioriPersonWatch({ take: async () => notes.splice(0), look: async () => view, settle: async () => {}, rate: () => ({ risk: "navigate", reason: "" }), pollMs: 60_000 }, () => true, (x) => void seen.push(x));
+    await w.start();
+    notes.push({ kind: "press", id: "a::V--btnGo", ui5: "sap.m.Button", label: "Go" });
+    view = "FIORI  A-b\nPAGE After (#A-b)";
+    // busy() is true: the server's call runs, and its action is about to begin (fiori/driver.ts personAround).
+    await w.drain();
+    expect(seen.map((x) => [x.action, x.before?.includes("PAGE Before")])).toEqual([[{ do: "press", id: "a::V--btnGo" }, true]]);
+    await w.stop();
+  });
+
   test("a press on a launchpad page that opened an app is that app's open: its parameters, not the session's state", () => {
     const home = "FIORI  Shell-home  system ZTS/100\nPAGE Home (#Shell-home)";
     const app = (addr: string) => `FIORI  Order-manage  system ZTS/100\nPAGE Orders (${addr})`;
@@ -399,6 +441,20 @@ describe("a person recording in Fiori", () => {
       ["commit", "observed", "Order 4500001 saved"],
       ["commit", undefined, undefined],
     ]);
+  });
+
+  test("a toast that says the save failed is no evidence of a write, nor a success message to propose", async () => {
+    const s = new OrdersFiori();
+    const n = B(s);
+    Object.assign(s, { page: "object", opened: "4500001" });
+    const r = await recorder();
+    await r.watch(s.driver(), s.info, "failed save", { busy: () => false });
+    await s.person([{ kind: "press", id: `__button${n(7)}`, text: "Save", label: "Save", ...btn }], { do: "set", id: `${O}Note`, value: "x" });
+    s.toast = "Order 4500001 could not be saved";
+    await s.person([{ kind: "press", id: `__button${n(7)}`, text: "Save", label: "Save", ...btn }]);
+    const { test: t } = await r.stop();
+    expect(t.steps.at(-1)?.wrote).toBeUndefined();
+    expect((t.proposed ?? []).some((p) => p.capture || p.expect?.check === "status")).toBe(false);
   });
 
   test("a value typed into a password field is never noted: the step types a variable a replay asks for", async () => {

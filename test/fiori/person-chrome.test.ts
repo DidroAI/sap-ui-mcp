@@ -247,7 +247,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     expect(await seen(1)).toEqual([{ do: "press", id: "app--keep" }]);
   }, 30_000);
 
-  test("in the page: a note stays until a take names it handed on; a new document numbers anew; with no take for 30 s the listeners go", async () => {
+  test("in the page: a note stays until a take names it handed on; a new document numbers anew; with no call for 2 minutes the listeners go", async () => {
     const other = await context.newPage();
     await other.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
     await other.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Order-manage");
@@ -264,15 +264,28 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     await other.click("#app--btnGo");
     await take({ op: "server", on: false });
     expect((await take({ op: "take", ack: { doc: first.doc, n: 1 } })).events).toEqual([]);
+    // A field the server fills and leaves while it acts: dropped at its end, not noted a moment later as the person's.
+    await take({ op: "server", on: true });
+    await other.click("#app--Order-inner");
+    await other.keyboard.type("999");
+    await other.keyboard.press("Tab");
+    await take({ op: "server", on: false });
+    await other.waitForTimeout(600);
+    expect((await take({ op: "take", ack: { doc: first.doc, n: 1 } })).events).toEqual([]);
+    // An action that ended without saying so: the next take with no action running notes the person again.
+    await take({ op: "server", on: true });
+    await take({ op: "take", ack: { doc: first.doc, n: 1 }, server: false });
+    await other.click("#app--btnGo");
+    expect((await take({ op: "take", ack: { doc: first.doc, n: 1 } })).events.map((e) => [e.kind, e.id])).toEqual([["press", "app--btnGo"]]);
     // Loaded again: another document, and an old number hides none of its notes.
     await other.reload();
     const again = await take({ op: "take", ack: { doc: first.doc, n: 1 } });
     expect(again.doc).not.toBe(first.doc);
     await other.click("#app--btnGo");
     expect((await take({ op: "take", ack: { doc: first.doc, n: 5 } })).events.map((e) => e.n)).toEqual([1]);
-    // Nobody took the notes for 30 s (the server ended): the next event takes the listeners off.
+    // Nobody took the notes for 2 minutes (the server ended): the next event takes the listeners off.
     await other.evaluate(() => {
-      (window as unknown as { __sapMcpPerson: { seen: number } }).__sapMcpPerson.seen -= 31_000;
+      (window as unknown as { __sapMcpPerson: { seen: number } }).__sapMcpPerson.seen -= 121_000;
     });
     await other.click("#app--keep");
     expect(await other.evaluate(() => "__sapMcpPerson" in window)).toBe(false);

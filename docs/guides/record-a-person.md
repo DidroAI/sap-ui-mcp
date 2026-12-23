@@ -92,7 +92,7 @@ A Fiori app sends SAP OData, which names no control. So while the recording
 runs, the server puts listeners in the page (in each UI5 frame). They note
 what you click, pick and type, and the control's UI5 class and text. They
 send SAP nothing and change nothing on the page. Stop takes them off, and
-they take themselves off when the server has not read them for 30 seconds.
+they take themselves off when the server has not read them for 2 minutes.
 What the server itself does in the tab meanwhile is not noted as yours. The
 screen after each step is read as for an agent's step.
 

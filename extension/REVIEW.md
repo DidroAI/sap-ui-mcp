@@ -181,5 +181,5 @@ no control, so A1 changes for Fiori tabs:
 
 | # | Question | Answer |
 |---|---|---|
-| F1 | Is it a keylogger? | **No.** The extension still adds no listener. While a recording runs in a Fiori tab, the local server puts listeners in the page, through the `debugger` session it already has on shared tabs. They note the control clicked, an entry picked, a field's value when the user leaves it, and the keys Enter, Space, Escape, F4 and Ctrl+S; no other key, and never a password field's value. They send nothing; Stop takes them off, and they take themselves off when the server has not read them for 30 seconds. |
+| F1 | Is it a keylogger? | **No.** The extension still adds no listener. While a recording runs in a Fiori tab, the local server puts listeners in the page, through the `debugger` session it already has on shared tabs. They note the control clicked, an entry picked, a field's value when the user leaves it, and the keys Enter, Space, Escape, F4 and Ctrl+S; no other key, and never a password field's value. They send nothing; Stop takes them off, and they take themselves off when the server has not read them for 2 minutes. |
 | F2 | Anything else? | A2 to A7 stand as they are. The data use form's **User activity** already names the fields filled in and the buttons and keys pressed. |

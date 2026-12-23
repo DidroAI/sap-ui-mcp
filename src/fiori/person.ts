@@ -62,28 +62,33 @@ export interface PageNotes {
   events: PageEvent[];
 }
 
-/** The listeners take themselves off when no take came for this long (the server ended, or its stop did not reach the page). */
-const ORPHAN_MS = 30_000;
-
 /**
  * In the page: puts the listeners in once per document ("take" where there are none yet) and gives the notes after
  * `ack` (those up to it were handed on). "server": the server acts on the tab from now on (`on`) or no more; what the
  * page sees meanwhile is the server's, not noted. "stop": the last notes, and the listeners are taken off.
  * Self-contained (Playwright's evaluate).
  */
-export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc: string; n: number }; on?: boolean }): PageNotes {
+export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc: string; n: number }; on?: boolean; server?: false }): PageNotes {
+  // Nothing from outside this function: Playwright sends its text alone.
+  /** The listeners take themselves off when no call came for this long (the server ended, or its stop did not reach the page). */
+  const ORPHAN_MS = 120_000;
   const w = window as C;
   const r: C = w.__sapMcpPerson;
   const unseen = (x: C): PageEvent[] => {
     if (o.ack && o.ack.doc === x.doc) x.q = x.q.filter((e: C) => e.n > (o.ack?.n ?? 0));
     x.seen = Date.now();
+    // No action of the server's runs (one that ended without saying so): the person's input is noted again.
+    if (o.server === false) x.server = false;
     return x.q.slice();
   };
   if (o.op === "stop" || o.op === "server") {
     if (!r) return { doc: "", events: [] };
     if (o.op === "server") {
-      // The server's input from here: a field the person left before it is noted first.
+      r.seen = Date.now();
+      // The server's input from here: a field the person left before it is noted first. At its end, what its own
+      // input left pending (a field it filled and left) is dropped.
       if (o.on) r.flush?.();
+      else r.flush?.(true);
       r.server = o.on === true;
       return { doc: r.doc, events: [] };
     }
@@ -215,6 +220,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
     rec.pending = undefined;
     clearTimeout(p.timer);
     if (!drop) commit(p.el, false, p.before);
+    else rec.vals.set(p.el, String(p.el.value ?? ""));
   };
   /** The value (and tokens) the field shows once the app has taken in what happened (a token made, a value put back): none of the person's. */
   const settled = (el: C) =>
@@ -321,8 +327,8 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
     }
   };
   const live = () => {
-    // Nobody takes the notes any more: the listeners go.
-    if (Date.now() - rec.seen > ORPHAN_MS) {
+    // Nobody takes the notes any more: the listeners go. Not while the server acts (it said so).
+    if (!rec.server && Date.now() - rec.seen > ORPHAN_MS) {
       rec.off();
       return false;
     }
@@ -408,7 +414,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       push({ kind: "key", key: ev.key === "Enter" ? "Control+Enter" : "Control+S" });
     }
   };
-  rec.flush = () => flush();
+  rec.flush = (drop = false) => flush(drop);
   for (const [type, f] of [
     ["focusin", focusin],
     ["focusout", focusout],
@@ -537,12 +543,26 @@ export class FioriPersonWatch implements PersonWatcher {
       this.serverActed = true;
       return;
     }
+    await this.takeAndStep();
+  }
+
+  private async takeAndStep(): Promise<void> {
     const events = await this.source.take("take");
     if (this.serverActed) {
       this.serverActed = false;
       this.last = await this.source.look().catch(() => this.last);
     }
     for (const e of events) await this.step(e);
+  }
+
+  /**
+   * Before an action of the server's: what the person did until now is handed on, each on the screen it was done on,
+   * so it comes before the server's step, not after it on the screen it left.
+   */
+  drain(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    this.chain = this.chain.then(() => this.takeAndStep()).catch(() => {});
+    return this.chain;
   }
 
   private rate(action: Action, e: PageEvent | undefined) {

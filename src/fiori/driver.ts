@@ -1080,8 +1080,6 @@ export class FioriDriver implements Driver {
   private rrMisses = 0;
   /** When the last idle wait ended. */
   private idleAt = 0;
-  /** Frames that did not answer within 5 s the last time the frames were listed (a busy app frame). */
-  private silentFrames = 0;
   /** The last act went to a Web GUI frame and sent SAP nothing (`stayedInPage`). */
   private inPage = false;
   /** Where the time went (SAP-6): `timing`. */
@@ -1377,11 +1375,11 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
-  private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+  private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
     return this.phases.time("frames", () => this.framesNow());
   }
 
-  private async framesNow(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+  private async framesNow(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
     /** Drawn frames of a Web Dynpro app in the launchpad: read and judged by the Web Dynpro driver. */
@@ -1419,8 +1417,7 @@ export class FioriDriver implements Driver {
       // Neither UI5, Web GUI nor Web Dynpro, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
       else if (!top && (kind === "" || kind === "silent") && (await frameShown(f))) unread.push(f);
     }
-    this.silentFrames = silent;
-    return { ui5, webgui: webguiFrames, webdynpro, unread };
+    return { ui5, webgui: webguiFrames, webdynpro, unread, silent };
   }
 
   // ---- idle
@@ -2096,10 +2093,9 @@ export class FioriDriver implements Driver {
       }
       return judged(assessAction(action, undefined), app);
     }
-    const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
-    // The frames that did not answer this read: another read meanwhile (a person recording's watch, SAP-234) changes
-    // the field, not what this judgement counted.
-    const silent = this.silentFrames;
+    // `silent`: the frames that did not answer this read, as it counted them; another read meanwhile (a person
+    // recording's watch, SAP-234) does not change it.
+    const { ui5, webgui: wf, webdynpro: wd, unread, silent } = await this.frames();
     // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules. A key its
     // reader does not place on a control it read is judged as in a frame this server does not read (`unreadFloor`).
     const wdf = await this.toWebdynpro(action, wd);
@@ -3082,11 +3078,13 @@ export class FioriDriver implements Driver {
       }
       return out;
     };
+    // Actions of the server's running on the tab now (personAround).
+    let serving = 0;
     const take = async (op: "take" | "stop"): Promise<PageEvent[]> => {
       const out: PageEvent[] = [];
       for (const f of await frames()) {
         const was = acks.get(f);
-        const got = await ask(f, { op, ...(was ? { ack: was } : {}) });
+        const got = await ask(f, { op, ...(was ? { ack: was } : {}), ...(serving ? {} : { server: false as const }) });
         if (!got.doc) continue;
         const n = got.events.at(-1)?.n ?? (was?.doc === got.doc ? was.n : 0);
         acks.set(f, { doc: got.doc, n });
@@ -3098,15 +3096,20 @@ export class FioriDriver implements Driver {
     const mark = async (on: boolean) => {
       for (const f of await frames()) await ask(f, { op: "server", on });
     };
+    let watch: FioriPersonWatch | undefined;
     this.personAround = async <T>(run: () => Promise<T>): Promise<T> => {
-      await mark(true);
+      // What the person did before this action is handed on first, on its own screens.
+      await watch?.drain();
+      serving++;
       try {
+        await mark(true);
         return await run();
       } finally {
         await mark(false).catch(() => {});
+        serving--;
       }
     };
-    const watch = new FioriPersonWatch(
+    watch = new FioriPersonWatch(
       {
         take,
         end: () => {

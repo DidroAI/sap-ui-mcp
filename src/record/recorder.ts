@@ -25,7 +25,7 @@ import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour, openable } from "./replay.js";
 import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
-import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
+import { acceptProposals, acceptWhich, fioriSuccess, propose, proposalList } from "./propose.js";
 import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
@@ -657,8 +657,9 @@ export class Recorder {
     // before the step is not this step's.
     const toast = after?.surface === "fiori" && after.status && !after.status.type;
     if (toast && before?.status?.text === after.status?.text && step.after?.status) delete step.after.status;
-    // Evidence of a write: a step that may write, answered with a success message (on Fiori, a new toast).
-    if (step.risk === "commit" && (after?.status?.type === "S" || (toast && step.after?.status))) step.wrote = "observed";
+    // Evidence of a write: a step that may write, answered with a success message (on Fiori, a new toast that says a
+    // save, a post, a create...: not "could not be saved").
+    if (step.risk === "commit" && (after?.status?.type === "S" || (toast && step.after?.status && fioriSuccess(step.after.status.text)))) step.wrote = "observed";
     test.steps.push(step);
     if (test === this.test) await this.save().catch(() => {});
     this.notify(test, "on");

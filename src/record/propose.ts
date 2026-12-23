@@ -79,6 +79,12 @@ const shapeOfPattern = (re: string) =>
       .replace(/\\(.)/g, "$1"),
   );
 
+/** Words of a toast that reports a failure or nothing done, in the languages the guard reads (en, de, fr, es). */
+const NOT_DONE = /(?<![\p{L}\p{N}])(?:not|no|nothing|none|failed|fails?|error|errors|cannot|can't|unable|nicht|nichts|kein(?:e|en|er)?|fehler|fehlgeschlagen|pas|rien|aucun(?:e)?|échec|erreur|impossible|ningún|ninguna|nada|falló|fallo)(?![\p{L}\p{N}])/iu;
+
+/** Does a Fiori toast (no type of its own) say something was done? Not when it reports a failure or nothing done. */
+export const fioriSuccess = (text: string): boolean => !!text.trim() && !NOT_DONE.test(text);
+
 /** The values the steps typed (a combo's key too). */
 const typedIn = (steps: readonly Step[]): string[] => steps.flatMap((s) => [s.action?.value, s.action?.key].flatMap((v) => (typeof v === "string" || typeof v === "number" ? [String(v)] : [])));
 
@@ -125,9 +131,9 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
   const marked = (i: number, kind: string) => (test.steps[i]?.expect ?? []).some((c) => c.check === kind);
 
   // The last success message, preferably one a write led to: a capture of its document number, and a check. Fiori has
-  // no status bar: a toast says it (a status with no type; an error has one).
+  // no status bar: a toast says it (a status with no type; an error has one) when it says a save, a post, a create.
   const fiori = test.recorded.surface === "fiori";
-  const said = (st: { type?: string | undefined } | undefined) => !!st && (st.type === "S" || (fiori && !st.type));
+  const said = (st: { type?: string | undefined; text?: string } | undefined) => !!st && (st.type === "S" || (fiori && !st.type && fioriSuccess(st.text ?? "")));
   const success = test.steps.map((s, i) => ({ s, i })).filter((x) => said(x.s.after?.status) && safe(x.s.after?.status?.text ?? ""));
   const msg = success.filter((x) => x.s.wrote === "observed" || x.s.risk === "commit").at(-1) ?? success.at(-1);
   if (msg) {
