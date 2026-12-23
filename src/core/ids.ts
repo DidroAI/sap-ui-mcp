@@ -129,28 +129,37 @@ export function resolveId(ids: Iterable<string>, ident: string): Resolved {
     if (!("none" in inWindow)) return inWindow;
   }
   const tabs = stripTabs(all, want);
-  const tab = tabs.filter((id) => tabTail(id, STRIP_TAIL.exec(want)?.[2] ?? ""));
+  const tab = tabs.filter((id) => tabTail(id, stripTail(want)?.tail ?? ""));
   if (tab.length === 1) return { id: tab[0] as string };
   const boxed = inContainer(all, want);
   if (boxed) return { id: boxed };
   return nearly(all, want);
 }
 
-/** A tab written as its strip, a backslash and a tail: `tabsTAXI_TABSTRIP_OVERVIEW\02`, `tabsX\tabpT\07` (the strip, the tail). */
-const STRIP_TAIL = /^((?:.*\/)?tabs[A-Z0-9_]+)\\(.+)$/i;
+/**
+ * A tab written as its strip, a backslash and a tail: `tabsTAXI_TABSTRIP_OVERVIEW\02`, `tabsX\tabpT\07` (the strip, the
+ * tail). Read at the first backslash, in one pass: no pattern that backtracks over the id.
+ */
+function stripTail(ident: string): { strip: string; tail: string } | undefined {
+  const at = ident.indexOf("\\");
+  if (at < 0) return undefined;
+  const strip = ident.slice(0, at);
+  const tail = ident.slice(at + 1);
+  return tail && /^tabs[A-Z0-9_]+$/i.test(strip.slice(strip.lastIndexOf("/") + 1)) ? { strip, tail } : undefined;
+}
 
 /** Does tab `id` end with `tail` (`tabpT\02` ends with `02` and with `tabpT\02`)? */
 const tabTail = (id: string, tail: string): boolean => !!tail && (lastSegment(id) === tail || lastSegment(id).endsWith(`\\${tail}`));
 
 /**
- * The tabs of the strip that `ident` names as a strip with a tail (STRIP_TAIL): a launchpad's Web GUI wrote its tabs so
+ * The tabs of the strip that `ident` names as a strip with a tail (stripTail): a launchpad's Web GUI wrote its tabs so
  * (bench M5: `tabsTAXI_TABSTRIP_OVERVIEW\02`, whose tab is `.../tabsTAXI_TABSTRIP_OVERVIEW/tabpT\02`). resolveId takes
  * the one with that tail; an answer that finds none lists them. [] for any other id.
  */
 export function stripTabs(ids: Iterable<string>, ident: string): string[] {
-  const m = STRIP_TAIL.exec(ident.trim());
-  if (!m?.[1]) return [];
-  const strip = m[1].replace(/^wnd\[\d+\]\//, "");
+  const m = stripTail(ident.trim());
+  if (!m) return [];
+  const strip = m.strip.replace(/^wnd\[\d+\]\//, "");
   const wnd = ident.trim().startsWith("wnd[") ? windowOf(ident.trim()) : -1;
   return [...new Set(ids)].filter((id) => /^tabp/.test(lastSegment(id)) && names(parentId(id), strip) && (wnd < 0 || windowOf(id) === wnd));
 }

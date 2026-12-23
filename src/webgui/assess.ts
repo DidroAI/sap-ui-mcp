@@ -304,18 +304,26 @@ export function tableOfColumn(view: string, ident: string): { table: string; fie
 /** The node of tree `sid` that `value` names: its key (`6`, `node 6`, `{node 6}`) or its whole text, when exactly one node has it. */
 function treeNodeNamed(view: string, sid: string, value: unknown): string | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const want = String(value).replace(/\s+/g, " ").trim().replace(/^\{?node\s+([^}]*)\}?$/i, "$1").toLowerCase();
+  // One space between words, then "node 6" or "{node 6}" as the key it names (read without a pattern that backtracks).
+  let want = String(value).replace(/\s+/g, " ").trim().toLowerCase();
+  if (want.startsWith("{") && want.endsWith("}")) want = want.slice(1, -1).trim();
+  if (want.startsWith("node ")) want = want.slice(5).trim();
   if (!want) return undefined;
   const lines = view.split("\n");
   const at = lines.findIndex((l) => l.startsWith(`${sid}  tree  `));
   if (at < 0) return undefined;
   const nodes: { key: string; text: string }[] = [];
-  for (const l of lines.slice(at + 1)) {
-    if (!l.startsWith("  ")) break;
-    const key = /\{node ([^}]*)\}\s*$/.exec(l)?.[1];
-    if (key === undefined) continue;
-    const text = l.replace(/\s*\{node [^}]*\}\s*$/, "").replace(/ \[items [^\]]*\]$/, "").replace(/^\s*(\[[+-]\]\s*)?/, "").replace(/\s+/g, " ").trim();
-    nodes.push({ key: key.trim(), text: text.toLowerCase() });
+  for (const raw of lines.slice(at + 1)) {
+    if (!raw.startsWith("  ")) break;
+    // `  [-] Sales Documents [items 1=..., 2=...]  {node 5}`: the key in braces at the end, the text before it.
+    const l = raw.trimEnd();
+    const k = l.lastIndexOf("{node ");
+    if (k < 0 || !l.endsWith("}")) continue;
+    let text = l.slice(0, k).trim();
+    const items = text.lastIndexOf(" [items ");
+    if (items >= 0 && text.endsWith("]")) text = text.slice(0, items);
+    if (text.startsWith("[+] ") || text.startsWith("[-] ")) text = text.slice(4);
+    nodes.push({ key: l.slice(k + 6, -1).trim(), text: text.replace(/\s+/g, " ").trim().toLowerCase() });
   }
   const byKey = nodes.filter((n) => n.key.toLowerCase() === want);
   const hits = byKey.length ? byKey : nodes.filter((n) => n.text === want);
@@ -326,7 +334,12 @@ function treeNodeNamed(view: string, sid: string, value: unknown): string | unde
 function tableFirst(view: string, sid: string): number | undefined {
   const line = view.split("\n").find((l) => l.startsWith(`${sid}  table  `));
   if (!line) return undefined;
-  return Number(/\(visible [^)]*\bfirst (\d+)\)/.exec(line)?.[1] ?? 0);
+  // `rows 10 (visible 2, first 4)`: the number after ", first " inside the parentheses after "visible".
+  const v = line.indexOf("(visible ");
+  const close = v < 0 ? -1 : line.indexOf(")", v);
+  const inner = v < 0 || close < 0 ? "" : line.slice(v, close);
+  const f = inner.indexOf(" first ");
+  return f < 0 ? 0 : Number.parseInt(inner.slice(f + 7), 10) || 0;
 }
 
 /** The window in front: the highest number. */
@@ -354,8 +367,10 @@ function valueHelpCancel(windows: ViewWindow[], ident: string): ViewControl | un
 
 /** A cell of a classic list (`wnd[1]/usr/lbl[4,5]`): a text of the user area the view lists as a list. */
 function listCell(windows: ViewWindow[], c: ViewControl): boolean {
-  const m = /^(.*\/usr)\/[a-z]+\[\d+,\d+\]$/.exec(c.id);
-  return !!m && c.kind === "label" && windows.some((w) => w.controls.some((x) => x.id === m[1] && x.kind === "list"));
+  const at = c.id.lastIndexOf("/usr/");
+  if (at < 0 || c.kind !== "label" || !/^[a-z]+\[\d+,\d+\]$/.test(c.id.slice(at + 5))) return false;
+  const area = c.id.slice(0, at + 4);
+  return windows.some((w) => w.controls.some((x) => x.id === area && x.kind === "list"));
 }
 
 /** The answer for a key written as a text that is no key and that no one button of the window in front has. */
