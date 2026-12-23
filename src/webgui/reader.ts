@@ -42,7 +42,8 @@ import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, 
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
-import { FROZEN_NEXT, frozenAt, frozenFor, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
+import { frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
+import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
 
 export { nothingSent, vkey } from "./keys.js";
 export { look } from "./screen.js";
@@ -580,14 +581,14 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       const requested = session.posts > steps;
       // The step may still be running when the tab answers again: the next action is told so (running.ts).
       if (given) gaveUpOn(session, label, w0);
-      throw new ActionError(frozenText(label, since, given, requested));
+      throw new SentAnswer(frozenText(label, since, given, requested));
     }
     // A failure that would say nothing happened ("did not go through", "Nothing was chosen"), while a step request of
     // Web GUI's own left once the action began to act: the page took the input late (it held its script for a while),
     // and SAP has it. Said so, and the step is not to be sent again.
     if (given && session.posts > steps && (!(e instanceof ActionError) || /did not go through|Nothing was chosen/.test(e.message))) {
       gaveUpOn(session, label, w0);
-      throw new ActionError(`${label} was sent, and its request went to SAP, though the page took it late. If it saves or posts, it may have saved: do not send it again. Look at the screen (sap_look) to see what SAP did.`);
+      throw new SentAnswer(takenLateText(label));
     }
     // SAP outlasted the wait: the step goes on, and the next action is told so without waiting (running.ts).
     if (e instanceof ActionError && e.message.startsWith(GAVE_UP)) {
@@ -631,17 +632,6 @@ async function dateField(session: WebGuiSession, sid: string): Promise<string | 
 }
 
 /**
- * The answer of an action on a tab that stopped answering (SAP-235): what was sent, and what to do. `given`: the action
- * had started to act on the page; `requested`: a request of the page left for SAP since it started.
- */
-export function frozenText(label: string, since: number, given: boolean, requested: boolean): string {
-  const n = frozenFor(since);
-  if (!given) return `The tab does not answer (no answer for ${n} s), so ${label} was not sent. ${FROZEN_NEXT}`;
-  const what = requested ? `${label} was sent, and its request went to SAP; then the tab stopped answering (no answer for ${n} s)` : `The tab stopped answering while ${label} ran (no answer for ${n} s): whether SAP got it is not known`;
-  return `${what}. If it saves or posts, it may have saved: do not send it again. ${FROZEN_NEXT}`;
-}
-
-/**
  * A click that timed out falls back to the event sent in the page only when no request left since and the page answers
  * and is in no round trip: a request that left may be the click's, taken by a tab that froze after it (SAP-235), and an
  * event given to a page that holds its script runs when it answers again, a second step. The page is asked within the
@@ -655,12 +645,6 @@ const unlessSent =
     if (session.allPosts > before) throw e;
     return fallback();
   };
-
-/** An action in a few words, for a message about it: `key 8`, `press wnd[0]/tbar[1]/btn[8]`, `okcode /nVA05`. */
-function actionLabel(a: Action): string {
-  const arg = a.do === "key" ? (a.key ?? a.value) : a.do === "okcode" ? a.value : a.id;
-  return `${a.do}${arg === undefined ? "" : ` ${String(arg)}`}`.slice(0, 80);
-}
 
 /** Is the action the Escape key (also as key 12 or F12, Cancel)? */
 function isEscape(a: Action): boolean {
