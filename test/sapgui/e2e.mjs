@@ -108,7 +108,9 @@ if (real) {
   // The next call's action is judged on the read that ended this one (sapgui/index.ts recall), and the read right
   // before it finds that very screen: one whole read before the action, not two (a focus stays in SAP GUI, so the
   // answer reads nothing more). Through the shipped host: two reads of an unchanged screen are the same, fact for
-  // fact, as it writes them.
+  // fact, as it writes them. The call comes a model's turn later, past the 300 ms a read may serve a look again
+  // (SAME_MS): a judge that reads the screen itself, or two reads that differ, show as two reads here.
+  await new Promise((done) => setTimeout(done, 400));
   r = await act({ do: "focus", id: "ctxtVBAK-AUART", timing: true }, "sapgui:/app/con[0]/ses[0]");
   check("an action judged on the read before it: one screen read before it", !r.error && /host: [^)]*\bscreen 1× /.test(r.text), /\(timing:[^)]*\)/.exec(r.text)?.[0] ?? r.text.split("\n")[0]);
   r = await act({ do: "press", id: "tbar[1]/btn[8]" }, "sapgui:/app/con[0]/ses[0]");
