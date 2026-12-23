@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
@@ -29,6 +29,7 @@ import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -426,7 +427,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   const codeLine = () => code ?? recorder.recording;
   /** What the server keeps per session (session-state.ts): forgotten together when the id is another logon (attach). */
   const sessionState = new SessionState();
-  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused } = sessionState;
+  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused, reportShown } = sessionState;
   /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
   async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
     if (!ledger) return;
@@ -1092,6 +1093,31 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   };
 
   /**
+   * `shown`, an action's answer for the screen, with every row of the report's list the action led to
+   * (core/report-rows.ts): the read sap_look makes, made here, so that the agent does not spend its next turn on it.
+   * `led`: the call's last action ran, sent the screen to SAP, led to another screen and was no write. After a write
+   * the server sends SAP nothing on its own, and after input not yet sent no scroll (a request to SAP) is made.
+   * A list is read into an answer once: the same lines on show again (Back from a line's document) stay as the
+   * screen has them. A read that fails, holds no row or is too long for an answer (REPORT_CHARS) leaves the answer
+   * as it was, with the call that reads the list.
+   */
+  async function reportRows(d: Driver, shown: string, led: boolean): Promise<string> {
+    const r = led ? reportRead(shown) : undefined;
+    if (!r) return shown;
+    const session = d.info.id;
+    const onShow = listOnShow(shown, r.id);
+    if (reportShown.get(session) === onShow) return shown;
+    try {
+      const read = await d.look({ compact: true, id: r.id, rows: { from: r.from, to: r.to } });
+      // Read once, also when its rows do not go into the answer (too long, none read).
+      reportShown.set(session, onShow);
+      return withReportRows(shown, r.id, read) ?? shown;
+    } catch {
+      return shown;
+    }
+  }
+
+  /**
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
@@ -1143,8 +1169,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
     const v = await d.look({ compact: true });
+    const sent = submits(action, d.stayedInPage?.() === true);
+    // A report's list the action led to, whole (reportRows): not after a write, nor when the screen is the one judged.
+    const led = sent && risk !== undefined && risk !== "commit" && judged !== "" && !samePlace(parseScreen(judged), parseScreen(v));
+    const shown = await reportRows(d, withStatus(views.acted(session, v, whole), v, sent), led);
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.acted(session, v, whole), v, submits(action, d.stayedInPage?.() === true));
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
@@ -1321,7 +1350,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, reportRows, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 

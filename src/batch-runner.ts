@@ -45,6 +45,8 @@ export interface BatchContext {
   tell(info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label?: string, risk?: string): void;
   runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>): Promise<{ note: string; entry: HistoryEntry }>;
   actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string>;
+  /** The answer's screen with every row of the report's list the last action led to (server.ts reportRows). */
+  reportRows(d: Driver, shown: string, led: boolean): Promise<string>;
   leave(d: Driver, surface?: string): Promise<string>;
   settled(d: Driver, first?: string): Promise<string>;
   unsettledText(why: "busy" | "lost", what: string, then: string): string;
@@ -205,7 +207,7 @@ export async function batchRefusal(ctx: BatchContext, ref: string | undefined, i
  * the agent's steps keep their numbers, in the answer's lines, its stop and its counts.
  */
 export async function runBatch(ctx: BatchContext, ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1): Promise<CallToolResult> {
-  const { views, recorder, queue, policy, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, leave, settled, unsettledText, said, codeLine, data, asWritten, youWrote, actShown, fingerprint, actAsJudged } = ctx;
+  const { views, recorder, queue, policy, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, leave, settled, unsettledText, said, codeLine, data, asWritten, youWrote, actShown, fingerprint, actAsJudged, reportRows } = ctx;
   const token = call?._meta?.progressToken;
   const steps = parseBatch(input, first);
   const total = (Array.isArray(input) ? input.length : steps.length) + first - 1;
@@ -227,6 +229,12 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let ran = first - 1;
     /** An action sent the screen to SAP: the status bar is said, even unchanged (answers.ts withStatus). */
     let submitted = false;
+    /**
+     * The last step that ran was an action that sent the screen to SAP, led to another screen and was no write: the
+     * list of the report it ran is read into the answer (server.ts reportRows). Not after a read step (the agent
+     * asked for what it wants), nor after a step that only typed (a scroll would send that input).
+     */
+    let led = false;
     /** Why the batch ended early (`why`: one word for code); `error` when an action failed or was refused; `next` is the first action after the one it names. */
     let end: { why: string; text: string; error: boolean; next: number } | undefined;
     let note: string | undefined;
@@ -277,6 +285,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         // A read: what sap_look with these arguments answers, on the screen after the step before it. Never judged:
         // it acts on nothing, and the verdicts of the actions around it are their own.
         const asked = `sap_look ${JSON.stringify(s.read)}`;
+        led = false;
         try {
           const { driver: d, info } = await attach(id ?? at);
           driver ??= d;
@@ -521,6 +530,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         }
       }
       const after = parseScreen(view);
+      led = j.assessment.risk !== "commit" && submits(acting, driver.stayedInPage?.() === true) && !samePlace(before, after);
       // A table this action moved and the agent did not (SAP's Position, an Enter): where it begins now, on the step's
       // line, as later steps that name its rows are checked against it (movedRow).
       for (const [t, top] of tableTops(view)) {
@@ -605,7 +615,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         const acted = views.acted(id, v, whole);
         // Printed by look steps on this very screen: not again (after-look.ts). Not with full: the agent asked for the screen whole.
         const unchanged = whole ? [] : looks.filter((x) => x.view === v);
-        const shown = withStatus(sinceLooks(acted, unchanged), v, submitted);
+        // Every action ran, and the last one ran a report: its list whole, in place of the rows on show.
+        const shown = await reportRows(driver, withStatus(sinceLooks(acted, unchanged), v, submitted), led && !end && view !== undefined);
         const top = statusTop(shown, v);
         screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
         for (const x of extras) {

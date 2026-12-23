@@ -266,6 +266,17 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
   line below the title rows, which show as `title N`. The list's line
   gives the call that reads all its rows. A list that fits on the screen
   is read as it is shown.
+- A report's list of 60 rows or fewer comes whole in the answer of the
+  action that led to it (F8 on a selection screen): the server reads it as
+  `sap_look` with `rows` would, by scrolling, and puts the list back at its
+  top. The note after the rows says which rows were read and how they are
+  numbered. A list is read so once: when the same rows are on show again
+  (Back from a line's document), the answer shows the screen's rows and the
+  call. A longer list keeps the rows on the screen and the call that reads
+  the others. So does a list whose rows take more than 16,000 characters,
+  a list in or behind a popup, a list on a screen with an error or a
+  warning in the status bar, and a list that an action judged a write led
+  to: the server sends SAP nothing on its own after a write.
 - A table control with rows above or below the ones on screen says so on
   the line after its rows, with the call that reads them. A maintenance
   view (SM30, OBA4) counts its entries itself (`Entry 1 of 260`), while
