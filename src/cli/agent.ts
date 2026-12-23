@@ -33,7 +33,6 @@ import {
   readToken,
   type Request,
   type Response,
-  RUN_NAME,
   send,
   settingsOf,
   shownSettings,
@@ -58,8 +57,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
-  SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)
-  SAP_CLI_RUN=name      a run of its own (one per agent): its own active session; a session it uses is refused to other runs`;
+  SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
 
 export interface AgentContext {
   env: Env;
@@ -439,11 +437,9 @@ export async function agentCommand(argv: string[], ctx: AgentContext): Promise<n
   try {
     if (cmd === "daemon") return await daemonCommand(rest, ctx);
     const call = callOf(cmd, parse(rest));
-    const run = ctx.env.SAP_CLI_RUN || undefined;
-    if (run !== undefined && !RUN_NAME.test(run)) throw new Usage(`SAP_CLI_RUN names a run: letters, digits, '.', '_' or '-', up to 40 (not "${run.slice(0, 40)}").`);
     const address = daemonAddress(ctx.env, ctx.cwd);
     const settings = settingsOf(ctx.env);
-    const r = (await request(address, (token) => ({ token, op: "call", settings, tool: call.tool, args: call.args, ...(run ? { run } : {}) }), ctx, true)) as Response;
+    const r = (await request(address, (token) => ({ token, op: "call", settings, tool: call.tool, args: call.args }), ctx, true)) as Response;
     if (!r.ok) {
       ctx.err(r.error);
       return 1;
@@ -525,7 +521,6 @@ async function daemonCommand(argv: string[], ctx: AgentContext): Promise<number>
     const settings = Object.entries(shownSettings(s.settings)).map(([k, v]) => `${k}=${v}`).join(" ") || "(no SAP_* setting: SAP_WRITE is on, the default)";
     ctx.out(`sap-ui-automation daemon ${s.version}, pid ${s.pid}, for ${s.cwd}; since ${s.startedAt}, ${s.calls} call(s), last ${s.lastCallAt}; exits after ${s.idleExitMinutes} min without a call.`);
     ctx.out(`settings: ${settings}`);
-    for (const run of s.runs ?? []) ctx.out(`${run.name ? `run "${run.name}"` : "the run without SAP_CLI_RUN"}: ${run.sessions.join(", ") || "no session"}; last call ${run.lastCallAt}`);
     return 0;
   }
   if (sub === "stop") {

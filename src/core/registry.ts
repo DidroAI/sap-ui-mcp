@@ -82,16 +82,6 @@ export interface Attached {
   info: SessionInfo;
 }
 
-/** Callers that share one registry, each with its own active session: the CLI daemon's runs (cli/daemon.ts). */
-export interface Callers {
-  /** The caller of the call under way; undefined: the shared active session. */
-  current(): string | undefined;
-  /** Before a call uses a session: throws when its caller may not (another caller holds it). */
-  claim(info: SessionInfo): void;
-  /** May the caller start on this session when it has no active one? */
-  free(info: SessionInfo): boolean;
-}
-
 export class Registry {
   private drivers = new Map<string, Driver>();
   /**
@@ -109,21 +99,7 @@ export class Registry {
   /** The surface of every session id seen since the server started: a session that closed is still known by it. */
   /** Session id (lower case) to its reader, as readerOf names it. */
   private surfaces_ = new Map<string, string>();
-  private shared: string | undefined;
-  private actives = new Map<string, string | undefined>();
-  /** Callers with an active session each (the CLI daemon's runs); none in the MCP server: one active session. */
-  callers: Callers | undefined;
-
-  /** The session a call that names none uses: the caller's own when there are callers. */
-  get active(): string | undefined {
-    const who = this.callers?.current();
-    return who === undefined ? this.shared : this.actives.get(who);
-  }
-  set active(id: string | undefined) {
-    const who = this.callers?.current();
-    if (who === undefined) this.shared = id;
-    else this.actives.set(who, id);
-  }
+  active: string | undefined;
 
   constructor(
     readonly surfaces: Surface[],
@@ -194,7 +170,7 @@ export class Registry {
     // The active session moves only when it is gone, never because its surface failed once: the next action
     // without a session named would run in another session, maybe on another system.
     const activeUnread = !!this.active && unread.has(this.surfaces_.get(this.active.toLowerCase()) ?? "");
-    if (!activeUnread && (!this.active || !sessions.some((s) => s.id === this.active))) this.active = (sessions.find((s) => this.callers?.free(s) ?? true) ?? sessions[0])?.id;
+    if (!activeUnread && (!this.active || !sessions.some((s) => s.id === this.active))) this.active = sessions[0]?.id;
     return discovery;
   }
 
@@ -234,8 +210,6 @@ export class Registry {
     if (!this.find(ref)) await this.discover();
     const info = this.find(ref);
     if (!info) throw this.notFound(ref !== undefined && namesNoSession(ref) ? undefined : ref);
-    // Every call that uses a session resolves it here first (the queue's laneOf, `session`).
-    this.callers?.claim(info);
     return info;
   }
 

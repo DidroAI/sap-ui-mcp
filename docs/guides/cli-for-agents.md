@@ -58,7 +58,6 @@ answer.
 | `SAP_CLI_DIR` | `.sap-gui/screens` | where answers and screens are written |
 | `SAP_CLI_IDLE` | `30` | minutes without a command before the daemon exits |
 | `SAP_CLI_SESSION` | one daemon per directory | a name: one daemon for every directory that sets it |
-| `SAP_CLI_RUN` | one run | a name for this terminal's or agent's run (letters, digits, `.`, `_`, `-`): see [Two agents at once](#two-agents-at-once) |
 
 ### Several actions in one call
 
@@ -79,42 +78,6 @@ failed or was refused exits 1.
 The daemon keeps the `SAP_*` settings it started with. A later command with
 different settings is refused: run `sap-ui-automation daemon stop` first.
 
-### Two agents at once
-
-Two terminals or two agents can work in different SAP sessions at the same
-time through one daemon (the same directory, or the same
-`SAP_CLI_SESSION`). Give each its own run name, set where the agent starts,
-so that every command it runs inherits it:
-
-```sh
-SAP_CLI_RUN=orders claude        # first terminal
-SAP_CLI_RUN=billing codex        # second terminal
-```
-
-- Each run has its own active session: `use` and `new-session` in one run
-  do not move the other's. A run that names no session starts on the first
-  session no other run uses.
-- Calls on different Web GUI, Fiori or Web Dynpro sessions run at the same
-  time. Calls on one session run one after the other, in the order they
-  came. Calls on SAP GUI sessions take turns, by scripting and by DIAG
-  alike: they share one keyboard and mouse.
-- A session a run uses stays that run's while the run records there, and
-  until it has made no call for 10 minutes. Another run that names it is
-  refused, and the refusal names the run that has it:
-  `Session chrome:1 is in use by run "orders" (its last call 12 s ago): not run.`
-  `sessions` ends with the sessions other runs have, and `daemon status`
-  lists each run with its sessions.
-- One recording at a time per daemon: only the run that started it can
-  add to it or stop it.
-- `daemon stop` ends every run's state, and saves a recording still on as
-  incomplete; calls still running finish first.
-
-Commands without `SAP_CLI_RUN` are one run, as before. Runs are for
-agents that cooperate, not a security boundary: any command can set any
-run name. Two daemons (two directories, or two `SAP_CLI_SESSION` names)
-do not know each other's runs: keep agents that share a SAP GUI desktop
-or sessions on one daemon.
-
 The same settings apply as for the MCP server: writes run unless
 `SAP_WRITE=off`, and with `SAP_WRITE_SYSTEMS` only on its systems
 ([configuration](../reference/configuration.md)). The CLI
@@ -123,6 +86,20 @@ before a write. The settings are yours: the bundled skill tells the agent
 never to set `SAP_*` itself, but an agent with a shell could put
 `SAP_WRITE=on` (or an empty `SAP_WRITE_SYSTEMS=`) in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
+
+### Commands at the same time
+
+Commands sent at once to one daemon (two terminals, or an agent's parallel
+calls) overlap when they work in different Web GUI, Fiori or Web Dynpro
+sessions. Commands on one session run one after the other, in the order
+they came. Commands on SAP GUI sessions take turns, by scripting and by
+DIAG alike: they share one keyboard and mouse.
+
+A command that names its session by id or list number (`--session chrome:2`)
+starts at once. One that names none waits for the commands before it,
+because a `use` or `new-session` among them moves the active session. Two
+agents in one directory share one active session: give each its sessions
+with `--session` on every command.
 
 ## Teaching the agent
 
