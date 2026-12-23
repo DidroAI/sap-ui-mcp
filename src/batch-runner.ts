@@ -9,7 +9,7 @@ import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_BATCH,
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
-import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { masker } from "./core/mask.js";
 import type { Attached } from "./core/registry.js";
 import { AppsListed, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
@@ -259,6 +259,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let inError: string | undefined;
     /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
     const extras: { line: number; add: (shown: string) => string }[] = [];
+    /** The batch's last action, when it is an f4 that opened a value help: its line, and the screen it ran on. The line says how to close a value help still open when the batch ends (valueHelpNote). */
+    let help: { line: number; before: string } | undefined;
     /** The look steps that ran after an action, with the screen right after each: the answer's screen leaves out what they printed when it is that screen still (sinceLooks). */
     const looks: (LookStep & { view: string })[] = [];
     /** Where each table control began in the last view that showed it; the tables an action moved (not the agent's scroll or row), by that action (SAP-161). */
@@ -343,9 +345,11 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         j = await judge(id ?? at, s.action, false, undefined, !before);
       } catch (e) {
         // A list asked for (an open by words several apps' titles have) first, with steps after it: a stop, so the
-        // answer says they did not run (review of #325), on the screen of the session.
+        // answer says they did not run (review of #325), on the screen of the session. A look after it is such a step
+        // too, though it is none of `steps` (0.9.0 check, hunt check 38: [open "credit", look] answered the list with
+        // no word that nothing ran): the answer is no error, so only "Ran 0 of 2" says the look did not run.
         const listed = e instanceof AppsListed;
-        if (i === 0 && listed && steps.length > 1) {
+        if (i === 0 && listed && total > n) {
           end = { why: "listed", text: `${what} ran nothing: ${messageOf(e)}`, error: false, next: n + 1 };
           try {
             const { driver: d, info } = await attach(at);
@@ -459,6 +463,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         }
       }
       ran = n;
+      help = undefined;
       if (isEnter(acting)) inError = undefined;
       tell(j.info, acting, "ran", label);
       if (token !== undefined)
@@ -556,6 +561,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       const seenView = view;
       if (acting.do === "scroll") extras.push({ line: lines.length - 1, add: (shown) => scrollAddition(shortNote(recorded.note), seenView, shown) });
       else if (acting.do === "set") extras.push({ line: lines.length - 1, add: (shown) => cellReadBack(acting, seenView, shown) });
+      // An f4 that opened a value help: its line says how to close it, when the batch ends with it still in front.
+      else if (acting.do === "f4" && valueHelpNote(acting, before.text, view)) help = { line: lines.length - 1, before: before.text };
       if (stop && next) {
         // Another screen the agent expected (Enter on an initial screen, Back, a popup answered): the next action shows where it means to be.
         if ((stop.why === "screen" || stop.why === "popup") && (await goesOnAfter(ctx, driver, id, next, view, stop.why === "popup"))) {
@@ -623,6 +630,9 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           const add = x.add(shown);
           if (add && lines[x.line] !== undefined) lines[x.line] += add.includes("\n") ? `\n${add}` : ` (${add})`;
         }
+        // The value help the last action, an f4, left in front of the answer's screen: how to close it, on that line.
+        const open = help && valueHelpNote({ do: "f4" }, help.before, v);
+        if (help && open && lines[help.line] !== undefined) lines[help.line] += ` (${open})`;
       } catch (e) {
         screen = `\n\n(the screen could not be read: ${messageOf(e).split("\n")[0]})`;
       }

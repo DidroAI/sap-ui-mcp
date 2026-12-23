@@ -235,6 +235,94 @@ describe("SAP-174: a wrong intent guess names the apps closest to its words", ()
     const words = await refused("warehouse putaway");
     expect(words).toStartWith('No app of the user\'s launchpad has most of the words "warehouse putaway"; nothing was opened. Try other words of the app\'s title');
   });
+
+  // 0.9.0 open-ended set (2026-12-23): 15 guessed intents, 13 answered with a list. 9 next calls took an app of the
+  // list; 2 guessed another intent and failed again (one run: #SalesPricingConditionRecord-manage, #PriceCondition-manage,
+  // #SalesPrice-manage); on M5, 5 of 16. The 4 answers without a list (both sets) named the search by words, and all 4
+  // next calls used it: with a list, nothing said what to do when none of it is the app. And 10 of the 19 lists named
+  // one app twice, under two titles of its tile ("Manage Free Goods (Sales)", "Manage Free Goods - Sales"): 5 entries
+  // were 3 or 4 apps.
+  const sub = (title: string, subtitle: string, so: string, action: string) => ({ title, subtitle, target: { semanticObject: so, action } });
+  /** A pricing catalog as that run's answers showed it: tiles and their duplicates under a second title. */
+  const PRICES = [
+    sub("Manage Free Goods", "Sales", "PriceCondition", "manageFreeGoods"),
+    app("Manage Free Goods - Sales", "PriceCondition", "manageFreeGoods"),
+    sub("Set Tax Rates", "Purchasing", "PriceCondition", "setPurchasingTaxRates"),
+    sub("Set Tax Rates", "Sales", "PriceCondition", "setSalesTaxRates"),
+    app("Set Tax Rates - Sales", "PriceCondition", "setSalesTaxRates"),
+    app("Create Condition", "PriceCondition", "createCondition"),
+    app("Change Condition", "PriceCondition", "changeCondition"),
+    app("Display Condition", "PriceCondition", "displayCondition"),
+    sub("Manage Prices", "Sales", "PricesInSales", "manage"),
+    app("Manage Prices – Sales", "PricesInSales", "manage"),
+    app("Display Stock", "Material", "displayStockOverview"),
+  ];
+  test('"#PriceCondition-manage" (a guess of that run): no app twice, so the list names five apps', async () => {
+    const back = launchpad(PRICES);
+    try {
+      const r = await ui5Apps({ hash: "#PriceCondition-manage" });
+      expect(r.ok).toBe(false);
+      const intents = r.apps.map((x) => x.intent);
+      expect(new Set(intents).size).toBe(intents.length);
+      expect(intents).toHaveLength(5);
+      expect(intents).toContain("#PriceCondition-manageFreeGoods");
+      // The title that came first for the app is the one named.
+      expect(r.apps.find((x) => x.intent === "#PriceCondition-manageFreeGoods")).toMatchObject({ title: "Manage Free Goods", subtitle: "Sales" });
+      // More apps have those words than the answer names.
+      expect(r.more).toBeGreaterThan(0);
+    } finally {
+      back();
+    }
+  });
+  test("tiles of one title that pass other parameters are other addresses: each stays", async () => {
+    const tile = (title: string, params?: Record<string, string>) => ({ title, target: { semanticObject: "GLAccount", action: "displayGLLineItemPostingView", ...(params ? { parameters: params } : {}) } });
+    const back = launchpad([tile("Display Line Item Entry"), tile("Display Line Item Entry", { "sap-navigation-scope-filter": "F0997" }), app("Manage Customer Line Items", "Customer", "manageLineItems")] as never);
+    try {
+      const r = await ui5Apps({ hash: "#Customer-displayLineItems" });
+      expect(r.apps.filter((x) => x.title === "Display Line Item Entry").map((x) => x.intent)).toEqual(["#GLAccount-displayGLLineItemPostingView", "#GLAccount-displayGLLineItemPostingView?sap-navigation-scope-filter=F0997"]);
+      expect(r.more).toBeUndefined();
+    } finally {
+      back();
+    }
+  });
+  test("a word search that names all its apps says no more; one cut at five says how many there are", async () => {
+    const back = launchpad(PRICES);
+    try {
+      const few = await ui5Apps({ title: "free goods" });
+      expect(few.apps.map((x) => x.intent)).toEqual(["#PriceCondition-manageFreeGoods"]);
+      expect(few.more).toBeUndefined();
+      const many = await ui5Apps({ title: "condition" });
+      expect(many.apps).toHaveLength(5);
+      expect(many.more).toBe(1);
+    } finally {
+      back();
+    }
+  });
+  test("the driver: a guessed intent's list ends with the search by title words; a list cut at five says so", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const run = o.world.run.bind(o.world);
+    const five = ["manageFreeGoods", "setPurchasingTaxRates", "setSalesTaxRates", "createCondition", "changeCondition"].map((a) => ({ title: a, intent: `#PriceCondition-${a}` }));
+    let more: number | undefined;
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      if (fn.name === "ui5Apps") return { ...((arg as { hash?: string }).hash ? { ok: false } : {}), apps: five, ...(more ? { more } : {}), searched: true };
+      return run(fn, arg);
+    };
+    const refused = (a: string) =>
+      o.driver.assess(normalizeAction({ do: "open", app: a })).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+    const guess = await refused("#PriceCondition-manage");
+    expect(guess).toStartWith("This launchpad has no app #PriceCondition-manage (not in the user's catalogs); nothing was opened. Apps with those words: ");
+    expect(guess).toEndWith('{"do":"open","app":"#PriceCondition-changeCondition"}. If none is the app, search by words of its title ({"do":"open","app":"<words>"}), not by another intent.');
+    // With an object's key in the address, the key's sentence stays last.
+    expect(await refused("#PriceCondition-manage?ConditionType=PR00")).toEndWith('not by another intent. An object\'s key goes in "key", not in the address: {"do":"open","app":"<intent>","key":"ConditionType=PR00"}.');
+    more = 18;
+    expect(await refused("#PriceCondition-manage")).toContain("Apps with those words (the 5 closest of 23): ");
+    expect(await refused("condition")).toStartWith('Apps with the words "condition" (the 5 closest of 23; more words narrow it); nothing was opened: ');
+    more = undefined;
+    expect(await refused("condition")).toStartWith('Apps with the words "condition"; nothing was opened: ');
+  });
 });
 
 /** A launchpad with these catalog apps; it opens the addresses `opens` names, and resolves each to a URL. */
