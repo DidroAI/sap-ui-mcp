@@ -1,7 +1,7 @@
 /**
  * The Claude Code subagents shipped in `agents/<name>.md` (SAP-45): the test planner, generator and healer. Each
- * is the skill of the same name (`skills/<name>/SKILL.md`, which every agent reads) with a tool list: the planner's
- * has no tool that sends SAP an action. The Claude Code plugin reads `agents/` itself; `install --agents` copies
+ * is the skill of the same name (`skills/<name>/SKILL.md`, which every agent reads); the planner's adds a tool list
+ * with no tool that sends SAP an action. The generator and the healer have none: they get every tool. The Claude Code plugin reads `agents/` itself; `install --agents` copies
  * them into the project's `.claude/agents/` (`--global`: the user's), and setup into the user's for Claude Code.
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";

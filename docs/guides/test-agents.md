@@ -11,13 +11,13 @@ passing tests, as Playwright's test agents do for web apps:
 | Agent | Takes | Gives | In SAP |
 | --- | --- | --- | --- |
 | `sap-ui-test-planner` | a process description, a ticket, a Cloud ALM test case | `sap-tests/plans/<process>.md`: scenarios, positive and negative, each with its data, steps, expected results and the step that writes | reads the screen only |
-| `sap-ui-test-generator` | one scenario of the plan | a [recording](record-replay.md) with checks, exported as a [`.sap.ts` test](sdk-tests.md) and run once | acts, through the server's guard |
-| `sap-ui-test-healer` | a failed test's or replay's `error-context.md` | the test fixed, and run again where the file allows it | acts, through the server's guard |
+| `sap-ui-test-generator` | one scenario of the plan | a [recording](record-replay.md) with checks, exported as a [`.sap.ts` test](sdk-tests.md) and run once | acts, with writes off unless you agreed |
+| `sap-ui-test-healer` | a failed test's or replay's `error-context.md` | the test fixed, and run again where the file allows it | acts, with writes off unless you agreed |
 
 ## Install
 
 Each agent is a skill, `skills/<name>/SKILL.md`, and for Claude Code also a
-subagent, `agents/<name>.md`: the same text with its own tool list.
+subagent, `agents/<name>.md`: the same text, the planner's with a tool list.
 
 - `npx -y sap-ui-automation setup` installs the skills for every agent it
   sets up and, for Claude Code, the subagents in `~/.claude/agents`
@@ -31,10 +31,11 @@ subagent, `agents/<name>.md`: the same text with its own tool list.
   `skills/<name>/SKILL.md`, from the npm package or
   [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/skills).
 
-The subagents' tool lists name the server's tools as setup adds the server
+The planner's tool list names the server's tools as setup adds the server
 (`sap-ui-automation`) and as the plugin does. If you added it under another
-name, a subagent gets no SAP tools: copy its file under another name and
-change its `tools` line.
+name, the planner gets no SAP tools: copy its file under another name and
+change its `tools` line. The generator and the healer have every tool of
+the conversation.
 
 ## Use
 
@@ -63,27 +64,44 @@ agents pick the skill by its description.
 ## What keeps them safe
 
 - **The planner sends SAP nothing.** As a Claude Code subagent its only
-  SAP tools are `sap_sessions`, `sap_use` and `sap_look`, which the server
-  marks read-only. It has no `sap_act` and no shell, which could run the
-  CLI's `act`. As a skill in an agent with every tool, the rule is in its
-  text only: give that agent a server with `SAP_WRITE=off`
-  (`setup --read-only`).
-- **The generator and the healer act through the server**, under its
-  guard and `SAP_WRITE`. With writes off, a scenario that saves stops at the
-  save, [prepared](record-replay.md#prepared-replay-up-to-the-write), and a
+  SAP tools are `sap_sessions` and `sap_look`, which the server marks
+  read-only. It has no `sap_act`, no `sap_use` (which would move the
+  session of the agent that called it) and no shell, which could run the
+  CLI's `act`. Claude Code may also use it as a skill, in the main
+  conversation with every tool: there the rule is in its text only. Name
+  the subagent to have its tool list.
+- **The CLI and `sap-ui-automation test` do not follow the MCP server's
+  settings.** `setup --read-only` sets `SAP_WRITE=off` in the server's
+  entry only. The CLI's `act`, `record`, `replay` and `test` take
+  `SAP_WRITE` and `SAP_WRITE_SYSTEMS` from the shell they run in, and the
+  test runner from `sap.config.ts` as well: with neither, writes run. The
+  generator and the healer act and run tests from the shell, so they put
+  `SAP_WRITE=off` in front of every command, unless you agreed to writes
+  on that test system and the server allows them there. That is their
+  text, not a check: to hold it without the agent, start the agent from a
+  shell with `SAP_WRITE=off`, or keep `write: "off"` in `sap.config.ts`
+  (`init` writes it).
+- **With writes off**, a scenario that saves stops at the save,
+  [prepared](record-replay.md#prepared-replay-up-to-the-write), and a
   person saves. With writes on, a test that saves creates a document at
   every run: they run it only on the test system you named, and again only
   when you agree.
 - **The healer never sends again a step that may have written.**
   `error-context.md` gives no command that runs the test again after such
   a step; the healer checks in SAP whether it saved, tells you, and stops.
-- None of them works around a refusal of the guard, and none invents
-  data: values come from the description, the plan, the test or the
-  screen.
+
+The rest are rules in the agents' text, not checks: none works around a
+refusal of the guard, and none invents data. Nothing compares a healed
+`.sap.ts` with its recording: the guard judges each action when the test
+runs, so with writes off a save the healer added is refused, but a value
+it made up is typed. A repair through `sap_replay` (`repair`) is checked:
+no new write, no invented value.
 
 ## Status
 
-Tests check the files: the names, the tool lists against the server's
-tools, the commands, flags and tools they name against the CLI and tool
-references, and where setup and `install --agents` put them. The agents have not yet been run live from a
-plan to a passing test.
+Tests check the files: the names, the planner's tool list against the
+server's tools, the commands, flags and tools they name against the CLI and
+tool references, and where setup and `install --agents` put them. On a fake
+SAP, the generator's commands as written, with no `SAP_WRITE` in the shell
+and no `sap.config.ts`, end prepared at a save. The agents have not yet
+been run live from a plan to a passing test.

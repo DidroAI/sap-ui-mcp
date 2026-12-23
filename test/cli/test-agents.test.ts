@@ -11,13 +11,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
+import { startDaemon } from "../../src/cli/daemon.js";
 import { setup } from "../../src/cli/setup.js";
 import { packageRoot, shippedSkills } from "../../src/cli/skills.js";
 import { AGENT_MARKER, installAgents, shippedAgents } from "../../src/cli/subagents.js";
 import { policyFromEnv } from "../../src/core/guard.js";
+import type { Action, Assessment } from "../../src/core/types.js";
+import { testCommand } from "../../src/runner/cli.js";
 import { NO_WORKAROUND } from "../../src/runner/error-context.js";
 import { createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { FakeSap } from "../helpers/record-fakes.js";
 
 const ROOT = packageRoot();
 const NAMES = ["sap-ui-test-generator", "sap-ui-test-healer", "sap-ui-test-planner"];
@@ -66,7 +71,7 @@ async function serverTools(): Promise<Map<string, boolean>> {
 }
 
 describe("the files", () => {
-  test("three skills and three subagents of the same names; each subagent is its skill with a tool list", () => {
+  test("three skills and three subagents of the same names; each subagent is its skill, the planner's with a tool list", () => {
     expect(shippedSkills().map((s) => s.name)).toEqual(expect.arrayContaining(NAMES));
     expect(shippedAgents().map((a) => a.name)).toEqual(NAMES);
     for (const name of NAMES) {
@@ -79,11 +84,13 @@ describe("the files", () => {
       expect(s.front.description?.length).toBeLessThanOrEqual(1024);
       expect(s.front.description).toContain("Use when");
       expect(Object.keys(s.front).sort()).toEqual(["description", "name"]);
-      // The subagent: the skill's name, description and text, a tool list, and the line that makes it this package's.
+      // The subagent: the skill's name, description and text, the line that makes it this package's, and for the planner
+      // a tool list. The generator and the healer have none: they get every tool, which a list would only repeat in
+      // Claude Code's list of subagents, on every call.
       expect(a.front.name).toBe(name);
       expect(a.front.description).toBe(s.front.description as string);
       expect(a.body).toBe(s.body);
-      expect(Object.keys(a.front).sort()).toEqual(["description", "name", "tools"]);
+      expect(Object.keys(a.front).sort()).toEqual(name === "sap-ui-test-planner" ? ["description", "name", "tools"] : ["description", "name"]);
       expect(a.comments).toEqual([AGENT_MARKER]);
     }
   });
@@ -92,10 +99,12 @@ describe("the files", () => {
     const server = await serverTools();
     // Not vacuous: the server marks sap_act as acting, and its read tools as read-only.
     expect(server.get("sap_act")).toBe(false);
-    expect(["sap_sessions", "sap_use", "sap_look"].map((t) => server.get(t))).toEqual([true, true, true]);
+    expect(["sap_sessions", "sap_look"].map((t) => server.get(t))).toEqual([true, true]);
     const planner = tools("sap-ui-test-planner");
     const sap = (prefix: string) => planner.filter((t) => t.startsWith(prefix)).map((t) => t.slice(prefix.length)).sort();
-    expect(sap(SERVER)).toEqual(["sap_look", "sap_sessions", "sap_use"]);
+    // No sap_use: read-only for SAP, but it moves the server's active session, which the agent that called the planner
+    // shares; sap_look takes "session" instead.
+    expect(sap(SERVER)).toEqual(["sap_look", "sap_sessions"]);
     // The same tools under the plugin's name; no other server, no wildcard.
     expect(sap(PLUGIN)).toEqual(sap(SERVER));
     expect(planner.filter((t) => t.startsWith("mcp__") && !t.startsWith(SERVER) && !t.startsWith(PLUGIN))).toEqual([]);
@@ -104,12 +113,13 @@ describe("the files", () => {
     expect(planner).not.toContain("Bash");
     expect(planner).not.toContain("Agent");
     expect(planner).toEqual(expect.arrayContaining(["Read", "Write"]));
+    const body = flat(skill("sap-ui-test-planner").body);
+    expect(body).toContain("Read only, with `sap_sessions` and `sap_look`");
+    expect(body).toContain("Never use `sap_use`");
   });
 
-  test("the other way: the generator and the healer act, through the server and its guard (every tool of it, and the CLI)", () => {
-    for (const name of ["sap-ui-test-generator", "sap-ui-test-healer"]) {
-      expect(tools(name)).toEqual(expect.arrayContaining([`${SERVER}*`, `${PLUGIN}*`, "Bash", "Read", "Edit"]));
-    }
+  test("the other way: the generator and the healer act: no tool list, so every tool of the conversation (the server's, under any name, and the shell)", () => {
+    for (const name of ["sap-ui-test-generator", "sap-ui-test-healer"]) expect(agent(name).front.tools).toBeUndefined();
   });
 
   test("the generator and the healer carry error-context.md's rule: never work around the guard; the healer never sends again a step that may have written", () => {
@@ -130,7 +140,7 @@ describe("the files", () => {
     const recordHelp = read(join(ROOT, "src", "record", "tools.ts"));
     for (const name of NAMES) {
       const body = skill(name).body;
-      for (const [, cmd] of body.matchAll(/`sap-ui-automation ([a-z-]+)/g)) expect([name, cmd, docs.includes(`sap-ui-automation ${cmd}`)]).toEqual([name, cmd, true]);
+      for (const [, cmd] of body.matchAll(/`(?:SAP_WRITE=off )?sap-ui-automation ([a-z-]+)/g)) expect([name, cmd, docs.includes(`sap-ui-automation ${cmd}`)]).toEqual([name, cmd, true]);
       for (const [flag] of body.matchAll(/--[a-z][a-z-]+/g)) expect([name, flag, docs.includes(flag)]).toEqual([name, flag, true]);
       for (const [tool] of body.matchAll(/\bsap_[a-z_]+/g)) expect([name, tool, known.has(tool)]).toEqual([name, tool, true]);
       for (const [, op] of body.matchAll(/"op":"([a-z]+)"/g)) expect([name, op, recordHelp.includes(`{"op":"${op}"`)]).toEqual([name, op, true]);
@@ -165,6 +175,154 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 const shipped = (name: string) => read(join(ROOT, "agents", `${name}.md`));
+
+/**
+ * Review of #326: the CLI and `sap-ui-automation test` do not follow the MCP server's settings. They take SAP_WRITE
+ * from the shell (and the runner from sap.config.ts), and writes run by default; `setup --read-only` sets SAP_WRITE=off
+ * in the server's entry only. So the generator and the healer, which act and run tests from the shell, put
+ * SAP_WRITE=off in front of every command: it can only lower the user's setting.
+ */
+describe("writes: the CLI and the runner follow the shell, not the MCP server", () => {
+  /** Every command a skill names in a code span: its `VAR=value` prefix and its arguments. */
+  const commands = (body: string) =>
+    [...body.matchAll(/`([^`]*\bsap-ui-automation [a-z][^`]*)`/g)].map(([, span]) => {
+      const m = /^((?:[A-Z_]+=\S+ )*)sap-ui-automation (.*)$/.exec(span as string);
+      return { span: span as string, env: Object.fromEntries((m?.[1] ?? "").trim().split(" ").filter(Boolean).map((kv) => kv.split("=") as [string, string])), argv: (m?.[2] ?? "").split(" ") };
+    });
+  /** The rule, the same words in the generator and the healer. */
+  const RULE = "The CLI's `act`, `record`, `replay` and `test` do not follow the MCP server's settings: they take `SAP_WRITE` from the shell and `sap.config.ts`, and run writes by default.";
+
+  test("the default the skills narrow: with no SAP_WRITE in the shell, the CLI's and the runner's writes are on", () => {
+    expect(policyFromEnv({}).write).toBe("on");
+    expect(policyFromEnv({ SAP_WRITE: "off" }).write).toBe("off");
+  });
+
+  test("every sap-ui-automation command the test agents name starts with SAP_WRITE=off, and the generator and the healer say why", () => {
+    for (const name of NAMES) {
+      const found = commands(skill(name).body);
+      expect([name, found.length > 0]).toEqual([name, true]);
+      for (const c of found) expect([name, c.span, c.env]).toEqual([name, c.span, { SAP_WRITE: "off" }]);
+    }
+    for (const name of ["sap-ui-test-generator", "sap-ui-test-healer"]) {
+      const body = flat(skill(name).body);
+      expect(body).toContain(RULE);
+      // Left out only with the user's agreement, and never wider than the server: SAP_WRITE_SYSTEMS is kept.
+      expect(body).toContain("Leave it out only when the user agreed to writes on this test system");
+      expect(body).toContain("`SAP_WRITE_SYSTEMS=");
+    }
+  });
+
+  // The generator's flow under a server with SAP_WRITE=off (setup --read-only), a shell with no SAP_WRITE and no
+  // sap.config.ts: it records up to the save, adds the save from the plan, and runs the test as its skill says.
+  const HEAD = `import { expect, test } from ${JSON.stringify(join(ROOT, "src", "runner", "index.ts"))};\n`;
+  const SAVES = `${HEAD}test("creates an order", async ({ sap }) => {
+  await sap.okcode("/nZA01");
+  await sap.set("ctxtZORD-KUNNR", "2200");
+  await sap.key(0);
+  await sap.save();
+  await expect(sap.status()).capture(/Order (\\d+)/);
+});
+`;
+  async function runAsSkill(env: Record<string, string>) {
+    const dir = join(cwd, "project");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "za01.sap.ts"), SAVES);
+    const run = commands(skill("sap-ui-test-generator").body).find((c) => c.argv[0] === "test");
+    if (!run) throw new Error("the generator names no test command");
+    const saved = { SAP_WRITE: process.env.SAP_WRITE, SAP_WRITE_SYSTEMS: process.env.SAP_WRITE_SYSTEMS };
+    delete process.env.SAP_WRITE;
+    delete process.env.SAP_WRITE_SYSTEMS;
+    Object.assign(process.env, env);
+    const fake = new FakeSap();
+    const lines: string[] = [];
+    try {
+      const code = await testCommand(["za01.sap.ts", ...run.argv.slice(2)], { cwd: dir, surfaces: [fake], print: (l) => lines.push(l) });
+      return { code, out: lines.join("\n"), fake, run };
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
+  test("the generator's test run, as its skill writes it, ends prepared at the save: no document is created", async () => {
+    const before = new FakeSap().orders.size;
+    const { run } = await runAsSkill({});
+    const { code, out, fake } = await runAsSkill(run.env);
+    expect(code).toBe(1);
+    expect(out).toContain("PREPARED");
+    expect(out).toContain("writes are off");
+    expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+    expect(fake.orders.size).toBe(before);
+  }, 60_000);
+
+  test("the other way: the same run without the skill's SAP_WRITE=off saves (what the prefix closes)", async () => {
+    const before = new FakeSap().orders.size;
+    const { code, fake } = await runAsSkill({});
+    expect(code).toBe(0);
+    expect(fake.orders.size).toBe(before + 1);
+  }, 60_000);
+
+  // The CLI route: record start and act, with the skill's prefix, through the daemon.
+  const SCREEN = ["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Synthetic Order"', "tbar[0]/btn[11]  button  Save (Ctrl+S)", "sbar  status  S: Ready"].join("\n");
+  const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
+  async function cliRoute() {
+    const surface = new FakeSurface("webgui");
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN, assess });
+    const closers: (() => Promise<void>)[] = [];
+    const base = { SAP_CLI_STATE_DIR: join(tmp, "state"), SAP_RECORD_DIR: join(tmp, "tests") };
+    const call = async (argv: string[], env: Record<string, string>) => {
+      const out: string[] = [];
+      const ctx: AgentContext = {
+        env: { ...base, ...env },
+        cwd,
+        out: (l) => out.push(l),
+        err: (l) => out.push(l),
+        start: async (address, c) => {
+          const d = await startDaemon({ address, env: c.env, cwd: c.cwd, surfaces: [surface], idleMs: 60_000 });
+          closers.push(() => d.close());
+        },
+        startTimeoutMs: 2000,
+      };
+      return { code: await agentCommand(argv, ctx), out: out.join("\n") };
+    };
+    const saves = () => surface.acts().filter((a) => a.do === "key" && a.key === 11).length;
+    return { call, saves, close: async () => { for (const c of closers) await c(); } };
+  }
+  const prefixOf = (op: string) => {
+    const c = commands(skill("sap-ui-test-generator").body).find((x) => x.argv[0] === op);
+    if (!c) throw new Error(`the generator names no ${op} command`);
+    return c.env;
+  };
+
+  test("the generator's CLI route, as its skill writes it: the daemon that starts refuses the save", async () => {
+    const r = await cliRoute();
+    try {
+      expect((await r.call(["record", "start", "za01"], prefixOf("record"))).code).toBe(0);
+      const save = await r.call(["act", "key", "11"], prefixOf("act"));
+      expect(save.code).toBe(1);
+      expect(save.out).toContain("writes are off");
+      expect(r.saves()).toBe(0);
+    } finally {
+      await r.close();
+    }
+  });
+
+  test("a daemon the user started without SAP_WRITE (writes on) refuses the skill's call instead of running it", async () => {
+    const r = await cliRoute();
+    try {
+      expect((await r.call(["look"], {})).code).toBe(0);
+      const save = await r.call(["act", "key", "11"], prefixOf("act"));
+      expect(save.code).toBe(1);
+      expect(save.out).toContain("runs with other settings");
+      expect(r.saves()).toBe(0);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
 
 describe("install --agents", () => {
   test("the project's .claude/agents, or ~/.claude/agents with --global ($CLAUDE_CONFIG_DIR); a rerun leaves them", () => {

@@ -5,11 +5,13 @@ description: Fixes a failing SAP test or replay from its error-context.md, never
 
 # Heal a failing SAP test
 
-A failed `sap-ui-automation test` prints the path of its `error-context.md` (`sap-results/<test>/error-context.md`); a failed `sap-ui-automation replay` prints its own. Read the whole file first: the error, where it failed, expected and actual, the screen at the failure, the last SDK lines, whether writes were on, and the next steps.
+A failed test prints the path of its `error-context.md` (`sap-results/<test>/error-context.md`); a failed replay prints its own. Read the whole file first: the error, where it failed, expected and actual, the screen at the failure, the last SDK lines, whether writes were on, and the next steps.
+
+**Writes stay off unless the user agreed.** The CLI's `act`, `record`, `replay` and `test` do not follow the MCP server's settings: they take `SAP_WRITE` from the shell and `sap.config.ts`, and run writes by default. So start every `sap-ui-automation` command with `SAP_WRITE=off`, the file's commands too (PowerShell: `$env:SAP_WRITE="off";` first); it can only lower the user's setting. Leave it out only when the user agreed to writes on this test system and the server does not refuse them there (`sap_sessions` says); if it allows them only on some systems, put `SAP_WRITE_SYSTEMS=<those>` in front instead. A daemon started with other settings refuses the call: ask the user before you stop it, as that ends its open recording.
 
 **Never send again a step that may have written.** When the file says a step may have written, or "Do not run this test again yet":
 - do not run the test or the replay again, and do not send that step alone;
-- check in SAP whether it saved: read the screen (`sap_look`, CLI `look --print`), then display the document;
+- check in SAP whether it saved: read the screen (`sap_look`, or `SAP_WRITE=off sap-ui-automation look --print`), then display the document;
 - tell the user what you found, and stop. A second run could save twice.
 
 Run only the commands its Next lines give. They give none that runs the test again when a step may have written. With writes on, every run of a test that saves creates a document: ask the user before you run one again.

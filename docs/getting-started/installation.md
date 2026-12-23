@@ -53,7 +53,8 @@ npm registry, which a client may not reach. To update that copy, run
 `--no-skills` skips the skills, `--no-mcp` the server. By default it adds
 no settings, so `SAP_WRITE` is `on`, the default (below). For a read-only
 start, run `setup --read-only`: each entry gets `SAP_WRITE=off` (in a
-terminal, setup also asks). With no agent found, setup changes nothing and
+terminal, setup also asks). It is the server's setting only: the CLI and
+`test` take `SAP_WRITE` from your shell and `sap.config.ts`. With no agent found, setup changes nothing and
 prints the command to add by hand. On Windows, when SAP GUI is not running,
 the browser step comes first; with SAP GUI running, its step does. With the Chrome extension, run `setup --extension`: new
 entries get `SAP_BROWSER=extension`, and the extension's helper is installed
