@@ -131,6 +131,8 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
     }
     case "grid": {
+      // A column with no row: the column is selected (for the grid's Total, Sort and Filter), as SAP GUI records it.
+      if (a.row === undefined && a.col !== undefined && String(a.col).trim() && (a.how === undefined || a.how === "select")) return [`${o}.selectColumn ${vbsString(String(a.col), known)}`];
       const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""), known)}`;
       // "cell" only puts the cursor on the cell.
       if (a.how === "cell") return [cell];
