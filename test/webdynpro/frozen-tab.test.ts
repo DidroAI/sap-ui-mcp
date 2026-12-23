@@ -31,6 +31,10 @@ const PAGE = WDA_MIN.replace(
   `>Edit</div>
 <div id="WD03" ct="B" lsdata='{"0":"Save","2":"EMPHASIZED"}' role="button" tabindex="0">Save</div>
 <label id="WD19" ct="L" lsdata='{"1":"WD1A","3":"Note"}' for="WD1A">Note</label><input data-cust-sidztest_order.note="" id="WD1A" ct="I" lsdata='{"0":""}' type="text" value="" role="textbox">
+<div id="WD04" ct="B" lsdata='{"0":"Post"}' role="button" tabindex="0">Post</div>
+<div id="WD05" ct="B" lsdata='{"0":"More","13":true,"14":"WD40"}' role="button" tabindex="0">More</div>
+<div id="WD40" ct="POMN" role="menu" style="display:none;position:absolute;top:300px;left:20px;background:#fff"><div ct="POMNI" id="WD41" lsdata='{"0":"Release"}' role="menuitem">Release</div></div>
+<label id="WD1B" ct="L" lsdata='{"1":"WD1C","3":"Quantity"}' for="WD1C">Quantity</label><input data-cust-sidztest_order.qty="" id="WD1C" ct="I" lsdata='{"0":"1"}' type="text" value="1" role="textbox">
 <div id="MSG" ct="TV">Order 4711</div>`,
 ).replace(
   "</body>",
@@ -45,6 +49,14 @@ const PAGE = WDA_MIN.replace(
   }
   document.getElementById("WD03").addEventListener("mousedown", () => send("save"));
   document.getElementById("WD1A").addEventListener("change", () => send("note"));
+  // Post sends its round trip from a timer: the click comes back, then the page holds.
+  document.getElementById("WD04").addEventListener("click", () => setTimeout(() => send("post"), 0));
+  // More opens its menu; the menu's Release holds the page in its own handler.
+  document.getElementById("WD05").addEventListener("click", () => { document.getElementById("WD40").style.display = "block"; });
+  document.getElementById("WD41").addEventListener("mousedown", () => send("release"));
+  // Quantity: its Tab keeps the page busy 3 s, with no round trip.
+  window.tabs = 0;
+  document.getElementById("WD1C").addEventListener("keydown", (e) => { if (e.key === "Tab") { window.tabs++; const t = Date.now(); while (Date.now() - t < 3000) {} } });
 </script></body>`,
 );
 
@@ -131,11 +143,39 @@ describe.skipIf(!exe)("a Web Dynpro tab that stops answering after a Save or a f
   );
   const open = (answerMs: number | "never", launchpad = false, waits = {}) => openTab(answerMs, current().tabs, launchpad, waits);
 
+  test("a Post from a timer (the click comes back, then its round trip holds the page): answered within the read limit, not after the round trip's wait", async () => {
+    // The round trip's wait 20 s, a read's 2 s: the page is asked while the round trip is under way.
+    const tab = await open("never", false, { idleMs: 20_000, answerMs: 2000 });
+    const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction({ do: "press", id: "main/btn[2]" })), 40_000);
+    expect(r.hung).toBeUndefined();
+    expect(r.s).toBeLessThan(10);
+    expect(r.error).toStartWith("press main/btn[2] was sent, and a request went to SAP after it; then the tab stopped answering");
+    expect(tab.posts()).toBe(1);
+  });
+
+  test("a menu entry whose click holds the page past the click's own limit: \"was sent\", with the entry, never \"did not take the click\"", async () => {
+    // The click's own limit 1 s, a read's 5 s: the menu entry's round trip is never answered.
+    const tab = await open("never", false, { clickMs: 1000, answerMs: 5000 });
+    const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction({ do: "press", id: "main/btn[3]", button: "Release" })), 40_000);
+    expect(r.hung).toBeUndefined();
+    expect(r.error).not.toContain("did not take the click");
+    expect(r.error).toStartWith("press main/btn[3] > Release was sent, and a request went to SAP after it; then the tab stopped answering");
+    expect(tab.posts()).toBe(1);
+  });
+
+  test("a field whose Tab holds the page past its own limit with no round trip: Tab is not pressed again, and the answer says to look", async () => {
+    const tab = await open(100, false, { clickMs: 1000, answerMs: 10_000 });
+    const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction({ do: "set", id: "qty", value: "5" })), 40_000);
+    expect(r.hung).toBeUndefined();
+    expect(r.error).toContain("was not pressed again");
+    expect(await tab.frame.evaluate(() => (window as unknown as { tabs: number }).tabs)).toBe(1);
+  });
+
   test("a Save held in its own handler: answered, its request went to SAP and may have saved, sent once", async () => {
     const tab = await open("never");
     const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction(SAVE)), 40_000);
     expect(r.hung).toBeUndefined();
-    expect(r.error).toStartWith("press main/btn[1] was sent, and its request went to SAP; then the tab stopped answering");
+    expect(r.error).toStartWith("press main/btn[1] was sent, and a request went to SAP after it; then the tab stopped answering");
     expect(r.error).toContain("do not send it again");
     expect(r.error).not.toContain("nothing was sent");
     expect(r.s).toBeLessThan(20);
@@ -149,7 +189,7 @@ describe.skipIf(!exe)("a Web Dynpro tab that stops answering after a Save or a f
     const tab = await open("never");
     const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction(NOTE)), 40_000);
     expect(r.hung).toBeUndefined();
-    expect(r.error).toStartWith("set note was sent, and its request went to SAP; then the tab stopped answering");
+    expect(r.error).toStartWith("set note was sent, and a request went to SAP after it; then the tab stopped answering");
     expect(r.s).toBeLessThan(20);
     tab.answer();
     await new Promise((x) => setTimeout(x, 1000));
@@ -188,7 +228,7 @@ describe.skipIf(!exe)("a Web Dynpro tab that stops answering after a Save or a f
     const tab = await open(3000, false, { clickMs: 1000, answerMs: 10_000 });
     const r = await outcome(webdynproActInFrame(tab.frame, normalizeAction(SAVE)), 40_000);
     expect(r.hung).toBeUndefined();
-    expect(r.error).toStartWith("press main/btn[1] was sent, and its request went to SAP, though the page took it late");
+    expect(r.error).toStartWith("press main/btn[1] was sent, and a request went to SAP after it, though the page took it late");
     expect(r.error).not.toContain("nothing was sent");
     expect(tab.posts()).toBe(1);
     expect(await taken(tab)).toBe(1);
@@ -200,7 +240,7 @@ describe.skipIf(!exe)("a Web Dynpro tab that stops answering after a Save or a f
     const d = fioriDriver(tab);
     const r = await outcome(d.act(normalizeAction(SAVE)), 40_000);
     expect(r.hung).toBeUndefined();
-    expect(r.error).toStartWith("press main/btn[1] was sent, and its request went to SAP; then the tab stopped answering");
+    expect(r.error).toStartWith("press main/btn[1] was sent, and a request went to SAP after it; then the tab stopped answering");
     expect(r.error).toContain("do not send it again");
     const look = await outcome(d.look({ compact: true }), 30_000);
     expect(look.error).toStartWith("The tab does not answer");

@@ -113,7 +113,9 @@ export function answerWithin<T>(page: Page, p: Promise<T>, of: Frame, ms: number
 /** An action in a few words, for a message about it: `key 8`, `press wnd[0]/tbar[1]/btn[8]`, `okcode /nVA05`. */
 export function actionLabel(a: Action): string {
   const arg = a.do === "key" ? (a.key ?? a.value) : a.do === "okcode" ? a.value : a.do === "open" ? a.app : a.id;
-  return `${a.do}${arg === undefined ? "" : ` ${String(arg)}`}`.slice(0, 80);
+  // An entry of a menu button: named with it.
+  const entry = typeof a.button === "string" && a.button.trim() && a.id !== undefined ? ` > ${a.button.trim()}` : "";
+  return `${a.do}${arg === undefined ? "" : ` ${String(arg)}`}${entry}`.slice(0, 80);
 }
 
 /**
@@ -124,14 +126,17 @@ export class SentAnswer extends ActionError {}
 
 const MAY_HAVE_SAVED = "If it saves, posts or changes a draft, it may have saved: do not send it again.";
 
+/** How a request that left after the input is said: the step's own (Web GUI counts its step requests), or one after it. */
+const leftFor = (own: boolean) => (own ? "its request went to SAP" : "a request went to SAP after it");
+
 /**
  * The answer of an action on a tab that stopped answering: what was sent, and what to do. `given`: the action had
- * started to act on the page; `requested`: a request of the page left for SAP since it started.
+ * started to act on the page; `requested`: a request of the page left for SAP since it started (`own`: the step's own).
  */
-export function frozenText(label: string, since: number, given: boolean, requested: boolean): string {
+export function frozenText(label: string, since: number, given: boolean, requested: boolean, own = true): string {
   const n = frozenFor(since);
   if (!given) return `The tab does not answer (no answer for ${n} s), so ${label} was not sent. ${FROZEN_NEXT}`;
-  const what = requested ? `${label} was sent, and its request went to SAP; then the tab stopped answering (no answer for ${n} s)` : `The tab stopped answering while ${label} ran (no answer for ${n} s): whether SAP got it is not known`;
+  const what = requested ? `${label} was sent, and ${leftFor(own)}; then the tab stopped answering (no answer for ${n} s)` : `The tab stopped answering while ${label} ran (no answer for ${n} s): whether SAP got it is not known`;
   return `${what}. ${MAY_HAVE_SAVED} ${FROZEN_NEXT}`;
 }
 
@@ -140,7 +145,16 @@ export function frozenText(label: string, since: number, given: boolean, request
  * action", a key pressed on the element); a control that was covered, or a page that held its script before, never
  * gets there.
  */
-export const inputReached = (e: unknown): boolean => /performing \w+ action|\w+ action done|elementHandle\.(?:press|type)\(/.test(e instanceof Error ? e.message : String(e));
+export function inputReached(e: unknown): boolean {
+  const log = e instanceof Error ? e.message : String(e);
+  // Playwright logs "performing click action" before its check that the point is the control's: another element that
+  // takes the click ("intercepts pointer events") stops it, and the click is tried again. Only the last try counts.
+  const last = log.slice(log.lastIndexOf("intercepts pointer events") + 1);
+  return /performing \w+ action|\w+ action done|elementHandle\.(?:press|type)\(/.test(last);
+}
 
-/** The answer of an input the page took after its own time limit, once a request of it went to SAP: sent, not failed. */
-export const takenLateText = (label: string): string => `${label} was sent, and its request went to SAP, though the page took it late. ${MAY_HAVE_SAVED} Look at the screen (sap_look) to see what SAP did.`;
+/** The answer of an input Playwright gave the page, which took it after its own time limit with no request after it. */
+export const reachedLateText = (label: string): string => `${label} reached the page, which took it late. Look at the screen (sap_look) to see what it did before you send it again.`;
+
+/** The answer of an input the page took after its own time limit, once a request went to SAP after it: sent, not failed. */
+export const takenLateText = (label: string, own = true): string => `${label} was sent, and ${leftFor(own)}, though the page took it late. ${MAY_HAVE_SAVED} Look at the screen (sap_look) to see what SAP did.`;

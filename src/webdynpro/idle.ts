@@ -62,6 +62,8 @@ export function wdaAnswer<T>(frame: Frame, run: () => Promise<T>): Promise<T> {
 }
 
 const POLL_MS = 25;
+/** While a round trip is under way, how often the page is asked whether it answers (wdaIdle). */
+const ASK_EVERY_MS = 2000;
 /** Request types that stay open while the app is idle. */
 const STREAMS = new Set(["eventsource", "websocket"]);
 
@@ -72,7 +74,7 @@ interface Traffic {
   last: WeakMap<Frame, number>;
   /** How many requests each frame (with the frames inside it) started. */
   started: WeakMap<Frame, number>;
-  /** How many of those were no read (not GET, HEAD or OPTIONS): Web Dynpro's round trips, which SAP acts on. */
+  /** How many of those were no read (not GET, HEAD or OPTIONS) to the frame's own site: Web Dynpro's round trips, which SAP acts on. */
   sent: WeakMap<Frame, number>;
 }
 const trafficOf = new WeakMap<Page, Traffic>();
@@ -85,6 +87,15 @@ const frameOf = (r: Request): Frame | null => {
     return null;
   }
 };
+
+/** Is `url` on the site of the frame's page (not an analytics or telemetry site)? */
+function sameSite(url: string, f: Frame | null): boolean {
+  try {
+    return !!f && new URL(url).origin === new URL(f.url()).origin;
+  } catch {
+    return false;
+  }
+}
 
 /** The frame and the frames around it. */
 function* upFrom(f: Frame | null): Generator<Frame> {
@@ -109,7 +120,7 @@ export function watchWda(page: Page): Traffic {
     if (STREAMS.has(r.resourceType())) return;
     const f = frameOf(r);
     t.inflight.set(r, f);
-    touch(f, true, !/^(GET|HEAD|OPTIONS)$/i.test(r.method()));
+    touch(f, true, !/^(GET|HEAD|OPTIONS)$/i.test(r.method()) && sameSite(r.url(), f));
   });
   const done = (r: Request) => {
     if (STREAMS.has(r.resourceType())) return;
@@ -187,14 +198,28 @@ export async function wdaIdle(frame: Frame, mark: number, timeoutMs = wdaPageWai
     if ((t.started.get(frame) ?? 0) > mark || (await wdaBusy(frame))) break;
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
+  // While a round trip is under way the page is asked, apart from the wait, whether it answers: a page that holds its
+  // script on the request (it waits for SAP, SAP-235) does not, and is known as frozen after wdaAnswerMs; one that
+  // waits for SAP the usual way answers at once.
+  let asked: Promise<unknown> | undefined;
+  let askedAt = 0;
   for (;;) {
     if (frame.isDetached()) return "idle";
+    notFrozen(frame.page());
     const quiet = inflight(t, frame) === 0 && Date.now() - (t.last.get(frame) ?? 0) >= QUIET_MS;
     if (quiet && !(await wdaBusy(frame))) return "idle";
+    if (!quiet && !asked && Date.now() - askedAt >= ASK_EVERY_MS) {
+      askedAt = Date.now();
+      asked = wdaBusy(frame).then(
+        () => (asked = undefined),
+        () => {},
+      );
+    }
     if (Date.now() - t0 >= timeoutMs) {
-      // A round trip that outlasts the wait: SAP still works, or the page holds its script on it (a request it waits
-      // for, SAP-235). Asked once: TabFrozen when it does not answer.
-      if (!quiet) await wdaBusy(frame);
+      // A round trip that outlasts the wait: SAP still works, or the page holds its script on it. The page's answer
+      // to the question asked meanwhile says which (TabFrozen when it does not answer).
+      await asked;
+      notFrozen(frame.page());
       return `Web Dynpro is still working after ${Math.round(timeoutMs / 1000)} s: look again in a moment`;
     }
     await new Promise((r) => setTimeout(r, POLL_MS));

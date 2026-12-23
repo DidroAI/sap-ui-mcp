@@ -28,7 +28,7 @@ import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../cor
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
-import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
+import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
@@ -920,10 +920,31 @@ export async function logonState(page: Page, client?: string): Promise<"ok" | "e
 const LAUNCHPAD_OWN = /\/sap\/(?:opu\/odata4?\/(?:UI2|iwngw)\/|opu\/odata\/sap\/ESH_SEARCH_SRV\b|bc\/(?:ui2|lrep)\/|public\/)/i;
 const sapSent = new WeakMap<Page, { n: number }>();
 
+/** The origin of an address; "" when it has none. */
+const originOfUrl = (url: string): string => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+};
+
+/** Is this a request to SAP that may change data: no read (GET, HEAD, OPTIONS), no beacon, none of the launchpad's own services, to the site of the page or of its frame (not an analytics or telemetry site)? */
+export function sapRequest(r: Pick<Request, "method" | "resourceType" | "url" | "frame">, pageUrl: string): boolean {
+  if (/^(GET|HEAD|OPTIONS)$/i.test(r.method()) || r.resourceType() === "ping" || LAUNCHPAD_OWN.test(r.url())) return false;
+  const to = originOfUrl(r.url());
+  let from = "";
+  try {
+    from = originOfUrl(r.frame().url());
+  } catch {
+    /* a request of no frame (a service worker) */
+  }
+  return !!to && (to === originOfUrl(pageUrl) || to === from);
+}
+
 /**
- * How many requests the tab has sent that may change data in SAP, counted from the first ask on: none that only reads
- * (GET, HEAD, OPTIONS), no beacon, none of the launchpad's own services. A step after which one left may have saved
- * (SAP-235).
+ * How many requests to SAP that may change data the tab has sent (sapRequest), counted from the first ask on. A step
+ * after which one left may have saved (SAP-235).
  */
 export function sapRequests(page: Page): number {
   const known = sapSent.get(page);
@@ -932,7 +953,7 @@ export function sapRequests(page: Page): number {
   sapSent.set(page, c);
   if (typeof page.on === "function")
     page.on("request", (r: Request) => {
-      if (!/^(GET|HEAD|OPTIONS)$/i.test(r.method()) && r.resourceType() !== "ping" && !LAUNCHPAD_OWN.test(r.url())) c.n++;
+      if (sapRequest(r, page.url())) c.n++;
     });
   return 0;
 }
@@ -1071,7 +1092,7 @@ export class FioriDriver implements Driver {
    * anything (an input, or a page function that acts), the requests to SAP counted when it was (sapRequests), and
    * whether an input that ran out of its own time had reached the page (inputReached).
    */
-  private acting: { label: string; given: boolean; sent: number; reached?: boolean } | undefined;
+  private acting: { label: string; given: boolean; sent: number; reached?: boolean; frame?: Frame } | undefined;
 
   constructor(
     private tab: ChromeTab,
@@ -1092,9 +1113,14 @@ export class FioriDriver implements Driver {
     return Math.max(this.waitMs, this.minAnswerMs);
   }
 
-  /** The page is given input, or a page function that acts, for the action running: from here SAP may have the step. */
-  private gave(): void {
-    if (this.acting && !this.acting.given) Object.assign(this.acting, { given: true, sent: sapRequests(this.page) });
+  /**
+   * Frame `f` is given input, or a page function that acts, for the action running: from here SAP may have the step.
+   * The frame given it is the one whose silence says the tab does not answer (idle).
+   */
+  private gave(f: Frame = this.page.mainFrame()): void {
+    if (!this.acting) return;
+    this.acting.frame = f;
+    if (!this.acting.given) Object.assign(this.acting, { given: true, sent: sapRequests(this.page) });
   }
 
   /** Has a request that may change data left for SAP since the action running gave the page its input? */
@@ -1125,15 +1151,18 @@ export class FioriDriver implements Driver {
    * An input to frame `f` (a click, keys, text, or a page function that acts), within answerMs. Never to a tab known not
    * to answer: the browser would hold it and give it to the page when it answers again, a second Save.
    */
-  private give<T>(f: Frame, run: () => Promise<T>): Promise<T> {
+  private give<T>(f: Frame, run: () => Promise<T>, pointer = false): Promise<T> {
     const since = frozenAt(this.page);
     if (since !== undefined) return Promise.reject(new TabFrozen(since));
-    this.gave();
     const a = this.acting;
+    const before = a?.given;
+    this.gave(f);
     const p = Promise.resolve()
       .then(run)
       .catch((e: unknown) => {
         if (a && inputReached(e)) a.reached = true;
+        // A click Playwright gave up before it performed it (a control covered, a page held before it): not given.
+        else if (a && pointer && !before && /Timeout \d+ms exceeded/.test(e instanceof Error ? e.message : "")) a.given = false;
         throw e;
       });
     return answerWithin(this.page, p, f, this.answerMs());
@@ -1154,7 +1183,7 @@ export class FioriDriver implements Driver {
     if (e instanceof SentAnswer || !this.acting) return e;
     const since = e instanceof TabFrozen ? e.since : frozenAt(this.page);
     if (since === undefined) return e;
-    return new SentAnswer(frozenText(this.acting.label, since, this.acting.given, this.requested()));
+    return new SentAnswer(frozenText(this.acting.label, since, this.acting.given, this.requested(), false));
   }
 
   /** An answer about a step a Web GUI or Web Dynpro frame took, after which the tab stopped answering: both said. */
@@ -1388,9 +1417,9 @@ export class FioriDriver implements Driver {
         const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
         const r = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
         if (r === "the page did not answer") {
-          // The launchpad's own page: the tab is known not to answer, and the wait says so. Another frame (one of
-          // another site, which runs apart) is left out.
-          if (f === this.page.mainFrame()) {
+          // The launchpad's own page, or the frame the action gave its input (an app of another site, which runs
+          // apart): the tab is known not to answer, and the wait says so. Another frame is left out.
+          if (f === this.page.mainFrame() || f === this.acting?.frame) {
             markFrozen(this.page, asking, f);
             throw new TabFrozen(frozenAt(this.page) ?? asking);
           }
@@ -1820,11 +1849,15 @@ export class FioriDriver implements Driver {
     for (const f of ui5) {
       // A request that acts (not a read of the control's facts) may change the page, a choice made through the
       // control's API: from here SAP may have the step.
+      const before = this.acting?.given;
       const ask = req.op === "facts" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
       const result = await ask.catch((e: Error): ControlResult => {
         if (e instanceof TabFrozen) throw e;
         return { status: "NOUI5", note: e.message.split("\n")[0] ?? "" };
       });
+      // Only a request that acted through the control's API (DONE) or drew a filter (SHOWN) gave the page anything; a
+      // mark of the element to act on (TARGET and the like), or no control, gave it nothing.
+      if (this.acting && !before && result.status !== "DONE" && result.status !== "SHOWN") this.acting.given = false;
       if (result.status === "NOUI5" || result.status === "NOTFOUND") continue;
       // A request without an id (the focused control, the page's scroll area) is answered by every frame: take the first that did something.
       if (!req.handle && result.status === "FACTS" && !result.facts && !result.dialogDefault) {
@@ -2400,7 +2433,9 @@ export class FioriDriver implements Driver {
       if (!k) throw unknownKey(action);
       if (k.name === "back") return await this.leaving(action, async () => `key Back: ${await this.back()}; ${await this.idle()}`);
       const popupBefore = await this.popupOpen(ui5);
-      await this.give(this.page.mainFrame(), () => this.page.keyboard.press(k.press));
+      // The key goes where the focus is: an app's frame of another site does not answer for the launchpad's.
+      const into = await this.focusedFrame(ui5);
+      await this.give(into, () => this.page.keyboard.press(k.press));
       const idle = await this.idle();
       // Enter on a Scan button (it has the focus once set tabbed out of the field beside it) opens a scanner dialog: closed.
       return `key ${k.press}; ${idle}${popupBefore ? "" : await this.closeScanner()}`;
@@ -2469,13 +2504,13 @@ export class FioriDriver implements Driver {
             } catch (e) {
               // UI5 drew the field again while it was filled (a date range that was cleared does), so the
               // element that was marked is gone: the focus is still in the field, and the key goes there. Not when
-              // the field's own answer to the key holds the page (a draft's change sent to SAP): it has the key.
-              if (e instanceof TabFrozen || (await this.read(f, () => target.count()).catch(unlessFrozen(1))) > 0 || (this.acting?.reached && this.requested())) throw e;
+              // Playwright pressed the key on the field (its answer held the page): it has the key.
+              if (e instanceof TabFrozen || inputReached(e) || (await this.read(f, () => target.count()).catch(unlessFrozen(1))) > 0) throw e;
               await this.give(f, () => this.page.keyboard.press(key));
             }
           } else if (op === "focus") await this.give(f, () => target.focus({ timeout: 8000 }));
-          else if (op === "dblclick" && !r.single) await this.give(f, () => target.dblclick({ timeout: 8000 }));
-          else await this.give(f, () => target.click({ timeout: 8000 }));
+          else if (op === "dblclick" && !r.single) await this.give(f, () => target.dblclick({ timeout: 8000 }), true);
+          else await this.give(f, () => target.click({ timeout: 8000 }), true);
           break;
         case "TWOSTEP":
           if (op === "f4") {
@@ -2483,7 +2518,7 @@ export class FioriDriver implements Driver {
             await this.give(f, () => this.page.keyboard.press("F4"));
           } else {
             // A dropdown the API cannot set: open it, then pick the entry by its text.
-            await this.give(f, () => target.click({ timeout: 8000 }));
+            await this.give(f, () => target.click({ timeout: 8000 }), true);
             await this.page.waitForTimeout(500);
             // The dropdown's own entries: the list is a popover (tokens of a filter field are "options" too).
             const inList = f.locator(".sapMPopover").filter({ visible: true }).getByRole("option").filter({ visible: true });
@@ -2534,14 +2569,18 @@ export class FioriDriver implements Driver {
       // the step. "Could not" would be untrue then, and the agent would send it again.
       // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
       const popup = (await Promise.all(ui5.map((x) => this.ev(x)(ui5PopupOpen).catch(unlessFrozen(false))))).some(Boolean);
-      if (this.acting?.reached && this.requested()) throw new SentAnswer(takenLateText(this.acting.label));
+      if (this.acting?.reached && this.requested()) throw new SentAnswer(takenLateText(this.acting.label, false));
       if (await this.quick(() => this.page.mainFrame().evaluate(companionTour).catch(() => false), 5000, false))
         throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): SAP Companion's Quick Tour covers the page. Ask the user to close it with its own Close button (Escape does not close it), then try again.`);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
       const win = popup ? "shown" : await windowCheck(this.page);
-      // Tried once more only when nothing went to the page: the first input of the step, and Playwright never got to perform it.
-      if (win === "restored") throw (r.status === "TARGET" || r.status === "FOCUSENTER") && !/performing/i.test((e as Error).message) ? new WindowRestored() : new ActionError(RESTORED_LOOK);
+      // Tried once more only when nothing went to the page: the first input of the step, Playwright never got to perform
+      // it, and no request left after it.
+      if (win === "restored") throw (r.status === "TARGET" || r.status === "FOCUSENTER") && !inputReached(e) && !this.requested() ? new WindowRestored() : new ActionError(RESTORED_LOOK);
       if (win === "minimised") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}). ${windowNote(win)}`);
+      // The page took an input Playwright gave it, after the input's own limit, and no request went after it: what it
+      // did is on the screen, not "could not".
+      if (this.acting?.reached) throw new SentAnswer(reachedLateText(this.acting.label));
       const hint = windowNote(win);
       // A popup covers it only when it is outside the popup on top (field test 2026-12-12, F7: a row of the value help
       // itself was said to be covered by that value help).
@@ -2657,6 +2696,13 @@ export class FioriDriver implements Driver {
     return undefined;
   }
 
+  /** The UI5 frame that has the focus: an app's frame (its iframe is the active element around it), else the top frame. */
+  private async focusedFrame(ui5: Frame[]): Promise<Frame> {
+    const top = this.page.mainFrame();
+    for (const f of ui5) if (f !== top && (await focusIn([f]))) return f;
+    return top;
+  }
+
   private async popupOpen(ui5: Frame[]): Promise<boolean> {
     for (const f of ui5) if (await this.ev(f)(ui5PopupOpen).catch(unlessFrozen(false))) return true;
     return false;
@@ -2706,9 +2752,9 @@ export class FioriDriver implements Driver {
         return action.key !== undefined && !wdaApp ? await this.openObject(app, action.key as string | Record<string, string>) : `${said}${wdaApp ? wdaKeyNote(action) : ""}`;
       }
       const before = await this.quick(() => this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
-      // The launchpad's own open: from here it may have the step.
-      this.gave();
-      let r = await this.quick(() => this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      // The launchpad's own open, within the action's wait: one that does not answer may still run (TabFrozen says so).
+      const openOn = (hash: string) => this.give(this.page.mainFrame(), () => this.page.mainFrame().evaluate(ui5Open, hash)).catch(unlessFrozen("NOANSWER" as const));
+      let r = await openOn(app);
       // A Web Dynpro app on screen stays at the object it shows, and the launchpad does not start it again for the same
       // address (0.8.2 release check: "already on screen", then a call more for Back). Started again at its first screen
       // as Back and open do it: the launchpad home, then the app.
@@ -2718,10 +2764,10 @@ export class FioriDriver implements Driver {
       let kept: string | undefined;
       if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app)) kept = await this.keepsWda(before);
       if (r === "SAME" && /^#?Shell-startWDA\?/i.test(app) && kept === undefined) {
-        if ((await this.quick(() => this.page.mainFrame().evaluate(ui5Open, "#Shell-home"), 8000, "NOANSWER")) === "OK") {
+        if ((await openOn("#Shell-home")) === "OK") {
           await this.idle().catch(unlessFrozen(""));
           if (!dialogs.length) {
-            r = await this.quick(() => this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+            r = await openOn(app);
             again = r === "OK";
           }
         }
@@ -2729,7 +2775,7 @@ export class FioriDriver implements Driver {
       const opened = Date.now();
       if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
       if (r === "NOANSWER") await late(opened);
-      if (r === "NOANSWER" && !dialogs.length) throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
+      if (r === "NOANSWER" && !dialogs.length) throw new ActionError("The launchpad could not take the open, so nothing was opened. Look at the screen, then try again.");
       // Bounded: a page that stops answering does not hold the call; a dialog ends the wait (a moment for SAP to
       // finish what it does once it is closed). An error of the wait (the logon expired) is said as it is.
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2851,8 +2897,8 @@ export class FioriDriver implements Driver {
       const hash = `${app}&/${link.route}`;
       const judged = intentOf(hash) ? assessAction({ do: "open", app: hash }, undefined) : undefined;
       if (judged?.risk === "navigate") {
-        this.gave();
-        const r = await this.quick(() => top.evaluate(ui5Open, hash), 8000, "NOANSWER");
+        // Within the action's wait: an open that does not answer may still run (TabFrozen says so).
+        const r = await this.give(top, () => top.evaluate(ui5Open, hash)).catch(unlessFrozen("NOANSWER" as const));
         if (r === "OK" || r === "SAME") {
           // The page is idle before its object has come (OData V4 loads it after): waited for, up to 10 s.
           const by = Date.now() + 10_000;
@@ -2861,7 +2907,7 @@ export class FioriDriver implements Driver {
           if (Date.now() < by) note = await this.idle();
           return `open ${app}, ${link.set} ${link.keys} (display); ${note}`;
         }
-        why = "the launchpad did not answer within 8 s";
+        why = "the launchpad could not take the open";
       } else why = `its address was not opened (${judged?.reason ?? "no intent"})`;
     }
     // An app in a frame of its own (a transaction, Web Dynpro): no list here to filter.
@@ -2872,9 +2918,9 @@ export class FioriDriver implements Driver {
     let f: Awaited<ReturnType<typeof ui5FilterList>> = { wait: true };
     const by = Date.now() + this.keyWaitMs.filter;
     while ("wait" in f && Date.now() < by) {
-      // The filter bar is filled and searched: from here the page has the step.
-      this.gave();
-      f = await this.quick(() => top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) }), 15_000, { why: "the filter bar did not answer within 15 s" });
+      // The filter bar is filled and searched, within the action's wait: one that does not answer may still search
+      // (TabFrozen says so).
+      f = await this.give(top, () => top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) })).catch(unlessFrozen({ why: "the filter bar could not be filled" }));
       if ("wait" in f) await this.page.waitForTimeout(500);
     }
     if ("done" in f) return `open ${app}; no page for key ${given} (${why}): ${f.done}; ${await this.idle()}`;

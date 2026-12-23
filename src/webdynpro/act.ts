@@ -21,7 +21,7 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
-import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
+import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaAnswer, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
@@ -54,13 +54,18 @@ export interface WdaTarget {
  */
 const acting = new WeakMap<Frame, { label: string; given: boolean; sent: number; reached?: boolean }>();
 
-/** An input to the frame (a click, keys, text, the wheel), within wdaAnswerMs; never to a tab known not to answer. */
-function input<T>(frame: Frame, run: () => Promise<T>): Promise<T> {
+/**
+ * An input to the frame (a click, keys, text, the wheel), within wdaAnswerMs; never to a tab known not to answer. A
+ * click (`pointer`) Playwright gave up before it performed it (a control covered, a page held before it) gave nothing.
+ */
+function input<T>(frame: Frame, run: () => Promise<T>, pointer = false): Promise<T> {
   const a = acting.get(frame);
+  const before = a?.given;
   if (a && !a.given && frozenAt(frame.page()) === undefined) Object.assign(a, { given: true, sent: wdaSentMark(frame) });
   return wdaAnswer(frame, () =>
     run().catch((e: unknown) => {
       if (a && inputReached(e)) a.reached = true;
+      else if (a && pointer && !before && /Timeout \d+ms exceeded/.test(e instanceof Error ? e.message : "")) a.given = false;
       throw e;
     }),
   );
@@ -86,16 +91,17 @@ export async function wdaActing(frame: Frame, action: Action, run: () => Promise
     let since = e instanceof TabFrozen ? e.since : frozenAt(frame.page());
     // An input that failed as if nothing was sent, after a round trip of it left or on its own time limit: the page
     // took it late, or holds its script on it now. Asked once, within the action's wait.
-    const nothing = !(e instanceof ActionError) || /nothing was sent/.test(e.message);
+    // "did not take the click in time" comes without "so nothing was sent" after a step that went (afterFirst).
+    const nothing = !(e instanceof ActionError) || /nothing was sent|did not take the click in time/.test(e.message);
     const late = e instanceof ActionError ? /in time/.test(e.message) : /Timeout/.test(e instanceof Error ? e.message : String(e));
     if (since === undefined && a.given && nothing && (sent || late)) {
       since = await wdaBusy(frame).then(
         () => undefined,
         (x: unknown) => (x instanceof TabFrozen ? x.since : undefined),
       );
-      if (since === undefined && sent && a.reached) throw new SentAnswer(takenLateText(a.label));
+      if (since === undefined && a.reached) throw new SentAnswer(sent ? takenLateText(a.label, false) : reachedLateText(a.label));
     }
-    if (since !== undefined) throw new SentAnswer(frozenText(a.label, since, a.given, sent));
+    if (since !== undefined) throw new SentAnswer(frozenText(a.label, since, a.given, sent, false));
     throw e;
   } finally {
     if (acting.get(frame) === a) acting.delete(frame);
@@ -121,7 +127,7 @@ async function click(frame: Frame): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
   try {
-    await input(frame, () => loc.click(clickOptions(frame)));
+    await input(frame, () => loc.click(clickOptions(frame)), true);
   } catch (e) {
     if (e instanceof TabFrozen) throw e;
     throw new ActionError(clickFailed(e as Error));
@@ -304,7 +310,12 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
         // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action. Not
         // pressed again when the field's round trip left (the page took the first Tab, and holds its script on it).
         await input(frame, () => loc.press("Tab", { timeout: clickMs(frame) })).catch(async (e: unknown) => {
-          if (e instanceof TabFrozen || (inputReached(e) && wdaSentSince(frame, sent))) throw e;
+          if (e instanceof TabFrozen) throw e;
+          // Playwright pressed Tab on the field, and its answer did not come in time: not pressed again.
+          if (inputReached(e)) {
+            if (wdaSentSince(frame, sent)) throw e;
+            throw new ActionError(`${t.id}: ${quote(text)} was typed, but its Tab did not come back in time, so it was not pressed again. Look at the screen (sap_look) before you set it again.`);
+          }
           await input(frame, () => frame.page().keyboard.press("Tab"));
         });
         return wdaIdle(frame, mark);
