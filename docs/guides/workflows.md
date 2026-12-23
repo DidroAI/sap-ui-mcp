@@ -120,7 +120,8 @@ What `sap_workflow_save` checks before it writes `<name>.sap.ts` in
   `surfaces`).
 - **Computed member access.** Only a number in brackets (`rows[0]`).
 - **Commit parity.** A call that may write (`sap.save()`, key 11, a Save
-  button, `btn[11]`, `okcode("/11")`) is refused unless the recording of
+  button, `btn[11]`, `okcode("/11")`, a key or a press given as a button's
+  text that says a write, `sap.key("Post Goods Issue")`) is refused unless the recording of
   the same name has a write. This is read from TypeScript's parse: a
   comment is no call, and an argument not known before the run
   (`sap.key(k)`) counts as a write. Write the value itself, or a `const`

@@ -1076,7 +1076,8 @@ export function extractLook(limits: {
           const said = items.map((it) => `${it.name}=${it.title}`).join(", ");
           nodes[i] = (nodes[i] ?? "").replace(/ {2}\{node ([^}]*)\}$/, ` [items ${said}]  {node $1}`);
         });
-        const itemsNote = itemsOf.some((x) => x.length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item` : "";
+        // A path walks down to the node and clicks its item in one call (Opus, SPRO: one expand per turn, never "path").
+        const itemsNote = itemsOf.some((x) => x.length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call` : "";
         out(
           modal,
           `${sid}  tree  ${nodes.length} nodes shown${(() => {
@@ -2013,7 +2014,14 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     if (Number.isNaN(ci) && /^\d+$/.test(col) && (!colIds.length || Number(col) < colIds.length)) ci = Number(col) + 1;
     return { th: th ?? ths.find((t) => Number(t.getAttribute("lsmatrixcolindex")) === ci), ci };
   };
-  const noColumn = (col: string) => `no column ${col} in ${sidOf(root)}${colIds.length ? `: its columns are ${colIds.slice(0, 60).join(", ")}${colIds.length > 60 ? ", ..." : ""}` : ""}`;
+  // Each column with its title, as the view's line writes it (P2P-01: "col":"WERKS" was answered with bare ids, and the
+  // next call was a look for "Plant"). A column scrolled out of view has no header drawn: its id alone.
+  const titled = (id: string) => {
+    const th = ths.find((t) => sidOf(t).endsWith(`/col${id}`));
+    const title = th ? (th.getAttribute("title") || (th as HTMLElement).innerText || "").replace(/\s+/g, " ").trim() : "";
+    return title ? `${id}=${title}` : id;
+  };
+  const noColumn = (col: string) => `no column ${col} in ${sidOf(root)}${colIds.length ? `: its columns are ${colIds.slice(0, 60).map(titled).join(", ")}${colIds.length > 60 ? ", ..." : ""}` : ""}`;
   // An item of a tree node (an icon that is a link), named as the view names it.
   if (a.node !== undefined && a.col !== undefined && a.col !== "") {
     const tr = tds.find((td) => Number(td.getAttribute("lsmatrixrowindex")) === rowIdx)?.closest("tr");

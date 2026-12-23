@@ -38,7 +38,7 @@ import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
-import { cellHint } from "./table.js";
+import { cellHint, cellParts } from "./table.js";
 
 export { commitCode, commitWord } from "../core/words.js";
 
@@ -801,17 +801,51 @@ export function kindRefusal(action: Action, target: Control): string | undefined
         ? `${id} is a grid: {"do":"grid","id":"${id}","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, "double" opens it); a button of its toolbar: {"do":"toolbar","id":"${id}","button":"<button id>"}.`
         : target.type === "GuiShell" && target.sub === "Tree"
           ? `${id} is a tree: {"do":"tree","id":"${id}","how":"select","node":"<key or text>"} selects a node ("expand", "collapse", "double" opens it).`
-          : target.type === "GuiRadioButton" || target.type === "GuiMenu"
-            ? // A menu entry is found by its whole id only (index.ts target): not in the screen read.
-              `${id} is a ${target.type === "GuiMenu" ? "menu" : "radio button"}: select it, {"do":"select","id":"${target.type === "GuiMenu" ? id : lastSegment(id)}"}.`
-            : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
-        // An input field keeps "set": that is what an agent clicking it most likely wants.
-        target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)
-        ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
-        : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
+          : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
+            // A radio button, a menu entry and a field that takes input are acted on as what they take (pressMeant).
+            target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)
+            ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
+            : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
   if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;
   if (listed) return `${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`;
   return `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`;
+}
+
+/**
+ * What a press, click or select means on a control whose own verb is another one (bench M5: 15 failed calls). index.ts
+ * takes it in act and in assess, so the action judged is the action run. A radio button or a menu entry is selected;
+ * a field that takes input gets the cursor (focus); a text or a label of a table with a row selector selects that row,
+ * as "check" does there (MM02's Select View(s)), and so does a select on any text cell of it. Undefined when the action
+ * stays as it is: a label or a read-only text elsewhere keeps its refusal (kindRefusal), a click there fires a hotspot.
+ */
+export function pressMeant(screen: Screen, action: Action, target: Control | undefined): { action: Action; note: string } | undefined {
+  if (!target || !/^(press|click|select)$/.test(action.do) || (action.row !== undefined && action.row !== null)) return undefined;
+  const cell = cellParts(target.id);
+  const table = cell ? allControls(screen).find((c) => c.id === cell.table && c.type === "GuiTableControl") : undefined;
+  const text = target.type === "GuiLabel" || /^Gui(TextField|CTextField)$/.test(target.type);
+  if (cell && table?.rowSelect && text && (action.do === "select" || target.changeable !== true))
+    return { action: { ...action, do: "select", id: table.id, row: (table.firstRow ?? 0) + cell.vrow }, note: ` (the row of ${tail(target.id)})` };
+  if (action.do === "select") return undefined;
+  if (target.type === "GuiRadioButton" || target.type === "GuiMenu") return { action: { ...action, do: "select", id: target.id }, note: "" };
+  if (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable === true) return { action: { ...action, do: "focus", id: target.id }, note: "" };
+  return undefined;
+}
+
+/** A button's text or tooltip as a key names it: without its key ("   (Shift+F8)") and "...", in lower case. */
+const bareLabel = (s: string | undefined) => withoutShortcut(s).replace(/\.\.\.|…/g, "").trim().toLowerCase();
+
+/**
+ * The button of the active window a key written as its text means (FIN-09 "Process Open Items", O2C-01 "Post Goods
+ * Issue"): the one button whose text or tooltip, without its key, is that text. Undefined for a key's name, and when no
+ * button or several have the text. index.ts presses it, and assess judges that press.
+ */
+export function buttonOfKey(screen: Screen, key: unknown): Control | undefined {
+  if (typeof key !== "string" || vkeyNumber(key) !== undefined) return undefined;
+  const want = bareLabel(key);
+  if (!want) return undefined;
+  const active = screen.windows.find((w) => w.id === (screen.activeWindow ?? "wnd[0]"));
+  const hits = (active?.controls ?? []).filter((c) => c.type === "GuiButton" && [c.text, c.tip].some((t) => bareLabel(t) === want));
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */

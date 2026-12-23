@@ -322,6 +322,21 @@ describe("commit parity", () => {
     expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: key SAVE (Save)", "line 5: okcode SAVE (Save)"]);
   });
 
+  test("a key or a press named by a button's text is that button's press: a write when the text says one", async () => {
+    // SAP GUI and Web GUI press the one button with that text (core/action.ts buttonText, sapgui buttonOfKey, webgui meantAction).
+    const one = async (line: string) => commitCalls(wrap(`  await sap.okcode("/nVL02N");\n${line}`));
+    expect(await one('  await sap.key("Post Goods Issue");')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.act({ do: "key", key: "Post Goods Issue" });')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.press("Post Goods Issue");')).toEqual(['line 5: press "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.click("Save");')).toEqual(['line 5: press "Save" (the button: save)']);
+    expect(await one('  await sap.act({ do: "press", id: "Post Goods Issue" });')).toEqual(['line 5: press "Post Goods Issue" (the button: post)']);
+    // A text that says no write, a key's name and an id are not.
+    expect(await one('  await sap.key("Display Log");')).toEqual([]);
+    expect(await one('  await sap.press("Display Log");')).toEqual([]);
+    expect(await one('  await sap.key("Shift F8");')).toEqual([]);
+    expect(await one('  await sap.press("wnd[0]/tbar[1]/btn[20]");')).toEqual([]);
+  });
+
   test("wrapped calls and a method passed on are read", async () => {
     for (const line of ["  await (sap.key)(11);", "  await sap.key!(11);"]) expect(await commitCalls(wrap(line))).toEqual(["line 4: key 11 (Save)"]);
     expect(await commitCalls(wrap('  await (sap.press)("wnd[0]/tbar[0]/btn[11]");'))).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);

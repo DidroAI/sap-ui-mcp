@@ -30,6 +30,12 @@ describe("normalizeAction", () => {
     expect(() => normalizeAction({ do: "key", key: { n: 11 } })).toThrow(ActionError);
     expect(() => normalizeAction({ do: "key" })).toThrow(ActionError);
   });
+  test("a button's text of two words or more as the key is kept for SAP GUI and Web GUI to press that button (bench M5)", () => {
+    expect(normalizeAction({ do: "key", key: " Post  Goods Issue " })).toEqual({ do: "key", key: "Post Goods Issue" });
+    expect(normalizeAction({ do: "key", value: "Process Open Items" })).toEqual({ do: "key", key: "Process Open Items" });
+    // A key written wrong is still refused: one word, a function key or a modifier in it.
+    for (const bad of ["Entr", "Shitf F3", "Ctrl Shift Foo", "F25 now", "Post+Goods"]) expect(() => normalizeAction({ do: "key", key: bad })).toThrow(ActionError);
+  });
   test("do is trimmed, lower-cased, and must be known", () => {
     expect(normalizeAction({ do: " Press ", id: "btn[8]" })).toEqual({ do: "press", id: "btn[8]" });
     expect(normalizeAction({ do: "fill", id: "x", value: "1" }).do).toBe("set");

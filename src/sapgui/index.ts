@@ -27,7 +27,7 @@ import { type Action, ActionError, type Assessment, type DoctorCheck, type Drive
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
-import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
+import { assess, buttonOfKey, kindRefusal, pressMeant, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
@@ -341,6 +341,10 @@ function explain(e: unknown): Error {
     case "NO_SCROLL":
       return new ActionError(`${e.message}: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     default:
+      // COM's "The object invoked has disconnected from its clients": the control went with the screen it was on
+      // (field test WE02, after a tab select). Not a refusal, but the step itself may have changed the screen (a press
+      // that posts, the second COM call of a grid or a cell): looked at before it is sent again (host.ts timeoutText).
+      if (/disconnected from its clients/i.test(e.message)) return new ActionError("SAP GUI lost the control when the screen changed, and the step may have reached SAP: look (sap_look) before you send it again.");
       return new ActionError(`SAP GUI refused: ${e.message}`);
   }
 }
@@ -991,10 +995,16 @@ class SapguiDriver implements Driver {
       const instead = this.keyAction(screen, action);
       return assess(screen, instead, await this.target(screen, instead));
     }
+    // A key written as a button's text ("Post Goods Issue"): judged as the press of that button, which act sends.
+    const button = action.do === "key" ? buttonOfKey(screen, action.key ?? action.value) : undefined;
+    if (button) return assess(screen, { do: "press", id: button.id }, button);
     const target = await this.target(screen, action);
     // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts).
     const listed = listAction(screen, action, target);
     if (listed) return assess(screen, listed.action, await this.target(screen, listed.action));
+    // A press on a radio button, a menu entry or a field, a click on a table's text cell: judged as what act sends (pressMeant).
+    const meant = pressMeant(screen, action, target);
+    if (meant) return assess(screen, meant.action, await this.target(screen, meant.action));
     const judged = assess(screen, action, target);
     // A toolbar button named by its text ("Open"): judged as that button, and acted, logged and recorded by its function code.
     const pressed = action.do === "toolbar" ? toolbarButton(target, action.button)?.id : undefined;
@@ -1082,6 +1092,9 @@ class SapguiDriver implements Driver {
         return `key ${String(action.key ?? action.value).trim()}: ${await this.acting({ ...instead, timeout: action.timeout })}`;
       }
       const key = vkeyNumber(action.key ?? action.value);
+      // A key written as a button's text: that button is pressed, as assess judged it (buttonOfKey).
+      const button = key === undefined ? buttonOfKey(now, action.key ?? action.value) : undefined;
+      if (button) return `${await this.acting({ do: "press", id: button.id, timeout: action.timeout })} (the button "${String(action.key ?? action.value).trim()}")`;
       if (key === undefined)
         throw new ActionError(
           'key needs "key": a virtual key number (0 Enter, 3 Back, 4 F4, 8 F8, 12 Cancel) or a function key by name (Enter, F8, Shift+F3, Control+s). Tab moves to the next field (or use {"do":"focus","id":"<id>"}); Space ticks the focused checkbox or selects the focused table row (or use "check", or "select" with "row").',
@@ -1119,6 +1132,9 @@ class SapguiDriver implements Driver {
     // A list's line by "row" (as the view shows it), or a click on a list's cell: the action on the cell (list.ts), as assess judged it.
     const listed = listAction(screen, action, target);
     if (listed) return `${await this.acting(listed.action)}${listed.note}`;
+    // A press on a radio button, a menu entry or a field, a click on a table's text cell: what the control takes, as assess judged it.
+    const meant = pressMeant(screen, action, target);
+    if (meant) return `${await this.acting(meant.action)}${meant.note}`;
     const id = target.id;
     switch (doing) {
       case "set":
@@ -1193,6 +1209,12 @@ class SapguiDriver implements Driver {
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "check": {
         const value = action.value === undefined ? true : action.value === true || action.value === "true" || action.value === "x" || action.value === "X" || action.value === 1;
+        // A table's cell by row and column (P2P-04: the table, row 0, col 70): that cell is ticked, as set and combo find theirs.
+        if (target.type === "GuiTableControl" && isRow(action.row) && action.col !== undefined && action.col !== null && String(action.col).trim() !== "")
+          return this.tableAct(target, action, (cell) => {
+            const { row: _row, col: _col, ...rest } = action;
+            return this.acting({ ...rest, id: cell.id });
+          }, timeoutMs);
         if (target.type !== "GuiCheckBox" && target.type !== "GuiRadioButton") {
           // A text cell of a table with a row selector (MM02's "Select View(s)"): its row is selected, as a person ticks it.
           // Ticking and selecting a row both only change input (assess judges "check" so); the answer says it was the row.
@@ -1229,8 +1251,11 @@ class SapguiDriver implements Driver {
         if (action.row !== undefined) return this.acting({ ...action, do: "grid", how: "double" });
         return this.run({ do: "dblclick", id }, `double-click ${id}`, timeoutMs);
       case "tree": {
-        const how = action.how ?? "double";
-        if (!["double", "select", "expand", "collapse"].includes(how)) throw new ActionError('tree "how" is double, select, expand or collapse');
+        // "item", "click" or "cell" with "col": the node's item, which "col" without "how" clicks (Opus, SPRO: 2 failed calls).
+        const item = action.col !== undefined && action.col !== null && String(action.col).trim() !== "";
+        const how = action.how === undefined || (item && /^(item|click|cell)$/i.test(String(action.how).trim())) ? "double" : action.how;
+        if (!["double", "select", "expand", "collapse"].includes(how))
+          throw new ActionError(`tree "how" is double, select, expand or collapse. An item of a node (an IMG activity) is clicked with "col" and no "how": {"do":"tree","id":"${id}","node":"${action.node === undefined ? "<key>" : String(action.node).trim()}","col":"2"}.`);
         // A node named by the texts from the top down to it: the host walks down, expanding each (SAP-138).
         if (typeof action.path === "string" && action.path) {
           const what = action.col && how !== "expand" ? `tree item ${String(action.col).trim()} of the node at ${action.path}` : `tree ${how} along ${action.path}`;

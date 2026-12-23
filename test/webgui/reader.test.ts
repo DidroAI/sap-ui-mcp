@@ -269,10 +269,11 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     expect(await webguiActInFrame(f, asJudged(a, judged))).toBe("set wnd[0]/usr/ctxtZHDR-TYPE");
     expect(await page.locator("#F1").inputValue()).toBe("CD");
     await page.locator("#F1").fill("AB");
-    // A field's type before a button's name never reads as the button: refused, with the closest ids.
+    // A field's type before a button's name never reads as the button: refused. The closest ids come from the popup in
+    // front only (bench M5, MM60): btnBT_DEL is behind it, and a press there would be refused next.
     const no = await refusal(webguiAssessInFrame(f, { do: "press", id: "ctxtBT_DEL" }));
-    expect(no).toContain('No control "ctxtBT_DEL" on this screen (closest: ');
-    expect(no).toContain("btnBT_DEL");
+    expect(no).toStartWith('No control "ctxtBT_DEL" on this screen');
+    expect(no).not.toContain("btnBT_DEL");
   });
 
   test("actions are assessed from the screen", async () => {
@@ -326,7 +327,8 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     expect(await refusal(webguiActInFrame(f, { do: "check", id: "btnBT_DEL", value: true }))).toContain("not a checkbox");
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: "btnBT_DEL", key: "A" }))).toContain("not a dropdown");
     expect(await refusal(webguiActInFrame(f, { do: "f4", id: "btnBT_DEL" }))).toContain("value help works on fields");
-    expect(await refusal(webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/txtZHDR-TOKEN: use {"do":"focus","id":"txtZHDR-TOKEN"} to put the cursor in it, "set" to type into it.');
+    // A click on a field that takes input puts the cursor in it (bench M5, INV-05).
+    expect(await webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" })).toBe("focus wnd[0]/usr/txtZHDR-TOKEN");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain("not a field");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "html[3]", value: " " }))).toContain("not a field");
     const w = await page.evaluate(() => {

@@ -126,7 +126,7 @@ function shellLines(c: Control): string[] {
       const b = keyAt(last);
       onScreen = `; on screen: ${a !== undefined && b !== undefined ? `{node ${esc(a.trim())}} to {node ${esc(b.trim())}}` : `nodes ${top} to ${last}`} (an action on any node scrolls to it)`;
     }
-    const items = c.tree.nodes.some((n) => n.tips && Object.keys(n.tips).length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item` : "";
+    const items = c.tree.nodes.some((n) => n.tips && Object.keys(n.tips).length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call` : "";
     out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${onScreen}${items}${titled ? `; columns: ${heads.join(" | ")}` : ""}`);
     for (const n of c.tree.nodes) {
       // A column tree: one value per column, a blank one too (VA03's document flow: a delivery has no value or

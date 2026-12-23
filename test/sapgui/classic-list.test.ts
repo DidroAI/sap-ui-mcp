@@ -227,14 +227,13 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect(text).toBe('wnd[0]/usr/lblZTEXT is a GuiLabel, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });
 
-  test('a click on an input field still says "set"; a read-only text gets the label\'s verbs', async () => {
+  test("a click on an input field puts the cursor in it (bench M5); a read-only text gets the label's verbs", async () => {
     const s = selection();
     s.windows[0]?.controls.push(ctl("wnd[0]/usr/txtZNAME", "GuiTextField", "", { changeable: true }), ctl("wnd[0]/usr/txtZSHOWN", "GuiTextField", "4711", { changeable: false }));
-    for (const raw of [{ do: "click", id: "ctxtZBUKRS" }, { do: "press", id: "txtZNAME" }]) {
+    for (const [raw, full] of [[{ do: "click", id: "ctxtZBUKRS" }, "wnd[0]/usr/ctxtZBUKRS"], [{ do: "press", id: "txtZNAME" }, "wnd[0]/usr/txtZNAME"]] as const) {
       const { text, acts } = await refusal(s, raw);
-      expect(text).toContain('"set" for a field');
-      expect(text).not.toContain("dblclick");
-      expect(acts).toEqual([]);
+      expect(text).toBe("acted");
+      expect(acts).toEqual([{ do: "focus", id: full }]);
     }
     expect((await refusal(s, { do: "click", id: "txtZSHOWN" })).text).toBe('wnd[0]/usr/txtZSHOWN is a GuiTextField, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });

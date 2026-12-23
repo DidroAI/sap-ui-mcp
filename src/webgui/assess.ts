@@ -26,15 +26,16 @@
  * The words and codes are tables in core/words.ts, shared with the other
  * surfaces. To cover a new case, add a word or a code there.
  */
-import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
+import { buttonText, normalizeKey } from "../core/action.js";
+import { endsWithId, isTableCell, lastSegment, menuSid, parentId, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
-import type { Action, Assessment } from "../core/types.js";
+import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
-import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
+import { controlOfMac, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 
 /**
@@ -275,6 +276,195 @@ export function toolbarButton(windows: ViewWindow[], id: string, button: string)
 /** The full id of the button `toolbarButton` finds on the screen `view` shows; undefined when it finds none. */
 export function toolbarButtonIn(view: string, id: string, button: string): string | undefined {
   return toolbarButton(parseView(visible(view)), id, button)?.id;
+}
+
+// ---- what a call means ----------------------------------------------------------
+
+/** "row" given; "col" given as a string or a number that is not "". */
+const hasRow = (a: Action): boolean => a.row !== undefined && a.row !== null;
+const hasColumn = (a: Action): boolean => a.col !== undefined && a.col !== null && String(a.col).trim() !== "";
+/** The id of a line of the view: everything before its first two spaces. */
+const lineId = (l: string): string => l.split("  ", 1)[0] ?? "";
+/** A cell's field without its type prefix and place: `ctxtRV45A-MABNR[1,0]` -> RV45A-MABNR. */
+const cellField = (segment: string): string => segment.replace(/\[\d+,\d+\]$/, "").replace(/^(ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%/])/, "");
+
+/**
+ * The table control of the view whose column `ident` names by its field (`ctxtRV45A-MABNR`, `txtRV45A-KWMENG`): the
+ * table's id and the field, when exactly one table of the view has such a column (sapgui/table.ts tableOfColumn).
+ */
+export function tableOfColumn(view: string, ident: string): { table: string; field: string } | undefined {
+  const field = cellField(writtenLast(ident.trim()));
+  if (!field || /\[\d+,\d+\]$/.test(ident.trim())) return undefined;
+  const lines = view.split("\n");
+  const tables = lines.filter((l) => /^\S+ {2}table {2}/.test(l)).map(lineId);
+  const found = tables.filter((t) => lines.some((l) => parentId(lineId(l)) === t && /\[\d+,\d+\]$/.test(lineId(l)) && cellField(lastSegment(lineId(l))) === field));
+  return found.length === 1 ? { table: found[0] as string, field } : undefined;
+}
+
+/** The node of tree `sid` that `value` names: its key (`6`, `node 6`, `{node 6}`) or its whole text, when exactly one node has it. */
+function treeNodeNamed(view: string, sid: string, value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  // One space between words, then "node 6" or "{node 6}" as the key it names (read without a pattern that backtracks).
+  let want = String(value).replace(/\s+/g, " ").trim().toLowerCase();
+  if (want.startsWith("{") && want.endsWith("}")) want = want.slice(1, -1).trim();
+  if (want.startsWith("node ")) want = want.slice(5).trim();
+  if (!want) return undefined;
+  const lines = view.split("\n");
+  const at = lines.findIndex((l) => l.startsWith(`${sid}  tree  `));
+  if (at < 0) return undefined;
+  const nodes: { key: string; text: string }[] = [];
+  for (const raw of lines.slice(at + 1)) {
+    if (!raw.startsWith("  ")) break;
+    // `  [-] Sales Documents [items 1=..., 2=...]  {node 5}`: the key in braces at the end, the text before it.
+    const l = raw.trimEnd();
+    const k = l.lastIndexOf("{node ");
+    if (k < 0 || !l.endsWith("}")) continue;
+    let text = l.slice(0, k).trim();
+    const items = text.lastIndexOf(" [items ");
+    if (items >= 0 && text.endsWith("]")) text = text.slice(0, items);
+    if (text.startsWith("[+] ") || text.startsWith("[-] ")) text = text.slice(4);
+    nodes.push({ key: l.slice(k + 6, -1).trim(), text: text.replace(/\s+/g, " ").trim().toLowerCase() });
+  }
+  const byKey = nodes.filter((n) => n.key.toLowerCase() === want);
+  const hits = byKey.length ? byKey : nodes.filter((n) => n.text === want);
+  return hits.length === 1 ? hits[0]?.key : undefined;
+}
+
+/** The first row the view says table `sid` is scrolled to (`rows 10 (visible 2, first 4)`); 0 when it says none. */
+function tableFirst(view: string, sid: string): number | undefined {
+  const line = view.split("\n").find((l) => l.startsWith(`${sid}  table  `));
+  if (!line) return undefined;
+  // `rows 10 (visible 2, first 4)`: the number after ", first " inside the parentheses after "visible".
+  const v = line.indexOf("(visible ");
+  const close = v < 0 ? -1 : line.indexOf(")", v);
+  const inner = v < 0 || close < 0 ? "" : line.slice(v, close);
+  const f = inner.indexOf(" first ");
+  return f < 0 ? 0 : Number.parseInt(inner.slice(f + 7), 10) || 0;
+}
+
+/** Does the view say table `sid` has a row selector ("rows can be selected")? */
+function tableSelectable(view: string, sid: string): boolean {
+  return view.split("\n").some((l) => l.startsWith(`${sid}  table  `) && l.includes("; rows can be selected"));
+}
+
+/** The window in front: the highest number. */
+const frontOf = (windows: ViewWindow[]): ViewWindow | undefined => windows.reduce<ViewWindow | undefined>((a, w) => (!a || w.number > a.number ? w : a), undefined);
+
+/** The one button of the window in front whose text (without its key, "..." or the reader's notes) is `text`. */
+function buttonNamed(windows: ViewWindow[], text: string): ViewControl | undefined {
+  const want = buttonWords(text);
+  if (!want) return undefined;
+  const hits = (frontOf(windows)?.controls ?? []).filter((c) => c.kind === "button" && buttonWords(c.text.split("  ")[0] ?? "") === want);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/**
+ * SAP GUI's Cancel of a popup, `wnd[N]/tbar[0]/btn[12]`, on a Web GUI value help in front, which has no such button: the
+ * value help's own Cancel (btnCLOSE), which is what F12 means there (field test MM60, SE38, SM59).
+ */
+function valueHelpCancel(windows: ViewWindow[], ident: string): ViewControl | undefined {
+  const n = /^wnd\[(\d+)\]\/tbar\[0\]\/btn\[12\]$/.exec(ident.trim())?.[1];
+  const front = frontOf(windows);
+  if (n === undefined || !front || front.number !== Number(n) || !isValueHelp(front)) return undefined;
+  const close = front.controls.filter((c) => c.kind === "button" && /\/btnCLOSE$/.test(c.id));
+  return close.length === 1 ? close[0] : undefined;
+}
+
+/** A cell of a classic list (`wnd[1]/usr/lbl[4,5]`): a text of the user area the view lists as a list. */
+function listCell(windows: ViewWindow[], c: ViewControl): boolean {
+  const at = c.id.lastIndexOf("/usr/");
+  if (at < 0 || c.kind !== "label" || !/^[a-z]+\[\d+,\d+\]$/.test(c.id.slice(at + 5))) return false;
+  const area = c.id.slice(0, at + 4);
+  return windows.some((w) => w.controls.some((x) => x.id === area && x.kind === "list"));
+}
+
+/** The answer for a key written as a text that is no key and that no one button of the window in front has. */
+export const noKeyOrButton = (text: string): string =>
+  `"${text}" is no key, and no one button of the window in front has that text, so nothing was sent. Press a button by its id ({"do":"press","id":"<id>"}), or send a key by its name (Enter, F8, Shift+F3).`;
+
+/** What the reader acts on instead (meantAction), and a note for the answer that says so. */
+export interface Meant {
+  action: Action;
+  note: string;
+}
+
+/**
+ * The action a call means where it names a control in another form than the one the reader takes, on the screen `view`
+ * shows (bench M5: about 40 failed calls). assessAction judges this action and the reader runs it (reader.ts actTimed),
+ * so the action judged is the action run, and its risk is that of the action run:
+ * - a table control's column by its field, with "row" (`ctxtRV45A-MABNR`, row 0): that table's cell ({id: table, col});
+ * - press or click on a table control with "row": the row selected; with "col" the cursor on that cell (as SAP GUI);
+ * - on an ALV grid with "row": the grid action ("how" as given; else "cell" with a column, "select" without);
+ * - on a tree with "node", or with a "value" that names one node: a tree select of that node;
+ * - click on a cell of a classic list: the press the reader gives it there;
+ * - press or click on a field that takes input: the cursor in it (focus);
+ * - check or click on a table control's cell that takes no input (a label, a read-only text): that row selected; a
+ *   press too, where the table's rows can be selected;
+ * - `wnd[N]/tbar[0]/btn[12]` on a value help without it: the value help's Cancel (btnCLOSE);
+ * - a press, or a key, named by the text of the one button of the window in front that has it: that button pressed.
+ * Any other action comes back as it is.
+ */
+export function meantAction(view: string, action: Action): Meant {
+  const windows = parseView(view);
+  const as = (a: Action, note = ""): Meant => ({ action: a, note });
+  let a = action;
+  if (a.do === "key") {
+    const raw = a.key ?? a.value;
+    const b = normalizeKey(raw) === undefined && buttonText(raw) ? buttonNamed(windows, String(raw)) : undefined;
+    return b ? as({ do: "press", id: b.id, ...(a.timeout !== undefined ? { timeout: a.timeout } : {}) }, ` (the button "${buttonText(raw)}")`) : as(a);
+  }
+  const id = typeof a.id === "string" ? a.id.trim() : "";
+  if (!id || menuSid(id)) return as(a);
+  const clicks = a.do === "press" || a.do === "click";
+  // Before the id's tail is read in another window (findControl would take wnd[0]'s btn[12], which the popup covers).
+  const cancel = clicks ? valueHelpCancel(windows, id) : undefined;
+  if (cancel && !windows.some((w) => w.controls.some((x) => x.id === id))) return as({ ...a, id: cancel.id }, ` (the value help's Cancel: it has no ${lastSegment(id)})`);
+  let c = findControl(windows, id);
+  if (!c && hasRow(a) && /^(set|combo|check|dblclick|press|click|focus)$/.test(a.do)) {
+    const column = tableOfColumn(view, id);
+    if (column) {
+      a = { ...a, id: column.table, col: column.field };
+      c = findControl(windows, column.table);
+    }
+  }
+  if (!c) {
+    const b = clicks ? buttonNamed(windows, id) : undefined;
+    return as(b ? { ...a, id: b.id } : a);
+  }
+  // An element of an HTML viewer: its page's own events decide (viewerElement), so it is acted on as written.
+  if (/(^|\/)html\[\d+\]$/i.test(c.id) || /(^|\/)html\[\d+\]$/i.test(id)) return as(a);
+  const { how: _how, ...rest } = a;
+  if (clicks && c.kind === "table" && hasRow(a)) {
+    const how = a.how ?? (hasColumn(a) ? "cell" : "select");
+    if (how === "select") {
+      const { col: _col, ...row } = rest;
+      return as({ ...row, do: "select", id: c.id });
+    }
+    return as({ ...a, do: "grid", id: c.id, how });
+  }
+  if (clicks && c.kind === "grid" && hasRow(a)) return as({ ...a, do: "grid", id: c.id, how: a.how ?? (hasColumn(a) ? "cell" : "select") });
+  if (clicks && c.kind === "tree") {
+    const node = a.node !== undefined && a.node !== null && String(a.node).trim() !== "" ? String(a.node) : hasRow(a) ? undefined : treeNodeNamed(view, c.id, a.value);
+    if (node !== undefined) {
+      const { value: _v, ...tree } = rest;
+      return as({ ...tree, do: "tree", id: c.id, node, how: "select" });
+    }
+  }
+  if (a.do === "click" && !hasRow(a) && listCell(windows, c)) return as({ ...a, do: "press", id: c.id });
+  // A cell of a table control that takes no input: its row, as a person ticks or clicks a line (MM02's Select View(s)).
+  const noInput = c.kind === "label" || (c.kind === "field" && /\(read-only\)/.test(c.text));
+  const first = isTableCell(c.id) ? tableFirst(view, parentId(c.id)) : undefined;
+  const vrow = /\[\d+,(\d+)\]$/.exec(c.id)?.[1];
+  // A press too where the table's rows can be selected, as SAP GUI's pressMeant (it needs a row selector); elsewhere a
+  // press on a text of a table clicks it, as it always did.
+  const press = a.do === "press" && first !== undefined && tableSelectable(view, parentId(c.id));
+  if ((a.do === "click" || a.do === "check" || press) && !hasRow(a) && noInput && first !== undefined && vrow !== undefined) {
+    const off = a.do === "check" && !wantsOn(a.value);
+    const note = a.do === "check" ? ` (the row of ${lastSegment(c.id)}, which is no checkbox)` : ` (the ${a.do} on its cell ${c.id})`;
+    return as({ do: "select", id: parentId(c.id), row: first + Number(vrow), ...(off ? { value: false } : {}), ...(a.timeout !== undefined ? { timeout: a.timeout } : {}) }, note);
+  }
+  if (clicks && !hasRow(a) && c.kind === "field" && /\(edit\)/.test(c.text)) return as({ ...rest, do: "focus", id: c.id });
+  return as(a);
 }
 
 const quote = (s: string) => `"${s.replace(/\s+/g, " ").slice(0, 80)}"`;
@@ -1354,7 +1544,8 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
-  const a = assessOn(action, rawView, rawMenus, ctx);
+  // The action the reader runs for this call (meantAction): judged as that one.
+  const a = assessOn(meantAction(visible(rawView), action).action, rawView, rawMenus, ctx);
   // On macOS a refusal names the key as the user presses it there, with Cmd (core/guard.ts stepOf).
   return ctx.mac ? { ...a, mac: true } : a;
 }
@@ -1461,6 +1652,9 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
     case "okcode":
       return assessOkcode(String(action.value ?? ""), view, scene, ctx);
     case "key": {
+      // A text that is no key and names no one button of the window in front (meantAction): nothing can be sent.
+      const text = normalizeKey(action.key ?? action.value) === undefined ? buttonText(action.key ?? action.value) : undefined;
+      if (text) throw new ActionError(noKeyOrButton(text));
       const what = `key ${String(action.key ?? action.value)}`;
       return viewerKey(action.key ?? action.value, scene, what, ctx) ?? assessKey(action.key ?? action.value, scene, what, ctx);
     }
@@ -1525,6 +1719,12 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       // (SM37, field test 2026-12-16), so the three get the same answer.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "click" || action.do === "press")) {
         const a = assessKey(2, scene, `${action.do} on a line of the list (F2 on a hotspot)`, ctx);
+        return a.risk === "commit" ? a : NAVIGATE;
+      }
+      // A cell of a classic list named by its own id (lbl[4,5]) takes the same click as a line by its number above: a hotspot
+      // there runs as F2, so a press, a select and a click (a press, meantAction) on it are judged as F2 too.
+      if (listCell(windows, control) && (action.do === "select" || action.do === "click" || action.do === "press")) {
+        const a = assessKey(2, scene, `${action.do} on a cell of the list (F2 on a hotspot)`, ctx);
         return a.risk === "commit" ? a : NAVIGATE;
       }
       // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.

@@ -195,6 +195,165 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     current().session = fastWebGuiSession(new WebGuiSession(P().mainFrame()), opts?.realListWait ? { uiScale: 1 } : undefined);
   }
 
+  /**
+   * Two more table controls: VA01's items (a material and a quantity per row, both taking input) and MM02's Select
+   * View(s) (nine views drawn as labels, with a row selector each).
+   */
+  const moreTables = async () => {
+    await P().evaluate(() => {
+      const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
+      const T = "wnd[0]/usr/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
+      const V = "wnd[0]/usr/tblSAPLMGMMTC_VIEW";
+      const items = [0, 1]
+        .map(
+          (r) =>
+            `<tr><td subct="SC" lsmatrixrowindex="${r + 1}" lsmatrixcolindex="0" class="urSTSC"><div class="urBorderBox urSTSCOuterDiv urSTRowUnSelIcon urST4LbUnselIcon">&nbsp;</div></td>` +
+            `<td><span class="lsField"><input id="MAT${r}" value="" lsdata="{0:'x',20:${sid(`${T}/ctxtRV45A-MABNR[1,${r}]`, "GuiCTextField")}}"></span></td>` +
+            `<td><span class="lsField"><input id="QTY${r}" value="" lsdata="{0:'x',20:${sid(`${T}/txtRV45A-KWMENG[2,${r}]`, "GuiTextField")}}"></span></td></tr>`,
+        )
+        .join("");
+      const views = ["Basic Data 1", "Basic Data 2", "Sales 1", "Sales 2", "Purchasing", "MRP 1", "MRP 2", "Accounting 1", "Accounting 2"]
+        .map(
+          (v, r) =>
+            `<tr><td subct="SC" lsmatrixrowindex="${r + 1}" lsmatrixcolindex="0" class="urSTSC" onclick="selectLate(this)"><div class="urBorderBox urSTSCOuterDiv urSTRowUnSelIcon urST4LbUnselIcon">&nbsp;</div></td>` +
+            `<td lsmatrixrowindex="${r + 1}" lsmatrixcolindex="1"><span ct="L" lsdata="{3:'${v.replace(/ /g, "\\x20")}',19:${sid(`${V}/txtMSICHTAUSW-DYTXT[0,${r}]`, "GuiLabel")}}">${v}</span></td></tr>`,
+        )
+        .join("");
+      // MIRO's items (MR1M): a final-invoice checkbox and a tax code dropdown per row, with a row selector each.
+      const M = "wnd[0]/usr/tblSAPLMR1MTC_MR1M";
+      const flip = "this.className=/--unchecked/.test(this.className)?'lsCheckBox--checked':'lsCheckBox--unchecked'";
+      const invoice = [0, 1]
+        .map(
+          (r) =>
+            `<tr><td subct="SC" lsmatrixrowindex="${r + 1}" lsmatrixcolindex="0" class="urSTSC" onclick="selectLate(this)"><div class="urBorderBox urSTSCOuterDiv urSTRowUnSelIcon urST4LbUnselIcon">&nbsp;</div></td>` +
+            `<td><span ct="C_standards" id="FIN${r}" class="lsCheckBox--unchecked" onclick="${flip}" lsdata="{4:'',15:${sid(`${M}/chkDRSEG-EREKZ[0,${r}]`, "GuiCheckBox")}}"><input type="checkbox"></span></td>` +
+            `<td><table class="lsField lsField--list"><tr><td><input id="TAX${r}" ct="CB" readonly value="" onclick="document.getElementById('LBT${r}').style.display='block'" lsdata="{2:'LBT${r}',20:${sid(`${M}/cmbDRSEG-MWSKZ[1,${r}]`, "GuiComboBox")}}"></td></tr></table>` +
+            `<div id="LBT${r}" ct="LIB_PS" class="lsListbox" style="display:none"><div ct="LIB_I" data-itemkey="V0" data-itemvalue2="Input tax 0%">Input tax 0%</div><div ct="LIB_I" data-itemkey="V1" data-itemvalue2="Input tax 10%">Input tax 10%</div></div></td></tr>`,
+        )
+        .join("");
+      const div = document.createElement("div");
+      div.style.cssText = "position:absolute;left:20px;top:900px";
+      div.innerHTML =
+        `<table id="tbl2" ct="STCS" lsdata="{10:'MULTI',29:{ColumnIds:['RV45A-MABNR','RV45A-KWMENG'],${sid(T, "GuiTableControl").slice(1)}}" style="width:400px">` +
+        `<tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${T}/colRV45A-MABNR`, "GuiTableColumn")}}">Material</th><th lsmatrixrowindex="0" lsmatrixcolindex="2" lsdata="{17:${sid(`${T}/colRV45A-KWMENG`, "GuiTableColumn")}}">Order Quantity</th></tr>${items}</table>` +
+        `<div id="tbl2_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:2,6:'tbl2',10:2}">&nbsp;</div>` +
+        `<table id="tbl3" ct="STCS" lsdata="{10:'MULTI',29:{ColumnIds:['MSICHTAUSW-DYTXT'],${sid(V, "GuiTableControl").slice(1)}}" style="width:300px">` +
+        `<tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${V}/colMSICHTAUSW-DYTXT`, "GuiTableColumn")}}">View</th></tr>${views}</table>` +
+        `<div id="tbl3_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:9,6:'tbl3',10:9}">&nbsp;</div>` +
+        `<table id="tbl4" ct="STCS" lsdata="{10:'MULTI',29:{ColumnIds:['DRSEG-EREKZ','DRSEG-MWSKZ'],${sid(M, "GuiTableControl").slice(1)}}" style="width:300px">` +
+        `<tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${M}/colDRSEG-EREKZ`, "GuiTableColumn")}}">Final Invoice</th><th lsmatrixrowindex="0" lsmatrixcolindex="2" lsdata="{17:${sid(`${M}/colDRSEG-MWSKZ`, "GuiTableColumn")}}">Tax Code</th></tr>${invoice}</table>` +
+        `<div id="tbl4_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:2,6:'tbl4',10:2}">&nbsp;</div>`;
+      document.body.appendChild(div);
+    });
+  };
+
+  const tableLine = async (id: string) => (await fullView()).find((l) => l.startsWith(`wnd[0]/usr/${id}  table`)) ?? "";
+  const notWrite = async (a: Parameters<typeof actRaw>[1]) => expect((await webguiAssessInFrame(P().mainFrame(), a)).risk).not.toBe("commit");
+
+  test("a column's id with a row is that row's cell of the one table that has the column (bench M5, O2C-01)", async () => {
+    await open();
+    await moreTables();
+    const T = "wnd[0]/usr/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
+    const set = { do: "set", id: "ctxtRV45A-MABNR", row: 1, value: "M-02" } as const;
+    await notWrite(set);
+    expect(await act(set)).toBe(`set ${T}/ctxtRV45A-MABNR[1,1] (row 1, column RV45A-MABNR of ${T})`);
+    expect(await P().locator("#MAT1").inputValue()).toBe("M-02");
+    expect(await act({ do: "set", id: "ctxtRV45A-MABNR", row: 0, value: "M-01" })).toStartWith(`set ${T}/ctxtRV45A-MABNR[1,0]`);
+    expect(await P().locator("#MAT0").inputValue()).toBe("M-01");
+    // focus and a click name the cell the same way; a click puts the cursor there.
+    expect(await act({ do: "focus", id: "txtRV45A-KWMENG", row: 1 })).toStartWith(`focus ${T}/txtRV45A-KWMENG[2,1]`);
+    expect(await inPage<string>("document.activeElement.id")).toBe("QTY1");
+    expect(await act({ do: "click", id: "txtRV45A-KWMENG", row: 0 })).toStartWith(`focus ${T}/txtRV45A-KWMENG[2,0]`);
+    expect(await inPage<string>("document.activeElement.id")).toBe("QTY0");
+  });
+
+  test("Select View(s) drawn as labels: check and click on a view select its row (bench M5, MD-05, MD-09)", async () => {
+    await open();
+    await moreTables();
+    const V = "wnd[0]/usr/tblSAPLMGMMTC_VIEW";
+    const check = { do: "check", id: "tblSAPLMGMMTC_VIEW[0,8]", value: true } as const;
+    await notWrite(check);
+    expect(await act(check)).toBe(`selected row 8 of ${V} (the row of txtMSICHTAUSW-DYTXT[0,8], which is no checkbox)`);
+    expect(await tableLine("tblSAPLMGMMTC_VIEW")).toContain("selected rows 8");
+    const click = { do: "click", id: "txtMSICHTAUSW-DYTXT[0,7]" } as const;
+    await notWrite(click);
+    expect(await act(click)).toStartWith(`selected row 7 of ${V}`);
+    expect(await tableLine("tblSAPLMGMMTC_VIEW")).toContain("selected rows 7,8");
+  });
+
+  test("a press on a view selects its row too, as on SAP GUI (MM02 Select View(s))", async () => {
+    await open();
+    await moreTables();
+    const press = { do: "press", id: "txtMSICHTAUSW-DYTXT[0,7]" } as const;
+    await notWrite(press);
+    expect(await act(press)).toBe("selected row 7 of wnd[0]/usr/tblSAPLMGMMTC_VIEW (the press on its cell wnd[0]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,7])");
+    expect(await tableLine("tblSAPLMGMMTC_VIEW")).toContain("selected rows 7");
+  });
+
+  test("a click on a table's checkbox cell is no row select: it is refused with the check call, and nothing changes (MIRO)", async () => {
+    await open();
+    await moreTables();
+    const click = { do: "click", id: "chkDRSEG-EREKZ[0,1]" } as const;
+    expect(await refusal(actRaw(S(), click))).toContain('{"do":"check","id":"chkDRSEG-EREKZ[0,1]","value":true}');
+    expect(await P().locator("#FIN1").getAttribute("class")).toBe("lsCheckBox--unchecked");
+    expect(await tableLine("tblSAPLMR1MTC_MR1M")).not.toContain("selected rows");
+  });
+
+  test("combo with a column's id and a row picks in that row's dropdown (F1)", async () => {
+    await open();
+    await moreTables();
+    const M = "wnd[0]/usr/tblSAPLMR1MTC_MR1M";
+    // A key the dropdown lacks: refused with the entries of that row's cell, so the call reached the cell.
+    expect(await refusal(actRaw(S(), { do: "combo", id: "cmbDRSEG-MWSKZ", row: 1, key: "ZZ" }))).toStartWith(`no entry "ZZ" in ${M}/cmbDRSEG-MWSKZ[1,1]`);
+    expect(await refusal(actRaw(S(), { do: "combo", id: M, row: 1, col: "DRSEG-MWSKZ", key: "ZZ" }))).toStartWith(`no entry "ZZ" in ${M}/cmbDRSEG-MWSKZ[1,1]`);
+    const combo = { do: "combo", id: "cmbDRSEG-MWSKZ", row: 1, key: "V1" } as const;
+    await notWrite(combo);
+    expect(await act(combo)).toBe(`${M}/cmbDRSEG-MWSKZ[1,1] = V1 Input tax 10% (row 1, column DRSEG-MWSKZ of ${M})`);
+    // Without a column it is a cell's call too: the answer asks for the column.
+    expect(await refusal(actRaw(S(), { do: "combo", id: M, row: 1, key: "V1" }))).toContain('"combo" on one of its cells needs "row"');
+  });
+
+  test("a click or press on a grid with a row is its grid action, judged as that action (bench M5, REP-07, O2C-08)", async () => {
+    await open();
+    const double = { do: "click", id: "cntlRESULT/shell", row: 0, how: "double" } as const;
+    expect(await webguiAssessInFrame(P().mainFrame(), double)).toEqual(await webguiAssessInFrame(P().mainFrame(), { do: "grid", id: "cntlRESULT/shell", row: 0, how: "double" }));
+    expect(await act(double)).toStartWith("grid double row 0");
+    expect(await inPage<string>("window.opened")).toBe("0001");
+    expect(await act({ do: "press", id: "cntlRESULT/shell", row: 0, col: "WERKS" })).toStartWith("grid cursor on row 0 column WERKS");
+  });
+
+  test("a click on a tree by its node's key or text selects the node (bench M5, ST03N)", async () => {
+    await open();
+    const click = { do: "click", id: "cntlIMAGE/shell", value: "Default Workbook" } as const;
+    expect(await webguiAssessInFrame(P().mainFrame(), click)).toEqual(await webguiAssessInFrame(P().mainFrame(), { do: "tree", id: "cntlIMAGE/shell", node: "F00003", how: "select" }));
+    expect(await act(click)).toStartWith("tree select F00003");
+    expect(await inPage<string>("window.node")).toBe("F00003");
+    expect(await act({ do: "click", id: "cntlIMAGE/shell", node: "Favo" })).toStartWith("tree select Favo");
+    expect(await inPage<string>("window.node")).toBe("Favo");
+  });
+
+  test("a click on a cell of a classic list is the press there; a click on a field puts the cursor in it (bench M5, SE38, INV-05)", async () => {
+    // The list sends its click 300 ms after it, as Web GUI does: the real waits.
+    await open({ realListWait: true });
+    const line = { do: "click", id: "wnd[1]/usr/lbl[4,6]" } as const;
+    await notWrite(line);
+    // Its click leaves late: waited for, and not said to have sent nothing.
+    expect(await actRaw(S(), line)).toBe("pressed wnd[1]/usr/lbl[4,6]");
+    expect(await inPage<string[]>("window.posted")).toEqual(["action/1"]);
+    expect(await P().locator("#LINE7").innerText()).toBe("marked");
+    const field = { do: "click", id: "ctxtRF02D-KUNNR" } as const;
+    expect((await webguiAssessInFrame(P().mainFrame(), field)).risk).toBe("read");
+    expect(await act(field)).toBe("focus wnd[0]/usr/ctxtRF02D-KUNNR");
+    expect(await inPage<string>("document.activeElement.id")).toBe("FK");
+  });
+
+  test("a grid or a tree with no row or node: the answer gives its call; a grid's unknown column lists its columns with their titles", async () => {
+    await open();
+    expect(await refusal(actRaw(S(), { do: "press", id: "cntlRESULT/shell" }))).toContain('{"do":"grid","id":"cntlRESULT/shell","how":"cell","row":0');
+    expect(await refusal(actRaw(S(), { do: "click", id: "cntlIMAGE/shell" }))).toContain('{"do":"tree","id":"cntlIMAGE/shell","node":"<key or text>","how":"select"}');
+    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "NAME1" }))).toContain("its columns are WERKS=Plant, ORT01=City");
+  });
+
   test("a row that shows its selection 350 ms after the click is waited for: no false \"still not selected\"", async () => {
     await open();
     expect(await act({ do: "select", id: "tblZTC_ITEMS", row: 0 })).toBe("selected row 0 of wnd[0]/usr/tblZTC_ITEMS");
@@ -395,7 +554,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
 
   test("a grid column the grid does not have is refused; a column without a row is selected by its header", async () => {
     await open();
-    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "NOPE", how: "double" }))).toBe("no column NOPE in wnd[0]/usr/cntlRESULT/shell: its columns are WERKS, ORT01");
+    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "NOPE", how: "double" }))).toBe("no column NOPE in wnd[0]/usr/cntlRESULT/shell: its columns are WERKS=Plant, ORT01=City");
     expect(await inPage<string | undefined>("window.opened")).toBeUndefined();
     expect(await act({ do: "grid", id: "cntlRESULT/shell", col: "ORT01", how: "select" })).toBe("grid selected column ORT01");
     expect(await inPage<string>("window.header")).toBe("ORT01");

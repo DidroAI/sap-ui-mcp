@@ -7,7 +7,7 @@ import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { sameControl } from "../../src/core/diff.js";
-import { closestIds, closestText, endsWithId, idSegments, isTableCell, lastSegment, names, nearMiss, parentId, resolveId, severalText, shortIds, writtenLast } from "../../src/core/ids.js";
+import { closestIds, closestText, endsWithId, idSegments, isTableCell, lastSegment, names, nearMiss, parentId, resolveId, severalText, shortIds, stripTabs, writtenLast } from "../../src/core/ids.js";
 import type { Action } from "../../src/core/types.js";
 import { stripTab } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
@@ -420,5 +420,39 @@ describe("SAP GUI: a tab with / is a tab of its strip", () => {
   } as unknown as Screen;
   test("by its title, its id and its handle", () => {
     for (const value of ["G/L Account", "tabpITEMS_G/L", GL]) expect(stripTab(screen, strip, value).id).toBe(GL);
+  });
+});
+
+describe("ids written with a container path the screen does not have (bench M5, F10)", () => {
+  const ids = [
+    "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\01",
+    "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02",
+    "wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\\07",
+    "wnd[0]/usr/cntlSORT/shell",
+    "wnd[0]/usr/cntlSORT/shell/tbar/btn&DETAIL",
+    "wnd[0]/usr/cntlGRID1/shellcont/shell",
+    "wnd[0]/usr/cntlGRID1/shellcont/shell/tbar/btn&SORT_DSC",
+    "wnd[0]/usr/cntlGRID1/shellcont/shell/tbar/btn&SORT_ASC",
+    "wnd[0]/tbar[1]/btn[8]",
+  ];
+  test("a tab as its strip and its tail, with a backslash: the strip's tab with that tail", () => {
+    expect(resolveId(ids, "tabsTAXI_TABSTRIP_OVERVIEW\\02")).toEqual({ id: "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02" });
+    expect(resolveId(ids, "tabsTAXI_TABSTRIP_HEAD\\tabpT\\07")).toEqual({ id: "wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\\07" });
+    expect(resolveId(ids, "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW\\01")).toEqual({ id: "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\01" });
+    expect(resolveId(ids, "tabsTAXI_TABSTRIP_OVERVIEW\\09")).toEqual({ none: true });
+  });
+  test("a container on screen and a last segment that names one control in it: that control", () => {
+    expect(resolveId(ids, "cntlSORT/shell/toolbar/btn&DETAIL")).toEqual({ id: "wnd[0]/usr/cntlSORT/shell/tbar/btn&DETAIL" });
+    // SAP GUI's form of a grid's toolbar button, btn[CODE], read as Web GUI's btn&CODE.
+    expect(resolveId(ids, "wnd[0]/usr/cntlGRID1/shellcont/shell/tbar[1]/btn[SORT_DSC]")).toEqual({ id: "wnd[0]/usr/cntlGRID1/shellcont/shell/tbar/btn&SORT_DSC" });
+    // Not a container of the screen, or a last segment it does not hold: nothing.
+    expect(resolveId(ids, "cntlOTHER/shell/toolbar/btn&DETAIL")).toEqual({ none: true });
+    expect(resolveId(ids, "cntlGRID1/shell/toolbar/btn&DETAIL")).toEqual({ none: true });
+    // A numbered button is not read as a code.
+    expect(resolveId(ids, "cntlGRID1/shell/tbar[1]/btn[8]")).toEqual({ none: true });
+  });
+  test("closest for a strip and a tail that fits no tab: the strip's tabs", () => {
+    expect(stripTabs(ids, "tabsTAXI_TABSTRIP_OVERVIEW\\09")).toEqual(["wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\01", "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02"]);
+    expect(stripTabs(ids, "btn&DETAIL")).toEqual([]);
   });
 });

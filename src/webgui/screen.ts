@@ -5,7 +5,7 @@
  */
 import type { Frame, Page } from "playwright-core";
 import { ROW_CAP } from "../core/compact.js";
-import { idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds } from "../core/ids.js";
+import { closestIds, idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds, stripTabs } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
 import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
@@ -216,6 +216,29 @@ export function idLabels(view: string): Map<string, string> {
     if (name) out.set(id, name.length > 40 ? `${name.slice(0, 40)}...` : name);
   }
   return out;
+}
+
+/**
+ * The ids of the view closest to `ident`, for the answer to an id that names nothing, as the compact view names them:
+ * of the window in front only, since a popup covers the windows behind it and a control there would be refused next
+ * (field test MM60: wnd[1]/tbar[0]/btn[12] got wnd[0]'s Cancel). A tab written as its strip and a tail that fits no
+ * tab (`tabsX\09`): the strip's tabs, with their titles.
+ */
+export function closestTo(view: string, ident: string, n = 3): string[] {
+  const ids = viewIds(view);
+  const short = shortIds(ids);
+  const labels = idLabels(view);
+  const named = (id: string) => short.get(id) ?? id;
+  const tabs = stripTabs(ids, ident);
+  if (tabs.length) return tabs.slice(0, 8).map((t) => `${named(t)}${labels.get(t) ? ` (${labels.get(t)})` : ""}`);
+  const wnd = (id: string) => Number(/^wnd\[(\d+)\]/.exec(id)?.[1] ?? 0);
+  const top = Math.max(0, ...ids.map(wnd));
+  const front = ids.filter((id) => wnd(id) === top);
+  const shown = (id: string) => `${named(id)}${labels.get(id) ? ` (${labels.get(id)})` : ""}`;
+  const close = closestIds(front.map(named), ident, n, true, new Map(front.flatMap((id) => (labels.has(id) ? [[named(id), labels.get(id) as string]] : []))), 0.5);
+  // A numbered button of a popup that has none (SAP GUI's wnd[1]/tbar[0]/btn[0] on a value help): the popup's buttons.
+  if (close.length || top === 0 || !/(^|\/)btn\[\d+\]$/.test(ident.trim())) return close;
+  return front.filter((id) => kindIn(view, id) === "button").slice(0, 6).map(shown);
 }
 
 /** What kind of control a line of the view says `sid` is ("grid", "table", "tree", "list", "field" ...), "" when the view has no such line. */

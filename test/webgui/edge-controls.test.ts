@@ -302,7 +302,7 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   test("ECCSCR-09: the icons of a tree node that are links are its items, and tree with col clicks one", async () => {
     const f = await show(TREE);
     const lines = (await full()).split("\n");
-    expect(lines).toContain(`${T}  tree  3 nodes shown; "tree" with "node" and "col":"<item>" clicks a node's item`);
+    expect(lines).toContain(`${T}  tree  3 nodes shown; "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call`);
     // Each item by its tooltip, on each node: a bare "2" (its title in the tree's line) was not read as the activity (Codex, SPRO).
     expect(lines).toContain("          Define company [items 1=IMG activity documentation, 2=IMG - Activity]  {node 05 3 1}");
     expect(lines).toContain("        [-] Financial Accounting [items 1=Documentation]  {node 04 2 3}");

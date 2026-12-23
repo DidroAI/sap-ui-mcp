@@ -130,7 +130,10 @@ Types a value into a field.
   command (`/nVA03`, `/oVA03`, `/*VA03`) runs as `okcode`; anything else
   there is refused: use `okcode`.
 - With `row` and `col` on a grid that takes input (an editable ALV), or on
-  a table control: that cell.
+  a table control: that cell. A column's id without its place, with `row`
+  (`{"do":"set","id":"ctxtRV45A-MABNR","row":0}`), is that row's cell of the
+  one table control that has the column; `combo`, `check`, `focus`,
+  `dblclick`, `press` and `click` take it too.
 - On an ABAP editor in SAP GUI for Windows, `row` replaces that line
   (from 1). Without `row`, the value is typed at the cursor, or over the
   selection. `row` 0 is refused.
@@ -156,9 +159,25 @@ Presses a button.
 - `btn[N]` in a toolbar is function key N: `press` on it and `key` N do the
   same.
 - `click` is the same as `press` on SAP GUI for Windows (scripting), on
-  Fiori and on Web Dynpro. The network reader takes it as a click at the control. Web GUI
-  takes `click` on a button as `press`, and on a tab or a radio button as
-  `select`; on anything else, use `press`.
+  Fiori and on Web Dynpro. The network reader takes it as a click at the control.
+- On SAP GUI for Windows and Web GUI, `press` and `click` act as the control
+  takes them, and the guard judges that action: a tab, a radio button or a
+  menu entry gets `select`, a field that takes input `focus`, a tree with
+  `node` a `select` of that node, and a text of a table control whose rows
+  can be selected selects that row.
+- A grid or a table control with `row`: the row is selected, and with `col`
+  the cursor goes to that cell (on SAP GUI for Windows a grid's row is
+  selected then too). Web GUI reads `how` as `grid` does (`double` opens the
+  row); SAP GUI for Windows does not: send `grid` with `how`.
+- A label or a read-only text outside a table: SAP GUI for Windows refuses
+  `press` and `click` (use `dblclick` or `focus`). Web GUI clicks it on
+  `press` (a hotspot there runs) and refuses `click`.
+- On Web GUI only: a button may be named by its text
+  (`{"do":"press","id":"Find"}` presses the one button of the window in front
+  with that text; on SAP GUI for Windows, `key` takes a button's text); a
+  tree's `value` that names one node selects it; a click on a cell of a
+  classic list is a press there; on a value help, `wnd[N]/tbar[0]/btn[12]` is
+  its Cancel.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
   (the x in its title); `press` on the status bar opens the message's long
   text.
@@ -190,7 +209,10 @@ Key names: `Enter` (`Return`), `Escape` (`Esc`), `Tab`, `Backspace`,
 `Right`), `Back`, `F1` to `F24`, and SAP's names for function keys:
 `Execute` (8), `Save` (11), `Cancel` (12), `Exit` (15, Shift+F3). A key as
 the view prints it after a button's text (`"Next page (Shift+F11)"`) is
-that key. Modifiers: `Control` (`Ctrl`), `Alt`,
+that key. A button's text of two words or more (`"Post Goods Issue"`)
+presses that button, on SAP GUI for Windows and Web GUI, when one button of
+the window in front has it. On SAP GUI, `F13` to `F24` are Shift+F1 to
+Shift+F12. Modifiers: `Control` (`Ctrl`), `Alt`,
 `Shift`, `Meta` (`Cmd`, `Command`), joined with `+`. A letter or a digit is
 a key only with Control, Alt or Meta (`Control+S`); alone it would type
 text. Names are not case-sensitive.
@@ -358,6 +380,11 @@ them, the answer says which node it took and which rows were not read.
 | `select` | selects the node |
 | `expand`, `collapse` | opens or closes the node; a read for the guard |
 
+With `col`, `how` `item`, `click` or `cell` is the same as no `how`: that item
+is clicked. A `path` with `col` walks down and clicks the item of its last
+node, in one call. A walk stops at a node whose expand did not open it, with
+that expand's answer and the path so far.
+
 Node keys are matched with or without their padding spaces. On Web GUI an
 item of a node (`col`) is clicked once by default. A column can be named by
 its title too (`"Dialog Structure"`). A double-click on a node of a view
@@ -505,8 +532,8 @@ part of the app's address after `#`, with parameters if needed.
 | Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori | Web Dynpro |
 | --- | --- | --- | --- | --- | --- |
 | `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
-| `press` | buttons | buttons, toolbar keys | yes | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
-| `click` | as `press` | yes | buttons, tabs, radio buttons, read-only table cells, classic list lines, HTML viewer elements, browser dialogs; other controls refuse it | as `press` | as `press` |
+| `press` | buttons; other controls as they take it ([press, click](#press-click)) | buttons, toolbar keys | yes, as the control takes it | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
+| `click` | as `press` | yes | as `press`, but a label outside a table is refused; also HTML viewer elements and browser dialogs | as `press` | as `press` |
 | `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |

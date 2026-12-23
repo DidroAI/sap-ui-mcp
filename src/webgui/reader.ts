@@ -22,17 +22,17 @@
  */
 import type { Locator } from "playwright-core";
 import { windowCheck, windowNote } from "../browser/window.js";
-import { cellRowFailed, cellRowNote, CELL_ROW_VERBS } from "../core/action.js";
+import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } from "../core/action.js";
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode } from "../core/words.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
-import { assessAction, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
+import { assessAction, meantAction, noKeyOrButton, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
@@ -41,7 +41,7 @@ import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vke
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
-import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, closestTo, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
 
@@ -116,7 +116,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.evaluate(markControl, String(action.id)).catch(unlessFrozen("unreadable"));
-      if (typeof found === "string" && !(await session.evaluate(menuRowOpen, String(action.id)).catch(unlessFrozen("")))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view), 0.5));
+      if (typeof found === "string" && !(await session.evaluate(menuRowOpen, String(action.id)).catch(unlessFrozen("")))) throw noControlLook(String(action.id), closestTo(view, String(action.id)));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
     if (tab) return { ...verdict, resolved: tab };
@@ -469,7 +469,12 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const tab = named ? tabOfStrip(before, a) : undefined;
     const box = named && !tab ? containerRefusal(before, a) : undefined;
     if (box) throw new ActionError(box);
-    const resolved = tab ? { ...a, id: tab } : named ? asToolbarButton(before, { ...a, id: resolveIn(before, String(a.id)) }) : a;
+    const written = tab ? { ...a, id: tab } : named ? asToolbarButton(before, { ...a, id: resolveIn(before, String(a.id)) }) : a;
+    // The action the call means on this screen, as assess judged it (assess.ts meantAction): a column's id with a row,
+    // a click on a grid, a tree, a list's cell or a field, a button by its text.
+    // Read as assess reads it (visible: the word tables' folding), so both find the same control.
+    const meant = before ? meantAction(visible(before), written) : { action: written, note: "" };
+    const resolved = meant.action;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
     if (covered && a.do !== "scroll" && (await session.blocked())) throw new ActionError(covered);
@@ -491,10 +496,10 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     label = actionLabel(resolved);
     given = true;
     steps = session.posts;
-    const done = await run(session, resolved).then((d) => (sideways ? appendNote(d, sideways) : d)).catch((e: unknown) => {
+    const done = await run(session, resolved).then((d) => appendNote(d, `${meant.note}${sideways}`)).catch((e: unknown) => {
       // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
       if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
-        const close = closestIds(viewIds(before), String(a.id ?? ""), 3, false, idLabels(before), 0.5);
+        const close = closestTo(before, String(a.id ?? ""));
         if (close.length) throw new ActionError(e.message.replace(/ on this screen\. /, ` on this screen${closestText(close)}. `));
       }
       throw e;
@@ -502,7 +507,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // Said only when no frame of the page sent a request either: a request this session does not count as Web GUI's
     // (a Web Dynpro frame taken for Web GUI, live 2026-12-06: Enter reached SAP and the answer said nothing was sent)
     // leaves what SAP got unknown.
-    let nothing = session.posts === mark && session.allPosts === markAll && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(a) : undefined;
+    let nothing = session.posts === mark && session.allPosts === markAll && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(resolved) : undefined;
     // "Nothing was sent" is checked twice before it is said: once more for a request that left late, then by
     // the screen itself. Said wrongly, the agent's next action goes to a screen it has not seen.
     // A box that was already as asked: nothing is waiting in the page for SAP either.
@@ -510,7 +515,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // A dropdown can carry a function code of its own, whose request may leave a moment later.
     if (nothing?.startsWith("(Set in the page") && a.do === "combo" && (await session.sentLate(mark, false, markAll))) nothing = undefined;
     if (nothing?.startsWith("Nothing was sent")) {
-      if (await session.sentLate(mark, a.do === "key" && vkey(a.key ?? a.value) === "Enter", markAll)) nothing = undefined;
+      if (await session.sentLate(mark, resolved.do === "key" && vkey(a.key ?? a.value) === "Enter", markAll)) nothing = undefined;
       else if (before) {
         const now = await look(session).catch(() => "");
         if (now && headerOf(now) !== headerOf(before)) nothing = undefined;
@@ -518,18 +523,19 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       }
     }
     // A key the popup in front has no function for: the answer names the popup, the key did not reach the window behind it.
-    const front = nothing?.startsWith("Nothing was sent") && a.do === "key" && !LOCAL_KEY.test(vkey(a.key ?? a.value)) ? topPopup(before) : undefined;
+    // (A key written as a button's text was that button's press, meantAction: no key.)
+    const front = nothing?.startsWith("Nothing was sent") && resolved.do === "key" && !LOCAL_KEY.test(vkey(a.key ?? a.value)) ? topPopup(before) : undefined;
     if (front) nothing = `Nothing was sent to SAP: the popup ${popupName(before, front)} is open and this key does nothing on it.${hitListHint(front)}`;
     // A file SAP wrote with this step (an export to a "local file") is copied out of the browser and named (files.ts).
     const files = await collectFiles(session).catch(() => [] as string[]);
     // A press SAP answered with Cancel's question ("Cancel editing of properties?", GitHub #80): said instead of "pressed".
     // Read again only when a window opened above the pressed button's.
     const asked =
-      a.do === "press" && before && session.posts !== mark && (await session.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
+      resolved.do === "press" && before && session.posts !== mark && (await session.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
         ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
         : undefined;
     // A row of a value help that takes none (its OK greyed out): said now, not after Enter or OK has failed (SAP-158).
-    const hitList = a.do === "grid" ? topPopup(before) : undefined;
+    const hitList = resolved.do === "grid" ? topPopup(before) : undefined;
     const only = hitList && String(resolved.id) === `wnd[${hitList.n}]/shell/gridRESULT` ? showOnlyHint(hitList) : "";
     let note = [asked ?? done, ...(nothing ? [nothing] : []), ...(only ? [only] : []), ...files].join("\n");
     // Said with the note, as a fact and not as its words: a batch reads it (batch.ts stopAfter, SAP-144).
@@ -770,6 +776,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     }
     case "key": {
       const asked = a.key ?? a.value;
+      // A button's text that names no one button (assess.ts meantAction presses one that does): no key to send.
+      const text = normalizeKey(asked) === undefined ? buttonText(asked) : undefined;
+      if (text) throw new ActionError(noKeyOrButton(text));
       const k = vkey(asked);
       // On macOS Meta (Cmd) is SAP's Ctrl: a popup's button for Meta+F12 is the one for Ctrl+F12 (keys.ts controlOfMac).
       const raw = typeof asked === "string" && /meta/i.test(asked) && (await session.evaluate(macPage).catch(() => false)) ? controlOfMac(asked) : asked;
@@ -951,8 +960,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
       const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node)).catch(() => undefined) : undefined;
-      // The screen as it was, but for which node is selected (the double-click selects it).
-      const screenOf = async () => (await freshView(session).catch(() => "")).replace(/ \(selected\)/g, "");
+      // The screen as it is now, read anew, but for which node is selected (the double-click selects it).
+      const screenOf = async () => {
+        session.view = undefined;
+        return (await look(session).catch(() => "")).replace(/ \(selected\)/g, "");
+      };
       const seen = folder?.state === "+" || folder?.state === "-" ? await screenOf() : "";
       // An item of a tree node is clicked once (a double-click would open the node itself).
       const item = a.do === "tree" && a.node !== undefined && a.col !== undefined && a.col !== "";
@@ -960,6 +972,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const cell = f.locator("[data-sap-act='cell']").first();
       await cell.scrollIntoViewIfNeeded().catch(() => {});
       const sent0 = session.allPosts;
+      const steps0 = session.posts;
       await session.roundtrip(async () => {
         if (how === "expand" || how === "collapse") {
           const exp = f.locator("[data-sap-act='expander']");
@@ -974,11 +987,18 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;
       // A folder that a double-click left as it was, on the same screen (the IMG opens folders only from their
-      // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI.
+      // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI. The page is let settle
+      // first, and read anew (not the view read before the click): a view cluster's folder goes on to its view, drawn
+      // after the wait above, and its expander would close the node the agent needs next (field test M5: 3 of 3).
       if (a.do === "tree" && how === "double" && a.node !== undefined && (folder?.state === "+" || folder?.state === "-")) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        const after = await treeNode(session, id, node).catch(() => undefined);
-        if (after && after.state === folder.state && seen && (await screenOf()) === seen) {
+        await session.sentLate(steps0, false, sent0).catch(() => false);
+        const busy = await session.roundtripPending().catch(() => true);
+        const now = busy ? "" : await screenOf();
+        const moved = now && seen && screenName(now) !== screenName(seen) ? screenName(now) : "";
+        if (moved) return `tree double ${node}: SAP went on to ${moved}${scrolled}`;
+        const after = busy ? undefined : await treeNode(session, id, node).catch(() => undefined);
+        if (after && after.state === folder.state && seen && now === seen) {
           const toggled = await run(session, { do: "tree", id, node, how: folder.state === "+" ? "expand" : "collapse" }).catch(() => "");
           if (toggled) return `tree double ${node}: nothing opened, so its expander was clicked (${toggled})${scrolled}`;
         }
@@ -1103,9 +1123,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     case "press":
       if (c.type === "GuiStatusBar") return messageHelp(session, c.sid);
       if (c.overflow) return pressOverflow(session, c);
+      // A grid without a row, a tree without a node: a click in its middle would land on whatever row is drawn there.
+      if (c.type === "GuiGridView" || c.type === "GuiTree") throw new ActionError(`${c.sid} is ${aTypeName(c.type)}: use ${verbFor(c.type, c.sid)}.`);
       // A tab (or a strip's tab, tabOfStrip) is selected: its lost click is made again, as select does.
       if (c.type === "GuiTab") return run(session, { ...a, do: "select" });
       if (c.type === "GuiButton") await clickForRoundtrip(session, c.sid, true, true);
+      // A line of a classic list sends its click late (a hotspot runs on it): waited for, so the answer says what SAP got.
+      else if (c.type.startsWith("ABAPLIST") && c.type !== "ABAPLISTCHECKBOX") await clickListLine(session, () => loc.click());
       else await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;
     case "focus":
@@ -1143,7 +1167,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // A read-only cell of a table control ticked as if it had a box (MM02's "Select View(s)", 0.8.3 release check: 4 failed
       // calls): its row is selected, as a click on it does (below); unticking it unselects the row.
       const tcell = c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX" && isTableCell(c.sid) ? cellIn(c.sid) : null;
-      if (tcell?.[1] && c.readonly) {
+      if (tcell?.[1] && takesNoInput(c)) {
         const at = tableAt(await freshView(session), tcell[1]);
         if (at) return `${await run(session, { do: "select", id: tcell[1], row: at.first + Number(tcell[2]), ...(wantsOn(a.value) ? {} : { value: false }) })} (the row of ${lastSegment(c.sid)}, which is no checkbox)`;
       }
@@ -1202,7 +1226,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // A cell of a table control that takes no input: its row is selected, as the agent meant on a list of
       // views or entries (MM02 "Select View(s)", bench 2026-12-06). The answer says it was the row.
       const cell = isTableCell(c.sid) ? cellIn(c.sid) : null;
-      if (a.do === "click" && cell?.[1] && c.readonly) {
+      if (a.do === "click" && cell?.[1] && takesNoInput(c)) {
         const at = tableAt(await freshView(session), cell[1]);
         if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;
       }
@@ -1423,6 +1447,14 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
 const hasCol = (a: Action): boolean => a.col !== undefined && a.col !== null && String(a.col) !== "";
 
 /**
+ * A table cell that takes no input: read-only, or a text that is no field (MM02's Select View(s) draws its views as
+ * labels, whose readonly says nothing: bench M5, 6 failed calls). A dropdown, a button and a box take a choice, a
+ * click or a tick: a click on MIRO's final-invoice box is refused with "check", not taken as its row.
+ */
+const TAKES_INPUT = new Set(["GuiComboBox", "GuiButton", "GuiCheckBox", "GuiRadioButton", "ABAPLISTCHECKBOX"]);
+const takesNoInput = (c: MarkedControl): boolean => c.readonly || !(FIELD_TYPES.has(c.type) || TAKES_INPUT.has(c.type));
+
+/**
  * A table control's cell named by its own id with a "row" (lists.ts cellRowIn, #236): the cell itself when "row" is
  * its own row; else the table is scrolled to that row and the same column's cell there is acted on, which must be
  * of the field and the kind the id named (the guard judged that kind). Undefined for any other action.
@@ -1463,7 +1495,7 @@ async function cellRowAction(session: WebGuiSession, a: Action): Promise<string 
  */
 async function rowCellAction(session: WebGuiSession, a: Action): Promise<string | undefined> {
   const id = String(a.id ?? "");
-  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|check|focus|f4|dblclick|grid|select|press|click)$/.test(a.do)) return undefined;
+  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|combo|check|focus|f4|dblclick|grid|select|press|click)$/.test(a.do)) return undefined;
   const kind = kindIn(await freshView(session), id);
   // "row" on a control that has no rows was dropped without a word (live: focus id usr row 6 on a document
   // screen answered "focus wnd[0]/usr"): the agent took the cursor for being on that line.
@@ -1475,7 +1507,8 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
   const { row: _r, col: _c, how: _h, ...rest } = a;
   if (kind === "table") {
     // A row selection: by the row selector (selectRow translates the row).
-    const cellWork = a.do === "set" || a.do === "f4" || a.do === "focus" || ((a.do === "check" || a.do === "dblclick") && hasCol(a)) || (a.do === "grid" && how !== "select");
+    // A dropdown is a cell's: without a column the answer asks for one (a table has no choice of its own).
+    const cellWork = a.do === "set" || a.do === "combo" || a.do === "f4" || a.do === "focus" || ((a.do === "check" || a.do === "dblclick") && hasCol(a)) || (a.do === "grid" && how !== "select");
     if (!cellWork) return undefined;
     if (!hasCol(a)) throw new ActionError(`${id} is a table control: "${a.do}" on one of its cells needs "row" (as the view numbers it) and "col" (column number, title or field name), or the cell's own id from the view, e.g. ${id}/ctxt<FIELD>[col,<row on screen>].`);
     const at = await tableScreenRow(session, id, row);
@@ -1638,4 +1671,11 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
 /** The screen's header line (transaction, program, screen, title): what tells one screen from another. */
 function headerOf(view: string): string {
   return view.slice(0, view.indexOf("\n") >>> 0);
+}
+
+/** A screen as an answer names it: its transaction, program and screen number, and the main window's title. */
+function screenName(view: string): string {
+  const head = /^(TRANSACTION \S* {2}PROGRAM \S* {2}SCREEN \S*)/.exec(headerOf(view))?.[1] ?? headerOf(view);
+  const title = /^WINDOW wnd\[0\] {2}"(.*)"$/m.exec(view)?.[1];
+  return `${head}${title ? ` "${title}"` : ""}`;
 }

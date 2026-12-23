@@ -234,8 +234,9 @@ describe("sapgui surface", () => {
     await expect(d.act({ do: "set", id: "tabpT1", value: "x" })).rejects.toThrow("not a field");
     await expect(d.act({ do: "check", id: "btnZ-POST", value: true })).rejects.toThrow("not a checkbox");
     await expect(d.act({ do: "combo", id: "btnZ-POST", key: "A" })).rejects.toThrow("not a dropdown");
-    await expect(d.act({ do: "press", id: "txtZ-NAME" })).rejects.toThrow("not a button");
     expect(asked.some((x) => x.op === "act")).toBe(false);
+    // A press on a field that takes input puts the cursor in it (bench M5).
+    expect(await d.act({ do: "press", id: "txtZ-NAME" })).toBe("focus wnd[0]/usr/txtZ-NAME");
     // Fields, a text editor, and a checkbox by its own action still work.
     expect(await d.act({ do: "set", id: "txtZ-NAME", value: "A" })).toBe('set wnd[0]/usr/txtZ-NAME = "A"');
     expect(await d.act({ do: "set", id: "wnd[0]/usr/cntlED/shellcont/shell", value: "text" })).toBe("set wnd[0]/usr/cntlED/shellcont/shell");

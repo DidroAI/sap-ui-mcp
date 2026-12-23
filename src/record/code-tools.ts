@@ -18,7 +18,7 @@
  *     `fetch`, `Bun`, nor the ways around them (`constructor`, `Reflect`,
  *     `Object`, a session's `registry`/`policy`/`driver`); no computed access
  *     or key but `x[0]`; no line break but \n and \r\n;
- *   - commit parity: a call that may write (a save, key 11, a Save button)
+ *   - commit parity: a call that may write (a save, key 11, a Save button, a key or a press by a button's text that says a write)
  *     is refused unless the recording of the same name has a write.
  * The copy that runs differs from the checked text only where that parse found
  * the SDK imports' module names and the first `const vars = {...}`.
@@ -36,7 +36,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { normalizeKey } from "../core/action.js";
+import { buttonText, normalizeKey } from "../core/action.js";
 import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { atomicWrite } from "../core/files.js";
@@ -83,6 +83,15 @@ function isSaveKey(v: unknown): boolean {
   return vkeyNumber(k) === 11 || (typeof k === "string" && /^meta\+s$/i.test(k));
 }
 
+/**
+ * A key or a press given as a button's text that says a write ("Post Goods Issue"): a key of two words or more that is
+ * no key's name (normalizeAction lets only that through), or a press whose value is no id (no "/" or "[").
+ */
+function byText(kind: "key" | "press", v: unknown): boolean {
+  if (typeof v !== "string" || !commitWord(v)) return false;
+  return kind === "key" ? normalizeKey(v) === undefined && buttonText(v) !== undefined : !/[/[\]]/.test(v);
+}
+
 export async function commitCalls(src: string, written: readonly string[] = []): Promise<string[]> {
   const facts = await workflowStaticFacts(src);
   if (!facts.calls) return [`the code (${src.length} characters) was not read for calls that may write`];
@@ -105,6 +114,9 @@ export async function commitCalls(src: string, written: readonly string[] = []):
       else if (c.kind === "key" && isSaveKey(v)) out.push(`line ${c.line}: key ${t} (Save)`);
       else if (c.kind === "button" && typeof v === "string" && commitWord(v)) out.push(`line ${c.line}: the button "${v}" (${commitWord(v) as string})`);
       else if (c.kind === "press" && /btn\[11\]$/i.test(t)) out.push(`line ${c.line}: press ${t} (Save)`);
+      // A key or a press named by a button's text presses that button (sapgui buttonOfKey, webgui meantAction): read as
+      // sap.button(text) is.
+      else if ((c.kind === "key" || c.kind === "press") && byText(c.kind, v)) out.push(`line ${c.line}: ${c.kind} "${t}" (the button: ${commitWord(t) as string})`);
       else if (c.kind === "okcode" && (/^\/11$/.test(t.trim()) || /^[=/]?(SICH|SAVE|BU|POST)$/i.test(t.trim()))) out.push(`line ${c.line}: okcode ${t.trim()} (Save)`);
     }
   }
