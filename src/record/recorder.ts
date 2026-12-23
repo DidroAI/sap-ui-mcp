@@ -653,8 +653,12 @@ export class Recorder {
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
     if (after) this.lastScreens.set(test, after);
-    // Evidence of a write: a step that may write, answered with a success message (on Fiori, a toast).
-    if (step.risk === "commit" && (after?.status?.type === "S" || (after?.surface === "fiori" && after.status && !after.status.type))) step.wrote = "observed";
+    // Fiori says what a step did in a toast (a status with no type), on screen for some seconds: one already there
+    // before the step is not this step's.
+    const toast = after?.surface === "fiori" && after.status && !after.status.type;
+    if (toast && before?.status?.text === after.status?.text && step.after?.status) delete step.after.status;
+    // Evidence of a write: a step that may write, answered with a success message (on Fiori, a new toast).
+    if (step.risk === "commit" && (after?.status?.type === "S" || (toast && step.after?.status))) step.wrote = "observed";
     test.steps.push(step);
     if (test === this.test) await this.save().catch(() => {});
     this.notify(test, "on");

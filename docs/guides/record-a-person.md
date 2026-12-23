@@ -91,28 +91,31 @@ sap-ui-automation record stop
 A Fiori app sends SAP OData, which names no control. So while the recording
 runs, the server puts listeners in the page (in each UI5 frame). They note
 what you click, pick and type, and the control's UI5 class and text. They
-send SAP nothing and change nothing on the page; stop takes them off. The
+send SAP nothing and change nothing on the page. Stop takes them off, and
+they take themselves off when the server has not read them for 30 seconds.
+What the server itself does in the tab meanwhile is not noted as yours. The
 screen after each step is read as for an agent's step.
 
 | What you do | Step |
 | --- | --- |
 | a tile on the launchpad that opens an app | `open` of that app, which a replay starts clean with |
-| a value typed into a field, then leaving it | `set`; with Enter, `set` with `"enter": true` |
-| an entry picked in a dropdown or combo box | `combo`, by its text |
-| a suggestion or a date picked for a field | `set` of the value the field takes |
-| a checkbox, switch or radio button; a row's selection box | `check` |
-| a button, a link, a row of a list or table | `press` |
-| a tab of a tab bar, a row of a grid table | `select` |
-| a field's value-help icon, or F4 in it | `f4` |
+| a value typed into a field, then leaving it | `set`; with Enter, or a search field's magnifier, `set` with `"enter": true` |
+| an entry picked in a dropdown or combo box, also with the arrow keys | `combo`, by its text |
+| a suggestion or a date picked for a field | `set` of the value the field takes; in a filter's field of tokens, the token's text with `"enter": true` |
+| a checkbox, switch or radio button, by click or Space; a row's selection box | `check` |
+| a button, a link, a row of a list or table (also Enter on a row) | `press` |
+| a tab of a tab bar, a row of a grid table (or its row selector) | `select` |
+| a field's value-help icon, or F4 in a field that has a value help | `f4` |
 | Enter (no value changed), Escape, Ctrl+S | `key`; the launchpad's Back button is `key` `Back` |
 
-A click on a text, or into a field, is no step. Each step keeps what a
+A click on a text, on empty space (a toolbar's), into a field, or on a
+control that is disabled, is no step. Each step keeps what a
 replay finds its control by, as an agent's Fiori step does: the end of its
 id that the app set (`btnGo`), else, for an id UI5 numbers on each load
 (`__button12`), its UI5 class, label and the title of the popup it was in.
 A row is kept [by its cells](../concepts/recording.md#rows-of-a-grid-or-table).
-A Save is rated a write, and a toast after it is its evidence
-(`"wrote": "observed"`). Stop proposes checks from the last screen: the
+A Save is rated a write, and a toast that comes after it is its evidence
+(`"wrote": "observed"`); a toast already on screen before the step is not. Stop proposes checks from the last screen: the
 document number in the toast as a capture, the toast, the title, the app
 and the page's fields.
 
@@ -123,24 +126,25 @@ What differs from Web GUI:
   from that app's first page.
 - **A click faster than the screen's read** (a dialog opened and closed
   within a fraction of a second) keeps what the page said of the control:
-  its class, its text for a button or link, and its popup. A field acted on
-  that way has no label: stop names its step, and with `SAP_MASK_FIELDS`
-  set its value is kept back.
+  its class, its label for a button, checkbox or tile, and its popup. A
+  field acted on that way has no label: stop names its step, and with
+  `SAP_MASK_FIELDS` set its value is kept back.
 - **Not recorded:** a Web GUI or Web Dynpro app inside the launchpad (stop
   says so: record it in its own tab), the browser's own Back button, a
-  token removed from a filter, and a drag.
+  token removed from a filter, a link or tile opened with Enter, and a drag.
 - **Passwords:** the listeners never take a password field's value. The
   step types `${password}`, which the replay asks for.
 
 The replay is the same as for any recording: with `SAP_WRITE=off` it stops at
 your Save as [PREPARED](record-replay.md), for you to save.
 
-Tested on synthetic UI5 pages and on real OpenUI5 controls in Chromium
-(a value help whose field and OK have ids UI5 generates, a dropdown, a
-checkbox, a table row, a Save that shows a toast): recorded by hand,
-then replayed in the page loaded again, where UI5 numbers its ids anew,
-writes off (PREPARED at the Save) and on (saved once). Not yet run on a
-SAP system.
+Tested on synthetic UI5 pages and on real OpenUI5 controls in Chromium:
+a value help whose field and OK have ids UI5 generates, a dropdown, a
+checkbox, a table row and a Save that shows a toast; a suggestion picked
+into a field of tokens, a search field's magnifier, Space on a checkbox
+and a grid table's row selector. Each was recorded by hand, then replayed
+in the page loaded again, where UI5 numbers its ids anew: writes off
+(PREPARED at the Save) and on (saved once). Not yet run on a SAP system.
 
 ## In SAP GUI for Windows
 

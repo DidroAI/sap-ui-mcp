@@ -33,7 +33,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
-import { FioriPersonWatch, type PageEvent, ui5PersonEvents } from "./person.js";
+import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
@@ -1121,6 +1121,8 @@ export class FioriDriver implements Driver {
   private holdDirect = new Map<string, boolean>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
+  /** While a person recording watches the tab: runs an action of the server's, the page told it is the server's (person.ts). */
+  private personAround: (<T>(run: () => Promise<T>) => Promise<T>) | undefined;
   /**
    * The launchpad's dirty flag was clear when the session first put input in the Web Dynpro app (wdaInput): a flag on
    * since then is the session's input alone, which leaving may discard.
@@ -2338,7 +2340,8 @@ export class FioriDriver implements Driver {
     this.acting = { label: actionLabel(action), given: false, sent: 0 };
     return this.phases
       .time("act", async () => {
-        const said = await this.actNow(action);
+        // A person recording's listeners are told: this input is the server's (person.ts).
+        const said = this.personAround ? await this.personAround(() => this.actNow(action)) : await this.actNow(action);
         // An answer read from a tab that stopped answering meanwhile is not what SAP did (SAP-235).
         notFrozen(this.page);
         return said;
@@ -3065,21 +3068,50 @@ export class FioriDriver implements Driver {
    */
   async watchPerson(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
     let skipped = false;
+    // Per frame, the document and the last note handed on: the page drops only those (a take that ran out of time loses none).
+    const acks = new WeakMap<Frame, { doc: string; n: number }>();
+    const none: PageNotes = { doc: "", events: [] };
+    const ask = (f: Frame, o: Parameters<typeof ui5PersonEvents>[0]) => this.quick(() => f.evaluate(ui5PersonEvents, o), 5000, none).catch(() => none);
     // Each frame is asked: the listeners go only where UI5 runs (ui5PersonEvents answers nothing elsewhere).
-    const take = async (op: "take" | "stop"): Promise<PageEvent[]> => {
-      const out: PageEvent[] = [];
+    const frames = async () => {
+      const out: Frame[] = [];
       for (const f of this.liveFrames()) {
         if (f !== this.page.mainFrame() && (isWebguiUrl(f.url()) || isWebdynproUrl(f.url()))) {
           if (!skipped && (await frameShown(f).catch(() => false))) skipped = true;
-          continue;
-        }
-        out.push(...(await this.quick(() => f.evaluate(ui5PersonEvents, { op }), 5000, [] as PageEvent[]).catch(() => [] as PageEvent[])));
+        } else out.push(f);
       }
       return out;
+    };
+    const take = async (op: "take" | "stop"): Promise<PageEvent[]> => {
+      const out: PageEvent[] = [];
+      for (const f of await frames()) {
+        const was = acks.get(f);
+        const got = await ask(f, { op, ...(was ? { ack: was } : {}) });
+        if (!got.doc) continue;
+        const n = got.events.at(-1)?.n ?? (was?.doc === got.doc ? was.n : 0);
+        acks.set(f, { doc: got.doc, n });
+        out.push(...got.events);
+      }
+      return out;
+    };
+    // The server's own input to the tab, while the watch runs: the page is told, and notes none of it.
+    const mark = async (on: boolean) => {
+      for (const f of await frames()) await ask(f, { op: "server", on });
+    };
+    this.personAround = async <T>(run: () => Promise<T>): Promise<T> => {
+      await mark(true);
+      try {
+        return await run();
+      } finally {
+        await mark(false).catch(() => {});
+      }
     };
     const watch = new FioriPersonWatch(
       {
         take,
+        end: () => {
+          this.personAround = undefined;
+        },
         look: () => this.look({ compact: false }),
         settle: () => this.idle().then(() => undefined),
         rate: (action, facts, language) => assessAction(action, facts, language ? { language } : {}),
@@ -3088,7 +3120,12 @@ export class FioriDriver implements Driver {
       busy,
       on,
     );
-    await watch.start();
+    try {
+      await watch.start();
+    } catch (e) {
+      this.personAround = undefined;
+      throw e;
+    }
     return watch;
   }
 

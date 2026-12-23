@@ -2,21 +2,23 @@
  * Recording a person in a Fiori tab (SAP-234). A Fiori app sends SAP OData, which names no control, so the steps are
  * read from the page: listeners in each UI5 frame (`ui5PersonEvents`, in capture, passive) note what the person
  * clicks, picks and types, and the control's UI5 class and text, as it happens. They send SAP nothing and change
- * nothing on the page. A `FioriPersonWatch` takes what they noted, reads the screen after each step, and hands each
- * on as an observed step (record/recorder.ts `observe`), which a replay finds again by class, label, popup and the
- * cells of a row (SAP-51).
+ * nothing on the page. While the server acts on the tab the driver tells them, and they note nothing (`server`).
+ * A `FioriPersonWatch` takes what they noted, reads the screen after each step, and hands each on as an observed
+ * step (record/recorder.ts `observe`), which a replay finds again by class, label, popup and the cells of a row
+ * (SAP-51).
  *
- *   press    a button, link, tile or a list's row (a grid-table row's action: that row)
- *   set      a field's value once it is left, or on Enter ("enter"); a password field's value is never noted
- *   check    a checkbox, switch, radio button, toggle button, a row's selection box (that row)
- *   combo    an entry picked in a dropdown or combo box, by its text
- *   select   a tab of a tab bar, a grid-table row (a click ticks it)
- *   f4       a field's value-help icon, or F4 in it
+ *   press    a button, link, tile or a list's row (Enter on a row too; a grid-table row's action: that row)
+ *   set      a field's value once it is left, or with Enter or a search field's magnifier ("enter"); a pick in a
+ *            filter's field of tokens: the token's text, with Enter. A password field's value is never noted
+ *   check    a checkbox, switch, radio button, toggle button (a click, or Space), a row's selection box (that row)
+ *   combo    an entry picked in a dropdown or combo box, by its text; one chosen with the arrow keys
+ *   select   a tab of a tab bar, a grid-table row (a click on it or its row selector ticks it)
+ *   f4       a field's value-help icon, or F4 in a field that has one
  *   key      Enter (no value changed), Escape, Ctrl+S, Ctrl+Enter; the launchpad's Back button is key Back
  *
  * A pick in a field's own list (suggestions, a calendar) is the value the field takes. A click on anything else (a
- * text, a field to type in) is no step. A press on a launchpad page that opens an app is that app's `open`, which a
- * replay starts clean with.
+ * text, empty space, a field to type in, a disabled control) is no step. A press on a launchpad page that opens an
+ * app is that app's `open`, which a replay starts clean with.
  */
 import type { Action, Assessment, ObservedStep, PersonWatcher } from "../core/types.js";
 import type { ControlFacts } from "./ui5.js";
@@ -35,9 +37,11 @@ export interface PageEvent {
   enter?: true;
   /** A password field: no value was noted. */
   password?: true;
-  /** The control's UI5 class, its own text (a button's, a link's), its button type, the title of the popup it is in. */
+  /** The control's UI5 class, its own text, its button type, the title of the popup it is in. */
   ui5?: string;
   text?: string;
+  /** Its label as the view reader gives it, where its own text is that (a button, a tile, a checkbox). */
+  label?: string;
   buttonType?: string;
   popup?: string;
   /** The popup's UI5 class. */
@@ -48,25 +52,53 @@ export interface PageEvent {
   inValueHelp?: true;
   href?: string;
   language?: string;
+  /** Its number in the document's notes: a take passes the last it handed on, and only those are dropped (a take that ran out of time loses none). */
+  n?: number;
 }
 
+/** What a take answers: the document the notes are of (a new one numbers them anew), and the notes not handed on yet. */
+export interface PageNotes {
+  doc: string;
+  events: PageEvent[];
+}
+
+/** The listeners take themselves off when no take came for this long (the server ended, or its stop did not reach the page). */
+const ORPHAN_MS = 30_000;
+
 /**
- * In the page: puts the listeners in once per document ("take" where there are none yet) and gives what they noted
- * since the last take. "stop": the last of it, and the listeners are taken off. Self-contained (Playwright's evaluate).
+ * In the page: puts the listeners in once per document ("take" where there are none yet) and gives the notes after
+ * `ack` (those up to it were handed on). "server": the server acts on the tab from now on (`on`) or no more; what the
+ * page sees meanwhile is the server's, not noted. "stop": the last notes, and the listeners are taken off.
+ * Self-contained (Playwright's evaluate).
  */
-export function ui5PersonEvents(o: { op: "take" | "stop" }): PageEvent[] {
+export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc: string; n: number }; on?: boolean }): PageNotes {
   const w = window as C;
   const r: C = w.__sapMcpPerson;
-  if (o.op === "stop") {
-    if (!r) return [];
-    for (const [type, f] of r.on) w.removeEventListener(type, f, true);
-    delete w.__sapMcpPerson;
-    return r.q.splice(0);
+  const unseen = (x: C): PageEvent[] => {
+    if (o.ack && o.ack.doc === x.doc) x.q = x.q.filter((e: C) => e.n > (o.ack?.n ?? 0));
+    x.seen = Date.now();
+    return x.q.slice();
+  };
+  if (o.op === "stop" || o.op === "server") {
+    if (!r) return { doc: "", events: [] };
+    if (o.op === "server") {
+      // The server's input from here: a field the person left before it is noted first.
+      if (o.on) r.flush?.();
+      r.server = o.on === true;
+      return { doc: r.doc, events: [] };
+    }
+    r.flush?.();
+    r.off();
+    return { doc: r.doc, events: unseen(r) };
   }
-  if (r) return r.q.splice(0);
+  if (r) return { doc: r.doc, events: unseen(r) };
   const sap = w.sap;
-  if (!sap?.ui?.getCore) return [];
-  const rec: C = { q: [], on: [], vals: new WeakMap(), last: { id: "", kind: "", at: 0 } };
+  if (!sap?.ui?.getCore) return { doc: "", events: [] };
+  const rec: C = { doc: Math.random().toString(36).slice(2, 10), q: [], n: 0, on: [], vals: new WeakMap(), toks: new WeakMap(), last: { id: "", kind: "", at: 0 }, seen: Date.now(), server: false };
+  rec.off = () => {
+    for (const [type, f] of rec.on) w.removeEventListener(type, f, true);
+    if (w.__sapMcpPerson === rec) delete w.__sapMcpPerson;
+  };
   const isA = (c: C, t: string) => {
     try {
       return !!c?.isA?.(t);
@@ -102,6 +134,9 @@ export function ui5PersonEvents(o: { op: "take" | "stop" }): PageEvent[] {
       out.ui5 = String(c.getMetadata?.()?.getName?.() ?? "");
       const text = str(c.getText?.()) || str(c.getTitle?.()) || str(c.getHeader?.()) || str(c.getTooltip_AsString?.());
       if (text) out.text = text;
+      // As the view reader names them (record/fiori-screen.ts): a button and a checkbox by their text, a tile by its header and subheader.
+      if (isA(c, "sap.m.Button") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) out.label = str(c.getText?.()) || str(c.getTooltip_AsString?.());
+      else if (isA(c, "sap.m.GenericTile")) out.label = [str(c.getHeader?.()), str(c.getSubheader?.())].filter(Boolean).join(" - ");
       const bt = c.getType?.();
       if (typeof bt === "string" && isA(c, "sap.m.Button")) out.buttonType = bt;
       const href = c.getHref?.() || c.getUrl?.();
@@ -123,115 +158,246 @@ export function ui5PersonEvents(o: { op: "take" | "stop" }): PageEvent[] {
     return out;
   };
   const push = (e: C) => {
+    // The server's own input is not the person's.
+    if (rec.server) return;
     // A double click is one press: the second click of it is not a step of its own.
     const now = Date.now();
     if (e.kind !== "set" && e.kind === rec.last.kind && e.id && e.id === rec.last.id && now - rec.last.at < 350) return;
     rec.last = { id: e.id ?? "", kind: e.kind, at: now };
-    rec.q.push(e);
+    rec.q.push({ ...e, n: ++rec.n });
   };
   const typable = (el: C) => !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/i.test(String(el.type))));
-  /** The field's value, when it differs from the one it had when the person came to it (or at the last step), or from `before`. */
+  /** The tokens of a field of tokens (a filter's), or undefined. */
+  const tokensOf = (c: C): C[] | undefined => {
+    try {
+      const t = c?.getTokens?.();
+      return Array.isArray(t) ? t : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /**
+   * The field's value, when it differs from the one it had when the person came to it (or at the last step), or from
+   * `before`. In a field of tokens, a token made since is the value, as typed with Enter (the text typed is gone).
+   */
   const commit = (el: C, enter = false, before?: string): boolean => {
     if (!typable(el) || !(rec.vals.has(el) || before !== undefined)) return false;
-    const was = rec.vals.has(el) ? rec.vals.get(el) : before;
-    const now = String(el.value ?? "");
     const c = controlOf(el);
     if (!c) return false;
+    const toks = tokensOf(c);
+    if (toks && rec.toks.has(el)) {
+      const had = rec.toks.get(el);
+      rec.toks.set(el, toks.length);
+      if (toks.length > had) {
+        rec.vals.set(el, String(el.value ?? ""));
+        for (const t of toks.slice(had)) {
+          const text = str(t.getText?.());
+          if (text) push({ kind: "set", id: c.getId(), value: text, enter: true, ...facts(c) });
+        }
+        return true;
+      }
+    }
+    const was = rec.vals.has(el) ? rec.vals.get(el) : before;
+    const now = String(el.value ?? "");
     if (now === was) return false;
     rec.vals.set(el, now);
     const pw = String(el.type).toLowerCase() === "password";
     push({ kind: "set", id: c.getId(), ...(pw ? { password: true } : { value: now }), ...(enter ? { enter: true } : {}), ...facts(c) });
     return true;
   };
-  const focusin = (ev: C) => {
-    if (ev.isTrusted && typable(ev.target)) rec.vals.set(ev.target, String(ev.target.value ?? ""));
+  /**
+   * A field left a moment ago, or picked into: its value now, before any other step (pending); `drop`: the pick that
+   * follows gives it.
+   */
+  const flush = (drop = false) => {
+    const p = rec.pending;
+    if (!p) return;
+    rec.pending = undefined;
+    clearTimeout(p.timer);
+    if (!drop) commit(p.el, false, p.before);
   };
-  const focusout = (ev: C) => {
-    if (ev.isTrusted) commit(ev.target);
+  /** The value (and tokens) the field shows once the app has taken in what happened (a token made, a value put back): none of the person's. */
+  const settled = (el: C) =>
+    setTimeout(() => {
+      rec.vals.set(el, String(el.value ?? ""));
+      const toks = tokensOf(controlOf(el));
+      if (toks) rec.toks.set(el, toks.length);
+    }, 0);
+  /** Can a press of it do something: a control of its own kind, or one the app listens to (a toolbar, an icon, an image only then). */
+  const pressable = (p: C): boolean => {
+    try {
+      if (isA(p, "sap.m.ListItemBase")) {
+        const mode = String(p.getParent?.()?.getMode?.() ?? "");
+        return String(p.getType?.() ?? "Active") !== "Inactive" || /SingleSelectMaster/.test(mode) || p.getParent?.()?.getIncludeItemInSelection?.() === true;
+      }
+      if (["sap.m.Button", "sap.m.MenuButton", "sap.m.Link", "sap.m.GenericTile", "sap.m.SegmentedButtonItem"].some((t) => isA(p, t))) return true;
+      if (isA(p, "sap.m.ObjectIdentifier")) return p.getTitleActive?.() === true;
+      return ["press", "titlePress", "tap"].some((e) => p.hasListeners?.(e) === true);
+    } catch {
+      return false;
+    }
   };
-  const click = (ev: C) => {
-    if (!ev.isTrusted) return;
-    const c0 = controlOf(ev.target);
-    if (!c0) return;
-    // A pick in a field's own list (a dropdown's entries, suggestions, a calendar): the popover's owner is the field.
+  const toggle = (p: C) => {
+    const row = p.getParent?.();
+    if (isA(p, "sap.m.CheckBox") && isA(row, "sap.m.ListItemBase") && row.getModeControl?.() === p) return push({ kind: "check", id: row.getId(), value: !row.getSelected?.(), ...facts(row) });
+    const value = isA(p, "sap.m.Switch") ? !p.getState?.() : isA(p, "sap.m.ToggleButton") ? !p.getPressed?.() : isA(p, "sap.m.RadioButton") ? true : !p.getSelected?.();
+    push({ kind: "check", id: p.getId(), value, ...facts(p) });
+  };
+  const checkable = (p: C) => isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch") || isA(p, "sap.m.ToggleButton");
+  /** Does the control take no input now (disabled, or a box that is read-only)? */
+  const inert = (p: C) => p.getEnabled?.() === false || (p.getEditable?.() === false && (isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch")));
+  /** A field whose own popover the click is in (a dropdown's list, suggestions, a calendar), and the popover. */
+  const pickedIn = (c0: C): C => {
     let popup: C = null;
     for (let p = c0, i = 0; p && i < 60; p = p.getParent?.(), i++) {
+      if (isA(p, "sap.m.Dialog")) return null;
       if (!popup) {
-        if (isA(p, "sap.m.Dialog")) break;
         if (isA(p, "sap.m.Popover")) popup = p;
         continue;
       }
-      if (isA(p, "sap.m.Dialog")) break;
-      if (isA(p, "sap.m.Select") || isA(p, "sap.m.ComboBoxBase")) {
-        let item: C = null;
-        for (let x = c0; x && x !== p; x = x.getParent?.()) if (isA(x, "sap.ui.core.Item") || isA(x, "sap.m.ListItemBase")) item = item ?? x;
-        const text = item ? str(item.getText?.()) || str(item.getTitle?.()) : "";
-        if (text) push({ kind: "combo", id: p.getId(), value: text, ...facts(p) });
-        // The text the field shows now is the pick's, not a value typed.
-        const el = p.getFocusDomRef?.();
-        if (typable(el)) setTimeout(() => rec.vals.set(el, String(el.value ?? "")), 0);
-        return;
-      }
-      if (isA(p, "sap.m.InputBase")) {
-        // The field takes the value after this click: noted then, as typed.
-        const el = p.getFocusDomRef?.();
-        if (typable(el)) {
-          const before = String(el.value ?? "");
-          setTimeout(() => commit(el, false, before), 0);
-        }
-        return;
-      }
+      if (isA(p, "sap.m.Select") || isA(p, "sap.m.InputBase")) return p;
     }
-    // A value typed and not left yet (a button that keeps the focus in the field): it went before this click.
-    const active = ev.target?.ownerDocument?.activeElement;
-    if (active && active !== ev.target && typable(active)) commit(active);
+    return null;
+  };
+  const pick = (owner: C, c0: C) => {
+    let item: C = null;
+    for (let x = c0; x && x !== owner; x = x.getParent?.()) if (isA(x, "sap.ui.core.Item") || isA(x, "sap.m.ListItemBase")) item = item ?? x;
+    const el = owner.getFocusDomRef?.();
+    if (isA(owner, "sap.m.Select") || isA(owner, "sap.m.ComboBoxBase")) {
+      const text = item ? str(item.getText?.()) || str(item.getTitle?.()) : "";
+      if (text) push({ kind: "combo", id: owner.getId(), value: text, ...facts(owner) });
+      // The text the field shows now is the pick's, not a value typed or chosen with the keyboard.
+      if (typable(el)) settled(el);
+      setTimeout(() => rec.vals.set(owner, chosen(owner)), 0);
+      return;
+    }
+    // Suggestions or a calendar: the value the field takes after this click, noted a moment later as typed; in a
+    // field of tokens (a filter's), the token the pick made (commit).
+    if (!typable(el)) return;
+    const before = String(el.value ?? "");
+    if (!rec.toks.has(el) && tokensOf(owner)) rec.toks.set(el, tokensOf(owner)?.length ?? 0);
+    rec.pending = { el, before, timer: setTimeout(flush, 300) };
+  };
+  /** What a click (or Space, or Enter on a row) on control `c0` did; `target`, the element it reached. */
+  const actOn = (c0: C, target: C, via: "click" | "space" | "enter") => {
     for (let p = c0, i = 0; p && i < 40; p = p.getParent?.(), i++) {
       const id = String(p.getId?.() ?? "");
       // A field's icon: its value help is F4; another (a date picker's calendar) opens what the pick is noted from.
       const field = p.getParent?.();
-      if (isA(p, "sap.ui.core.Icon") && isA(field, "sap.m.InputBase")) return /-vhi$/.test(id) ? push({ kind: "f4", id: field.getId(), ...facts(field) }) : undefined;
-      // A click into a field, or one that opens a dropdown's list, is no step; nor one on a control that takes none.
-      if (isA(p, "sap.m.InputBase") || isA(p, "sap.m.Select") || isA(p, "sap.m.SearchField")) return;
-      if (p.getEnabled?.() === false || (p.getEditable?.() === false && (isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch")))) return;
-      if (isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch") || isA(p, "sap.m.ToggleButton")) {
-        const row = p.getParent?.();
-        if (isA(p, "sap.m.CheckBox") && isA(row, "sap.m.ListItemBase") && row.getModeControl?.() === p) push({ kind: "check", id: row.getId(), value: !row.getSelected?.(), ...facts(row) });
-        else {
-          const value = isA(p, "sap.m.Switch") ? !p.getState?.() : isA(p, "sap.m.ToggleButton") ? !p.getPressed?.() : isA(p, "sap.m.RadioButton") ? true : !p.getSelected?.();
-          push({ kind: "check", id, value, ...facts(p) });
+      if (isA(p, "sap.ui.core.Icon") && isA(field, "sap.m.InputBase")) return /-vhi$/.test(id) && via === "click" ? push({ kind: "f4", id: field.getId(), ...facts(field) }) : undefined;
+      // A search field's magnifier: its value, searched for.
+      if (isA(p, "sap.m.SearchField")) {
+        if (via === "click" && target?.closest?.(`[id="${id}-search"]`)) {
+          const el = p.getFocusDomRef?.();
+          // The value may have gone just before, as the field was left: that step searches.
+          const last = rec.q.at(-1);
+          if (typable(el) && !commit(el, true)) {
+            if (last?.kind === "set" && last.id === id && !last.enter) last.enter = true;
+            else push({ kind: "set", id, value: String(el.value ?? ""), enter: true, ...facts(p) });
+          }
+          if (typable(el)) settled(el);
         }
         return;
       }
-      if (isA(p, "sap.m.IconTabFilter")) return push({ kind: "select", id, ...facts(p) });
+      // A click into a field, or one that opens a dropdown's list, is no step; nor one on a control that takes none.
+      if (isA(p, "sap.m.InputBase") || isA(p, "sap.m.Select")) return;
+      if (inert(p)) return;
+      if (checkable(p)) return via === "enter" || (via === "space" && isA(p, "sap.m.ToggleButton")) ? undefined : toggle(p);
+      if (isA(p, "sap.m.IconTabFilter")) return via === "click" ? push({ kind: "select", id, ...facts(p) }) : undefined;
       if (isA(p, "sap.ui.table.RowActionItem")) {
-        for (let x = p; x; x = x.getParent?.()) if (isA(x, "sap.ui.table.Row")) return push({ kind: "press", id: x.getId(), ...facts(x) });
+        for (let x = p; x; x = x.getParent?.()) if (isA(x, "sap.ui.table.Row")) return via === "click" ? push({ kind: "press", id: x.getId(), ...facts(x) }) : undefined;
         return;
       }
-      if (isA(p, "sap.ui.table.Row")) return push({ kind: "select", id, ...facts(p) });
-      if (id === "backBtn") return push({ kind: "key", key: "Back" });
-      const events = p.getMetadata?.()?.getAllEvents?.() ?? {};
-      if (events.press || events.titlePress || events.tap) return push({ kind: "press", id, ...facts(p) });
+      if (isA(p, "sap.ui.table.Row")) return via === "click" ? push({ kind: "select", id, ...facts(p) }) : undefined;
+      // A grid table's row selector is drawn outside its row: the row by its place on the screen.
+      if (isA(p, "sap.ui.table.Table")) {
+        const at = target?.closest?.("[data-sap-ui-rowindex]")?.getAttribute?.("data-sap-ui-rowindex");
+        const row = at == null ? null : p.getRows?.()?.[Number(at)];
+        return row && via === "click" ? push({ kind: "select", id: row.getId(), ...facts(row) }) : undefined;
+      }
+      if (id === "backBtn") return via === "click" ? push({ kind: "key", key: "Back" }) : undefined;
+      // A button's Space and Enter come as a click of their own: here only a row's Enter.
+      if (pressable(p)) return via === "click" || (via === "enter" && isA(p, "sap.m.ListItemBase")) ? push({ kind: "press", id, ...facts(p) }) : undefined;
     }
   };
+  const live = () => {
+    // Nobody takes the notes any more: the listeners go.
+    if (Date.now() - rec.seen > ORPHAN_MS) {
+      rec.off();
+      return false;
+    }
+    return true;
+  };
+  /** A dropdown's chosen entry: one chosen with the keyboard (arrows) is noted when the dropdown is left. */
+  const chosen = (c: C) => str(c?.getSelectedItem?.()?.getText?.());
+  const focusin = (ev: C) => {
+    if (!live() || !ev.isTrusted) return;
+    const c = controlOf(ev.target);
+    if (typable(ev.target)) {
+      rec.vals.set(ev.target, String(ev.target.value ?? ""));
+      const toks = tokensOf(c);
+      if (toks) rec.toks.set(ev.target, toks.length);
+    }
+    if (isA(c, "sap.m.Select")) rec.vals.set(c, chosen(c));
+  };
+  const focusout = (ev: C) => {
+    if (!live() || !ev.isTrusted) return;
+    // A field left for its own list (a suggestion, a calendar day, a combo box's entry: the mouse leaves it first):
+    // its value is noted a moment later, unless that pick gives it, and before any other step.
+    if (typable(ev.target)) {
+      flush();
+      const el = ev.target;
+      rec.pending = { el, timer: setTimeout(flush, 400) };
+    }
+    const c = controlOf(ev.target);
+    if (isA(c, "sap.m.Select") && rec.vals.has(c) && chosen(c) && chosen(c) !== rec.vals.get(c)) {
+      rec.vals.set(c, chosen(c));
+      push({ kind: "combo", id: c.getId(), value: chosen(c), ...facts(c) });
+    }
+  };
+  const click = (ev: C) => {
+    if (!live() || !ev.isTrusted) return;
+    const c0 = controlOf(ev.target);
+    if (!c0) return;
+    const owner = pickedIn(c0);
+    if (owner) {
+      // The field was left for this pick: the pick gives its value.
+      flush(rec.pending?.el === owner.getFocusDomRef?.() && rec.pending?.before === undefined);
+      return pick(owner, c0);
+    }
+    flush();
+    // A value typed and not left yet (a button that keeps the focus in the field): it went before this click.
+    const active = ev.target?.ownerDocument?.activeElement;
+    if (active && active !== ev.target && typable(active)) commit(active);
+    actOn(c0, ev.target, "click");
+  };
   const keydown = (ev: C) => {
-    if (!ev.isTrusted) return;
+    if (!live() || !ev.isTrusted) return;
+    flush();
     const el = ev.target;
     const mod = ev.ctrlKey || ev.metaKey;
-    if (ev.key === "Enter" && !mod && !ev.altKey && !ev.shiftKey) {
+    const plain = !mod && !ev.altKey && !ev.shiftKey;
+    if (!typable(el) && plain && (ev.key === " " || ev.key === "Enter")) {
+      // A box ticked with Space, a row opened with Enter: as their click. A button's come as a click.
+      const c = controlOf(el);
+      if (c && !pickedIn(c)) actOn(c, el, ev.key === " " ? "space" : "enter");
+      return;
+    }
+    if (ev.key === "Enter" && plain) {
       if (!typable(el) || el.tagName === "TEXTAREA") return;
       if (!commit(el, true)) push({ kind: "key", key: "Enter" });
-      // What the app makes of it (a token, the field cleared) is no value of the person's.
-      setTimeout(() => rec.vals.set(el, String(el.value ?? "")), 0);
+      settled(el);
       return;
     }
     if (ev.key === "Escape") {
-      // Escape takes back what was typed (or closes its dialog): no value of the person's to note when the field is left.
-      if (typable(el)) rec.vals.set(el, String(el.value ?? ""));
+      // Escape takes back what was typed (the field puts back its value, or its dialog closes): no value of the person's.
+      if (typable(el)) settled(el);
       return push({ kind: "key", key: "Escape" });
     }
     if (ev.key === "F4" && typable(el)) {
+      // Only a field with a value help: F4 does nothing in another.
       const c = controlOf(el);
-      if (c) {
+      if (c && (c.getShowValueHelp?.() === true || el.ownerDocument?.getElementById?.(`${c.getId()}-vhi`))) {
         commit(el);
         push({ kind: "f4", id: c.getId(), ...facts(c) });
       }
@@ -242,6 +408,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" }): PageEvent[] {
       push({ kind: "key", key: ev.key === "Enter" ? "Control+Enter" : "Control+S" });
     }
   };
+  rec.flush = () => flush();
   for (const [type, f] of [
     ["focusin", focusin],
     ["focusout", focusout],
@@ -252,7 +419,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" }): PageEvent[] {
     rec.on.push([type, f]);
   }
   w.__sapMcpPerson = rec;
-  return [];
+  return { doc: rec.doc, events: [] };
 }
 
 /** What a step does, as `sap_act` takes it on Fiori. */
@@ -313,8 +480,10 @@ export function launchpadOpen(before: string, after: string): Action | undefined
 
 /** What a watch needs of a Fiori tab. */
 export interface FioriWatchSource {
-  /** The events each UI5 frame noted since the last take; "stop": the last of them, and the listeners are taken off. */
+  /** The notes of each UI5 frame not handed on yet; "stop": the last of them, and the listeners are taken off. */
   take(op: "take" | "stop"): Promise<PageEvent[]>;
+  /** The watch ended. */
+  end?(): void;
   /** The full view, as `sap_look` reads it whole. */
   look(): Promise<string>;
   /** Resolves once the page is idle again. */
@@ -329,15 +498,15 @@ export interface FioriWatchSource {
 
 /**
  * Watches a Fiori tab for what a person does: each step the page noted, with the screen before it and the screen it
- * led to. Steps noted while the server acts on the session (`busy`) are the server's own: not recorded, and the screen
- * is read again after them.
+ * led to. The server's own input is not noted (the driver tells the page while it acts: ui5PersonEvents "server");
+ * while the server acts on the session (`busy`) nothing is taken, and the screen is read again after it.
  */
 export class FioriPersonWatch implements PersonWatcher {
   private last = "";
   private chain: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
-  /** The server acted since the last take: what the page noted until the next take is its own. */
+  /** The server acted since the last take: its screen is the next "before". */
   private serverActed = false;
 
   constructor(
@@ -365,16 +534,13 @@ export class FioriPersonWatch implements PersonWatcher {
   private async poll(): Promise<void> {
     if (this.stopped) return;
     if (this.busy()) {
-      await this.source.take("take");
       this.serverActed = true;
       return;
     }
     const events = await this.source.take("take");
     if (this.serverActed) {
-      // Noted during the server's own step and taken after it: its, not the person's. Its screen is the next "before".
       this.serverActed = false;
       this.last = await this.source.look().catch(() => this.last);
-      return;
     }
     for (const e of events) await this.step(e);
   }
@@ -391,7 +557,7 @@ export class FioriPersonWatch implements PersonWatcher {
     const at = this.source.now?.() ?? new Date();
     const before = this.last;
     let action = actionOf(e);
-    const control = e.ui5 ? { control: { ui5: e.ui5, ...(e.text && /Button$|Link$|Tile$/.test(e.ui5) ? { label: e.text } : {}), ...(e.popup !== undefined ? { popup: e.popup } : {}) } } : {};
+    const control = e.ui5 ? { control: { ui5: e.ui5, ...(e.label ? { label: e.label } : {}), ...(e.popup !== undefined ? { popup: e.popup } : {}) } } : {};
     const pw = e.password ? { password: true } : {};
     // A value typed and left: nothing went to SAP of its own, and the screen stays the one before.
     if (e.kind === "set" && !e.enter) {
@@ -415,7 +581,9 @@ export class FioriPersonWatch implements PersonWatcher {
     if (this.timer) clearTimeout(this.timer);
     await this.chain;
     const left = await this.source.take("stop").catch(() => [] as PageEvent[]);
-    if (!this.busy() && !this.serverActed) for (const e of left) await this.step(e);
+    this.source.end?.();
+    if (this.serverActed) this.last = await this.source.look().catch(() => this.last);
+    for (const e of left) await this.step(e);
     if (this.source.framesSkipped?.()) return "Not recorded: what was done in a Web GUI or Web Dynpro app inside the launchpad. Record that part in its own tab.";
   }
 }

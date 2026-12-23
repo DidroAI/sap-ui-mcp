@@ -223,17 +223,17 @@ const btn = { ui5: "sap.m.Button", language: "EN" };
 /** An order changed by hand: the tile, the filter with a value help, a dropdown, a checkbox, Go, a row, a note, Save. */
 async function byHand(s: OrdersFiori) {
   const n = B(s);
-  await s.person([{ kind: "press", id: `__tile${n(1)}`, ui5: "sap.m.GenericTile", text: "Manage Orders" }], { do: "press", id: `__tile${n(1)}` });
+  await s.person([{ kind: "press", id: `__tile${n(1)}`, ui5: "sap.m.GenericTile", text: "Manage Orders", label: "Manage Orders" }], { do: "press", id: `__tile${n(1)}` });
   await s.person([{ kind: "set", id: `${L}Order`, value: "4500001", ui5: "sap.m.Input" }], { do: "set", id: `${L}Order`, value: "4500001" });
   await s.person([{ kind: "f4", id: `${L}Customer`, ui5: "sap.m.Input" }], { do: "f4", id: `${L}Customer` });
   await s.person([{ kind: "set", id: `__input${n(5)}`, value: "C1", ui5: "sap.m.Input", popup: "Select Customer" }], { do: "set", id: `__input${n(5)}`, value: "C1" });
-  await s.person([{ kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", popup: "Select Customer", ...btn }], { do: "press", id: `__dialog${n(2)}-ok` });
+  await s.person([{ kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", label: "OK", popup: "Select Customer", ...btn }], { do: "press", id: `__dialog${n(2)}-ok` });
   await s.person([{ kind: "combo", id: `${L}Status`, value: "Open", ui5: "sap.m.Select" }], { do: "combo", id: `${L}Status`, value: "Open" });
-  await s.person([{ kind: "check", id: `__box${n(4)}`, value: true, ui5: "sap.m.CheckBox", text: "Blocked only" }], { do: "check", id: `__box${n(4)}`, value: true });
-  await s.person([{ kind: "press", id: `${L}btnGo`, text: "Go", ...btn }], { do: "press", id: `${L}btnGo` });
+  await s.person([{ kind: "check", id: `__box${n(4)}`, value: true, ui5: "sap.m.CheckBox", text: "Blocked only", label: "Blocked only" }], { do: "check", id: `__box${n(4)}`, value: true });
+  await s.person([{ kind: "press", id: `${L}btnGo`, text: "Go", label: "Go", ...btn }], { do: "press", id: `${L}btnGo` });
   await s.person([{ kind: "press", id: `${L}list-__clone${n(10)}`, ui5: "sap.m.ColumnListItem" }], { do: "press", id: `${L}list-__clone${n(10)}` });
   await s.person([{ kind: "set", id: `${O}Note`, value: "urgent", ui5: "sap.m.Input" }], { do: "set", id: `${O}Note`, value: "urgent" });
-  await s.person([{ kind: "press", id: `__button${n(7)}`, text: "Save", buttonType: "Emphasized", ...btn }], { do: "press", id: `__button${n(7)}` });
+  await s.person([{ kind: "press", id: `__button${n(7)}`, text: "Save", label: "Save", buttonType: "Emphasized", ...btn }], { do: "press", id: `__button${n(7)}` });
 }
 
 async function recorded(s = new OrdersFiori(), name = "order by hand"): Promise<{ t: SapTest; r: Recorder; text: string; file: string }> {
@@ -384,6 +384,23 @@ describe("a person recording in Fiori", () => {
     expect(fresh.opened).toBe("4500001");
   });
 
+  test("a toast already on screen before a step is not that step's: no evidence of a write, no status kept", async () => {
+    const s = new OrdersFiori();
+    const n = B(s);
+    Object.assign(s, { page: "object", opened: "4500001" });
+    const r = await recorder();
+    await r.watch(s.driver(), s.info, "two saves", { busy: () => false });
+    const save = { kind: "press" as const, id: `__button${n(7)}`, text: "Save", label: "Save", ...btn };
+    await s.person([save], { do: "press", id: `__button${n(7)}` });
+    // The second Save shows the same toast as the first, still on screen: it may be the first one's.
+    await s.person([save], { do: "press", id: `__button${n(7)}` });
+    const { test: t } = await r.stop();
+    expect(t.steps.map((x) => [x.risk, x.wrote, x.after?.status?.text])).toEqual([
+      ["commit", "observed", "Order 4500001 saved"],
+      ["commit", undefined, undefined],
+    ]);
+  });
+
   test("a value typed into a password field is never noted: the step types a variable a replay asks for", async () => {
     const s = new OrdersFiori();
     s.page = "object";
@@ -420,7 +437,7 @@ describe("a person recording in Fiori", () => {
     await s.person([
       { kind: "f4", id: `${L}Customer`, ui5: "sap.m.Input" },
       { kind: "set", id: `__input${n(5)}`, value: "C1", ui5: "sap.m.Input", popup: "Select Customer" },
-      { kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", popup: "Select Customer", ...btn },
+      { kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", label: "OK", popup: "Select Customer", ...btn },
     ]);
     const { test: t } = await r.stop();
     expect(t.steps[2]?.target).toEqual({ id: "__dialog102-ok", type: "button", label: "OK", ui5: "sap.m.Button", popup: "Select Customer" });
@@ -428,19 +445,22 @@ describe("a person recording in Fiori", () => {
     expect(hints(t).join(" ")).toContain("Step 2 acts on an id UI5 numbers anew on each load, on a control that was not in view when recorded");
   });
 
-  test("what the page notes while the server acts on the session is the server's, not the person's", async () => {
+  test("while the server acts on the session nothing is taken; the person's steps after it are kept, on the screen it left", async () => {
     const s = new OrdersFiori();
     s.page = "list";
     const r = await recorder();
     let busy = false;
     await r.watch(s.driver(), s.info, "mixed", { busy: () => busy });
+    // The server opens the value help (the page notes none of its input: fiori/driver.ts tells it, person-chrome.test.ts).
     busy = true;
-    await s.person([{ kind: "press", id: `${L}btnGo`, text: "Go", ...btn }]);
-    busy = false;
+    s.run({ do: "f4", id: `${L}Customer` });
     await new Promise((res) => setTimeout(res, 20));
-    await s.person([{ kind: "set", id: `${L}Order`, value: "4500002", ui5: "sap.m.Input" }], { do: "set", id: `${L}Order`, value: "4500002" });
+    busy = false;
+    // The person types in the dialog right after: kept, and its field found on the screen the server left.
+    await s.person([{ kind: "set", id: "__input105", value: "C2", ui5: "sap.m.Input", popup: "Select Customer" }], { do: "set", id: "__input105", value: "C2" });
     const { test: t } = await r.stop();
-    expect(t.steps.map((x) => x.action)).toEqual([{ do: "set", id: "Order", value: "4500002" }]);
+    expect(t.steps.map((x) => x.action)).toEqual([{ do: "set", id: "__input105", value: "C2" }]);
+    expect(t.steps[0]?.target).toMatchObject({ label: "Customer", popup: "Select Customer" });
   });
 
   test("Web Dynpro still cannot be watched, and says so", async () => {

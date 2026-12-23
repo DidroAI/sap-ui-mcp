@@ -57,6 +57,78 @@ sap.ui.getCore().attachInit(() => sap.ui.require(["sap/m/Input", "sap/m/Label", 
 }));
 </script></body>`;
 
+// A filter of tokens with suggestions, a search field, a checkbox for the keyboard, a grid table with row selectors.
+const MORE = `<!doctype html><title>More Orders</title>
+<script id="sap-ui-bootstrap" src="${CDN}/resources/sap-ui-core.js" data-sap-ui-libs="sap.m,sap.ui.table" data-sap-ui-async="true" data-sap-ui-compatVersion="edge"></script>
+<body class="sapUiBody"><div id="content"></div><script>
+sap.ui.getCore().attachInit(() => sap.ui.require(["sap/m/MultiInput", "sap/m/Label", "sap/ui/core/Item", "sap/m/SearchField", "sap/m/CheckBox", "sap/ui/table/Table", "sap/ui/table/Column", "sap/m/Text", "sap/ui/model/json/JSONModel", "sap/m/VBox"], (MultiInput, Label, Item, SearchField, CheckBox, Table, Column, Text, JSONModel, VBox) => {
+  const supplier = new MultiInput("v--supplier", { showSuggestion: true, showValueHelp: false, suggestionItems: [new Item({ key: "1000", text: "Acme Corp" }), new Item({ key: "2000", text: "Beta Ltd" })] });
+  const grid = new Table("v--grid", { selectionMode: "MultiToggle", visibleRowCount: 3, columns: [new Column({ label: new Label({ text: "Order" }), template: new Text({ text: "{o}" }) }), new Column({ label: new Label({ text: "Customer" }), template: new Text({ text: "{c}" }) })], rows: "{/rows}" });
+  grid.setModel(new JSONModel({ rows: [{ o: "4500001", c: "C1" }, { o: "4500002", c: "C2" }, { o: "4500003", c: "C3" }] }));
+  new VBox({ items: [new Label({ text: "Supplier", labelFor: supplier }), supplier, new SearchField("v--search"), new CheckBox("v--closed", { text: "Include closed" }), grid] }).placeAt("content");
+  sap.ushell = { Container: { getDirtyFlag: () => false, getService: () => ({ getCurrentApplication: () => ({ homePage: false }) }) } };
+  window.ready = true;
+}));
+</script></body>`;
+
+describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori: a person's picks and keys on real OpenUI5", () => {
+  let context: BrowserContext;
+  let page: Page;
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "fiori-person-ui5-more-"));
+    ({ context, page } = await openTestPage());
+    await page.route("https://flp.test/**", (r) => r.fulfill({ contentType: "text/html", body: MORE }));
+    await page.goto("https://flp.test/sap/bc/ui2/flp?sap-client=100#Order-manage");
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready && document.getElementById("v--grid"), undefined, { timeout: 60_000 });
+    await page.waitForTimeout(800);
+  }, 90_000);
+  afterAll(async () => {
+    await context?.close();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  test("a suggestion picked into a field of tokens, a search by its magnifier, Space on a checkbox, a grid row by its selector", async () => {
+    const r = new Recorder({ dir, auto: false, by: "test", pollMs: 5 });
+    const d = new FioriDriver({ id: "T1", title: "More", url: page.url(), page } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: false, idleTimeoutMs: 5000 });
+    await r.watch(d, await d.refresh(), "picks", { busy: () => false });
+    await page.click("#v--supplier-inner");
+    await page.keyboard.type("Acm");
+    await page.locator(".sapMPopover li").filter({ hasText: "Acme Corp" }).first().click();
+    await page.waitForTimeout(700);
+    await page.click("#v--search-I");
+    await page.keyboard.type("4711");
+    await page.click("#v--search-search");
+    await page.waitForTimeout(700);
+    await page.focus("#v--closed");
+    await page.keyboard.press(" ");
+    await page.waitForTimeout(700);
+    await page.locator("#v--grid div[data-sap-ui-rowindex='1']").first().click();
+    await page.waitForTimeout(1500);
+    const { test: t, text } = await r.stop();
+    if (process.env.SAP_TEST_SHOW) console.log(text);
+    expect(t.steps.map((x) => x.action)).toEqual([
+      { do: "set", id: "supplier", value: "Acme Corp", enter: true },
+      { do: "set", id: "search", value: "4711", enter: true },
+      { do: "check", id: "closed", value: true },
+      { do: "select", id: "grid", row: 1 },
+    ]);
+    expect(t.steps[3]?.row).toMatchObject({ table: "grid", key: { Order: "4500002" } });
+    // Replayed in the page loaded again, writes off: the token, the search, the box and the row, as recorded.
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready && document.getElementById("v--grid"), undefined, { timeout: 60_000 });
+    await page.waitForTimeout(800);
+    const res = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), t, { leaveOnFailure: false });
+    if (res.aborted) console.log(res.aborted);
+    expect(res.steps.map((x) => x.failures.join(" ") || x.outcome)).toEqual(Array(4).fill("pass"));
+    const state = await page.evaluate(() => {
+      const core = (window as unknown as { sap: { ui: { getCore(): { byId(id: string): { getTokens?(): { getText(): string }[]; getSelected?(): boolean; getSelectedIndices?(): number[] } } } } }).sap.ui.getCore();
+      return { tokens: core.byId("v--supplier").getTokens?.().map((x) => x.getText()), closed: core.byId("v--closed").getSelected?.(), rows: core.byId("v--grid").getSelectedIndices?.() };
+    });
+    expect(state).toEqual({ tokens: ["Acme Corp"], closed: true, rows: [1] });
+  }, 180_000);
+});
+
 describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori: a person's recording on real OpenUI5", () => {
   let context: BrowserContext;
   let page: Page;
