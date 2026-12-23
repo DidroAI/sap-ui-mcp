@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
@@ -32,7 +32,7 @@ import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readA
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, stillWorking } from "./record/screen.js";
@@ -466,6 +466,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     try {
       note = await perform();
     } catch (error) {
+      // Nothing was sent, and the action is judged again (batch.ts JudgeAgain): no step of the history.
+      if (error instanceof JudgeAgain) throw error;
       const message = error instanceof Error ? error.message : String(error);
       // What a failed action did is not known: the next diff does not say what SAP set by itself.
       views.ran(session, { do: "failed" });
@@ -1095,25 +1097,38 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
-  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string> {
+  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string, recalled?: Recalled): Promise<string> {
     // Read whole, never a read before it (LookOptions.fresh): a tick or a button changed since the judge's read refuses.
-    const now = await d.look({ compact: true, fresh: true });
-    const moved = sinceJudged(judged, now);
-    if (moved) throw new NotRun(moved.why, moved.text, now);
+    if (!recalled) {
+      const now = await d.look({ compact: true, fresh: true });
+      const moved = sinceJudged(judged, now);
+      if (moved) throw new NotRun(moved.why, moved.text, now);
+      return d.act(action);
+    }
+    // Judged on a read from before this call (Driver.recall): the screen read now must be that read, control for
+    // control (the driver compares the reads, also the focus, which no view says), and its view the one judged. A
+    // screen that is not sends nothing, and the action is judged again on a read of its own; one that cannot be read
+    // fails as the judge's own read would.
+    const now = await d.look({ compact: true, fresh: true, recalled }).catch((e: unknown) => {
+      throw new JudgeAgain(e instanceof NotAsRecalled ? undefined : e);
+    });
+    if (sinceJudged(judged, now)) throw new JudgeAgain();
     return d.act(action);
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
     const opens = action.do === "okcode" && typeof action.value === "string" && /^\/o\S/i.test(action.value) && (d.info.surface === "sapgui" || d.info.surface === "webgui");
+    // It is sent with no check of the screen right before it: never on a read from before the call.
+    if (opens && recalled) throw new JudgeAgain();
     if (opens) return openSession(d, action, risk);
     // While a recording is on, an action that works becomes a step of it.
     const execute = async () => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
-      return actAsJudged(d, action, judged);
+      return actAsJudged(d, action, judged, recalled);
     };
     // History and recording keep the handle the agent wrote; the act runs on the whole id the guard judged.
     const asSaid = asWritten(action, wrote, named);
@@ -1163,13 +1178,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * the read it was judged on when nothing on the page changed since: FioriDriver.look).
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
+   * `recall` (with `settle`; SAP GUI scripting, where a read walks every control over COM): the action is judged first on
+   * the screen read before the call, with no new read (Driver.recall), and that judgement is the answer only when the
+   * guard lets the action run: `recalled` then names the read, and `actAsJudged` sends the action only once the screen,
+   * read whole right before it, is that very read. Every other outcome is judged on a new read, as without `recall`.
    */
-  async function judge(ref: string | undefined, asked: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false): Promise<Judged> {
+  async function judge(ref: string | undefined, asked: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false, recall = false): Promise<Judged> {
     let { driver, info } = await attach(ref);
     // What is sent for what the agent asked, on this session's screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
     let action = homeOkcode(asked, info);
     // What refuses the action on this session, whatever its screen.
-    const refusal = (facts: SessionInfo, assessed?: Assessment): string | undefined => {
+    const refusal = (action: NormalizedAction, facts: SessionInfo, assessed?: Assessment): string | undefined => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, facts)) return changedTab;
       // The transaction the session is in counts too, however it was opened. An open by title is judged on its intent once assessed.
       const here = stayRefusal(policy, facts, action, assessed);
@@ -1185,10 +1204,39 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
     };
-    let refused = refusal(info);
+    /**
+     * What the guard says about `action` on `screen` (the compact view it acts on; undefined: the driver reads). `quiet`:
+     * nothing is kept of a refusal. `recalled`: `screen` is a read from before the call, and the driver judges on that read.
+     */
+    const rate = async (action: NormalizedAction, screen: string | undefined, quiet: boolean, recalled?: Recalled): Promise<Judged> => {
+      if (screen !== undefined) action = homeOkcode(asked, info, screen);
+      // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
+      action = await namedTree(action, driver, screen);
+      // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
+      action = await namedToolbarButton(action, driver, info.surface, screen);
+      // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
+      const onSession = policyOn(policy, info);
+      const assessment = await driver.assess(action, { writes: onSession.write, ...(recalled ? { recalled } : {}) });
+      const stays = refusal(action, info, assessment);
+      if (stays) return { driver, info, refused: stays, screen };
+      const verdict = decide(onSession, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
+      // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
+      if (!quiet && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
+      return { driver, info, assessment, verdict, screen, action, ...(recalled ? { recalled } : {}) };
+    };
+    let refused = refusal(action, info);
     if (refused) return { driver, info, refused, screen: undefined };
     let screen: string | undefined;
     if (settle) {
+      // The screen read before this call, when no step was sent since and SAP GUI says that screen still (Driver.recall):
+      // judged with no new read. Only a verdict that lets the action run is taken from it, and the action is sent only
+      // if the read right before it finds that very screen (actAsJudged). A refusal, a failure, a screen SAP is still
+      // working on: judged below on a read of its own, as if nothing had been recalled.
+      const recalled = recall ? driver.recall?.() : undefined;
+      if (recalled && !stillWorking(recalled.view) && !lostAnswer(recalled.view)) {
+        const first = await rate(action, recalled.view, true, recalled).catch(() => undefined);
+        if (first?.verdict?.run) return first;
+      }
       screen = await driver.look({ compact: true });
       const waited = stillWorking(screen);
       if (waited) screen = await settled(driver, screen);
@@ -1198,24 +1246,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // That step may have led to another transaction or logon: the session's facts are read and checked again.
         ({ driver, info } = await attach(ref));
         action = homeOkcode(asked, info);
-        refused = refusal(info);
+        refused = refusal(action, info);
         if (refused) return { driver, info, refused, screen };
       }
     }
-    if (screen !== undefined) action = homeOkcode(asked, info, screen);
-    // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
-    action = await namedTree(action, driver, screen);
-    // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
-    action = await namedToolbarButton(action, driver, info.surface, screen);
-    // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
-    const onSession = policyOn(policy, info);
-    const assessment = await driver.assess(action, { writes: onSession.write });
-    const stays = refusal(info, assessment);
-    if (stays) return { driver, info, refused: stays, screen };
-    const verdict = decide(onSession, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
-    // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
-    if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
-    return { driver, info, assessment, verdict, screen, action };
+    return rate(action, screen, lookAhead);
   }
 
   /**
@@ -1268,39 +1303,51 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const at = await laneOf(ref);
     return queue.run(at, actionText(action), async (turn): Promise<CallToolResult> => {
       const q0 = Date.now();
-      let j: Awaited<ReturnType<typeof judge>>;
-      try {
-        // Judged once SAP is done with a step sent before it: on the screen it acts on (see judge).
-        j = await judge(at, action, false, expectedLogon, true);
-      } catch (e) {
-        return withTurn(await failedOn(at, e), turn);
-      }
-      if ("refused" in j) {
-        refusedOn(j.driver, action, String(j.refused));
-        return withTurn(fail(`Refused: ${j.refused}`), turn);
-      }
-      if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
-      const { driver, info, assessment, verdict, screen } = j;
-      // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
-      const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
-      if (seen !== undefined) {
-        const now = screen ?? (await settled(driver));
-        const stale = staleWrite(parseScreen(seen), parseScreen(now));
-        if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
-      }
-      if (verdict.run) {
-        // An id written nearly right: the act goes to the control the guard judged (asJudged).
-        const acting = asJudged(j.action, assessment);
-        const label = labelOn(views.lastComplete(info.id), acting.id);
-        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
-          e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
-        );
-        if (!r.isError) tell(info, acting, "ran", label);
-        return withTurn(r, turn);
-      }
-      tell(info, action, "refused", undefined, assessment.risk);
-      refusedOn(driver, action, verdict.refused, assessment.risk);
-      return withTurn(fail(`Refused: ${verdict.refused}`), turn);
+      /**
+       * The action, judged and run. `recall`: judged first on the screen read before this call (judge). Undefined only
+       * then: that read is not the screen any more, nothing was sent, and the action is judged on a read of its own.
+       */
+      const once = async (recall: boolean): Promise<CallToolResult | undefined> => {
+        let j: Awaited<ReturnType<typeof judge>>;
+        try {
+          // Judged once SAP is done with a step sent before it: on the screen it acts on (see judge).
+          j = await judge(at, action, false, expectedLogon, true, recall);
+        } catch (e) {
+          return withTurn(await failedOn(at, e), turn);
+        }
+        if ("refused" in j) {
+          refusedOn(j.driver, action, String(j.refused));
+          return withTurn(fail(`Refused: ${j.refused}`), turn);
+        }
+        if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
+        const { driver, info, assessment, verdict, screen, recalled } = j;
+        // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
+        const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
+        if (seen !== undefined) {
+          const now = screen ?? (await settled(driver));
+          const stale = staleWrite(parseScreen(seen), parseScreen(now));
+          // Said of the screen as it is, never of a read from before the call.
+          if (stale && recalled) return undefined;
+          if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
+        }
+        if (verdict.run) {
+          // An id written nearly right: the act goes to the control the guard judged (asJudged).
+          const acting = asJudged(j.action, assessment);
+          const label = labelOn(views.lastComplete(info.id), acting.id);
+          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled).catch((e: unknown) =>
+            // The read from before is not the screen: judged again. The screen could not be read: said as when the judge's read fails.
+            e instanceof JudgeAgain ? (e.failed === undefined ? undefined : failedOn(at, e.failed)) : e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
+          );
+          if (!r) return undefined;
+          if (!r.isError) tell(info, acting, "ran", label);
+          return withTurn(r, turn);
+        }
+        tell(info, action, "refused", undefined, assessment.risk);
+        refusedOn(driver, action, verdict.refused, assessment.risk);
+        return withTurn(fail(`Refused: ${verdict.refused}`), turn);
+      };
+      // Without `recall` there is always an answer.
+      return (await once(true)) ?? (await once(false)) ?? withTurn(fail("Not run: the screen could not be judged. Look at it (sap_look), then send the action again."), turn);
     });
   }
 
