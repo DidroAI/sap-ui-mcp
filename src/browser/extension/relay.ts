@@ -14,9 +14,14 @@
  *   page cannot connect) and the pairing handshake (pairing.ts). One at a time.
  * - `/cdp/<secret>`: Playwright, with no Origin header (no web page), at a
  *   path only this process knows. One at a time.
+ * And `GET /status` for another copy of the server: is the extension connected here?
+ *
+ * An agent app may run several copies of the server, each with its own relay on
+ * its own port. The extension connects to each, and gives a tab to one copy at a
+ * time: a tab another copy holds is refused here with reason `other_copy`.
  */
 import { randomBytes } from "node:crypto";
-import { createServer, STATUS_CODES, type IncomingMessage, type Server } from "node:http";
+import { createServer, STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { FrameCipher, hmac, sameSecret, sessionKey } from "./pairing.js";
 import { raiseMaxPayload, WebSocket, WebSocketServer } from "./ws.js";
@@ -122,6 +127,27 @@ const LOGON_TIMEOUT_MS = 150_000;
 /** Why the last extension that tried was turned away: a wrong pairing code, or another extension already connected. */
 export type Refusal = "code" | "busy";
 
+/**
+ * What another copy of the server answers on GET /status?n=<nonce>&mac=<HMAC(code, "sap-gui-status-ask", n, "")>
+ * (index.ts otherCopies). Only to a copy that holds this machine's pairing code (on a shared host, another
+ * user's copy holds another one) does it say whether the extension is connected, with `mac` =
+ * HMAC(code, "sap-gui-status-say", n, statusSigned(...)), so that a program squatting on the port cannot
+ * claim it either.
+ */
+export interface CopyStatus {
+  server: "sap-ui-automation";
+  version: string;
+  /** The extension is connected to that copy. */
+  extension?: boolean;
+  extensionVersion?: string;
+  mac?: string;
+}
+
+/** What GET /status's `mac` covers besides the nonce. */
+export function statusSigned(s: { version: string; extension: boolean; extensionVersion?: string | undefined }): string {
+  return `${s.version}|${s.extension}|${s.extensionVersion ?? ""}`;
+}
+
 export interface ExtensionInfo {
   connected: boolean;
   extensionVersion?: string;
@@ -133,6 +159,8 @@ export interface ExtensionInfo {
   lastRefusal?: Refusal;
   /** Playwright is connected. */
   cdpClient: boolean;
+  /** Tabs the extension gave to another copy of the server (refused here as other_copy), and those copies' ports. */
+  elsewhere?: { tabs: number; ports: number[] };
 }
 
 export interface RelayOptions {
@@ -162,8 +190,10 @@ export class CdpError extends Error {
   constructor(
     message: string,
     readonly code = -32000,
-    /** Why the extension refused (a logon's outcome: wrong_password, user_locked, multiple_logon...), when it says. */
+    /** Why the extension refused (a logon's outcome: wrong_password, user_locked, multiple_logon...; other_copy), when it says. */
     readonly reason?: string,
+    /** other_copy: the port of the copy of the server that holds the tab. */
+    readonly copy?: number,
   ) {
     super(message);
   }
@@ -240,6 +270,8 @@ export class ExtensionRelay {
   private readonly aliases = new Map<string, Alias>();
   private readonly browserSessions = new Set<string>();
   private nextSession = 0;
+  /** Tabs the extension refused to attach because another copy of the server holds them: tab id -> that copy's port. */
+  private readonly elsewhere = new Map<number, number>();
 
   constructor(options: RelayOptions) {
     this.code = options.code;
@@ -255,10 +287,7 @@ export class ExtensionRelay {
     const ports = this.wantedPort !== undefined ? [this.wantedPort] : EXTENSION_PORTS;
     const busy: number[] = [];
     for (const port of ports) {
-      const server = createServer((_req, res) => {
-        res.statusCode = 404;
-        res.end();
-      });
+      const server = createServer((req, res) => this.onHttp(req, res));
       server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => this.onUpgrade(req, socket, head));
       const ok = await new Promise<boolean>((resolve, reject) => {
         server.once("error", (e: NodeJS.ErrnoException) => (e.code === "EADDRINUSE" ? resolve(false) : reject(e)));
@@ -296,6 +325,7 @@ export class ExtensionRelay {
       info.userAgent = this.ext.userAgent;
     }
     if (this.lastRefusal) info.lastRefusal = this.lastRefusal;
+    if (this.elsewhere.size) info.elsewhere = { tabs: this.elsewhere.size, ports: [...new Set(this.elsewhere.values())].filter((p) => p > 0).sort((a, b) => a - b) };
     return info;
   }
 
@@ -338,6 +368,35 @@ export class ExtensionRelay {
   }
 
   // ─── Connections ─────────────────────────────────────────────────────
+
+  /**
+   * Plain HTTP: 404, but GET /status for another copy of the server (index.ts otherCopies), so that a copy the
+   * extension is not connected to can say which one it is. Never for a web page (an Origin header) or a name
+   * other than 127.0.0.1 or localhost (DNS rebinding). Whether an extension is connected is said only to a copy
+   * that proves it holds the pairing code, and signed; anyone else learns what the hello says.
+   */
+  private onHttp(req: IncomingMessage, res: ServerResponse): void {
+    let url: URL | undefined;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {}
+    const host = req.headers.host ?? "";
+    const local = host === `127.0.0.1:${this.listeningPort}` || host === `localhost:${this.listeningPort}`;
+    if (req.method === "GET" && url?.pathname === "/status" && req.headers.origin === undefined && local) {
+      const n = url.searchParams.get("n") ?? "";
+      const mac = url.searchParams.get("mac") ?? "";
+      let status: CopyStatus = { server: "sap-ui-automation", version: this.version };
+      if (n.length >= 16 && n.length <= 64 && sameSecret(mac, hmac(this.code, "sap-gui-status-ask", n, ""))) {
+        const said = { version: this.version, extension: !!this.ext, ...(this.ext ? { extensionVersion: this.ext.version } : {}) };
+        status = { server: "sap-ui-automation", ...said, mac: hmac(this.code, "sap-gui-status-say", n, statusSigned(said)) };
+      }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify(status));
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  }
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     socket.on("error", () => {});
@@ -498,6 +557,7 @@ export class ExtensionRelay {
     if (ext) for (const settle of ext.pending.values()) settle(new CdpError("The SAP UI MCP extension disconnected"));
     this.tabs.clear();
     this.aliases.clear();
+    this.elsewhere.clear();
     this.cdp?.close(1011, "the SAP UI MCP extension disconnected");
   }
 
@@ -659,7 +719,15 @@ export class ExtensionRelay {
       const settle = ext.pending.get(msg.id);
       if (!settle) return;
       ext.pending.delete(msg.id);
-      if (isObject(msg.error)) settle(new CdpError(String(msg.error.message ?? "extension error"), typeof msg.error.code === "number" ? msg.error.code : -32000, typeof msg.error.reason === "string" ? msg.error.reason : undefined));
+      if (isObject(msg.error))
+        settle(
+          new CdpError(
+            String(msg.error.message ?? "extension error"),
+            typeof msg.error.code === "number" ? msg.error.code : -32000,
+            typeof msg.error.reason === "string" ? msg.error.reason : undefined,
+            Number.isInteger(msg.error.copy) ? (msg.error.copy as number) : undefined,
+          ),
+        );
       else settle(undefined, msg.result);
       return;
     }
@@ -680,6 +748,8 @@ export class ExtensionRelay {
         return;
       case "tabAdded":
         if (isObject(msg.tab) && typeof msg.tab.tabId === "number") {
+          // Offered (again): no other copy holds it now, as far as the extension knows.
+          this.elsewhere.delete(msg.tab.tabId);
           const state = this.remember(msg.tab as unknown as ExtensionTab);
           if (this.cdp && this.autoAttach) this.autoAttachTab(state.tab.tabId);
         }
@@ -719,7 +789,8 @@ export class ExtensionRelay {
     const cdp = this.cdp;
     this.attachTab(tabId).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/logon page|not shared|not connected|disconnected/i.test(msg)) return;
+      // Another copy of the server holds the tab: it comes back with tabAdded once that copy lets go.
+      if ((e instanceof CdpError && e.reason === "other_copy") || /logon page|not shared|not connected|disconnected/i.test(msg)) return;
       if (this.cdp !== cdp || !this.cdp || !this.autoAttach || !this.tabs.has(tabId)) return;
       const timer = setTimeout(() => {
         if (this.cdp === cdp && this.cdp && this.autoAttach && this.tabs.has(tabId) && !this.tabs.get(tabId)?.attached) {
@@ -739,7 +810,9 @@ export class ExtensionRelay {
     // Settled in the answer's own handler, so the tab's events the extension sent after it are forwarded, not dropped.
     const p = new Promise<void>((resolve, reject) =>
       this.call("attach", { tabId }, this.requestTimeoutMs, (error, result) => {
+        if (error?.reason === "other_copy") this.elsewhere.set(tabId, error.copy ?? 0);
         if (error) return reject(error);
+        this.elsewhere.delete(tabId);
         const tab = isObject(result) && isObject(result.tab) ? (result.tab as unknown as ExtensionTab) : this.tabs.get(tabId)?.tab;
         if (!tab) return reject(new CdpError(`The extension did not describe tab ${tabId}`));
         if (this.cdp !== cdp || !this.cdp || !this.tabs.has(tabId)) {
@@ -759,6 +832,7 @@ export class ExtensionRelay {
 
   /** A tab left (closed, left the allowed origins, sharing paused) or Chrome detached it: its sessions end. */
   private dropTab(tabId: number, forget: boolean): void {
+    if (forget) this.elsewhere.delete(tabId);
     const state = this.tabs.get(tabId);
     if (!state) return;
     if (forget) this.tabs.delete(tabId);

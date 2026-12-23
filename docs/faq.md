@@ -359,6 +359,41 @@ open Chrome or Edge, click the extension's icon and **Pair**, then run `doctor`
 again. If the side panel shows another port, set `SAP_EXTENSION_PORT` to
 it.
 
+### Chrome extension: connected to another copy of sap-ui-automation
+
+**Symptom.** `✗ Chrome extension: the SAP UI MCP extension is connected to
+another copy of sap-ui-automation (port 47823), not to this one (port
+47824)`, or the same from the agent.
+
+**Cause.** The agent app runs more than one copy of the server (the Claude
+desktop app runs one for the chat and one for its agent panel), each on its
+own port, and the extension is older than 0.6.0: it connects to one copy
+only, often not the one the chat uses.
+
+**Fix.** Update the extension to 0.6.0 or later: it connects to every copy.
+Chrome updates the store's copy by itself; for an unpacked copy, run
+`npx -y sap-ui-automation@latest extension install` and reload it in
+`chrome://extensions`. Until then, in the extension's side panel,
+**Settings** > **Use a fixed port** with the agent's copy's port (the second
+one in the agent's message) moves the extension to that copy, away from the
+other one. Clear that field after the update. From `doctor`, which runs a
+copy of its own for a few seconds, the message only means the extension is
+with your agent app: close the app first to check it with `doctor`.
+
+### Chrome extension: a tab is held by another copy
+
+**Symptom.** `sap_sessions` says `1 SAP tab is held by another copy of
+sap-ui-automation (port 47823)`.
+
+**Cause.** Another copy of the server (another chat, the agent panel, or
+another agent app) drives that tab: a tab belongs to one copy until that
+copy stops.
+
+**Fix.** Let the agent call `sap_logon`: it logs on in a tab of this chat's
+own (with `newSession: true`, a window of its own). Or click **Reconnect** in
+the extension's side panel (**Settings**, under **Use a fixed port**): every
+copy lets go of its tabs, and the next one to ask takes them.
+
 ### Chrome: no Chrome with remote debugging allowed
 
 **Symptom.** `✗ Chrome: no Chrome with remote debugging allowed is running
