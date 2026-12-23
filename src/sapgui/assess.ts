@@ -33,7 +33,7 @@ import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -333,7 +333,7 @@ function displayPopupEnter(screen: Screen, b: Control): boolean {
   if (!w || commitWord(w.title) || actWord(w.title) || changeTitle(screen.language, w.title) || !isDisplayScreen(screen)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on. Only a field's own label ("lblBKPF-UPDDT" "Last update" beside "txtBKPF-UPDDT") names a field.
-  if (commitQuestion(screen) || popupSays(w).some((t) => commitWord(t) || actWord(t))) return false;
+  if (commitQuestion(screen) || popupSays(w, screen.program).some((t) => commitWord(t) || actWord(t))) return false;
   return !w.controls.some((c) => {
     if (c.type !== "GuiButton" || c.changeable === false) return false;
     const key = buttonKey(c.id) ?? tooltipKey(c);
@@ -341,11 +341,14 @@ function displayPopupEnter(screen: Screen, b: Control): boolean {
   });
 }
 
-/** The texts of a popup's body but the labels of its own fields, and its buttons: what it says or asks. */
-function popupSays(w: Screen["windows"][number]): string[] {
+/**
+ * The texts of a popup's body but the labels of its own fields, and its buttons: what it says or asks. A status line of
+ * SAP's own (core/words.ts STATUS_FIELDS: FB03's "Posting Not in Leading Ledger") names the object and is left out.
+ */
+function popupSays(w: Screen["windows"][number], program: string | undefined): string[] {
   const fields = new Set(w.controls.filter((c) => c.type !== "GuiLabel").map((c) => sapName(c.id)));
   return w.controls
-    .filter((c) => c.id !== w.id && c.type !== "GuiButton" && !(c.type === "GuiLabel" && /^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id))))
+    .filter((c) => c.id !== w.id && c.type !== "GuiButton" && !statusField(program, sapName(c.id)) && !(c.type === "GuiLabel" && /^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id))))
     .map((c) => clean(c.text))
     .filter(Boolean);
 }

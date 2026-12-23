@@ -31,7 +31,7 @@ import { endsWithId, isTableCell, lastSegment, menuSid, parentId, resolveId, wri
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
@@ -832,6 +832,7 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
 /**
  * The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks.
  * On SE16's field choice (fieldChoiceProgram) the rows that offer a table field are left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
+ * A status line of SAP's own (core/words.ts STATUS_FIELDS) is left out too: it names the object, and asks nothing.
  */
 function popupSays(w: ViewWindow, scene: Scene): string[] {
   const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
@@ -840,9 +841,11 @@ function popupSays(w: ViewWindow, scene: Scene): string[] {
     ? fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })))
     : new Set<string>();
   const chosen = (c: ViewControl) => choice.has(listRow(c.id) ?? "");
+  // FB03's status line names the document shown ("Posting Not in Leading Ledger": core/words.ts STATUS_FIELDS), drawn as a label or as a field.
+  const status = (c: ViewControl) => statusField(scene.program, sapName(c.id));
   return [
-    ...w.controls.filter((c) => c.kind === "label" && !chosen(c) && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
-    ...w.controls.filter((c) => c.kind === "field").map((c) => /= "(.*?)"/.exec(c.text)?.[1] ?? ""),
+    ...w.controls.filter((c) => c.kind === "label" && !chosen(c) && !status(c) && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
+    ...w.controls.filter((c) => c.kind === "field" && !status(c)).map((c) => /= "(.*?)"/.exec(c.text)?.[1] ?? ""),
     ...viewerText(w),
   ].filter((t) => t.trim());
 }
