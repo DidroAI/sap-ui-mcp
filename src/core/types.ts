@@ -333,6 +333,8 @@ export interface ObservedStep {
   password?: boolean;
   /** The surface cannot say the field's label (SAP GUI's script has none): with SAP_MASK_FIELDS set, which can list a label, a typed value is not kept. */
   unlabelled?: boolean;
+  /** Fiori: what the page said of the control as it was acted on, for a step whose screens do not show it (a fast click). */
+  control?: { ui5: string; label?: string; popup?: string };
 }
 
 /** One setup check: a short name, what was found, and (when not ok) the one thing to do. */

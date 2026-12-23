@@ -601,6 +601,29 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
       }
     });
   });
+  test("SAP-234: a read of the frames while a key is judged (a person recording's watch reads the page meanwhile) does not change what the judgement counted", async () => {
+    await onFakeClock(async () => {
+      // The other frame does not answer the judgement's probe, then answers a read that runs meanwhile.
+      let probes = 0;
+      let concurrent = 0;
+      const other = { ...frameAt("https://host/zinbox", {}, false), evaluate: async () => (probes++, concurrent ? "" : new Promise(() => {})) };
+      let d: FioriDriver | undefined;
+      const top = {
+        ...ui5Top,
+        evaluate: async (fn: (...a: unknown[]) => unknown) => {
+          if (fn === (ui5Control as unknown) && !concurrent++) await (d as unknown as { frames(): Promise<unknown> }).frames();
+          return ui5Top.evaluate(fn);
+        },
+      };
+      const frames = [top, other];
+      const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
+      d = new FioriDriver({ id: "T1", title: "Inbox", url: page.url(), page } as never, { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+      const a = await d.assess(normalizeAction({ do: "key", key: "Enter" }));
+      expect([concurrent > 0, probes > 1, a.risk]).toEqual([true, true, "commit"]);
+      expect(a.reason).toContain("did not answer");
+      expect(decide(policyFromEnv({ SAP_WRITE: "off" }), normalizeAction({ do: "key", key: "Enter" }), a).run).toBe(false);
+    });
+  });
   test("Back with the focus in the frame is the launchpad's, not a key into it: it is not refused", async () => {
     const a = await driveWith(frameAt("https://host/sap/bc/webdynpro/sap/Z_INBOX", { lsdata: true }, true)).assess(normalizeAction({ do: "key", key: 3 }));
     expect(a.risk).not.toBe("commit");

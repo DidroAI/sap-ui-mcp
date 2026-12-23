@@ -1,0 +1,453 @@
+/**
+ * SAP-234: recording a person in a Fiori app. The page's listeners (fiori/person.ts) note each click, pick and value;
+ * here a fake page hands those notes over as the listeners would, and a fake launchpad app answers as fiori/ui5.ts
+ * writes the full view. The recording finds its controls again by the stable targets of SAP-51 (handle, class, label,
+ * popup, a row by its cells), proposes checks at Stop (SAP-225), masks listed values (SAP-43), and replays through the
+ * guard: PREPARED at a save with writes off. Synthetic, no SAP data.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { policyFromEnv } from "../../src/core/guard.js";
+import { resetMasker, useMasker } from "../../src/core/mask.js";
+import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type ObservedStep, type SessionInfo, type Surface } from "../../src/core/types.js";
+import { actionOf, FioriPersonWatch, launchpadOpen, type PageEvent } from "../../src/fiori/person.js";
+import { assessAction } from "../../src/fiori/risk.js";
+import { fioriHandle } from "../../src/record/fiori-screen.js";
+import { parseTest, type SapTest } from "../../src/record/format.js";
+import { hints, Recorder, stepLine } from "../../src/record/recorder.js";
+import { replay } from "../../src/record/replay.js";
+import { fioriGrid } from "../../src/record/rows.js";
+import { locate, parseScreen } from "../../src/record/screen.js";
+
+const APP = "Order-manage";
+const L = "app.orders::List--";
+const O = "app.orders::Object--";
+
+/**
+ * A launchpad home with a tile, and the app #Order-manage: a filter (Order, Customer with a value help, Status, a
+ * checkbox whose id UI5 generates, Go), a list of orders whose rows have generated ids, and an order's page with a
+ * Note and a Save button (generated id). `base` is where UI5's numbers start on this load. Judged by the real rules.
+ */
+class OrdersFiori implements Surface {
+  readonly name = "fiori" as const;
+  base = 100;
+  page: "home" | "list" | "object" = "home";
+  dialog = false;
+  order = "";
+  customer = "";
+  typed = "";
+  status = "Open";
+  blocked = false;
+  note = "";
+  toast = "";
+  opened = "";
+  saved = 0;
+  rows = [
+    { o: "4500001", c: "C1" },
+    { o: "4500002", c: "C2" },
+  ];
+  acts: Action[] = [];
+
+  private n = (k: number) => this.base + k;
+  private rowId = (i: number) => `${L}list-__clone${this.n(10 + i)}`;
+  get info(): SessionInfo {
+    return { id: "fake:orders", surface: "fiori", system: "ZTS", client: "100", where: "fake tab", transaction: this.page === "home" ? "Shell-home" : APP, title: "Orders" };
+  }
+
+  view(): string {
+    const head = `FIORI  ${this.info.transaction}  system ZTS/100  user TESTER`;
+    if (this.page === "home") return [head, "PAGE Home (#Shell-home)", `sap.m.GenericTile id=__tile${this.n(1)} header="Manage Orders"`].join("\n");
+    if (this.page === "object")
+      return [
+        head,
+        `PAGE Order ${this.opened} (#${APP}&/Order('${this.opened}'))`,
+        `sap.m.Input id=${O}Note "Note": value="${this.note}"`,
+        `sap.m.Text id=${O}Customer "Customer": text="${this.rows.find((r) => r.o === this.opened)?.c ?? ""}"`,
+        `sap.m.Button id=__button${this.n(7)} text="Save"`,
+        ...(this.toast ? [`TOAST "${this.toast}"`] : []),
+      ].join("\n");
+    return [
+      head,
+      `PAGE Manage Orders (#${APP}?sap-xapp-state=AB12&/)`,
+      `sap.m.Input id=${L}Order "Order": value="${this.order}"`,
+      `sap.m.Input id=${L}Customer "Customer": value="${this.customer}" (f4)`,
+      `sap.m.Select id=${L}Status "Status": = "${this.status}"`,
+      `sap.m.CheckBox id=__box${this.n(4)} text="Blocked only" ${this.blocked ? "[x] checked" : "[ ] unchecked"}`,
+      `sap.m.Button id=${L}btnGo text="Go"`,
+      `sap.m.Table id=${L}list "Orders": columns: Order | Customer (${this.rows.length} rows)`,
+      ...this.rows.map((r, i) => `  sap.m.ColumnListItem id=${this.rowId(i)} row: ${r.o} | ${r.c}${i === 0 ? "  (press a row to open it; its links: sap_look with the row's id)" : ""}`),
+      ...(this.dialog
+        ? [`POPUP sap.m.Dialog id=__dialog${this.n(2)} "Select Customer": title="Select Customer"`, `  sap.m.Input id=__input${this.n(5)} "Customer": value="${this.typed}"`, `  sap.m.Button id=__dialog${this.n(2)}-ok text="OK"`]
+        : []),
+    ].join("\n");
+  }
+
+  look(o: LookOptions): string {
+    if (!o.id) return this.view();
+    if (o.id !== "list" && o.id !== `${L}list`) throw new ActionError(`No control ${o.id} on this screen.`);
+    const from = o.rows?.from ?? 0;
+    const rows = o.rows ? this.rows.slice(from, Math.min(o.rows.to, this.rows.length - 1) + 1).map((r, i) => `  row ${from + i} #__clone${this.n(10 + from + i)}: ${r.o} | ${r.c}`) : [];
+    return [`Table #list columns: Order | Customer (${this.rows.length} rows, ${this.rows.length} loaded${rows.length ? `; rows ${from}-${from + rows.length - 1} here` : ""})`, ...rows].join("\n");
+  }
+
+  /** What an action does: the person's hands and the server's are the same here. */
+  run(a: Action): string {
+    this.acts.push(a);
+    this.toast = "";
+    const id = String(a.id ?? "");
+    if (a.do === "open") {
+      Object.assign(this, { page: "list", dialog: false, order: "", customer: "", typed: "", status: "Open", blocked: false, note: "", opened: "" });
+      return `open ${String(a.app)}`;
+    }
+    if (a.do === "key") {
+      if (a.key === "Escape") this.dialog = false;
+      return `key ${String(a.key)}`;
+    }
+    if (typeof a.row === "number" && (id === "list" || id === `${L}list`)) {
+      const r = this.rows[a.row];
+      if (!r) throw new ActionError(`list has ${this.rows.length} rows`);
+      Object.assign(this, { page: "object", opened: r.o, note: "" });
+      return `press row ${a.row}`;
+    }
+    const c = locate(parseScreen(this.view()), id)?.control;
+    if (!c) throw new ActionError(`No control ${id} on this screen.`);
+    if (c.type === "GenericTile") this.page = "list";
+    else if (a.do === "f4") this.dialog = true;
+    else if (a.do === "set" && c.window !== "main") this.typed = String(a.value);
+    else if (a.do === "set" && c.label === "Order") this.order = String(a.value);
+    else if (a.do === "set" && c.label === "Customer") this.customer = String(a.value);
+    else if (a.do === "set" && c.label === "Note") this.note = String(a.value);
+    else if (a.do === "combo") this.status = String(a.value);
+    else if (a.do === "check") this.blocked = a.value === true;
+    else if (c.label === "OK") Object.assign(this, { customer: this.typed, dialog: false });
+    else if (c.label === "Go") {
+      /* the list is the one shown */
+    } else if (c.type === "row") Object.assign(this, { page: "object", opened: this.rows[Number(/__clone(\d+)$/.exec(c.id)?.[1]) - this.n(10)]?.o ?? "", note: "" });
+    else if (c.label === "Save") {
+      this.saved++;
+      this.toast = `Order ${this.opened} saved`;
+    } else throw new ActionError(`cannot ${a.do} ${id}`);
+    return `${a.do} ${c.id}`;
+  }
+
+  /** The facts the page gives of the control an action names, as the Fiori rules read them. */
+  judge(a: Action): Assessment {
+    if (a.do === "open" || a.do === "key") return assessAction(a, undefined);
+    if (typeof a.row === "number") return { risk: "navigate", reason: "a row of the list" };
+    const c = locate(parseScreen(this.view()), String(a.id))?.control;
+    const judged = assessAction(a, c && { type: c.ui5 ?? "", id: c.id, text: c.label }, { language: "EN" });
+    return c && c.id !== a.id ? { ...judged, resolved: c.id, named: true } : judged;
+  }
+
+  /** The page's notes, for the watch to take. */
+  notes: PageEvent[] = [];
+  /** Steps the recorder is still taking. */
+  taking = 0;
+
+  driver(): Driver {
+    const self = this;
+    return {
+      get info() {
+        return self.info;
+      },
+      refresh: async () => self.info,
+      valid: async () => true,
+      look: async (o: LookOptions) => self.look(o),
+      assess: async (a: Action) => self.judge(a),
+      act: async (a: Action) => self.run(a),
+      screenshot: async () => Buffer.from(""),
+      close: async () => {},
+      watchPerson: async (busy: () => boolean, on: (s: ObservedStep) => void | Promise<void>) => {
+        const w = new FioriPersonWatch(
+          {
+            take: async () => self.notes.splice(0),
+            look: async () => self.view(),
+            settle: async () => {},
+            rate: (action, facts) => assessAction(action, facts, { language: "EN" }),
+            now: () => new Date("2026-01-02T03:04:05Z"),
+            pollMs: 2,
+          },
+          busy,
+          async (s) => {
+            self.taking++;
+            try {
+              await on(s);
+            } finally {
+              self.taking--;
+            }
+          },
+        );
+        await w.start();
+        return w;
+      },
+    };
+  }
+  async discover() {
+    return [{ ...this.info }];
+  }
+  async open() {
+    return this.driver();
+  }
+  async doctor() {
+    return [];
+  }
+
+  /** The person does `effects` on the page, which notes `events`; resolves once the recorder has them. */
+  async person(events: PageEvent[], ...effects: Action[]): Promise<void> {
+    for (const a of effects) this.run(a);
+    this.acts = [];
+    this.notes.push(...events);
+    await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; (this.notes.length || this.taking) && i < 400; i++) await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const off = policyFromEnv({ SAP_WRITE: "off" });
+const on = policyFromEnv({ SAP_WRITE: "on" });
+const dirs: string[] = [];
+afterEach(async () => {
+  resetMasker();
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
+async function recorder() {
+  const dir = await mkdtemp(join(tmpdir(), "fiori-person-"));
+  dirs.push(dir);
+  return new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 1 });
+}
+
+const B = (s: OrdersFiori) => (k: number) => s.base + k;
+const btn = { ui5: "sap.m.Button", language: "EN" };
+
+/** An order changed by hand: the tile, the filter with a value help, a dropdown, a checkbox, Go, a row, a note, Save. */
+async function byHand(s: OrdersFiori) {
+  const n = B(s);
+  await s.person([{ kind: "press", id: `__tile${n(1)}`, ui5: "sap.m.GenericTile", text: "Manage Orders" }], { do: "press", id: `__tile${n(1)}` });
+  await s.person([{ kind: "set", id: `${L}Order`, value: "4500001", ui5: "sap.m.Input" }], { do: "set", id: `${L}Order`, value: "4500001" });
+  await s.person([{ kind: "f4", id: `${L}Customer`, ui5: "sap.m.Input" }], { do: "f4", id: `${L}Customer` });
+  await s.person([{ kind: "set", id: `__input${n(5)}`, value: "C1", ui5: "sap.m.Input", popup: "Select Customer" }], { do: "set", id: `__input${n(5)}`, value: "C1" });
+  await s.person([{ kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", popup: "Select Customer", ...btn }], { do: "press", id: `__dialog${n(2)}-ok` });
+  await s.person([{ kind: "combo", id: `${L}Status`, value: "Open", ui5: "sap.m.Select" }], { do: "combo", id: `${L}Status`, value: "Open" });
+  await s.person([{ kind: "check", id: `__box${n(4)}`, value: true, ui5: "sap.m.CheckBox", text: "Blocked only" }], { do: "check", id: `__box${n(4)}`, value: true });
+  await s.person([{ kind: "press", id: `${L}btnGo`, text: "Go", ...btn }], { do: "press", id: `${L}btnGo` });
+  await s.person([{ kind: "press", id: `${L}list-__clone${n(10)}`, ui5: "sap.m.ColumnListItem" }], { do: "press", id: `${L}list-__clone${n(10)}` });
+  await s.person([{ kind: "set", id: `${O}Note`, value: "urgent", ui5: "sap.m.Input" }], { do: "set", id: `${O}Note`, value: "urgent" });
+  await s.person([{ kind: "press", id: `__button${n(7)}`, text: "Save", buttonType: "Emphasized", ...btn }], { do: "press", id: `__button${n(7)}` });
+}
+
+async function recorded(s = new OrdersFiori(), name = "order by hand"): Promise<{ t: SapTest; r: Recorder; text: string; file: string }> {
+  const r = await recorder();
+  const said = await r.watch(s.driver(), s.info, name, { busy: () => false });
+  expect(said).toContain("Recording a person on fiori");
+  await byHand(s);
+  const { test: t, text, path } = await r.stop();
+  return { t, r, text, file: await readFile(path, "utf8") };
+}
+
+describe("what the page notes, as actions", () => {
+  test("each kind of note is the action sap_act takes on Fiori; a password's value is never taken", () => {
+    expect(actionOf({ kind: "press", id: "x" })).toEqual({ do: "press", id: "x" });
+    expect(actionOf({ kind: "set", id: "x", value: "7000", enter: true })).toEqual({ do: "set", id: "x", value: "7000", enter: true });
+    expect(actionOf({ kind: "set", id: "pw", password: true })).toEqual({ do: "set", id: "pw", value: "" });
+    expect(actionOf({ kind: "check", id: "x", value: false })).toEqual({ do: "check", id: "x", value: false });
+    expect(actionOf({ kind: "combo", id: "x", value: "Open" })).toEqual({ do: "combo", id: "x", value: "Open" });
+    expect(actionOf({ kind: "f4", id: "x" })).toEqual({ do: "f4", id: "x" });
+    expect(actionOf({ kind: "key", key: "Escape" })).toEqual({ do: "key", key: "Escape" });
+  });
+
+  test("a press on a launchpad page that opened an app is that app's open: its parameters, not the session's state", () => {
+    const home = "FIORI  Shell-home  system ZTS/100\nPAGE Home (#Shell-home)";
+    const app = (addr: string) => `FIORI  Order-manage  system ZTS/100\nPAGE Orders (${addr})`;
+    expect(launchpadOpen(home, app("#Order-manage?sap-xapp-state=AB12&/"))).toEqual({ do: "open", app: "#Order-manage" });
+    expect(launchpadOpen(home, app("#Order-manage?Plant=1710&sap-iapp-state=X&/Order('1')"))).toEqual({ do: "open", app: "#Order-manage?Plant=1710" });
+    expect(launchpadOpen("FIORI  Launchpad-openFLPPage\nPAGE Space (#Launchpad-openFLPPage?pageId=P1)", app("#Order-manage"))).toEqual({ do: "open", app: "#Order-manage" });
+    // Inside an app, a press that goes to another app stays a press; one that stays on a launchpad page too.
+    expect(launchpadOpen(app("#Order-manage"), "FIORI  Material-display\nPAGE M (#Material-display)")).toBeUndefined();
+    expect(launchpadOpen(home, "FIORI  Shell-appfinder\nPAGE Finder (#Shell-appfinder)")).toBeUndefined();
+  });
+
+  test("a control's handle: the shortest end of its id that names it alone, with no number UI5 generates", () => {
+    const s = new OrdersFiori();
+    s.page = "list";
+    const screen = parseScreen(s.view());
+    expect(fioriHandle(screen.controls, `${L}btnGo`)).toBe("btnGo");
+    expect(fioriHandle(screen.controls, `${L}list`)).toBe("list");
+    expect(fioriHandle(screen.controls, "__box104")).toBe("__box104");
+    // A tail two controls end with is no handle: the longer one that names it alone.
+    const two = parseScreen(`FIORI  X-y\nPAGE X (#X-y)\nsap.m.Button id=a::A--btnGo text="Go"\nsap.m.Button id=a::B--btnGo text="Go"`);
+    expect(fioriHandle(two.controls, "a::B--btnGo")).toBe("B--btnGo");
+  });
+
+  test("a row's cells without the view's notes: a ticked box, a hint, the binding; columns under each row too", () => {
+    const screen = parseScreen(
+      [
+        "FIORI  X-y",
+        "PAGE X (#X-y)",
+        `sap.m.Table id=a::L--list "Orders": columns: Order | Customer; under each row: Note (2 rows) {items:/Orders}`,
+        `  sap.m.ColumnListItem id=a::L--list-__clone1 row: [x] 4500001 | C1 | urgent  (press a row to open it; its links: sap_look with the row's id) {ctx:/Orders('4500001')}`,
+        `  sap.m.ColumnListItem id=a::L--list-__clone2 row: [ ] 4500002 | C2 | `,
+      ].join("\n"),
+    );
+    const table = screen.controls.find((c) => c.id === "a::L--list");
+    const g = table && fioriGrid(screen, table);
+    expect(g?.titles).toEqual(["Order", "Customer", "Note"]);
+    expect(g?.rows.map((r) => r.cells)).toEqual([
+      ["4500001", "C1", "urgent"],
+      ["4500002", "C2", ""],
+    ]);
+  });
+
+  test("a table's rows as the full view shows them: its columns, each row's cells", () => {
+    const s = new OrdersFiori();
+    s.page = "list";
+    const screen = parseScreen(s.view());
+    const table = screen.controls.find((c) => c.id === `${L}list`);
+    const g = table && fioriGrid(screen, table);
+    expect(g?.titles).toEqual(["Order", "Customer"]);
+    expect(g?.rows.map((r) => [r.n, r.cells])).toEqual([
+      [0, ["4500001", "C1"]],
+      [1, ["4500002", "C2"]],
+    ]);
+  });
+});
+
+describe("a person recording in Fiori", () => {
+  test("each click, pick and value is a step a replay finds again: by handle, by class and label in its popup, a row by its cells", async () => {
+    const { t, file } = await recorded();
+    expect(t.recorded).toMatchObject({ surface: "fiori", actor: "person" });
+    expect(t.steps.map((s) => s.action)).toEqual([
+      { do: "open", app: "#Order-manage" },
+      { do: "set", id: "Order", value: "4500001" },
+      { do: "f4", id: "Customer" },
+      { do: "set", id: "__input105", value: "C1" },
+      { do: "press", id: "__dialog102-ok" },
+      { do: "combo", id: "Status", value: "Open" },
+      { do: "check", id: "__box104", value: true },
+      { do: "press", id: "btnGo" },
+      { do: "press", id: "list", row: 0 },
+      { do: "set", id: "Note", value: "urgent" },
+      { do: "press", id: "__button107" },
+    ]);
+    expect(t.steps.every((s) => s.observed)).toBe(true);
+    expect(t.steps[0]?.note).toContain("recorded as the open of #Order-manage");
+    expect(t.steps[1]?.target).toMatchObject({ id: `${L}Order`, type: "field", label: "Order", ui5: "sap.m.Input" });
+    expect(t.steps[3]?.target).toMatchObject({ id: "__input105", label: "Customer", ui5: "sap.m.Input", popup: "Select Customer" });
+    expect(t.steps[4]?.target).toMatchObject({ label: "OK", ui5: "sap.m.Button", popup: "Select Customer" });
+    expect(t.steps[6]?.target).toMatchObject({ type: "checkbox", label: "Blocked only", ui5: "sap.m.CheckBox" });
+    expect(t.steps[8]?.row).toEqual({ table: "list", key: { Order: "4500001", Customer: "C1" } });
+    // The Save: rated a write, marked so, and the toast after it is its evidence. Advice only: the guard decides a replay.
+    expect(t.steps[10]?.risk).toBe("commit");
+    expect(t.steps[10]?.wrote).toBe("observed");
+    expect(stepLine(t.steps[10]!, 10)).toContain("[writes]");
+    // Nothing a replay could not tell apart.
+    expect(hints(t).join(" ")).not.toContain("numbers anew");
+    expect(parseTest(file).steps).toHaveLength(11);
+  });
+
+  test("Stop proposes checks from the last screen (SAP-225): the document number in the toast, the toast, title, app, fields", async () => {
+    const { t, text } = await recorded();
+    expect(text).toContain("Proposed checks");
+    const said = (t.proposed ?? []).map((p) => (p.capture ? `capture ${p.capture.var} ${p.capture.pattern}` : `${p.expect?.check} ${p.expect?.id ?? ""} ${p.expect?.op} ${p.expect?.value}`));
+    expect(said).toEqual(["capture order Order (\\d+)", "status  matches ^Order \\d+ saved$", "title  equals Order 4500001", "transaction  equals Order-manage", "field Note equals urgent"]);
+  });
+
+  test("the recording replays in a new session, where UI5 numbers every generated id anew: writes off, it stops PREPARED at the Save", async () => {
+    const { t, r } = await recorded();
+    await r.accept(t.name, "all");
+    const accepted = await r.load(t.name);
+    const fresh = new OrdersFiori();
+    fresh.base = 300;
+    const res = await replay(fresh.driver(), off, accepted, { pollMs: 1 });
+    expect(res.steps.slice(0, 10).map((s) => (s.failures.length ? s.failures.join(" ") : s.outcome))).toEqual(Array(10).fill("pass"));
+    expect(res.steps[10]?.outcome).toBe("prepared");
+    expect(res.prepared?.step).toBe(11);
+    expect(fresh.saved).toBe(0);
+    // The value help's field and OK were found by class, label and popup; the row by its cells.
+    expect(fresh.acts.map((a) => a.id ?? a.app)).toEqual(["#Order-manage", `${L}Order`, `${L}Customer`, "__input305", "__dialog302-ok", `${L}Status`, "__box304", `${L}btnGo`, "list", `${O}Note`]);
+  });
+
+  test("with writes on, the Save is pressed once and the accepted checks pass on the new document", async () => {
+    const { t, r } = await recorded();
+    await r.accept(t.name, "all");
+    const fresh = new OrdersFiori();
+    fresh.base = 300;
+    fresh.rows = [
+      { o: "4500002", c: "C2" },
+      { o: "4500001", c: "C1" },
+    ];
+    const res = await replay(fresh.driver(), on, await r.load(t.name), { pollMs: 1 });
+    expect(res.steps.map((s) => s.failures)).toEqual(Array(11).fill([]));
+    expect(res.passed).toBe(true);
+    expect(fresh.saved).toBe(1);
+    // Row 1 now holds 4500001: the one its cells name.
+    expect(fresh.opened).toBe("4500001");
+  });
+
+  test("a value typed into a password field is never noted: the step types a variable a replay asks for", async () => {
+    const s = new OrdersFiori();
+    s.page = "object";
+    s.opened = "4500001";
+    const r = await recorder();
+    await r.watch(s.driver(), s.info, "pw", { busy: () => false });
+    await s.person([{ kind: "set", id: `${O}Note`, password: true, ui5: "sap.m.Input" }]);
+    const { test: t, path } = await r.stop();
+    expect(t.steps[0]?.action).toEqual({ do: "set", id: "Note", value: "${password}" });
+    expect(t.variables.password).toMatchObject({ value: "", secret: true });
+    expect(await readFile(path, "utf8")).not.toContain("urgent");
+  });
+
+  test("SAP_MASK_FIELDS: a listed field's value is a variable, the cell that names a row is not kept, nor in a proposed check", async () => {
+    useMasker({ SAP_MASK_FIELDS: "Customer" });
+    const { t, file } = await recorded();
+    expect(t.steps[3]?.action).toEqual({ do: "set", id: "__input105", value: "${masked}" });
+    expect(t.variables.masked).toMatchObject({ secret: true });
+    expect(t.steps[8]?.row?.key).toEqual({ Order: "4500001" });
+    expect(file).not.toContain('"C1"');
+    expect(JSON.stringify(t.proposed ?? [])).not.toContain("C1");
+  });
+
+  test("a click faster than the screen's read: its control is found by what the page said of it, a field with no label of its own is said", async () => {
+    const s = new OrdersFiori();
+    const n = B(s);
+    s.page = "list";
+    const r = await recorder();
+    await r.watch(s.driver(), s.info, "fast", { busy: () => false });
+    // The value help opened, typed in and closed between two reads: its field and OK were never on a screen read.
+    s.run({ do: "f4", id: `${L}Customer` });
+    s.run({ do: "set", id: `__input${n(5)}`, value: "C1" });
+    s.run({ do: "press", id: `__dialog${n(2)}-ok` });
+    await s.person([
+      { kind: "f4", id: `${L}Customer`, ui5: "sap.m.Input" },
+      { kind: "set", id: `__input${n(5)}`, value: "C1", ui5: "sap.m.Input", popup: "Select Customer" },
+      { kind: "press", id: `__dialog${n(2)}-ok`, text: "OK", popup: "Select Customer", ...btn },
+    ]);
+    const { test: t } = await r.stop();
+    expect(t.steps[2]?.target).toEqual({ id: "__dialog102-ok", type: "button", label: "OK", ui5: "sap.m.Button", popup: "Select Customer" });
+    expect(t.steps[1]?.target).toBeUndefined();
+    expect(hints(t).join(" ")).toContain("Step 2 acts on an id UI5 numbers anew on each load, on a control that was not in view when recorded");
+  });
+
+  test("what the page notes while the server acts on the session is the server's, not the person's", async () => {
+    const s = new OrdersFiori();
+    s.page = "list";
+    const r = await recorder();
+    let busy = false;
+    await r.watch(s.driver(), s.info, "mixed", { busy: () => busy });
+    busy = true;
+    await s.person([{ kind: "press", id: `${L}btnGo`, text: "Go", ...btn }]);
+    busy = false;
+    await new Promise((res) => setTimeout(res, 20));
+    await s.person([{ kind: "set", id: `${L}Order`, value: "4500002", ui5: "sap.m.Input" }], { do: "set", id: `${L}Order`, value: "4500002" });
+    const { test: t } = await r.stop();
+    expect(t.steps.map((x) => x.action)).toEqual([{ do: "set", id: "Order", value: "4500002" }]);
+  });
+
+  test("Web Dynpro still cannot be watched, and says so", async () => {
+    const s = new OrdersFiori();
+    const r = await recorder();
+    const d = s.driver();
+    delete (d as { watchPerson?: unknown }).watchPerson;
+    await expect(r.watch(d, { ...s.info, surface: "webdynpro" }, "x", { busy: () => false })).rejects.toThrow("this session is Web Dynpro.");
+  });
+});

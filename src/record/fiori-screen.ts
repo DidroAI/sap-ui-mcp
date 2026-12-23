@@ -327,6 +327,31 @@ export function checkedControl(screen: ParsedScreen, c: { id?: string | undefine
   return { why: `${hits} controls are ${what} ${where} (${number}: the one of that class and label is read), so which one is meant cannot be told` };
 }
 
+/**
+ * The handle a step on a Fiori control keeps (a person's step, SAP-234): the shortest end of its whole id after "--"
+ * or "::" that names it alone among `controls` (locateFiori) and holds no number UI5 generates; else the whole id,
+ * which a replay finds by class and label when it holds such a number (fioriControl).
+ */
+export function fioriHandle(controls: Control[], id: string): string {
+  const tails: string[] = [];
+  for (let i = 0; i < id.length - 2; i++) if (id.startsWith("--", i) || id.startsWith("::", i)) tails.push(id.slice(i + 2));
+  for (const t of tails.sort((a, b) => a.length - b.length)) if (t && !generatedId(t) && locateFiori(controls, t)?.id === id) return t;
+  return id;
+}
+
+/** A control's kind as the view reader names it, from its UI5 class alone (a step whose screens do not show the control). */
+export function fioriType(ui5: string): string {
+  const name = ui5.slice(ui5.lastIndexOf(".") + 1);
+  if (/(?:^|[^o])Button$/.test(name) && name !== "SegmentedButton") return "button";
+  if (/^(?:CheckBox|Switch)$/.test(name)) return "checkbox";
+  if (name === "RadioButton") return "radio";
+  if (name === "Select") return "dropdown";
+  if (FIELD.test(name) || WRAPPER.test(ui5)) return "field";
+  if (name === "IconTabFilter") return "tab";
+  if (TEXT.test(ui5)) return "text";
+  return name;
+}
+
 /** The title of the popup a Fiori control is in ("" for one without a title); undefined on the page. */
 export const popupTitle = (screen: ParsedScreen, c: Control): string | undefined => (screen.surface === "fiori" && c.window !== "main" ? (screen.windows.find((w) => w.id === c.window)?.title ?? "") : undefined);
 

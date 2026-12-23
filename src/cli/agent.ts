@@ -52,7 +52,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation use <ref>                        make a session the active one (sessions lists them)
   sap-ui-automation screenshot                       a PNG of the session's window or tab
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
-  sap-ui-automation record start --person [name]    record what you do by hand in the Web GUI tab or SAP GUI window, until record stop
+  sap-ui-automation record start --person [name]    record what you do by hand in a Web GUI or Fiori tab or the SAP GUI window, until record stop
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
   look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
@@ -239,7 +239,7 @@ function callOf(cmd: string, p: Parsed): Call {
       if (extra.length) throw new Usage(`record ${op} takes one more argument at most: JSON, or a name.`);
       const person = p.flags.get("person") === true;
       if (person && op !== "start") throw new Usage("--person goes with record start: record start --person [name].");
-      // A person recording: what the user does by hand in the Web GUI tab or SAP GUI window (sap_record watch).
+      // A person recording: what the user does by hand in a Web GUI or Fiori tab or the SAP GUI window (sap_record watch).
       let args: Record<string, unknown> = { op: person ? "watch" : op };
       if (more !== undefined) {
         if (more.trimStart().startsWith("{")) args = { ...json(more, `record ${op}'s argument`), op: args.op };
