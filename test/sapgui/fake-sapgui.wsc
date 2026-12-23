@@ -31,6 +31,9 @@
   notice nobody answers; "asks" shows a dialog box on every call, from a
   wscript.exe of its own (for 60 s, or until it is answered), then answers; "restart" gives an engine whose
   first check fails, as one of a SAP Logon that was closed and started again.
+
+  SAPGUI_MCP_FAKE_RECORDING=<file name> stands for SAP GUI's recorder, turned on in /app/con[0]/ses[0] by another
+  process (the CLI's record start --person, or the person with Alt+F12): its Record is on, into that file.
 -->
 <component>
 <public>
@@ -272,6 +275,8 @@ function build() {
     kids.ElementAt = (function (list) { return function (i) { if (list[i] && list[i].stopped) hang(); return list[i]; }; })(sessions);
     cons.push({ Id: spec.Id, Type: "GuiConnection", Description: spec.Description, DisabledByServer: spec.DisabledByServer, Children: kids });
   }
+  var recording = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_RECORDING%");
+  if (recording && recording.charAt(0) != "%" && all["/app/con[0]/ses[0]"]) { all["/app/con[0]/ses[0]"].Record = true; all["/app/con[0]/ses[0]"].RecordFile = recording; }
   return {
     Type: "GuiApplication", Children: coll(cons), ActiveSession: all[world.active] || null,
     FindById: function (id, raise) {

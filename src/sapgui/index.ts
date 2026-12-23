@@ -92,6 +92,24 @@ export interface SapguiOptions {
   watchTransport?: Transport;
   /** When the watch first asks, then how often, in ms. Default: 2000, 3000. */
   watchMs?: { first: number; every: number };
+  /** The host of a person's recording: a new one for each, closed once it stopped. Default: a PowerShell host. Tests pass a fake. */
+  recordTransport?: () => Transport;
+}
+
+/** An action in a session SAP GUI records for a person: its recorder would write the step down as theirs (person.ts). */
+export const RECORDING_REFUSAL =
+  'Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}, or: sap-ui-automation record stop), or act in another session.';
+
+/**
+ * The hosts of person recordings, shared by the drivers of one surface. SAP GUI ends a recording when the client that
+ * started it goes away, and the sessions' host is killed by any request that runs out of time and by the debugger
+ * watch: each recording has a host of its own, which is sent nothing else.
+ */
+export interface PersonHosts {
+  open(): Transport;
+  close(host: Transport): Promise<void>;
+  /** The sessions SAP GUI records for a person now, with how many recordings: no action of the agent goes there. */
+  recorded: Map<string, number>;
 }
 
 /** The main window's place, as the last read with no popup open saw it: see mainScreen. */
@@ -413,6 +431,8 @@ class SapguiDriver implements Driver {
     private debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() },
     /** SAP_WRITE=off: said in the texts of a stop (the guard decides). */
     private writesOff = false,
+    /** The hosts of person recordings, and the sessions they record. */
+    private person: PersonHosts = { open: () => host, close: async () => {}, recorded: new Map() },
   ) {
     this.info = info;
     this.sid = info.id.slice(PREFIX.length);
@@ -631,6 +651,7 @@ class SapguiDriver implements Driver {
    * the answer never claims the step ran.
    */
   private async send<T>(action: Record<string, unknown>, timeoutMs: number, server = true): Promise<T> {
+    this.notRecorded();
     if (this.blocked) throw new ActionError(blockedText(this.blocked));
     // The host's answer carries the boxes it found right after the step (ps/host-lib.ps1, op "act").
     const r = await this.ask<T & Pick<Screen, "boxes" | "connectionString">>("act", { action }, timeoutMs);
@@ -915,7 +936,13 @@ class SapguiDriver implements Driver {
     );
   }
 
+  /** No action goes to a session SAP GUI records for a person, whichever host would carry it. */
+  private notRecorded(): void {
+    if (this.person.recorded.has(this.sid)) throw new ActionError(RECORDING_REFUSAL);
+  }
+
   async act(action: Action): Promise<string> {
+    this.notRecorded();
     let ok = false;
     try {
       const done = await this.acting(action);
@@ -1269,9 +1296,30 @@ class SapguiDriver implements Driver {
     return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, screen);
   }
 
-  /** What a person does in this window, as SAP GUI's own recorder writes it down, read at stop (person.ts). */
-  watchPerson(_busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
-    return watchSapGui((op, params) => this.host.request(op, { session: this.sid, ...params }), explain, () => this.look({ compact: false }), on);
+  /**
+   * What a person does in this window, as SAP GUI's own recorder writes it down, read at stop (person.ts). The
+   * recording has a host of its own (PersonHosts), closed once SAP GUI's recorder is off.
+   */
+  async watchPerson(_busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+    const rec = this.person.open();
+    const recorded = this.person.recorded;
+    recorded.set(this.sid, (recorded.get(this.sid) ?? 0) + 1);
+    let held = true;
+    const over = async () => {
+      if (held) {
+        held = false;
+        const n = (recorded.get(this.sid) ?? 1) - 1;
+        if (n > 0) recorded.set(this.sid, n);
+        else recorded.delete(this.sid);
+      }
+      await this.person.close(rec);
+    };
+    try {
+      return await watchSapGui((op, params) => rec.request(op, { session: this.sid, ...params }), explain, () => this.look({ compact: false }), on, over);
+    } catch (e) {
+      await over();
+      throw e;
+    }
   }
 
   async close(): Promise<void> {
@@ -1444,6 +1492,20 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
   // The second host that watches an action for a breakpoint: started on the first action that takes a while.
   let side = options.watchTransport;
   const watch = (): Transport => (side ??= new PsHost(env));
+  // The hosts of person recordings still open: closed with the surface too.
+  const recording = new Set<Transport>();
+  const person: PersonHosts = {
+    open: () => {
+      const h = options.recordTransport?.() ?? new PsHost(env);
+      recording.add(h);
+      return h;
+    },
+    close: async (h) => {
+      recording.delete(h);
+      await h.close();
+    },
+    recorded: new Map(),
+  };
   // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
   const seen = new Set<string>();
   const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
@@ -1502,7 +1564,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session));
+      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session), person);
     },
     async doctor() {
       if (!windows)
@@ -1510,7 +1572,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       return doctor(transport(), () => powershellPolicy(env));
     },
     async close() {
-      await Promise.all([host?.close(), side?.close()]);
+      await Promise.all([host?.close(), side?.close(), ...[...recording].map((h) => person.close(h))]);
     },
   };
 }

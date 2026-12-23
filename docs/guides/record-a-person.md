@@ -96,9 +96,10 @@ Web GUI:
 
 - **The steps come at stop.** Until then `record status` shows none, and a
   check, a note or a variable cannot be added.
-- **The agent does not act in that session** while it is recorded: SAP GUI
-  would record its steps as yours, so they are refused. It can look, and
-  act in other sessions.
+- **No agent acts in that session** while it is recorded: SAP GUI would
+  record its steps as yours, so every server of this package refuses them,
+  also one that another MCP client or the CLI started. An agent can look,
+  and act in other sessions.
 - **No rating per step**, except a Save by Ctrl+S or its button, which is
   marked as a write. The script holds no screens, so the other steps have
   no `risk` (a save through a menu too), none has a time or label, and the
@@ -135,16 +136,27 @@ list may name a field by its label, which the script does not have. Each
 value gets its own variable, also two values of one field; the same value
 typed again keeps its variable. The replay asks for each.
 
-**If the PowerShell host restarts** while a recording runs, SAP GUI ends the
-recording. `stop` then says that it is lost: start it again.
+**The recording has a PowerShell host of its own**, which is sent nothing
+else: a step in another session that runs out of time or stops at a
+breakpoint restarts the server's other host, and the recording goes on.
+That host attaches to SAP GUI once more at `record start`, so SAP GUI's
+notice "a script is attaching", when it is on, asks once more then. If the
+recording's own host is killed, SAP GUI ends the recording. `stop` then
+says that it is lost: start it again.
 
 The replay is the same as for any recording: with `SAP_WRITE=off` it stops at
 your Save as [PREPARED](record-replay.md), for you to save.
 
-SAP GUI's recorder was started and stopped through scripting on a real
-system on 2026-12-21 (SAP GUI 8.00, SAP ECC), and the script of a VA03 done
-by keyboard, imported, replayed with `SAP_WRITE=off`. `record start --person`
-itself is tested on a made-up SAP GUI only, not yet live.
+Checked live on 2026-12-21 and 2026-12-22 on SAP ECC with SAP GUI 8.00,
+writes off, builds `cd6de660`, `659c2d62` and `80225adb`: `record start
+--person` and `record stop` on a VA03 done by hand, its checks accepted,
+and the replay in a new logon; an agent's okcode during the recording was
+refused; a VA01 ended with Ctrl+S stopped the replay as PREPARED; with the
+host killed, `stop` said the recording was lost; SAP GUI's recorder
+stopped by hand; `SAP_MASK_FIELDS`; a window opened with `/o`. Not yet run
+live: SAP GUI's notice "a script is attaching" and read-only scripting on
+the SAP system (settings the lab does not change), the recording's host of
+its own, and the refusal of a step another server sends.
 
 ## Checks proposed at Stop
 

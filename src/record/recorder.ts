@@ -691,7 +691,7 @@ export class Recorder {
       }
       throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
     }
-    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${watcher.atStop ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then no action of the agent is taken in this session." : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded."} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${watcher.atStop ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then every server of this package refuses an agent's action in this session." : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded."} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }
 
   /** Ends a recording that has nothing in it: no empty file is left under its name. */
