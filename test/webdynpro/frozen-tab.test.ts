@@ -6,12 +6,12 @@
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/frozen-tab.test.ts
  */
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { wdaWait } from "../../src/webdynpro/idle.js";
+import { wdaAnswerLeft, wdaWait } from "../../src/webdynpro/idle.js";
 import { WebDynproDriver, webdynproActInFrame } from "../../src/webdynpro/driver.js";
 import { frozenAt } from "../../src/webgui/session.js";
 import { concurrentTests } from "../helpers/concurrent.js";
@@ -259,5 +259,19 @@ describe.skipIf(!exe)("a Web Dynpro tab that stops answering after a Save or a f
     expect(r.error).toBeUndefined();
     expect(r.ok).toStartWith('set "Note" = "deliver on Monday"; idle');
     expect(tab.posts()).toBe(1);
+  });
+});
+
+describe("the read after an input that ran out of its own time (SAP-235)", () => {
+  test("gets what is left of the action's wait since the input, 30 s at least; a test's own read limit as it is", () => {
+    const page = {};
+    const frame = { page: () => page } as unknown as Frame;
+    wdaWait.pages.set(page as Page, { idleMs: 60_000 });
+    const left = wdaAnswerLeft(frame, Date.now() - 8000);
+    expect(left).toBeGreaterThan(51_000);
+    expect(left).toBeLessThanOrEqual(52_000);
+    expect(wdaAnswerLeft(frame, Date.now() - 50_000)).toBe(30_000);
+    wdaWait.pages.set(page as Page, { idleMs: 60_000, answerMs: 2000 });
+    expect(wdaAnswerLeft(frame, Date.now() - 8000)).toBe(2000);
   });
 });

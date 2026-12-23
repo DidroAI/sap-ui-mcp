@@ -153,6 +153,19 @@ export function inputReached(e: unknown): boolean {
   return /performing \w+ action|\w+ action done|elementHandle\.(?:press|type)\(/.test(last);
 }
 
+/**
+ * Did Playwright's own time limit run out before it performed the input? A click: its last try did not perform it
+ * (inputReached). A fill: it never got to the element, or its last check found it not editable, visible or enabled;
+ * one that held the page in the middle of the fill ends at the check, with nothing found.
+ */
+export function inputNotPerformed(e: unknown, kind: "click" | "fill"): boolean {
+  const log = e instanceof Error ? e.message : String(e);
+  if (!/Timeout \d+ms exceeded/.test(log)) return false;
+  if (kind === "click") return !inputReached(e);
+  if (!/attempting fill action/.test(log)) return true;
+  return /element is not (?:editable|visible|enabled|attached)/.test(log.slice(log.lastIndexOf("waiting for element to be visible, enabled and editable")));
+}
+
 /** The answer of an input Playwright gave the page, which took it after its own time limit with no request after it. */
 export const reachedLateText = (label: string): string => `${label} reached the page, which took it late. Look at the screen (sap_look) to see what it did before you send it again.`;
 

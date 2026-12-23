@@ -50,15 +50,27 @@ export function wdaAnswerMs(frame: Frame): number {
   return w.answerMs ?? Math.max(w.idleMs ?? wdaWait.idleMs, MIN_ANSWER_MS);
 }
 
-/** A read of the frame (or an input to it) within wdaAnswerMs: TabFrozen when it does not answer; never sent to a tab known not to answer. */
-export function wdaAnswer<T>(frame: Frame, run: () => Promise<T>): Promise<T> {
+/**
+ * A read of the frame (or an input to it) within wdaAnswerMs, or `ms`: TabFrozen when it does not answer; never sent
+ * to a tab known not to answer.
+ */
+export function wdaAnswer<T>(frame: Frame, run: () => Promise<T>, ms = wdaAnswerMs(frame)): Promise<T> {
   const page = frame.page();
   try {
     notFrozen(page);
   } catch (e) {
     return Promise.reject(e);
   }
-  return answerWithin(page, Promise.resolve().then(run), frame, wdaAnswerMs(frame));
+  return answerWithin(page, Promise.resolve().then(run), frame, ms);
+}
+
+/**
+ * What is left of an action's wait for a read after an input began at `since`: wdaAnswerMs less the time gone,
+ * MIN_ANSWER_MS at least (a test's own read limit as it is).
+ */
+export function wdaAnswerLeft(frame: Frame, since: number): number {
+  const own = wdaPageWaits(frame).answerMs;
+  return own ?? Math.max(MIN_ANSWER_MS, wdaAnswerMs(frame) - (Date.now() - since));
 }
 
 const POLL_MS = 25;
@@ -163,8 +175,8 @@ export function loadingShown(): boolean {
  * Is Web Dynpro's busy indicator on show? False when the frame cannot be read (it is being replaced); TabFrozen when it
  * does not answer within wdaAnswerMs (its page holds its script, SAP-235).
  */
-export async function wdaBusy(frame: Frame): Promise<boolean> {
-  return wdaAnswer(frame, () => frame.evaluate(loadingShown)).catch(unlessFrozen(false));
+export async function wdaBusy(frame: Frame, ms?: number): Promise<boolean> {
+  return wdaAnswer(frame, () => frame.evaluate(loadingShown), ms).catch(unlessFrozen(false));
 }
 
 /** A mark to wait from: what the frame had started before the action. */

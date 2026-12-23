@@ -28,7 +28,7 @@ import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../cor
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
-import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
+import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputNotPerformed, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
@@ -1151,7 +1151,7 @@ export class FioriDriver implements Driver {
    * An input to frame `f` (a click, keys, text, or a page function that acts), within answerMs. Never to a tab known not
    * to answer: the browser would hold it and give it to the page when it answers again, a second Save.
    */
-  private give<T>(f: Frame, run: () => Promise<T>, pointer = false): Promise<T> {
+  private give<T>(f: Frame, run: () => Promise<T>, kind?: "click" | "fill"): Promise<T> {
     const since = frozenAt(this.page);
     if (since !== undefined) return Promise.reject(new TabFrozen(since));
     const a = this.acting;
@@ -1161,8 +1161,9 @@ export class FioriDriver implements Driver {
       .then(run)
       .catch((e: unknown) => {
         if (a && inputReached(e)) a.reached = true;
-        // A click Playwright gave up before it performed it (a control covered, a page held before it): not given.
-        else if (a && pointer && !before && /Timeout \d+ms exceeded/.test(e instanceof Error ? e.message : "")) a.given = false;
+        // A click or fill Playwright gave up before it performed it (a control covered or not editable, a page held
+        // before it): not given.
+        else if (a && kind && !before && inputNotPerformed(e, kind)) a.given = false;
         throw e;
       });
     return answerWithin(this.page, p, f, this.answerMs());
@@ -2496,7 +2497,7 @@ export class FioriDriver implements Driver {
             const single = oneLine(r.text ?? (action.value == null ? "" : String(action.value)));
             if (!lines && single.had) said += ` (${ONE_LINE_NOTE})`;
             if (r.text !== undefined) said += ` (typed "${r.text}": a range, as the filter takes it)`;
-            await this.give(f, () => target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 }));
+            await this.give(f, () => target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 }), "fill");
             // Tab leaves the field, which is when UI5 takes the value; a search field searches on Enter.
             const key = r.enter || action.enter === true ? "Enter" : "Tab";
             try {
@@ -2509,8 +2510,8 @@ export class FioriDriver implements Driver {
               await this.give(f, () => this.page.keyboard.press(key));
             }
           } else if (op === "focus") await this.give(f, () => target.focus({ timeout: 8000 }));
-          else if (op === "dblclick" && !r.single) await this.give(f, () => target.dblclick({ timeout: 8000 }), true);
-          else await this.give(f, () => target.click({ timeout: 8000 }), true);
+          else if (op === "dblclick" && !r.single) await this.give(f, () => target.dblclick({ timeout: 8000 }), "click");
+          else await this.give(f, () => target.click({ timeout: 8000 }), "click");
           break;
         case "TWOSTEP":
           if (op === "f4") {
@@ -2518,7 +2519,7 @@ export class FioriDriver implements Driver {
             await this.give(f, () => this.page.keyboard.press("F4"));
           } else {
             // A dropdown the API cannot set: open it, then pick the entry by its text.
-            await this.give(f, () => target.click({ timeout: 8000 }), true);
+            await this.give(f, () => target.click({ timeout: 8000 }), "click");
             await this.page.waitForTimeout(500);
             // The dropdown's own entries: the list is a popover (tokens of a filter field are "options" too).
             const inList = f.locator(".sapMPopover").filter({ visible: true }).getByRole("option").filter({ visible: true });

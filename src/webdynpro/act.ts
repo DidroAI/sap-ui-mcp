@@ -24,7 +24,7 @@ import { keepFocused } from "../browser/tab.js";
 import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
-import { wdaAnswer, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
+import { wdaAnswer, wdaAnswerLeft, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
 import { wdaFind } from "./view.js";
 
@@ -52,7 +52,7 @@ export interface WdaTarget {
  * was given input yet, what the frame had sent SAP then (wdaSentMark), and whether an input that ran out of its own
  * time had reached the page (inputReached).
  */
-const acting = new WeakMap<Frame, { label: string; given: boolean; sent: number; reached?: boolean }>();
+const acting = new WeakMap<Frame, { label: string; given: boolean; sent: number; at: number; reached?: boolean }>();
 
 /**
  * An input to the frame (a click, keys, text, the wheel), within wdaAnswerMs; never to a tab known not to answer. A
@@ -61,7 +61,7 @@ const acting = new WeakMap<Frame, { label: string; given: boolean; sent: number;
 function input<T>(frame: Frame, run: () => Promise<T>, pointer = false): Promise<T> {
   const a = acting.get(frame);
   const before = a?.given;
-  if (a && !a.given && frozenAt(frame.page()) === undefined) Object.assign(a, { given: true, sent: wdaSentMark(frame) });
+  if (a && !a.given && frozenAt(frame.page()) === undefined) Object.assign(a, { given: true, sent: wdaSentMark(frame), at: Date.now() });
   return wdaAnswer(frame, () =>
     run().catch((e: unknown) => {
       if (a && inputReached(e)) a.reached = true;
@@ -77,7 +77,7 @@ function input<T>(frame: Frame, run: () => Promise<T>, pointer = false): Promise
  * not to answer.
  */
 export async function wdaActing(frame: Frame, action: Action, run: () => Promise<string>): Promise<string> {
-  const a: { label: string; given: boolean; sent: number; reached?: boolean } = { label: actionLabel(action), given: false, sent: 0 };
+  const a: { label: string; given: boolean; sent: number; at: number; reached?: boolean } = { label: actionLabel(action), given: false, sent: 0, at: 0 };
   acting.set(frame, a);
   try {
     await tabAnswers(frame.page(), frame);
@@ -90,12 +90,12 @@ export async function wdaActing(frame: Frame, action: Action, run: () => Promise
     const sent = a.given && wdaSentSince(frame, a.sent);
     let since = e instanceof TabFrozen ? e.since : frozenAt(frame.page());
     // An input that failed as if nothing was sent, after a round trip of it left or on its own time limit: the page
-    // took it late, or holds its script on it now. Asked once, within the action's wait.
+    // took it late, or holds its script on it now. Asked once, within what is left of the action's wait since the input.
     // "did not take the click in time" comes without "so nothing was sent" after a step that went (afterFirst).
     const nothing = !(e instanceof ActionError) || /nothing was sent|did not take the click in time/.test(e.message);
     const late = e instanceof ActionError ? /in time/.test(e.message) : /Timeout/.test(e instanceof Error ? e.message : String(e));
     if (since === undefined && a.given && nothing && (sent || late)) {
-      since = await wdaBusy(frame).then(
+      since = await wdaBusy(frame, wdaAnswerLeft(frame, a.at)).then(
         () => undefined,
         (x: unknown) => (x instanceof TabFrozen ? x.since : undefined),
       );

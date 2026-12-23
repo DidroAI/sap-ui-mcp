@@ -20,7 +20,7 @@ import type { BrowserContext, Frame, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import type { Driver, SessionInfo, Surface } from "../../src/core/types.js";
-import { actionLabel, inputReached } from "../../src/browser/frozen.js";
+import { actionLabel, inputNotPerformed, inputReached } from "../../src/browser/frozen.js";
 import { FioriDriver, sapRequest } from "../../src/fiori/driver.js";
 import { connect } from "../../src/sdk/index.js";
 import { ledgerWithTestSurfaces } from "../../src/sdk/session.js";
@@ -454,6 +454,16 @@ describe("what a frozen tab's answer counts as sent (SAP-235)", () => {
     expect(inputReached(log(["attempting click action", "performing click action", "<div></div> intercepts pointer events", "retrying click action"]))).toBe(false);
     expect(inputReached(log(["performing click action", "<div></div> intercepts pointer events", "retrying click action", "performing click action"]))).toBe(true);
     expect(inputReached(log(["waiting for locator('#a')"]))).toBe(false);
+  });
+
+  bunTest("a fill Playwright gave up before it typed: never got to the field, or its last check found it not editable; not one held mid-fill", () => {
+    const fill = (lines: string[]) => new Error(`fill: Timeout 1500ms exceeded.\nCall log:\n${lines.map((l) => `  - ${l}`).join("\n")}`);
+    expect(inputNotPerformed(fill(["waiting for locator('#f')"]), "fill")).toBe(true);
+    expect(inputNotPerformed(fill(["locator resolved to <input/>", "attempting fill action", "waiting for element to be visible, enabled and editable", "element is not editable", "retrying fill action", "waiting 500ms"]), "fill")).toBe(true);
+    expect(inputNotPerformed(fill(["locator resolved to <input/>", "attempting fill action", "waiting for element to be visible, enabled and editable"]), "fill")).toBe(false);
+    expect(inputNotPerformed(new Error("fill: Target closed"), "fill")).toBe(false);
+    expect(inputNotPerformed(log(["attempting click action", "<div></div> intercepts pointer events", "retrying click action"]), "click")).toBe(true);
+    expect(inputNotPerformed(log(["attempting click action", "performing click action"]), "click")).toBe(false);
   });
 
   bunTest("a request to SAP that may change data: the page's or its frame's site, no read, no beacon, none of the launchpad's own", () => {
