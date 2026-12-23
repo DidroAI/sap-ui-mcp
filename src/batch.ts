@@ -167,8 +167,11 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  *   does not run: the okcode already submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
  *   document. The okcode's line says it was skipped.
+ *
+ * `first`: the number of the first entry. 0 when the server put a step of its own before the agent's list (a top-level
+ * "okcode" beside "actions"), so that the numbers of the answer are the agent's.
  */
-export function parseBatch(input: unknown): BatchStep[] & { emptyOkcodes?: number[] } {
+export function parseBatch(input: unknown, first = 1): BatchStep[] & { emptyOkcodes?: number[] } {
   if (!Array.isArray(input)) throw new ActionError('"actions" is a list of actions, e.g. [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}].');
   const steps: BatchStep[] & { emptyOkcodes?: number[] } = [];
   /** The numbers of okcodes with no command that were not sent (emptyOkcode). */
@@ -178,7 +181,7 @@ export function parseBatch(input: unknown): BatchStep[] & { emptyOkcodes?: numbe
   /** An okcode with only read steps after it: a bare Enter now comes right after it. */
   let okcode: BatchStep | undefined;
   for (const [i, raw] of input.entries()) {
-    const n = i + 1;
+    const n = i + first;
     if (isLook(raw)) {
       const read = readArgsOf(raw);
       if (read) {
@@ -210,7 +213,7 @@ export function parseBatch(input: unknown): BatchStep[] & { emptyOkcodes?: numbe
         step = { n, action, ...(e ? { expect: e } : {}), show: show === true, unseen: unseen === true };
       }
     } catch (e) {
-      if (e instanceof ActionError) throw new ActionError(`Action ${n} of ${input.length}: ${e.message}\nNothing ran.`);
+      if (e instanceof ActionError) throw new ActionError(`Action ${n} of ${input.length + first - 1}: ${e.message}\nNothing ran.`);
       throw e;
     }
     // Reads between change nothing: [okcode, look id, Enter] submits twice as [okcode, Enter] does (VF01).
@@ -245,8 +248,9 @@ export const lostAnswer = (view: string): boolean => /^NOTE SAP's answer to the 
 const popups = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id));
 const number = (s: string | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "");
 const same = (a: string | undefined, b: string | undefined) => (a ?? "").trim().toUpperCase() === (b ?? "").trim().toUpperCase();
-/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")". */
-export const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
+/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")"; in the launchpad's Web GUI frame, "ME22N in PurchaseOrder-display, ...". */
+export const where = (s: ParsedScreen) =>
+  [s.frameTransaction ? `${s.frameTransaction}${s.transaction ? ` in ${s.transaction}` : ""}` : s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
 
 /**
  * Actions that type or mark and send nothing to SAP on SAP GUI: the status
@@ -261,9 +265,14 @@ function statusMet(s: ParsedScreen, want: string): boolean {
   return s.status.text.toLowerCase().includes(want.toLowerCase());
 }
 
-/** Did the step lead to another screen? With a popup open the header names the popup's screen, so the main window's title is compared. */
+/**
+ * Did the step lead to another screen? With a popup open the header names the popup's screen, so the main window's title is compared.
+ * In the launchpad's Web GUI frame the intent stays while the frame's transaction changes, and a change and a display
+ * transaction share program and screen (ME22N and ME23N: SAPLMEGUI 0014): the frame's transaction is compared too.
+ */
 function moved(before: ParsedScreen, after: ParsedScreen): boolean {
   if ((before.transaction || after.transaction) && !same(before.transaction, after.transaction)) return true;
+  if ((before.frameTransaction || after.frameTransaction) && !same(before.frameTransaction, after.frameTransaction)) return true;
   const pb = popups(before).length;
   const pa = popups(after).length;
   if (pb === 0 && pa === 0) return !same(before.program, after.program) || number(before.screen) !== number(after.screen);

@@ -216,8 +216,8 @@ by the schema; the server checks the rest (a `do` it knows, a whole `row`,
 a known `key`) and says what is missing. Sending `do` and `actions` in the
 same call is refused, unless the action is a copy of the first step (the
 batch runs) or `actions` is empty (the action runs). Beside `actions`, a
-`timeout` goes to every step that has none, and an `okcode` runs as the
-first step. On one action, `show` is ignored (the answer shows the screen),
+`timeout` goes to every step that has none, and an `okcode` runs first, as
+step 0 (the answer keeps the numbers of your list). On one action, `show` is ignored (the answer shows the screen),
 `expect` runs it as a batch of one step, and `unseen` is refused (it
 belongs to a step of `actions`).
 
@@ -333,10 +333,12 @@ other call runs in between. It ends before the next action when:
   (Save may have raised it), nor one SAP shows again, nor after an Enter
   that may write. An action that may
   write does not run after such warnings in the same batch;
-- the screen is another one (transaction, program or screen number). The
-  next action goes on when its id is on the new screen and it may not
-  write; a key names no control there, so it waits, and the answer says
-  which step to give `"expect":{"screen":"*"}`;
+- the screen is another one (transaction, program or screen number; in
+  the launchpad's Web GUI frame, also the frame's transaction). The next
+  action goes on when its id is on the new screen and it may not write; a
+  key names no control there, so it waits: send it in the next call. In a
+  later batch, `"expect":{"screen":"*"}` on the action before such a key
+  lets it go on;
 - a step's `expect` is not met;
 - a tab a step selected is not the open tab after it (SAP keeps the tab
   when a field of it is wrong);

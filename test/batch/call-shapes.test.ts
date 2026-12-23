@@ -175,9 +175,32 @@ describe('"timeout" and "okcode" beside "actions"', () => {
     const { sap, call } = await setup();
     const r = await call({ okcode: "/nZA01", actions: [CUSTOMER, { ...ENTER, expect: { screen: "200" } }] });
     expect(r.error).toBe(false);
-    expect(head(r.text)).toBe("Ran 3 actions.");
+    expect(head(r.text)).toBe("Ran the okcode and 2 actions.");
+    expect(r.text).toContain("\n0. okcode /nZA01\n1. set ctxtZORD-KUNNR\n2. key Enter\n");
     expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
     expect(sap.screen).toBe("200");
+  });
+  test("the answer numbers the steps as the agent's list does: the okcode is step 0 (review of #321)", async () => {
+    const { sap, call } = await setup({ SAP_WRITE: "on" });
+    const QUANTITY = { do: "set", id: "txtZORD-MENGE", value: "5" };
+    const r = await call({ okcode: "/nZA01", actions: [CUSTOMER, ENTER, QUANTITY, SAVE] });
+    expect(head(r.text)).toStartWith("Ran the okcode and 2 of 4 actions. Stopped: after action 2, the screen changed");
+    expect(head(r.text)).toEndWith(" Actions 3 to 4 did not run.");
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
+  });
+  test("over 20 steps beside a top-level okcode: the limit names the agent's own numbers", async () => {
+    const { sap, call } = await setup();
+    const many = Array.from({ length: 21 }, () => CUSTOMER);
+    const r = await call({ okcode: "/nZA01", actions: many });
+    expect(head(r.text)).toBe("Ran the okcode and 20 of 21 actions. Stopped: a call runs 20 actions at most; send action 21 next.");
+    expect(sap.acts).toHaveLength(21);
+  });
+  test("a step of the list that does not parse is named by the agent's number", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ okcode: "/nZA01", actions: [CUSTOMER, { do: "eval" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toStartWith('Action 2 of 2: Unknown action "eval"');
+    expect(sap.acts).toEqual([]);
   });
   test('a top-level "okcode" is judged as the step it becomes: a blocked transaction is refused, nothing runs', async () => {
     const { sap, call } = await setup({ SAP_BLOCK_TCODES: "ZA01" });

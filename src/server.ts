@@ -1320,7 +1320,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
   const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
-  const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext) => runBatchIn(batch, ref, input, whole, call);
+  const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 
   server.registerTool(
     "sap_act",
@@ -1452,6 +1452,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // leaves the transaction the agent is in (a parallel {"app":"SMEN","actions":[]} while in MIGO), or nothing at all.
     const gui = where === "okcode" || where === "okcode here" || where === "no transaction";
     let opensApp = false;
+    /** The number of the first entry of "actions" in the answer: 0 when a top-level "okcode" was put before the agent's list. */
+    let first = 1;
     // A name that may be a Web Dynpro application's too, opened as a transaction first (wdaAfterOkcode).
     let orWda: string | undefined;
     if (where === "open alone") {
@@ -1528,13 +1530,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const { expect: e, show: _show, app: _app, do: d, ...rest } = flat;
       if (d === undefined || isLook({ do: d })) {
         // M5 (2026-12-22): "timeout" beside "actions" is the wait of every step that names none; "okcode" beside them
-        // ({"okcode":"/nMM02","actions":[set, Enter]}) is the okcode run first, as step 0, judged as any step.
+        // ({"okcode":"/nMM02","actions":[set, Enter]}) is the okcode run first, as step 0, judged as any step: the
+        // answer numbers the agent's steps as its list does (review of #321).
         const { timeout, okcode, ...others } = rest;
         flat = others;
         if (Array.isArray(actions) && typeof timeout === "number") actions = actions.map((x) => (x && typeof x === "object" && !Array.isArray(x) && !isLook(x) && (x as Record<string, unknown>).timeout === undefined ? { ...x, timeout } : x));
         else if (timeout !== undefined) flat.timeout = timeout;
-        if (Array.isArray(actions) && typeof okcode === "string" && okcode.trim()) actions = [{ do: "okcode", value: okcode }, ...actions];
-        else if (okcode !== undefined) flat.okcode = okcode;
+        if (Array.isArray(actions) && typeof okcode === "string" && okcode.trim()) {
+          actions = [{ do: "okcode", value: okcode }, ...actions];
+          first = 0;
+        } else if (okcode !== undefined) flat.okcode = okcode;
         // {"do":"look","id":...} beside "actions": a read after them (only its read fields; anything else is still refused).
         const read = d !== undefined && Object.keys(flat).every((k) => ["id", "rows", "cols"].includes(k)) ? readArgsOf(flat) : undefined;
         if (read && Array.isArray(actions)) {
@@ -1560,7 +1565,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (one && action !== undefined) return fail('Send the action\'s fields ("do", "id", ...) at the top level, not also inside "action".');
     if (actions !== undefined) {
       actions = await opensAsOkcode(ref, actions);
-      return said(withAnyData(await runBatch(ref, actions, full === true, call), actions));
+      return said(withAnyData(await runBatch(ref, actions, full === true, call, first), Array.isArray(actions) ? actions.slice(1 - first) : actions));
     }
     // {"do":"look"}: not an action; the screen. With "id", "rows", "cols" or "full": what sap_look with them answers.
     if (isLook(one ? flat : action)) {
