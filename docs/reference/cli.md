@@ -121,7 +121,7 @@ Names given on the command line win over both.
 | `--no-skills` | the MCP server only |
 | `--no-mcp` | the skills only |
 | `--extension` | through the Chrome extension: new entries get `SAP_BROWSER=extension`, an existing entry of ours is switched to it (see below), and the extension's helper is installed too |
-| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1 |
+| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1. `SAP_WRITE=off` wins over an entry's `SAP_WRITE_SYSTEMS`: writes are off on every system. Setup never writes `SAP_WRITE_SYSTEMS`; add it to the entry's `env` yourself |
 
 It prints a short summary, the agents grouped by what they got:
 
@@ -261,7 +261,7 @@ screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
 and the time it took). A route before `4/4` has one `→` next step under it;
 when a failed check holds it back, that check's fix is this step, said only
-there. Then the `Writes` block: `SAP_WRITE` as this shell sets it. Nothing is
+there. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code
@@ -273,7 +273,7 @@ gives 1. Doctor opens
 nothing and never logs on.
 `--extension` checks the route `setup --extension` set up. `setup` ends with
 the same `Route` block, looked at without waiting (its next step is under
-`Next`), and a `Writes` block with the mode each agent's MCP entry gives.
+`Next`), and a `Writes` block with the mode each agent's MCP entry gives (its `SAP_WRITE`, not its `SAP_WRITE_SYSTEMS`).
 
 | Area | Checks |
 | --- | --- |
@@ -387,12 +387,12 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; its checks, or the success message it had when recorded, must show the save |
 | `--from <step>` | one file: start at this step, on the screen as it is. With `--verify`, the step the person did |
 
-Under `SAP_WRITE=off` a step that may write is refused, and the run stops
-there, PREPARED, on that screen
+Under `SAP_WRITE=off`, or on a system `SAP_WRITE_SYSTEMS` leaves out, a step
+that may write is refused, and the run stops there, PREPARED, on that screen
 ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Each recording's
 result is saved for the [library](#library) page. A failed run also writes
 `error-context.md` for an agent, and prints its path: the failing step, the
-screen at the failure, expected and actual, `SAP_WRITE`, and the next command to
+screen at the failure, expected and actual, the write setting on the session, and the next command to
 try. It goes next to the result (`replays/<name>-<hash>.error-context.md`); a
 later pass or PREPARED run removes it. When the failing step may have written, it
 says to check in SAP first, then to go on with `--from <step> --verify`. Guide:

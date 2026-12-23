@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { mayDestroy, type Policy } from "../core/guard.js";
+import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
 import { ledgerOf } from "../ledger.js";
 import { codeOf, draftTest } from "../sdk/code.js";
@@ -317,7 +317,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           ledger?.hide(a.variables ?? {});
           const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
           // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end. A verify run ends a PREPARED one.
-          await receipt(recorder.pathOf(name), test, r, { from: a.from, repair: a.repair, verify: a.verify });
+          await receipt(recorder.pathOf(name), test, r, { from: a.from, repair: a.repair, verify: a.verify }, writesOn(policy, driver.info));
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${goOnText(failed.n)}` : ""}`;

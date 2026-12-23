@@ -521,7 +521,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const wrote = session?.mayHaveWritten;
   const noRetry =
     status !== "failed" ? undefined : wrote ? `it sent ${wrote}, which may have written to SAP; a retry could save it twice` : inFlightAtTimeout ? `it timed out while SAP was still working on ${inFlightAtTimeout}, which may still finish` : undefined;
-  const write = session?.policy.write;
+  // The setting on the test's session: off on a system SAP_WRITE_SYSTEMS does not name.
+  const write = session?.writes;
   return { status, ms, ...(wrote ? { wrote } : {}), ...(write ? { write } : {}), ...(typeof prepared === "string" ? { prepared } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 

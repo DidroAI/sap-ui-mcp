@@ -141,7 +141,7 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
 
   if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
   // This process's environment: an agent's MCP entry (or its client) sets its own.
-  const mode = writeMode(env.SAP_WRITE);
+  const mode = writeMode(env.SAP_WRITE, env);
   out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}. Each agent's MCP entry sets its own.` } }]), "");
   const waiting = routes.filter((r) => r.stage < 4).length;
   if (routes.some((r) => r.stage === 4)) out.push(READY);

@@ -911,7 +911,7 @@ function routeLines(routes: RouteState[] | undefined, rows: Row[], env: Env, s: 
     g.names.push(r.agent.short ?? r.agent.name);
     groups.set(mode.text, g);
   }
-  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE) }];
+  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE, env) }];
   return [...(ordered.length ? ["", ...routeBlock(ordered, { style: s })] : []), "", ...writesBlock(writes, s)];
 }
 

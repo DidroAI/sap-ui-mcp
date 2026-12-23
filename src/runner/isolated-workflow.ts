@@ -1,7 +1,7 @@
 // Each MCP workflow gets its own module registry and a host-owned deadline.
 // The worker drives the already selected session through the host's guarded SDK.
 import { Worker } from "node:worker_threads";
-import type { Policy } from "../core/guard.js";
+import { type Policy, writesOn } from "../core/guard.js";
 import { masker } from "../core/mask.js";
 import type { Registry } from "../core/registry.js";
 import type { Action, LookOptions, SessionInfo } from "../core/types.js";
@@ -45,6 +45,7 @@ export function workflowEnv(policy: Policy): Record<string, string> {
     SAP_ALLOW_SYSTEMS: policy.allowSystems.join(","),
     SAP_ALLOW_TCODES: policy.allowTcodes.join(","),
     SAP_BLOCK_TCODES: policy.blockTcodes.join(","),
+    ...(policy.writeSystems?.length ? { SAP_WRITE_SYSTEMS: policy.writeSystems.join(",") } : {}),
   };
 }
 
@@ -77,7 +78,7 @@ export function runIsolatedWorkflow(job: WorkflowJob, registry: Registry, policy
       switch (call.method) {
         case "refresh": return info;
         case "look": return driver.look(call.arg);
-        case "assess": return driver.assess(call.arg, { writes: policy.write });
+        case "assess": return driver.assess(call.arg, { writes: writesOn(policy, info) });
         case "screenshot": return driver.screenshot();
         default: throw new Error("Unsupported workflow driver operation.");
       }

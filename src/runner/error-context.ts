@@ -61,7 +61,7 @@ function fenced(text: string): string {
 export function errorContextMarkdown(c: FailureContext): string {
   const out = [`# Failed: ${c.title.replace(/\s+/g, " ")}`, ""];
   if (c.file) out.push(`- File: ${c.file}`);
-  out.push(`- Failed at: ${c.where}`, `- SAP_WRITE: ${c.write ?? "unknown (no session was connected)"}`);
+  out.push(`- Failed at: ${c.where}`, `- Writes on this session: ${c.write ?? "unknown (no session was connected)"}`);
   if (c.trace) out.push(`- Trace: ${c.trace}`);
   out.push("", "## Error", "", fenced(c.error));
   if (c.step) out.push("", "## Failing step", "", c.step);

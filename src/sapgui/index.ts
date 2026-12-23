@@ -40,6 +40,7 @@ import { type CellRow, cellHint, cellParts, cellRow, focusedRow, gridColumn, loc
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 import { masker } from "../core/mask.js";
+import { policyFromEnv, unlistedWriteSystem } from "../core/guard.js";
 import { watchSapGui } from "./person.js";
 import { boxSapGui, maskAsk, type SapGuiMask } from "./mask.js";
 
@@ -1446,8 +1447,15 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
   // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
   const seen = new Set<string>();
   const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
-  // For the texts of a stop only: the guard decides (core/guard.ts).
-  const writesOff = (env.SAP_WRITE?.trim() || "on").toLowerCase() !== "on";
+  // For the texts of a stop only: the guard decides (core/guard.ts). Off on a system SAP_WRITE_SYSTEMS does not name.
+  const off = (env.SAP_WRITE?.trim() || "on").toLowerCase() !== "on";
+  let writeSystems: string[] = [];
+  try {
+    writeSystems = policyFromEnv(env).writeSystems ?? [];
+  } catch {
+    // A setting the server does not start with.
+  }
+  const writesOff = (session: SessionInfo) => off || unlistedWriteSystem({ writeSystems }, session) !== undefined;
   return {
     name: "sapgui",
     async discover() {
@@ -1494,7 +1502,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff);
+      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff(session));
     },
     async doctor() {
       if (!windows)

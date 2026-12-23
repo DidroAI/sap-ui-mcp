@@ -27,6 +27,7 @@ that fits `surface` and `system`.
 | `system` | string | any | `"DEV"` or `"DEV/100"`: the first session of that system, and client |
 | `session` | string | the first that fits | any reference `sap_sessions` accepts: a list number, an id, a transaction, part of a title. It must also fit `surface` and `system` |
 | `write` | `"on"` or `"off"` | `SAP_WRITE`, else `"on"` | actions that may write: run (`on`) or throw `Refused` (`off`). Under `SAP_WRITE=off` in the process environment they are refused whatever `write` or `env` says |
+| `writeSystems` | string[] | `SAP_WRITE_SYSTEMS` | with `write` `"on"`, the only systems writes run on (`"SBX"`, `"SBX/100"`, `"origin:https://host"`); on any other, and on one whose system is not known, they throw `Refused` as with `"off"`. Must be within `SAP_WRITE_SYSTEMS` when the process environment sets it, and within `allowSystems`. An empty list sets no limit of its own (the environment's still applies) |
 | `allowTcodes` | string[] | `SAP_ALLOW_TCODES` | the only transactions the script may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | string[] | `SAP_BLOCK_TCODES` | transactions the script may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`, or a launchpad that names none, `"origin:https://host"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set (an origin entry only if it names the same origin) |
@@ -57,7 +58,8 @@ never moves to another one by itself. You do not construct it yourself.
 | `inFlight` | `string \| undefined` | the action sent to SAP and not answered yet, as code. A timeout cannot stop it |
 | `timeout` | number | the default timeout of `expect` and `waitFor` (the `timeout` option) |
 | `sessionId` | string | the id of the session it works on |
-| `policy` | `Policy` | the guard's settings in force: `write`, `allowSystems`, `allowTcodes`, `blockTcodes`, `allowLogoff` |
+| `policy` | `Policy` | the guard's settings in force: `write`, `writeSystems`, `allowSystems`, `allowTcodes`, `blockTcodes`, `allowLogoff` |
+| `writes` | `"on"` or `"off"` | the write setting on the session as last refreshed: `write`, and `"off"` on a system `writeSystems` leaves out |
 | `registry` | `Registry` | the session registry it runs over, the same as the MCP server's |
 | `info` | `SessionInfo` | the session as last refreshed: surface, system, client, user, transaction, title |
 | `traceFile` | `string \| undefined` | the trace file, while one is being written |

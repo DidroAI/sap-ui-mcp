@@ -8,6 +8,17 @@
 
 export type SurfaceName = "sapgui" | "webgui" | "webdynpro" | "fiori";
 
+/** An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo). */
+export interface InnerApp {
+  system?: string;
+  client?: string;
+  origin?: string;
+  /** A system alias of the launchpad (sap-system=PRD): no system id, so no list names it. */
+  alias?: string;
+  /** For SAP_WRITE_SYSTEMS only: a frame the server does not read, or an alias; SAP_ALLOW_SYSTEMS leaves it out. */
+  unread?: true;
+}
+
 /** One SAP session the user has open, as discovery found it. */
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
@@ -38,8 +49,11 @@ export interface SessionInfo {
   /**
    * Fiori: the apps in frames of a launchpad that names no system (a cloud launchpad allowed by its origin), each by
    * the system it names, else by its frame's origin; neither: it could not be read. SAP_ALLOW_SYSTEMS checks each.
+   * With SAP_WRITE_SYSTEMS set, also those of a launchpad that names its system, and for the write list only (marked
+   * `unread`, which SAP_ALLOW_SYSTEMS leaves out): each shown frame the server does not read, by its origin, and the
+   * system alias the app runs on (`alias`: sap-system in the address, or in the address the launchpad starts it with).
    */
-  inner?: { system?: string; client?: string; origin?: string }[];
+  inner?: InnerApp[];
 }
 
 /**
@@ -127,6 +141,12 @@ export interface Assessment {
    * The act takes it from `asJudged` only (`orAppOf`), never from the action the agent sent.
    */
   orApp?: string;
+  /**
+   * Where the action goes when that is not the session's own system, as far as the surface can tell (with
+   * SAP_WRITE_SYSTEMS set only): a Fiori open or link whose target the launchpad resolves to another origin or a
+   * system alias, or does not resolve ({}). SAP_WRITE_SYSTEMS judges a write there by it (core/guard.ts `decide`).
+   */
+  writesTo?: InnerApp;
   /**
    * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
    * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).

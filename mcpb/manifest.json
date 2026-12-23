@@ -28,6 +28,7 @@
       "args": ["${__dirname}/dist/cli.js"],
       "env": {
         "SAP_WRITE": "${user_config.SAP_WRITE}",
+        "SAP_WRITE_SYSTEMS": "${user_config.SAP_WRITE_SYSTEMS}",
         "SAP_CODE_TOOLS": "${user_config.SAP_CODE_TOOLS}",
         "SAP_RECORD_TOOLS": "${user_config.SAP_RECORD_TOOLS}",
         "SAP_ALLOW_SYSTEMS": "${user_config.SAP_ALLOW_SYSTEMS}",
@@ -69,6 +70,13 @@
       "title": "Writes to SAP (SAP_WRITE)",
       "description": "on (default): actions that may save, post or delete run. off: read-only, they are refused.",
       "default": "on",
+      "required": false
+    },
+    "SAP_WRITE_SYSTEMS": {
+      "type": "string",
+      "title": "Writes only on these systems (SAP_WRITE_SYSTEMS)",
+      "description": "With writes on, actions that may save, post or delete run only on these systems, comma separated, for example SBX/100; elsewhere they are refused and you save. Empty: every system.",
+      "default": "",
       "required": false
     },
     "SAP_CODE_TOOLS": {

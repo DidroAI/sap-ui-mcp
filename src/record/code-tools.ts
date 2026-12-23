@@ -37,7 +37,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { normalizeKey } from "../core/action.js";
-import { mayDestroy, type Policy } from "../core/guard.js";
+import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { atomicWrite } from "../core/files.js";
 import type { Registry } from "../core/registry.js";
@@ -549,7 +549,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
             try {
               await ensurePrivateDirectory(stateDir);
               await updateFileExclusive(file, async () => {
-                const context = { at: new Date().toISOString(), surface: info.surface, write: policy.write };
+                const context = { at: new Date().toISOString(), surface: info.surface, write: writesOn(policy, info) };
                 const lastPass = outcome === "passed" ? context : (await readReceipt(file))?.lastPass;
                 return JSON.stringify({ latest: { ...context, status: outcome }, lastPass });
               }, 0o600);

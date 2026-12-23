@@ -22,7 +22,7 @@ import { holdsPlaceholder, MASKED } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, preparedStep, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
+import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, policyOn, preparedStep, sessionRefusal, stayRefusal, systemRefusal, writesOn } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import { ActionError, type Assessment, type Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -160,7 +160,7 @@ export class GuardRefusal extends Error {
  * write too, is said as PREPARED (preparedStep). `onWrite`: called right before an action that may write is sent.
  * `fresh`: a clean start's open (guard.ts asFresh), judged as any open.
  */
-async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void, fresh = false): Promise<string> {
+async function guarded(driver: Driver, given: Policy, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void, fresh = false): Promise<string> {
   let action = asked;
   // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
   const refuse = (why: string, risk?: string, prepared?: string) => {
@@ -170,8 +170,11 @@ async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, 
   const field = commandFieldRefusal(action);
   if (field) throw refuse(field);
   const info = await driver.refresh();
-  const outside = systemRefusal(policy, info);
+  const outside = systemRefusal(given, info);
   if (outside) throw refuse(outside.replace(/\.$/, ""));
+  // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name, and a step
+  // that reaches its write there ends PREPARED, as with SAP_WRITE=off.
+  const policy = policyOn(given, info);
   // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
   action = homeOkcode(action, info);
   // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
@@ -730,7 +733,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (open?.kind === "choice" && options.choices !== "continue")
           throw new RepairRefused(`SAP shows ${a(open.what)} that offers a choice (${(open.ways ?? []).join("; ")}): which one is taken decides what is saved, so a repair does not take it. Record the test on data that shows this screen`);
         if (repair.actions?.length) {
-          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated, undefined, onWrite), readNow, test.steps[i - 1], policy.write).catch((e) => {
+          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated, undefined, onWrite), readNow, test.steps[i - 1], () => writesOn(policy, driver.info)).catch((e) => {
             // An action SAP did not take: the repair was tried and did not work.
             if (!(e instanceof RepairRefused) && !(e instanceof GuardRefusal) && r.repair) r.repair.outcome = "failed";
             throw e;

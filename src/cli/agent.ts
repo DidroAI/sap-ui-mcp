@@ -55,7 +55,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation record start --person [name]    record what you do by hand in the Web GUI tab or SAP GUI window, until record stop
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
   look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
-  Writes run unless SAP_WRITE=off; your own command approval is the only question before one.
+  Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
   SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
 

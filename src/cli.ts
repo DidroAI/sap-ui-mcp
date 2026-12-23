@@ -94,6 +94,7 @@ ${AGENT_HELP}
 
 Environment:
   SAP_WRITE=on|off              actions that may write to SAP: run (on, the default) or refused (off: read-only)
+  SAP_WRITE_SYSTEMS=SBX/100     with writes on, they run only on these systems (and clients); refused on any other
   SAP_ALLOW_SYSTEMS=ABA/800,S4H only these systems (and clients); origin:https://host for a launchpad that names none
   SAP_ALLOW_TCODES / SAP_BLOCK_TCODES   transactions the agent may / may not open or work in
   SAP_ALLOW_ORIGINS=https://myhost:44300  only browser tabs of these origins (comma list)
@@ -219,10 +220,11 @@ async function main(argv: string[]): Promise<number> {
       console.error(`sessions takes no arguments, not "${argv[1]}"; to pick one: sap-ui-automation use <number>.`);
       return 2;
     }
-    const r = new Registry(surfacesOf(), policyFromEnv());
+    const policy = policyFromEnv();
+    const r = new Registry(surfacesOf(), policy);
     const found = await r.discover();
     const { sessions, errors, allFailed, hint } = found;
-    sessions.forEach((s, i) => console.log(sessionLine(s, i, false)));
+    sessions.forEach((s, i) => console.log(sessionLine(s, i, false, policy)));
     for (const l of hiddenLines(found)) console.log(l);
     for (const e of errors) console.error(e);
     if (!sessions.length) console.log(hint ? `No SAP session found. ${hint}` : "No SAP session found.");
@@ -235,7 +237,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       const policy = policyFromEnv();
       const ledger = ledgerFromEnv("replay");
-      ledger?.runsUnder(policy.write, SERVER_VERSION);
+      ledger?.runsUnder(policy, SERVER_VERSION);
       return await replayCommand(argv.slice(1), surfacesOf(), policy, console.log, ledger, stateHome());
     } finally {
       await disconnectChrome().catch(() => {});

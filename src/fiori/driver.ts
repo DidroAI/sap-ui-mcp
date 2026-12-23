@@ -23,8 +23,8 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
+import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
@@ -807,10 +807,42 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
 }
 
 /**
+ * Where an address the launchpad starts goes when that is not the launchpad's own system, for SAP_WRITE_SYSTEMS: a
+ * system alias (sap-system=PRD; LOCAL is the launchpad's own), another origin, or not known (null, or an address that
+ * does not parse: {}). Undefined: the launchpad's own system.
+ */
+export function targetApp(url: string | null, page: string): InnerApp | undefined {
+  if (url === null) return {};
+  const alias = /[?&]sap-system=([^&#;\s]*)/i.exec(decodeIntent(url) ?? url)?.[1]?.trim();
+  if (alias && !/^local$/i.test(alias)) return { alias: alias.toUpperCase(), unread: true };
+  try {
+    const u = new URL(url, page);
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== new URL(page).origin) return { origin: u.origin };
+  } catch {
+    return {};
+  }
+  return undefined;
+}
+
+/** The address the launchpad starts the app on screen with (its target mapping's), or null; never throws. In the page. */
+async function currentTarget(): Promise<string | null> {
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  const c = (window as any).sap?.ushell?.Container;
+  const hash = location.hash;
+  if (!c?.getServiceAsync || !hash || /^#Shell-home\b/i.test(hash)) return null;
+  try {
+    const r = await (await c.getServiceAsync("ClientSideTargetResolution")).resolveHashFragment(hash);
+    return typeof r?.url === "string" ? r.url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"]): SessionInfo {
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"], innerToo = false): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -829,7 +861,11 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
   if (started) s.gui = started;
   if (wda) s.wda = wda;
-  if (!s.system && inner?.length) s.inner = inner;
+  // `innerToo`: also in a launchpad that names its system, for SAP_WRITE_SYSTEMS (FioriDriver.readsInner), with the
+  // system alias its address names (#SalesOrder-manage?sap-system=PRD: the app's data is on that system).
+  const alias = innerToo ? targetApp(tab.url, tab.url) : undefined;
+  const apps = [...(inner ?? []), ...(alias?.alias ? [alias] : [])];
+  if ((!s.system || innerToo) && apps.length) s.inner = apps;
   return s;
 }
 
@@ -1029,9 +1065,10 @@ export class FioriDriver implements Driver {
     }
     const i: Ui5Info = read ?? { ui5: false, launchpad: false, title: "", sources: {} };
     // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
-    const inner = i.system ? undefined : await this.innerSystems();
+    // With SAP_WRITE_SYSTEMS (readsInner) also in one that names its system: a write in an app's frame goes to the app's system.
+    const inner = i.system && !this.readsInner ? undefined : await this.innerSystems();
     // A tab whose page does not answer gives no title either (SAP-235).
-    this.info = sessionOf({ id: this.tab.id, title: await within(this.page.title(), 3000, this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner);
+    this.info = sessionOf({ id: this.tab.id, title: await within(this.page.title(), 3000, this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner, this.readsInner);
     return this.info;
   }
 
@@ -1042,7 +1079,7 @@ export class FioriDriver implements Driver {
    */
   private async innerSystems(): Promise<NonNullable<SessionInfo["inner"]>> {
     try {
-      const { ui5, webgui, webdynpro } = await this.frames();
+      const { ui5, webgui, webdynpro, unread } = await this.frames();
       const top = this.page.mainFrame();
       const here = originOf({ url: top.url() });
       const out: NonNullable<SessionInfo["inner"]> = [];
@@ -1054,6 +1091,17 @@ export class FioriDriver implements Driver {
       for (const f of webgui) await add(f, webguiSystemInFrame);
       for (const f of webdynpro) await add(f, webdynproSystemInFrame);
       for (const f of ui5) if (f !== top && originOf({ url: f.url() }) !== here) await add(f, (x) => within(x.evaluate(ui5Info), 8000, undefined));
+      if (this.readsInner) {
+        // SAP_WRITE_SYSTEMS: a shown frame the server does not read (a BSP app, one that did not answer) at another
+        // origin is judged by that origin; at the launchpad's own, as the launchpad. And the app on screen by where
+        // the launchpad starts it: a system alias or another origin is not the launchpad's system (a hub).
+        for (const f of unread) {
+          const origin = originOf({ url: f.url() });
+          if (origin && origin !== here) out.push({ origin, unread: true });
+        }
+        const to = targetApp(await within(top.evaluate(currentTarget).catch(() => null), 3000, null), top.url());
+        if (to?.alias || to?.origin) out.push(to);
+      }
       return out;
     } catch {
       return [{}];
@@ -1066,6 +1114,13 @@ export class FioriDriver implements Driver {
    * while a list is set (core/registry.ts); undefined otherwise.
    */
   systemCheck: ((info: SessionInfo) => string | undefined) | undefined = undefined;
+
+  /**
+   * SAP_WRITE_SYSTEMS is set: the session's facts name the systems of the apps in the launchpad's frames (`inner`) also
+   * when the launchpad names its own, so the write list judges the system a write in a frame goes to (a hub launchpad
+   * runs its Web GUI apps on a back end). Set by the registry (core/registry.ts).
+   */
+  readsInner = false;
 
   private async checkedFrame(): Promise<void> {
     if (!this.systemCheck || this.info.system) return;
@@ -1721,9 +1776,11 @@ export class FioriDriver implements Driver {
         : found.ok === false || !("resolved" in found)
           ? "the launchpad cannot open this link, so where it goes is not known"
           : "the launchpad did not say how it starts the app, so it may start in edit mode";
+    // SAP_WRITE_SYSTEMS: where the link goes, when not the launchpad's system.
+    const to = this.readsInner ? (found.resolved === undefined ? {} : targetApp(found.resolved, this.page.url())) : undefined;
     if (!why) return a;
     const shown = app.replace(/\?.*$/, "");
-    return { ...a, risk: "commit", reason: `${a.reason}, to ${shown}: ${why}`, refusal: `The link to ${shown} was not pressed: ${why}. Ask the user to press it, or read the object in a display app ({"do":"open","app":"<words>"} names the launchpad's apps).` };
+    return { ...a, risk: "commit", reason: `${a.reason}, to ${shown}: ${why}`, refusal: `The link to ${shown} was not pressed: ${why}. Ask the user to press it, or read the object in a display app ({"do":"open","app":"<words>"} names the launchpad's apps).`, ...(to ? { writesTo: to } : {}) };
   }
 
   private async assessHere(action: Action, options: AssessOptions): Promise<Assessment> {
@@ -1751,7 +1808,14 @@ export class FioriDriver implements Driver {
       const found: Awaited<ReturnType<typeof ui5Apps>> | undefined = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[], resolved: null }) : undefined;
       // The address written is judged, and the one the launchpad resolves it to: a target mapping's default parameters
       // can start it in create or edit mode (a draft) that the intent does not show.
+      // SAP_WRITE_SYSTEMS: where the app opens, when not the launchpad's system (a system alias, another origin, not
+      // known): an open that writes is judged there (guard.ts decide).
+      const to = this.readsInner ? (typeof action.app === "string" ? targetApp(action.app, this.page.url()) : undefined) ?? (found && found.resolved !== undefined ? targetApp(found.resolved, this.page.url()) : undefined) : undefined;
       const judged = (base: Assessment, shown: string): Assessment => {
+        const out = judgedRisk(base, shown);
+        return to ? { ...out, writesTo: to } : out;
+      };
+      const judgedRisk = (base: Assessment, shown: string): Assessment => {
         if (base.risk === "commit" || !found || found.resolved === undefined) return base;
         const why = found.resolved === null ? "the launchpad did not say how it starts the app, so it may start in edit mode" : targetWrites(found.resolved);
         if (!why) return base;

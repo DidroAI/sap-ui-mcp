@@ -22,7 +22,7 @@ import { useMasker } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, preparedStep, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
@@ -80,6 +80,11 @@ export interface ConnectOptions {
   session?: string;
   /** Actions that may write: "on" (run) or "off" (refused). Default: SAP_WRITE, else "on". */
   write?: WriteMode;
+  /**
+   * With write "on", the only systems writes run on ("SBX", "SBX/100", "origin:https://host"); on any other they are
+   * refused as with write "off". Default: SAP_WRITE_SYSTEMS. Inside it when the process environment sets it.
+   */
+  writeSystems?: string[];
   allowTcodes?: string[];
   blockTcodes?: string[];
   /** Default: SAP_ALLOW_SYSTEMS. */
@@ -200,21 +205,11 @@ const MAX_POPUPS = 5;
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 
 /**
- * Is system entry `e` ("DEV", "DEV/100" or "origin:https://host") inside what `limit` allows? An empty limit allows all.
- * An origin entry is inside only when the limit names that same origin: no system entry allows a session that names none.
- */
-function systemWithin(limit: string[], e: string): boolean {
-  if (!limit.length) return true;
-  if (e.startsWith(ORIGIN)) return limit.includes(e);
-  const [sys, cl] = e.split("/");
-  return sidAllowed(limit, sys, cl);
-}
-
-/**
  * Options may narrow the process environment's guard settings, never widen them: SAP_WRITE=off holds
  * whatever `write` or `env` a script or test passes, so does SAP_ALLOW_LOGOFF=off when set (unset, it is
  * only a default), SAP_BLOCK_TCODES is always blocked, and an allow list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
- * has its writes refused.
+ * has its writes refused. So does SAP_WRITE_SYSTEMS: a script's writeSystems may only be a part of it, and without one
+ * it holds.
  */
 function withinProcessEnv(p: Policy): Policy {
   const ceiling = policyFromEnv(process.env);
@@ -222,9 +217,18 @@ function withinProcessEnv(p: Policy): Policy {
     if (extra.length) throw new Error(`${name}: ${extra.map((x) => `"${x}"`).join(", ")} ${extra.length === 1 ? "is" : "are"} not in ${env} (${ceiling[name as "allowTcodes"].join(", ")}). Remove ${extra.length === 1 ? "it" : "them"}, or change ${env} where the run is started.`);
   };
   let { allowSystems, allowTcodes } = p;
+  let writeSystems = p.writeSystems ?? [];
   if (ceiling.allowSystems.length) {
     outside("allowSystems", "SAP_ALLOW_SYSTEMS", allowSystems.filter((e) => !systemWithin(ceiling.allowSystems, e)));
     if (!allowSystems.length) allowSystems = ceiling.allowSystems;
+  }
+  // The script's own write list names only systems it may work in at all. One it inherits from the process (below) is
+  // not checked against a narrower allowSystems: an entry the script cannot reach matches no session it can use.
+  writeSystemsWithin("writeSystems", writeSystems, "allowSystems", allowSystems, "the script");
+  const ceilingWrites = ceiling.writeSystems ?? [];
+  if (ceilingWrites.length) {
+    outside("writeSystems", "SAP_WRITE_SYSTEMS", writeSystems.filter((e) => !systemWithin(ceilingWrites, e)));
+    if (!writeSystems.length) writeSystems = ceilingWrites;
   }
   if (ceiling.allowTcodes.length) {
     outside("allowTcodes", "SAP_ALLOW_TCODES", allowTcodes.filter((t) => !ceiling.allowTcodes.includes(t)));
@@ -237,6 +241,7 @@ function withinProcessEnv(p: Policy): Policy {
     allowSystems,
     allowTcodes,
     blockTcodes: [...new Set([...ceiling.blockTcodes, ...p.blockTcodes])],
+    ...(writeSystems.length ? { writeSystems } : {}),
   };
 }
 
@@ -258,6 +263,7 @@ export function policyOf(o: ConnectOptions): Policy {
     allowSystems: checkedList("allowSystems", up(o.allowSystems) ?? base.allowSystems, "system"),
     allowTcodes: checkedList("allowTcodes", up(o.allowTcodes) ?? base.allowTcodes),
     blockTcodes: checkedList("blockTcodes", up(o.blockTcodes) ?? base.blockTcodes),
+    writeSystems: checkedList("writeSystems", up(o.writeSystems) ?? base.writeSystems ?? [], "system"),
   });
 }
 
@@ -278,7 +284,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
   ledger?.hide(ledgerSecrets.get(options) ?? {});
-  ledger?.runsUnder(policy.write, SDK_VERSION);
+  ledger?.runsUnder(policy, SDK_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;
@@ -409,6 +415,11 @@ export class Sap {
     return this.driverInfo as SessionInfo;
   }
 
+  /** The write setting on the session as it was last refreshed: write, off on a system writeSystems does not name. */
+  get writes(): WriteMode {
+    return writesOn(this.policy, this.driverInfo ?? {});
+  }
+
   /** The trace file, while one is being written. */
   get traceFile(): string | undefined {
     return this.recorder?.file;
@@ -500,7 +511,7 @@ export class Sap {
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
-    writes: () => this.policy.write,
+    writes: () => writesOn(this.policy, this.driverInfo ?? {}),
   };
 
   /** Reads that branch on the screen (sap.at, popup, exists...): nested count. */
@@ -563,6 +574,8 @@ export class Sap {
       judged = view;
     }
     this.driverInfo = info;
+    // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
+    const policy = policyOn(this.policy, info);
     // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
     action = homeOkcode(action, info, judged);
     // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
@@ -581,17 +594,17 @@ export class Sap {
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro" && !(info.surface === "webgui" && opensWdaInWebgui(action))) throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     // A repair's rating was of the press: a press made a toolbar action is rated again (ratedAgain).
-    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: this.policy.write }) : (rated ?? (await driver.assess(action, { writes: noWrite ? "off" : this.policy.write })));
+    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: policy.write }) : (rated ?? (await driver.assess(action, { writes: noWrite ? "off" : policy.write })));
     stay(assessment);
     if (noWrite && assessment.risk === "commit") {
       const why = `it may write (${assessment.reason}), and the reset before a test never sends such an action`;
       refusedOn(driver, action, why, assessment.risk);
       throw new Refused(`${actionText(action)}: ${why}. Close what is open in SAP, then run the test again.`);
     }
-    const verdict = decide(this.policy, action, assessment);
+    const verdict = decide(policy, action, assessment);
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
-      throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(this.policy, action, assessment));
+      throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(policy, action, assessment));
     }
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);
@@ -616,9 +629,12 @@ export class Sap {
         if (i === 7) return undefined;
       }
       if (stillWorking(view) || IN_FRAME.test(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
-      const again = await driver.assess(action, { writes: this.policy.write });
+      // The session as it is after the wait: its system says the write setting (SAP_WRITE_SYSTEMS).
+      const after = policyOn(this.policy, await driver.refresh());
+      if (after.write !== policy.write) return undefined;
+      const again = await driver.assess(action, { writes: after.write });
       const rank = { read: 0, navigate: 1, commit: 2 } as const;
-      if (rank[again.risk] > rank[assessment.risk] || !decide(this.policy, action, again).run) return undefined;
+      if (rank[again.risk] > rank[assessment.risk] || !decide(after, action, again).run) return undefined;
       if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
       return view;
     };
