@@ -99,6 +99,9 @@ test("Fiori: a grid table's row fixed at its bottom is read, and found by its ce
   expect(g.total).toBe(4);
   const f = await rowsWhere(async () => page, "stock", { Material: "M-04" });
   expect(oneRow(f, "stock", { Material: "M-04" })).toBe(3);
+  // A line of notes with no cells is no row; notes and an id in any order before the cells are read.
+  expect(parseGrid(`${page}\n  row 4${" ()".repeat(1_000)}\n  row 5${") (".repeat(1_000)}`, "stock").rows.length).toBe(4);
+  expect(parseGrid("Table #s columns: A | B (1 rows)\n  row 0 r2 (selected) #s-row0 (fixed at the bottom): x | y", "s").rows[0]?.cells).toEqual(["x", "y"]);
 });
 
 test("Fiori: a row past the drawn ones is found by its cells; cells no row has are refused", async () => {
