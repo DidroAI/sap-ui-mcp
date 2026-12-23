@@ -230,6 +230,44 @@ describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori idle on UI5's real 
     expect(await dialogOpen()).toBe(true);
   }, 90_000);
 
+  // Review of #343: for how long the hold after an action alone kept the wait going (ui5Idle's sayHeld; a press's
+  // address is watched that much less), on UI5's real autowaiter.
+  /** A press on a fresh page whose activity timer `timer` (started by the press, or running since a move 700 ms before); its wait asked with sayHeld. */
+  async function pressHeld(onPress: string, timer: "starts" | "runs") {
+    await p.goto("about:blank");
+    await p.goto("https://flp.test/x");
+    await p.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true, null, { timeout: 60_000 });
+    await p.waitForTimeout(1200);
+    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
+    if (timer === "runs") {
+      await p.mouse.move(400, 300);
+      await p.mouse.move(410, 310);
+      await p.waitForTimeout(700);
+    } else await p.waitForTimeout(400);
+    await p.click("#go");
+    const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, sayHeld: true });
+    return { note, held: Number(/ \[held (\d+) ms\]/.exec(note)?.[1] ?? 0), text: await p.evaluate(() => document.getElementById("t1")?.textContent) };
+  }
+
+  test("a press that starts no activity timer and does nothing more: UI5 idle through most of the hold, held 300 ms and more", async () => {
+    const r = await pressHeld("", "runs");
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\) \[held \d+ ms\]$/);
+    expect(r.held).toBeGreaterThanOrEqual(300);
+  }, 90_000);
+
+  test("a press that starts the activity timer (1 s): held from the timer's end to the hold's", async () => {
+    const r = await pressHeld("", "starts");
+    expect(r.held).toBeGreaterThanOrEqual(200);
+    expect(r.held).toBeLessThan(700);
+  }, 90_000);
+
+  test("a press whose request ends 1.9 s after it: work ended the wait, nothing held", async () => {
+    const r = await pressHeld(`const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=1900", true); x.onload = () => { document.getElementById("t1").textContent = "Status: answered"; }; x.send();`, "runs");
+    expect(r.text).toBe("Status: answered");
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+  }, 90_000);
+
   /** FIN-08's steps: Reverse drew something and was done, then a combo through the Select's API whose change handler does `onCombo`; waited for. */
   async function pressThenCombo(onCombo: string, key: string) {
     const first = await run(`document.getElementById("t1").textContent = "Status: dialog"; setTimeout(() => { document.getElementById("t1").textContent = "Status: dialog open"; }, 50);`);

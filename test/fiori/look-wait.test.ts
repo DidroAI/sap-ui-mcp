@@ -1,22 +1,28 @@
 /**
  * A look's wait asks UI5 at once (0.9.0, the hunt's perf finding F8). ui5Idle slept 100 ms before it first asked UI5's
  * autowaiter: after an action the hold (ACT_HOLD_MS) is longer anyway, but a look on a page nobody touched paid it
- * every time (8.8 looks a Fiori run found the page idle after 101 to 119 ms, timing sample 2026-12-18). With `atOnce`
- * the first question comes with no sleep before it. The wait is the same wait: work UI5 has (a timer, a request, a
- * busy model) is waited for, an input the page got less than ACT_HOLD_MS ago holds it to the hold's end (a person's
- * press, FIN-08), and a page where RecordReplay only came in with this call is asked after 100 ms as before (its
- * autowaiter knows nothing of what began before it). Only the driver's wait before a look says `atOnce`: after an
- * action, and after a scroll the look itself made, the first question comes after 100 ms as before.
+ * every time (the first wait of a call, the look's, found the page idle after 100 to 119 ms 5.6 to 5.8 times a Fiori
+ * run; timing samples 2026-12-17/18). With `atOnce` the first question comes with no sleep before it. The wait is the
+ * same wait: work UI5 has (a timer, a request, a busy model) is waited for, an input the page got less than
+ * ACT_HOLD_MS ago holds it to the hold's end (a person's press, FIN-08), and a page where RecordReplay only came in
+ * with this call is asked after 100 ms as before (its autowaiter knows nothing of what began before it). Only the
+ * driver's wait before a look says `atOnce`: after an action, and after a scroll the look itself made, the first
+ * question comes after 100 ms as before.
+ *
+ * And what the page says of its hold after an action (`sayHeld`, review of #343): for how long the hold alone kept a
+ * wait going. The driver watches a press's address that much less (speed.test.ts).
  * Synthetic UI5 (fiori-fixtures) with a stand-in for the autowaiter. On the fake clock: a time measured is the one the
  * wait took by its own timers, so the bounds hold on a loaded machine too.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { ACT_HOLD_MS, ui5Idle } from "../../src/fiori/ui5.js";
+import { ui5Idle } from "../../src/fiori/ui5.js";
 import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;
+/** The hold after an action, as ui5Idle keeps it in the page. */
+const ACT_HOLD_MS = 1500;
 
 afterEach(() => {
   removePage();
@@ -152,10 +158,84 @@ describe("a look's wait (atOnce): UI5 is asked at once, and waited for as before
   });
 });
 
-describe("the hold after an action: one length, in the page and in the driver", () => {
-  test("the driver's ACT_HOLD_MS is the hold ui5Idle keeps in the page", () => {
-    // ui5Idle runs in the page (it is sent there as text), so it holds its own number: the same one.
-    expect(String(ui5Idle)).toMatch(new RegExp(`ACT_HOLD_MS = ${ACT_HOLD_MS}\\b`));
-    expect(ACT_HOLD_MS).toBe(1500);
+// Review of #343. A press's address is watched 300 ms for a route that begins after UI5 said idle. The hold after an
+// action is that time already, as far as the hold alone kept the wait going: ui5Idle says for how long it did
+// (sayHeld), and the driver watches that much less. After a wait that work ended, nothing is said: the whole watch.
+describe("the hold after an action: the page says for how long it alone kept the wait going (sayHeld)", () => {
+  /** The wait after an action as the driver asks it; `held`: what the note says of the hold (0: nothing). */
+  const waitHeld = async (o: { sayHeld?: boolean; diagnose?: boolean } = { sayHeld: true }) => {
+    const t0 = Date.now();
+    const note = await ui5Idle({ timeoutMs: 5000, recordReplay: true, ...o });
+    return { note, ms: Date.now() - t0, held: Number(/ \[held (\d+) ms\]/.exec(note)?.[1] ?? 0) };
+  };
+  /** The page got a press now. */
+  const pressed = () => void (g.__sapMcpInput = { at: Date.now(), on: true });
+
+  test("UI5 idle at every question: held from the first one to the hold's end", async () => {
+    page();
+    pressed();
+    const r = await waitHeld();
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\) \[held \d+ ms\]$/);
+    expect(r.ms).toBeGreaterThanOrEqual(ACT_HOLD_MS);
+    // The first question comes after 100 ms: UI5 is known to be idle from then on.
+    expect(r.held).toBeGreaterThanOrEqual(ACT_HOLD_MS - 200);
+    expect(r.held).toBeLessThanOrEqual(r.ms - 100);
+  });
+
+  test("UI5 had work until 1,250 ms after the press (a popup's timer): held only for what was left of the hold", async () => {
+    const p = page();
+    pressed();
+    p.busyFor(1250);
+    const r = await waitHeld();
+    expect(r.ms).toBeGreaterThanOrEqual(ACT_HOLD_MS);
+    // Idle at the question after 1,250 ms, the hold over 1,500 ms after the press: about 200 ms.
+    expect(r.held).toBeGreaterThanOrEqual(100);
+    expect(r.held).toBeLessThan(300);
+  });
+
+  test("work ended the wait, after the hold (2 s) or as the hold ended: nothing held", async () => {
+    for (const ms of [2000, 1560]) {
+      const p = page();
+      pressed();
+      p.busyFor(ms);
+      const r = await waitHeld();
+      expect([ms, r.note]).toEqual([ms, expect.stringMatching(/^idle \(waitForUI5, \d+ ms\)$/)]);
+      expect(r.ms).toBeGreaterThanOrEqual(ms);
+      removePage();
+    }
+  });
+
+  test("work that begins within the hold (FIN-08's re-read, 1,100 ms after the press): the time UI5 was idle before it does not count", async () => {
+    const p = page();
+    pressed();
+    setTimeout(() => p.busyFor(250), 1100);
+    const r = await waitHeld();
+    expect(r.ms).toBeGreaterThanOrEqual(ACT_HOLD_MS);
+    // Idle from the question after 1,350 ms on: 100 ms or so, not the 1,000 ms before the re-read.
+    expect(r.held).toBeLessThan(250);
+  });
+
+  test("a request of the app's model still open when the hold ends (the busy state waits for it): nothing held", async () => {
+    const p = page();
+    pressed();
+    p.requestFor(1800);
+    const r = await waitHeld();
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(r.ms).toBeGreaterThanOrEqual(1800);
+  });
+
+  test("no hold (nobody pressed): nothing held", async () => {
+    page();
+    expect((await waitHeld()).note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+  });
+
+  test("not asked: the note as before; asked with diagnose: before what the wait was on", async () => {
+    page();
+    pressed();
+    expect((await waitHeld({})).note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    removePage();
+    page();
+    pressed();
+    expect((await waitHeld({ sayHeld: true, diagnose: true })).note).toMatch(/^idle \(waitForUI5, \d+ ms\) \[held \d+ ms\] \[waited on the hold after an action\]$/);
   });
 });

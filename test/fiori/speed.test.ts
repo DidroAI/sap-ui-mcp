@@ -13,13 +13,15 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { Phases } from "../../src/core/phases.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { ACT_HOLD_MS, ui5Idle } from "../../src/fiori/ui5.js";
+import { ui5Idle } from "../../src/fiori/ui5.js";
 import { ui5Settle } from "../../src/fiori/watch.js";
 import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;
+/** The hold after an action, as ui5Idle keeps it in the page. */
+const ACT_HOLD_MS = 1500;
 afterEach(removePage);
 useFakeClock();
 // A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
@@ -88,6 +90,8 @@ class FakePage {
   idleArgs: Record<string, unknown>[] = [];
   /** How long a wait (ui5Idle, not its quick look) takes in the page: ACT_HOLD_MS plays the hold after an action. */
   idleMs = 0;
+  /** For how long the hold after an action alone kept that wait going, as the page says it when asked (sayHeld). */
+  heldMs = 0;
   /** Run in the middle of a read: the page changes while it is read. */
   duringRead: (() => void) | undefined = undefined;
   readonly frame = {
@@ -107,7 +111,8 @@ class FakePage {
   run(name: string, arg?: Record<string, unknown>): unknown {
     if (name === "ui5Idle") {
       this.ran.push(arg?.quick ? "quick" : "idle");
-      return arg?.quick ? this.quick : this.idleNote;
+      if (arg?.quick) return this.quick;
+      return arg?.sayHeld && this.heldMs ? this.idleNote.replace(/(?= \[waited on |$)/, ` [held ${this.heldMs} ms]`) : this.idleNote;
     }
     this.ran.push(name || "inline");
     switch (name) {
@@ -195,13 +200,15 @@ describe("idle: the wait after UI5 is idle", () => {
   });
 
   /**
-   * A press whose route begins `lateMs` after the press, past the autowaiter's idle (-1: none); real sleeps. `holdMs`:
-   * how long the page's wait after the press lasts (ACT_HOLD_MS: the page held it, as a launchpad's does).
+   * A press whose route begins `lateMs` after the press, past the autowaiter's idle (-1: none); real sleeps. `waitMs`:
+   * how long the page's wait after the press lasts. `heldMs`: for how long of it the hold after an action alone kept it
+   * going, as the page says it (UI5 had nothing to wait for in that time); 0: work ended the wait.
    */
-  const press = async (lateMs: number, settle: number | (() => number) = 3, holdMs = 0) => {
+  const press = async (lateMs: number, settle: number | (() => number) = 3, waitMs = 0, heldMs = 0) => {
     const p = new FakePage();
     p.settle = settle;
-    p.idleMs = holdMs;
+    p.idleMs = waitMs;
+    p.heldMs = heldMs;
     const tab = p.tab();
     const page = (tab as unknown as { page: Record<string, unknown> }).page;
     let url = p.frame.url();
@@ -220,9 +227,11 @@ describe("idle: the wait after UI5 is idle", () => {
         evaluate: async () => false,
       }),
     });
+    const d = new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 });
     const t0 = Date.now();
-    await new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 }).act({ do: "click", id: "b" });
-    return { p, ms: Date.now() - t0, url };
+    const said = await d.act({ do: "click", id: "b" });
+    // `url`: the address when the press answered.
+    return { p, ms: Date.now() - t0, url, said, timing: String(d.timing(t0)) };
   };
 
   test("a press whose route begins after the autowaiter said idle: still seen, the page waited for again", async () => {
@@ -233,7 +242,7 @@ describe("idle: the wait after UI5 is idle", () => {
     expect(p.sleeps.filter((ms) => ms === 150).length).toBeGreaterThanOrEqual(2);
   });
 
-  test("a press whose wait ended before the hold and whose route does not change: its address watched as long as the fixed wait left out, then done", async () => {
+  test("a press whose wait no hold kept going and whose route does not change: its address watched as long as the fixed wait left out, then done", async () => {
     const { p, ms } = await press(-1);
     expect(p.count("idle")).toBe(1);
     expect(ms).toBeGreaterThanOrEqual(290);
@@ -241,26 +250,28 @@ describe("idle: the wait after UI5 is idle", () => {
     // The fixed wait already ran (the page could not tell): no watch on top of it.
     const fixed = await press(-1, -1);
     expect(fixed.p.sleeps).toEqual([300]);
-    // A wait a little short of the hold (the page did not hold it to its end): watched as before.
-    const short = await press(-1, 3, ACT_HOLD_MS - 200);
-    expect(short.p.sleeps.filter((x) => x === 150).length).toBeGreaterThanOrEqual(2);
   });
 
   // 0.9.0, the hunt's perf finding F8: the 300 ms watch came from the time a wait could end 100 ms after a press. Since
-  // #243 the page holds every wait ACT_HOLD_MS from the press: a route that begins in that time has begun when the wait
-  // ends, and is seen in the address then. In the timing samples of builds that waited a second after a press
-  // (2026-12-17/18, 989 presses) the watch first saw no route; 2.4 presses a Fiori run paid its 300 ms.
-  test("a press the page held to the end of its hold, no route: the address is read once, no 300 ms watch on top", async () => {
-    const { p, ms } = await press(-1, 3, ACT_HOLD_MS);
+  // #243 the page holds every wait ACT_HOLD_MS from the press. The time that hold alone kept the wait going, UI5 with
+  // nothing to wait for, is time the route had to begin: the watch is that much shorter, and a route that began is
+  // seen in the address when the wait ends. 2.4 presses a Fiori run paid the 300 ms (timing samples 2026-12-17/18).
+  test("a press the hold alone kept waiting (UI5 idle from the first question): the address is read once, no 300 ms watch on top", async () => {
+    const { p, ms, said, timing } = await press(-1, 3, ACT_HOLD_MS, 1400);
     expect(p.count("idle")).toBe(1);
     expect(p.sleeps).toEqual([]);
     expect(ms).toBeGreaterThanOrEqual(ACT_HOLD_MS);
     expect(ms).toBeLessThan(ACT_HOLD_MS + 250);
+    // What the page said of its hold is for the driver and the timing line: the answer is the one it was.
+    expect(p.idleArgs.every((a) => a.sayHeld === true)).toBe(true);
+    expect(said).toBe("click Button #b; idle (waitForUI5, 120 ms)");
+    expect(timing).toMatch(/\bidle \d+ \(waitForUI5 120 ms \[held 1400 ms\]\)/);
+    expect(timing).toMatch(/\broute \d\b/);
   });
 
   test("a press whose route begins within the hold, by work the autowaiter does not count (FIN-08's kind): seen when the hold ends, the route waited for and the page asked again", async () => {
     for (const late of [400, 1100, 1450]) {
-      const { p, url, ms } = await press(late, 3, ACT_HOLD_MS);
+      const { p, url, ms } = await press(late, 3, ACT_HOLD_MS, 1400);
       expect([late, url.endsWith("#SalesOrder-change")]).toEqual([late, true]);
       // The press's wait, then the route's: the address quiet for its 700 ms, and the page asked again.
       expect([late, p.count("idle")]).toEqual([late, 2]);
@@ -268,12 +279,64 @@ describe("idle: the wait after UI5 is idle", () => {
     }
   });
 
-  test("a press held longer than the hold (a request of 3 s): no watch on top either; its route is read when the wait ends", async () => {
-    const still = await press(-1, 3, 3000);
-    expect(still.p.sleeps).toEqual([]);
-    const moved = await press(2900, 3, 3000);
+  // Review of #343: the hold is no reason to leave the watch out after a wait that work ended. A route may begin when
+  // a request has ended, by a step UI5 does not count, as it may after a press (#231): the 300 ms are for that.
+  test("a press whose wait work ended, at the hold's end or after it (a request of 1.5 s, of 3 s): watched its 300 ms as before, and a route that begins 100 ms after the wait is waited for", async () => {
+    for (const waitMs of [ACT_HOLD_MS, 3000]) {
+      const still = await press(-1, 3, waitMs);
+      expect([waitMs, still.p.sleeps]).toEqual([waitMs, [150, 150]]);
+      expect(still.timing).not.toContain("[held");
+      const moved = await press(waitMs + 100, 3, waitMs);
+      // The address when the press answered: the new one, its route waited for and the page asked again.
+      expect([waitMs, moved.url.endsWith("#SalesOrder-change")]).toEqual([waitMs, true]);
+      expect([waitMs, moved.p.count("idle")]).toEqual([waitMs, 2]);
+    }
+  });
+
+  test("a press whose wait work kept going until shortly before the hold ended: the address is watched for what is left of the 300 ms", async () => {
+    // UI5 had work until 200 ms before the wait ended (a popup's timer): 100 ms of the watch are left, one look more.
+    const still = await press(-1, 3, ACT_HOLD_MS, 200);
+    expect(still.p.sleeps).toEqual([150]);
+    // A route that begins in that time is waited for.
+    const moved = await press(ACT_HOLD_MS + 60, 3, ACT_HOLD_MS, 200);
     expect(moved.url).toEndWith("#SalesOrder-change");
     expect(moved.p.count("idle")).toBe(2);
+    // 300 ms and more of the hold alone: nothing is left to watch.
+    expect((await press(-1, 3, ACT_HOLD_MS, 300)).p.sleeps).toEqual([]);
+    expect((await press(-1, 3, ACT_HOLD_MS, 299)).p.sleeps).toEqual([150]);
+  });
+
+  test("several UI5 frames: the watch is as long as the frame the hold kept going the shortest needs", async () => {
+    const twoFrames = async (held: [number, number]) => {
+      const p = new FakePage();
+      const tab = p.tab();
+      const page = (tab as unknown as { page: Record<string, unknown> }).page;
+      // A second UI5 frame (an app in its own frame): each frame says how long its own hold kept its wait going.
+      const second = { ...p.frame };
+      const answers = new Map<unknown, number>([
+        [p.frame, held[0]],
+        [second, held[1]],
+      ]);
+      for (const f of [p.frame, second] as (typeof p.frame)[]) {
+        const evaluate = f.evaluate;
+        f.evaluate = async (fn, arg) => {
+          p.heldMs = answers.get(f) ?? 0;
+          return evaluate(fn, arg);
+        };
+      }
+      page.frames = () => [p.frame, second];
+      page.waitForTimeout = (ms: number) => {
+        p.sleeps.push(ms);
+        return new Promise((r) => setTimeout(r, ms));
+      };
+      await new FioriDriver(tab, INFO, 1, { recordReplay: true, idleTimeoutMs: 2000 }).act({ do: "click", id: "b" });
+      return p.sleeps;
+    };
+    // The launchpad's frame got no input (no hold there): the whole watch, as before.
+    expect(await twoFrames([0, 1400])).toEqual([150, 150]);
+    expect(await twoFrames([1400, 0])).toEqual([150, 150]);
+    expect(await twoFrames([1400, 200])).toEqual([150]);
+    expect(await twoFrames([1400, 1400])).toEqual([]);
   });
 
   test("a key (not a press): no watch of the address", async () => {
@@ -656,6 +719,21 @@ describe("diagnose: what UI5's autowaiter waited on, in the timing line only", (
     const note = await d.act({ do: "key", key: "Enter" });
     expect(note).toBe("key Enter; idle (waitForUI5, 1012 ms)");
     expect(d.timing(t0)).toContain("(waitForUI5 1012 ms [waited on a timer; 1000 ms timer set at fnBusy (Thing.js:120)])");
+  });
+
+  test("with what the page says of its hold (sayHeld): both in the timing line, neither in the note", async () => {
+    const p = new FakePage();
+    p.idleNote = "idle (waitForUI5, 1503 ms) [waited on the hold after an action]";
+    p.heldMs = 1400;
+    const d = new FioriDriver(p.tab(), INFO, 1, { recordReplay: true, idleTimeoutMs: 2000, diagnose: true });
+    const t0 = Date.now();
+    expect(await d.act({ do: "key", key: "Enter" })).toBe("key Enter; idle (waitForUI5, 1503 ms)");
+    expect(d.timing(t0)).toContain("(waitForUI5 1503 ms [held 1400 ms] [waited on the hold after an action])");
+    // Only the page's own words after its note are taken for it: not the same words in what the wait was on.
+    p.heldMs = 0;
+    p.idleNote = "idle (waitForUI5, 1012 ms) [waited on a timer; 1000 ms timer set at f [held 9 ms] (Thing.js:120)]";
+    expect(await d.act({ do: "key", key: "Enter" })).toBe("key Enter; idle (waitForUI5, 1012 ms)");
+    expect(d.timing(t0)).toContain("; waitForUI5 1012 ms [waited on a timer; 1000 ms timer set at f [held 9 ms] (Thing.js:120)])");
   });
 });
 

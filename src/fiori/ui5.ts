@@ -3425,12 +3425,6 @@ export function ui5Draft(own?: string[]): { title: string; hash: string; bound?:
   return bound.length ? { title: String(document.title ?? ""), hash: location.hash, bound } : { title: String(document.title ?? ""), hash: location.hash };
 }
 
-/**
- * How long a wait lasts after an action, at least, from when the page got it (ui5Idle holds it in the page, under the
- * same name and with the same number: a function that runs in the page takes nothing from this file).
- */
-export const ACT_HOLD_MS = 1500;
-
 export interface IdleOptions {
   timeoutMs: number;
   /** Use sap/ui/test/RecordReplay.waitForUI5 (loads the module into the page once). */
@@ -3452,6 +3446,13 @@ export interface IdleOptions {
    * RecordReplay comes into the page with this call: its autowaiter knows nothing of what began before it.
    */
   atOnce?: boolean;
+  /**
+   * Say after the note for how long the hold after an action alone kept this wait going (" [held N ms]"): UI5 had
+   * nothing to wait for at any question in that time, and nothing was busy when it ended. Nothing is added after a
+   * wait that work ended. The driver watches a press's address that much less (its act1), and keeps it out of the
+   * answer.
+   */
+  sayHeld?: boolean;
 }
 
 /** Resolves when UI5 is idle, with how it knew; "busy: ..." when the time ran out. */
@@ -3644,6 +3645,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   }
   /** What the autowaiter waited on after half a second (`diagnose`): said after the note. */
   let why = "";
+  /** For how long the hold after an action alone kept the wait going (`sayHeld`): said after the note. */
+  let heldFor = 0;
   if (o.recordReplay) {
     // The requests this page sent, ended or not by their readyState, not by their events: the launchpad's XHR logon
     // wrapper (it patches XMLHttpRequest's addEventListener) swallows the readyState 4 event of some $batch requests,
@@ -3749,6 +3752,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       // its timeout, and every waitForUI5 until then fails at once ("already running").
       const start = Date.now();
       let lost = 0;
+      /** Since when the hold alone keeps this wait going: it would have ended at each question since (0: not so). */
+      let over = 0;
       // A look's wait asks at once (atOnce); every other wait, and every later question, after 100 ms.
       let now = o.atOnce === true && had && !inActHold();
       for (;;) {
@@ -3775,11 +3780,14 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
           done = "lost";
           break;
         }
+        if (!free && lost < 2) over = 0;
+        else if (!over) over = Date.now();
         if (Date.now() - start > cap) {
           done = "out";
           break;
         }
       }
+      if (over && (done === "ok" || done === "lost")) heldFor = Date.now() - over;
     } else if (RR?.waitForUI5) {
       try {
         await RR.waitForUI5({ timeout: cap, interval: 100 });
@@ -3800,7 +3808,9 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   for (;;) {
     last = busyNow();
     quiet = last ? 0 : quiet + 1;
-    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)${why ? ` [waited on ${why}]` : ""}`;
+    // Something busy after the hold (a table reading its rows): work ended this wait, not the hold.
+    if (last) heldFor = 0;
+    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)${o.sayHeld && heldFor > 0 ? ` [held ${heldFor} ms]` : ""}${why ? ` [waited on ${why}]` : ""}`;
     if (last === "busy control") {
       if (busyIds !== sameIds || !sameSince) {
         sameIds = busyIds;

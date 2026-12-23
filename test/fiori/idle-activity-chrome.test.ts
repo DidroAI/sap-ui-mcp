@@ -642,8 +642,9 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(Number(waited?.[1])).toBeLessThan(90);
   }, 20_000);
 
-  // The watch of the address after a press (300 ms, for a route that begins after the wait) is left out after a wait
-  // the page held to the end of its hold: a route that began in the hold is in the address when the wait ends.
+  // The watch of the address after a press (300 ms, for a route that begins after UI5 said idle) is shorter by the
+  // time the page's hold alone kept the wait going: a route that began in the hold is in the address when the wait
+  // ends. After a wait that work ended (a request longer than the hold), the whole watch, as before.
   /** The driver presses Go; what the press's handler does is `onPress`. The timing line of the press, and the address after it. */
   const drive = async (onPress: string) => {
     await open();
@@ -656,20 +657,47 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   };
 
   test("driver: a press that changes no address is held its 1,500 ms, and the address is not watched on top", async () => {
-    // The driver leaves the watch out when its own clock says 1,500 ms since the click came back. A machine so loaded
-    // that the click comes back later than the wait's last steps take keeps the watch: that round says nothing, and
-    // another is made (48 of 48 presses were not watched at a load of 23 to 47).
+    // The page says for how long its hold alone kept the wait going: here from the end of the launchpad's activity
+    // timer (1,000 ms after the mouse went down) to the hold's end, 400 ms and more. On a machine so loaded that the
+    // page's questions come 100 ms and more late, less than 300 ms may be left and the address is watched for the
+    // rest: that round says nothing, and another is made.
     let watched = Number.NaN;
+    let held = 0;
     for (let round = 0; !(watched < 140) && round < 3; round++) {
       const r = await drive(`document.getElementById("t1").textContent = "Status: pressed";`);
       expect(r.said).toContain("press ");
+      // What the page said of its hold is in the timing line, not in the answer.
+      expect(r.said).not.toContain("[held");
+      held = Number(/\(waitForUI5 \d+ ms \[held (\d+) ms\]\)/.exec(r.timing)?.[1] ?? 0);
       expect(r.since).toBeGreaterThanOrEqual(1500);
       expect(r.timing).not.toMatch(/\bidle 2×/);
       // The watch took 300 ms and more: polls of 150 ms. Now the address is read once.
       watched = Number(/\broute (\d+)/.exec(r.timing)?.[1]);
     }
     expect(watched).toBeLessThan(140);
+    expect(held).toBeGreaterThanOrEqual(300);
   }, 60_000);
+
+  // Review of #343: the hold says nothing of a route that begins when a request has ended. After a wait such a
+  // request ended, the address is watched its 300 ms as before the hold was.
+  test("driver: a press whose request ends after the hold, and whose route begins 120 ms after the request on a tick UI5 does not count: the route is waited for", async () => {
+    const r = await drive(
+      `const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=1900"); x.onload = () => { const h = setInterval(() => { clearInterval(h); location.hash = "#Customer-manage&/Customer('2')"; document.getElementById("t1").textContent = "Status: customer 2"; }, 120); }; x.send();`,
+    );
+    // The address when the press answered: the new one. The press's wait, then the route's.
+    expect(r.url).toEndWith("#Customer-manage&/Customer('2')");
+    expect(r.timing).toMatch(/\bidle 2× /);
+    expect(r.since).toBeGreaterThanOrEqual(1900 + 120 + 700);
+    expect(await r.d.look({ compact: true })).toContain('Text #t1 "Status: customer 2"');
+  }, 20_000);
+
+  test("driver: a press whose request ends after the hold and changes no address: watched its 300 ms, as before", async () => {
+    const r = await drive(`const x = new XMLHttpRequest(); x.open("GET", "/slow?ms=1900"); x.onload = () => { document.getElementById("t1").textContent = "Status: answered"; }; x.send();`);
+    expect(r.since).toBeGreaterThanOrEqual(1900 + 290);
+    expect(r.timing).not.toContain("[held");
+    expect(Number(/\broute (\d+)/.exec(r.timing)?.[1])).toBeGreaterThanOrEqual(290);
+    expect(await r.d.look({ compact: true })).toContain('Text #t1 "Status: answered"');
+  }, 20_000);
 
   for (const ms of [400, 1200])
     test(`driver: a press whose route begins ${ms} ms after it, on a tick UI5 does not count: read when the hold ends, the route waited for`, async () => {

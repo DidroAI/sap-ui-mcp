@@ -34,7 +34,7 @@ import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdy
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { ACT_HOLD_MS, type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -1101,6 +1101,11 @@ export class FioriDriver implements Driver {
   /** The last settle left the fixed SETTLE_FIXED_MS out (the autowaiter said idle and nothing moved). */
   private settledFast = false;
   /**
+   * For how long the page's hold after an action alone kept the last wait going (ui5Idle's sayHeld): UI5 had nothing
+   * to wait for in that time. Of several UI5 frames, the shortest; 0 after a wait that work ended.
+   */
+  private heldMs = 0;
+  /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
    */
@@ -1133,10 +1138,9 @@ export class FioriDriver implements Driver {
   /**
    * The action running, for its answer when the tab stops answering (SAP-235): its label, whether the page was given
    * anything (an input, or a page function that acts), the requests to SAP counted when it was (sapRequests), and
-   * whether an input that ran out of its own time had reached the page (inputReached). `last`: when its last input
-   * came back done (the page had it by then): a wait that ends ACT_HOLD_MS after it ran through the page's hold.
+   * whether an input that ran out of its own time had reached the page (inputReached).
    */
-  private acting: { label: string; given: boolean; sent: number; reached?: boolean; frame?: Frame; last?: number } | undefined;
+  private acting: { label: string; given: boolean; sent: number; reached?: boolean; frame?: Frame } | undefined;
 
   constructor(
     private tab: ChromeTab,
@@ -1203,10 +1207,6 @@ export class FioriDriver implements Driver {
     this.gave(f);
     const p = Promise.resolve()
       .then(run)
-      .then((r) => {
-        if (a) a.last = Date.now();
-        return r;
-      })
       .catch((e: unknown) => {
         if (a && inputReached(e)) a.reached = true;
         // A click or fill Playwright gave up before it performed it (a control covered or not editable, a page held
@@ -1443,7 +1443,7 @@ export class FioriDriver implements Driver {
         why = r.slice(at + 1);
         return r.slice(0, at);
       },
-      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${why ? ` ${why}` : ""}`,
+      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${this.heldMs ? ` [held ${this.heldMs} ms]` : ""}${why ? ` ${why}` : ""}`,
     );
     return note;
   }
@@ -1458,6 +1458,8 @@ export class FioriDriver implements Driver {
       /** The UI5 frames, and whether UI5's autowaiter said each was idle (then animations alone are waited for). */
       const ui5: Frame[] = [];
       let byAutowaiter = true;
+      /** For how long the hold alone kept each UI5 frame's wait going, the shortest (heldMs). */
+      let held = Number.POSITIVE_INFINITY;
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         // Nothing is asked of a tab known not to answer: the wait ends there (SAP-235).
@@ -1466,8 +1468,12 @@ export class FioriDriver implements Driver {
         // ui5Idle answers within `left`; a frame whose page holds its script never does (a Save that waits for SAP,
         // SAP-235). Given the action's wait at least: a page drawing SAP's answer is slow, not frozen.
         const asking = Date.now();
-        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}), ...(atOnce ? { atOnce: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
-        const r = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, sayHeld: true, ...(this.options.diagnose ? { diagnose: true } : {}), ...(atOnce ? { atOnce: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        const answer = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        // What the page says of its hold (sayHeld) is for a press's watch of the address, not for the note.
+        const said = /^(idle \([^()]*\)) \[held (\d+) ms\]/.exec(answer);
+        const r = said ? `${said[1]}${answer.slice(said[0].length)}` : answer;
+        if (r !== "no UI5") held = Math.min(held, Number(said?.[2] ?? 0));
         if (r === "the page did not answer") {
           // The launchpad's own page, or the frame the action gave its input (an app of another site, which runs
           // apart): the tab is known not to answer, and the wait says so. Another frame is left out.
@@ -1490,6 +1496,7 @@ export class FioriDriver implements Driver {
           if (++this.rrMisses >= 2) this.recordReplay = false;
         } else if (r.startsWith("idle")) this.rrMisses = 0;
       }
+      this.heldMs = Number.isFinite(held) ? held : 0;
       // Animations (a dialog opening, a page sliding in) end a moment after the model settles.
       await this.settle(ui5, byAutowaiter);
       if (!note.startsWith("frame changed") && this.page.frames().length === before) break;
@@ -2670,14 +2677,15 @@ export class FioriDriver implements Driver {
     }
     let idle = await this.idle();
     // A press's route may begin after the autowaiter said idle (a timer it does not count, the launchpad resolving an
-    // intent): its address is watched as long as the fixed wait it left out lasted. Not after a wait the page held to
-    // the end of its hold (ACT_HOLD_MS since the press, ui5Idle): a route that began in that time is in the address
-    // now, and routeSettled reads it first. The watch dates from waits that ended 100 ms after a press. In the timing
-    // samples of builds that waited a second after a press (2026-12-17/18, 989 presses) it first saw no route, and
-    // 528 presses paid its 300 ms.
+    // intent): its address is watched as long as the fixed wait it left out lasted, counted from when UI5 had nothing
+    // more to wait for. The time the page's hold alone then kept the wait going (heldMs) is part of it: a route that
+    // began in that time is in the address now, and routeSettled reads it first. After a wait that work ended (a
+    // request that took longer than the hold), the whole watch: a route may begin when the request has ended, as it
+    // may after a press. The watch dates from waits that ended 100 ms after a press; in the timing samples of builds
+    // that waited a second after one (2026-12-17/18, 989 presses) it first saw no route, and 528 presses paid its
+    // 300 ms.
     if (op === "click" || op === "dblclick") {
-      const held = this.acting?.last !== undefined && Date.now() - this.acting.last >= ACT_HOLD_MS;
-      const grace = this.settledFast && !held ? SETTLE_FIXED_MS : 0;
+      const grace = this.settledFast ? Math.max(0, SETTLE_FIXED_MS - this.heldMs) : 0;
       idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle, grace));
     }
     if (r.edit) idle += await this.editReady(f);
@@ -2696,7 +2704,7 @@ export class FioriDriver implements Driver {
    * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
    * the next Enter was refused as "the screen changed after it was judged" (that refusal stays). Any press is
-   * watched `graceMs` for its route to begin: 0 after a wait that ran through the page's hold (act1).
+   * watched `graceMs` for its route to begin: less by the time the page's hold alone kept the wait going (act1).
    */
   private async routeSettled(before: string, creates: boolean, idle: string, graceMs = 0): Promise<string> {
     const t0 = Date.now();
