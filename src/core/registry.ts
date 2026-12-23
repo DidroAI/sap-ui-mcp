@@ -8,12 +8,13 @@ import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, typ
 
 const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
 
+const NO_SESSION = new Set(["", "active", "current", "default", "*"]);
 /**
  * A "session" that names no session: blank, "active", "current", "default", or "*" (the mark sap_sessions puts on the
  * active one). The field says "default: the active session", and agents wrote that (M5, 2026-12-22: 11 calls failed
  * with 'No open SAP session matches "active"'). It is the session a call that leaves the field out uses.
  */
-export const namesNoSession = (ref: string): boolean => /^\s*(?:active|current|default|\*)?\s*$/i.test(ref);
+export const namesNoSession = (ref: string): boolean => NO_SESSION.has(ref.trim().toLowerCase());
 
 /** A Web GUI tab and a Fiori tab can carry the same id (the Chrome target): the surface is part of the key. */
 /** A surface and the way it is read ("sapgui (diag)"): SAP GUI can be read two ways at once, and each fails on its own. */
