@@ -13,12 +13,19 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { valueHelpNote } from "../../src/core/reads.js";
 import type { SurfaceName } from "../../src/core/types.js";
+import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
+import type { ControlFacts } from "../../src/fiori/ui5.js";
+import { assess as sapguiAssess } from "../../src/sapgui/assess.js";
+import { resolve } from "../../src/sapgui/resolve.js";
 import { createServer } from "../../src/server.js";
+import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { screen as sapguiScreen } from "../sapgui/fixtures.js";
 
 /** MM03, MRP 1 (SAP GUI): the screen, and the same with the hit list of ctxtMARC-DISPO in front. */
 const MM03 = [
@@ -113,6 +120,53 @@ describe("valueHelpNote: what an f4 answer adds when its value help stays open",
     expect(valueHelpNote(f4, MM03, MM03_HELP.replace("btn[12]  button  Cancel (F12)", "tbar[0]  toolbar  Copy {btn[0]} (Enter), Cancel {btn[12]} (F12) (greyed out)"))).toBe("");
     expect(valueHelpNote(f4, MM03, MM03_HELP.replace("btn[12]  button  Cancel (F12)", "tbar[0]  toolbar  Copy {btn[0]} (Enter), Cancel {btn[12]} (F12)"))).toBe(HINT("btn[12]"));
     expect(valueHelpNote(f4, MM03, MM03_HELP.replace("Cancel (F12)", "Cancel (F12)  (greyed out: SAP does not offer it now)"))).toBe("");
+  });
+});
+
+describe("the call the hint names runs with writes off, and a write on the same screen does not (each surface's own judge)", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  test("SAP GUI: the hit list's btn[12] is the popup's Cancel; Save behind it stays refused", () => {
+    const s = sapguiScreen("f4");
+    const close = normalizeAction({ do: "press", id: "btn[12]" });
+    const target = resolve(s, "btn[12]");
+    expect(target?.id).toBe("wnd[1]/tbar[0]/btn[12]");
+    const judged = sapguiAssess(s, close, target);
+    expect(judged.risk).toBe("navigate");
+    expect(decide(off, close, judged)).toEqual({ run: true });
+    const save = normalizeAction({ do: "press", id: "wnd[0]/tbar[0]/btn[11]" });
+    expect(decide(off, save, sapguiAssess(s, save, resolve(s, "wnd[0]/tbar[0]/btn[11]"))).run).toBe(false);
+  });
+  test("Web GUI: the value help's btnCLOSE; Save behind it stays refused", () => {
+    const view = [
+      "TRANSACTION MM02  PROGRAM SAPLMGMM  SCREEN 4004  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Change Material M-08 (Trading goods)"',
+      "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+      'wnd[0]/usr/ctxtMARA-MATKL  field  Material Group = "001"  (edit)',
+      'WINDOW wnd[1]  "Material Group (1)"',
+      "wnd[1]/shell/gridRESULT  grid  448 rows; columns: MATKL=Matl Group | WGBEZ=Material Group Desc.",
+      "  row 0: 001 | Metal processing",
+      "wnd[1]/shell/btnSEARCH  button  Find",
+      "wnd[1]/shell/tbar/btnCLOSE  button  Cancel",
+    ].join("\n");
+    // The hint takes the id as this view writes it.
+    expect(valueHelpNote({ do: "f4" }, view.split("\nWINDOW wnd[1]")[0] ?? "", view)).toBe(HINT("wnd[1]/shell/tbar/btnCLOSE"));
+    const close = normalizeAction({ do: "press", id: "wnd[1]/shell/tbar/btnCLOSE" });
+    const judged = webguiAssess(close, view, [], { language: "EN" });
+    expect(judged.risk).not.toBe("commit");
+    expect(decide(off, close, judged)).toEqual({ run: true });
+    const save = normalizeAction({ do: "press", id: "wnd[0]/tbar[0]/btn[11]" });
+    expect(decide(off, save, webguiAssess(save, view, [], { language: "EN" })).run).toBe(false);
+  });
+  test("Fiori: the value help dialog's Cancel; a Save of the page stays refused", () => {
+    const dialog = { dialog: { type: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Company Code", text: "" } };
+    const cancel: ControlFacts = { type: "sap.m.Button", id: "app---S1--valueHelpDialog-cancel", text: "Cancel", buttonType: "Default", ...dialog };
+    const close = normalizeAction({ do: "press", id: "valueHelpDialog-cancel" });
+    const judged = fioriAssess(close, cancel, { language: "en-US" });
+    expect(judged.risk).not.toBe("commit");
+    expect(decide(off, close, judged, false, "fiori")).toEqual({ run: true });
+    const save: ControlFacts = { type: "sap.m.Button", id: "app---S1--save", text: "Save", buttonType: "Emphasized", inFooter: true };
+    const press = normalizeAction({ do: "press", id: "save" });
+    expect(decide(off, press, fioriAssess(press, save, { language: "en-US" }), false, "fiori").run).toBe(false);
   });
 });
 
