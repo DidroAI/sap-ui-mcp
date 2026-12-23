@@ -83,7 +83,13 @@ describe("a person's recording has a SAP GUI host of its own", () => {
     expect(recPid).not.toBe(mainPid);
     // The person works in ses[0]; the agent's report in ses[1] runs past its time limit.
     appendFileSync(join(dir, file), 'session.findById("wnd[0]/tbar[0]/okcd").text = "/nza03"\r\nsession.findById("wnd[0]").sendVKey 0\r\nsession.findById("wnd[0]").sendVKey 0\r\n');
-    await expect(d1.act({ do: "key", key: 8, timeout: 0.3 })).rejects.toThrow("did not answer");
+    // Not left to the test's time limit: what the shared host answered is said when the timeout does not come.
+    const acted = d1.act({ do: "key", key: 8, timeout: 0.3 }).then(
+      () => "answered",
+      (e: Error) => e.message,
+    );
+    const late = new Promise<string>((r) => setTimeout(() => r(`no answer after 10 s; the shared host answered: ${main.ops().map((o) => `${o.op} ${o.session ?? ""} ${o.ms} ms`).join(", ")}`), 10_000).unref?.());
+    expect(await Promise.race([acted, late])).toContain("did not answer");
     expect(await gone(mainPid)).toBe(true);
     expect(alive(recPid)).toBe(true);
     const { test: t } = await recorder.stop();
