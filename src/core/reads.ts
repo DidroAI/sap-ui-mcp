@@ -529,39 +529,31 @@ export function startScreenNote(action: { do: string }, before: string, view: st
   return 'this is SAP\'s start screen, not SAP Easy Access: {"do":"okcode","value":"/nSMEN"} opens Easy Access';
 }
 
-/** The popup in front of a view: SAP GUI's, Web GUI's or Web Dynpro's last popup window, else a Fiori view's last POPUP. */
-function frontPopup(view: string): { head: string; lines: string[]; fiori: boolean } | undefined {
+/**
+ * The popup window in front of a SAP GUI or Web GUI view: the view's last window, when it is `wnd[1]` or above.
+ * No other surface's popup. Web Dynpro's (`WINDOW popup1`) names a button without a stable id by its place:
+ * `popup1/btn[12]` is its 13th such button, whatever it does, and no F12 (webdynpro/view.ts wdaIds; review of #339).
+ * A Fiori view's POPUP: the answer says already that the page behind it waits until it is closed (views.ts
+ * fioriPopupFirst), and its Cancel is a line of the popup.
+ */
+function frontPopup(view: string): { head: string; lines: string[] } | undefined {
   const lines = view.split("\n");
-  const wnd = lines.findLastIndex((l) => /^WINDOW (?:wnd\[[1-9]\d*\]|popup\d+) /.test(l));
-  if (wnd >= 0) {
-    const end = lines.findIndex((l, i) => i > wnd && l.startsWith("WINDOW "));
-    return { head: lines[wnd] ?? "", lines: lines.slice(wnd + 1, end < 0 ? undefined : end), fiori: false };
-  }
-  const at = lines.findLastIndex((l) => l.startsWith("POPUP "));
-  if (at < 0) return undefined;
-  const end = lines.findIndex((l, i) => i > at && !l.startsWith(" "));
-  return { head: lines[at] ?? "", lines: lines.slice(at + 1, end < 0 ? undefined : end), fiori: true };
+  const at = lines.findLastIndex((l) => l.startsWith("WINDOW "));
+  if (at < 0 || !/^WINDOW wnd\[[1-9]\d*\] /.test(lines[at] ?? "")) return undefined;
+  return { head: lines[at] ?? "", lines: lines.slice(at + 1) };
 }
 
 /**
- * The control that closes a popup without taking anything, by the id the view writes for it. SAP GUI and Web GUI:
- * the popup's F12 (btn[12], in any logon language), or the Cancel of a Web GUI value help's own toolbar (btnCLOSE).
- * Fiori: a dialog's button whose id ends in "cancel", or that says Cancel or Close; a popover has none (it closes
- * when the agent acts elsewhere). undefined when the popup shows none: SAP's own message ("Information", Continue).
+ * The control that closes a SAP GUI or Web GUI popup without taking anything, by the id the view writes for it: the
+ * popup's F12 (btn[12], in any logon language: there `btn[N]` is the function key N), or the Cancel of a Web GUI
+ * value help's own toolbar (btnCLOSE). undefined when the popup shows none (SAP's own message: "Information",
+ * Continue), or shows it greyed out.
  */
-function popupCancel(p: { head: string; lines: string[]; fiori: boolean }): string | undefined {
-  if (p.fiori) {
-    if (!/^POPUP \w*Dialog\b/.test(p.head)) return undefined;
-    for (const l of p.lines) {
-      const id = /^\s+\w*Button #(\S+)/.exec(l)?.[1];
-      if (id && (/cancel(?:btn|button)?$/i.test(id) || /"(?:Cancel|Close)"$/.test(l))) return id;
-    }
-    return undefined;
-  }
+function popupCancel(popup: string[]): string | undefined {
   // Not one SAP shows greyed out: a button line's "(greyed out: ...)", a toolbar entry's "Cancel {btn[12]} (F12) (greyed out)".
-  const line = /^(\S*(?:btn\[12\]|btnCLOSE)) {2}button {2}(?!.*\(greyed out\b)/;
+  const line = /^((?:\S*\/)?(?:btn\[12\]|btnCLOSE)) {2}button {2}(?!.*\(greyed out\b)/;
   const entry = /\{((?:wnd\[\d+\]\/)?(?:tbar\[0\]\/)?(?:btn\[12\]|btnCLOSE))\}((?: \([^()]*\))*)/;
-  for (const l of p.lines) {
+  for (const l of popup) {
     const own = line.exec(l)?.[1];
     if (own) return own;
     const m = /^\S+ {2}toolbar {2}/.test(l) ? entry.exec(l) : null;
@@ -571,18 +563,30 @@ function popupCancel(p: { head: string; lines: string[]; fiori: boolean }): stri
 }
 
 /**
- * After an f4 that left its popup open in front (a hit list, a search form, a Fiori value help dialog): how to go on,
- * for the f4's line. 0.9.0 field test: 13 of 15 "behind a popup" failures came right after the agent's own f4; it
- * had read the values and sent its next step to the window behind. The server closes nothing itself (that changes
- * the screen): the line names the call that does. "" when the f4 opened no popup, or one that has no Cancel.
+ * A Web GUI value help's OK (btnCOPY) that SAP shows greyed out: the hit list takes no row, as SAP draws it when the
+ * field it was opened for takes no input (webgui/popups.ts showOnlyHint; WE20, FB03, SM59, SE38's attributes). The
+ * compact view names it in the window's "greyed out (...)" line, the full view on its own line.
+ */
+const COPY_GREYED = /^greyed out \(.*[{/]btnCOPY\}|^(?:\S*\/)?btnCOPY {2}button {2}.*\(greyed out\b|[{/]btnCOPY\} \(greyed out\)/;
+
+/**
+ * After an f4 that left its popup open in front (SAP GUI and Web GUI: a hit list, a search form, a calendar): how to
+ * go on, for the f4's line. 0.9.0 field test: 13 of 15 "behind a popup" failures came right after the agent's own
+ * f4; it had read the values and sent its next step to the window behind. 9 of them were on SAP GUI and Web GUI,
+ * where the answer said nothing of it; the 4 on Fiori had the answer's own line (frontPopup). The server closes
+ * nothing itself (that changes the screen): the line names the call that does. A hit list that takes no row is not
+ * said to take one (5 such answers in the field test; after two of them the agent chose a row: one call failed, one
+ * did nothing). "" when the f4 opened no popup, or one that has no Cancel.
  * `before`: the screen the f4 ran on; `view`: the screen of the answer.
  */
 export function valueHelpNote(action: { do: string }, before: string, view: string): string {
   if (action.do !== "f4") return "";
   const popup = frontPopup(view);
   if (!popup || popup.head === frontPopup(before)?.head) return "";
-  const close = popupCancel(popup);
+  const close = popupCancel(popup.lines);
   if (!close) return "";
-  const rows = popup.lines.some((l) => (popup.fiori ? /^\s+(?:\w*Table|\w*List|Tree\w*) #/.test(l) : /^\S+ {2}(?:list|grid|table|tree) {2}/.test(l)));
-  return `its popup stays open: choose ${rows ? "a row " : ""}in it, or close it before any step behind it: {"do":"press","id":${JSON.stringify(close)}}`;
+  const call = `close it before any step behind it: {"do":"press","id":${JSON.stringify(close)}}`;
+  const rows = popup.lines.some((l) => /^\S+ {2}(?:list|grid|table|tree) {2}/.test(l));
+  if (rows && popup.lines.some((l) => COPY_GREYED.test(l))) return `its popup stays open and only shows values (its OK is greyed out, SAP takes no row): ${call}`;
+  return `its popup stays open: choose ${rows ? "a row " : ""}in it, or ${call}`;
 }

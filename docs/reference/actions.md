@@ -327,10 +327,12 @@ one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
 
 The value help is a popup, and it stays open until a value is chosen or it
-is closed: nothing on the screen behind it runs until then. The answer to
-the `f4` names the call that closes it (`{"do":"press","id":"btn[12]"}`,
-`btnCLOSE` in a Web GUI value help, a Fiori dialog's Cancel). The server
-does not close it by itself.
+is closed: nothing on the screen behind it runs until then. On SAP GUI and
+Web GUI, the answer to the `f4` names the call that closes it
+(`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
+says so when the value help only shows values and takes no row. On Fiori,
+the answer shows the dialog with its Cancel, and one line for the page
+behind it. The server does not close a value help by itself.
 
 On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
 the entries), and `select` with `value` or `key` is its `combo` with that

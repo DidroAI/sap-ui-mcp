@@ -1,12 +1,13 @@
 /**
- * After an f4 that leaves its value help open, the answer says how to go on: choose in it, or close it with the call
- * it names. Nothing is closed by the server (that would change the screen).
+ * After an f4 that leaves its value help open on SAP GUI or Web GUI, the answer says how to go on: choose in it, or
+ * close it with the call it names. Nothing is closed by the server (that would change the screen).
  *
  * 0.9.0 field test (2026-12-23): 13 of the 15 "behind a popup" failures came right after the agent's own f4 (9 of 14
  * on M5). The agent read the values, then sent its next step to the window behind the value help: a tab of MM03
- * behind "MRP Controller", a second f4 on BD87, a tab of Post Incoming Payments behind "Company Code". 7 of the 13
- * next calls closed the value help with the control the hint now names (btn[12], btnCLOSE, #cancel) and sent the step
- * again; the others chose a row or searched in it. All 13 f4 answers would have carried the hint.
+ * behind "MRP Controller", a second f4 on BD87, a tab of Post Incoming Payments behind "Company Code". 9 of the 13
+ * were on SAP GUI and Web GUI, where the answer said nothing of it: those answers carry the hint. The 4 on Fiori had
+ * the answer's own line ("close the popup to work on it") and acted behind the dialog all the same: no second line
+ * there. Nor on Web Dynpro, whose `popup1/btn[12]` is no F12 (review of #339).
  * Synthetic views in the shapes of those answers.
  */
 import { describe, expect, test } from "bun:test";
@@ -18,11 +19,13 @@ import { compact } from "../../src/core/compact.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { valueHelpNote } from "../../src/core/reads.js";
 import type { SurfaceName } from "../../src/core/types.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { assess as sapguiAssess } from "../../src/sapgui/assess.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { createServer } from "../../src/server.js";
+import { assessWda } from "../../src/webdynpro/assess.js";
+import type { WdaFacts } from "../../src/webdynpro/facts.js";
+import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
+import { wdaView } from "../../src/webdynpro/view.js";
 import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { screen as sapguiScreen } from "../sapgui/fixtures.js";
@@ -63,8 +66,14 @@ const BD87_HELP = [
   "shell  toolbar  Find {btnSEARCH}, Cancel {btnCLOSE}",
 ].join("\n");
 
-/** Post Incoming Payments (Fiori): the value help dialog of the company code. */
-const PAY = ["FIORI  Customer-postPayment  system XYZ/100  user TESTER", "PAGE Post Incoming Payments (#Customer-postPayment)", '  Input #companyInput-input "Company Code": (f4)', '  IconTabFilter #tabOnAccount "Post on Account"'].join("\n");
+/** Post Incoming Payments (Fiori): the value help dialog of the company code, over a page of ten lines. */
+const PAY = [
+  "FIORI  Customer-postPayment  system XYZ/100  user TESTER",
+  "PAGE Post Incoming Payments (#Customer-postPayment)",
+  '  Input #companyInput-input "Company Code": (f4)',
+  '  IconTabFilter #tabOnAccount "Post on Account"',
+  ...Array.from({ length: 8 }, (_, i) => `  Input #field${i} "Field ${i}":`),
+].join("\n");
 const PAY_HELP = [
   PAY,
   'POPUP ValueHelpDialog #valueHelpDialog "Company Code": "Company Code"',
@@ -78,7 +87,33 @@ const PAY_HELP = [
   '    Button #cancel "Company Code": "Cancel"',
 ].join("\n");
 
-const HINT = (close: string) => `its popup stays open: choose a row in it, or close it before any step behind it: {"do":"press","id":"${close}"}`;
+/** WE20 (Web GUI): the value help of a field that takes no input, as the compact view writes it. SAP greys its OK out. */
+const WE20 = ["TRANSACTION WE20  PROGRAM SAPMSEDIPARTNER  SCREEN 100  SYSTEM XYZ (100)  USER TESTER", 'WINDOW wnd[0]  "Partner profiles"', 'ctxtVEDI_TDPP1-PARTYP  field  Partner Type = "LS"  (read-only)  (f4)'].join("\n");
+const WE20_HELP = [
+  WE20,
+  'WINDOW wnd[1]  "Partner Type (1)"',
+  'critcol  tab  Restrictions  (closed: "select" opens it and shows its fields)',
+  "gridRESULT  grid  7 rows; rows can be selected; columns: RCVPRT=Partn.Type | DESCRP=Description",
+  "  row 0 (selected): B | Bank",
+  "  row 5: LS | Logical system",
+  "btnADDFAV  button  Insert in Personal List",
+  "greyed out (SAP does not offer these now): Personal Value List {btnFAVGLOB}, Copy {btnCOPY}",
+  "shell  toolbar  Find {btnSEARCH}, Cancel {btnCLOSE}",
+].join("\n");
+
+const CLOSE = (close: string) => `close it before any step behind it: {"do":"press","id":"${close}"}`;
+const HINT = (close: string) => `its popup stays open: choose a row in it, or ${CLOSE(close)}`;
+/** For a hit list that takes no row. */
+const SHOWS = (close: string) => `its popup stays open and only shows values (its OK is greyed out, SAP takes no row): ${CLOSE(close)}`;
+
+/** A Web Dynpro app whose popup's buttons have no stable id: the view names each by its place (webdynpro/view.ts wdaIds). */
+const WDA_FACTS: WdaFacts = { wda: true, app: "/ZTEST/ORDER", config: "/ZTEST/ORDER", title: "Change Test Order 4711", language: "EN", client: "100", system: "", logon: false };
+const wdaButton = (label: string): WdaControl => ({ sid: "", dom: `WD${label}`, kind: "button", label, states: [] });
+const WDA_MAIN = { name: "main", title: "", controls: [{ sid: "f.v:form.inp_carrier", dom: "WD02", kind: "field", label: "Carrier", value: "", states: ["edit", "f4"] } as WdaControl] };
+const wdaPage = (labels: string[]): WdaPage => ({ ms: 1, windows: [WDA_MAIN, { name: "popup1", title: "Carrier: Search", controls: labels.map(wdaButton) }] }) as WdaPage;
+/** 15 buttons: the 13th, `popup1/btn[12]`, deletes; Cancel is `popup1/btn[14]`. */
+const WDA_MANY = wdaPage(["Start Search", "Reset", "Settings", "Export", "Filter", "First", "Previous", "Next", "Last", "Select All", "Deselect All", "Sort", "Delete Entry", "OK", "Cancel"]);
+const WDA_SCREEN = wdaView(WDA_FACTS, { ms: 1, windows: [WDA_MAIN] } as WdaPage);
 
 describe("valueHelpNote: what an f4 answer adds when its value help stays open", () => {
   const f4 = { do: "f4" };
@@ -91,9 +126,42 @@ describe("valueHelpNote: what an f4 answer adds when its value help stays open",
     // A search form has no rows yet.
     expect(valueHelpNote(f4, BD87_HELP, nested)).toBe('its popup stays open: choose in it, or close it before any step behind it: {"do":"press","id":"wnd[2]/btnCLOSE"}');
   });
-  test("Fiori value help dialog: its Cancel button", () => {
-    expect(valueHelpNote(f4, PAY, PAY_HELP)).toBe(HINT("cancel"));
-    expect(valueHelpNote(f4, PAY, PAY_HELP.replace('Button #cancel "Company Code": "Cancel"', 'Button #valueHelpDialog-cancel "Abbrechen"'))).toBe(HINT("valueHelpDialog-cancel"));
+  test("a Web GUI value help that takes no row (its OK greyed out) is not said to take one", () => {
+    // WE20, FB03, SM59 and SE38's attributes in the field test: 5 answers. After two of them the agent chose a row:
+    // one call failed ("key Enter was not sent ... btnCOPY, which is greyed out"), one did nothing ("SAP takes no
+    // row from it").
+    expect(valueHelpNote(f4, WE20, WE20_HELP)).toBe(SHOWS("btnCLOSE"));
+    expect(valueHelpNote(f4, WE20, WE20_HELP.replace("Personal Value List {btnFAVGLOB}, Copy {btnCOPY}", "OK {btnCOPY}"))).toBe(SHOWS("btnCLOSE"));
+    // The full view writes the OK on its own line.
+    const full = [WE20, 'WINDOW wnd[1]  "Partner Type (1)"', "wnd[1]/shell/gridRESULT  grid  7 rows; columns: RCVPRT=Partn.Type", "  row 0: B", "wnd[1]/shell/gridRESULT/tbar/btnCOPY  button  Copy  (greyed out: SAP does not offer it now)", "wnd[1]/shell/tbar/btnCLOSE  button  Cancel"].join("\n");
+    expect(valueHelpNote(f4, WE20, full)).toBe(SHOWS("wnd[1]/shell/tbar/btnCLOSE"));
+    // An OK that SAP offers, and another button greyed out: a row can be chosen.
+    expect(valueHelpNote(f4, WE20, WE20_HELP.replace(", Copy {btnCOPY}", "").replace("btnADDFAV  button  Insert in Personal List", "btnCOPY  button  Copy"))).toBe(HINT("btnCLOSE"));
+    expect(valueHelpNote(f4, WE20, full.replace("  (greyed out: SAP does not offer it now)", ""))).toBe(HINT("wnd[1]/shell/tbar/btnCLOSE"));
+    // Another button whose name only starts so (ME53N's "Copy Hierarchy") is not the hit list's OK.
+    expect(valueHelpNote(f4, WE20, WE20_HELP.replace("{btnCOPY}", "{btnCOPYHIERARCHY}"))).toBe(HINT("btnCLOSE"));
+  });
+  test("Fiori: nothing, the answer has its own line for the page behind a dialog", () => {
+    expect(valueHelpNote(f4, PAY, PAY_HELP)).toBe("");
+    // A popover closes by itself when the agent acts elsewhere.
+    expect(valueHelpNote(f4, PAY, `${PAY}\nPOPUP Popover #pop "Available Values":\n  Table #t "Items": columns: Value\n  Button #close "Close"`)).toBe("");
+  });
+  test("Web Dynpro: nothing, a popup's btn[12] is its 13th button without a stable id and no F12", () => {
+    const many = wdaView(WDA_FACTS, WDA_MANY);
+    expect(many).toContain('WINDOW popup1  "Carrier: Search"');
+    expect(many).toContain("popup1/btn[12]  button  Delete Entry");
+    expect(many).toContain("popup1/btn[14]  button  Cancel");
+    expect(valueHelpNote(f4, WDA_SCREEN, many)).toBe("");
+    // The usual value help of Web Dynpro (OK, Cancel), and one whose Cancel has a stable id.
+    expect(valueHelpNote(f4, WDA_SCREEN, wdaView(WDA_FACTS, wdaPage(["OK", "Cancel"])))).toBe("");
+    expect(valueHelpNote(f4, WDA_SCREEN, `${WDA_SCREEN}\nWINDOW popup1  "Carrier: Search"\nbtn_ok  button  OK\nbtnCLOSE  button  Cancel`)).toBe("");
+  });
+  test("only the window in front, and only its own F12 or btnCLOSE", () => {
+    // A Web GUI message above the SAP screen is in front of the value help: nothing of the value help takes a press.
+    expect(valueHelpNote(f4, MM03, `${MM03_HELP}\nWINDOW browser  "Message"  (a Web GUI message above the SAP screen; the SAP screen does not react until it is closed)`)).toBe("");
+    // An id that only ends in those letters is another control.
+    expect(valueHelpNote(f4, MM03, MM03_HELP.replace("btn[12]  button  Cancel (F12)", "usr/subbtn[12]  button  Delete"))).toBe("");
+    expect(valueHelpNote(f4, BD87, BD87_HELP.replace("shell  toolbar  Find {btnSEARCH}, Cancel {btnCLOSE}", "usr/xbtnCLOSE  button  Close Period"))).toBe("");
   });
   test("the SAP GUI reader's own view of a hit list (the f4 fixture), compact and full", () => {
     const full = readFileSync(new URL("../sapgui/fixtures/expected/f4.txt", import.meta.url), "utf8").replace(/\n$/, "");
@@ -107,13 +175,11 @@ describe("valueHelpNote: what an f4 answer adds when its value help stays open",
     const full = MM03_HELP.replace("btn[12]  button  Cancel (F12)", "wnd[1]/tbar[0]/btn[12]  button  Cancel   (F12)");
     expect(valueHelpNote(f4, MM03, full)).toBe(HINT("wnd[1]/tbar[0]/btn[12]"));
   });
-  test("nothing to say: no popup, the popup from before, one without a Cancel, a Fiori popover, another action", () => {
+  test("nothing to say: no popup, the popup from before, one without a Cancel, another action", () => {
     expect(valueHelpNote(f4, MM03, MM03)).toBe("");
     expect(valueHelpNote(f4, MM03_HELP, MM03_HELP)).toBe("");
     // SAP's answer to the f4 ("Information", Continue only): no value help, and its own text says what it is.
     expect(valueHelpNote(f4, MM03, `${MM03}\nWINDOW wnd[1]  "Information"\ntxtMESSTXT1  field   = "No values found"  (read-only)\nbtn[0]  button  Continue (Enter)`)).toBe("");
-    // A popover closes by itself when the agent acts elsewhere.
-    expect(valueHelpNote(f4, PAY, `${PAY}\nPOPUP Popover #pop "Available Values":\n  Table #t "Items": columns: Value\n  Button #close "Close"`)).toBe("");
     expect(valueHelpNote({ do: "press" }, MM03, MM03_HELP)).toBe("");
     // A Cancel SAP shows greyed out is not offered.
     expect(valueHelpNote(f4, BD87, BD87_HELP.replace("Cancel {btnCLOSE}", "Cancel {btnCLOSE} (greyed out)"))).toBe("");
@@ -157,16 +223,15 @@ describe("the call the hint names runs with writes off, and a write on the same 
     const save = normalizeAction({ do: "press", id: "wnd[0]/tbar[0]/btn[11]" });
     expect(decide(off, save, webguiAssess(save, view, [], { language: "EN" })).run).toBe(false);
   });
-  test("Fiori: the value help dialog's Cancel; a Save of the page stays refused", () => {
-    const dialog = { dialog: { type: "sap.ui.comp.valuehelpdialog.ValueHelpDialog", title: "Company Code", text: "" } };
-    const cancel: ControlFacts = { type: "sap.m.Button", id: "app---S1--valueHelpDialog-cancel", text: "Cancel", buttonType: "Default", ...dialog };
-    const close = normalizeAction({ do: "press", id: "valueHelpDialog-cancel" });
-    const judged = fioriAssess(close, cancel, { language: "en-US" });
-    expect(judged.risk).not.toBe("commit");
-    expect(decide(off, close, judged, false, "fiori")).toEqual({ run: true });
-    const save: ControlFacts = { type: "sap.m.Button", id: "app---S1--save", text: "Save", buttonType: "Emphasized", inFooter: true };
-    const press = normalizeAction({ do: "press", id: "save" });
-    expect(decide(off, press, fioriAssess(press, save, { language: "en-US" }), false, "fiori").run).toBe(false);
+  test("Web Dynpro: the button the F12 rule would name is a write by its judge, so no hint names it", () => {
+    // Review of #339: the hint named popup1/btn[12] ("Delete Entry"). With writes on that press runs; with writes off
+    // it is refused, a failed call the hint caused.
+    const press = normalizeAction({ do: "press", id: "popup1/btn[12]" });
+    const judged = assessWda(press, WDA_MANY, {});
+    expect(judged.risk).toBe("commit");
+    expect(decide(off, press, judged, false, "webdynpro").run).toBe(false);
+    expect(decide(policyFromEnv({ SAP_WRITE: "on" }), press, judged, false, "webdynpro")).toEqual({ run: true });
+    expect(valueHelpNote({ do: "f4" }, WDA_SCREEN, wdaView(WDA_FACTS, WDA_MANY))).toBe("");
   });
 });
 
@@ -219,11 +284,38 @@ describe("sap_act f4: the answer names how to close the value help it left open"
     expect(r.text).toContain(`f4 ctxtSX_STATU-LOW (${HINT("btnCLOSE")})`);
   });
 
-  test("Fiori: the dialog's Cancel", async () => {
+  test("a value help that takes no row: the hint does not say to choose one", async () => {
+    const { surface, call } = await serve("webgui");
+    session(surface, { id: "w1", transaction: "WE20" }, WE20, WE20_HELP, "btnCLOSE");
+    const r = await call({ actions: [{ do: "f4", id: "ctxtVEDI_TDPP1-PARTYP" }] });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain(`1. f4 ctxtVEDI_TDPP1-PARTYP (${SHOWS("btnCLOSE")})`);
+    expect(r.text).not.toContain("choose");
+  });
+
+  test("Fiori: the answer says once that the page waits for the dialog, in its own line", async () => {
     const { surface, call } = await serve("fiori");
     session(surface, { id: "f1", transaction: "Customer-postPayment" }, PAY, PAY_HELP, "cancel");
-    const r = await call({ actions: [{ do: "f4", id: "companyInput-input" }] });
-    expect(r.text).toContain(`1. f4 companyInput-input (${HINT("cancel")})`);
+    for (const args of [{ actions: [{ do: "f4", id: "companyInput-input" }] }, { do: "f4", id: "companyInput-input" }]) {
+      const r = await call(args);
+      expect(r.isError).toBeFalsy();
+      expect(r.text).toContain("f4 companyInput-input\n");
+      expect(r.text).toContain("(the page behind the popup: 10 lines, not repeated here; close the popup to work on it)");
+      expect(r.text.match(/close/g)).toHaveLength(1);
+      expect(r.text).not.toContain("stays open");
+      await call({ do: "press", id: "cancel" });
+    }
+  });
+
+  test("Web Dynpro: no hint, whatever the popup's buttons are numbered", async () => {
+    const { surface, call } = await serve("webdynpro", { SAP_WRITE: "on" });
+    session(surface, { id: "d1", transaction: "/ZTEST/ORDER" }, WDA_SCREEN, wdaView(WDA_FACTS, WDA_MANY), "btn[14]");
+    const r = await call({ actions: [{ do: "f4", id: "inp_carrier" }] });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain("popup1/btn[12]  button  Delete Entry");
+    expect(r.text).toContain("1. f4 inp_carrier\n");
+    expect(r.text).not.toContain("stays open");
+    expect(r.text).not.toContain('"id":"popup1/btn[12]"');
   });
 
   test("a batch that chose a row, closed the value help, or went on in it, gets no hint", async () => {
