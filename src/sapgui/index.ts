@@ -49,6 +49,27 @@ const PREFIX = "sapgui:";
 const ARM_MS = 5000;
 /** How long a screen read may serve the step that follows it (assess, then act). */
 const FRESH_MS = 1500;
+/**
+ * How long a screen read may serve a look (the check right before an action, a read step of a batch): only with
+ * nothing sent since, and SAP GUI saying the same screen then (sameScreen).
+ */
+const SAME_MS = 300;
+
+/** Leading zeros aside: "0100" and "100" are one screen number. */
+const screenNumber = (n: string | undefined) => (n ?? "").replace(/^0+(?=\d)/, "");
+
+/**
+ * Whether the session's facts, read now (op "info": cheap, no walk of the controls), say the screen `read` shows:
+ * not busy, no box that blocks it, the same transaction, program, screen number, active window and windows with
+ * their titles. A popup in front, another dynpro, a busy session: not the same.
+ */
+export function sameScreen(facts: SessionFacts, read: Screen): boolean {
+  if (facts.busy || blockingBox(facts.boxes, facts.connectionString, facts.windows)) return false;
+  if ((facts.transaction ?? "") !== (read.transaction ?? "") || (facts.program ?? "") !== (read.program ?? "")) return false;
+  if (screenNumber(facts.screen) !== screenNumber(read.screen) || (facts.activeWindow ?? "wnd[0]") !== (read.activeWindow ?? "wnd[0]")) return false;
+  const now = facts.windows ?? [];
+  return now.length === read.windows.length && now.every((w, i) => w.id === read.windows[i]?.id && w.title === read.windows[i]?.title);
+}
 /** A step in SAP can run long (a report, a large list): actions get more time than reads. */
 const ACT_MS = 180_000;
 
@@ -401,8 +422,13 @@ export function typed(screen: Screen, action: Record<string, unknown>): Screen |
 class SapguiDriver implements Driver {
   info: SessionInfo;
   private sid: string;
-  /** The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between). */
-  private last: { at: number; screen: Screen; typed?: boolean } | undefined;
+  /**
+   * The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between);
+   * `sent`: the count of steps sent to SAP GUI before it was read.
+   */
+  private last: { at: number; screen: Screen; typed?: boolean; sent: number } | undefined;
+  /** Every step sent to SAP GUI (send: an action, a scroll, a debugger step), answered or not: a read before one is old. */
+  private sent = 0;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
   private treeFrom: Record<string, number> = {};
   /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
@@ -655,6 +681,8 @@ class SapguiDriver implements Driver {
   private async send<T>(action: Record<string, unknown>, timeoutMs: number, server = true): Promise<T> {
     this.notRecorded();
     if (this.blocked) throw new ActionError(blockedText(this.blocked));
+    // Counted before it goes: one that fails or times out may still have reached SAP GUI.
+    this.sent++;
     // The host's answer carries the boxes it found right after the step (ps/host-lib.ps1, op "act").
     const r = await this.ask<T & Pick<Screen, "boxes" | "connectionString">>("act", { action }, timeoutMs);
     if (!server) return r;
@@ -666,10 +694,11 @@ class SapguiDriver implements Driver {
   private async screen(reuse = false): Promise<Screen> {
     if (reuse && this.last && Date.now() - this.last.at < FRESH_MS) return this.last.screen;
     const paged = Object.keys(this.treeFrom).length > 0;
+    const sent = this.sent;
     const screen = listsOnly(await this.ask<Screen>("screen", paged ? { treeFrom: this.treeFrom } : {}));
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
-    this.last = { at: Date.now(), screen };
+    this.last = { at: Date.now(), screen, sent };
     this.blocked = blockingBox(screen.boxes, screen.connectionString, screen.windows);
     const armed = this.armed !== undefined && Date.now() - this.armed <= ARM_MS;
     this.armed = undefined;
@@ -749,10 +778,28 @@ class SapguiDriver implements Driver {
     return hostTiming(this.host.ops?.(since).filter((o) => o.session === this.sid) ?? []);
   }
 
-  async look(options: LookOptions): Promise<string> {
+  /**
+   * The screen for a look: the last read when it is under SAME_MS old, nothing was sent since, and SAP GUI says the
+   * same screen now (one "info", no walk of the controls); else a new read. The check right before an action
+   * (server.ts actAsJudged) and a batch's read steps come ms after a read: each read walks every control over COM.
+   */
+  private async lookScreen(): Promise<Screen> {
+    const last = this.last;
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
+    if (last?.typed === true) return this.screen(true);
+    if (last && last.sent === this.sent && Date.now() - last.at < SAME_MS && !this.blocked && !isDebugger(last.screen)) {
+      const facts = await this.ask<SessionFacts>("info").catch(() => undefined);
+      if (facts && this.last === last && this.sent === last.sent && sameScreen(facts, last.screen)) {
+        if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
+        return last.screen;
+      }
+    }
+    return this.screen();
+  }
+
+  async look(options: LookOptions): Promise<string> {
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
-    const screen = await this.screen(this.last?.typed === true).catch((e: unknown) => {
+    const screen = await this.lookScreen().catch((e: unknown) => {
       if (!options.id && e instanceof ActionError && this.debug.idle.has(this.sid)) return e.message;
       throw e;
     });
@@ -1322,7 +1369,7 @@ class SapguiDriver implements Driver {
     await this.watched(this.send(action, timeoutMs, !local));
     if (arm) this.armed = Date.now();
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
-    if (local) this.last = { at: Date.now(), screen: local, typed: true };
+    if (local) this.last = { at: Date.now(), screen: local, typed: true, sent: this.sent };
     return note;
   }
 

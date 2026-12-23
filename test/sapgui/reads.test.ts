@@ -4,9 +4,16 @@
  * Synthetic screens: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { policyFromEnv } from "../../src/core/guard.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
+import { createServer } from "../../src/server.js";
+import { tempDirs } from "../helpers/tmp.js";
+
+const tmp = tempDirs();
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
 const SID = "sapgui:/app/con[0]/ses[0]";
@@ -120,5 +127,213 @@ describe("a read of rows sends and reads only what it needs (F3)", () => {
     const more = await d.look({ id: "tblZT", rows: { from: 2, to: 3 }, compact: true });
     expect(log.join(" ")).toBe("screen act:scroll(2) screen act:scroll(0)");
     expect(more.split("\n").filter((l) => l.startsWith("  row "))).toEqual(["  row 2: Item=30", "  row 3: Item=40"]);
+  });
+});
+
+/**
+ * A session's screen 100 <-> 200 on Enter. `then` runs once after the next screen read: what SAP (or a person) does
+ * between the judge's read and the act. Info answers as the host's Session-Facts does, from the same state.
+ */
+function world() {
+  const s = { screen: "100", popup: false, busy: false, fail: false, title: "" };
+  const log: string[] = [];
+  let then: (() => void) | undefined;
+  const windows = () => [{ id: "wnd[0]", title: s.title || `Screen ${s.screen}` }, ...(s.popup ? [{ id: "wnd[1]", title: "Information" }] : [])];
+  const scr = (): Screen => ({
+    transaction: "ZT",
+    program: "ZPROG",
+    screen: s.screen,
+    system: "ABA",
+    client: "800",
+    language: "EN",
+    activeWindow: s.popup ? "wnd[1]" : "wnd[0]",
+    windows: [
+      {
+        ...windows()[0]!,
+        controls: [
+          ctl("wnd[0]/tbar[0]/okcd", "GuiOkCodeField", "", { changeable: true }),
+          ctl("wnd[0]/usr/ctxtZF-A", "GuiCTextField", "1", { label: "Field A", changeable: true }),
+          ctl("wnd[0]/sbar", "GuiStatusbar", "", { messageType: "" }),
+        ],
+      },
+      ...(s.popup ? [{ ...windows()[1]!, controls: [ctl("wnd[1]/usr/txtMESSAGE", "GuiTextField", "Credit limit exceeded"), ctl("wnd[1]/tbar[0]/btn[0]", "GuiButton", "", { tip: "Continue   (Enter)" })] }] : []),
+    ],
+  });
+  const host: Transport = {
+    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+      if (op === "act") {
+        const a = params.action as Record<string, unknown>;
+        log.push(`act:${String(a.do)}`);
+        if (s.fail) throw new HostError("NOT_FOUND: the control could not be found by id");
+        if (a.do === "key") s.screen = s.screen === "100" ? "200" : "100";
+        return { done: true } as T;
+      }
+      log.push(op);
+      if (op === "screen") {
+        const r = scr();
+        const t = then;
+        then = undefined;
+        t?.();
+        return r as T;
+      }
+      if (op === "info") return { id: "/app/con[0]/ses[0]", busy: s.busy, system: "ABA", client: "800", transaction: "ZT", program: "ZPROG", screen: s.screen, sessionNumber: 1, activeWindow: s.popup ? "wnd[1]" : "wnd[0]", windows: windows() } as T;
+      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: "ZT", sessionNumber: 1 }] }] } as T;
+      if (op === "describe") return { found: false } as T;
+      throw new HostError(`UNKNOWN_OP: ${op}`);
+    },
+    close() {},
+  };
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  return { s, log, surface, after: (f: () => void) => (then = f) };
+}
+
+async function serverOn(w: ReturnType<typeof world>) {
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [w.surface] });
+  const client = new Client({ name: "t", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    w.log.length = 0;
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    return { error: !!r.isError, text: r.content.map((c) => c.text).join("\n"), ops: [...w.log] };
+  };
+  return { call, close: () => client.close() };
+}
+const reads = (ops: string[]) => ops.filter((o) => o === "screen").length;
+/** The model's turn between two calls: longer than any reuse of a read. */
+const think = () => new Promise((r) => setTimeout(r, 350));
+
+describe("a read the server just took serves the next look, when nothing was sent since and SAP GUI says the same screen (F1)", () => {
+  test("key Enter after a look: 2 screen reads, not 3 (the judge's read serves the check before the act)", async () => {
+    const w = world();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    const r = await call("sap_act", { do: "key", key: "Enter" });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("SCREEN 200");
+    expect(reads(r.ops)).toBe(2);
+    expect(r.ops.indexOf("act:key")).toBeGreaterThan(r.ops.indexOf("screen"));
+    await close();
+  });
+
+  test("[key, look id]: 2 screen reads, not 5 (the read step and the check after it reuse the read after the key)", async () => {
+    const w = world();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    const r = await call("sap_act", { actions: [{ do: "key", key: "Enter" }, { do: "look", id: "ctxtZF-A" }] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain('ctxtZF-A  field  Field A = "1"');
+    expect(reads(r.ops)).toBe(2);
+    await close();
+  });
+
+  test("GUARD: a popup in front between the judge's read and the act: Not run, nothing sent", async () => {
+    const w = world();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    // Right after the judge's read: SAP (or a person) opens a popup.
+    w.after(() => (w.s.popup = true));
+    const r = await call("sap_act", { do: "key", key: "Enter" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Not run: the screen changed after it was judged");
+    expect(r.text).toContain("Credit limit exceeded");
+    expect(r.ops).not.toContain("act:key");
+    expect(w.s.screen).toBe("100");
+    await close();
+  });
+
+  test("GUARD: another screen number between the judge's read and the act: Not run, nothing sent", async () => {
+    const w = world();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    w.after(() => (w.s.screen = "300"));
+    const r = await call("sap_act", { do: "key", key: "Enter" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Not run: the screen changed after it was judged");
+    expect(r.ops).not.toContain("act:key");
+    expect(w.s.screen).toBe("300");
+    await close();
+  });
+
+  test("GUARD: with an agent's recording on, the screen moving after the judge's read still ends in Not run", async () => {
+    const w = world();
+    const dir = await tmp("sapgui-reads-rec-");
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [w.surface], record: { dir, auto: false, by: "test", pollMs: 5 }, recordTools: true });
+    const client = new Client({ name: "t", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const started = (await client.callTool({ name: "sap_record", arguments: { op: "start", name: "moving" } })) as { isError?: boolean };
+    expect(started.isError).toBeFalsy();
+    await think();
+    w.after(() => (w.s.screen = "300"));
+    w.log.length = 0;
+    const r = (await client.callTool({ name: "sap_act", arguments: { do: "key", key: "Enter" } })) as { isError?: boolean; content: { text: string }[] };
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toContain("Not run: the screen changed after it was judged");
+    expect(w.log).not.toContain("act:key");
+    await client.close();
+  });
+
+  test("a busy session: nothing is reused, the screen is read again", async () => {
+    const w = world();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    // Busy from right after the judge's read (the act still runs: this fake answers a busy session's act).
+    w.after(() => (w.s.busy = true));
+    const r = await call("sap_act", { do: "key", key: "Enter" });
+    const judged = r.ops.indexOf("screen");
+    expect(r.ops.slice(judged + 1, r.ops.indexOf("act:key"))).toContain("screen");
+    await close();
+  });
+});
+
+describe("SapguiDriver.look: when a read serves again", () => {
+  const open = (w: ReturnType<typeof world>) => w.surface.open({ id: SID, surface: "sapgui", where: "test" });
+  test("within 300 ms, nothing sent, the same screen: one info, no read", async () => {
+    const w = world();
+    const d = await open(w);
+    await d.look({ compact: true });
+    w.log.length = 0;
+    await d.look({ compact: true });
+    expect(w.log).toEqual(["info"]);
+  });
+  test("after a step was sent, or 300 ms on: read again", async () => {
+    const w = world();
+    const d = await open(w);
+    await d.look({ compact: true });
+    await d.act({ do: "key", key: 0 });
+    w.log.length = 0;
+    await d.look({ compact: true });
+    expect(w.log).toEqual(["screen"]);
+    await think();
+    w.log.length = 0;
+    await d.look({ compact: true });
+    expect(w.log).toEqual(["screen"]);
+  });
+  test("a step the host failed counts as sent: it may have reached SAP GUI", async () => {
+    const w = world();
+    const d = await open(w);
+    await d.look({ compact: true });
+    w.s.fail = true;
+    await expect(d.act({ do: "key", key: 0 })).rejects.toThrow();
+    w.log.length = 0;
+    await d.look({ compact: true });
+    expect(w.log).toEqual(["screen"]);
+  });
+  test("the same screen, but busy, or with another window title: read again", async () => {
+    for (const change of [(w: ReturnType<typeof world>) => (w.s.busy = true), (w: ReturnType<typeof world>) => (w.s.title = "Screen 100 (changed)")]) {
+      const w = world();
+      const d = await open(w);
+      await d.look({ compact: true });
+      change(w);
+      w.log.length = 0;
+      await d.look({ compact: true });
+      expect(w.log).toEqual(["info", "screen"]);
+    }
   });
 });
