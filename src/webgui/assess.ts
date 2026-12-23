@@ -342,6 +342,11 @@ function tableFirst(view: string, sid: string): number | undefined {
   return f < 0 ? 0 : Number.parseInt(inner.slice(f + 7), 10) || 0;
 }
 
+/** Does the view say table `sid` has a row selector ("rows can be selected")? */
+function tableSelectable(view: string, sid: string): boolean {
+  return view.split("\n").some((l) => l.startsWith(`${sid}  table  `) && l.includes("; rows can be selected"));
+}
+
 /** The window in front: the highest number. */
 const frontOf = (windows: ViewWindow[]): ViewWindow | undefined => windows.reduce<ViewWindow | undefined>((a, w) => (!a || w.number > a.number ? w : a), undefined);
 
@@ -393,7 +398,8 @@ export interface Meant {
  * - on a tree with "node", or with a "value" that names one node: a tree select of that node;
  * - click on a cell of a classic list: the press the reader gives it there;
  * - press or click on a field that takes input: the cursor in it (focus);
- * - check or click on a table control's cell that takes no input (a label, a read-only text): that row selected;
+ * - check or click on a table control's cell that takes no input (a label, a read-only text): that row selected; a
+ *   press too, where the table's rows can be selected;
  * - `wnd[N]/tbar[0]/btn[12]` on a value help without it: the value help's Cancel (btnCLOSE);
  * - a press, or a key, named by the text of the one button of the window in front that has it: that button pressed.
  * Any other action comes back as it is.
@@ -449,9 +455,12 @@ export function meantAction(view: string, action: Action): Meant {
   const noInput = c.kind === "label" || (c.kind === "field" && /\(read-only\)/.test(c.text));
   const first = isTableCell(c.id) ? tableFirst(view, parentId(c.id)) : undefined;
   const vrow = /\[\d+,(\d+)\]$/.exec(c.id)?.[1];
-  if ((a.do === "click" || a.do === "check") && !hasRow(a) && noInput && first !== undefined && vrow !== undefined) {
+  // A press too where the table's rows can be selected, as SAP GUI's pressMeant (it needs a row selector); elsewhere a
+  // press on a text of a table clicks it, as it always did.
+  const press = a.do === "press" && first !== undefined && tableSelectable(view, parentId(c.id));
+  if ((a.do === "click" || a.do === "check" || press) && !hasRow(a) && noInput && first !== undefined && vrow !== undefined) {
     const off = a.do === "check" && !wantsOn(a.value);
-    const note = a.do === "check" ? ` (the row of ${lastSegment(c.id)}, which is no checkbox)` : ` (the click on its cell ${c.id})`;
+    const note = a.do === "check" ? ` (the row of ${lastSegment(c.id)}, which is no checkbox)` : ` (the ${a.do} on its cell ${c.id})`;
     return as({ do: "select", id: parentId(c.id), row: first + Number(vrow), ...(off ? { value: false } : {}), ...(a.timeout !== undefined ? { timeout: a.timeout } : {}) }, note);
   }
   if (clicks && !hasRow(a) && c.kind === "field" && /\(edit\)/.test(c.text)) return as({ ...rest, do: "focus", id: c.id });

@@ -165,6 +165,12 @@ describe("a table's cell that takes no input: its row (F5, MM02 Select View(s))"
     // A cell that takes input is no row: a click puts the cursor in it.
     expect(meant({ do: "click", id: `${T}/txtRV45A-KWMENG[2,1]` }).action).toEqual({ do: "focus", id: `${T}/txtRV45A-KWMENG[2,1]` });
   });
+  test("a press on such a cell selects its row too where the table's rows can be selected (as SAP GUI); else it stays a press", () => {
+    expect(meant({ do: "press", id: "txtMSICHTAUSW-DYTXT[0,1]" }, VIEWS)).toEqual({ action: { do: "select", id: V, row: 8 }, note: " (the press on its cell wnd[1]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,1])" });
+    expect(judged({ do: "press", id: "txtMSICHTAUSW-DYTXT[0,1]" }, VIEWS)).toEqual(judged({ do: "select", id: V, row: 8 }, VIEWS));
+    const noSelector = VIEWS.replace("; rows can be selected", "; no row selector");
+    expect(meant({ do: "press", id: "txtMSICHTAUSW-DYTXT[0,1]" }, noSelector).action).toEqual({ do: "press", id: "txtMSICHTAUSW-DYTXT[0,1]" });
+  });
   test("judged as that row select", () => {
     expect(judged({ do: "click", id: "txtMSICHTAUSW-DYTXT[0,1]" }, VIEWS)).toEqual(judged({ do: "select", id: V, row: 8 }, VIEWS));
     expect(judged({ do: "check", id: "txtMSICHTAUSW-DYTXT[0,1]" }, VIEWS).risk).toBe("navigate");

@@ -161,16 +161,23 @@ Presses a button.
 - `click` is the same as `press` on SAP GUI for Windows (scripting), on
   Fiori and on Web Dynpro. The network reader takes it as a click at the control.
 - On SAP GUI for Windows and Web GUI, `press` and `click` act as the control
-  takes them, and the guard judges that action: a grid or a table control with
-  `row` gets `grid` (`how` as given; else `cell` with `col`, `select`
-  without), a tree with `node` (or a `value` that names one node) a `select`
-  of that node, a tab, a radio button or a menu entry `select`, a field that
-  takes input `focus`, and a text of a table control that takes no input
-  selects its row. A label or a read-only text elsewhere is refused (a click
-  there fires a hotspot): use `dblclick` or `focus`.
-- A button may be named by its text: `{"do":"press","id":"Find"}` presses the
-  one button of the window in front with that text. On a Web GUI value help,
-  `wnd[N]/tbar[0]/btn[12]` is its Cancel.
+  takes them, and the guard judges that action: a tab, a radio button or a
+  menu entry gets `select`, a field that takes input `focus`, a tree with
+  `node` a `select` of that node, and a text of a table control whose rows
+  can be selected selects that row.
+- A grid or a table control with `row`: the row is selected, and with `col`
+  the cursor goes to that cell (on SAP GUI for Windows a grid's row is
+  selected then too). Web GUI reads `how` as `grid` does (`double` opens the
+  row); SAP GUI for Windows does not: send `grid` with `how`.
+- A label or a read-only text outside a table: SAP GUI for Windows refuses
+  `press` and `click` (use `dblclick` or `focus`). Web GUI clicks it on
+  `press` (a hotspot there runs) and refuses `click`.
+- On Web GUI only: a button may be named by its text
+  (`{"do":"press","id":"Find"}` presses the one button of the window in front
+  with that text; on SAP GUI for Windows, `key` takes a button's text); a
+  tree's `value` that names one node selects it; a click on a cell of a
+  classic list is a press there; on a value help, `wnd[N]/tbar[0]/btn[12]` is
+  its Cancel.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
   (the x in its title); `press` on the status bar opens the message's long
   text.
@@ -526,7 +533,7 @@ part of the app's address after `#`, with parameters if needed.
 | --- | --- | --- | --- | --- | --- |
 | `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
 | `press` | buttons; other controls as they take it ([press, click](#press-click)) | buttons, toolbar keys | yes, as the control takes it | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
-| `click` | as `press` | yes | as `press`; also HTML viewer elements and browser dialogs | as `press` | as `press` |
+| `click` | as `press` | yes | as `press`, but a label outside a table is refused; also HTML viewer elements and browser dialogs | as `press` | as `press` |
 | `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |

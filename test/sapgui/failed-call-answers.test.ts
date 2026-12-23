@@ -372,10 +372,11 @@ describe("a tree's item by \"how\" item, click or cell with \"col\"; a wrong \"h
 });
 
 describe("COM's 'disconnected' error: said as what it is, not as a refusal", () => {
-  test("the control went away with the screen: look, then send it again", async () => {
+  test("the control went away with the screen: the step may have reached SAP, so look before sending it again", async () => {
     const r = await serve(goodsIssue(), { do: "press", id: "btn[5]" }, {}, () => {
       throw new HostError("The object invoked has disconnected from its clients.");
     });
-    expect(r.error).toBe("SAP GUI lost the control after the screen changed: look, then send it again.");
+    // The screen may have changed because of this very step (a press that posts): never told to send it again unseen.
+    expect(r.error).toBe("SAP GUI lost the control when the screen changed, and the step may have reached SAP: look (sap_look) before you send it again.");
   });
 });

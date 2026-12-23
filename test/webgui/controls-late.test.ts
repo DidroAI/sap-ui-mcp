@@ -219,6 +219,18 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
             `<td lsmatrixrowindex="${r + 1}" lsmatrixcolindex="1"><span ct="L" lsdata="{3:'${v.replace(/ /g, "\\x20")}',19:${sid(`${V}/txtMSICHTAUSW-DYTXT[0,${r}]`, "GuiLabel")}}">${v}</span></td></tr>`,
         )
         .join("");
+      // MIRO's items (MR1M): a final-invoice checkbox and a tax code dropdown per row, with a row selector each.
+      const M = "wnd[0]/usr/tblSAPLMR1MTC_MR1M";
+      const flip = "this.className=/--unchecked/.test(this.className)?'lsCheckBox--checked':'lsCheckBox--unchecked'";
+      const invoice = [0, 1]
+        .map(
+          (r) =>
+            `<tr><td subct="SC" lsmatrixrowindex="${r + 1}" lsmatrixcolindex="0" class="urSTSC" onclick="selectLate(this)"><div class="urBorderBox urSTSCOuterDiv urSTRowUnSelIcon urST4LbUnselIcon">&nbsp;</div></td>` +
+            `<td><span ct="C_standards" id="FIN${r}" class="lsCheckBox--unchecked" onclick="${flip}" lsdata="{4:'',15:${sid(`${M}/chkDRSEG-EREKZ[0,${r}]`, "GuiCheckBox")}}"><input type="checkbox"></span></td>` +
+            `<td><table class="lsField lsField--list"><tr><td><input id="TAX${r}" ct="CB" readonly value="" onclick="document.getElementById('LBT${r}').style.display='block'" lsdata="{2:'LBT${r}',20:${sid(`${M}/cmbDRSEG-MWSKZ[1,${r}]`, "GuiComboBox")}}"></td></tr></table>` +
+            `<div id="LBT${r}" ct="LIB_PS" class="lsListbox" style="display:none"><div ct="LIB_I" data-itemkey="V0" data-itemvalue2="Input tax 0%">Input tax 0%</div><div ct="LIB_I" data-itemkey="V1" data-itemvalue2="Input tax 10%">Input tax 10%</div></div></td></tr>`,
+        )
+        .join("");
       const div = document.createElement("div");
       div.style.cssText = "position:absolute;left:20px;top:900px";
       div.innerHTML =
@@ -227,7 +239,10 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
         `<div id="tbl2_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:2,6:'tbl2',10:2}">&nbsp;</div>` +
         `<table id="tbl3" ct="STCS" lsdata="{10:'MULTI',29:{ColumnIds:['MSICHTAUSW-DYTXT'],${sid(V, "GuiTableControl").slice(1)}}" style="width:300px">` +
         `<tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${V}/colMSICHTAUSW-DYTXT`, "GuiTableColumn")}}">View</th></tr>${views}</table>` +
-        `<div id="tbl3_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:9,6:'tbl3',10:9}">&nbsp;</div>`;
+        `<div id="tbl3_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:9,6:'tbl3',10:9}">&nbsp;</div>` +
+        `<table id="tbl4" ct="STCS" lsdata="{10:'MULTI',29:{ColumnIds:['DRSEG-EREKZ','DRSEG-MWSKZ'],${sid(M, "GuiTableControl").slice(1)}}" style="width:300px">` +
+        `<tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${M}/colDRSEG-EREKZ`, "GuiTableColumn")}}">Final Invoice</th><th lsmatrixrowindex="0" lsmatrixcolindex="2" lsdata="{17:${sid(`${M}/colDRSEG-MWSKZ`, "GuiTableColumn")}}">Tax Code</th></tr>${invoice}</table>` +
+        `<div id="tbl4_vscroll" ct="SCB" style="width:16px;height:40px" lsdata="{0:1,1:1,3:2,6:'tbl4',10:2}">&nbsp;</div>`;
       document.body.appendChild(div);
     });
   };
@@ -264,6 +279,38 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     await notWrite(click);
     expect(await act(click)).toStartWith(`selected row 7 of ${V}`);
     expect(await tableLine("tblSAPLMGMMTC_VIEW")).toContain("selected rows 7,8");
+  });
+
+  test("a press on a view selects its row too, as on SAP GUI (MM02 Select View(s))", async () => {
+    await open();
+    await moreTables();
+    const press = { do: "press", id: "txtMSICHTAUSW-DYTXT[0,7]" } as const;
+    await notWrite(press);
+    expect(await act(press)).toBe("selected row 7 of wnd[0]/usr/tblSAPLMGMMTC_VIEW (the press on its cell wnd[0]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,7])");
+    expect(await tableLine("tblSAPLMGMMTC_VIEW")).toContain("selected rows 7");
+  });
+
+  test("a click on a table's checkbox cell is no row select: it is refused with the check call, and nothing changes (MIRO)", async () => {
+    await open();
+    await moreTables();
+    const click = { do: "click", id: "chkDRSEG-EREKZ[0,1]" } as const;
+    expect(await refusal(actRaw(S(), click))).toContain('{"do":"check","id":"chkDRSEG-EREKZ[0,1]","value":true}');
+    expect(await P().locator("#FIN1").getAttribute("class")).toBe("lsCheckBox--unchecked");
+    expect(await tableLine("tblSAPLMR1MTC_MR1M")).not.toContain("selected rows");
+  });
+
+  test("combo with a column's id and a row picks in that row's dropdown (F1)", async () => {
+    await open();
+    await moreTables();
+    const M = "wnd[0]/usr/tblSAPLMR1MTC_MR1M";
+    // A key the dropdown lacks: refused with the entries of that row's cell, so the call reached the cell.
+    expect(await refusal(actRaw(S(), { do: "combo", id: "cmbDRSEG-MWSKZ", row: 1, key: "ZZ" }))).toStartWith(`no entry "ZZ" in ${M}/cmbDRSEG-MWSKZ[1,1]`);
+    expect(await refusal(actRaw(S(), { do: "combo", id: M, row: 1, col: "DRSEG-MWSKZ", key: "ZZ" }))).toStartWith(`no entry "ZZ" in ${M}/cmbDRSEG-MWSKZ[1,1]`);
+    const combo = { do: "combo", id: "cmbDRSEG-MWSKZ", row: 1, key: "V1" } as const;
+    await notWrite(combo);
+    expect(await act(combo)).toBe(`${M}/cmbDRSEG-MWSKZ[1,1] = V1 Input tax 10% (row 1, column DRSEG-MWSKZ of ${M})`);
+    // Without a column it is a cell's call too: the answer asks for the column.
+    expect(await refusal(actRaw(S(), { do: "combo", id: M, row: 1, key: "V1" }))).toContain('"combo" on one of its cells needs "row"');
   });
 
   test("a click or press on a grid with a row is its grid action, judged as that action (bench M5, REP-07, O2C-08)", async () => {

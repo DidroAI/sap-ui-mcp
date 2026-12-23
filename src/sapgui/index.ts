@@ -342,8 +342,9 @@ function explain(e: unknown): Error {
       return new ActionError(`${e.message}: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     default:
       // COM's "The object invoked has disconnected from its clients": the control went with the screen it was on
-      // (field test WE02, after a tab select). Not a refusal: the same call on the new screen may run.
-      if (/disconnected from its clients/i.test(e.message)) return new ActionError("SAP GUI lost the control after the screen changed: look, then send it again.");
+      // (field test WE02, after a tab select). Not a refusal, but the step itself may have changed the screen (a press
+      // that posts, the second COM call of a grid or a cell): looked at before it is sent again (host.ts timeoutText).
+      if (/disconnected from its clients/i.test(e.message)) return new ActionError("SAP GUI lost the control when the screen changed, and the step may have reached SAP: look (sap_look) before you send it again.");
       return new ActionError(`SAP GUI refused: ${e.message}`);
   }
 }

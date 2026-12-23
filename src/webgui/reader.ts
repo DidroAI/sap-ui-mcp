@@ -1448,9 +1448,11 @@ const hasCol = (a: Action): boolean => a.col !== undefined && a.col !== null && 
 
 /**
  * A table cell that takes no input: read-only, or a text that is no field (MM02's Select View(s) draws its views as
- * labels, whose readonly says nothing: bench M5, 6 failed calls). A dropdown and a button take a choice or a click.
+ * labels, whose readonly says nothing: bench M5, 6 failed calls). A dropdown, a button and a box take a choice, a
+ * click or a tick: a click on MIRO's final-invoice box is refused with "check", not taken as its row.
  */
-const takesNoInput = (c: MarkedControl): boolean => c.readonly || !(FIELD_TYPES.has(c.type) || c.type === "GuiComboBox" || c.type === "GuiButton");
+const TAKES_INPUT = new Set(["GuiComboBox", "GuiButton", "GuiCheckBox", "GuiRadioButton", "ABAPLISTCHECKBOX"]);
+const takesNoInput = (c: MarkedControl): boolean => c.readonly || !(FIELD_TYPES.has(c.type) || TAKES_INPUT.has(c.type));
 
 /**
  * A table control's cell named by its own id with a "row" (lists.ts cellRowIn, #236): the cell itself when "row" is
@@ -1493,7 +1495,7 @@ async function cellRowAction(session: WebGuiSession, a: Action): Promise<string 
  */
 async function rowCellAction(session: WebGuiSession, a: Action): Promise<string | undefined> {
   const id = String(a.id ?? "");
-  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|check|focus|f4|dblclick|grid|select|press|click)$/.test(a.do)) return undefined;
+  if (a.row === undefined || a.row === null || !id || a.node !== undefined || !/^(set|combo|check|focus|f4|dblclick|grid|select|press|click)$/.test(a.do)) return undefined;
   const kind = kindIn(await freshView(session), id);
   // "row" on a control that has no rows was dropped without a word (live: focus id usr row 6 on a document
   // screen answered "focus wnd[0]/usr"): the agent took the cursor for being on that line.
@@ -1505,7 +1507,8 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
   const { row: _r, col: _c, how: _h, ...rest } = a;
   if (kind === "table") {
     // A row selection: by the row selector (selectRow translates the row).
-    const cellWork = a.do === "set" || a.do === "f4" || a.do === "focus" || ((a.do === "check" || a.do === "dblclick" || a.do === "combo") && hasCol(a)) || (a.do === "grid" && how !== "select");
+    // A dropdown is a cell's: without a column the answer asks for one (a table has no choice of its own).
+    const cellWork = a.do === "set" || a.do === "combo" || a.do === "f4" || a.do === "focus" || ((a.do === "check" || a.do === "dblclick") && hasCol(a)) || (a.do === "grid" && how !== "select");
     if (!cellWork) return undefined;
     if (!hasCol(a)) throw new ActionError(`${id} is a table control: "${a.do}" on one of its cells needs "row" (as the view numbers it) and "col" (column number, title or field name), or the cell's own id from the view, e.g. ${id}/ctxt<FIELD>[col,<row on screen>].`);
     const at = await tableScreenRow(session, id, row);
