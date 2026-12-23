@@ -385,6 +385,8 @@ interface Chain {
   wrote?: string;
   /** What stopped it: the tests after are not run. */
   stopped?: string;
+  /** Its first test as declared: no test of the chain comes before it to give it a value. */
+  first?: TestCase | undefined;
 }
 
 /** The options of `use` that go to connect. */
@@ -430,7 +432,9 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   };
   const input = (name: string): string => {
     const value = Object.hasOwn(values, name) ? values[name] : undefined;
-    if (value === undefined) throw new Error(`Missing input "${name}".${chain ? ` An earlier test of this chain gives it with output("${name}", value): run the whole chain, or give it with --var ${name}=<value>.` : ""}`);
+    // Said as a condition: the name may be one no test gives (a typo).
+    if (value === undefined)
+      throw new Error(`Missing input "${name}".${chain && chain.first !== p.test ? ` If an earlier test of this chain gives it with output("${name}", value), run the whole chain; else give it with --var ${name}=<value>.` : ""}`);
     return value;
   };
   const suites = suitesOf(p.test);
@@ -666,7 +670,8 @@ async function run(o: RunOptions): Promise<RunResult> {
     // The tests of a chain follow each other in the plan, one project after the other.
     const suite = chainOf(p.test);
     if (!suite) chain = undefined;
-    else if (chain?.suite !== suite || chain.project !== p.project) chain = { suite, project: p.project, titlePath: p.titlePath.slice(0, suitesOf(p.test).filter((s) => s.title).indexOf(suite) + 1), values: {} };
+    else if (chain?.suite !== suite || chain.project !== p.project)
+      chain = { suite, project: p.project, titlePath: p.titlePath.slice(0, suitesOf(p.test).filter((s) => s.title).indexOf(suite) + 1), values: {}, first: tests.find((t) => chainOf(t) === suite) };
     // A PREPARED test before it left a session for the person: a test that may use it is not run (its reset, or its first
     // action, would drop that input). A test of a chain already stopped says the chain's reason.
     const by = !p.skip && !chain?.stopped && takesSap(p) ? held.find((h) => mayUse(useOf(p, config, o.clamp), h)) : undefined;

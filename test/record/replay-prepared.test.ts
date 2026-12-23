@@ -112,7 +112,7 @@ describe("replay up to the write (writes off)", () => {
     const said = resultText(r);
     expect(said.split("\n")[0]).toStartWith("PREPARED  Create and display");
     expect(said).toContain("Not a pass. Left to the person: ");
-    expect(said).toContain('replay from step 5 with "verify" (CLI: --verify)');
+    expect(said).toContain('replay from step 5 with "verify" and the same variables (CLI: --verify)');
     expect(said).toContain("PREP 5.");
     expect(said).toContain("Screen left for the person:");
   });

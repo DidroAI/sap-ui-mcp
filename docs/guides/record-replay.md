@@ -202,7 +202,7 @@ save, stops at it and ends **PREPARED**:
 
 ```text
 PREPARED  Create order  on webgui ABA/800  (4/8 steps, 3.1 s)
-Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" (CLI: --verify).
+Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" and the same variables (CLI: --verify).
 ```
 
 - The session stays on the save screen with the input in it: no `/n`.
@@ -217,11 +217,17 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   `"verify": true`. The PREPARED step is not sent again. Its screen, its
   checks and its captures (the new document number) are judged, and the
   steps after it run as recorded. The screen alone does not show a save
-  (Back leads there too): the step needs a check or capture of its own, or
-  SAP must show the success message it showed when recorded (numbers may
-  differ). Otherwise the step fails and the receipt stays `prepared`. The
-  receipt is `passed` only after this verify run passes.
+  (Back leads there too), nor does a title, transaction, field, visible or
+  editable check, which holds there too: the step needs a capture or a
+  status check of its own, or SAP must show the success message it showed
+  when recorded (numbers may differ). Otherwise the step fails and the
+  receipt stays `prepared`. The receipt is `passed` only after this verify
+  run passes.
+- A verify run that fails stays on the screen, as `--from` does: no `/n`.
+  Run before the save, it says `not saved yet`: save, then verify again.
 - Give the same `--var` values again: the receipt keeps no values.
+  `sap_replay` keeps the variables of each recording's last run in the
+  server, and a `"from"` without `"variables"` goes on with them.
 - Only a write is PREPARED: a step the recording marked as a write, or in
   a person recording a write the server knows. And only when the guard
   refuses it because writes are off. Every other refusal fails the step:
@@ -232,7 +238,9 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
 
 `sap-ui-automation test` does the same for code tests: a test the guard
 stops at a write is `prepared`, not passed and not retried, with exit code
-1 unless `--until-write`.
+1 unless `--until-write`. Its afterEach hooks and the later tests that may
+use its session are not run, so its screen stays for the person
+([Reset](../reference/test-runner.md#reset)).
 
 ### Repairing one step and going on
 

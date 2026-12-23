@@ -13,7 +13,7 @@ import { fileKey, fullPath, receiptsDir } from "../../src/record/receipts.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { configFor } from "../../src/runner/config.js";
 import { errorContextMarkdown, NO_WORKAROUND, testFailureContext } from "../../src/runner/error-context.js";
-import { runTests, type TestResult } from "../../src/runner/run.js";
+import { collect, plan, runTests, type TestResult } from "../../src/runner/run.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -74,7 +74,7 @@ describe("a failed runner test", () => {
     expect(md).toContain('- `await sap.set("ctxtZORD-VBELN", …);`');
     expect(md).toContain("`…`: the value typed, which its field on the screen above shows.");
     expect(md).toContain("`sap-ui-automation look`");
-    expect(md).toContain("`sap-ui-automation test orders.sap.ts --grep 'shows the sold-to party'`");
+    expect(md).toContain("`sap-ui-automation test orders.sap.ts --grep '^shows the sold-to party$'`");
     expect(md).toContain(NO_WORKAROUND);
   });
 
@@ -129,6 +129,33 @@ describe("a failed runner test", () => {
 });
 
 const SAVE = `await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11);`;
+
+// Review of 0.9.0: "Run it again alone" gave an unanchored --grep, which plan() reads as a part of the title path: every
+// test whose title holds the failed one's ran too.
+describe("the command that runs a failed test again", () => {
+  const failedTest = (titlePath: string[], chain?: string[]): TestResult =>
+    ({ title: titlePath.join(" › "), titlePath, file: "ap.sap.ts", project: undefined, status: "failed", ms: 0, attempts: [{ status: "failed", ms: 0 }], error: { name: "ExpectError", message: "x" }, ...(chain ? { chain } : {}) }) as TestResult;
+  const grepOf = (r: TestResult) => {
+    const line = testFailureContext(r).next.find((n) => n.includes("--grep")) as string;
+    const m = /--grep '([^']*)'/.exec(line);
+    return new RegExp((m as RegExpExecArray)[1] as string);
+  };
+
+  test("one test: anchored, so plan() picks only it, not a test whose title holds it", async () => {
+    const dir = await project({
+      "ap.sap.ts": `${head}test("post invoice", async () => {});\ntest("post invoice reversal", async () => {});\ntest("repost invoice", async () => {});\ntest.describe.serial("invoice chain", () => { test("a", async () => {}); test("b", async () => {}); });\ntest("invoice chains", async () => {});`,
+    });
+    const config = await configFor(dir);
+    const { tests } = await collect([join(dir, "ap.sap.ts")]);
+    const grep = grepOf(failedTest(["post invoice"]));
+    expect(grep.source).toBe("^post invoice$");
+    expect(plan(tests, config, { grep }).map((p) => p.title)).toEqual(["post invoice"]);
+    // A chain: every test of it, from its start.
+    const chain = grepOf(failedTest(["invoice chain", "b"], ["invoice chain"]));
+    expect(chain.source).toBe("^invoice chain( |$)");
+    expect(plan(tests, config, { grep: chain }).map((p) => p.title)).toEqual(["invoice chain › a", "invoice chain › b"]);
+  });
+});
 
 describe("a failed test that may have written", () => {
   test("after a save (check, drift, refused): the file gives no command that runs the test again, and says to check SAP first", async () => {
@@ -299,6 +326,44 @@ describe("a failed replay", () => {
     expect(saved).toBe(0);
     expect(md).toContain("Step 4 may have written to SAP");
     expect(md).not.toMatch(/--from 4`/);
+  });
+
+  // Review of 0.9.0: the commands lacked the run's --session and --var, an unmapped step was resumed at itself, and an
+  // aborted run was told to open the start screen whatever the reason.
+  test("the commands carry the run's --session and --var; a secret is <value>", async () => {
+    const t: SapTest = { ...recording("9999"), variables: { order: { value: "5000" }, pin: { value: "", secret: true } } };
+    t.steps[1]!.action = { do: "set", id: "ctxtZORD-VBELN", value: "${order}" };
+    const { md } = await fail(t, ["--session", "fake:1", "--var", "order=5000", "--var", "pin=4242"], new FakeSap(), "off");
+    expect(md).toContain("`sap-ui-automation replay ");
+    expect(md).toContain(" --session fake:1 --var pin=<value> --from 3`");
+    expect(md).not.toContain("4242");
+    // A value given that is not the recorded one is in the command too.
+    const other = new FakeSap();
+    other.orders.set("4711", { customer: "2200", quantity: "1", rush: false });
+    const { md: given } = await fail(t, ["--var", "order=4711", "--var", "pin=4242"], other, "off");
+    expect(given).toContain(" --var order=4711 --var pin=<value> --from 3`");
+  });
+
+  test("an unmapped step: --from the next step, once that part is done by hand", async () => {
+    const t = recording("2200");
+    t.steps.splice(2, 0, { unmapped: "action/2/grid" } as SapTest["steps"][number]);
+    const { md } = await fail(t, [], new FakeSap(), "off");
+    expect(md).toContain("- Failed at: act");
+    expect(md).toMatch(/--from 4`/);
+    expect(md).not.toMatch(/--from 3`/);
+  });
+
+  test("an aborted run: Next is the abort's own remedy; no value for a variable: the command with --var", async () => {
+    const t: SapTest = { ...recording("2200"), variables: { pin: { value: "", secret: true } } };
+    t.steps[1]!.action = { do: "set", id: "ctxtZORD-VBELN", value: "${pin}" };
+    const { md } = await fail(t, [], new FakeSap(), "off");
+    expect(md).toContain("- Failed at: before step 1");
+    expect(md).toContain("--var pin=<value>`");
+    expect(md).not.toContain("Open the screen the recording starts on");
+    const fiori: SapTest = { ...recording("2200"), recorded: { ...recording("2200").recorded, surface: "fiori" } };
+    const { md: other } = await fail(fiori, [], new FakeSap(), "off");
+    expect(other).toContain("- Replay it on a Fiori session.");
+    expect(other).not.toContain("Open the screen the recording starts on");
   });
 
   test("a later step that fails after the save: resume at that step, not from the start", async () => {

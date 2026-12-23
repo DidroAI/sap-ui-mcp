@@ -354,7 +354,7 @@ export class Recorder {
   /** `need`, to mark or change its steps: not while SAP GUI records by itself, when none is known yet. */
   private needSteps(): SapTest {
     const test = this.need();
-    if (this.watcher?.atStop) throw new Error(`"${test.name}" records a person in SAP GUI, and its steps are read at stop: there is none to mark yet. Stop it first; stop proposes checks, and {"op":"assert","accept":"all"} adds them.`);
+    if (this.watcher?.atStop) throw new Error(`"${test.name}" records a person in SAP GUI, and its steps are read at stop: there is none to mark yet. Stop it first; stop proposes checks, and {"op":"assert","accept":"all"} adds them; if it proposes none, add checks by editing "expect" in the file, or with {"op":"code","tidy":true}.`);
     return test;
   }
 

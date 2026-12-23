@@ -216,7 +216,7 @@ export function acceptWhich(given: string | number[] | undefined): "all" | numbe
  */
 export function acceptProposals(test: SapTest, which: "all" | number[]): string[] {
   const all = test.proposed ?? [];
-  if (!all.length) throw new Error(`"${test.name}" has no proposed checks. Add one by hand with sap_record {"op":"assert",...} while recording.`);
+  if (!all.length) throw new Error(`"${test.name}" has no proposed checks: add checks by editing "expect" in the file, or with {"op":"code","tidy":true}.`);
   const picked = which === "all" ? all.map((_, i) => i + 1) : [...new Set(which)];
   const wrong = picked.filter((k) => !Number.isInteger(k) || k < 1 || k > all.length);
   if (wrong.length) throw new Error(`No proposed check ${wrong.join(", ")}: "${test.name}" has ${all.length} (1 to ${all.length}).`);

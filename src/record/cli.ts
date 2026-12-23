@@ -144,7 +144,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
         if (r.passed || r.prepared) await clearErrorContext(at).catch(() => {});
         else {
           privateDir(receiptsDir(state), process.platform);
-          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, writesOn(policy, driver.info))).catch(() => undefined);
+          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, writesOn(policy, driver.info), { session: flags.get("--session")?.[0] })).catch(() => undefined);
           if (written) contexts.push(written);
         }
       }

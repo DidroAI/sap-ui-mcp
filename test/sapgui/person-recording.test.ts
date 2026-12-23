@@ -577,6 +577,8 @@ describe("a person recording in SAP GUI", () => {
     await recorder.watch(d, w.info, "marks", { busy: () => false });
     expect((await failed(recorder.act(d, { do: "key", key: 0 }, "navigate", () => d.act({ do: "key", key: 0 })))).message).toContain("recording a person in this session");
     await expect(recorder.assert(d, { check: "title" })).rejects.toThrow("read at stop");
+    // Stop may propose none: what then is said too (review of 0.9.0).
+    await expect(recorder.assert(d, { check: "title" })).rejects.toThrow(`if it proposes none, add checks by editing "expect" in the file, or with {"op":"code","tidy":true}`);
     await expect(recorder.note("x")).rejects.toThrow("read at stop");
     await expect(recorder.undo()).rejects.toThrow("read at stop");
     expect(await d.look({ compact: true })).toContain("SAP Easy Access");

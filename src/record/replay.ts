@@ -1058,7 +1058,7 @@ export function resultText(r: ReplayResult): string {
   if (r.aborted) lines.push(`Not run: ${r.aborted}.`);
   if (r.prepared)
     lines.push(
-      `Stopped before the write at step ${r.prepared.step}: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: ${r.prepared.press}. Once it is saved, verify the rest: replay from step ${r.prepared.step} with "verify" (CLI: --verify).`,
+      `Stopped before the write at step ${r.prepared.step}: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: ${r.prepared.press}. Once it is saved, verify the rest: replay from step ${r.prepared.step} with "verify" and the same variables (CLI: --verify).`,
     );
   if (r.from !== undefined) lines.push(`Resumed at step ${r.from}, on the screen as it was.`);
   for (const b of r.before ?? []) lines.push(`Before step 1: ${b}.`);
