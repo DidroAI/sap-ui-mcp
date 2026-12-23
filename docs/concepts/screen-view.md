@@ -244,10 +244,17 @@ drawn, and says how many there are:
 
 ```
 cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date | ...
+  (each row: Sales Document | Doc. Date | ...)
   row 0: 4711 | 02.01.2024 | ...
   ... 68 more rows (shown: 0 to 24): sap_look {"id":"cntlGRID1/shell","rows":"25-92"} reads them
 ```
 
+- An ALV grid's line names each column as `id=Title`; the id is what `col`
+  takes. With four columns or more, the titles alone stand under that line,
+  one per cell of a row (`each row: ...`), so that a cell is read under its
+  own title. Two columns with one title keep their ids there
+  (`MENGE=Quantity | LAGMG=Quantity`). The line comes with the columns: an
+  answer that says them `as listed before` does not repeat it.
 - `{"do":"scroll","id":"cntlGRID1/shell","to":60}` moves the list to a row
   (counted from 0), or by a page with `"next"` and `"prev"`, or to
   `"first"` and `"last"`. The answer says which rows are shown, and lists
