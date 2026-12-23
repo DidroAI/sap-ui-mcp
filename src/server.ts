@@ -1096,7 +1096,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
   async function actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string> {
-    const now = await d.look({ compact: true });
+    // Read whole, never a read before it (LookOptions.fresh): a tick or a button changed since the judge's read refuses.
+    const now = await d.look({ compact: true, fresh: true });
     const moved = sinceJudged(judged, now);
     if (moved) throw new NotRun(moved.why, moved.text, now);
     return d.act(action);

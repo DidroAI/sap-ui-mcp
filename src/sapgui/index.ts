@@ -52,8 +52,8 @@ const FRESH_MS = 1500;
 /** A step in SAP can run long (a report, a large list): actions get more time than reads. */
 const ACT_MS = 180_000;
 /**
- * How long a screen read may serve a look (the check right before an action, a read step of a batch): only with
- * nothing sent since, and SAP GUI saying the same screen then (sameScreen).
+ * How long a screen read may serve a look (the judge's, a read step of a batch; never the check right before an
+ * action, LookOptions.fresh): only with nothing sent since, and SAP GUI saying the same screen then (sameScreen).
  */
 const SAME_MS = 300;
 
@@ -780,14 +780,15 @@ class SapguiDriver implements Driver {
 
   /**
    * The screen for a look: the last read when it is under SAME_MS old, nothing was sent since, and SAP GUI says the
-   * same screen now (one "info", no walk of the controls); else a new read. The check right before an action
-   * (server.ts actAsJudged) and a batch's read steps come ms after a read: each read walks every control over COM.
+   * same screen now (one "info", no walk of the controls); else a new read. The judge's look and a batch's read steps
+   * come ms after a read: each read walks every control over COM. Never for `fresh`, the check right before an action
+   * (server.ts actAsJudged): info says no tick, button or field, and that check must see them.
    */
-  private async lookScreen(): Promise<Screen> {
+  private async lookScreen(fresh = false): Promise<Screen> {
     const last = this.last;
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
     if (last?.typed === true) return this.screen(true);
-    if (last && last.sent === this.sent && Date.now() - last.at < SAME_MS && !this.blocked && !isDebugger(last.screen)) {
+    if (!fresh && last && last.sent === this.sent && Date.now() - last.at < SAME_MS && !this.blocked && !isDebugger(last.screen)) {
       // SAP GUI did not answer: that is the answer, not a wait of a read more. Another failure: the read says it.
       const facts = await this.ask<SessionFacts>("info").catch((e: unknown) => {
         if (e instanceof HostTimeout) throw e;
@@ -803,7 +804,7 @@ class SapguiDriver implements Driver {
 
   async look(options: LookOptions): Promise<string> {
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
-    const screen = await this.lookScreen().catch((e: unknown) => {
+    const screen = await this.lookScreen(options.fresh === true).catch((e: unknown) => {
       if (!options.id && e instanceof ActionError && this.debug.idle.has(this.sid)) return e.message;
       throw e;
     });

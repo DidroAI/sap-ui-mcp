@@ -11,6 +11,8 @@ import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
+import { connect } from "../../src/sdk/index.js";
+import type { Surface } from "../../src/core/types.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
@@ -187,7 +189,7 @@ function world() {
   return { s, log, surface, after: (f: () => void) => (then = f) };
 }
 
-async function serverOn(w: ReturnType<typeof world>) {
+async function serverOn(w: { surface: Surface; log: string[] }) {
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [w.surface] });
   const client = new Client({ name: "t", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -204,7 +206,7 @@ const reads = (ops: string[]) => ops.filter((o) => o === "screen").length;
 const think = () => new Promise((r) => setTimeout(r, 350));
 
 describe("a read the server just took serves the next look, when nothing was sent since and SAP GUI says the same screen (F1)", () => {
-  test("key Enter after a look: 2 screen reads, not 3 (the judge's read serves the check before the act)", async () => {
+  test("key Enter after a look: the check right before the act is a read of its own, not the judge's (3 reads)", async () => {
     const w = world();
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
@@ -212,12 +214,13 @@ describe("a read the server just took serves the next look, when nothing was sen
     const r = await call("sap_act", { do: "key", key: "Enter" });
     expect(r.error).toBe(false);
     expect(r.text).toContain("SCREEN 200");
-    expect(reads(r.ops)).toBe(2);
-    expect(r.ops.indexOf("act:key")).toBeGreaterThan(r.ops.indexOf("screen"));
+    expect(reads(r.ops)).toBe(3);
+    const judged = r.ops.indexOf("screen");
+    expect(r.ops.slice(judged + 1, r.ops.indexOf("act:key"))).toContain("screen");
     await close();
   });
 
-  test("[key, look id]: 2 screen reads, not 5 (the read step and the check after it reuse the read after the key)", async () => {
+  test("[key, look id]: 3 screen reads, not 5 (the read step reuses the read after the key)", async () => {
     const w = world();
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
@@ -225,7 +228,7 @@ describe("a read the server just took serves the next look, when nothing was sen
     const r = await call("sap_act", { actions: [{ do: "key", key: "Enter" }, { do: "look", id: "ctxtZF-A" }] });
     expect(r.error).toBe(false);
     expect(r.text).toContain('ctxtZF-A  field  Field A = "1"');
-    expect(reads(r.ops)).toBe(2);
+    expect(reads(r.ops)).toBe(3);
     await close();
   });
 
@@ -292,7 +295,155 @@ describe("a read the server just took serves the next look, when nothing was sen
   });
 });
 
+/**
+ * A report's selection screen (ZRUNPOST 1000): F8 with "Test Run" ticked writes nothing (core/words.ts
+ * updateRunReason). `w.after` runs once after the next screen read; `w.onEnter` after the next read once Enter was
+ * sent. Info answers as the host's Session-Facts does: it reads no control, so it cannot say a tick or a button.
+ */
+function report() {
+  const s = { test: true, tip: "Execute   (F8)", ran: false };
+  const log: string[] = [];
+  let then: (() => void) | undefined;
+  let entered: (() => void) | undefined;
+  const scr = (): Screen => ({
+    transaction: "ZRUN",
+    program: "ZRUNPOST",
+    screen: "1000",
+    system: "ABA",
+    client: "800",
+    language: "EN",
+    activeWindow: "wnd[0]",
+    windows: [
+      {
+        id: "wnd[0]",
+        title: "Report",
+        controls: [
+          ctl("wnd[0]/tbar[0]/okcd", "GuiOkCodeField", "", { changeable: true }),
+          ctl("wnd[0]/tbar[1]/btn[8]", "GuiButton", "", { tip: s.tip }),
+          ctl("wnd[0]/usr/chkP_TEST", "GuiCheckBox", "Test Run", { selected: s.test, changeable: true }),
+          ctl("wnd[0]/sbar", "GuiStatusbar", "", { messageType: "" }),
+        ],
+      },
+    ],
+  });
+  const host: Transport = {
+    async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+      if (op === "act") {
+        const a = params.action as Record<string, unknown>;
+        log.push(`act:${String(a.do)}:${String(a.key)}`);
+        if (a.do === "key" && Number(a.key) === 8) s.ran = true;
+        if (a.do === "key" && Number(a.key) === 0 && entered) {
+          then = entered;
+          entered = undefined;
+        }
+        return { done: true } as T;
+      }
+      log.push(op);
+      if (op === "screen") {
+        const r = scr();
+        const t = then;
+        then = undefined;
+        t?.();
+        return r as T;
+      }
+      if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: "ZRUN", program: "ZRUNPOST", screen: "1000", sessionNumber: 1, activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Report" }] } as T;
+      if (op === "sessions") return { active: "/app/con[0]/ses[0]", connections: [{ id: "/app/con[0]", description: "DEM", disabledByServer: false, sessions: [{ id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", transaction: "ZRUN", sessionNumber: 1 }] }] } as T;
+      if (op === "describe") return { found: false } as T;
+      throw new HostError(`UNKNOWN_OP: ${op}`);
+    },
+    close() {},
+  };
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  return { s, log, surface, after: (f: () => void) => (then = f), onEnter: (f: () => void) => (entered = f) };
+}
+
+describe("GUARD: the check right before an action reads the screen whole: a change info cannot see still refuses, SAP_WRITE=off (F1)", () => {
+  const F8 = { do: "key", key: "F8" };
+  test("control: F8 with Test Run ticked runs; with it off from the start it is refused", async () => {
+    const w = report();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    const ran = await call("sap_act", F8);
+    expect(ran.error).toBe(false);
+    expect(w.s.ran).toBe(true);
+    const v = report();
+    v.s.test = false;
+    const off = await serverOn(v);
+    await off.call("sap_look", {});
+    await think();
+    const refused = await off.call("sap_act", F8);
+    expect(refused.text).toContain('"Test Run" is not chosen');
+    expect(v.s.ran).toBe(false);
+    await Promise.all([close(), off.close()]);
+  });
+
+  test("Test Run unticked right after the judge's read: Not run, F8 not sent", async () => {
+    const w = report();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    w.after(() => (w.s.test = false));
+    const r = await call("sap_act", F8);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Not run: the screen changed after it was judged");
+    expect(r.ops.some((o) => o.startsWith("act:"))).toBe(false);
+    expect(w.s.ran).toBe(false);
+    await close();
+  });
+
+  test("Execute (F8) turned Post (F8) right after the judge's read, same dynpro and title: Not run, F8 not sent", async () => {
+    const w = report();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    w.after(() => (w.s.tip = "Post   (F8)"));
+    const r = await call("sap_act", F8);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Not run: the screen changed after it was judged");
+    expect(w.s.ran).toBe(false);
+    await close();
+  });
+
+  test("[Enter, F8], Test Run unticked after the read that follows Enter: F8 not sent", async () => {
+    const w = report();
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    await think();
+    w.onEnter(() => (w.s.test = false));
+    const r = await call("sap_act", { actions: [{ do: "key", key: "Enter" }, F8] });
+    expect(r.text).toContain("Ran 1 of 2 actions");
+    expect(r.text).toContain("the screen changed after it was judged");
+    expect(r.ops).toContain("act:key:0");
+    expect(r.ops).not.toContain("act:key:8");
+    expect(w.s.ran).toBe(false);
+    await close();
+  });
+});
+
+describe("GUARD, the SDK: the same check reads the screen whole, write off", () => {
+  test("Test Run unticked right after the judge's read: refused, F8 not sent", async () => {
+    const w = report();
+    const sap = await connect({ surfaces: [w.surface], write: "off" });
+    await sap.look();
+    await think();
+    w.after(() => (w.s.test = false));
+    await expect(sap.key("F8")).rejects.toThrow("The screen changed after");
+    expect(w.log.some((o) => o.startsWith("act:"))).toBe(false);
+    expect(w.s.ran).toBe(false);
+    await sap.close();
+  });
+});
+
 describe("SapguiDriver.look: when a read serves again", () => {
+  test("never for a look with fresh (the check right before an action): the screen is read whole", async () => {
+    const w = world();
+    const d = await w.surface.open({ id: SID, surface: "sapgui", where: "test" });
+    await d.look({ compact: true });
+    w.log.length = 0;
+    await d.look({ compact: true, fresh: true });
+    expect(w.log).toEqual(["screen"]);
+  });
   const open = (w: ReturnType<typeof world>) => w.surface.open({ id: SID, surface: "sapgui", where: "test" });
   test("within 300 ms, nothing sent, the same screen: one info, no read", async () => {
     const w = world();

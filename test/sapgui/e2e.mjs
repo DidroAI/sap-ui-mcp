@@ -321,7 +321,7 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       const script = files().find((f) => !kept.includes(f)) ?? "";
       check("recorder: SAP GUI's recorder is on, under a name of letters and digits", said.startsWith("Recording a person") && /^SAPUI\d+X[0-9A-F]{8}\.VBS$/.test(script), script);
       const twice = await rec.request("record-start", { session: sid }, 60_000).catch((x) => x);
-      check("recorder: a session that records already is refused, saying how to stop it", twice instanceof hosts.HostError && twice.code === "RECORDING" && twice.message.includes("sap-ui-automation record stop"), String(twice?.message));
+      check("recorder: a session that records already is refused, saying how to stop it", twice instanceof hosts.HostError && twice.code === "RECORDING" && twice.message.includes("in the client or shell that started it") && twice.message.includes("sap-ui-automation record stop"), String(twice?.message));
       const acted = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
       check("recorder: no action of the server while it records", acted instanceof hosts.HostError && acted.code === "RECORDING", String(acted?.message));
       appendFileSync(join(scripts, script), typed);
@@ -354,9 +354,10 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
       await rec.close(10_000);
       check("recorder: a host that ends deletes its script", there && !existsSync(join(scripts, last.file)) && JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
 
-      // SAP GUI records the session for another process (a script of this server's: the CLI's record start --person),
-      // or for the person (Alt+F12): this host started neither, and still sends no step there.
-      for (const [file, says] of [[`SAPUI${process.pid}XCCCCCCCC.VBS`, "sap-ui-automation record stop"], ["SCRIPT2.VBS", "Alt+F12"]]) {
+      // SAP GUI records the session for another process (a script of this package's: the CLI's record start --person,
+      // another client's sap_record watch), or for the person (Alt+F12): this host started neither, and sends no step
+      // there. Which process holds it the host cannot tell: the answer sends the agent to the one that started it.
+      for (const [file, says] of [[`SAPUI${process.pid}XCCCCCCCC.VBS`, "in the client or shell that started it"], ["SCRIPT2.VBS", "Alt+F12"]]) {
         const other = new hosts.PsHost(
           { ...process.env, SAPGUI_MCP_FAKE_SCRIPTS: scripts, SAPGUI_MCP_FAKE_RECORDING: file },
           { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] },

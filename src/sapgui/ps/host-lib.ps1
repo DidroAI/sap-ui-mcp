@@ -1962,7 +1962,7 @@ function Rec-End([string]$name, [bool]$read) {
   $res
 }
 
-# Whether SAP GUI records this session into a script of this server's, whichever of its hosts started it: by its name.
+# Whether SAP GUI records this session into a script of this package's, whichever process started it: by its name.
 function Rec-Ours($ses) {
   $f = ''
   try { $f = [System.IO.Path]::GetFileName([string](T $ses 'RecordFile')) } catch { }
@@ -1972,7 +1972,7 @@ function Rec-Ours($ses) {
 # No step goes to a session SAP GUI records, whoever turned its recorder on: it only ever refuses, it sends nothing.
 function Rec-Refuse($ses) {
   if (-not [bool](T $ses 'Record')) { return }
-  if (Rec-Ours $ses) { throw 'RECORDING: Not sent: another process of this server records a person in this session (record start --person), and SAP GUI would record this step as theirs. Stop that recording first (sap-ui-automation record stop), or act in another session.' }
+  if (Rec-Ours $ses) { throw 'RECORDING: Not sent: another process of this package records a person in this session, and SAP GUI would record this step as theirs. Stop that recording in the client or shell that started it (sap_record {"op":"stop"}, or sap-ui-automation record stop), or act in another session.' }
   throw 'RECORDING: Not sent: SAP GUI''s script recorder is on in this session (Script Recording and Playback, Alt+F12), and would record this step as the person''s. Ask them to stop it, or act in another session.'
 }
 
@@ -2001,7 +2001,7 @@ function Op-RecordStart($req) {
   $ses = Get-Session $eng $sid
   Wait-Ready $ses
   if ([bool](T $ses 'Record')) {
-    if (Rec-Ours $ses) { throw 'RECORDING: A person recording of this server already runs in this session. Stop it first (sap-ui-automation record stop, or sap_record {"op":"stop"} in the client that started it), then start again.' }
+    if (Rec-Ours $ses) { throw 'RECORDING: A person recording of this package already runs in this session. Stop it in the client or shell that started it (sap_record {"op":"stop"}, or sap-ui-automation record stop), then start again.' }
     throw 'RECORDING: SAP GUI already records a script in this session. Stop that first (Alt+F12 > Script Recording and Playback), then start again.'
   }
   $name = 'SAPUI' + $PID + 'X' + [guid]::NewGuid().ToString('N').Substring(0, 8).ToUpperInvariant() + '.VBS'

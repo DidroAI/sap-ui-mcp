@@ -224,6 +224,12 @@ export interface LookOptions {
    * act (batch.ts sinceJudged; SAP-47, defect K).
    */
   asIs?: boolean;
+  /**
+   * The check right before an action (server.ts actAsJudged, the SDK's): the screen read now, never a read taken
+   * before it, so a tick, a button or a field changed since the judge's read refuses the act (batch.ts sinceJudged).
+   * A surface that reads anew on every look ignores it.
+   */
+  fresh?: boolean;
 }
 
 /** A live connection to one session. */

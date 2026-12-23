@@ -643,13 +643,13 @@ export class Sap {
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
     const run = async () => {
       this.options.signal?.throwIfAborted();
-      let now = await driver.look({ compact: true });
+      let now = await driver.look({ compact: true, fresh: true });
       let moved = sinceJudged(judged, now)?.why;
       if (moved === "screen") {
         const view = await judgeAgain(now);
         if (view !== undefined) {
           judged = view;
-          now = await driver.look({ compact: true });
+          now = await driver.look({ compact: true, fresh: true });
           moved = sinceJudged(judged, now)?.why;
         }
       }
