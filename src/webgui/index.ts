@@ -86,7 +86,7 @@ export async function webguiAssessInFrame(frame: Frame, action: Action): Promise
  * The system and client of a Web GUI tab: what its page shows, else SAP's session cookie, else the address's
  * sap-client. A cookie of another system's logon (the host's other tab) gives no client to a page that names its system.
  */
-export function pageIdentity(f: Pick<PageFacts, "system" | "client"> | undefined, cookie: { system?: string; client?: string }, url: URL): { system?: string; client?: string } {
+export function pageIdentity(f: Partial<Pick<PageFacts, "system" | "client">> | undefined, cookie: { system?: string; client?: string }, url: URL): { system?: string; client?: string } {
   const system = f?.system || cookie.system;
   const sameLogon = !f?.system || !cookie.system || cookie.system.toUpperCase() === f.system.toUpperCase();
   const client = f?.client || (sameLogon ? cookie.client : undefined) || url.searchParams.get("sap-client") || undefined;

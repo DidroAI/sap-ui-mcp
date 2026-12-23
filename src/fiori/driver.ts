@@ -807,10 +807,6 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
 }
 
 /**
- * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
- * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
- */
-/**
  * Where an address the launchpad starts goes when that is not the launchpad's own system, for SAP_WRITE_SYSTEMS: a
  * system alias (sap-system=PRD; LOCAL is the launchpad's own), another origin, or not known (null, or an address that
  * does not parse: {}). Undefined: the launchpad's own system.
@@ -842,6 +838,10 @@ async function currentTarget(): Promise<string | null> {
   }
 }
 
+/**
+ * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
+ * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
+ */
 export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"], innerToo = false): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
@@ -1777,7 +1777,7 @@ export class FioriDriver implements Driver {
           ? "the launchpad cannot open this link, so where it goes is not known"
           : "the launchpad did not say how it starts the app, so it may start in edit mode";
     // SAP_WRITE_SYSTEMS: where the link goes, when not the launchpad's system.
-    const to = this.readsInner && found.resolved !== undefined ? targetApp(found.resolved, this.page.url()) : undefined;
+    const to = this.readsInner ? (found.resolved === undefined ? {} : targetApp(found.resolved, this.page.url())) : undefined;
     if (!why) return a;
     const shown = app.replace(/\?.*$/, "");
     return { ...a, risk: "commit", reason: `${a.reason}, to ${shown}: ${why}`, refusal: `The link to ${shown} was not pressed: ${why}. Ask the user to press it, or read the object in a display app ({"do":"open","app":"<words>"} names the launchpad's apps).`, ...(to ? { writesTo: to } : {}) };
