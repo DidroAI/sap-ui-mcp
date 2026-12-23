@@ -109,6 +109,13 @@ describe("doctor and setup", () => {
     expect(drift.text).not.toContain("✗");
     expect(drift.ok).toBe(clean.ok);
     expect(lines.at(-1)).toBe(clean.text.split("\n").at(-1));
+    // "Not ready yet: do the → step above" means the route's step: the Skills block comes before the Route block,
+    // so the last → is the route's (a skills update never makes doctor Ready).
+    expect(lines.at(-1)).toBe("Not ready yet: do the → step above, then run doctor again.");
+    expect(at).toBeLessThan(lines.indexOf("Route"));
+    const routeStep = clean.text.split("\n").filter((l) => l.startsWith("    → ")).at(-1);
+    expect(routeStep).toContain("log on");
+    expect(lines.filter((l) => l.startsWith("    → ")).at(-1)).toBe(routeStep);
   });
 
   test("a copy setup did not install: doctor says setup leaves it, and how to replace it", async () => {

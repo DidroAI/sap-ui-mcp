@@ -257,16 +257,17 @@ sap-ui-automation doctor [--extension]
 
 Checks what the server can reach on this machine: one block per area, one
 line per check (`✓` passed, `✗` failed, `–` not checked), and under a failed
-check its fix after `→`. Then the `Route` block (the SAP window, your Chrome
+check its fix after `→`. When a copy of the skills in a folder `setup` writes
+is not this version's (an older version, or edited), a `Skills` block names
+it, with the step: `setup` replaces the copies it installed, and leaves a
+folder it did not install (delete it first). It never changes the exit code
+or the last line. Then the `Route` block (the SAP window, your Chrome
 over CDP, the extension, SAP GUI scripting): one read of the current SAP
 screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
 and the time it took). A route before `4/4` has one `→` next step under it;
 when a failed check holds it back, that check's fix is this step, said only
-there. When a copy of the skills in a folder `setup` writes is not this
-version's (an older version, or edited), a `Skills` block names it, with the
-step: `setup` replaces the copies it installed, and leaves a folder it did not
-install (delete it first). It never changes the exit code. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
+there. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code

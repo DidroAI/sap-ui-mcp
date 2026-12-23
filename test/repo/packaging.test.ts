@@ -149,6 +149,13 @@ describe("the Claude Code plugin (.claude-plugin/, .mcp.json, skills/)", () => {
     expect(Object.keys(mcp.mcpServers)).toEqual([pkg.name]);
   });
 
+  test("the install page tells plugin users that it runs npx's cached copy, and how to update it (not /plugin update)", () => {
+    const page = readFileSync(join(root, "docs", "getting-started", "installation.md"), "utf8").replace(/\s+/g, " ");
+    const plugin = page.slice(page.indexOf("The **plugin** includes"), page.indexOf("## Claude Desktop"));
+    expect(plugin).toContain("npx -y --prefer-offline sap-ui-automation");
+    expect(plugin).toContain("It runs the copy npx keeps, and `/plugin update` does not change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it.");
+  });
+
   test("the marketplace lists this folder as the plugin, under the package's name, with every shipped skill", () => {
     expect(plugin.name).toBe(pkg.name);
     expect(market.plugins).toEqual([expect.objectContaining({ name: pkg.name, source: "./" })]);

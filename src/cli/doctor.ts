@@ -168,8 +168,9 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(env) : undefined;
   if (skipped) out.push(diag, `  – not started: ${skipped}`, "");
 
-  if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
+  // Before the routes: the last line's "the → step above" is the route's, and a skills update never makes doctor Ready.
   out.push(...skillsBlock(options.skills ?? [], short));
+  if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
   // This process's environment: an agent's MCP entry (or its client) sets its own.
   const mode = writeMode(env.SAP_WRITE, env);
   out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}. Each agent's MCP entry sets its own.` } }]), "");
