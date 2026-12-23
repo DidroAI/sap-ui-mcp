@@ -16,6 +16,7 @@ import { actionOf, FioriPersonWatch, launchpadOpen, type PageEvent } from "../..
 import { assessAction } from "../../src/fiori/risk.js";
 import { fioriHandle } from "../../src/record/fiori-screen.js";
 import { parseTest, type SapTest } from "../../src/record/format.js";
+import { fioriSuccess } from "../../src/record/propose.js";
 import { hints, Recorder, stepLine } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { fioriGrid } from "../../src/record/rows.js";
@@ -143,6 +144,8 @@ class OrdersFiori implements Surface {
 
   /** The page's notes, for the watch to take. */
   notes: PageEvent[] = [];
+  /** The watch of a person recording, while one runs. */
+  watch: FioriPersonWatch | undefined;
   /** Steps the recorder is still taking. */
   taking = 0;
 
@@ -160,7 +163,7 @@ class OrdersFiori implements Surface {
       screenshot: async () => Buffer.from(""),
       close: async () => {},
       watchPerson: async (busy: () => boolean, on: (s: ObservedStep) => void | Promise<void>) => {
-        const w = new FioriPersonWatch(
+        const w = (self.watch = new FioriPersonWatch(
           {
             take: async () => self.notes.splice(0),
             look: async () => self.view(),
@@ -178,7 +181,7 @@ class OrdersFiori implements Surface {
               self.taking--;
             }
           },
-        );
+        ));
         await w.start();
         return w;
       },
@@ -296,6 +299,11 @@ describe("what the page notes, as actions", () => {
     await w.drain();
     expect(seen.map((x) => [x.action, x.before?.includes("PAGE Before")])).toEqual([[{ do: "press", id: "a::V--btnGo" }, true]]);
     await w.stop();
+  });
+
+  test("a toast is a success unless it says a failure or nothing done; a document's \"No.\" is no failure", () => {
+    expect(["Purchase Order No. 4500017342 created", "Order 4500001 saved", "Pedido 4500 guardado"].map(fioriSuccess)).toEqual([true, true, true]);
+    expect(["Order 4500001 could not be saved", "No changes to save", "Beleg wurde nicht gesichert", "Échec de la sauvegarde", "no se pudo guardar"].map(fioriSuccess)).toEqual([false, false, false, false, false]);
   });
 
   test("a press on a launchpad page that opened an app is that app's open: its parameters, not the session's state", () => {
@@ -507,9 +515,12 @@ describe("a person recording in Fiori", () => {
     const r = await recorder();
     let busy = false;
     await r.watch(s.driver(), s.info, "mixed", { busy: () => busy });
-    // The server opens the value help (the page notes none of its input: fiori/driver.ts tells it, person-chrome.test.ts).
+    // The server opens the value help (the page notes none of its input: fiori/driver.ts tells it, person-chrome.test.ts),
+    // and says when its action is done, as the driver does.
     busy = true;
+    await s.watch?.drain();
     s.run({ do: "f4", id: `${L}Customer` });
+    s.watch?.served();
     await new Promise((res) => setTimeout(res, 20));
     busy = false;
     // The person types in the dialog right after: kept, and its field found on the screen the server left.

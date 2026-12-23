@@ -3067,7 +3067,7 @@ export class FioriDriver implements Driver {
     // Per frame, the document and the last note handed on: the page drops only those (a take that ran out of time loses none).
     const acks = new WeakMap<Frame, { doc: string; n: number }>();
     const none: PageNotes = { doc: "", events: [] };
-    const ask = (f: Frame, o: Parameters<typeof ui5PersonEvents>[0]) => this.quick(() => f.evaluate(ui5PersonEvents, o), 5000, none).catch(() => none);
+    const ask = (f: Frame, o: Parameters<typeof ui5PersonEvents>[0], ms = 5000) => this.quick(() => f.evaluate(ui5PersonEvents, o), ms, none).catch(() => none);
     // Each frame is asked: the listeners go only where UI5 runs (ui5PersonEvents answers nothing elsewhere).
     const frames = async () => {
       const out: Frame[] = [];
@@ -3080,21 +3080,28 @@ export class FioriDriver implements Driver {
     };
     // Actions of the server's running on the tab now (personAround).
     let serving = 0;
+    // The frames are asked at once: one that does not answer holds the others up for its time-out only.
     const take = async (op: "take" | "stop"): Promise<PageEvent[]> => {
+      const all = await frames();
+      const got = await Promise.all(
+        all.map((f) => {
+          const ack = acks.get(f);
+          return ask(f, { op, ...(ack ? { ack } : {}), ...(serving ? {} : { server: false as const }) });
+        }),
+      );
       const out: PageEvent[] = [];
-      for (const f of await frames()) {
+      all.forEach((f, i) => {
+        const g = got[i];
+        if (!g?.doc) return;
         const was = acks.get(f);
-        const got = await ask(f, { op, ...(was ? { ack: was } : {}), ...(serving ? {} : { server: false as const }) });
-        if (!got.doc) continue;
-        const n = got.events.at(-1)?.n ?? (was?.doc === got.doc ? was.n : 0);
-        acks.set(f, { doc: got.doc, n });
-        out.push(...got.events);
-      }
+        acks.set(f, { doc: g.doc, n: g.events.at(-1)?.n ?? (was?.doc === g.doc ? was.n : 0) });
+        out.push(...g.events);
+      });
       return out;
     };
     // The server's own input to the tab, while the watch runs: the page is told, and notes none of it.
     const mark = async (on: boolean) => {
-      for (const f of await frames()) await ask(f, { op: "server", on });
+      await Promise.all((await frames()).map((f) => ask(f, { op: "server", on }, 2000)));
     };
     let watch: FioriPersonWatch | undefined;
     this.personAround = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -3107,6 +3114,7 @@ export class FioriDriver implements Driver {
       } finally {
         await mark(false).catch(() => {});
         serving--;
+        watch?.served();
       }
     };
     watch = new FioriPersonWatch(

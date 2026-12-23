@@ -75,7 +75,10 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
   const w = window as C;
   const r: C = w.__sapMcpPerson;
   const unseen = (x: C): PageEvent[] => {
-    if (o.ack && o.ack.doc === x.doc) x.q = x.q.filter((e: C) => e.n > (o.ack?.n ?? 0));
+    if (o.ack && o.ack.doc === x.doc) {
+      x.q = x.q.filter((e: C) => e.n > (o.ack?.n ?? 0));
+      x.acked = Math.max(x.acked ?? 0, o.ack.n);
+    }
     x.seen = Date.now();
     // No action of the server's runs (one that ended without saying so): the person's input is noted again.
     if (o.server === false) x.server = false;
@@ -252,6 +255,18 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
   const checkable = (p: C) => isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch") || isA(p, "sap.m.ToggleButton");
   /** Does the control take no input now (disabled, or a box that is read-only)? */
   const inert = (p: C) => p.getEnabled?.() === false || (p.getEditable?.() === false && (isA(p, "sap.m.CheckBox") || isA(p, "sap.m.RadioButton") || isA(p, "sap.m.Switch")));
+  /** Is a list of the field's own open (its suggestions, its dropdown, its calendar)? */
+  const ownListOpen = (c: C): boolean => {
+    try {
+      const open: C[] = sap.ui.require?.("sap/m/InstanceManager")?.getOpenPopovers?.() ?? [];
+      return open.some((p: C) => {
+        for (let x = p, i = 0; x && i < 20; x = x.getParent?.(), i++) if (x === c) return true;
+        return false;
+      });
+    } catch {
+      return false;
+    }
+  };
   /** A field whose own popover the click is in (a dropdown's list, suggestions, a calendar), and the popover. */
   const pickedIn = (c0: C): C => {
     let popup: C = null;
@@ -295,10 +310,10 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       if (isA(p, "sap.m.SearchField")) {
         if (via === "click" && target?.closest?.(`[id="${id}-search"]`)) {
           const el = p.getFocusDomRef?.();
-          // The value may have gone just before, as the field was left: that step searches.
+          // The value may have gone just before, as the field was left: that step searches, while it is not handed on.
           const last = rec.q.at(-1);
           if (typable(el) && !commit(el, true)) {
-            if (last?.kind === "set" && last.id === id && !last.enter) last.enter = true;
+            if (last?.kind === "set" && last.id === id && !last.enter && last.n > (rec.acked ?? 0)) last.enter = true;
             else push({ kind: "set", id, value: String(el.value ?? ""), enter: true, ...facts(p) });
           }
           if (typable(el)) settled(el);
@@ -396,8 +411,14 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       return;
     }
     if (ev.key === "Escape") {
-      // Escape takes back what was typed (the field puts back its value, or its dialog closes): no value of the person's.
-      if (typable(el)) settled(el);
+      // In a field, Escape that closes its own list or takes back what was typed is no step: a replay has neither, and
+      // its Escape would close the dialog instead. Either way the field's value is no value of the person's.
+      if (typable(el)) {
+        const c = controlOf(el);
+        const typed = rec.vals.has(el) && String(el.value ?? "") !== rec.vals.get(el);
+        settled(el);
+        if (typed || ownListOpen(c)) return;
+      }
       return push({ kind: "key", key: "Escape" });
     }
     if (ev.key === "F4" && typable(el)) {
@@ -538,16 +559,15 @@ export class FioriPersonWatch implements PersonWatcher {
   }
 
   private async poll(): Promise<void> {
-    if (this.stopped) return;
-    if (this.busy()) {
-      this.serverActed = true;
-      return;
-    }
+    // While a call of the server's runs, nothing is taken: its action hands on the person's steps before it (drain)
+    // and says when it is done (served).
+    if (this.stopped || this.busy()) return;
     await this.takeAndStep();
   }
 
   private async takeAndStep(): Promise<void> {
     const events = await this.source.take("take");
+    // The server acted since the last take (served): what the person did after it was done on the screen it left.
     if (this.serverActed) {
       this.serverActed = false;
       this.last = await this.source.look().catch(() => this.last);
@@ -563,6 +583,11 @@ export class FioriPersonWatch implements PersonWatcher {
     if (this.stopped) return Promise.resolve();
     this.chain = this.chain.then(() => this.takeAndStep()).catch(() => {});
     return this.chain;
+  }
+
+  /** An action of the server's ended: the screen it left is the "before" of what the person does next. */
+  served(): void {
+    this.serverActed = true;
   }
 
   private rate(action: Action, e: PageEvent | undefined) {

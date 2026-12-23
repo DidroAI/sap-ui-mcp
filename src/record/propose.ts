@@ -80,7 +80,7 @@ const shapeOfPattern = (re: string) =>
   );
 
 /** Words of a toast that reports a failure or nothing done, in the languages the guard reads (en, de, fr, es). */
-const NOT_DONE = /(?<![\p{L}\p{N}])(?:not|no|nothing|none|failed|fails?|error|errors|cannot|can't|unable|nicht|nichts|kein(?:e|en|er)?|fehler|fehlgeschlagen|pas|rien|aucun(?:e)?|échec|erreur|impossible|ningún|ninguna|nada|falló|fallo)(?![\p{L}\p{N}])/iu;
+const NOT_DONE = /(?<![\p{L}\p{N}])(?:not|no(?![.:]|\s*\d)|nothing|none|failed|fails?|error|errors|cannot|can't|unable|nicht|nichts|kein(?:e|en|er)?|fehler|fehlgeschlagen|pas|rien|aucun(?:e)?|échec|erreur|impossible|ningún|ninguna|nada|falló|fallo)(?![\p{L}\p{N}])/iu;
 
 /** Does a Fiori toast (no type of its own) say something was done? Not when it reports a failure or nothing done. */
 export const fioriSuccess = (text: string): boolean => !!text.trim() && !NOT_DONE.test(text);

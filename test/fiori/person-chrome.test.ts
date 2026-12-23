@@ -193,7 +193,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     ]);
   }, 30_000);
 
-  test("a value typed, then a button that keeps the focus in the field: the value first; Escape takes a typed value back", async () => {
+  test("a value typed, then a button that keeps the focus in the field: the value first; Escape that takes a typed value back is no step", async () => {
     await page.click("#app--Order-inner");
     await page.keyboard.press("Control+a");
     await page.keyboard.type("4500002");
@@ -202,7 +202,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     await page.keyboard.type("9");
     await page.keyboard.press("Escape");
     await page.click("#plain");
-    expect(await seen(3)).toEqual([{ do: "set", id: "app--Order", value: "4500002" }, { do: "press", id: "app--keep" }, { do: "key", key: "Escape" }]);
+    expect(await seen(2)).toEqual([
+      { do: "set", id: "app--Order", value: "4500002" },
+      { do: "press", id: "app--keep" },
+    ]);
   }, 30_000);
 
   test("Space on a box, arrows in a dropdown, a search field's magnifier, a pick in a field of tokens, a grid row's selector", async () => {
@@ -227,7 +230,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     ]);
   }, 30_000);
 
-  test("no step: empty toolbar space, F4 in a field without a value help, a value typed then taken back with Escape", async () => {
+  test("no step: empty toolbar space, F4 in a field without a value help, a value typed then taken back with Escape; a search's magnifier after its value went", async () => {
     await page.click("#app--tb");
     await page.click("#app--Pin-inner");
     await page.keyboard.press("F4");
@@ -235,7 +238,17 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: what a person does in the 
     await page.keyboard.type("77");
     await page.keyboard.press("Escape");
     await page.click("#plain");
-    expect(await seen(1)).toEqual([{ do: "key", key: "Escape" }]);
+    // A search typed, left (its value handed on), then the magnifier: the search is a step of its own.
+    await page.click("#app--search-inner");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("4712");
+    await page.click("#plain");
+    await page.waitForTimeout(900);
+    await page.click("#app--search-search");
+    expect(await seen(2)).toEqual([
+      { do: "set", id: "app--search", value: "4712" },
+      { do: "set", id: "app--search", value: "4712", enter: true },
+    ]);
   }, 30_000);
 
   test("the server's own input to the tab is not the person's, though no call of it was running when the page was read", async () => {
