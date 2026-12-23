@@ -100,7 +100,9 @@ for skills, but with both parts:
 
 - the MCP server, as `sap-ui-automation`, in each agent's MCP config;
 - the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`, in each
-  agent's skills folder, so the agent uses one when a task matches it.
+  agent's skills folder, so the agent uses one when a task matches it. Run
+  again after an update, it replaces the copies it installed with this
+  version's (`doctor` says when they differ).
 
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
@@ -261,7 +263,10 @@ screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
 and the time it took). A route before `4/4` has one `→` next step under it;
 when a failed check holds it back, that check's fix is this step, said only
-there. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
+there. When a copy of the skills in a folder `setup` writes is not this
+version's (an older version, or edited), a `Skills` block names it, with the
+step: `setup` replaces the copies it installed, and leaves a folder it did not
+install (delete it first). It never changes the exit code. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code

@@ -10,7 +10,9 @@
  */
 import { homedir } from "node:os";
 import type { DoctorCheck, Surface } from "../core/types.js";
+import { AGENTS, type Ctx, sharedSkills } from "./agents.js";
 import { orderRoutes, probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
+import type { SkillDrift } from "./skills.js";
 import { diagNotStarted } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
@@ -37,6 +39,29 @@ export interface DoctorOptions {
   home?: string;
   /** The Node.js version the check judges (tests). Default: this process's; none under Bun. */
   node?: string | undefined;
+  /** Installed skills that are not this version's (skillDrift over setupSkillDirs): a note with its step, never a failure. */
+  skills?: SkillDrift[] | undefined;
+}
+
+/** The skill folders setup writes: the shared one first, then each agent's. */
+export function setupSkillDirs(env: Record<string, string | undefined>, platform: NodeJS.Platform, home: string): string[] {
+  const ctx: Ctx = { home, env, platform, cwd: home, has: () => false };
+  return [...new Set([sharedSkills(ctx), ...AGENTS.flatMap((a) => (a.skills ? [a.skills(ctx)] : []))])];
+}
+
+const SETUP = "npx -y sap-ui-automation setup";
+
+/** The Skills block: one line per folder, its step under it. Empty when every copy is this version's. */
+function skillsBlock(drift: SkillDrift[], short: (text: string) => string): string[] {
+  if (!drift.length) return [];
+  const out = ["Skills"];
+  for (const d of drift) {
+    const what = `${short(d.dir)}: ${d.names.join(", ")} ${d.names.length > 1 ? "differ" : "differs"} from this version's`;
+    const it = d.names.length > 1 ? "them" : "it";
+    if (d.ours) out.push(`  • ${what}`, `    → Run ${SETUP} to update ${it}, then restart your agent.`);
+    else out.push(`  • ${what}; setup did not install ${it} and leaves ${it}`, `    → Delete ${d.names.length > 1 ? "those folders" : "that folder"}, then run ${SETUP}.`);
+  }
+  return [...out, ""];
 }
 
 /** The oldest Node.js the package runs on (package.json engines), and the one that loads TypeScript without a flag. */
@@ -57,7 +82,7 @@ export function nodeCheck(version: string): DoctorCheck {
  * The last line once a route has read a screen: the agent may not have the server yet. The user is
  * logged on by then; how to log on in a headless SAP window is the route's → step before it.
  */
-const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
+const READY = `Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run ${SETUP}, then restart the agent.)`;
 
 /** doctorReport, then stops what the checks started (the surfaces' hosts, the Chrome connection), even when it throws. */
 export async function doctorAndClose(surfaces: Surface[], version: string, disconnect: () => Promise<void>, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
@@ -140,6 +165,7 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   if (skipped) out.push(diag, `  – not started: ${skipped}`, "");
 
   if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
+  out.push(...skillsBlock(options.skills ?? [], short));
   // This process's environment: an agent's MCP entry (or its client) sets its own.
   const mode = writeMode(env.SAP_WRITE, env);
   out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}. Each agent's MCP entry sets its own.` } }]), "");

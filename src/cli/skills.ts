@@ -302,6 +302,41 @@ function sameSkill(skill: Skill, target: string): boolean {
   }
 }
 
+/** doctor: a folder where installed copies of this package's skills are not the shipped ones. */
+export interface SkillDrift {
+  /** The folder that holds the copies (a link's target). */
+  dir: string;
+  names: string[];
+  /** setup installed them, and replaces them; false: setup leaves them. */
+  ours: boolean;
+}
+
+/** Where installed copies of the shipped skills differ from them (older or edited). A link is checked once, at its target. */
+export function skillDrift(dirs: string[], root?: string): SkillDrift[] {
+  const out = new Map<string, SkillDrift>();
+  const seen = new Set<string>();
+  for (const skill of shippedSkills(root)) {
+    for (const dir of dirs) {
+      try {
+        const p = join(dir, skill.name);
+        if (!lstat(p)) continue;
+        const where = real(p);
+        if (seen.has(where)) continue;
+        seen.add(where);
+        if (!lstat(where)?.isDirectory() || sameSkill(skill, where)) continue;
+        const ours = ownSkill(where, skill);
+        const key = `${ours}|${dirname(where)}`;
+        const entry = out.get(key) ?? { dir: dirname(where), names: [], ours };
+        entry.names.push(skill.name);
+        out.set(key, entry);
+      } catch {
+        // A folder doctor cannot read is not reported.
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => Number(b.ours) - Number(a.ours));
+}
+
 function copySkill(skill: Skill, target: string): void {
   remove(target);
   mkdirSync(dirname(target), { recursive: true });
