@@ -15,7 +15,6 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWrite } from "../core/files.js";
 import { masker } from "../core/mask.js";
-import { SECRET_NAME } from "../ledger.js";
 import type { SapTest } from "../record/format.js";
 import type { ReplayResult } from "../record/replay.js";
 import { locate, parseScreen } from "../record/screen.js";
@@ -254,10 +253,11 @@ export interface ReplayRun {
  * (given, or captured before the failure, which a run resumed after it does not capture again). A secret is <value>.
  */
 function replayFlags(test: SapTest, r: ReplayResult, run: ReplayRun): string {
-  const secret = (k: string) => test.variables[k]?.secret === true || SECRET_NAME.test(k);
-  const vars = Object.entries(r.variables)
-    .filter(([k, v]) => k in test.variables && (secret(k) ? v !== "" : v !== test.variables[k]?.value))
-    .map(([k, v]) => (secret(k) || v === "***" ? `--var ${k}=<value>` : `--var ${quote(`${k}=${v}`)}`));
+  // The result has a secret as *** (replay.ts finish: a secret variable, or one whose name looks secret), "" when not given.
+  const secret = (k: string, v: string) => test.variables[k]?.secret === true || v === "***";
+  const vars = Object.entries(r.variables ?? {})
+    .filter(([k, v]) => k in test.variables && (secret(k, v) ? v !== "" : v !== test.variables[k]?.value))
+    .map(([k, v]) => (secret(k, v) ? `--var ${k}=<value>` : `--var ${quote(`${k}=${v}`)}`));
   return [run.session !== undefined ? `--session ${quote(run.session)}` : "", ...vars].filter(Boolean).map((f) => ` ${f}`).join("");
 }
 
