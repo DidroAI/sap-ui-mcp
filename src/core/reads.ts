@@ -11,6 +11,15 @@
  */
 import { ActionError } from "./types.js";
 
+/**
+ * How an action's note ends when the screen read after it may not be where its step leads: Web GUI still showed its
+ * loading sign, or a request of the page was still open, when the server stopped waiting (webgui/reader.ts). The
+ * server sends such a screen nothing on its own (server.ts reportRows: no scroll for the rows of a list).
+ */
+export const MAY_GO_ON = "not what the step should lead to, look again in a moment.)";
+/** Does this note of an action say its step may not be over (MAY_GO_ON)? */
+export const mayGoOn = (note: string): boolean => note.includes(MAY_GO_ON);
+
 /** What a read asks for: `sap_look`'s "id", "rows", "cols", "full" and "query". */
 export interface ReadArgs {
   id?: string;

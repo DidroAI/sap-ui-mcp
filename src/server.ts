@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
@@ -29,7 +29,8 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
+import { cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
+import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -430,7 +431,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   const codeLine = () => code ?? recorder.recording;
   /** What the server keeps per session (session-state.ts): forgotten together when the id is another logon (attach). */
   const sessionState = new SessionState();
-  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused } = sessionState;
+  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused, reportShown } = sessionState;
   /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
   async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
     if (!ledger) return;
@@ -1132,6 +1133,52 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   };
 
   /**
+   * An action's answer for the screen `v`, with every row of the report's list the action led to
+   * (core/report-rows.ts): the read sap_look makes, made here, so that the agent does not spend its next turn on it.
+   * `present` writes the answer's screen from a view and counts that view as given (views.acted).
+   * `led`: the call's last action ran, sent the screen to SAP, led to another screen, was no write, and its step is
+   * over. After a write the server sends SAP nothing on its own, after input not yet sent no scroll (a request to
+   * SAP) is made, and a screen SAP may still be working on is left alone.
+   * A list is read into an answer once: the same lines on show again (Back from a line's document) stay as the
+   * screen has them.
+   *
+   * A read whose rows do not go into the answer (it failed, it holds no row, it is too long: REPORT_CHARS) may have
+   * left the list scrolled: it puts the list back only at its end. So the screen is read again, and when it is not
+   * `v` any more the answer is that screen (`view`), with `note` saying why: the rows an answer names are the rows
+   * "row" in the next action takes (SAP GUI counts them on the screen). Review of #342: a read that timed out at
+   * its third scroll left the answer naming rows of the list's top, and "row" 4 was the line 13 further down.
+   */
+  async function reportRows(d: Driver, v: string, led: boolean, present: (view: string) => string): Promise<{ shown: string; view: string; note?: string }> {
+    const shown = present(v);
+    const r = led ? reportRead(shown) : undefined;
+    if (!r) return { shown, view: v };
+    const session = d.info.id;
+    const onShow = listOnShow(shown, r.id);
+    if (reportShown.get(session) === onShow) return { shown, view: v };
+    // Read once, also when its rows do not go into the answer.
+    reportShown.set(session, onShow);
+    // What the line above the screen says when that screen is no longer `v`: the read failed, or its rows did not go in.
+    let unread = `(The server's read of all rows of the list ${r.id} is not in this answer.`;
+    try {
+      const merged = withReportRows(shown, r.id, await d.look({ compact: true, id: r.id, rows: { from: r.from, to: r.to } }));
+      if (merged) return { shown: merged, view: v };
+    } catch (e) {
+      unread = `(The server's read of all rows of the list ${r.id} did not finish: ${messageOf(e).split("\n")[0]?.replace(/[.\s]+$/, "") ?? ""}.`;
+    }
+    let now: string;
+    try {
+      now = await d.look({ compact: true, fresh: true });
+    } catch (e) {
+      // Nothing says where the list stands now: no row is named, and the agent looks before it acts.
+      views.withdraw(session);
+      return { shown: `(the screen could not be read: ${messageOf(e).split("\n")[0]})`, view: v, note: `${unread} The list may be scrolled now: look at the screen (sap_look) before you act on a row.)` };
+    }
+    if (now === v) return { shown, view: v };
+    views.withdraw(session);
+    return { shown: present(now), view: now, note: `${unread} The screen below was read after it and is as it is now: act on the rows it shows.)` };
+  }
+
+  /**
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
@@ -1195,9 +1242,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    const v = await d.look({ compact: true });
+    const first = await d.look({ compact: true });
+    const sent = submits(action, d.stayedInPage?.() === true);
+    // A report's list the action led to, whole (reportRows): not after a write, nor when the screen is the one judged,
+    // nor when the action's own note says its step may not be over.
+    const led = sent && risk !== undefined && risk !== "commit" && judged !== "" && !mayGoOn(note) && !samePlace(parseScreen(judged), parseScreen(first));
+    // `v`: the screen the answer is of, which is another one when a read of the list's rows failed and left it scrolled.
+    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole), view, sent));
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.acted(session, v, whole), v, submits(action, d.stayedInPage?.() === true));
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
@@ -1205,7 +1257,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // A tab that did not open, what a popup an okcode raised says, how to close the value help an f4 left open (core/reads.ts).
     const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v) || valueHelpNote(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
-    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
+    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${unread ? `\n${unread}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
   /**
@@ -1406,7 +1458,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, reportRows, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 
