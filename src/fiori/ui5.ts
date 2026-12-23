@@ -807,11 +807,27 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
   };
-  /** A control's own text, title, value or number with its unit, read from the control (nothing need be drawn). */
+  /**
+   * A control's own text, title, value, chosen entry, or number with its unit, read from the control (nothing need be
+   * drawn). A password field's value never: "***".
+   */
   const ownText = (x: C): string => {
+    try {
+      if (x?.getType?.() === "Password") return norm(x.getValue?.()) ? "***" : "";
+    } catch {
+      /* no type */
+    }
     for (const k of ["getText", "getTitle", "getValue"]) {
       try {
         const v = x?.[k]?.();
+        if (typeof v === "string" && norm(v)) return norm(v);
+      } catch {
+        /* next */
+      }
+    }
+    for (const k of ["getSelectedItem", "getSelectedButton"]) {
+      try {
+        const v = x?.[k]?.()?.getText?.();
         if (typeof v === "string" && norm(v)) return norm(v);
       } catch {
         /* next */
@@ -825,30 +841,62 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     return "";
   };
+  /** Layout boxes whose items are what the cell shows, in the order drawn (HBox and VBox are FlexBoxes). */
+  const CELL_BOXES = ["sap.m.FlexBox", "sap.ui.layout.HorizontalLayout", "sap.ui.layout.VerticalLayout"];
   /**
-   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else its control's own
-   * (an amount with its unit), else that of the visible controls inside it: Manage Billing Documents' Net Value is an
-   * HBox of two Texts, amount and currency (live, 0.9.0 check).
+   * The text of a control in a cell UI5 does not draw. A layout box gives the texts of its visible items, in order:
+   * never an item list, a popover or other dependent, custom data, or a hidden subtree. A checkbox or radio button
+   * gives its state, as a drawn cell does. A button inside the cell gives nothing: it names what it does, not what
+   * the cell holds. Any other control gives its own text (ownText), and its insides are not read again.
+   */
+  const undrawnText = (x: C, depth = 0): string => {
+    if (!x || depth > 5) return "";
+    try {
+      if (x.getVisible?.() === false) return "";
+    } catch {
+      /* no visible */
+    }
+    if (depth > 0 && isA(x, "sap.m.Button")) return "";
+    if (isA(x, "sap.m.CheckBox") || isA(x, "sap.m.RadioButton")) {
+      let on = false;
+      try {
+        on = !!x.getSelected?.();
+      } catch {
+        /* unknown */
+      }
+      return norm(`[${on ? "x" : " "}] ${x.getText?.() ?? ""}`);
+    }
+    if (CELL_BOXES.some((t) => isA(x, t))) {
+      let items: C[] = [];
+      try {
+        items = x.getItems?.() ?? x.getContent?.() ?? [];
+      } catch {
+        /* none */
+      }
+      return norm(
+        items
+          .map((c: C) => undrawnText(c, depth + 1))
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    return ownText(x);
+  };
+  /**
+   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else read from its
+   * controls (undrawnText): an amount with its unit, or the texts in a box, as Manage Billing Documents draws Net
+   * Value (an HBox of two Texts, amount and currency; live, 0.9.0 check). A cell hidden on its row reads as empty.
    */
   const hiddenCellText = (x: C): string => {
+    try {
+      if (x?.getVisible?.() === false) return "";
+    } catch {
+      /* no visible */
+    }
     const d: Element | null = x?.getDomRef?.() ?? null;
     const drawn = d ? shownText(d, true) || cellText(x) : "";
     if (drawn) return drawn;
-    const own = ownText(x);
-    if (own) return own;
-    let inner: C[] = [];
-    try {
-      inner = x?.findAggregatedObjects?.(true) ?? [];
-    } catch {
-      /* none */
-    }
-    return norm(
-      inner
-        .filter((c: C) => c?.getVisible?.() !== false)
-        .map(ownText)
-        .filter(Boolean)
-        .join(" "),
-    );
+    return undrawnText(x);
   };
   const rowLine = (c: C): string | null => {
     // A table row: its cells' shown text, in column order.

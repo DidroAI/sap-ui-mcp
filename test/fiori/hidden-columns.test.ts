@@ -22,12 +22,17 @@ const ROWS = [
   ["90000003", "Invoice Cancellation (S1)", "Customer A (1000001)", "Completed", "10/23/2018", "0.00"],
 ];
 
+/** Undrawn controls of a hidden cell, as UI5 has them: no element; `types` for isA (a subclass names its parents). */
+const control = (types: string[], methods: Record<string, unknown> = {}, visible = true) => ({ getDomRef: () => null, getVisible: () => visible, isA: (t: string) => types.includes(t), ...methods });
+const text = (t: string, visible = true) => control(["sap.m.Text"], { getText: () => t }, visible);
+const box = (items: unknown[], visible = true, more: Record<string, unknown> = {}) => control(["sap.m.HBox", "sap.m.FlexBox"], { getItems: () => items, ...more }, visible);
+
 /**
  * The list report's responsive table: five columns drawn, Net Value hidden for width (importance Low, in the
  * table's hiddenInPopin: UI5's isHidden() true, isPopin() false). Its cells are not drawn: an ObjectNumber each,
  * with no element. `rows` rows, each `rowAt(i)` px from the top of the page (900 px high).
  */
-function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i * 40, cell: "number" | "box" = "number") {
+function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i * 40, hidden?: (i: number, value: string) => unknown) {
   const col = (id: string, title: string, how: "shown" | "hidden" = "shown") => ({
     getId: () => `${TABLE}-${id}`,
     getVisible: () => true,
@@ -49,11 +54,7 @@ function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i 
   for (let i = 0; i < n; i++) {
     const r = ROWS[i % ROWS.length] as string[];
     const cells: unknown[] = r.slice(0, 5).map((t, c) => ({ getDomRef: () => new FakeEl(`c${i}-${c}`), getText: () => (c === 0 ? String(90000600 + i) : t) }));
-    // Live (0.9.0 check, 2026-12-23): Manage Billing Documents draws Net Value as an HBox of two Texts, amount and
-    // currency, neither drawn while the column is hidden; the box itself has no text, number or value.
-    const text = (t: string, visible = true) => ({ getDomRef: () => null, getText: () => t, getVisible: () => visible });
-    if (cell === "box") cells.push({ getDomRef: () => null, getVisible: () => true, findAggregatedObjects: () => [text(`${r[5]}   `), text("hidden", false), text("USD"), { getDomRef: () => null }] });
-    else cells.push({ getDomRef: () => null, getNumber: () => r[5], getUnit: () => "USD" });
+    cells.push(hidden ? hidden(i, r[5] as string) : { getDomRef: () => null, getNumber: () => r[5], getUnit: () => "USD" });
     const item = new FakeControl({ type: "sap.m.ColumnListItem", id: `__clone${19 + i}`, isA: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: table, methods: { getCells: () => cells, getType: () => "Navigation", getSelected: () => false } as never });
     const el = item.dom as FakeEl;
     el.parentElement = table.dom;
@@ -88,13 +89,38 @@ describe("a column hidden for width", () => {
   });
 
   test("a cell that is a box of texts (amount, currency) reads as their texts, not as an empty cell", () => {
-    installPage(billing(ROWS.length, undefined, "box"));
+    // Live (0.9.0 check, 2026-12-23): Manage Billing Documents draws Net Value as an HBox of two Texts, amount and
+    // currency, neither drawn while the column is hidden; the box itself has no text, number or value.
+    installPage(billing(ROWS.length, undefined, (_, v) => box([text(`${v}   `), text("USD")])));
     const read = ui5Look({ compact: true, id: "customerInvoicesTable", rows: { from: 0, to: 2 } });
     expect(read).toContain("row 0 #__clone19: 90000600 | Invoice (F2) | Customer A (1000001) | Completed | 11/06/2018 | 380.00 USD");
     expect(read).toContain("row 2 #__clone21: 90000602 | Invoice Cancellation (S1) | Customer A (1000001) | Completed | 10/23/2018 | 0.00 USD");
     const byCol = ui5Look({ compact: true, id: "customerInvoicesTable", cols: ["Billing Document", "Net Value"], rows: { from: 0, to: 2 } });
     expect(byCol).toContain("row 1 #__clone20: 90000601 | 17.55 USD");
-    expect(read).not.toContain("hidden");
+  });
+
+  test("a box's cell text is what the cell shows: no hidden subtree, item list, dependent, button or password; checkbox state kept", () => {
+    const cells: Record<number, unknown> = {
+      // A hidden inner box, and a dependent (a popover) and custom data the box carries: none of them is read.
+      0: box([box([text("999.00"), text("EUR")], false), text("380.00"), text("USD")], true, { findAggregatedObjects: () => [text("DE89 3704 0044 0532 0130 00")] }),
+      // A button names what it does; a select gives its chosen entry, never its list.
+      1: box([text("17.55"), text("USD"), control(["sap.m.Button"], { getText: () => "Details" }), control(["sap.m.Select"], { getItems: () => [text("Open"), text("Completed")], getSelectedItem: () => text("Completed") })]),
+      // A password field gives "***"; a checkbox its state; a composite its own title, once.
+      2: box([control(["sap.m.Input"], { getType: () => "Password", getValue: () => "s3cret" }), control(["sap.m.CheckBox"], { getText: () => "Final Invoice", getSelected: () => false }), control(["sap.m.ObjectIdentifier"], { getTitle: () => "Customer A", getText: () => "Customer A" })]),
+    };
+    installPage(billing(ROWS.length, undefined, (i) => cells[i]));
+    const read = ui5Look({ compact: true, id: "customerInvoicesTable", rows: { from: 0, to: 2 } });
+    expect(read).toContain("| 11/06/2018 | 380.00 USD\n");
+    expect(read).toContain("| 10/31/2018 | 17.55 USD Completed\n");
+    expect(read).toContain("| 10/23/2018 | *** [ ] Final Invoice Customer A");
+    for (const never of ["999.00", "EUR", "DE89", "Details", "Open", "s3cret"]) expect(read).not.toContain(never);
+  });
+
+  test("a cell hidden on its row reads as empty", () => {
+    installPage(billing(ROWS.length, undefined, (i, v) => box([text(v), text("USD")], i !== 1)));
+    const read = ui5Look({ compact: true, id: "customerInvoicesTable", rows: { from: 0, to: 2 } });
+    expect(read).toContain("row 1 #__clone20: 90000601 | Credit Memo (G2) | Customer A (1000001) | Completed | 10/31/2018 | \n");
+    expect(read).toContain("| 0.00 USD");
   });
 
   test("a read by column finds it; the note for a column the table does not have tells the two apart", () => {
