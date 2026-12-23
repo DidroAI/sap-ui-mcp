@@ -112,10 +112,17 @@ for (const [label, exe] of browsers) {
       context = await chromium.launchPersistentContext(join(dir, "profile"), {
         executablePath: exe ?? "",
         headless: true,
-        args: ["--headless=new", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`],
+        // Branded builds may turn --load-extension off (Chrome 137 did); the feature switch keeps it where it still works.
+        args: ["--headless=new", `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, "--disable-features=DisableLoadExtensionCommandLineSwitch"],
         ignoreDefaultArgs: ["--disable-extensions"],
       });
-      const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker", { timeout: 20_000 }));
+      // This extension's worker, not one of the browser's own (Edge has component extensions).
+      const ours = (w: { url(): string }) => w.url().endsWith("/background.js");
+      const worker =
+        context.serviceWorkers().find(ours) ??
+        (await context.waitForEvent("serviceworker", { predicate: ours, timeout: 20_000 }).catch(() => {
+          throw new Error(`${label} did not load the unpacked store build (--load-extension): no background.js worker in 20 s. Workers: ${context.serviceWorkers().map((w) => w.url()).join(", ") || "none"}`);
+        }));
       // Unpacked without the store's key: the id comes from the folder.
       const id = new URL(worker.url()).host;
       panel = await context.newPage();

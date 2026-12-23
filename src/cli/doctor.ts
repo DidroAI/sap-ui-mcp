@@ -43,10 +43,14 @@ export interface DoctorOptions {
   skills?: SkillDrift[] | undefined;
 }
 
-/** The skill folders setup writes: the shared one first, then each agent's. */
-export function setupSkillDirs(env: Record<string, string | undefined>, platform: NodeJS.Platform, home: string): string[] {
-  const ctx: Ctx = { home, env, platform, cwd: home, has: () => false };
-  return [...new Set([sharedSkills(ctx), ...AGENTS.flatMap((a) => (a.skills ? [a.skills(ctx)] : []))])];
+/**
+ * The skill folders `setup --yes` writes now: those of the agents found on this machine, and the shared one first
+ * when there is any. An agent no longer installed reads no skills, and setup would not update its folder.
+ */
+export function setupSkillDirs(env: Record<string, string | undefined>, platform: NodeJS.Platform, home: string, has: (cmd: string) => boolean, cwd: string = home): string[] {
+  const ctx: Ctx = { home, env, platform, cwd, has };
+  const dirs = AGENTS.flatMap((a) => (a.skills && a.detect(ctx) ? [a.skills(ctx)] : []));
+  return dirs.length ? [...new Set([sharedSkills(ctx), ...dirs])] : [];
 }
 
 const SETUP = "npx -y sap-ui-automation setup";
@@ -59,7 +63,7 @@ function skillsBlock(drift: SkillDrift[], short: (text: string) => string): stri
     const what = `${short(d.dir)}: ${d.names.join(", ")} ${d.names.length > 1 ? "differ" : "differs"} from this version's`;
     const it = d.names.length > 1 ? "them" : "it";
     if (d.ours) out.push(`  • ${what}`, `    → Run ${SETUP} to update ${it}, then restart your agent.`);
-    else out.push(`  • ${what}; setup did not install ${it} and leaves ${it}`, `    → Delete ${d.names.length > 1 ? "those folders" : "that folder"}, then run ${SETUP}.`);
+    else out.push(`  • ${what}; setup did not install ${it} and leaves ${it}`, `    → Remove ${it} from that folder, then run ${SETUP}.`);
   }
   return [...out, ""];
 }

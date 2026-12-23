@@ -18,6 +18,9 @@ let home: string;
 let pkg: string;
 const shared = () => join(home, ".agents", "skills");
 const claude = () => join(home, ".claude", "skills");
+/** Claude Code is installed (its command is on PATH); no other agent is. */
+const hasClaude = (c: string) => c === "claude";
+const dirsHere = () => setupSkillDirs({}, "linux", home, hasClaude);
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "sap-skill-drift-"));
@@ -65,11 +68,26 @@ describe("skillDrift", () => {
     expect(skillDrift([claude()], pkg)).toEqual([]);
   });
 
-  test("the folders it looks in are setup's: the shared one first, then each agent's", () => {
-    const dirs = setupSkillDirs({}, "linux", home);
-    expect(dirs[0]).toBe(shared());
-    expect(dirs).toContain(claude());
-    expect(setupSkillDirs({ CLAUDE_CONFIG_DIR: join(root, "cc") }, "linux", home)).toContain(join(root, "cc", "skills"));
+  test("the folders it looks in are those setup --yes writes now: the shared one first, then each agent found", () => {
+    expect(dirsHere()).toEqual([shared(), claude()]);
+    expect(setupSkillDirs({ CLAUDE_CONFIG_DIR: join(root, "cc") }, "linux", home, hasClaude)).toEqual([shared(), join(root, "cc", "skills")]);
+    // No agent here: setup would write nothing, so nothing is checked.
+    expect(setupSkillDirs({}, "linux", home, () => false)).toEqual([]);
+    // An agent no longer installed (Claude Code: its command is gone) reads no skills, and setup does not update
+    // its folder: an old copy there is not checked.
+    mkdirSync(join(claude(), "sap-ui-automation"), { recursive: true });
+    writeFileSync(join(claude(), "sap-ui-automation", "SKILL.md"), "an old copy\n");
+    expect(skillDrift(setupSkillDirs({}, "linux", home, () => false), pkg)).toEqual([]);
+    expect(skillDrift(dirsHere(), pkg)).toEqual([{ dir: claude(), names: ["sap-ui-automation"], ours: false }]);
+  });
+
+  test("a link of someone else's (to a checkout, say) is named where it sits, never at its target", () => {
+    const checkout = join(root, "src", "sap-ui-mcp", "skills", "sap-ui-automation");
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, "SKILL.md"), "being edited\n");
+    mkdirSync(claude(), { recursive: true });
+    symlinkSync(checkout, join(claude(), "sap-ui-automation"), "dir");
+    expect(skillDrift(dirsHere(), pkg)).toEqual([{ dir: claude(), names: ["sap-ui-automation"], ours: false }]);
   });
 });
 
@@ -78,11 +96,11 @@ describe("doctor and setup", () => {
 
   test("doctor shows a Skills block with the step, only when a copy differs; its verdict does not change", async () => {
     install([claude()]);
-    const clean = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(setupSkillDirs({}, "linux", home), pkg) });
+    const clean = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(dirsHere(), pkg) });
     expect(clean.text).not.toContain("Skills");
 
     release();
-    const drift = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(setupSkillDirs({}, "linux", home), pkg) });
+    const drift = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(dirsHere(), pkg) });
     const lines = drift.text.split("\n");
     const at = lines.indexOf("Skills");
     expect(at).toBeGreaterThan(0);
@@ -96,8 +114,8 @@ describe("doctor and setup", () => {
   test("a copy setup did not install: doctor says setup leaves it, and how to replace it", async () => {
     mkdirSync(join(claude(), "sap-ui-automation"), { recursive: true });
     writeFileSync(join(claude(), "sap-ui-automation", "SKILL.md"), "an old copy from elsewhere\n");
-    const r = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(setupSkillDirs({}, "linux", home), pkg) });
-    expect(r.text).toContain("  • ~/.claude/skills: sap-ui-automation differs from this version's; setup did not install it and leaves it\n    → Delete that folder, then run npx -y sap-ui-automation setup.");
+    const r = await doctorReport([ok], "0.9.0", "linux", { env: {}, home, skills: skillDrift(dirsHere(), pkg) });
+    expect(r.text).toContain("  • ~/.claude/skills: sap-ui-automation differs from this version's; setup did not install it and leaves it\n    → Remove it from that folder, then run npx -y sap-ui-automation setup.");
   });
 
   test("setup replaces the copies it installed, so doctor has nothing to say after it; one it did not install stays", () => {
@@ -108,13 +126,13 @@ describe("doctor and setup", () => {
     rmSync(join(claude(), "sap-ui-automation-cli"), { recursive: true, force: true });
     mkdirSync(join(claude(), "sap-ui-automation-cli"));
     writeFileSync(join(claude(), "sap-ui-automation-cli", "SKILL.md"), "someone else's copy\n");
-    expect(skillDrift(setupSkillDirs({}, "linux", home), pkg)).toEqual([
+    expect(skillDrift(dirsHere(), pkg)).toEqual([
       { dir: shared(), names: ["sap-ui-automation"], ours: true },
       { dir: claude(), names: ["sap-ui-automation-cli"], ours: false },
     ]);
     const again = run();
     expect(again.lines.join("\n")).toContain("updated");
-    expect(skillDrift(setupSkillDirs({}, "linux", home), pkg)).toEqual([{ dir: claude(), names: ["sap-ui-automation-cli"], ours: false }]);
+    expect(skillDrift(dirsHere(), pkg)).toEqual([{ dir: claude(), names: ["sap-ui-automation-cli"], ours: false }]);
     expect(readFileSync(join(claude(), "sap-ui-automation", "SKILL.md"), "utf8")).toContain("New in this version.");
     expect(readFileSync(join(claude(), "sap-ui-automation-cli", "SKILL.md"), "utf8")).toBe("someone else's copy\n");
   });

@@ -23,7 +23,7 @@ import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
 import { init } from "./cli/init.js";
 import { AGENT_IDS } from "./cli/agents.js";
-import { setupCommand } from "./cli/setup.js";
+import { onPath, setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
 import { installSkills, skillDrift, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
@@ -184,7 +184,7 @@ async function main(argv: string[]): Promise<number> {
             ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const skills = skillDrift(setupSkillDirs(env, process.platform, homedir()));
+    const skills = skillDrift(setupSkillDirs(env, process.platform, homedir(), (c) => onPath(c, process.platform), process.cwd()));
     const report = await doctorAndClose(surfaces, SERVER_VERSION, disconnectChrome, process.platform, { env, skills });
     console.log(report.text);
     return report.ok ? 0 : 1;

@@ -235,6 +235,11 @@ jobs:
             echo "IMAGE_VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
             exit 0
           fi
+          # GHCR has an image from 0.6.0 on.
+          if [ "$(printf '%s\n' 0.6.0 "$VERSION" | sort -V | head -n 1)" != 0.6.0 ]; then
+            echo "No image before 0.6.0: $VERSION is not checked here."
+            exit 0
+          fi
           image="ghcr.io/didroai/sap-ui-mcp:$VERSION"
           # Right after a release, the tag may not be served yet.
           for i in $(seq 1 10); do
@@ -245,4 +250,5 @@ jobs:
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "IMAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Install check
+        if: env.IMAGE != ''
         run: node scripts/install-smoke.mjs --steps none --docker "$IMAGE" --version "$IMAGE_VERSION"

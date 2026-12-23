@@ -304,14 +304,17 @@ function sameSkill(skill: Skill, target: string): boolean {
 
 /** doctor: a folder where installed copies of this package's skills are not the shipped ones. */
 export interface SkillDrift {
-  /** The folder that holds the copies (a link's target). */
+  /** setup's copies: the folder that holds them (a link's target). Others: the folder of `dirs` they are in. */
   dir: string;
   names: string[];
-  /** setup installed them, and replaces them; false: setup leaves them. */
+  /** setup installed them, and replaces them; false: setup leaves them (a folder or a link of someone else's). */
   ours: boolean;
 }
 
-/** Where installed copies of the shipped skills differ from them (older or edited). A link is checked once, at its target. */
+/**
+ * Where installed copies of the shipped skills differ from them (older or edited). A link is checked once, at its
+ * target; a copy that is not setup's is named where it sits in `dirs`, never at a link's target (a checkout, say).
+ */
 export function skillDrift(dirs: string[], root?: string): SkillDrift[] {
   const out = new Map<string, SkillDrift>();
   const seen = new Set<string>();
@@ -325,8 +328,9 @@ export function skillDrift(dirs: string[], root?: string): SkillDrift[] {
         seen.add(where);
         if (!lstat(where)?.isDirectory() || sameSkill(skill, where)) continue;
         const ours = ownSkill(where, skill);
-        const key = `${ours}|${dirname(where)}`;
-        const entry = out.get(key) ?? { dir: dirname(where), names: [], ours };
+        const at = ours ? dirname(where) : dir;
+        const key = `${ours}|${at}`;
+        const entry = out.get(key) ?? { dir: at, names: [], ours };
         entry.names.push(skill.name);
         out.set(key, entry);
       } catch {
