@@ -562,8 +562,12 @@ window the server started that shows. In a headless SAP window
 (`SAP_CHROME_HEADLESS=on`, or `--headless` in `SAP_CHROME_ARGS`) nobody
 sees the screen: the agent tells you the values it prepared, to enter
 in your own SAP and save there, and leaves without saving. A Chrome reached with `SAP_CHROME_CDP` counts as one you
-see: the server cannot tell whether it has a screen. Replays and SDK
-scripts also leave, since nobody waits at the screen.
+see: the server cannot tell whether it has a screen. A replay or a test
+that reaches its write ends
+[PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write) on
+that screen, and an SDK script's `Refused` says the same as the agent's
+refusal: the step is left in your window or tab when you can see it, and
+the values to enter yourself when you cannot.
 
 While the work waits for you, SAP keeps the document locked for everyone
 else. If you will not save it, tell the agent: it leaves with `/n` (Web GUI

@@ -22,7 +22,7 @@ import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, ty
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, writesOn } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
@@ -124,12 +124,8 @@ function originOf(s: SessionInfo): string | undefined {
   }
 }
 
-/**
- * Where the user sees this session, so a write refused there is left on the screen for them (guard.ts handoff):
- * their SAP GUI window (by scripting or the network reader, which drives the same window), or a tab in their
- * Chrome or in a SAP window that shows. Undefined for a tab of a headless SAP window: nobody sees it.
- */
-export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
+// Where the user sees a session (their SAP GUI window, a tab that shows): the guard's, for the server and the SDK.
+export { userSees };
 
 /** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));

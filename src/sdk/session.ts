@@ -22,7 +22,8 @@ import { useMasker } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { sapWindowHeadless } from "../browser/launch.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { namesNoSession, Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
@@ -327,6 +328,8 @@ export class Sap {
   private driverInfo: SessionInfo | undefined;
   private verifier: Verifier | undefined;
   private readonly pollMs: number | undefined;
+  /** The SAP window has no screen (SAP_CHROME_HEADLESS): nobody sees its tabs, so a refused write is not left there. */
+  private readonly headless: boolean;
 
   constructor(
     readonly registry: Registry,
@@ -338,6 +341,7 @@ export class Sap {
   ) {
     this.timeout = options.timeout ?? 5000;
     this.pollMs = pollOverrides.get(options);
+    this.headless = sapWindowHeadless({ ...process.env, ...(options.env ?? {}) });
   }
 
   /** Opens the driver and, when asked, resets the session (withReset) and starts the trace. */
@@ -602,7 +606,10 @@ export class Sap {
       refusedOn(driver, action, why, assessment.risk);
       throw new Refused(`${actionText(action)}: ${why}. Close what is open in SAP, then run the test again.`);
     }
-    const verdict = decide(policy, action, assessment);
+    // The words of a refusal are those of sap_act: on a session the user sees, a refused write is left on its screen
+    // for them (a PREPARED test leaves it there too); on a headless SAP window, the values to enter elsewhere. The
+    // verdict is the same either way.
+    const verdict = decide(policy, action, assessment, false, info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, this.headless));
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
       throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(policy, action, assessment));
