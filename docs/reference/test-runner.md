@@ -274,7 +274,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
 | `--debug` | runs step by step: before each action it pauses on the step's SDK line, what the guard would decide and the screen ([Debugging a test](#debugging-a-test)). No retries, no timeout, no lock, no receipt |
-| `--step <id> [choice]` | one step of a `--debug` run waiting in the background: `next` (the default), `skip`, `go`, `stop`, or `retry` at a failure |
+| `--step <id> [choice]` | one step of a `--debug` run waiting in the background: `next` (the default at a step), `skip`, `go`, `stop`, or `retry` at a failure. A failure needs a choice: without one, the pause is shown again |
 | `--debug-host <id>` | the background run that `--debug` starts without a terminal; not for use by hand |
 | `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Its session is not held for the person: the later tests run, and their reset drops its input (CI, where nobody saves). Without this flag they are skipped ([Reset](#reset)) |
 
@@ -319,10 +319,12 @@ TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 200  SYSTEM ABA (800)
 An action or a check that fails pauses on its screen, so you can fix what is
 wrong in SAP and retry. Every action still goes through the guard when it runs:
 the `guard:` line is advice, the guard decides at the act. Once the test may
-have written, `skip` and `retry` are refused: the steps after a skipped one
-would run on a screen the test did not mean, and a retry could send the write
-again. With writes off, a save is refused: save by hand, then `skip` goes on
-with the checks after it. The pauses mask what `SAP_MASK_FIELDS` lists.
+have written, `skip` and `retry` of an action are refused: the steps after a
+skipped one would run on a screen the test did not mean, and a retry could send
+the write again. A failed check still takes both: it sends nothing. With writes
+off, a save is refused: save by hand, then `skip` goes on with the checks after
+it. The pauses mask what `SAP_MASK_FIELDS` lists and what the ledger hides:
+`SAP_PASSWORD`, secret-named `--var` values, a value typed into a password field.
 
 In a terminal, `--debug` asks at each pause. Without one (an agent's shell),
 the run waits in the background and each call does one step:
@@ -334,7 +336,9 @@ npx sap-ui-automation test --step 3f9c2a go
 ```
 
 While it waits, `look` and `act` of the [agent CLI](../guides/cli-for-agents.md)
-reach the same SAP session. A run with no call for `SAP_CLI_IDLE` minutes (30)
+reach the same SAP session. A `--step` call under other settings (`SAP_WRITE`,
+`SAP_MASK_FIELDS`, ...) than the run started with is refused, as the daemon
+refuses one; `stop` is taken. A run with no call for `SAP_CLI_IDLE` minutes (30)
 stops. The id names files in the CLI's private state folder, as the daemon's.
 
 ## Reporters

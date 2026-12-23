@@ -6,10 +6,14 @@
  * and the screen: next runs it, skip leaves it out, go runs the rest without pausing, stop ends the run. An action or a
  * check that fails pauses too: retry, skip (go on as if it passed), stop. The action still goes through the guard when it
  * runs (sdk/session.ts perform): the line said before is advice, the guard decides at the act. Once the test may have
- * written, skip and retry are refused: the steps after a skipped one would run on a screen the test did not mean, and a
- * retry could send that write again. While the run waits, the agent CLI (`look`, `act`) reaches the same session.
+ * written, skip and retry of an action are refused: the steps after a skipped one would run on a screen the test did not
+ * mean, and a retry could send that write again (a check sends nothing: it takes both). While the run waits, the agent
+ * CLI (`look`, `act`) reaches the same session. A call to the run under other settings than its own is refused, as the
+ * daemon refuses one (cli/daemon.ts): its guard and its masking are the ones it started with.
  *
- * A pause masks what SAP_MASK_FIELDS lists. A debug run has no retries, no timeout, no lock and no receipt.
+ * A pause masks what SAP_MASK_FIELDS lists, and the secrets the ledger hides (ledger.ts mask): SAP_PASSWORD, secret-named
+ * --var values, a value typed into a password or secret-looking field. A debug run has no retries, no timeout, no lock
+ * and no receipt.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -76,6 +80,28 @@ async function verdict(sap: Sap, action: NormalizedAction): Promise<string> {
   }
 }
 
+/** What a pause shows of a step, masked as the ledger masks it (ledger.ts mask), with SAP_MASK_FIELDS. */
+interface Shown {
+  /** Any text: SAP_PASSWORD, the secret-named SAP_VAR_* and --var values, the secret values typed so far: "***". */
+  hide(text: string): string;
+  /** The step's SDK line: a value typed into a password or secret-looking field "***", a listed field's MASKED. */
+  line(action: NormalizedAction): string;
+  /** An error about the step: a refusal "as a password field" hides the value typed too. */
+  error(action: NormalizedAction, message: string): string;
+}
+
+/** The ledger's masking, loaded with the first pause (dynamic: the runner imports no module of the root at load time). */
+async function shownOf(vars: Record<string, string>): Promise<Shown> {
+  const { mask, secretValues } = await import("../ledger.js");
+  const hidden = secretValues(vars);
+  const learn = (v: string) => void (hidden.includes(v) || hidden.push(v));
+  return {
+    hide: (text) => mask({ action: {}, note: text }, process.env, hidden).note as string,
+    line: (action) => masker().maskCode(codeOf(masker().action(mask({ action: { ...action } }, process.env, hidden, { learn }).action as NormalizedAction))),
+    error: (action, message) => mask({ action: { ...action }, note: masker().text(message) }, process.env, hidden, { learn }).note as string,
+  };
+}
+
 /** One debug run: every test's session gets a hook (`hook`); the run's state (go, stopped) spans its tests. */
 export class DebugRun {
   /** go was chosen: no more pauses before steps, still at a failure. */
@@ -87,21 +113,25 @@ export class DebugRun {
 
   constructor(private readonly ask: Ask) {}
 
-  /** The hook of one test's session; `title` names the test in each pause. */
-  hook(title: string): DebugHook {
+  /**
+   * The hook of one test's session; `title` names the test in each pause. `vars`: the test's --var values, whose
+   * secret-named ones no pause shows.
+   */
+  hook(title: string, vars: Record<string, string> = {}): DebugHook {
     let n = 0;
     const stop = (step: number): never => {
       this.stopped = true;
       throw new DebugStopped(`stopped in debug before step ${step}`);
     };
+    let shown: Promise<Shown> | undefined;
+    const masks = () => (shown ??= shownOf(vars));
     return {
       act: async (sap, action, send) => {
         const step = ++n;
-        const m = masker();
-        const code = m.maskCode(codeOf(action));
         if (this.stopped) stop(step);
+        let code = "";
         if (!this.go) {
-          const c = await this.pause(sap, "before", `PAUSED before step ${step} of ${title}:\n  ${code}\nguard: ${m.text(await verdict(sap, action))}`);
+          const c = await this.pause(sap, "before", masks(), async (m) => `PAUSED before step ${step} of ${title}:\n  ${(code = m.line(action))}\nguard: ${masker().text(await verdict(sap, action))}`);
           if (c === "stop") stop(step);
           if (c === "skip") return (this.skipped++, `skipped in debug: ${code}`);
           if (c === "go") this.go = true;
@@ -111,10 +141,13 @@ export class DebugRun {
             return await send();
           } catch (e) {
             if (e instanceof DebugStopped || this.stopped) throw e;
-            const prepared = (e as { prepared?: unknown }).prepared;
-            const message = m.text((e as Error).message);
-            const said = typeof prepared === "string" ? `${firstSentence(message)}\nPREPARED: the person does it: ${prepared}; skip then goes on with the steps after it.` : message;
-            const c = await this.pause(sap, "failed", `FAILED at step ${step} of ${title}:\n  ${code}\nerror: ${said}`);
+            const c = await this.pause(sap, "failed", masks(), async (m) => {
+              const prepared = (e as { prepared?: unknown }).prepared;
+              code = m.line(action);
+              const message = m.error(action, (e as Error).message);
+              const said = typeof prepared === "string" ? `${firstSentence(message)}\nPREPARED: the person does it: ${prepared}; skip then goes on with the steps after it.` : message;
+              return `FAILED at step ${step} of ${title}:\n  ${code}\nerror: ${said}`;
+            });
             if (c === "retry") continue;
             if (c === "skip") return (this.skipped++, `skipped in debug after it failed: ${code}`);
             this.stopped = true;
@@ -128,7 +161,7 @@ export class DebugRun {
             return await again();
           } catch (e) {
             if (this.stopped || (e as Error).name !== "ExpectError") throw e;
-            const c = await this.pause(sap, "failed", `FAILED check after step ${n} of ${title}:\n  ${masker().text((e as Error).message)}`);
+            const c = await this.pause(sap, "failed", masks(), async () => `FAILED check after step ${n} of ${title}:\n  ${masker().text((e as Error).message)}`, true);
             if (c === "retry") continue;
             if (c === "skip") return void this.skipped++;
             this.stopped = true;
@@ -139,16 +172,21 @@ export class DebugRun {
     };
   }
 
-  /** Shows the pause with the screen and asks until a choice it takes is given. Skip and retry are not offered once the test may have written. */
-  private async pause(sap: Sap, kind: Pause["kind"], head: string): Promise<Choice> {
-    const wrote = sap.mayHaveWritten;
+  /**
+   * Shows the pause and asks until a choice it takes is given. The screen is read first: masking it teaches the masker
+   * which ids carry a listed label, so `head` (the step's line, the guard's verdict, the error) is masked by them too.
+   * Once the test may have written, an action takes no skip or retry; a check (`check`) sends nothing and takes both.
+   */
+  private async pause(sap: Sap, kind: Pause["kind"], masks: Promise<Shown>, head: (m: Shown) => Promise<string>, check = false): Promise<Choice> {
+    const wrote = check ? undefined : sap.mayHaveWritten;
     const all = kind === "before" ? BEFORE : FAILED;
     const choices = all.filter((c) => !(wrote && (c === "skip" || c === "retry")));
     const screen = await sap.look().then(
       (v) => masker().text(v),
       (e: unknown) => `(the screen could not be read: ${masker().text((e as Error).message)})`,
     );
-    const text = `${head}\n${screen}`;
+    const m = await masks;
+    const text = m.hide(`${await head(m)}\n${screen}`);
     let refused: string | undefined;
     for (;;) {
       const raw = (await this.ask({ kind, text, choices, ...(refused ? { refused } : {}) })).trim().toLowerCase();
@@ -212,7 +250,8 @@ export async function debugAddress(env: Env, id: string, platform: NodeJS.Platfo
   };
 }
 
-type Request = { token: string; op: "wait" } | { token: string; op: "step"; choice?: string };
+/** `settings`: the caller's (cli/local.ts settingsOf); a call under others than the run's is refused. */
+type Request = { token: string; settings?: Record<string, string> } & ({ op: "wait" } | { op: "step"; choice?: string });
 interface Response {
   ok: boolean;
   text: string;
@@ -237,6 +276,8 @@ function idleMs(env: Env): number {
  */
 export async function debugHost(id: string, env: Env): Promise<{ ask: Ask; end(text: string, code: number): Promise<void> }> {
   const address = await debugAddress(env, id);
+  const { settingsDiff, settingsOf } = await local();
+  const settings = settingsOf(env);
   const token = randomBytes(24).toString("hex");
   let current: { p: Pause; answer: (choice: string) => void } | undefined;
   const waiting: ((r: Response) => void)[] = [];
@@ -259,12 +300,21 @@ export async function debugHost(id: string, env: Env): Promise<{ ask: Ask; end(t
   const handle = (req: Request): Promise<Response> | Response => {
     if (req?.token !== token) return { ok: false, text: "Wrong debug token." };
     arm();
+    // The settings a call was made under must be the run's, exactly, as for the daemon (cli/daemon.ts): its guard
+    // (SAP_WRITE ...) and its masking were fixed when it started; with SAP_WRITE=off in the call and on in the run, a
+    // step would write where its user said no. Stop sends nothing: it is taken, and its answer says nothing of the run.
+    const differ = settingsDiff(settings, req.settings ?? {}, "the run");
+    const stop = req.op === "step" && !!current && /^(?:stop|q)$/i.test(req.choice?.trim() ?? "");
+    if (differ.length && !stop)
+      return { ok: false, text: `Not run: the debug run ${id} runs with other settings than this call (${differ.join("; ")}). Call with the run's settings, or stop it: sap-ui-automation test --step ${id} stop.` };
     if (req.op === "wait" || !current) return current ? answerOf(current.p) : (ended ?? new Promise((r) => waiting.push(r)));
+    // No choice at a failure stops nothing (an agent asking where the run is): the pause again.
+    if (!req.choice?.trim() && current.p.kind === "failed") return answerOf({ ...current.p, refused: `A failure takes a choice: ${list(current.p.choices)}.` });
     const c = current;
     current = undefined;
     const next = new Promise<Response>((r) => waiting.push(r));
     c.answer(req.choice ?? "");
-    return next;
+    return differ.length ? next.then((r) => ({ ...r, text: `The debug run ${id} was stopped.` })) : next;
   };
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -318,13 +368,13 @@ export async function debugHost(id: string, env: Env): Promise<{ ask: Ask; end(t
 }
 
 /** The agent's side of one call: the answer to `req`, or undefined when no run has this id. */
-async function call(env: Env, id: string, req: Omit<Request, "token">): Promise<Response | undefined> {
+async function call(env: Env, id: string, req: { op: "wait" } | { op: "step"; choice?: string }): Promise<Response | undefined> {
   const address = await debugAddress(env, id);
-  const { DaemonUnreachable, readTokenFile, sendLine } = await local();
+  const { DaemonUnreachable, readTokenFile, sendLine, settingsOf } = await local();
   const token = readTokenFile(address.tokenFile);
   if (!token) return undefined;
   try {
-    return await sendLine<Request, Response>(address.path, { ...req, token } as Request, "The debug run");
+    return await sendLine<Request, Response>(address.path, { ...req, settings: settingsOf(env), token } as Request, "The debug run");
   } catch (e) {
     if (!(e instanceof DaemonUnreachable)) throw e;
     // A run that died left its token: nobody answers on it.

@@ -40,10 +40,15 @@ function named(screen: ParsedScreen, name: string): Control {
   throw new Error(`No control "${want}" on this screen${closestText(close)}. Name it by its label or id (sap-ui-automation look --full lists them).`);
 }
 
-/** The id code names a control by: its short handle when that finds it alone (Fiori: what follows the app's "--"), else the whole id. */
+/**
+ * The id code names a control by: its short handle when that finds it alone, else the whole id. Fiori: what follows the
+ * app's "--", when no other control on the screen ends with it (the driver refuses a handle several answer to: ui5.ts idsOf).
+ */
 function handleOf(screen: ParsedScreen, c: Control): string {
-  if (screen.surface === "fiori") return c.id.includes("--") ? c.id.slice(c.id.lastIndexOf("--") + 2) : c.id;
-  return handleOn(screen, c.id) ?? c.id;
+  if (screen.surface !== "fiori") return handleOn(screen, c.id) ?? c.id;
+  const tail = c.id.includes("--") ? c.id.slice(c.id.lastIndexOf("--") + 2) : "";
+  const answers = (id: string) => id === tail || (id.endsWith(tail) && "-:.".includes(id.charAt(id.length - tail.length - 1)));
+  return tail && !screen.controls.some((x) => x.id !== c.id && answers(x.id)) ? tail : c.id;
 }
 
 /** The lines for `c`: what it is, its locator, and the SDK lines that act on it and check it with its value now. */

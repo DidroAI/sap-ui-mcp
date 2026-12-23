@@ -153,3 +153,23 @@ describe("pick and SAP_MASK_FIELDS", () => {
     expect(r.out).toContain('"[masked]"');
   });
 });
+
+describe("pick on Fiori: a short handle only when it names one control", () => {
+  test("two views with the same tail (an object page and a sub-object page): the whole id", () => {
+    const tail = "fe::FormContainer::Header::FormElement::DataField::Note::Field";
+    const po = `application-PurchaseOrder-manage-component---app::POObjectPage--${tail}`;
+    const item = `application-PurchaseOrder-manage-component---app::ItemObjectPage--${tail}`;
+    const view = ["FIORI  PurchaseOrder-manage  system XYZ/100  user TESTER", "PAGE Purchase Order 4500000001 (#PurchaseOrder-manage)", `sap.m.Input id=${po} "Note": value="first"`, `sap.m.Input id=${item} "Note": value="second"`].join("\n");
+    const lines = pickLines(view, { focus: po });
+    expect(lines[1]).toBe(`sap.field(${JSON.stringify(po)})`);
+    expect(lines.join("\n")).not.toContain(`"${tail}"`);
+  });
+
+  test("two buttons with one label and one tail: the button by its whole id", () => {
+    const tail = "fe::FooterBar::StandardAction::Save";
+    const a = `application-PurchaseOrder-manage-component---app::POObjectPage--${tail}`;
+    const b = `application-PurchaseOrder-manage-component---app::ItemObjectPage--${tail}`;
+    const view = ["FIORI  PurchaseOrder-manage  system XYZ/100  user TESTER", "PAGE Purchase Order 4500000001 (#PurchaseOrder-manage)", `sap.m.Button id=${a} text="Save"`, `sap.m.Button id=${b} text="Save"`].join("\n");
+    expect(pickLines(view, { focus: b })).toEqual([`button "Save" (${b})`, `sap.control(${JSON.stringify(b)})`, `await sap.press(${JSON.stringify(b)});`]);
+  });
+});

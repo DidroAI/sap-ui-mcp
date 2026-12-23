@@ -29,9 +29,9 @@ import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
 import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../ledger.js";
-import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
+import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "./local.js";
 
-export { DaemonUnreachable, type Env, underLock };
+export { DaemonUnreachable, type Env, isSecret, SETTINGS, settingsDiff, settingsOf, underLock } from "./local.js";
 
 /** Where a daemon listens, and the files that go with it. */
 export interface DaemonAddress {
@@ -45,88 +45,9 @@ export interface DaemonAddress {
   stateDir: string;
 }
 
-/**
- * The SAP_* variables the server reads. Others are not the daemon's settings:
- * the CLI's own (SAP_CLI_*) only say where files go and which daemon to use,
- * and SAP_USER, SAP_PASSWORD or SAP_VAR_* are for exported scripts.
- * test/cli/agent.test.ts checks this list against the sources.
- */
-export const SETTINGS = [
-  "SAP_ALLOW_LOGOFF",
-  "SAP_ALLOW_ORIGINS",
-  "SAP_ALLOW_SYSTEMS",
-  "SAP_ALLOW_TCODES",
-  "SAP_BLOCK_TCODES",
-  "SAP_BROWSER",
-  "SAP_CHROME_ARGS",
-  "SAP_CHROME_CDP",
-  "SAP_CHROME_HEADLESS",
-  "SAP_CHROME_INSPECT",
-  "SAP_CHROME_PATH",
-  "SAP_CHROME_PROFILE",
-  "SAP_CODE",
-  "SAP_CODE_TOOLS",
-  "SAP_DIAG_CAPTURE",
-  "SAP_DIAG_CELL",
-  "SAP_DIAG_COMBO",
-  "SAP_DIAG_IDLE",
-  "SAP_DIAG_MAXIMIZE",
-  "SAP_DIAG_PORT",
-  "SAP_DIAG_QUIET_MS",
-  "SAP_DIAG_REQUEST_MS",
-  "SAP_DIAG_ROUTER",
-  "SAP_DOWNLOAD_DIR",
-  "SAP_EXTENSION_CODE",
-  "SAP_EXTENSION_PORT",
-  "SAP_EXTENSION_START_CHROME",
-  "SAP_EXTENSION_WAIT",
-  "SAP_FIORI_URL",
-  "SAP_FIORI_WAIT",
-  "SAP_GUI_METHOD",
-  "SAP_LEDGER",
-  "SAP_LEDGER_DIR",
-  "SAP_MASK_FIELDS",
-  "SAP_RECORD",
-  "SAP_RECORD_DIR",
-  "SAP_RECORD_TOOLS",
-  "SAP_START_URL",
-  "SAP_STRUCTURED",
-  "SAP_SURFACES",
-  "SAP_TIMINGS",
-  "SAP_VIEW",
-  "SAP_WEBGUI_URL",
-  "SAP_WRITE",
-  "SAP_WRITE_SYSTEMS",
-] as const;
-const SETTING_NAMES = new Set<string>(SETTINGS);
-
-/** A setting whose value is never printed. */
-export const isSecret = (name: string) => /PASSWORD|CODE$|TOKEN|SECRET|KEY/.test(name) && name !== "SAP_CODE";
-
-/**
- * The settings a daemon runs under: the SAP_* variables the server reads.
- * Names are upper-cased: Windows does not tell SAP_WRITE from sap_write.
- */
-export function settingsOf(env: Env): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    const name = k.toUpperCase();
-    if (v === undefined || !SETTING_NAMES.has(name)) continue;
-    out[name] = v;
-  }
-  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
-}
-
 /** The settings with secret values hidden, to show. */
 export function shownSettings(settings: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, isSecret(k) ? "(hidden)" : v]));
-}
-
-/** The settings that differ, said for a person: empty when there is none. A secret's value is not said. */
-export function settingsDiff(daemon: Record<string, string>, call: Record<string, string>): string[] {
-  const names = [...new Set([...Object.keys(daemon), ...Object.keys(call)])].sort();
-  const said = (n: string, v: string | undefined) => (v === undefined ? "unset" : isSecret(n) ? "set (hidden)" : `"${v}"`);
-  return names.filter((n) => daemon[n] !== call[n]).map((n) => `${n}: daemon ${said(n, daemon[n])}, this call ${said(n, call[n])}`);
 }
 
 /**

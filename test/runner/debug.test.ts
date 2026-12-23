@@ -208,6 +208,26 @@ describe("the guard decides each step, as without --debug (two ways)", () => {
     expect(fake.orders.size).toBe(1);
     expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
   });
+
+  test("after a write a failed check takes retry and skip: a check sends nothing", async () => {
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ expectTimeout: 200, use: { write: "on" } }),
+      "orders.sap.ts": `${head}test("creates", async ({ sap }) => {
+  await sap.okcode("/nZA01");
+  await sap.set("ctxtZORD-KUNNR", "2200");
+  await sap.key(0);
+  await sap.key(11);
+  await expect(sap.status()).toContainText("posted");
+});
+`,
+    });
+    const { code, prompts, fake } = await terminal(dir, ["g", (f) => ((f.status = "S: Order posted"), "r")]);
+    expect(prompts[1]).toContain("[r] retry");
+    expect(prompts[1]).toContain("[s] skip");
+    expect(code).toBe(0);
+    // The save went once.
+    expect(fake.orders.size).toBe(2);
+  });
 });
 
 describe("masking (SAP_MASK_FIELDS)", () => {
@@ -217,6 +237,62 @@ describe("masking (SAP_MASK_FIELDS)", () => {
     expect(out).toContain("PAUSED before step 3");
     expect(out).toContain('await sap.set("ctxtZORD-KUNNR", "[masked]")');
     expect(out).not.toContain("2200");
+  });
+
+  test("a field listed by its label, trace off: the step's line is masked too (the screen is read first)", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { write: "off", trace: "off" } }), "orders.sap.ts": head + CREATE.replace('"2200"', '"778899"') });
+    const { out } = await withEnv({ SAP_MASK_FIELDS: "Customer" }, () => terminal(dir, ["n", "n", "q"]));
+    expect(out).toContain('await sap.set("ctxtZORD-KUNNR", "[masked]")');
+    expect(out).not.toContain("778899");
+  });
+
+  test("a set the guard refuses as a write: its PREPARED step names the field, not the value", async () => {
+    /** The customer field written at once, as some screens do: a set the guard rates a write. */
+    class WritingField extends FakeSap {
+      override driver() {
+        const d = super.driver();
+        const assess = d.assess.bind(d);
+        d.assess = async (a, o) => (a.do === "set" && String(a.id).endsWith("ZORD-KUNNR") ? { risk: "commit", reason: "set writes" } : assess(a, o));
+        return d;
+      }
+    }
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { write: "off", trace: "off" } }), "orders.sap.ts": head + CREATE.replace('"2200"', '"778899"') });
+    const { out } = await withEnv({ SAP_MASK_FIELDS: "Customer" }, () => terminal(dir, ["n", "q"], new WritingField()));
+    expect(out).toContain("PREPARED: the person does it: fill in");
+    expect(out).not.toContain("778899");
+  });
+});
+
+describe("secrets in a pause", () => {
+  test("a value typed into a password or secret-named field, a secret --var and SAP_PASSWORD are in no pause", async () => {
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ use: { write: "off" } }),
+      "logon.sap.ts": `${head}test("logs on", async ({ sap, input }) => {
+  await sap.okcode("/nZA01");
+  await sap.set("ctxtZORD-KUNNR", input("api_token"));
+  await sap.set("txtZORD-MENGE", "Pa55wordEnv");
+  await sap.set("wnd[0]/usr/pwdRSYST-BCODE", "Secr3t!");
+});
+`,
+    });
+    const lines: string[] = [];
+    const prompts: string[] = [];
+    const answers = ["n", "n", "n", "n", "q"];
+    await withEnv({ SAP_PASSWORD: "Pa55wordEnv" }, () =>
+      testCommand(["--debug", "--var", "api_token=Tok3nValue1"], {
+        cwd: dir,
+        surfaces: [new FakeSap()],
+        print: (l) => lines.push(l),
+        tty: true,
+        prompt: async (q) => (prompts.push(q), answers.shift() ?? "q"),
+      }),
+    );
+    // What the pauses printed (the reporter's lines after them are not a pause's).
+    const pauses = lines.filter((l) => /^(PAUSED|FAILED)/.test(l)).join("\n");
+    expect(pauses).toContain("PAUSED before step 4");
+    expect(pauses).toContain("FAILED at step 4");
+    expect(pauses).toContain('await sap.set("wnd[0]/usr/pwdRSYST-BCODE", "***")');
+    for (const secret of ["Tok3nValue1", "Secr3t!", "Pa55wordEnv"]) expect(pauses).not.toContain(secret);
   });
 });
 
@@ -235,9 +311,10 @@ describe("test --debug for an agent: one step per call", () => {
         hosts.push(testCommand(["--debug-host", id, ...argv], { cwd: dir, surfaces: [fake], env, print: () => {} }));
       },
     });
-    const call = async (argv: string[]) => {
+    /** `extra`: the call's own settings (SAP_WRITE ...), beside the run's. */
+    const call = async (argv: string[], extra: Record<string, string> = {}) => {
       const lines: string[] = [];
-      const code = await testCommand(argv, o(lines));
+      const code = await testCommand(argv, { ...o(lines), env: { ...env, ...extra } });
       return { code, out: lines.join("\n") };
     };
     return { call, hosts, env };
@@ -334,6 +411,58 @@ describe("test --debug for an agent: one step per call", () => {
     expect(retried.out).toContain("passed");
     expect(retried.code).toBe(0);
     expect(await hosts[0]).toBe(0);
+  });
+
+  test("a step under other settings than the run's is refused and sends nothing; under the run's it runs (two ways)", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ expectTimeout: 200 }), "orders.sap.ts": head + CREATE });
+    const fake = new FakeSap();
+    const { call, hosts } = agent(dir, fake);
+    // Started with SAP_WRITE unset: writes on.
+    const id = /test --step (\w+)/.exec((await call(["--debug"])).out)?.[1] as string;
+    const refused = await call(["--step", id, "go"], { SAP_WRITE: "off", SAP_WRITE_SYSTEMS: "NOPE" });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain(`Not run: the debug run ${id} runs with other settings than this call`);
+    expect(refused.out).toContain('SAP_WRITE: the run unset, this call "off"');
+    expect(fake.acts).toEqual([]);
+    // Masked by another list: not shown either.
+    expect((await call(["--step", id], { SAP_MASK_FIELDS: "Customer" })).code).toBe(1);
+    expect(fake.acts).toEqual([]);
+    // The run's settings: it runs.
+    const ran = await call(["--step", id]);
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain("PAUSED before step 2");
+    expect(fake.acts.length).toBe(1);
+    // Stop is taken under any settings: it sends nothing, and says nothing of the run.
+    const stop = await call(["--step", id, "stop"], { SAP_WRITE: "off" });
+    expect(stop.out).toBe(`The debug run ${id} was stopped.`);
+    expect(await hosts[0]).toBe(1);
+    expect(fake.acts.length).toBe(1);
+    expect(fake.orders.size).toBe(1);
+  });
+
+  test("a bare --step at a failure stops nothing: it shows the pause and its choices again", async () => {
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ expectTimeout: 200 }),
+      "orders.sap.ts": `${head}test("displays the order", async ({ sap }) => {
+  await sap.okcode("/nZA03");
+  await sap.set("ctxtZORD-VBELN", "9999");
+  await sap.key(0);
+  await expect(sap.field("ZORD-KUNNR")).toHaveValue("2200");
+});
+`,
+    });
+    const fake = new FakeSap();
+    const { call, hosts } = agent(dir, fake);
+    const id = /test --step (\w+)/.exec((await call(["--debug"])).out)?.[1] as string;
+    expect((await call(["--step", id, "go"])).out).toContain("FAILED check after step 3");
+    const bare = await call(["--step", id]);
+    expect(bare.code).toBe(1);
+    expect(bare.out).toContain("A failure takes a choice: retry, skip or stop.");
+    expect(bare.out).toContain("FAILED check after step 3");
+    expect(bare.out).toContain(`Go on: sap-ui-automation test --step ${id} retry|skip|stop`);
+    // The run still waits.
+    await call(["--step", id, "stop"]);
+    expect(await hosts[0]).toBe(1);
   });
 
   test("a run with no call for SAP_CLI_IDLE minutes stops, sending nothing more", async () => {

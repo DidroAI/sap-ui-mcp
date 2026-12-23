@@ -169,7 +169,8 @@ export interface RunOptions {
 
 /** What the runner needs of a debug run (debug.ts DebugRun). */
 export interface RunDebug {
-  hook(title: string): DebugHook;
+  /** `vars`: the test's --var values; no pause shows the secret-named ones. */
+  hook(title: string, vars?: Record<string, string>): DebugHook;
   readonly stopped: boolean;
 }
 
@@ -476,7 +477,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   // The session, once connected: what it sent decides whether a failed run may run again (runOne).
   let session: Sap | undefined;
   const reset = <T extends ConnectOptions>(o: T): T => (use.reset === false ? o : withReset(o, (sap) => (session = sap)));
-  const debugged = <T extends ConnectOptions>(o: T): T => (debug ? withDebugger(o, debug.hook(`${p.file} › ${p.title}`)) : o);
+  const debugged = <T extends ConnectOptions>(o: T): T => (debug ? withDebugger(o, debug.hook(`${p.file} › ${p.title}`, values)) : o);
   const sapP: Promise<Sap> = needed
     ? connect(
         withLedgerSecrets(
