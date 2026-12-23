@@ -195,8 +195,9 @@ panel). The extension connects to every copy, and the side panel's
 time: the first that takes it keeps it until that copy stops, and another
 copy's `sap_sessions` says which port holds it. A tab a copy opened with
 `sap_logon` is that copy's, so two chats work side by side in their own
-tabs. **Reconnect** under **Settings** connects to every copy again.
-Extension versions before 0.6.0 connect to one copy only: update it.
+tabs. **Reconnect** (**Settings**, under **Use a fixed port**) connects to
+every copy again. Extension versions before 0.6.0 connect to one copy only:
+update it.
 
 The side panel shows what the agent does in SAP, step by step. While the
 server works in a tab, Chrome shows

@@ -44,8 +44,13 @@ const MAX_BACKOFF_MS = 3000;
 const MAX_REFUSED_BACKOFF_MS = 30000;
 const REFUSALS = ["wrong_code", "busy"]; // a relay answered and said no: asking again at once changes nothing
 const CLOSE_WAIT_MS = 3000; // a reconnect waits this long at most for the old socket to close before it looks again
-// While connected, the other ports are tried this often: a copy of the server that starts later is found.
+// While connected, the other ports are tried every 10 s after a copy came or went, then less often, up to every
+// 30 s: a copy of the server that starts later is found within the 35 s its first call waits.
 const DISCOVER_MS = 10000;
+const DISCOVER_MAX_MS = 30000;
+// While a copy is connected, a relay that refused this pairing code (on a shared host: another user's) is asked
+// again only this often; Reconnect asks it at once.
+const OTHER_CODE_MS = 5 * 60 * 1000;
 // A tab a copy logged on in is that copy's to take first, for this long after it is shared.
 const RESERVE_MS = 60000;
 const ALARM = "bridge-wake";
@@ -64,6 +69,7 @@ let retryTimer = null;
 let nextScanAt = 0;
 let pingTimer = null;
 let status = { state: "starting", port: null, ports: [] };
+let discoverMs = DISCOVER_MS; // the next look at the other ports, while connected
 const refusedAt = new Map(); // port -> { at, reason }: its relay said no (another code, another browser), asked again after a while
 
 // One copy drives a tab at a time: the copy whose relay attached it, until it lets go (its Playwright left,
@@ -146,6 +152,23 @@ function heldByOther(tabId, other) {
   e.reason = "other_copy";
   e.copy = other.port;
   return e;
+}
+
+// A new tab opened from a tab a copy holds (an /o session, a window the page opened) is that copy's to take first:
+// reserved before any copy hears of it.
+function reserveForOpeners(allowed) {
+  for (const [tabId, tab] of allowed) {
+    if (known.has(tabId) || owners.has(tabId) || reserved.has(tabId) || !Number.isInteger(tab.openerTabId)) continue;
+    const opener = holderOf(tab.openerTabId);
+    if (opener) reserved.set(tabId, { conn: opener, until: Infinity });
+  }
+}
+
+// A reservation whose wait is over: the tab goes to the first copy that asks, and every copy hears of it again.
+function endReservation(tabId, r) {
+  if (reserved.get(tabId) !== r) return;
+  reserved.delete(tabId);
+  if (!holderOf(tabId)) reoffer(tabId, null);
 }
 
 // A tab a copy let go of: the other copies that know it hear of it again (tabAdded), so one of them may take it.
@@ -449,6 +472,7 @@ async function recompute() {
       await detachTab(tabId);
     }
   }
+  reserveForOpeners(allowed);
   // Every copy hears what changed since it was last told.
   for (const c of conns.values()) {
     for (const [tabId, old] of c.told) {
@@ -462,7 +486,10 @@ async function recompute() {
   // A reserved tab's wait starts once it is shared; a tab that closed, or a copy that left, holds nothing.
   for (const [tabId, r] of reserved) {
     if (!all.has(tabId) || conns.get(r.conn.port) !== r.conn) reserved.delete(tabId);
-    else if (r.until === Infinity && allowed.has(tabId)) r.until = Date.now() + RESERVE_MS;
+    else if (r.until === Infinity && allowed.has(tabId)) {
+      r.until = Date.now() + RESERVE_MS;
+      setTimeout(() => endReservation(tabId, r), RESERVE_MS + 100);
+    }
   }
   // During a cross-process navigation Chromium can transiently report url: "" on a page target;
   // fail closed now, then re-check briefly so the tab is shared once the URL commits.
@@ -517,9 +544,13 @@ async function attachTab(tabId) {
   return p;
 }
 
-async function detachTab(tabId) {
+// release: the copy that held the tab let go of it (or stopped). Otherwise (the tab left the shared sites, a
+// logon page, sharing paused) the copy that held it takes it first when it is shared again.
+async function detachTab(tabId, release = false) {
   const had = attached.delete(tabId);
+  const owner = owners.get(tabId);
   owners.delete(tabId);
+  if (owner && !release) reserved.set(tabId, { conn: owner, until: Infinity });
   attachedTargets.delete(tabId);
   forgetTabState(tabId);
   if (had) persistAttached();
@@ -527,6 +558,15 @@ async function detachTab(tabId) {
     await chrome.debugger.detach({ tabId });
   } catch {}
   return had;
+}
+
+// A new debugger session on a tab, for the copy that claimed it (owners stays as it is).
+async function resetSession(tabId) {
+  attached.delete(tabId);
+  attachedTargets.delete(tabId);
+  forgetTabState(tabId);
+  persistAttached();
+  await chrome.debugger.detach({ tabId }).catch(() => {});
 }
 
 // After a worker restart the old socket is gone, so the relay already dropped
@@ -741,7 +781,7 @@ async function sendCdp(m, tabId, conn) {
     if (attached.has(tabId)) leaveOrigin(tabId);
     throw rpcError(`tab ${tabId} is not shared with sap-ui-automation (it left the shared sites)`);
   }
-  if (!attached.has(tabId) || owners.get(tabId) !== conn || privateTabs.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not attached`);
+  if (!attached.has(tabId) || owners.get(tabId) !== conn || conns.get(conn.port) !== conn || privateTabs.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not attached`);
   const target = sessionTarget(tabId, m.sessionId);
   noteAgentTab(tabId);
   const enablePage = m.method === "Page.enable";
@@ -776,13 +816,21 @@ async function handleRequest(m, conn) {
       // anything is awaited, so that a second copy's attach on its way is refused too.
       const other = holderOf(tabId);
       if (other && other !== conn) throw heldByOther(tabId, other);
+      const was = owners.get(tabId);
       owners.set(tabId, conn);
       try {
+        // Still attached for a copy that left (its tabs are being let go): this copy gets a debugger session of its
+        // own, not the one the other copy's Playwright set up (its scripts, bindings, auto-attach).
+        if (was && was !== conn && attached.has(tabId)) await resetSession(tabId);
         const tab = await attachFor(tabId, conn);
         reserved.delete(tabId);
         return { tab };
       } catch (e) {
-        if (owners.get(tabId) === conn && !attached.has(tabId)) owners.delete(tabId);
+        if (owners.get(tabId) === conn && !attached.has(tabId)) {
+          owners.delete(tabId);
+          // The copies refused while this one claimed it may take it now.
+          reoffer(tabId, conn);
+        }
         throw e;
       }
     }
@@ -790,7 +838,7 @@ async function handleRequest(m, conn) {
       // Only the copy that holds a tab lets it go; then the other copies may take it.
       const tabId = requireTabId(m);
       if (owners.get(tabId) === conn) {
-        await detachTab(tabId);
+        await detachTab(tabId, true);
         reoffer(tabId, conn);
       }
       return {};
@@ -846,7 +894,7 @@ async function attachFor(tabId, conn) {
   // The copy left while the debugger attached: the tab is not left attached for nobody.
   if (conns.get(conn.port) !== conn || owners.get(tabId) !== conn) {
     if (owners.get(tabId) === conn || !owners.has(tabId)) {
-      await detachTab(tabId);
+      await detachTab(tabId, true);
       reoffer(tabId, conn);
     }
     throw rpcError("the server disconnected");
@@ -997,6 +1045,7 @@ chrome.debugger.onDetach.addListener(async (source, reason) => {
     return;
   }
   owners.delete(tabId);
+  if (owner) reserved.set(tabId, { conn: owner, until: Infinity });
   forgetTabState(tabId);
   persistAttached();
   sendTo(owner, { type: "detached", tabId, reason });
@@ -1115,8 +1164,9 @@ const STATUS_RANK = { not_found: 0, not_relay: 0, busy: 1, untrusted: 2, wrong_c
 
 // Tries every port at once (a refused connect on Windows takes a second or two) and keeps a connection to each
 // copy of the server that answers. A port connected already is not asked again; one whose relay said no (another
-// pairing code, another browser holds it) only every MAX_REFUSED_BACKOFF_MS, unless forced.
-async function scan({ force = false, helperTried = false } = {}) {
+// browser holds it, another pairing code) only after MAX_REFUSED_BACKOFF_MS, or OTHER_CODE_MS for another code
+// while a copy is connected. Only Reconnect asks them at once (it forgets the refusals).
+async function scan({ helperTried = false } = {}) {
   let cfg = await getConfig();
   if (!cfg.code && !cfg.codeManaged && !helperTried) {
     // Paired by the helper, if it is installed: the user copies nothing.
@@ -1132,7 +1182,8 @@ async function scan({ force = false, helperTried = false } = {}) {
   for (let p = PORT_FIRST; p <= PORT_LAST; p++) range.push(p);
   const now = Date.now();
   const wanted = cfg.port ? [cfg.port] : range;
-  const ports = wanted.filter((p) => !conns.has(p) && (force || !(now - (refusedAt.get(p)?.at ?? -Infinity) < MAX_REFUSED_BACKOFF_MS)));
+  const waitFor = (x) => (x.reason === "wrong_code" && conns.size ? OTHER_CODE_MS : MAX_REFUSED_BACKOFF_MS);
+  const ports = wanted.filter((p) => !conns.has(p) && !(refusedAt.has(p) && now - refusedAt.get(p).at < waitFor(refusedAt.get(p))));
   const tried = await Promise.all(ports.map(async (port) => ({ port, r: await tryPort(port, cfg.code) })));
   let worst = { reason: "not_found", port: null };
   const worse = (reason, port) => {
@@ -1163,7 +1214,7 @@ async function scan({ force = false, helperTried = false } = {}) {
     const before = cfg.code;
     if ((await pairWithHelper()).ok && (await getConfig()).code !== before) {
       refusedAt.clear();
-      return scan({ force, helperTried: true });
+      return scan({ helperTried: true });
     }
   }
   setStatus(worst.reason === "not_relay" ? "not_found" : worst.reason, worst.port);
@@ -1176,6 +1227,7 @@ async function adopt(r, port) {
   const conn = { port, ws: sock, chan: r.chan, requests: r.requests || [], version: r.version || "", agent: "", lastHeard: Date.now(), told: new Map() };
   conns.set(port, conn);
   refusedAt.delete(port);
+  discoverMs = DISCOVER_MS;
   sock.onclose = (ev) => {
     // The channel closes the socket itself when a frame fails to decrypt.
     if (r.chan.dead) return teardown(conn, "tampered", false);
@@ -1221,7 +1273,7 @@ function onRelayMessage(conn, data) {
   }
   if (!m || m.type === "pong") return;
   if (m.type === "reply") return onReply(m, conn);
-  if (m.type === "recording") return setRecording(recordingOf(m), conn);
+  if (m.type === "recording") return noteRecording(recordingOf(m), conn);
   if (!Number.isInteger(m.id)) return onServerNote(m, conn);
   privateRestored.then(() => handleRequest(m, conn)).then(
     (result) => sendTo(conn, { id: m.id, result }),
@@ -1251,13 +1303,16 @@ function onServerNote(m, conn) {
   if (m.type === "panel") {
     const p = m.policy && typeof m.policy === "object" ? m.policy : {};
     const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 50).map((x) => x.slice(0, 40)) : []);
-    if (conn) conn.agent = str(m.agent, 40);
     panelInfo = {
       agent: str(m.agent, 40),
       // "listed": writes on only on the systems of SAP_WRITE_SYSTEMS (writeSystems).
       policy: { write: ["off", "on", "listed"].includes(p.write) ? p.write : "", writeSystems: Array.isArray(p.writeSystems) ? p.writeSystems.filter((x) => typeof x === "string").slice(0, 50).map((x) => x.slice(0, 100)) : [], systems: list(p.systems), transactions: list(p.transactions), blocked: list(p.blocked), logoff: !!p.logoff },
       at: Date.now(),
     };
+    if (conn) {
+      conn.agent = panelInfo.agent;
+      conn.panel = panelInfo;
+    }
     chrome.storage.session.set({ panelInfo }).catch(() => {});
     return;
   }
@@ -1277,9 +1332,26 @@ function onServerNote(m, conn) {
     };
     activity.push(e);
     if (activity.length > ACTIVITY_MAX) activity = activity.slice(-ACTIVITY_MAX);
-    if (e.agent && panelInfo) panelInfo.agent = e.agent;
+    // The name of the copy that took the step (its panel note may be the one shown).
+    if (e.agent && conn) {
+      conn.agent = e.agent;
+      if (conn.panel) conn.panel.agent = e.agent;
+    } else if (e.agent && panelInfo) panelInfo.agent = e.agent;
     chrome.storage.session.set({ activity }).catch(() => {});
   }
+}
+
+// What the side panel says the agent may do, with several copies: the copy that works in the tab the agent
+// used last; else the copy that may save the most (saves on, then on listed systems: the panel never says saves
+// are off while one copy may save); else the copy that spoke last. With no copy connected, what the last one said.
+const SAVES_RANK = { on: 2, listed: 1 };
+function shownInfo() {
+  const told = [...conns.values()].filter((c) => c.panel);
+  if (!told.length) return panelInfo;
+  const working = agentTab ? owners.get(agentTab.tabId) : null;
+  if (working && working.panel) return working.panel;
+  const rank = (c) => SAVES_RANK[c.panel.policy.write] || 0;
+  return told.sort((a, b) => rank(b) - rank(a) || b.panel.at - a.panel.at)[0].panel;
 }
 
 // ---------------------------------------------------------------- recording a person (PROTOCOL.md, "Recording")
@@ -1300,6 +1372,13 @@ const recordingRestored = chrome.storage.session
     showBadge();
   })
   .catch(() => {});
+
+// A copy's recording note. A copy that records takes the badge; that no recording runs counts only from the copy
+// that recorded (another copy's "off" leaves the badge of a recording that still runs).
+function noteRecording(r, conn) {
+  if (!r && recordingConn && recordingConn !== conn && conns.get(recordingConn.port) === recordingConn) return;
+  setRecording(r, conn);
+}
 
 function setRecording(r, conn = null) {
   recording = r;
@@ -1384,13 +1463,17 @@ async function dropConnection(conn) {
     clearInterval(pingTimer);
     pingTimer = null;
   }
-  for (const [tabId, r] of [...reserved]) if (r.conn === conn) reserved.delete(tabId);
+  for (const [tabId, r] of [...reserved]) {
+    if (r.conn !== conn) continue;
+    reserved.delete(tabId);
+    if (!holderOf(tabId)) reoffer(tabId, conn);
+  }
   for (const [tabId, owner] of [...owners]) {
     if (owner !== conn) continue;
     // An attach still on its way ends first: the tab is not left attached for a copy that is gone.
     if (attaching.has(tabId)) await attaching.get(tabId).catch(() => {});
     if (owners.get(tabId) !== conn) continue;
-    await detachTab(tabId);
+    await detachTab(tabId, true);
     reoffer(tabId, conn);
   }
 }
@@ -1398,6 +1481,7 @@ async function dropConnection(conn) {
 async function teardown(conn, state, refused) {
   if (conns.get(conn.port) !== conn) return;
   await dropConnection(conn);
+  discoverMs = DISCOVER_MS;
   if (refused) refusedAt.set(conn.port, { at: Date.now(), reason: state });
   if (conns.size) setStatus("connected");
   else setStatus(state, state === "tampered" ? conn.port : null);
@@ -1419,14 +1503,15 @@ function later(delay) {
 }
 
 // Looks for servers: at once when forced (a user action, a settings change), else when the next look is due.
-// While a copy is connected, the other ports are looked at every DISCOVER_MS.
+// While a copy is connected, the other ports are looked at every DISCOVER_MS to DISCOVER_MAX_MS.
 function ensureConnected({ force = false } = {}) {
   // The relays still hold the old sockets: a scan now would be refused as busy, and wait 30 s.
   if (dropping) return dropping.then(() => ensureConnected({ force }));
   if (connecting) return connecting;
   if (!force && Date.now() < nextScanAt) return Promise.resolve(conns.size > 0);
   clearTimeout(retryTimer);
-  connecting = scan({ force })
+  const before = conns.size;
+  connecting = scan()
     .catch((e) => {
       console.warn("scan", e);
       return false;
@@ -1435,7 +1520,10 @@ function ensureConnected({ force = false } = {}) {
       connecting = null;
       if (ok) {
         failures = 0;
-        later(DISCOVER_MS);
+        // Nothing new: the next look waits longer (each closed port is a failed connect in the worker's console).
+        const delay = discoverMs;
+        if (conns.size === before) discoverMs = Math.min(DISCOVER_MAX_MS, Math.round(discoverMs * 1.5));
+        later(delay);
       } else scheduleRetry(REFUSALS.includes(status.state));
       return ok;
     });
@@ -2191,7 +2279,10 @@ async function logonSystem(ref, { by, conn = null, otherLogons = null, newSessio
   if (by === "server" && (await getConfig()).paused) throw logonError("paused", agentText("paused", sys));
   // One logon a system at a time, but each new session is its own.
   const key = newSession ? `${sys.id}#${++newSessions}` : sys.id;
-  if (logons.has(key)) return logons.get(key);
+  // A logon of this system is on its way (typed once, never twice at a time). Its tab is the asking copy's
+  // unless another copy holds it: then this copy logs on in a tab of its own once that logon is over.
+  if (logons.has(key))
+    return logons.get(key).then((r) => (conn && Number.isInteger(r.tabId) && holderOf(r.tabId) && holderOf(r.tabId) !== conn ? logonSystem(ref, { by, conn, otherLogons, newSession }) : r));
   const p = doLogon(sys, by, otherLogons, newSession, conn).finally(() => logons.delete(key));
   logons.set(key, p);
   return p;
@@ -2505,7 +2596,7 @@ async function panelState(tabId) {
     systems: cfg.systems.map((x) => ({ ...x, kind: x.kind || kindOf(x.url), open: targets.some((t) => tabOfSystem(x, t.url) && !privateTabs.has(t.tabId)), loggingOn: logons.has(x.id) })),
     shared,
     agent,
-    agentInfo: panelInfo,
+    agentInfo: shownInfo(),
     activity,
     currentTab,
     recording,

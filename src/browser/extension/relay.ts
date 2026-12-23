@@ -127,13 +127,25 @@ const LOGON_TIMEOUT_MS = 150_000;
 /** Why the last extension that tried was turned away: a wrong pairing code, or another extension already connected. */
 export type Refusal = "code" | "busy";
 
-/** What another copy of the server answers on GET /status (index.ts otherCopies). */
+/**
+ * What another copy of the server answers on GET /status?n=<nonce>&mac=<HMAC(code, "sap-gui-status-ask", n, "")>
+ * (index.ts otherCopies). Only to a copy that holds this machine's pairing code (on a shared host, another
+ * user's copy holds another one) does it say whether the extension is connected, with `mac` =
+ * HMAC(code, "sap-gui-status-say", n, statusSigned(...)), so that a program squatting on the port cannot
+ * claim it either.
+ */
 export interface CopyStatus {
   server: "sap-ui-automation";
   version: string;
   /** The extension is connected to that copy. */
-  extension: boolean;
+  extension?: boolean;
   extensionVersion?: string;
+  mac?: string;
+}
+
+/** What GET /status's `mac` covers besides the nonce. */
+export function statusSigned(s: { version: string; extension: boolean; extensionVersion?: string | undefined }): string {
+  return `${s.version}|${s.extension}|${s.extensionVersion ?? ""}`;
 }
 
 export interface ExtensionInfo {
@@ -360,18 +372,24 @@ export class ExtensionRelay {
   /**
    * Plain HTTP: 404, but GET /status for another copy of the server (index.ts otherCopies), so that a copy the
    * extension is not connected to can say which one it is. Never for a web page (an Origin header) or a name
-   * other than 127.0.0.1 or localhost (DNS rebinding); it says nothing more than the hello does, and whether
-   * an extension is connected.
+   * other than 127.0.0.1 or localhost (DNS rebinding). Whether an extension is connected is said only to a copy
+   * that proves it holds the pairing code, and signed; anyone else learns what the hello says.
    */
   private onHttp(req: IncomingMessage, res: ServerResponse): void {
-    let path = "";
+    let url: URL | undefined;
     try {
-      path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {}
     const host = req.headers.host ?? "";
     const local = host === `127.0.0.1:${this.listeningPort}` || host === `localhost:${this.listeningPort}`;
-    if (req.method === "GET" && path === "/status" && req.headers.origin === undefined && local) {
-      const status: CopyStatus = { server: "sap-ui-automation", version: this.version, extension: !!this.ext, ...(this.ext ? { extensionVersion: this.ext.version } : {}) };
+    if (req.method === "GET" && url?.pathname === "/status" && req.headers.origin === undefined && local) {
+      const n = url.searchParams.get("n") ?? "";
+      const mac = url.searchParams.get("mac") ?? "";
+      let status: CopyStatus = { server: "sap-ui-automation", version: this.version };
+      if (n.length >= 16 && n.length <= 64 && sameSecret(mac, hmac(this.code, "sap-gui-status-ask", n, ""))) {
+        const said = { version: this.version, extension: !!this.ext, ...(this.ext ? { extensionVersion: this.ext.version } : {}) };
+        status = { server: "sap-ui-automation", ...said, mac: hmac(this.code, "sap-gui-status-say", n, statusSigned(said)) };
+      }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify(status));
       return;

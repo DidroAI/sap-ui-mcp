@@ -370,11 +370,15 @@ desktop app runs one for the chat and one for its agent panel), each on its
 own port, and the extension is older than 0.6.0: it connects to one copy
 only, often not the one the chat uses.
 
-**Fix.** Update the extension (Chrome updates the store's copy by itself;
-`chrome://extensions`, **Update** does it now), then click **Reconnect** under
-**Settings** in its side panel: from 0.6.0 it connects to every copy. Until
-then, **Settings** > **Use a fixed port** with this copy's port (the second
-one in the message) connects it to this copy instead.
+**Fix.** Update the extension to 0.6.0 or later: it connects to every copy.
+Chrome updates the store's copy by itself; for an unpacked copy, run
+`npx -y sap-ui-automation@latest extension install` and reload it in
+`chrome://extensions`. Until then, in the extension's side panel,
+**Settings** > **Use a fixed port** with the agent's copy's port (the second
+one in the agent's message) moves the extension to that copy, away from the
+other one. Clear that field after the update. From `doctor`, which runs a
+copy of its own for a few seconds, the message only means the extension is
+with your agent app: close the app first to check it with `doctor`.
 
 ### Chrome extension: a tab is held by another copy
 
@@ -385,8 +389,10 @@ sap-ui-automation (port 47823)`.
 another agent app) drives that tab: a tab belongs to one copy until that
 copy stops.
 
-**Fix.** Let the agent call `sap_logon` with `newSession: true`: it opens a
-window of its own for this chat. Or quit the agent app that holds the tab.
+**Fix.** Let the agent call `sap_logon`: it logs on in a tab of this chat's
+own (with `newSession: true`, a window of its own). Or click **Reconnect** in
+the extension's side panel (**Settings**, under **Use a fixed port**): every
+copy lets go of its tabs, and the next one to ask takes them.
 
 ### Chrome: no Chrome with remote debugging allowed
 

@@ -352,3 +352,22 @@ describe("first run: the helper installed while a system's form is open", () => 
     expect(pair.lastIndexOf("await helperInfo(true);")).toBeGreaterThan(pair.indexOf("pairingCode: code"));
   });
 });
+
+describe("several copies of the agent (#314)", () => {
+  /** connectedTitle with the copies the worker lists. */
+  const title = new Function(`${slice("function agentOf(", "function agentOf(")}\n${slice("function copiesOf(", "function copiesOf(")}\n${slice("function connectedTitle(", "function connectedTitle(")}\nreturn connectedTitle;`)() as (s: object) => string;
+
+  test("one copy: as before; two of one agent: connected twice; two agents: both counted", () => {
+    expect(title({ agentInfo: { agent: "Claude" }, copies: [{ port: 47823, agent: "Claude" }] })).toBe("Claude is connected");
+    expect(title({ agentInfo: null, copies: [] })).toBe("Your agent is connected");
+    expect(title({ agentInfo: { agent: "Claude" }, copies: [{ port: 47823, agent: "Claude" }, { port: 47824, agent: "Claude" }] })).toBe("Claude is connected twice");
+    expect(title({ agentInfo: { agent: "Codex" }, copies: [{ port: 47823, agent: "Claude" }, { port: 47824, agent: "Codex" }] })).toBe("2 agents are connected");
+  });
+
+  test("Settings lists each copy with its port and tabs; one copy keeps its port line", () => {
+    const settings = slice("function renderSettings(", "function renderSettings(");
+    expect(settings).toContain('copies.map((c) => fact(`${c.agent || "Agent"} on port `, el("b", { class: "mono" }, String(c.port)), c.tabs ?');
+    expect(settings).toContain('[fact("Port ", el("b", { class: "mono" }, String(s.port)))]');
+    expect(bg).toContain("copies: [...conns.values()].map((c) => ({ port: c.port, agent: c.agent, version: c.version, tabs: [...owners.values()].filter((o) => o === c).length })),");
+  });
+});

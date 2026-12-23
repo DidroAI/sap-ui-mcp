@@ -589,7 +589,7 @@ describe("the side panel", () => {
     expect(panel).toContain('send({ cmd: "record", action, name: recordProposed.name, accept })');
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) })');
     const bg = readFileSync(resolve(ext, "background.js"), "utf8");
-    expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m), conn);');
+    expect(bg).toContain('if (m.type === "recording") return noteRecording(recordingOf(m), conn);');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
     // The server gone, its recording is gone: no badge left behind.
     const drop = bg.slice(bg.indexOf("async function dropConnection("), bg.indexOf("\n}\n", bg.indexOf("async function dropConnection(")));

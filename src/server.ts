@@ -273,8 +273,8 @@ export interface SystemsAccess {
   panel?(info: Record<string, unknown>): void;
   /** One step of the agent, for the side panel's activity list. */
   activity?(event: Record<string, unknown>): void;
-  /** Tabs the extension gave to another copy of this server, said under sap_sessions; undefined when none. */
-  elsewhere?(): string | undefined;
+  /** Tabs the extension gave to another copy of this server, said under sap_sessions (one line when `listed`: sessions are listed); undefined when none. */
+  elsewhere?(listed: boolean): string | undefined;
 }
 
 /** The agent's name as people know it, from the client's MCP name ("codex-mcp-client" is Codex). */
@@ -548,7 +548,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const { sessions, errors, hint } = found;
         const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active, policy));
         // Extension mode: tabs another copy of this server holds (another chat or agent panel) are not listed.
-        const elsewhere = systems?.elsewhere?.();
+        const elsewhere = systems?.elsewhere?.(sessions.length > 0);
         if (!sessions.length) lines.push(systems ? `No SAP session found. ${elsewhere ? `${elsewhere} ` : ""}${await systemsHint()}` : hint ? `No SAP session found. ${hint}` : "No SAP session found.");
         // A tab on SAP's logon page in a window nobody sees: where the user logs on.
         else if (logon && sessions.some(onLogonPage)) lines.push(logon);

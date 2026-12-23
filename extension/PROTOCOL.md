@@ -17,9 +17,13 @@ is the contract both sides implement; change both together.
     bytes made at relay start and never written anywhere: only this process
     knows it. Requests with an `Origin` header are refused. One CDP client at a
     time.
-  - `GET /status`, without an `Origin` header and with `Host` `127.0.0.1:<port>`
-    or `localhost:<port>`: `{"server":"sap-ui-automation","version","extension":true|false,"extensionVersion"?}`,
-    for another copy of the server (see Several copies of the server).
+  - `GET /status?n=<nonce>&mac=<b64 HMAC-SHA256(key, 'sap-gui-status-ask|' + n + '|')>`,
+    without an `Origin` header and with `Host` `127.0.0.1:<port>` or `localhost:<port>`,
+    for another copy of the server (see Several copies of the server). With the
+    right mac: `{"server":"sap-ui-automation","version","extension":true|false,"extensionVersion"?,"mac"}`,
+    `mac` = `HMAC-SHA256(key, 'sap-gui-status-say|' + n + '|' + version + '|' + extension + '|' + (extensionVersion or ''))`.
+    Without it (another user's copy on a shared host, any other program):
+    `{"server":"sap-ui-automation","version"}` only.
   - Any other path or plain HTTP: 404. `GET /json/version` is NOT served.
 - **Extension** (service worker `background.js`): tries every port of the range
   at once (or the one port set in its options), connects to each relay that
@@ -126,12 +130,15 @@ The extension keeps one connection to each, so that every copy sees it:
 
 - **Finding them.** Every port of the range is tried at once (a refused
   connect takes a second or two on Windows). While at least one copy is
-  connected, the ports without a connection are tried again every 10 s, so a
-  copy that starts later is found; a relay that refused (another pairing
-  code, another browser holds it) is asked again after 30 s. With no copy
+  connected, the ports without a connection are tried again 10 s after a copy
+  came or went, then less often, up to every 30 s, so a copy that starts later
+  is found within the 35 s its first call waits. A relay that refused is asked
+  again after 30 s (another browser holds it), or after 5 min for another
+  pairing code while a copy is connected (on a shared host, another user's
+  relay); opening the side panel does not ask them sooner. With no copy
   connected, the extension looks every few seconds while its worker is awake,
-  and at each 30 s alarm. **Reconnect** drops every connection and tries every
-  port again.
+  and at each 30 s alarm. **Reconnect** drops every connection, forgets the
+  refusals, and tries every port again.
 - **One copy per tab.** Every copy gets `tabs`, `tabAdded` and `tabRemoved`,
   `systems` and `logon`, and `settings`. A tab is driven by one copy at a time:
   the first whose `attach` the extension accepted. Until that copy lets go,
@@ -144,21 +151,34 @@ The extension keeps one connection to each, so that every copy sees it:
 - **Letting go.** A copy lets go of a tab with `detach` (its CDP client left),
   or when its socket closes (the copy stopped, or Reconnect). The debugger is
   detached, and every other copy that knows the tab gets `tabAdded` for it
-  again; a relay with a CDP client attaches it then.
-- **A tab a copy logged on in** (`logon`, `newSession` included) is that
-  copy's to take first: refused to the others as `other_copy` while held back,
-  and for 60 s once shared. The same holds for the new tab opened for SAP's
-  logon page in place of a tab a copy held (Pages with a password field are
-  never shared). A `logon` that would reuse a logged-on tab another copy
-  holds opens a tab of its own instead.
+  again; a relay with a CDP client attaches it then. A copy that takes a tab
+  still attached for a copy that left gets a debugger session of its own.
+- **Reserved tabs.** Some tabs are one copy's to take first: refused to the
+  others as `other_copy` while held back or away, and for 60 s once shared;
+  then every copy that knows the tab gets `tabAdded` again:
+  - a tab a copy logged on in (`logon`, `newSession` included), and the new
+    tab opened for SAP's logon page in place of a tab a copy held (Pages with
+    a password field are never shared);
+  - a new tab opened from a tab a copy holds (`openerTabId`: an `/o` session,
+    a window the page opened);
+  - a tab a copy held that was detached for another reason than its letting
+    go (it left the shared sites, showed a logon page, sharing was paused),
+    when it is shared again.
+
+  A `logon` that would reuse a logged-on tab another copy holds opens a tab
+  of its own instead; one asked while another copy's logon of the same system
+  is on its way waits for it, then does the same.
 - **The side panel** lists each copy: its port, the agent's name from its
   `panel` note, and how many tabs it holds. Start recording goes to the copy
   that holds the tab; Stop and Add checks to the copy that records.
 - **A copy the extension is not connected to** (an extension before 0.6.0
-  connects to one copy only) asks the other ports' `GET /status`, and says
-  which copy holds the extension and what to do. A relay counts the tabs it
-  was refused as `other_copy`, and `sap_sessions` says another copy holds
-  them.
+  connects to one copy only) asks the other ports' `GET /status` with its
+  pairing code, and says which copy holds the extension and what to do
+  (unless the extension tried it with another code: then Pair again). Doctor
+  runs a copy of its own for a few seconds; it never asks for a fixed port of
+  its own, and it stops at a refused code only after 12 s (on a shared host,
+  other users' extensions try its port too). A relay counts the tabs it was
+  refused as `other_copy`, and `sap_sessions` says another copy holds them.
 
 An older relay treats `other_copy` as any refused attach: the message says
 the tab is not shared, so it does not try again.

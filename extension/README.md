@@ -227,9 +227,11 @@ pairing code stays (in the server's settings folder), for the server. Then, in
   other Chrome or profile, then click **Reconnect**.
 - **The agent says the extension is connected to another copy of
   sap-ui-automation:** the extension is older than 0.6.0, which connects to
-  one copy only. Update it (`chrome://extensions`, **Update**), then click
-  **Reconnect**. Until then, **Settings** > **Use a fixed port** with the port
-  the agent names connects it to that copy.
+  one copy only. Chrome updates the store's copy by itself; for an unpacked
+  copy run `npx -y sap-ui-automation@latest extension install` and reload it.
+  Until then, **Settings** > **Use a fixed port** with the port of the
+  agent's copy moves it there (away from the other copy); clear that field
+  after the update.
 - **The helper stopped working after switching Node.js** (Homebrew, nvm,
   Volta): run the install command again.
 - **The browser is closed:** on a Mac or Windows the agent starts it when
@@ -282,9 +284,11 @@ let each user pair with their own. Patterns that match every host
   to all of them, and **Settings** lists each with its port. A tab is driven
   by one copy at a time: the first that takes it keeps it until it stops; the
   others are told which copy holds it, and get a tab of their own with
-  `sap_logon` (`newSession: true` opens a window). A tab a copy logged on in
-  goes to that copy. **Reconnect** under **Settings** connects to every copy
-  again.
+  `sap_logon` (`newSession: true` opens a window). A tab a copy logged on in,
+  or one opened from a tab it holds, goes to that copy. **Reconnect**
+  (**Settings**, under **Use a fixed port**) connects to every copy again.
+- **Two browsers or profiles with the extension:** each copy of the server
+  takes the first one that connects; the other is refused as busy.
 - **The agent opens tabs only through `sap_logon`**, for your registered
   systems. `/o` sessions and popup windows of a registered system are shared
   once they open.

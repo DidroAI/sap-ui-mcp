@@ -89,7 +89,8 @@ describe("waiting for the extension (index.ts)", () => {
       expect((await raw.next((m) => m.type === "hello")).version).toBe(SERVER_VERSION);
       raw.ws.close();
       const t0 = Date.now();
-      const doctor = extensionDoctor(env, 20_000);
+      // No grace here (on a shared host doctor waits 12 s first: the next test).
+      const doctor = extensionDoctor(env, 20_000, 0);
       // Any local program can send a bad auth: the server's own wait goes on.
       const server = extensionEndpoint(env, 20_000);
       const refused = await FakeExtension.connect(relay, [], "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z").catch((e) => e.answer);
@@ -102,6 +103,29 @@ describe("waiting for the extension (index.ts)", () => {
       expect(endpoint.url).toBe(relay.cdpUrl);
       expect(endpoint.from).toContain(`port ${port}`);
       expect(endpoint.kind).toBe("extension");
+      ext.client.close();
+    } finally {
+      await stopExtensionRelay();
+    }
+  });
+});
+
+describe("doctor on a shared host (#314)", () => {
+  test("another user's extension, refused with its own code, does not end doctor's wait while this user's may still come", async () => {
+    const free = createServer().listen(0, "127.0.0.1");
+    await new Promise((r) => free.once("listening", r));
+    const port = (free.address() as { port: number }).port;
+    await new Promise((r) => free.close(r));
+    const env = { SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_PORT: String(port) };
+    try {
+      const relay = await extensionRelay(env);
+      const doctor = extensionDoctor(env, 20_000, 2_000);
+      const refused = await FakeExtension.connect(relay, [], "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z").catch((e) => e.answer);
+      expect(refused.reason).toBe("code");
+      await new Promise((r) => setTimeout(r, 500));
+      const ext = await FakeExtension.connect(relay);
+      const checks = await doctor;
+      expect(checks[0]).toMatchObject({ ok: true, check: "Chrome extension" });
       ext.client.close();
     } finally {
       await stopExtensionRelay();
@@ -427,9 +451,9 @@ describe("handshake", () => {
 
 describe("several copies of the server (#314)", () => {
   /** GET /status with these headers, as node:http sends it (fetch cannot set Host). */
-  function status(port: number, headers: Record<string, string> = {}, method = "GET"): Promise<{ code: number; body: string }> {
+  function status(port: number, headers: Record<string, string> = {}, method = "GET", query = ""): Promise<{ code: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const req = request({ host: "127.0.0.1", port, path: "/status", method, headers }, (res) => {
+      const req = request({ host: "127.0.0.1", port, path: `/status${query}`, method, headers }, (res) => {
         let body = "";
         res.on("data", (d) => (body += d));
         res.on("end", () => resolve({ code: res.statusCode ?? 0, body }));
@@ -454,8 +478,10 @@ describe("several copies of the server (#314)", () => {
     expect((await cdp.event("Target.attachedToTarget")).params.sessionId).toBe("tab-5");
     expect(relay.extensionInfo().elsewhere).toEqual({ tabs: 1, ports: [47823] });
     expect(elsewhereHint(relay.extensionInfo())).toBe(
-      "1 SAP tab is held by another copy of sap-ui-automation (port 47823), such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon with newSession: true opens a window of this chat's own.",
+      "1 SAP tab is held by another copy of sap-ui-automation (port 47823), such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon opens a tab of this chat's own.",
     );
+    // Under sessions this copy lists, one line.
+    expect(elsewhereHint(relay.extensionInfo(), true)).toBe("(1 more SAP tab is held by another copy of sap-ui-automation (port 47823).)");
     // Offered while the other copy still holds it: one try, no retry (a transient failure is tried again after 200 ms).
     ext.send({ type: "tabAdded", tab: TAB7 });
     await new Promise((r) => setTimeout(r, 400));
@@ -469,16 +495,24 @@ describe("several copies of the server (#314)", () => {
     expect(elsewhereHint(relay.extensionInfo())).toBeUndefined();
   });
 
-  test("GET /status tells another copy whether the extension is connected here; never a web page, another host name or another method", async () => {
+  test("GET /status says whether the extension is connected only to a copy with the pairing code, signed; never to a web page, another host name or another method", async () => {
     const relay = await startRelay();
     const host = { host: `127.0.0.1:${relay.port}` };
-    expect(JSON.parse((await status(relay.port, host)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: false });
+    const n = "abcdefghijklmnop";
+    const asked = `?n=${n}&mac=${encodeURIComponent(hmac(CODE, "sap-gui-status-ask", n, ""))}`;
+    const said = (extension: boolean, extensionVersion?: string) =>
+      hmac(CODE, "sap-gui-status-say", n, `0.1.0|${extension}|${extensionVersion ?? ""}`);
+    expect(JSON.parse((await status(relay.port, host, "GET", asked)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: false, mac: said(false) });
     const ext = await FakeExtension.connect(relay);
-    expect(JSON.parse((await status(relay.port, { host: `localhost:${relay.port}` })).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: true, extensionVersion: "0.1.0" });
-    expect((await status(relay.port, { ...host, origin: "https://evil.example" })).code).toBe(404);
+    expect(JSON.parse((await status(relay.port, { host: `localhost:${relay.port}` }, "GET", asked)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: true, extensionVersion: "0.1.0", mac: said(true, "0.1.0") });
+    // Without the code (another user's copy on a shared host, any local program): only what the hello says.
+    expect(JSON.parse((await status(relay.port, host)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0" });
+    const other = `?n=${n}&mac=${encodeURIComponent(hmac("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z", "sap-gui-status-ask", n, ""))}`;
+    expect(JSON.parse((await status(relay.port, host, "GET", other)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0" });
+    expect((await status(relay.port, { ...host, origin: "https://evil.example" }, "GET", asked)).code).toBe(404);
     // A page that rebound its own name to 127.0.0.1 sends that name.
-    expect((await status(relay.port, { host: `evil.example:${relay.port}` })).code).toBe(404);
-    expect((await status(relay.port, host, "POST")).code).toBe(404);
+    expect((await status(relay.port, { host: `evil.example:${relay.port}` }, "GET", asked)).code).toBe(404);
+    expect((await status(relay.port, host, "POST", asked)).code).toBe(404);
     ext.client.close();
   });
 
@@ -486,15 +520,27 @@ describe("several copies of the server (#314)", () => {
     const holder = await startRelay();
     const here = await startRelay();
     await FakeExtension.connect(holder);
+    // Another user's copy on a shared host: another code, its own extension connected; it says nothing to this one.
+    const stranger = new ExtensionRelay({ code: "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z", port: 0 });
+    await stranger.start();
+    cleanup.push(() => stranger.close());
+    await FakeExtension.connect(stranger, [], "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z");
     const nothing = await startRelay();
     const unused = nothing.port;
     await nothing.close();
-    const found = await otherCopies(here.port, [holder.port, here.port, unused]);
+    const found = await otherCopies(here.port, CODE, [holder.port, here.port, stranger.port, unused]);
     expect(found).toEqual([{ port: holder.port, version: "0.1.0", extension: true, extensionVersion: "0.1.0" }]);
     const older = elsewhereStep(found[0]!, here.port);
     expect(older.what).toBe(`the SAP UI MCP extension is connected to another copy of sap-ui-automation (port ${holder.port}), not to this one (port ${here.port})`);
     expect(older.why).toBe("The extension is 0.1.0; versions before 0.6.0 connect to one copy only, and an agent app may run several.");
-    expect(older.todo).toBe(`update the extension (chrome://extensions, Update), then click Reconnect in its side panel's Settings. Until then, Settings > Use a fixed port ${here.port} there connects it to this copy.`);
+    expect(older.todo).toBe(
+      `update the extension to 0.6.0 or later (Chrome updates the store's copy by itself; an unpacked copy: \`npx -y sap-ui-automation@latest extension install\`, then reload it in chrome://extensions). Until then, Settings > Use a fixed port ${here.port} in its side panel moves it to this copy, away from the other; clear that field after the update.`,
+    );
+    // Doctor runs a copy of its own for a few seconds: it never names its own port as one to fix the extension to.
+    const doctor = elsewhereStep(found[0]!, here.port, true);
+    expect(doctor.what).toContain(`not to doctor's own (port ${here.port})`);
+    expect(`${doctor.why} ${doctor.todo}`).not.toContain(`fixed port ${here.port}`);
+    expect(doctor.todo).toContain("or close the agent app first, then run doctor again.");
     const newer = elsewhereStep({ ...found[0]!, extensionVersion: "0.6.0" }, here.port);
     expect(newer.todo).toContain("clear Settings > Use a fixed port");
     expect([versionAtLeast("0.6.0", "0.6.0"), versionAtLeast("0.10.1", "0.6.0"), versionAtLeast("1.0", "0.6.0"), versionAtLeast("0.5.3", "0.6.0"), versionAtLeast("", "0.6.0"), versionAtLeast(undefined, "0.6.0")]).toEqual([

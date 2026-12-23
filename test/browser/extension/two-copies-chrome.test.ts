@@ -69,7 +69,8 @@ describe.skipIf(!exe)("the extension in Chromium: two copies of the server (#314
       const about = (await sap.panel.textContent("#about")) ?? "";
       return about.includes(String(a.port)) && about.includes(String(b.port));
     }, 10_000);
-    expect(await sap.panel.textContent("#agent-line")).toContain("2 copies");
+    // The relays of this test name no agent: one agent, connected twice.
+    expect(await sap.panel.textContent("#agent-line")).toContain("connected twice now: each works in its own tabs.");
     await sap.panel.click("#back");
   }, 30_000);
 
@@ -99,6 +100,14 @@ describe.skipIf(!exe)("the extension in Chromium: two copies of the server (#314
     await new Promise((r) => setTimeout(r, 1000));
     expect(appPages(pwA2)).toEqual([]);
     expect(a.extensionInfo().elsewhere).toEqual({ tabs: 1, ports: [b.port] });
+    // A window B's page opens (an /o session) is B's too, though copy A, which hears of new tabs first, takes every new tab.
+    await appPages(pwB)[0]!.evaluate((u) => void window.open(u, "_blank"), `${sap.origins[0]}${WEBGUI}/app?second`);
+    await until(() => appPages(pwB).length === 2);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(appPages(pwA2)).toEqual([]);
+    const second = (await sap.chromeTabs()).find((t) => t.url?.includes("?second"))!;
+    await sap.panel.evaluate((id) => (globalThis as any).chrome.tabs.remove(id), second.id);
+    await until(() => appPages(pwB).length === 1);
     await pwA2.close();
   }, 60_000);
 
