@@ -1,7 +1,7 @@
 /**
  * "cols":"*" (GitHub #303): every column of a grid, a table control or a list in one read, each row once, and a cap
  * with a note that says where the answer was cut and the call that reads on. Synthetic controls in the readers'
- * formats: a Web GUI table control that draws 10 of its 30 columns (two fixed, then a window that scrolls sideways), a
+ * formats: a Web GUI table control that draws 10 of its 30 (or 103) columns (two fixed, then a window that scrolls sideways), a
  * SAP GUI table control whose reader gives the cells of the columns off screen too, a grid, a classic list.
  */
 import { describe, expect, test } from "bun:test";
@@ -82,6 +82,18 @@ describe('"cols":"*" reads every column', () => {
     expect(r).not.toContain("not read");
     expect(r).not.toContain("no column");
     expect(t.passes()).toBeGreaterThan(1);
+  });
+
+  test("a Web GUI table control of 103 columns, as VA03's items: every column, in 12 passes sideways", async () => {
+    const t = webTable(values(2, 103), 103);
+    const before = t.screen();
+    const r = await readRows(t.src, t.T, 0, 1, ["*"], { block: before, screen: before });
+    const rows = rowLines(r);
+    expect(rows).toHaveLength(2);
+    for (const l of rows) expect((l.match(/Col \d+=/g) ?? []).length).toBe(103);
+    expect(rows[1]).toContain("Col 102=r1c102");
+    expect(r).not.toContain("not read");
+    expect(t.passes()).toBe(12);
   });
 
   test("a SAP GUI table control gives the cells of the columns off screen: every one of them, no sideways pass", async () => {

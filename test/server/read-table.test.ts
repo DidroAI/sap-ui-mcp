@@ -115,6 +115,39 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     expect(steps(sap)).not.toContain("key F8");
   });
 
+  test("a filter field deep in a field list that shows 2 rows: found past what one read scrolls to (60 pages), and set in its row", async () => {
+    const { sap, call } = await setup();
+    sap.visible = 2;
+    const t = sap.tables.T001!;
+    for (let i = t.fields.length; i < 160; i++) (t.fields.push(`ZZ${i}`), t.texts.push(`Extra ${i}`));
+    for (const k of [0, 3]) t.rows[k]!.ZZ130 = "A";
+    const r = await call("sap_act", { do: "readTable", table: "T001", where: { ZZ130: "A" }, cols: "BUKRS" });
+    expect(r.error).toBe(false);
+    expect(steps(sap)).toContain("set 130=A");
+    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ130): 2 rows match.");
+  });
+
+  test('a field list whose size the reader cannot tell ("rows ?"): read on to a field past row 200, and to the end for one it lacks', async () => {
+    const wide = () => {
+      const sap = new FakeSe16n();
+      sap.counted = false;
+      const t = sap.tables.T001!;
+      for (let i = t.fields.length; i < 260; i++) (t.fields.push(`ZZ${i}`), t.texts.push(`Extra ${i}`));
+      t.rows[1]!.ZZ230 = "B";
+      return sap;
+    };
+    const found = await setup({}, [wide()]);
+    const r = await found.call("sap_act", { do: "readTable", table: "T001", where: { ZZ230: "B" }, cols: "BUKRS" });
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ230): 1 row match.");
+    const lacking = wide();
+    const none = await setup({}, [lacking]);
+    const n = await none.call("sap_act", { do: "readTable", table: "T001", where: { ZZ999: "B" } });
+    expect(n.error).toBe(true);
+    expect(n.text).toContain("T001 has no field ZZ999 in SE16N's field list");
+    expect(steps(lacking)).not.toContain("key F8");
+  });
+
   test("a table SE16N does not know: stopped with SAP's message and the screen", async () => {
     const { sap, call } = await setup();
     const r = await call("sap_act", { do: "readTable", table: "ZNOPE" });
@@ -228,6 +261,34 @@ describe("readTable: masking and the ledger", () => {
     const raw = await readFile(join(dir, "2026-12-23.jsonl"), "utf8");
     expect(raw.split("\n").filter(Boolean)).toHaveLength(6);
     expect(raw).not.toContain("Atlantis");
+  });
+
+  test("a listed field's value under 3 characters (LAND1 = US), or a unit (WAERS = USD): refused before anything runs, as SE16N's field list would show it; in no ledger line", async () => {
+    for (const [field, value] of [["LAND1", "US"], ["WAERS", "USD"]] as const) {
+      const dir = await tmp("sap-rt-short-");
+      const ledger = new Ledger(dir, "mcp", () => new Date("2026-12-23T10:00:00Z"));
+      const sap = new FakeSe16n();
+      const { call } = await setup({ SAP_MASK_FIELDS: field }, [sap], { ledger });
+      const r = await call("sap_act", { do: "readTable", table: "T001", where: { [field]: value }, cols: "BUKRS" });
+      expect([field, r.error, r.text]).toEqual([field, true, `${field} is in SAP_MASK_FIELDS, and its value is too short to hide in SE16N's field list (under 3 characters, or a unit): filter by other fields. Nothing ran.`]);
+      expect(sap.acts).toEqual([]);
+      expect(await readFile(join(dir, "2026-12-23.jsonl"), "utf8").catch(() => "")).not.toContain(`"${value}"`);
+    }
+  });
+
+  test("listed by its label (Country), a value under 3 characters: stopped before any filter is set; neither the answer nor the ledger holds it", async () => {
+    const dir = await tmp("sap-rt-short-label-");
+    const ledger = new Ledger(dir, "mcp", () => new Date("2026-12-23T10:00:00Z"));
+    const sap = new FakeSe16n();
+    const { call } = await setup({ SAP_MASK_FIELDS: "Country" }, [sap], { ledger });
+    const r = await call("sap_act", { do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("readTable T001 stopped: LAND1 is in SAP_MASK_FIELDS, and its value is too short to hide in SE16N's field list (under 3 characters, or a unit): filter by other fields. Nothing was selected.");
+    expect(steps(sap)).toEqual(["okcode /nSE16N", "set ctxtGD-TAB=T001", "key Enter", "set txtGD-MAX_LINES=201"]);
+    expect(r.text).not.toContain("=US");
+    const raw = await readFile(join(dir, "2026-12-23.jsonl"), "utf8");
+    expect(raw.split("\n").filter(Boolean)).toHaveLength(4);
+    expect(raw).not.toContain('"US"');
   });
 
   test("every step is a line of the ledger, the listed value masked there too", async () => {

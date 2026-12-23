@@ -102,7 +102,7 @@ with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
 | Field | Meaning |
 | --- | --- |
 | `table` | the table's name in the ABAP Dictionary |
-| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too. An empty value is refused: SE16N reads it as no filter |
+| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too. An empty value is refused: SE16N reads it as no filter. So is a value under 3 characters, or a unit, of a field `SAP_MASK_FIELDS` lists: SE16N's field list would show it |
 | `cols` | optional: the columns to read, as `sap_look` takes them; `columns` and a list are taken too. Default `"*"`, every column |
 
 The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits

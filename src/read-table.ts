@@ -152,9 +152,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   const { driver, info } = await ctx.attach(at);
   if ((info.surface !== "sapgui" && info.surface !== "webgui") || info.method === "diag")
     return fail(`readTable runs in an SAP GUI or Web GUI session (SE16N); this one is ${info.method === "diag" ? "SAP GUI read by DIAG" : info.surface}. Nothing ran.`);
-  // A filter's value of a listed field (SAP_MASK_FIELDS) is hidden wherever it shows, as a value typed into that field is.
+  // A filter's value of a listed field (SAP_MASK_FIELDS) is hidden wherever it shows, as a value typed into that field is;
+  // one too short to hide so is refused (tooShort).
   const m = masker();
-  for (const [field, value] of args.where) if (m.listedColumn(field, field) || m.listedLabel(field)) m.learn(value);
+  const unhidden = (listed: (field: string) => boolean) => args.where.find(([field, value]) => listed(field) && !m.learn(value))?.[0];
+  const short = unhidden((field) => m.listedColumn(field, field) || m.listedLabel(field));
+  if (short) return fail(`${tooShort(short)} Nothing ran.`);
   const name = `readTable ${args.table}`;
   let at_ = "";
   const step = async (raw: Record<string, unknown>, field?: string) => {
@@ -188,7 +191,8 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     if (args.where.length) {
       const rows = await rowsOfFields(driver, v, list, args.where.map(([f]) => f));
       // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
-      for (const [field, value] of args.where) if (m.listedLabel(rows.get(field)?.label)) m.learn(value);
+      const byLabel = unhidden((field) => m.listedLabel(rows.get(field)?.label));
+      if (byLabel) throw new Stopped(`${tooShort(byLabel)} Nothing was selected.`);
       const missing = args.where.map(([f]) => f).filter((f) => !rows.has(f));
       if (missing.length) {
         const known = [...rows.keys()];
@@ -226,6 +230,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   }
 }
 
+/**
+ * Why a filter on a listed field is refused: SE16N's field list shows its value in a row of its own (Fr.Value), which the
+ * masker cannot tie to the field, so only a value it hides wherever it appears may be set (mask.ts learn).
+ */
+const tooShort = (field: string) => `${field} is in SAP_MASK_FIELDS, and its value is too short to hide in SE16N's field list (under 3 characters, or a unit): filter by other fields.`;
+
 /** A step as the answer names it: "okcode /nSE16N", "set GD-TAB", "set LAND1", "key F8" (no value: it may be masked). */
 function stepText(raw: Record<string, unknown>): string {
   if (raw.do === "okcode") return `okcode ${String(raw.value)}`;
@@ -239,16 +249,32 @@ function said(view: string): string {
   return `${s ? `: SAP says ${s.type} "${s.text}"` : ""}${popupIn(view) ? "; a popup is open" : ""}`;
 }
 
+/** The last row a read of rows gives ("  row 119: ...", "  rows 120 to 130: (empty)"), if any. */
+function lastRowOf(read: string): number | undefined {
+  let last: number | undefined;
+  for (const m of read.matchAll(/^ {2}rows? (\d+)(?: to (\d+))?\b/gm)) last = Math.max(last ?? 0, Number(m[2] ?? m[1]));
+  return last;
+}
+
+/** The most reads of SE16N's field list for the filters' rows: some 2,400 fields where it shows 2 rows. */
+const FIELD_LIST_READS = 20;
+
 /**
  * The rows of SE16N's field list that hold `fields`, by their technical names (the FIELDNAME column, the same in every
- * language), with their labels (SCRTEXT_M), read a page of the list at a time until all are found or the list ends.
+ * language), with their labels (SCRTEXT_M), read from the top until all are found or the list ends. A read stops short
+ * of its range where the list shows few rows (it scrolls so many pages at most): the next starts after its last row.
  */
 async function rowsOfFields(d: Driver, view: string, list: string, fields: string[]): Promise<Map<string, { row: number; label: string }>> {
-  const total = fieldListRows(view, list) ?? MAX_READ_ROWS;
+  // Unknown when the reader cannot tell ("rows ?"): read on until the list ends.
+  const total = fieldListRows(view, list);
   const found = new Map<string, { row: number; label: string }>();
-  for (let from = 0; from < total && fields.some((f) => !found.has(f)); from += MAX_READ_ROWS) {
-    const read = await d.look({ compact: true, id: list, rows: { from, to: Math.min(total, from + MAX_READ_ROWS) - 1 }, cols: ["SCRTEXT_M", "FIELDNAME"] });
+  for (let from = 0, reads = 0; (total === undefined || from < total) && reads < FIELD_LIST_READS && fields.some((f) => !found.has(f)); reads++) {
+    const to = from + MAX_READ_ROWS - 1;
+    const read = await d.look({ compact: true, id: list, rows: { from, to: total === undefined ? to : Math.min(total - 1, to) }, cols: ["SCRTEXT_M", "FIELDNAME"] });
     for (const [f, r] of fieldRows(read)) if (!found.has(f)) found.set(f, r);
+    const last = lastRowOf(read);
+    if (last === undefined || last < from) break;
+    from = last + 1;
   }
   return found;
 }

@@ -259,12 +259,16 @@ export class Masker {
     return this.listedId(id) || this.listedLabel(label);
   }
 
-  /** Hides `value` wherever it appears from now on (3 characters or longer; a currency or a unit alone is not). */
-  learn(value: unknown): void {
-    if (!this.on || typeof value !== "string") return;
+  /**
+   * Hides `value` wherever it appears from now on (3 characters or longer; a currency or a unit alone is not). True when
+   * it is hidden so, now or before; false when it is hidden in its own field and column only, if at all.
+   */
+  learn(value: unknown): boolean {
+    if (!this.on || typeof value !== "string") return false;
     const v = value.trim();
-    if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return;
-    if (this.learned.has(v) || isUnit(v)) return;
+    if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return false;
+    if (this.learned.has(v)) return true;
+    if (isUnit(v)) return false;
     this.learned.add(v);
     const start = v.slice(0, LEARN_MIN);
     this.byStart.set(start, [...(this.byStart.get(start) ?? []), v].sort((a, b) => b.length - a.length));
@@ -273,6 +277,7 @@ export class Masker {
     const both = /^(\S.*\S) \(([^()]+)\)$/.exec(v);
     if (both) (this.learn(both[1]), this.learn(both[2]));
     this.learn(amountOf(v));
+    return true;
   }
 
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */

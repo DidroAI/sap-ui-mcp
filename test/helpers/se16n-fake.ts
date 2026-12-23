@@ -45,7 +45,9 @@ export class FakeSe16n implements Surface {
   status = "";
   /** The field list's first row on the screen, and the rows it shows. */
   first = 0;
-  readonly visible = 8;
+  visible = 8;
+  /** The field list's head says how many rows it has; else "rows ?", as Web GUI writes it when it cannot read the scrollbar. */
+  counted = true;
   /** The rows of the last selection (the result grid), and how many matched in all before the maximum. */
   hits: Record<string, string>[] = [];
   acts: Action[] = [];
@@ -84,7 +86,7 @@ export class FakeSe16n implements Surface {
       );
       const d = this.def();
       if (this.loaded && d) {
-        out.push(`${LIST}  table  rows ${d.fields.length} (visible ${this.visible}${this.first ? `, first ${this.first}` : ""}) "Selection Criteria"; columns: Fld name | Option | Fr.Value | To value | More | Output | Technical name`);
+        out.push(`${LIST}  table  rows ${this.counted ? d.fields.length : "?"} (visible ${this.visible}${this.first ? `, first ${this.first}` : ""}) "Selection Criteria"; columns: Fld name | Option | Fr.Value | To value | More | Output | Technical name`);
         for (let r = 0; r < this.visible && this.first + r < d.fields.length; r++) {
           const f = d.fields[this.first + r] as string;
           out.push(
