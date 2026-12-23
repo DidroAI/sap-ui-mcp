@@ -219,16 +219,18 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   checks and its captures (the new document number) are judged, and the
   steps after it run as recorded. The screen alone does not show a save
   (Back leads there too), nor does a title, transaction, field, visible or
-  editable check, which holds there too: the step needs a capture or a
-  status check of its own, or SAP must show the success message it showed
-  when recorded (numbers may differ). Otherwise the step fails and the
+  editable check, or a capture from the title or a field, which holds there
+  too: the step needs a status check or a capture from the status bar of
+  its own, or SAP must show the success message it showed when recorded
+  (numbers may differ). Otherwise the step fails and the
   receipt stays `prepared`. The receipt is `passed` only after this verify
   run passes.
 - A verify run that fails stays on the screen, as `--from` does: no `/n`.
   Run before the save, it says `not saved yet`: save, then verify again.
 - Give the same `--var` values again: the receipt keeps no values.
-  `sap_replay` keeps the variables of each recording's last run in the
-  server, and a `"from"` without `"variables"` goes on with them.
+  `sap_replay` keeps the variables of each recording's last run on each
+  session in the server, and a `"from"` without `"variables"` on that
+  session goes on with them.
 - Only a write is PREPARED: a step the recording marked as a write, or in
   a person recording a write the server knows. And only when the guard
   refuses it because writes are off. Every other refusal fails the step:
@@ -241,7 +243,8 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
 stops at a write is `prepared`, not passed and not retried, with exit code
 1 unless `--until-write`. Its afterEach hooks and the later tests that may
 use its session are not run, so its screen stays for the person
-([Reset](../reference/test-runner.md#reset)).
+([Reset](../reference/test-runner.md#reset)). With `--until-write` (CI,
+where nobody saves) they run, and the next reset drops the input.
 
 ### Repairing one step and going on
 
@@ -257,8 +260,9 @@ it can hand back a repair for that one step and let the replay go on:
 ```
 
 `from` resumes at that step on the screen as it is. Without `variables` it
-goes on with the variables the last run of that recording in this server
-ended with, inputs and captures; when the server has none (it restarted),
+goes on with the variables the last run of that recording on that session
+(and system) in this server ended with, inputs and captures; when the
+server has none (it restarted, or the run was on another session),
 the answer asks for `variables` again, which the failed run's `Variables`
 line lists. On the command line give the same `--var` values again.
 `place` says how the actions relate to the recorded

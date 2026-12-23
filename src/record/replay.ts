@@ -230,11 +230,12 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
 }
 
 /**
- * Can the step's own checks show that it saved (a verify run)? A capture or a check of the status bar: they differ
- * between the screen before a save and the one after it. A title, transaction, field, visible, editable or text check
- * can hold on both, and on the screen Back leads to.
+ * Can the step's own checks show that it saved (a verify run)? A check of the status bar, or a capture from it (the new
+ * document number): they differ between the screen before a save and the one after it. A title, transaction, field,
+ * visible, editable or text check, or a capture from the title or a field, can hold on both, and on the screen Back
+ * leads to.
  */
-const savedProof = (step: Step): boolean => !!step.capture?.length || (step.expect ?? []).some((c) => c.check === "status" || c.check === "statusType");
+const savedProof = (step: Step): boolean => (step.capture ?? []).some((c) => c.from === "status") || (step.expect ?? []).some((c) => c.check === "status" || c.check === "statusType");
 
 /** A recorded text with its variables filled in; as written when one has no value. */
 function filled(recorded: string, vars: Record<string, string>): string {
@@ -893,12 +894,13 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
         if (!r.failures.length) implicit(judged, screen, strict, r, vars);
         // The step the person did: the screen it led to is no proof of a save (Back leads there too), nor is a title,
-        // transaction, field, visible or editable check, which holds there too, and on the PREPARED screen where a save
-        // does not change screens. A capture, a status check, or the success message the recording had, is.
+        // transaction, field, visible or editable check, or a capture from the title or a field, which holds there too,
+        // and on the PREPARED screen where a save does not change screens. A status check, a capture from the status
+        // bar, or the success message the recording had, is.
         if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen)) {
           const was = judged.after?.status;
           r.failures.push(
-            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no capture or status check that would. Save it and verify again, or replay with writes on`,
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the status bar that would. Save it and verify again, or replay with writes on`,
           );
         }
         // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.

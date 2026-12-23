@@ -230,6 +230,31 @@ describe("replay up to the write (writes off)", () => {
     expect((await run(undefined, [{ var: "order", from: "status", pattern: "Order (\\d+)" }])).passed).toBe(true);
   });
 
+  // Review of PR 320: a capture from the title or from a field holds on the screen Back leads to, as a title or field
+  // check does. Only a capture from the status bar shows the save.
+  test("verify after Back: a title or field capture on the save step is no proof; FAIL, nothing saved (guard)", async () => {
+    const { sap, test: t } = await recorded();
+    const base: SapTest = structuredClone(t);
+    base.steps = base.steps.slice(0, 5);
+    delete base.steps[4]!.expect;
+    delete base.steps[4]!.after!.status;
+    const captures = [
+      [{ var: "t", from: "title" }],
+      [{ var: "c", from: "field", id: "ctxtZORD-KUNNR" }],
+    ] as const;
+    for (const capture of captures) {
+      const x: SapTest = structuredClone(base);
+      x.steps[4]!.capture = capture.map((c) => ({ ...c }));
+      const orders = sap.orders.size;
+      expect((await replay(sap.driver(), off, x, { pollMs: 5 })).prepared?.step).toBe(5);
+      // Back (F3), not Save.
+      await sap.driver().act(normalizeAction({ do: "key", key: 3 }));
+      const v = await replay(sap.driver(), off, x, { pollMs: 5, from: 5, verify: true });
+      expect([capture[0].from, v.passed, v.steps[0]?.failures[0]]).toEqual([capture[0].from, false, expect.stringContaining("nothing shows that step 5 was saved")]);
+      expect(sap.orders.size).toBe(orders);
+    }
+  });
+
   test("verify goes through the same guard: a later write is PREPARED again and the steps between it run", async () => {
     const { sap, test: t } = await recorded();
     const twice: SapTest = structuredClone(t);
@@ -453,7 +478,7 @@ describe("SDK and runner", () => {
 
   // Review of 0.9.0: the next test's reset (/n), or its own first okcode, dropped the input left for the person, and the
   // PREPARED test's afterEach hooks could leave the screen too. The run stops on that session, as replayAll does.
-  test("after a PREPARED test nothing more is sent on its session: its afterEach is not run, the later tests are skipped with the reason (guard)", async () => {
+  const heldProject = async () => {
     const dir = await tmp("prepared-runner-");
     await writeFile(
       join(dir, "a.sap.ts"),
@@ -465,9 +490,14 @@ describe("SDK and runner", () => {
         `});\n` +
         `test("no session", async () => {});\n`,
     );
+    return dir;
+  };
+
+  test("after a PREPARED test nothing more is sent on its session: its afterEach is not run, the later tests are skipped with the reason (guard)", async () => {
+    const dir = await heldProject();
     const config = await configFor(dir);
     const fake = new FakeSap();
-    const r = await runTests({ config, surfaces: [fake], untilWrite: true });
+    const r = await runTests({ config, surfaces: [fake] });
     const reason = 'not run: "creates" is PREPARED and its screen is left for the person';
     expect(r.tests.map((t) => [t.title, t.status, t.reason])).toEqual([
       ["orders › creates", "prepared", "afterEach not run: the screen is left for the person"],
@@ -475,7 +505,7 @@ describe("SDK and runner", () => {
       // A test that takes no sap never touches the session: it runs.
       ["no session", "passed", undefined],
     ]);
-    expect(r.ok).toBe(true);
+    expect(r.ok).toBe(false);
     // Nothing after the refused save: no /n of a reset or of the afterEach, no /nZA03. The input is still there.
     const sent = fake.acts.map((a) => (a.do === "okcode" ? String(a.value) : a.do === "key" ? `key ${String(a.key)}` : a.do));
     expect(sent).toEqual(["/nZA01", "set", "key 0"]);
@@ -492,12 +522,35 @@ describe("SDK and runner", () => {
     expect(xml).toContain(`<skipped message="${reason.replace(/"/g, "&quot;")}"/>`);
     expect(xml).not.toMatch(/leave without saving|&quot;\/n&quot;/);
     expect(JSON.parse(jsonReport(r)).tests[1]).toMatchObject({ title: "orders › reads", status: "skipped", reason });
-    // The command: exit code 0 with --until-write, the skipped test named.
+    // The command: exit code 1, the skipped test named.
     const printed: string[] = [];
     const again = new FakeSap();
-    expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [again], print: (l) => printed.push(l) })).toBe(0);
+    expect(await testCommand([], { cwd: dir, surfaces: [again], print: (l) => printed.push(l) })).toBe(1);
     expect(printed.join("\n")).toContain("Not run after a PREPARED test, its screen left for the person: a.sap.ts › orders › reads");
     expect(again.transaction).toBe("ZA01");
+  });
+
+  // Review of PR 320: in CI (writes off, --until-write) nobody saves, and the hold skipped every later test on the
+  // session while the run stayed green. --until-write asks to stop each test at its write: nothing is held.
+  test("--until-write: nothing is held, every later test runs (its reset drops the input), the afterEach runs; the save is never sent", async () => {
+    const dir = await heldProject();
+    const config = await configFor(dir);
+    const fake = new FakeSap();
+    const r = await runTests({ config, surfaces: [fake], untilWrite: true });
+    expect(r.tests.map((t) => [t.title, t.status, t.reason])).toEqual([
+      ["orders › creates", "prepared", undefined],
+      ["orders › reads", "passed", undefined],
+      ["no session", "passed", undefined],
+    ]);
+    expect(r.ok).toBe(true);
+    expect(fake.acts.some(SAVE)).toBe(false);
+    // The afterEach of both, and the read test's own okcode.
+    const sent = fake.acts.filter((a) => a.do === "okcode").map((a) => String(a.value));
+    expect(sent).toEqual(["/nZA01", "/n", "/nZA03", "/n"]);
+    expect(listSummary(r)).not.toContain("Not run after a PREPARED test");
+    const printed: string[] = [];
+    expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [new FakeSap()], print: (l) => printed.push(l) })).toBe(0);
+    expect(printed.join("\n")).not.toContain("Not run after a PREPARED test");
   });
 
   test("the run: PREPARED is its own status, not ok, not retried; JUnit says failure unless the run asked to stop at the write", async () => {

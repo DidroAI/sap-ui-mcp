@@ -18,7 +18,9 @@
  * it was asked to stop at the write (`untilWrite`, `--until-write`). Its
  * screen is the person's: its afterEach hooks are not run, and no later test
  * that may use its session is run either (their reset, or their first action,
- * would drop the input), as a replay of several files stops there.
+ * would drop the input), as a replay of several files stops there. Not with
+ * `untilWrite`: each test is asked to stop at its write, nobody saves (CI),
+ * so the later tests run, and their reset drops the input.
  */
 import { readdirSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir } from "node:fs/promises";
@@ -141,7 +143,10 @@ export interface RunOptions {
   /** Project names to run; default all. */
   projects?: string[];
   retries?: number;
-  /** A PREPARED test (stopped before a write with writes off) leaves the run ok: it was asked to stop there. */
+  /**
+   * A PREPARED test (stopped before a write with writes off) leaves the run ok: it was asked to stop there. Its session
+   * is not held for the person either: the later tests run, and their reset drops its input (CI, where nobody saves).
+   */
   untilWrite?: boolean;
   /** Surfaces to connect over instead of the real ones (tests of the runner). */
   surfaces?: Surface[];
@@ -421,8 +426,11 @@ function mayUse(use: UseOptions, held: Held): boolean {
 /** The reason of a test not run because a PREPARED test before it left its screen for the person. */
 const heldReason = (title: string): string => `not run: "${title}" is PREPARED and its screen is left for the person`;
 
-/** One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. `seen`: told the session it connected to. */
-async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void): Promise<Attempt> {
+/**
+ * One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. `seen`: told the
+ * session it connected to. `hold`: a PREPARED test's screen is left for the person (no afterEach).
+ */
+async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true): Promise<Attempt> {
   const outputs = new Map<string, string>();
   const output = (name: string, value: string): void => {
     if ((p.test.workflow || !chain) && !Object.hasOwn(p.test.workflow?.spec.outputs ?? {}, name)) throw new Error(`Unknown workflow output "${name}". Declare its name and description in workflow.outputs.`);
@@ -511,7 +519,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   let lock: LockReport | undefined;
   // PREPARED: the guard refused a write the server knows only because writes are off. The screen is the person's.
   const preparedOf = (e: unknown) => (!timedOut && e instanceof Error && e.name === "Refused" ? (e as { prepared?: unknown }).prepared : undefined);
-  const held = typeof preparedOf(error) === "string";
+  const held = hold && typeof preparedOf(error) === "string";
   const afterEachNotRun = held && suites.some((s) => s.afterEach.length > 0);
   // afterEach hooks, innermost suite first; not after a timeout, as the test may still be running; not after PREPARED,
   // as they could leave the screen left for the person.
@@ -575,8 +583,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   return { status, ms, ...(wrote ? { wrote } : {}), ...(write ? { write } : {}), ...(typeof prepared === "string" ? { prepared, ...(afterEachNotRun ? { afterEachNotRun } : {}) } : {}), ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
-/** Runs one planned test with its retries. `seen`: told the session each run connected to. */
-async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void): Promise<TestResult> {
+/** Runs one planned test with its retries. `seen`: told the session each run connected to. `hold`: as attempt's. */
+async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true): Promise<TestResult> {
   const base = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name, ...(chain ? { chain: chain.titlePath } : {}) };
   if (p.skip) return { ...base, status: "skipped", ms: 0, attempts: [] };
   if (chain?.stopped) return { ...base, status: "skipped", reason: chain.stopped, ms: 0, attempts: [] };
@@ -587,7 +595,7 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
   }
   const attempts: Attempt[] = [];
   for (let retry = 0; retry <= retries; retry++) {
-    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, chain ? { ...inputs, ...chain.values } : inputs, chain, seen);
+    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, chain ? { ...inputs, ...chain.values } : inputs, chain, seen, hold);
     attempts.push(a);
     // An earlier test of the chain may have written: this one is not run again either, though it only reads.
     if (a.status === "failed" && !a.noRetry && chain?.wrote) a.noRetry = chain.wrote;
@@ -663,8 +671,9 @@ async function run(o: RunOptions): Promise<RunResult> {
   });
   await clearContexts(config.outputDir, dirs);
   let chain: Chain | undefined;
-  // The sessions PREPARED tests left for the person.
+  // The sessions PREPARED tests left for the person. None with untilWrite: each test stops at its write, nobody saves.
   const held: Held[] = [];
+  const hold = o.untilWrite !== true;
   for (const [i, p] of planned.entries()) {
     const dir = dirs[i] as string;
     // The tests of a chain follow each other in the plan, one project after the other.
@@ -684,8 +693,8 @@ async function run(o: RunOptions): Promise<RunResult> {
       continue;
     }
     let info: SessionInfo | undefined;
-    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs, chain, (s) => (info = s));
-    if (r.status === "prepared") held.push({ title: p.test.title, info });
+    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs, chain, (s) => (info = s), hold);
+    if (r.status === "prepared" && hold) held.push({ title: p.test.title, info });
     if (r.status === "failed") {
       const retry = r.attempts.length > 1 ? `-retry${r.attempts.length - 1}` : "";
       const file = await failureFile(r, join(config.outputDir, `${dir}${retry}`), config.rootDir);
