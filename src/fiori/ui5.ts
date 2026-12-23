@@ -40,6 +40,13 @@ export interface Ui5LookOptions {
    * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
    */
   page?: boolean;
+  /**
+   * The compact view of the page (no id, no page): the ids of rows the agent holds from the view before (the Fiori
+   * driver's). Each that its table still draws, the table on screen, stays in the view when it has left the viewport,
+   * marked as `page` marks a line: a page scroll or rows grown taller do not take it out (M5 field test, Manage Billing
+   * Documents: "4 lines left the view" of a table of 10 loaded rows, and the agent read rows 6-9 again).
+   */
+  held?: string[];
 }
 
 export function ui5Look(opts: Ui5LookOptions): string {
@@ -663,13 +670,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const x = ids.control(id);
     return x ? ids.handle(x) : id;
   };
-  /** Text a person sees in an element: no screen-reader-only text, no icon glyphs. */
-  const shownText = (d: Element): string => {
+  /**
+   * Text a person sees in an element: no screen-reader-only text, no icon glyphs. `drawnHidden`: also text drawn but
+   * not shown (a cell of a column hidden for width).
+   */
+  const shownText = (d: Element, drawnHidden = false): string => {
     const out: string[] = [];
     const tw = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
     for (let n = tw.nextNode(); n; n = tw.nextNode()) {
       const p = n.parentElement;
-      if (!p || p.closest(".sapUiInvisibleText, .sapUiPseudoInvisibleText, .sapUiHidden") || !(p as HTMLElement).offsetWidth) continue;
+      if (!p || p.closest(".sapUiInvisibleText, .sapUiPseudoInvisibleText, .sapUiHidden") || (!drawnHidden && !(p as HTMLElement).offsetWidth)) continue;
       const t = norm(n.nodeValue).replace(/[-]/g, "");
       if (t) out.push(t);
     }
@@ -757,11 +767,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
   /**
    * The columns of a responsive table in the order a row's line gives its cells: the ones drawn in the header, then
    * the ones UI5 moved under each row (pop-in, Column.isPopin()). A column too wide for the screen that UI5 does not
-   * pop in (Column.isHidden(), hiddenInPopin) is drawn nowhere: left out (audit 2026-12-04: Street and Role listed
-   * on an empty table that showed 4 columns). Indexes are those of getColumns(), which a row's cells follow.
+   * pop in (Column.isHidden(), hiddenInPopin: "Show Less per Row") is drawn nowhere: not on a row's line (audit
+   * 2026-12-04: Street and Role listed on an empty table that showed 4 columns). `withHidden`: those too, last, as a
+   * read of the table's rows gives them (M5 field test, Manage Billing Documents: Net Value). Indexes are those of
+   * getColumns(), which a row's cells follow.
    */
-  const mColumns = (tbl: C): { i: number; col: C; popin: boolean }[] => {
-    const out: { i: number; col: C; popin: boolean }[] = [];
+  const mColumns = (tbl: C, withHidden = false): { i: number; col: C; popin: boolean; hidden: boolean }[] => {
+    const out: { i: number; col: C; popin: boolean; hidden: boolean }[] = [];
     (tbl?.getColumns?.() ?? []).forEach((col: C, i: number) => {
       if (col.getVisible?.() === false) return;
       let hidden = false;
@@ -772,20 +784,52 @@ export function ui5Look(opts: Ui5LookOptions): string {
       } catch {
         hidden = false;
       }
-      if (!hidden || popin) out.push({ i, col, popin });
+      if (!hidden || popin || withHidden) out.push({ i, col, popin, hidden: hidden && !popin });
     });
-    return [...out.filter((x) => !x.popin), ...out.filter((x) => x.popin)];
+    return [...out.filter((x) => !x.popin && !x.hidden), ...out.filter((x) => x.popin), ...out.filter((x) => x.hidden)];
   };
-  const mTitle = (x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "");
-  const rowCells = (c: C): C[] | null => {
+  /** A responsive table column's title: its header's text, else its header's label's (a V4 table's), else what it shows. */
+  const mTitle = (x: C): string => {
+    try {
+      const hd: C = x.getHeader?.();
+      return norm(hd?.getText?.() || hd?.getLabel?.()?.getText?.() || hd?.getDomRef?.()?.innerText || "");
+    } catch {
+      return "";
+    }
+  };
+  const rowCells = (c: C, withHidden = false): C[] | null => {
     if (isA(c, "sap.m.ColumnListItem")) {
       const tbl = c.getParent?.();
       const cells: C[] = c.getCells?.() ?? [];
       if (!(tbl?.getColumns?.() ?? []).length) return cells;
-      return mColumns(tbl).map((x) => cells[x.i]);
+      return mColumns(tbl, withHidden).map((x) => cells[x.i]);
     }
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
+  };
+  /**
+   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else its control's own
+   * (an amount with its unit).
+   */
+  const hiddenCellText = (x: C): string => {
+    const d: Element | null = x?.getDomRef?.() ?? null;
+    const drawn = d ? shownText(d, true) || cellText(x) : "";
+    if (drawn) return drawn;
+    for (const k of ["getText", "getTitle", "getValue"]) {
+      try {
+        const v = x?.[k]?.();
+        if (typeof v === "string" && norm(v)) return norm(v);
+      } catch {
+        /* next */
+      }
+    }
+    try {
+      const n = x?.getNumber?.();
+      if (n != null && norm(n)) return norm(`${n} ${x.getUnit?.() ?? x.getNumberUnit?.() ?? ""}`);
+    } catch {
+      /* no number */
+    }
+    return "";
   };
   const rowLine = (c: C): string | null => {
     // A table row: its cells' shown text, in column order.
@@ -1016,9 +1060,32 @@ export function ui5Look(opts: Ui5LookOptions): string {
   };
   /** The hint on an object page's Edit is said once. */
   let editSaid = false;
+  /**
+   * Rows the agent holds (opts.held) that have left the viewport, kept in the compact view while their table still
+   * draws them and is on screen: marked off screen after they are read (below).
+   */
+  const keepIds = new Set(opts.compact && !anywhere ? (opts.held ?? []) : []);
+  const keptRows = new Set<Element>();
+  const keptRow = (el: Element): boolean => {
+    if (!keepIds.size || keptRows.size >= 40) return false;
+    try {
+      const c = byId(el.id);
+      if (!c || !(isA(c, "sap.m.ColumnListItem") || isA(c, "sap.ui.table.Row")) || !(keepIds.has(handleOf(c.getId())) || keepIds.has(String(c.getId())))) return false;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 || r.height > 0) || (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) return false;
+      let t: C = c.getParent?.();
+      if (isA(c, "sap.ui.table.Row") && !t?.getRows) t = t?.getParent?.();
+      const td: Element | null = t?.getDomRef?.() ?? null;
+      if (!td || !visible(td)) return false;
+      keptRows.add(el);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   /** One control's line. A control that throws while it is read costs its own line only, never the view. */
   const readControl = (el: Element): void => {
-      if (!visible(el)) return;
+      if (!visible(el) && !keptRow(el)) return;
       const c = byId(el.id);
       if (!c) return;
       const t = typeName(c);
@@ -1260,6 +1327,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
           const order = sortOf(c);
           bits.push(`(${n} rows${order ? `; ${order}` : ""})`);
         }
+        // Columns UI5 hides for width ("Show Less per Row"): named, with the read that gives their cells (M5 field test:
+        // 8 of 8 runs of Manage Billing Documents looked again and pressed "Show More per Row" to see Net Value).
+        if (isA(c, "sap.m.Table")) {
+          const narrow = mColumns(c, true).filter((x) => x.hidden);
+          const titles = narrow.map((x) => mTitle(x.col) || String(x.col.getId?.() ?? "")).filter(Boolean);
+          const loaded = load ? 0 : ((c.getItems?.() ?? []) as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).length;
+          if (titles.length) bits.push(`(hidden for width: ${titles.join(" | ")}${loaded ? `; sap_look {"id":"${handleOf(c.getId())}","rows":"0-${Math.min(loaded, 20) - 1}"} reads their cells` : ""})`);
+        }
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -1367,8 +1442,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const notes: string[] = [];
     // The columns: their titles, and which cells of a row they are.
     let titles: string[] = [];
-    // The columns of a responsive table in its rows' order (mColumns); a grid table's visible ones.
-    const tableCols: C[] = responsive ? mColumns(t).map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    // The columns of a responsive table in its rows' order (mColumns), with those hidden for width last; a grid table's
+    // visible ones.
+    const mCols = responsive ? mColumns(t, true) : [];
+    const tableCols: C[] = responsive ? mCols.map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    /** The columns hidden for width, by their index in tableCols. */
+    const narrow = new Set(mCols.flatMap((x, i) => (x.hidden ? [i] : [])));
     titles = tableCols.map((x: C) => (responsive ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
     let keep = titles.map((_x, i) => i);
     if (opts.cols?.length) {
@@ -1394,7 +1473,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         });
         const show = settings ? `show them in the table's settings ({"do":"press","id":"${settings}"}: tick them under Columns, then OK), then read again` : "show them with the table's settings, then read again";
         if (off.length) notes.push(`NOTE not displayed: ${off.map((m) => `"${m}"`).join(", ")}: columns the table hides, so their cells are not read; ${show}.`);
-        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}${settings ? `; other columns it can show are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
+        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.map((x, i) => (narrow.has(i) ? `${x} (hidden for width on screen)` : x)).join(" | ")}${settings ? `; other columns it can show are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
         const picked = found.filter((i): i is number => i >= 0);
         if (picked.length) keep = picked;
       }
@@ -1453,9 +1532,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
     const line = (r: R) => {
-      const cells = rowCells(r.c);
+      const cells = rowCells(r.c, true);
       const dom: Element | null = r.c.getDomRef?.() ?? null;
-      return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
+      return cells ? keep.map((i) => (narrow.has(i) ? hiddenCellText(cells[i]) : cellText(cells[i]))).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
     };
     for (const r of inRange) {
       const node = nodeWords(r.c);
@@ -1474,7 +1553,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const at = lines.length;
     try {
       readControl(el);
-      if (opts.page && !whole && lines.length > at) {
+      if ((opts.page || keptRows.has(el)) && !whole && lines.length > at) {
         const where = offScreen(el);
         if (where) for (let k = at; k < lines.length; k++) if (k !== shellAt) lines[k] += ` (off screen: ${where})`;
       }
@@ -1604,7 +1683,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)\n`;
   }
   // The filters of a smart filter bar that are not in the bar, only in "Adapt Filters": how many (the whole view), or
-  // each by label and an id that finds it (the bar read alone). A set on one puts it in the bar (ui5Control).
+  // each by label and an id that finds it, one per line, so a query keeps the ones it names (the bar read alone; M5
+  // field test: one line of 3.6 to 16.5k characters, kept whole by any query). A set on one, by its id or its label,
+  // puts it in the bar (ui5Control).
   const notInBar = (fb: C, withIds = true): [string, string][] => {
     const out: [string, string][] = [];
     try {
@@ -1627,11 +1708,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
     for (const fb of allControls) {
       if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !onScreen(fb)) continue;
       const n = notInBar(fb, false).length;
-      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: sap_look {"id":"${handleOf(fb.getId())}"} lists them; a set on one puts it in the bar\n`;
+      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: a set takes one by its label or its id and puts it in the bar; sap_look {"id":"${handleOf(fb.getId())}","query":"<words>"} lists them\n`;
     }
   } else if (root && isA(root, "sap.ui.comp.filterbar.FilterBar")) {
     const hidden = notInBar(root);
-    if (hidden.length) lines.push(`NOT IN THE BAR (a set on one puts it there): ${hidden.map(([l, h]) => `${l} #${h}`).join(" | ")}`);
+    if (hidden.length)
+      lines.push(`NOT IN THE BAR: ${hidden.length} filter${hidden.length === 1 ? "" : "s"}, one per line (a set on one, by its label or its id, puts it in the bar):`, ...hidden.map(([l, h]) => `  ${l ? `${l} ` : ""}#${h}`));
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
@@ -2638,6 +2720,44 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const id = String(edit.getId()).split(/--|::/).pop() ?? "edit";
     return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
   };
+  /**
+   * The filters of the filter bars on screen whose label is `label`, in any case and spacing: the fields they draw. A
+   * smart filter bar's filters not in the bar too (only in "Adapt Filters"): a set puts the one it names there (M5
+   * field test: 14 reads of a bar in 11 of 34 Fiori runs, only for the id of such a filter). A bar not on screen is
+   * left out: the list report Fiori elements keeps behind its object page has filters of the labels of the object
+   * page's fields (review of #325), as the view's FILTERS line counts only bars on screen.
+   */
+  const filtersLabelled = (label: string): C[] => {
+    const want = norm(label);
+    const out: C[] = [];
+    if (!want) return out;
+    for (const fb of all) {
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !shownNow(fb)) continue;
+      try {
+        for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
+          if (it.getVisible?.() === false) continue;
+          const ctl: C = it.getControl?.();
+          if (ctl && norm(it.getLabel?.() ?? it.getName?.() ?? "") === want && !out.includes(ctl)) out.push(ctl);
+        }
+      } catch {
+        /* a bar that cannot say */
+      }
+    }
+    // A V4 filter bar's filters are fields of their own, each with its label.
+    for (const x of all) {
+      try {
+        if (!isA(x, "sap.ui.mdc.FilterField") || out.includes(x) || norm(x.getLabel?.() ?? "") !== want) continue;
+        for (let p = x.getParent?.(), i = 0; p && i < 8; p = p.getParent?.(), i++)
+          if (isA(p, "sap.ui.mdc.FilterBar")) {
+            if (shownNow(p)) out.push(x);
+            break;
+          }
+      } catch {
+        /* not a filter */
+      }
+    }
+    return out;
+  };
   let c: C = null;
   let several: C[] = [];
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
@@ -2648,6 +2768,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const found = ids.find(h);
     c = found.one ?? null;
     several = found.several ?? [];
+    // No control has that id: a filter of a filter bar by its label, when one alone has it (several: refused, with
+    // the id of each). The facts give its whole id, which the act then goes to.
+    if (!c && !several.length) {
+      const labelled = filtersLabelled(h);
+      if (labelled.length === 1) c = labelled[0];
+      else if (labelled.length > 1) several = labelled;
+    }
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
     // A row the view showed that the page has drawn again (a table bound anew after Edit gives its rows new ids,
     // "__clone904" then "__clone1375"): the row of the same table that shows the same object, if there is one alone.

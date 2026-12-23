@@ -388,3 +388,12 @@ export function messageOf(e: unknown): string {
 export class ActionError extends Error {
   override name = "ActionError";
 }
+
+/**
+ * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
+ * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (server.ts failedOn,
+ * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.
+ */
+export class AppsListed extends ActionError {
+  override name = "AppsListed";
+}

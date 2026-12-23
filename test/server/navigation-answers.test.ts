@@ -15,7 +15,7 @@ import { parseBatch, stopAfter } from "../../src/batch.js";
 import { homeOkcode, normalizeAction, setAsOkcode } from "../../src/core/action.js";
 import { decide, listRefusal, policyFromEnv } from "../../src/core/guard.js";
 import { okcodePopup, tabReadBack } from "../../src/core/reads.js";
-import type { SurfaceName } from "../../src/core/types.js";
+import { ActionError, AppsListed, type SurfaceName } from "../../src/core/types.js";
 import type { ParsedScreen } from "../../src/record/screen.js";
 import { createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -31,14 +31,14 @@ const strip = (open: string) =>
     .join(", ")}`;
 const fb70 = (open: string, status = "") => `${HEAD}\n${strip(open)}\nctxtINVFO-BLDAT  field  Invoice date = ""  (edit)  (f4)${status ? `\nsbar  status  ${status}` : ""}`;
 
-async function serve(name: SurfaceName, env: Record<string, string> = { SAP_WRITE: "off" }) {
+async function serve(name: SurfaceName, env: Record<string, string> = { SAP_WRITE: "off" }, structured = false) {
   const surface = new FakeSurface(name);
-  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], pollMs: 5 });
+  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], pollMs: 5, structured });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
   const call = async (args: Record<string, unknown>) => {
-    const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+    const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: { ran?: number; total?: number; stopped?: { why: string } } };
     return { ...r, text: r.content.map((c) => c.text ?? "").join("\n") };
   };
   return { surface, call };
@@ -157,7 +157,7 @@ describe("Web GUI on S/4 (the server on a fake surface): /nSESSION_MANAGER from 
     const [x, y] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(x), client.connect(y)]);
     const call = async (args: Record<string, unknown>) => {
-      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: { ran?: number; total?: number; stopped?: { why: string } } };
       return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
     };
     const r = await call({ actions: [{ do: "okcode", value: "/nSESSION_MANAGER" }, { do: "okcode", value: "/nSESSION_MANAGER" }] });
@@ -267,4 +267,51 @@ describe("a tab SAP did not open", () => {
       expect(surface.acts().map((a) => a.do)).toEqual(["select"]);
     });
   }
+});
+
+describe("an open by words of an app's title that names several apps (fiori-guessed-intents)", () => {
+  // M5 field test: 3 deliberate word searches ("credit", "fulfillment issues", "Prices Sales") listed the right apps,
+  // answered as errors.
+  const FIORI = "FIORI  Shell-home  system S4H/100  user U\nPAGE Home (#Shell-home)\nTile #t1 \"Manage Sales Orders\"";
+  const listed = () =>
+    new AppsListed('Apps with the words "credit"; nothing was opened: Manage Credit Accounts: {"do":"open","app":"#BusinessPartner-manageCreditAccounts"}; Display Credit Memo Requests: {"do":"open","app":"#CreditMemoRequest-display"}.');
+
+  test("the list is a plain answer, not an error; nothing is acted on", async () => {
+    const { surface, call } = await serve("fiori");
+    surface.add({ id: "f1", system: "S4H", client: "100", transaction: "Shell-home" }, { view: FIORI, assess: () => { throw listed(); } });
+    const r = await call({ do: "open", app: "credit" });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('Apps with the words "credit"; nothing was opened');
+    expect(r.text).toContain('{"do":"open","app":"#CreditMemoRequest-display"}');
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("in a batch: the batch stops there, and the answer is not an error either", async () => {
+    const { surface, call } = await serve("fiori", { SAP_WRITE: "off" }, true);
+    surface.add({ id: "f1", system: "S4H", client: "100", transaction: "Shell-home" }, { view: FIORI, assess: (a) => (a.do === "open" ? (() => { throw listed(); })() : { risk: "read", reason: a.do }) });
+    const first = await call({ actions: [{ do: "open", app: "credit" }, { do: "look" }] });
+    expect(first.isError).toBeFalsy();
+    expect(first.text).toContain('Apps with the words "credit"');
+    // The first step of a batch with more after it: a stop, which says the others did not run (review of #325).
+    const opened = await call({ actions: [{ do: "open", app: "credit" }, { do: "press", id: "t1" }] });
+    expect(opened.isError).toBeFalsy();
+    expect(opened.text).toStartWith('Ran 0 of 2 actions. Stopped: action 1 ({"do":"open","app":"credit"}) ran nothing: Apps with the words "credit"');
+    expect(opened.text).toContain("Action 2 did not run.");
+    expect(opened.text).toContain('Tile #t1 "Manage Sales Orders"');
+    expect(opened.structuredContent).toMatchObject({ ran: 0, total: 2, stopped: { why: "listed" } });
+    // Alone in its batch: the answer of a single open.
+    const alone = await call({ actions: [{ do: "open", app: "credit" }] });
+    expect(alone.isError).toBeFalsy();
+    expect(alone.text).toStartWith('Apps with the words "credit"');
+    const later = await call({ actions: [{ do: "key", key: "Escape" }, { do: "open", app: "credit" }, { do: "press", id: "t1" }] });
+    expect(later.isError).toBeFalsy();
+    expect(later.text).toContain('Apps with the words "credit"');
+    expect(surface.acts().map((a) => a.do)).toEqual(["key"]);
+  });
+
+  test("any other failed open stays an error", async () => {
+    const { surface, call } = await serve("fiori");
+    surface.add({ id: "f1", system: "S4H", client: "100", transaction: "Shell-home" }, { view: FIORI, assess: () => { throw new ActionError("This launchpad has no app #Credit-manage (not in the user's catalogs); nothing was opened."); } });
+    expect((await call({ do: "open", app: "#Credit-manage" })).isError).toBe(true);
+  });
 });

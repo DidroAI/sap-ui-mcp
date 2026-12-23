@@ -12,7 +12,7 @@ import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { masker } from "./core/mask.js";
 import type { Attached } from "./core/registry.js";
-import { type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
+import { AppsListed, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
 import { refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
@@ -333,10 +333,25 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         // read after the action before them (`settled` below).
         j = await judge(id ?? at, s.action, false, undefined, !before);
       } catch (e) {
+        // A list asked for (an open by words several apps' titles have) first, with steps after it: a stop, so the
+        // answer says they did not run (review of #325), on the screen of the session.
+        const listed = e instanceof AppsListed;
+        if (i === 0 && listed && steps.length > 1) {
+          end = { why: "listed", text: `${what} ran nothing: ${messageOf(e)}`, error: false, next: n + 1 };
+          try {
+            const { driver: d, info } = await attach(at);
+            driver = d;
+            id = info.id;
+          } catch {
+            /* the answer without the screen */
+          }
+          break;
+        }
         // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
         if (i === 0) return withTurn(await failedOn(at, e), turn);
         const unseen = unseenScreenStop(messageOf(e), n, ran >= first, start, before, movedBy);
-        end = unseen ?? { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
+        // A list asked for (an open by words several apps' titles have): the batch stops there, with no error.
+        end = unseen ?? (listed ? { why: "listed", text: `${what} ran nothing: ${messageOf(e)}`, error: false, next: n + 1 } : { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 });
         view = undefined;
         break;
       }

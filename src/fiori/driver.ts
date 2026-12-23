@@ -23,7 +23,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -41,6 +41,17 @@ export const WEBGUI_MARK = "WEBGUI FRAME";
 const GROW_POLLS = 12;
 /** The note of a look whose range is past the rows a growing list has loaded: the last loaded, and how many there are. */
 const LOADED_SHORT = /^NOTE rows \d+-\d+: the page has loaded rows 0-(-?\d+) of (\d+); to load more/m;
+/** The ids of the table rows a compact Fiori view holds ("ColumnListItem #__clone19 row: ...", "Row #row0 row 3: ..."): 60 at most. */
+export function rowHandles(view: string): string[] {
+  const out: string[] = [];
+  for (const l of view.split("\n")) {
+    const id = /^\s*(?:POPUP )?[\w.]+ #(\S+) row(?: \d+)?: /.exec(l)?.[1];
+    if (id && !out.includes(id)) out.push(id);
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
 const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of (\d+))?;/m;
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
@@ -410,11 +421,26 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
   const inCell = (row: U, cols: U[], header: (x: U) => U): RowOf => {
     if (a.col === undefined || a.col === "") return { id: row.getId(), table };
     const want = norm(a.col).toLowerCase();
-    const titles = cols.map((x: U) => norm(header(x)?.getText?.() ?? ""));
+    // A column's title: its header's text, else its header's label's (a V4 table's column header), else what the header
+    // shows (MD-01, P2P-06 of the M5 field test: "its columns are: " with none).
+    const titleOf = (x: U): string => {
+      const hd: U = header(x);
+      const said = (f: () => unknown) => {
+        try {
+          return norm(f());
+        } catch {
+          return "";
+        }
+      };
+      return said(() => hd?.getText?.()) || said(() => hd?.getLabel?.()?.getText?.()) || said(() => hd?.getDomRef?.()?.innerText ?? hd?.getDomRef?.()?.textContent);
+    };
+    const titles = cols.map(titleOf);
     const k = cols.findIndex((x: U, i: number) => {
       const id = String(x.getId?.() ?? "").toLowerCase();
       return titles[i]?.toLowerCase() === want || id === want || (/[-:]$/.test(id.slice(0, id.length - want.length)) && id.endsWith(want));
     });
+    // No column says its title: the row, as a press on a cell of text is.
+    if (k < 0 && !titles.some(Boolean)) return { id: row.getId(), table };
     if (k < 0) return { why: `${h} has no column "${a.col}"; its columns are: ${titles.filter(Boolean).join(" | ")}` };
     const cell: U = (row.getCells?.() ?? [])[k];
     if (!cell) return { id: row.getId(), table };
@@ -430,7 +456,10 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
   if (typeof c.getItems === "function") {
     const items: U[] = c.getItems().filter((x: U) => !x.isA?.("sap.m.GroupHeaderListItem"));
     const it = items[a.row];
-    return it ? inCell(it, c.getColumns?.() ?? [], (x: U) => x.getHeader?.()) : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
+    if (it) return inCell(it, c.getColumns?.() ?? [], (x: U) => x.getHeader?.());
+    const total = c.getBinding?.("items")?.getLength?.();
+    if (typeof total === "number" && a.row >= total && total <= items.length) return { why: `row ${a.row} of ${h}: the table has ${total ? `${total} row${total === 1 ? " (row 0)" : `s (rows 0 to ${total - 1})`}` : "no rows"}` };
+    return { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
   }
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
@@ -443,7 +472,16 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
     // others with an index of its own.
     const byIndex = rows.find((x: U) => !!data(x) && typeof x.getIndex === "function" && x.getIndex() === a.row);
     const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
-    if (!r || !data(r)) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
+    if (!r || !data(r)) {
+      // A row past the data: the table's rows, not a scroll to a row that is not there (fs-create-gr: "rows 0 to 9 are"
+      // of a table of 1 row, whose other drawn rows are empty).
+      const total = c.getBinding?.("rows")?.getLength?.();
+      if (typeof total === "number" && a.row >= total) return { why: `row ${a.row} of ${h}: the table has ${total ? `${total} row${total === 1 ? " (row 0)" : `s (rows 0 to ${total - 1})`}` : "no rows"}` };
+      // The rows on screen: those that hold data.
+      const shown = rows.filter((x: U) => !!data(x)).map((x: U, i: number) => (typeof x.getIndex === "function" ? Number(x.getIndex()) : first + i));
+      const span = shown.length ? `rows ${Math.min(...shown)} to ${Math.max(...shown)} are` : "no row of it is";
+      return { why: `row ${a.row} of ${h} is not on screen (${span}): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
+    }
     // A grid row has a cell for each visible column, in their order.
     return inCell(r, (c.getColumns?.() ?? []).filter((x: U) => x.getVisible?.() !== false), (x: U) => x.getLabel?.() ?? x.getMultiLabels?.()?.[0]);
   }
@@ -1050,6 +1088,11 @@ export class FioriDriver implements Driver {
   /** The last plain look of each kind (compact or full), while the page has not changed since. */
   private seen = new Map<string, Seen>();
   /**
+   * The rows of the last plain compact look, by their ids in it: what the agent holds of the page's tables. The next
+   * compact look keeps those its table still draws on screen, out of the viewport too (ui5.ts Ui5LookOptions.held).
+   */
+  private heldRows: string[] = [];
+  /**
    * The address when the action running began, and whether it went to a Web GUI or Web Dynpro frame: either way
    * another app's frame may still come after UI5 is idle, and the wait after it stays the fixed one (settle).
    */
@@ -1486,7 +1529,8 @@ export class FioriDriver implements Driver {
         // A tab a Web GUI app in it left frozen is asked once, briefly: said at once while it still does not answer (SAP-235).
         await tabAnswers(this.page);
         // A plain look (the screen, compact or full) on a page that has not changed since it was read: that read.
-        const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? "compact" : "full";
+        // The server's own compact read (the recorder's) is kept apart: it holds no rows of the agent's view (heldRows).
+        const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? (options.keep ? "compact-own" : "compact") : "full";
         const seen = kind ? this.seen.get(kind) : undefined;
         if (seen && (await this.unchanged(seen))) return { view: seen.view, again: true };
         if (kind) this.seen.delete(kind);
@@ -1501,6 +1545,8 @@ export class FioriDriver implements Driver {
         const view = await this.lookNow(options);
         // A tab that stopped answering while it was read: what was read of it is not the screen (SAP-235).
         notFrozen(this.page);
+        // The agent's view of the page (not a read for the server's own bookkeeping): the rows it holds now.
+        if (kind === "compact") this.heldRows = rowHandles(view);
         if (kind && marks?.length && marks.every(isMark)) {
           const after = await this.marks("check");
           const now = this.liveFrames();
@@ -1570,7 +1616,15 @@ export class FioriDriver implements Driver {
     for (const f of ui5) {
       // A frame whose page holds its script never answers (SAP-235): read for as long as an action waits, at most; then
       // the tab is known not to answer, and said so. A frame of another site, which runs apart, is said in the view.
-      const args = { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) };
+      // The agent's view of the page, not a read for the server's own bookkeeping (the recorder's): it keeps the rows held.
+      const plain = options.compact && !options.id && !options.page && !options.keep;
+      const args = {
+        compact: options.compact,
+        ...(options.id ? { id: options.id } : options.page ? { page: true } : {}),
+        ...(options.id && options.rows ? { rows: options.rows } : {}),
+        ...(options.id && options.cols?.length ? { cols: options.cols } : {}),
+        ...(plain && this.heldRows.length ? { held: this.heldRows } : {}),
+      };
       const failed = (e: Error) => `[frame error] ${e.message.split("\n")[0]}`;
       let r = await this.phases.time("read", () =>
         f === this.page.mainFrame() ? this.ev(f)(ui5Look, args).catch((e: Error) => (e instanceof TabFrozen ? Promise.reject(e) : failed(e))) : this.quick(() => f.evaluate(ui5Look, args).catch(failed), this.answerMs(), "[frame error] the frame did not answer"),
@@ -2009,14 +2063,19 @@ export class FioriDriver implements Driver {
       if (wdaName && !tcode) return this.assessWda(withoutKey(action), { app: wdaName }, options);
       if (!app && tcode && found?.gui === false && !found.apps.length)
         throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
+      // Words of a title several apps have: the apps, as the answer (not a failure: M5 field test, 3 deliberate searches
+      // answered as errors), and nothing opened.
+      if (!app && found?.apps.length) {
+        const words = String(action.app).trim();
+        const titled = found.apps.some((x) => x.title.toLowerCase() === words.toLowerCase());
+        throw new AppsListed(`Apps ${titled ? "titled" : "with the words"} ${JSON.stringify(words.slice(0, 80))}; nothing was opened: ${appsText(found.apps)}.`);
+      }
       if (!app)
         throw new ActionError(
-          found?.apps.length
-            ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.`
-            : // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
-              found?.searched && ask && "title" in ask && found.unstartable?.length
-              ? `No app the launchpad can open has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. The catalogs' apps with those words cannot be started from an address: ${found.unstartable.map((x) => `"${x.title}"`).join(", ")}. Ask the user to press their tile, or try other words of the app's title.`
-              : found?.searched && ask && "title" in ask
+          // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
+          found?.searched && ask && "title" in ask && found.unstartable?.length
+            ? `No app the launchpad can open has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. The catalogs' apps with those words cannot be started from an address: ${found.unstartable.map((x) => `"${x.title}"`).join(", ")}. Ask the user to press their tile, or try other words of the app's title.`
+            : found?.searched && ask && "title" in ask
               ? `No app of the user's launchpad has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. Try other words of the app's title (a word such as "incomplete" or "overdue" finds more than "display" or "manage"), or ${OPEN_HELP.charAt(0).toLowerCase()}${OPEN_HELP.slice(1)}`
               : OPEN_HELP,
         );

@@ -6,7 +6,9 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
+import { queryView } from "../../src/core/query.js";
+import { hasRows } from "../../src/core/rowsearch.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { type ControlFacts, ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
@@ -103,15 +105,147 @@ describe("a set on a filter of a smart filter bar", () => {
 });
 
 describe("the filters not in the bar", () => {
-  test("the view says how many; the bar read alone lists each with an id a set takes", () => {
+  test("the view says how many, and that a set takes one by its label; the bar read alone lists each, one per line", () => {
     const b = bar();
     const sfb = b.controls[0] as FakeControl;
     sfb.getAllFilterItems = () => b.controls.filter((c) => c.getId().startsWith("__item_"));
     installPage(b.controls);
-    expect(ui5Look({ compact: true })).toContain('FILTERS 1 more in "Adapt Filters", not in the bar: sap_look {"id":"SmartFilterBar"} lists them; a set on one puts it in the bar');
+    expect(ui5Look({ compact: true })).toContain('FILTERS 1 more in "Adapt Filters", not in the bar: a set takes one by its label or its id and puts it in the bar; sap_look {"id":"SmartFilterBar","query":"<words>"} lists them');
     const alone = ui5Look({ compact: true, id: SFB });
-    expect(alone).toContain("NOT IN THE BAR (a set on one puts it there): Journal Entry Date #DocumentDate");
+    expect(alone).toContain("NOT IN THE BAR: 1 filter, one per line (a set on one, by its label or its id, puts it in the bar):\n  Journal Entry Date #DocumentDate");
     expect(ui5Control({ handle: "DocumentDate", op: "facts" }).facts?.id).toBe(`${SFB}-filterItemControl_BASIC-DocumentDate`);
+  });
+
+  /**
+   * A bar of 200 filters not in it (M5 field test: 85 to 319 of them, one line of 3.6 to 16.5k characters that a query
+   * kept whole: "Pay" and "ancel" each answered the same 3.6k list).
+   */
+  function wide(): FakeControl[] {
+    const sfb = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: SFB, isA: ["sap.ui.comp.filterbar.FilterBar"] });
+    const out: FakeControl[] = [sfb];
+    const items: FakeControl[] = [];
+    const add = (name: string, label: string) => {
+      const control = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: `${SFB}-filterItemControl_BASIC-${name}`, isA: ["sap.m.MultiInput", "sap.m.InputBase"], parent: sfb, props: { value: "", editable: true }, methods: { getTokens: () => [] } });
+      const it = new FakeControl({
+        type: "sap.ui.comp.smartfilterbar.SmartFilterBarFilterGroupItem",
+        id: `__item_${name}`,
+        isA: ["sap.ui.comp.filterbar.FilterItem", "sap.ui.comp.filterbar.FilterGroupItem"],
+        parent: sfb,
+        methods: { getLabel: () => label, getControl: () => control, getVisibleInFilterBar: () => false, setVisibleInFilterBar: (() => {}) as never },
+      });
+      items.push(it);
+      out.push(it, control);
+    };
+    for (let i = 0; i < 197; i++) add(`Field${i}`, `Field ${i}`);
+    add("NetDueDate", "Net Due Date");
+    add("DueNetSymbol", "Due Net (Symbol)");
+    add("PaymentTerms", "Terms of Payment");
+    sfb.getAllFilterItems = () => items;
+    return out;
+  }
+
+  test("a query on the bar keeps only the filters it names, with how many there are in all", () => {
+    installPage(wide());
+    const alone = ui5Look({ compact: true, id: SFB });
+    expect(hasRows(alone)).toBe(false);
+    // As sap_look {"id":<bar>,"query":"Due"} searches a control without rows (server.ts part).
+    const hit = queryView(alone, "Due", { full: true });
+    expect(hit).toContain("NOT IN THE BAR: 200 filters, one per line");
+    expect(hit).toContain("  Net Due Date #NetDueDate");
+    expect(hit).toContain("  Due Net (Symbol) #DueNetSymbol");
+    expect(hit).not.toContain("Field 7");
+    expect(hit).not.toContain("Terms of Payment");
+    expect(hit.length).toBeLessThan(800);
+    // Without a query: every one, each on its own line.
+    expect(alone.split("\n").filter((l) => /^ {2}\S.* #\S+$/.test(l)).length).toBe(200);
+  });
+});
+
+describe("a set by a filter's label (M5 field test: 14 lookups of the bar in 11 of 34 Fiori runs, only for a filter's id)", () => {
+  test("no control has that id, one filter of the bar has that label: that filter, put in the bar, then typed into", () => {
+    const b = bar();
+    (b.controls[0] as FakeControl).getAllFilterItems = () => b.controls.filter((c) => c.getId().startsWith("__item_"));
+    installPage(b.controls);
+    const facts = ui5Control({ handle: "Journal Entry Date", op: "facts" });
+    expect(facts.status).toBe("FACTS");
+    expect(facts.id).toBe(`${SFB}-filterItemControl_BASIC-DocumentDate`);
+    // Any case and spacing of the label.
+    expect(ui5Control({ handle: "journal  entry date", op: "facts" }).id).toBe(`${SFB}-filterItemControl_BASIC-DocumentDate`);
+    expect(ui5Control({ handle: "Journal Entry Date", op: "fill", value: "01/01/2019" })).toMatchObject({ status: "SHOWN" });
+    expect(b.shown.DocumentDate).toBe(true);
+    // Judged as the filter field it names: a read, run under SAP_WRITE=off.
+    const action = normalizeAction({ do: "set", id: "Journal Entry Date", value: "01/01/2019" });
+    expect(decide(off, action, assessAction(action, facts.facts)).run).toBe(true);
+  });
+
+  test("several filters of that label: refused, with the id of each", () => {
+    const b = bar();
+    const sfb = b.controls[0] as FakeControl;
+    const twin = (name: string) => {
+      const control = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: `${SFB}-filterItemControl_${name}-CompanyCode`, isA: ["sap.m.MultiInput", "sap.m.InputBase"], parent: sfb, props: { value: "", editable: true }, methods: { getTokens: () => [] } });
+      const it = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBarFilterGroupItem", id: `__item_cc_${name}`, isA: ["sap.ui.comp.filterbar.FilterItem"], parent: sfb, methods: { getLabel: () => "Company Code", getControl: () => control, getVisibleInFilterBar: () => false } });
+      return [it, control];
+    };
+    const controls = [...b.controls, ...twin("HEADER"), ...twin("ITEM")];
+    sfb.getAllFilterItems = () => controls.filter((c) => c.getId().startsWith("__item_"));
+    installPage(controls);
+    const r = ui5Control({ handle: "Company Code", op: "facts" });
+    expect(r.status).toBe("SEVERAL");
+    expect(r.several?.join(" ")).toContain("#filterItemControl_HEADER-CompanyCode");
+    expect(r.several?.join(" ")).toContain("#filterItemControl_ITEM-CompanyCode");
+  });
+
+  /** A control drawn with no box: on a page the app keeps behind the one on screen (the list report behind its object page). */
+  const offScreen = (c: FakeControl) => {
+    if (c.dom) c.dom.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 });
+  };
+
+  test("a bar that is not on screen (a list report kept behind its object page): its filters are not taken by label", () => {
+    // Review of #325: on an object page, a set by "Document Date" went to the hidden list report's filter.
+    const b = bar();
+    (b.controls[0] as FakeControl).getAllFilterItems = () => b.controls.filter((c) => c.getId().startsWith("__item_"));
+    for (const c of b.controls) offScreen(c);
+    installPage(b.controls);
+    expect(ui5Control({ handle: "Journal Entry Date", op: "facts" }).status).toBe("NOTFOUND");
+    expect(ui5Control({ handle: "Journal Entry Date", op: "fill", value: "01/01/2019" }).status).toBe("NOTFOUND");
+    expect(b.shown.DocumentDate).toBe(false);
+    // Its whole id still names it, as before.
+    expect(ui5Control({ handle: `${SFB}-filterItemControl_BASIC-DocumentDate`, op: "facts" }).status).toBe("FACTS");
+  });
+
+  test("the same label on a bar on screen and one behind it: the one on screen, not several", () => {
+    const behind = bar();
+    (behind.controls[0] as FakeControl).getAllFilterItems = () => behind.controls.filter((c) => c.getId().startsWith("__item_"));
+    for (const c of behind.controls) offScreen(c);
+    const front = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: "obj::SmartFilterBar", isA: ["sap.ui.comp.filterbar.FilterBar"] });
+    const field = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: "obj::SmartFilterBar-filterItemControl_BASIC-DocumentDate", isA: ["sap.m.MultiInput", "sap.m.InputBase"], parent: front, props: { value: "", editable: true }, methods: { getTokens: () => [] } });
+    const item = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBarFilterGroupItem", id: "__item_front", isA: ["sap.ui.comp.filterbar.FilterItem"], parent: front, methods: { getLabel: () => "Journal Entry Date", getControl: () => field, getVisibleInFilterBar: () => true } });
+    front.getAllFilterItems = () => [item];
+    installPage([...behind.controls, front, item, field]);
+    expect(ui5Control({ handle: "Journal Entry Date", op: "facts" })).toMatchObject({ status: "FACTS", id: "obj::SmartFilterBar-filterItemControl_BASIC-DocumentDate" });
+  });
+
+  test("a V4 filter bar that is not on screen: its fields are not taken by label either", () => {
+    const fb = new FakeControl({ type: "sap.ui.mdc.FilterBar", id: "lr::FilterBar", isA: ["sap.ui.mdc.FilterBar"] });
+    const ff = new FakeControl({ type: "sap.ui.mdc.FilterField", id: "lr::FilterBar::FilterField::BillingDocumentDate", isA: ["sap.ui.mdc.FilterField"], parent: fb, methods: { getLabel: () => "Billing Date" } });
+    installPage([fb, ff]);
+    expect(ui5Control({ handle: "Billing Date", op: "facts" }).id).toBe("lr::FilterBar::FilterField::BillingDocumentDate");
+    offScreen(fb);
+    expect(ui5Control({ handle: "Billing Date", op: "facts" }).status).toBe("NOTFOUND");
+  });
+
+  test("through the driver: the set is judged and acted on by the filter's whole id, and says it was put in the bar", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const b = bar();
+    (b.controls[0] as FakeControl).getAllFilterItems = () => b.controls.filter((c) => c.getId().startsWith("__item_"));
+    o.world.controls = b.controls;
+    o.world.draw = () => {};
+    const action = normalizeAction({ do: "set", id: "Journal Entry Date", value: "01/01/2019 - 12/31/2019" });
+    const judged = await o.driver.assess(action);
+    expect(judged).toMatchObject({ risk: "read", resolved: `${SFB}-filterItemControl_BASIC-DocumentDate` });
+    const said = await o.driver.act(asJudged(action, judged));
+    expect(said).toContain("put in the filter bar");
+    expect(o.world.inputs).toContain(`fill ${SFB}-filterItemControl_BASIC-DocumentDate 01/01/2019...12/31/2019`);
   });
 });
 

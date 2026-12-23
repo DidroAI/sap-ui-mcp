@@ -32,7 +32,7 @@ import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readA
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, stillWorking } from "./record/screen.js";
@@ -1225,6 +1225,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
     let message = withLogon(withNextStep(messageOf(e)));
+    // A list asked for (an open by words several apps' titles have): the answer, not a failure.
+    const answer = e instanceof AppsListed ? text : fail;
     try {
       const { driver, info } = await attach(ref);
       if (info.surface === "webdynpro") message = withLogon(withNextStep(messageOf(e), info.surface));
@@ -1235,10 +1237,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // Where the session is, in one line: the header and the window in front.
       const lines = now.split("\n");
       const here = [lines[0], lines.filter((l) => l.startsWith("WINDOW ")).at(-1)].filter(Boolean).join("  ");
-      if (same) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
-      return fail(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
+      if (same) return answer(`${message}\nThe screen is as you last saw it: ${here}`);
+      return answer(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
     } catch {
-      return fail(message);
+      return answer(message);
     }
   }
 

@@ -147,6 +147,10 @@ Types a value into a field.
   refused as read-only, and the answer says to press Edit first.
 - A Fiori row id the view showed stays good after Edit draws the table
   again: the action goes to the row of the same object.
+- On a Fiori list report, a filter of the filter bar by its label
+  (`"Journal Entry Date"`) when no control has that id and one filter of
+  the bar has that label, also one only in "Adapt Filters" (the set puts it
+  in the bar first). Several filters of that label: refused, with their ids.
 
 ### press, click
 
@@ -322,6 +326,10 @@ On Fiori, a field that has value help shows `(f4)`. On an input without
 one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
 
+On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
+the entries), and `select` with `value` or `key` is its `combo` with that
+entry: judged and run as `combo`.
+
 ### focus
 
 Puts the cursor on a field (on the network reader also on a grid row or a
@@ -487,7 +495,7 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match. An intent the launchpad cannot open alone opens as its
+  apps that match, as an answer and not an error; nothing is opened. An intent the launchpad cannot open alone opens as its
   tile does, with the parameters the tile passes. Only apps the launchpad
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
