@@ -7,6 +7,10 @@
  * with "col" alone, answered 'grid needs "row"' or with the call for a cell). REP-07 on S/4 failed twice over the
  * seven checks from 0.8.0 with "I could not select the columns for the Total function", its totals added up by hand
  * and wrong. The screens here are synthetic.
+ *
+ * SAP GUI's SelectColumn adds the column to those already selected (a header click on Web GUI selects that column
+ * alone), and Total, Sort and Filter take all of them: the host reads SelectedColumns back, and the answer lists
+ * them once there is more than the column named, with the call that clears the selection.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
@@ -45,15 +49,32 @@ const list = (): Screen => ({
 
 const OFF = policyFromEnv({ SAP_WRITE: "off" });
 
+/**
+ * What the made-up SAP GUI keeps between calls: the grid's selected columns. `says: false` is a SAP GUI that does not
+ * give them (the host answers no "selected"); `deaf`: one that takes SelectColumn and selects nothing.
+ */
+interface Sap {
+  selected: string[];
+  says?: boolean;
+  deaf?: boolean;
+}
+
 /** The server's path: normalise, assess, decide under writes off, act with the action judged. */
-async function serve(raw: Record<string, unknown>) {
+async function serve(raw: Record<string, unknown>, sap: Sap = { selected: [] }) {
   const acts: unknown[] = [];
   const host: Transport = {
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
       if (op === "screen") return list() as T;
       if (op === "describe") return { found: false } as T;
       if (op === "act") {
-        acts.push(params.action);
+        const a = params.action as { do: string; col?: string; how?: string };
+        acts.push(a);
+        // As SAP GUI does: SelectColumn adds the column, ClearSelection empties rows and columns.
+        if (a.do === "gridcol") {
+          if (!sap.deaf && !sap.selected.includes(String(a.col))) sap.selected.push(String(a.col));
+          return (sap.says === false ? { done: true } : { done: true, selected: [...sap.selected] }) as T;
+        }
+        if (a.do === "grid" && a.how === "unselect") sap.selected.length = 0;
         return { done: true } as T;
       }
       throw new HostError(`UNKNOWN_OP: ${op}`);
@@ -100,6 +121,44 @@ describe('"col" without "row" selects the column', () => {
     expect(r.acts).toEqual([]);
     expect(r.error).toContain('has no column "NETWR"');
     expect(r.error).toContain("VBAP_NETWR=Net Value (Item)");
+  });
+});
+
+describe("SelectColumn adds to the columns already selected: the answer says which are selected now", () => {
+  const CLEAR = `{"do":"select","id":"${GRID}","row":0,"value":false}`;
+  test("the one column named: the answer is the short one", async () => {
+    const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { selected: [] });
+    expect(r.answer).toBe(`selected column KWMENG of ${GRID}`);
+  });
+  test("a second column, as the benchmark runs chained them for Total: both are listed, with the call that clears the selection", async () => {
+    const sap: Sap = { selected: [] };
+    await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, sap);
+    const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "VBAP_NETWR", how: "select" }, sap);
+    expect(r.acts).toEqual([{ do: "gridcol", id: GRID, col: "VBAP_NETWR" }]);
+    expect(r.answer).toBe(`selected column VBAP_NETWR of ${GRID}; selected now: KWMENG, VBAP_NETWR (${CLEAR} clears the selection)`);
+  });
+  test("a column left selected by an earlier step (or by the person) is said before a Sort takes it too; the column named by its title", async () => {
+    const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "Sales Document", how: "select" }, { selected: ["VBAP_NETWR"] });
+    expect(r.answer).toBe(`selected column Sales Document of ${GRID}; selected now: VBAP_NETWR, VBELN (${CLEAR} clears the selection)`);
+  });
+  test("the call the answer names runs with writes off, clears the columns too, and says so; the next column is then alone", async () => {
+    const sap: Sap = { selected: ["KWMENG", "VBAP_NETWR"] };
+    const cleared = await serve(JSON.parse(CLEAR), sap);
+    expect(cleared.verdict?.run).toBe(true);
+    expect(cleared.acts).toEqual([{ do: "grid", id: GRID, row: 0, col: "", how: "unselect" }]);
+    expect(cleared.answer).toBe(`cleared the selection of ${GRID} (all rows and columns)`);
+    const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, sap);
+    expect(r.answer).toBe(`selected column VBELN of ${GRID}`);
+  });
+  test("a SAP GUI that does not give its selected columns: the answer names the column only", async () => {
+    const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { selected: ["VBELN"], says: false });
+    expect(r.answer).toBe(`selected column KWMENG of ${GRID}`);
+  });
+  test("SAP GUI took the call and does not list the column as selected: the answer does not say it is", async () => {
+    const none = await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { selected: [], deaf: true });
+    expect(none.answer).toBe(`column KWMENG of ${GRID} is not selected: SAP GUI took the call, and lists no column as selected`);
+    const other = await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { selected: ["VBELN"], deaf: true });
+    expect(other.answer).toBe(`column KWMENG of ${GRID} is not selected: SAP GUI took the call, and lists only VBELN as selected`);
   });
 });
 

@@ -1677,12 +1677,13 @@ function Op-Act($req) {
     $row = [int]$a['row']
     $rc = [int](G $o 'RowCount')
     if ($row -lt 0 -or $row -ge $rc) { throw "NOT_FOUND: row $($row): the grid has $rc rows (0 to $($rc - 1))" }
-    # A row that is not on screen is scrolled to first: SAP GUI loads rows as they come into view.
+    $how = [string]$a['how']
+    # A row that is not on screen is scrolled to first: SAP GUI loads rows as they come into view. Not to unselect:
+    # ClearSelection empties the grid's whole selection (rows, columns, cells), wherever the grid stands.
     $fv = T $o 'FirstVisibleRow'
     $v = T $o 'VisibleRowCount'
-    if ($null -ne $fv -and $null -ne $v -and [int]$v -gt 0 -and ($row -lt [int]$fv -or $row -ge ([int]$fv + [int]$v))) { S $o 'FirstVisibleRow' $row }
+    if ($how -ne 'unselect' -and $null -ne $fv -and $null -ne $v -and [int]$v -gt 0 -and ($row -lt [int]$fv -or $row -ge ([int]$fv + [int]$v))) { S $o 'FirstVisibleRow' $row }
     # Without a column (a row selected by "select" with "row"), the cursor stays where it is.
-    $how = [string]$a['how']
     if ([string]$a['col']) { M $o 'SetCurrentCell' @($row, [string]$a['col']) }
     if ($how -eq 'select') { S $o 'SelectedRows' ([string]$row) }
     elseif ($how -eq 'unselect') { M $o 'ClearSelection' $null }
@@ -1693,6 +1694,13 @@ function Op-Act($req) {
     # A column of an ALV grid, selected as a click on its header selects it (SAP GUI records it as selectColumn):
     # what the grid's Total, Sort and Filter then work on. `col` is the column's id, one of ColumnOrder.
     M $o 'SelectColumn' @([string]$a['col'])
+    # SelectColumn adds the column to those already selected: the answer carries the ids selected now, for the
+    # server to say them. Without "selected" when SAP GUI does not give them.
+    $res = @{ done = $true }
+    $sel = $null
+    try { $sel = G $o 'SelectedColumns' } catch { $sel = $null }
+    if ($null -ne $sel) { try { $res.selected = Strings $sel } catch { } }
+    return $res
   }
   elseif ($do -eq 'cell') {
     # A cell of an ALV grid that takes input, as SAP GUI records a typed cell:

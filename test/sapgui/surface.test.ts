@@ -297,7 +297,7 @@ describe("sapgui surface", () => {
   test("unselecting a grid row says the whole selection was cleared", async () => {
     const { asked, open } = oneScreen({ ...FORM, windows: win([{ id: "wnd[0]/usr/cntlGRID1/shellcont/shell", type: "GuiShell", name: "shell", sub: "GridView" }]) });
     const d = await open();
-    expect(await d.act({ do: "select", id: "cntlGRID1/shell", row: 3, value: false })).toBe("cleared the selection of wnd[0]/usr/cntlGRID1/shellcont/shell (all rows)");
+    expect(await d.act({ do: "select", id: "cntlGRID1/shell", row: 3, value: false })).toBe("cleared the selection of wnd[0]/usr/cntlGRID1/shellcont/shell (all rows and columns)");
     expect(asked.at(-1)?.params.action).toEqual({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 3, col: "", how: "unselect" });
   });
 

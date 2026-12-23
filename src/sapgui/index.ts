@@ -403,6 +403,23 @@ export function readOnlyText(id: string, screen: Screen): string {
 }
 
 /**
+ * The answer to a column selected in ALV grid `id` ("grid" with "col" and no "row"). SAP GUI's SelectColumn adds the
+ * column to those already selected (a header click on Web GUI selects that column alone), and the grid's Total, Sort
+ * and Filter take all of them. `selected`: the ids SAP GUI lists as selected after the call (the host reads
+ * SelectedColumns back; not an array when SAP GUI does not say). Listed once there is more than the column named,
+ * with the call that clears the selection: a Sort after a Total would else take the totalled column too.
+ */
+function columnSelected(id: string, named: string, col: string, selected: unknown): string {
+  const done = `selected column ${named} of ${id}`;
+  if (!Array.isArray(selected)) return done;
+  const now = selected.map(String);
+  // The call ran and the column is not among them: said as that, not as selected.
+  if (!now.includes(col)) return `column ${named} of ${id} is not selected: SAP GUI took the call, and lists ${now.length ? `only ${now.join(", ")}` : "no column"} as selected`;
+  if (now.length === 1) return done;
+  return `${done}; selected now: ${now.join(", ")} ({"do":"select","id":"${id}","row":0,"value":false} clears the selection)`;
+}
+
+/**
  * The screen after an action that SAP GUI keeps to itself, worked out from
  * the screen before it: "set" into a text field or a text editor (its text),
  * "focus" (the cursor). undefined for every other action, and for a field
@@ -1194,8 +1211,8 @@ class SapguiDriver implements Driver {
           if (target.type === "GuiTableControl") return this.selectRow(target, action.row, on, timeoutMs);
           if (target.type === "GuiShell" && target.sub === "GridView") {
             if (!isRow(action.row)) throw new ActionError('"row" is a row number from 0, as the grid shows it ("row N:")');
-            // Unselecting clears the grid's whole selection (ClearSelection): the answer says so.
-            return this.run({ do: "grid", id, row: action.row, col: "", how: on ? "select" : "unselect" }, on ? `selected row ${action.row} of ${id}` : `cleared the selection of ${id} (all rows)`, timeoutMs);
+            // Unselecting clears the grid's whole selection (ClearSelection: its rows, columns and cells): the answer says so.
+            return this.run({ do: "grid", id, row: action.row, col: "", how: on ? "select" : "unselect" }, on ? `selected row ${action.row} of ${id}` : `cleared the selection of ${id} (all rows and columns)`, timeoutMs);
           }
         }
         if (target.type === "GuiButton") return this.acting({ ...action, do: "press" });
@@ -1284,8 +1301,11 @@ class SapguiDriver implements Driver {
         // A column with no row: the column is selected, as "grid" with "col" alone clicks its header on Web GUI. The
         // grid's Total, Sort and Filter work on the selected columns (0.9.0 check: 5 failed calls on the report
         // tasks; REP-07 then added its totals up by hand). Judged as any grid action is (assess: a selection).
-        if (action.row === undefined && typeof action.col === "string" && action.col.trim() && (action.how === undefined || action.how === "select"))
-          return this.run({ do: "gridcol", id, col: gridColumn(target, action.col) }, `selected column ${action.col.trim()} of ${id}`, timeoutMs);
+        if (action.row === undefined && typeof action.col === "string" && action.col.trim() && (action.how === undefined || action.how === "select")) {
+          const named = action.col.trim();
+          const col = gridColumn(target, named);
+          return this.run<{ selected?: unknown }>({ do: "gridcol", id, col }, (answered) => columnSelected(id, named, col, answered?.selected), timeoutMs);
+        }
         if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN"); "col" alone with "how":"select" selects the column');
         const how = action.how ?? "double";
         // "cell": the cursor on the cell, nothing opened or selected (as on a table control).
@@ -1386,7 +1406,7 @@ class SapguiDriver implements Driver {
     if (covered) throw new ActionError(covered);
   }
 
-  private async run(action: Record<string, unknown>, note: string, timeoutMs = ACT_MS): Promise<string> {
+  private async run<T = unknown>(action: Record<string, unknown>, note: string | ((answered: T) => string), timeoutMs = ACT_MS): Promise<string> {
     if (typeof action.id === "string") this.coveredCheck(await this.screen(true), action.id, SENT_AS[String(action.do)] ?? String(action.do));
     const prior = this.last;
     this.last = undefined;
@@ -1401,11 +1421,11 @@ class SapguiDriver implements Driver {
       const n = await this.ask<SessionFacts>("info").then((f) => f.sessionNumber, () => undefined);
       if (n) this.debug.numbers?.set(this.sid, n);
     }
-    await this.watched(this.send(action, timeoutMs, !local));
+    const answered = await this.watched(this.send<T>(action, timeoutMs, !local));
     if (arm) this.armed = Date.now();
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
     if (local) this.last = { at: Date.now(), screen: local, typed: true, sent: this.sent };
-    return note;
+    return typeof note === "function" ? note(answered) : note;
   }
 
   async screenshot(): Promise<Buffer> {

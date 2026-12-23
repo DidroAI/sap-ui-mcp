@@ -432,6 +432,14 @@ A row that is not on screen is scrolled to first. A row the grid does not
 have is an error that says how many rows it has. Support differs: see the
 table below.
 
+A column selected in SAP GUI for Windows is added to the columns already
+selected, and the grid's Total, Sort and Filter take all of them. From the
+second column on, the answer lists them (`selected now: KWMENG, NETWR`) with
+the call that clears the selection: `select` with `row` and `value: false`,
+which clears the grid's rows and columns. In Web GUI the click on a header
+selects that column alone, and the grid's line shows it
+(`selected columns: NETWR`).
+
 ### toolbar
 
 Presses a button of a control's own toolbar (an ALV grid's, for example).
