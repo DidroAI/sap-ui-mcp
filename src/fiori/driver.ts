@@ -1147,6 +1147,11 @@ export class FioriDriver implements Driver {
   /** The last settle left the fixed SETTLE_FIXED_MS out (the autowaiter said idle and nothing moved). */
   private settledFast = false;
   /**
+   * For how long the page's hold after an action alone kept the last wait going (ui5Idle's sayHeld): UI5 had nothing
+   * to wait for in that time. Of several UI5 frames, the shortest; 0 after a wait that work ended.
+   */
+  private heldMs = 0;
+  /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
    */
@@ -1468,25 +1473,28 @@ export class FioriDriver implements Driver {
 
   // ---- idle
 
-  /** Waits until every UI5 frame is idle and frames that are loading have loaded. */
-  private async idle(timeoutMs = this.options.idleTimeoutMs): Promise<string> {
+  /**
+   * Waits until every UI5 frame is idle and frames that are loading have loaded. `atOnce`: the session did nothing to
+   * the page since its last wait (a look's wait), so UI5 is asked at once (ui5Idle's atOnce).
+   */
+  private async idle(timeoutMs = this.options.idleTimeoutMs, atOnce = false): Promise<string> {
     let why = "";
     const note = await this.phases.time(
       "idle",
       async () => {
-        const r = await this.idleNow(timeoutMs);
+        const r = await this.idleNow(timeoutMs, atOnce);
         // What the autowaiter waited on (diagnose) goes to the timing line, not to the answer.
         const at = r.indexOf(" [waited on ");
         if (at < 0) return r;
         why = r.slice(at + 1);
         return r.slice(0, at);
       },
-      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${why ? ` ${why}` : ""}`,
+      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${this.heldMs ? ` [held ${this.heldMs} ms]` : ""}${why ? ` ${why}` : ""}`,
     );
     return note;
   }
 
-  private async idleNow(timeoutMs: number): Promise<string> {
+  private async idleNow(timeoutMs: number, atOnce: boolean): Promise<string> {
     const t0 = Date.now();
     let note = "";
     for (let round = 0; round < 3; round++) {
@@ -1496,6 +1504,8 @@ export class FioriDriver implements Driver {
       /** The UI5 frames, and whether UI5's autowaiter said each was idle (then animations alone are waited for). */
       const ui5: Frame[] = [];
       let byAutowaiter = true;
+      /** For how long the hold alone kept each UI5 frame's wait going, the shortest (heldMs). */
+      let held = Number.POSITIVE_INFINITY;
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         // Nothing is asked of a tab known not to answer: the wait ends there (SAP-235).
@@ -1504,8 +1514,12 @@ export class FioriDriver implements Driver {
         // ui5Idle answers within `left`; a frame whose page holds its script never does (a Save that waits for SAP,
         // SAP-235). Given the action's wait at least: a page drawing SAP's answer is slow, not frozen.
         const asking = Date.now();
-        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
-        const r = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, sayHeld: true, ...(this.options.diagnose ? { diagnose: true } : {}), ...(atOnce ? { atOnce: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        const answer = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        // What the page says of its hold (sayHeld) is for a press's watch of the address, not for the note.
+        const said = /^(idle \([^()]*\)) \[held (\d+) ms\]/.exec(answer);
+        const r = said ? `${said[1]}${answer.slice(said[0].length)}` : answer;
+        if (r !== "no UI5") held = Math.min(held, Number(said?.[2] ?? 0));
         if (r === "the page did not answer") {
           // The launchpad's own page, or the frame the action gave its input (an app of another site, which runs
           // apart): the tab is known not to answer, and the wait says so. Another frame is left out.
@@ -1528,6 +1542,7 @@ export class FioriDriver implements Driver {
           if (++this.rrMisses >= 2) this.recordReplay = false;
         } else if (r.startsWith("idle")) this.rrMisses = 0;
       }
+      this.heldMs = Number.isFinite(held) ? held : 0;
       // Animations (a dialog opening, a page sliding in) end a moment after the model settles.
       await this.settle(ui5, byAutowaiter);
       if (!note.startsWith("frame changed") && this.page.frames().length === before) break;
@@ -1580,8 +1595,9 @@ export class FioriDriver implements Driver {
         const seen = kind ? this.seen.get(kind) : undefined;
         if (seen && (await this.unchanged(seen))) return { view: seen.view, again: true };
         if (kind) this.seen.delete(kind);
-        // Right after an action the page was already waited for.
-        if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
+        // Right after an action the page was already waited for. Else the session left the page alone since its last
+        // wait: UI5 is asked at once, and waited for when it has work (ui5Idle's atOnce).
+        if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000), true);
         // The wait found a page that does not answer: said, not read as a page without UI5.
         await tabAnswers(this.page);
         // The page's token before the read and after it: the same, the read is of that page and can be given again.
@@ -2711,9 +2727,15 @@ export class FioriDriver implements Driver {
     }
     let idle = await this.idle();
     // A press's route may begin after the autowaiter said idle (a timer it does not count, the launchpad resolving an
-    // intent): its address is watched as long as the fixed wait it left out lasted.
+    // intent): its address is watched as long as the fixed wait it left out lasted, counted from when UI5 had nothing
+    // more to wait for. The time the page's hold alone then kept the wait going (heldMs) is part of it: a route that
+    // began in that time is in the address now, and routeSettled reads it first. After a wait that work ended (a
+    // request that took longer than the hold), the whole watch: a route may begin when the request has ended, as it
+    // may after a press. The watch dates from waits that ended 100 ms after a press; in the timing samples of builds
+    // that waited a second after one (2026-12-17/18, 989 presses) it first saw no route, and 528 presses paid its
+    // 300 ms.
     if (op === "click" || op === "dblclick") {
-      const grace = this.settledFast ? SETTLE_FIXED_MS : 0;
+      const grace = this.settledFast ? Math.max(0, SETTLE_FIXED_MS - this.heldMs) : 0;
       idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle, grace));
     }
     if (r.edit) idle += await this.editReady(f);
@@ -2732,7 +2754,7 @@ export class FioriDriver implements Driver {
    * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
    * the next Enter was refused as "the screen changed after it was judged" (that refusal stays). Any press is
-   * watched `graceMs` for its route to begin.
+   * watched `graceMs` for its route to begin: less by the time the page's hold alone kept the wait going (act1).
    */
   private async routeSettled(before: string, creates: boolean, idle: string, graceMs = 0): Promise<string> {
     const t0 = Date.now();
