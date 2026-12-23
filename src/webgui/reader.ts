@@ -958,8 +958,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
       const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node)).catch(() => undefined) : undefined;
-      // The screen as it was, but for which node is selected (the double-click selects it).
-      const screenOf = async () => (await freshView(session).catch(() => "")).replace(/ \(selected\)/g, "");
+      // The screen as it is now, read anew, but for which node is selected (the double-click selects it).
+      const screenOf = async () => {
+        session.view = undefined;
+        return (await look(session).catch(() => "")).replace(/ \(selected\)/g, "");
+      };
       const seen = folder?.state === "+" || folder?.state === "-" ? await screenOf() : "";
       // An item of a tree node is clicked once (a double-click would open the node itself).
       const item = a.do === "tree" && a.node !== undefined && a.col !== undefined && a.col !== "";
@@ -967,6 +970,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const cell = f.locator("[data-sap-act='cell']").first();
       await cell.scrollIntoViewIfNeeded().catch(() => {});
       const sent0 = session.allPosts;
+      const steps0 = session.posts;
       await session.roundtrip(async () => {
         if (how === "expand" || how === "collapse") {
           const exp = f.locator("[data-sap-act='expander']");
@@ -981,11 +985,18 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;
       // A folder that a double-click left as it was, on the same screen (the IMG opens folders only from their
-      // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI.
+      // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI. The page is let settle
+      // first, and read anew (not the view read before the click): a view cluster's folder goes on to its view, drawn
+      // after the wait above, and its expander would close the node the agent needs next (field test M5: 3 of 3).
       if (a.do === "tree" && how === "double" && a.node !== undefined && (folder?.state === "+" || folder?.state === "-")) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        const after = await treeNode(session, id, node).catch(() => undefined);
-        if (after && after.state === folder.state && seen && (await screenOf()) === seen) {
+        await session.sentLate(steps0, false, sent0).catch(() => false);
+        const busy = await session.roundtripPending().catch(() => true);
+        const now = busy ? "" : await screenOf();
+        const moved = now && seen && screenName(now) !== screenName(seen) ? screenName(now) : "";
+        if (moved) return `tree double ${node}: SAP went on to ${moved}${scrolled}`;
+        const after = busy ? undefined : await treeNode(session, id, node).catch(() => undefined);
+        if (after && after.state === folder.state && seen && now === seen) {
           const toggled = await run(session, { do: "tree", id, node, how: folder.state === "+" ? "expand" : "collapse" }).catch(() => "");
           if (toggled) return `tree double ${node}: nothing opened, so its expander was clicked (${toggled})${scrolled}`;
         }
@@ -1655,4 +1666,11 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
 /** The screen's header line (transaction, program, screen, title): what tells one screen from another. */
 function headerOf(view: string): string {
   return view.slice(0, view.indexOf("\n") >>> 0);
+}
+
+/** A screen as an answer names it: its transaction, program and screen number, and the main window's title. */
+function screenName(view: string): string {
+  const head = /^(TRANSACTION \S* {2}PROGRAM \S* {2}SCREEN \S*)/.exec(headerOf(view))?.[1] ?? headerOf(view);
+  const title = /^WINDOW wnd\[0\] {2}"(.*)"$/m.exec(view)?.[1];
+  return `${head}${title ? ` "${title}"` : ""}`;
 }

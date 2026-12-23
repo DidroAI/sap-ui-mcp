@@ -187,7 +187,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
   test("a path of node texts expands each node down to the last in one action", async () => {
     await load(IMG);
     const said = await act({ do: "tree", id: T, path: ["Sales and Distribution", "Sales", "Sales Documents"] });
-    expect(said).toContain("tree expand along Sales and Distribution > Sales > Sales Documents: node S.1");
+    expect(said).toStartWith("tree expand S.1 (path Sales and Distribution > Sales > Sales Documents)");
     expect((await logged()).filter((x) => x.startsWith("exp "))).toEqual(["exp SD", "exp S", "exp S.1"]);
     expect(await full()).toContain("Define Sales Document Types");
   });
