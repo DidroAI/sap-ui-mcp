@@ -518,14 +518,20 @@ export class Masker {
         return s;
       }
     };
-    const unquoted = (v: string) => (v.startsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : v);
-    const listed = (name: string) => this.listedColumn(name, name);
+    const listed = (t: OdataToken | undefined) => t?.kind === "name" && this.listedColumn(t.text, t.text);
     const part = (raw: string) => {
-      const text = decoded(raw);
-      if (![...text.replace(ODATA_STRING, "''").matchAll(ODATA_NAME)].some((m) => listed(m[0]))) return text;
-      for (const m of text.matchAll(ODATA_COMPARISON)) if (listed(m[1] as string)) this.learn(unquoted(m[3] as string));
-      for (const m of text.matchAll(ODATA_COMPARED_FIRST)) if (listed(m[3] as string)) this.learn(unquoted(m[1] as string));
-      return text.replace(ODATA_LITERAL, MASKED);
+      const tokens = odataTokens(decoded(raw));
+      if (!tokens.some(listed)) return tokens.map((t) => t.text).join("");
+      // A value compared with a listed property, either side ("Salary gt 5000", "5000 lt Salary", "Salary=5000"), is learned.
+      const words = tokens.filter((t) => t.kind !== "blank");
+      words.forEach((t, i) => {
+        const op = words[i + 1];
+        const compares = !!op && (op.text === "=" || COMPARE.has(op.text));
+        const value = (x: OdataToken | undefined) => x?.kind === "string" || x?.kind === "number";
+        if (compares && listed(t) && value(words[i + 2])) this.learn(unquoted((words[i + 2] as OdataToken).text));
+        if (compares && value(t) && listed(words[i + 2])) this.learn(unquoted(t.text));
+      });
+      return tokens.map((t) => (t.kind === "string" || t.kind === "number" ? MASKED : t.text)).join("");
     };
     // Each segment of the path (its key) and each query option's value on its own: "$filter=" names an option, no property.
     const at = path.indexOf("?");
@@ -1066,14 +1072,53 @@ const FIORI_PART = /^ *(?:([A-Za-z]+)=)?"/;
 const FIORI_VALUE = new Set(["text", "value", "title", "heading", "number", "objectTitle"]);
 /** A parameter of an app's address, or a property of its object's key: "?A=1&B=2", "&/Orders(A='1',B=2)". */
 const APP_PARAMETER = /([?&(,/])([A-Za-z_][\w.-]*)=('?)([^&,()'?#/]+)/g;
-/** In an OData address, a property compared with a value: in a key (`Name='x'`, `Name=10`) or a filter (`Name eq 'x'`). */
-const ODATA_COMPARISON = /\b([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*|\s+(?:eq|ne|gt|ge|lt|le)\s+)('(?:[^']|'')*'|[^\s,)&'(]+)/g;
-/** The same with the value first: `5000 lt Salary`. */
-const ODATA_COMPARED_FIRST = /('(?:[^']|'')*'|[^\s,()&']+)(\s+(?:eq|ne|gt|ge|lt|le)\s+)([A-Za-z_][A-Za-z0-9_]*)\b/g;
-/** An OData string literal, a name, and any literal: a string, or a number standing alone (not a digit of a name). */
-const ODATA_STRING = /'(?:[^']|'')*'/g;
-const ODATA_NAME = /[A-Za-z_][A-Za-z0-9_]*/g;
-const ODATA_LITERAL = /'(?:[^']|'')*'|(?<![\w.$])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[mMdDfFlL]?(?![\w.])/g;
+/** OData's comparison operators. */
+const COMPARE = new Set(["eq", "ne", "gt", "ge", "lt", "le"]);
+/** A part of an OData address or filter: a string or a number (a value), a name, blanks, or another character. */
+interface OdataToken {
+  kind: "string" | "number" | "name" | "blank" | "other";
+  text: string;
+}
+const unquoted = (v: string) => (v.startsWith("'") ? v.slice(1, v.endsWith("'") && v.length > 1 ? -1 : undefined).replaceAll("''", "'") : v);
+/**
+ * An OData text in tokens, by one scan (no pattern a long text could make slow): a string ('it''s', to its end when
+ * nothing closes it), a name (a property, an operator, a function: `datetime'...'` is a name and a string), a number
+ * standing alone (not the digits of a name), blanks, and any other character.
+ */
+function odataTokens(text: string): OdataToken[] {
+  const out: OdataToken[] = [];
+  const word = (c: string | undefined) => !!c && /[A-Za-z0-9_]/.test(c);
+  const digit = (c: string | undefined) => !!c && c >= "0" && c <= "9";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    let j = i + 1;
+    let kind: OdataToken["kind"] = "other";
+    if (c === "'") {
+      kind = "string";
+      while (j < text.length && !(text[j] === "'" && text[j + 1] !== "'")) j += text[j] === "'" ? 2 : 1;
+      j = Math.min(j + 1, text.length);
+    } else if (/[A-Za-z_]/.test(c)) {
+      kind = "name";
+      while (word(text[j])) j++;
+    } else if ((digit(c) || (c === "-" && digit(text[i + 1]))) && !word(text[i - 1]) && text[i - 1] !== ".") {
+      kind = "number";
+      while (digit(text[j]) || ((text[j] === "." || text[j] === "e" || text[j] === "E") && digit(text[j + 1]))) j++;
+      if (/[mMdDfFlL]/.test(text[j] ?? "") && !word(text[j + 1])) j++;
+      // Digits run into letters ("12ab"): a name's, not a value.
+      if (word(text[j])) {
+        kind = "name";
+        while (word(text[j])) j++;
+      }
+    } else if (/\s/.test(c)) {
+      kind = "blank";
+      while (j < text.length && /\s/.test(text[j] as string)) j++;
+    }
+    out.push({ kind, text: text.slice(i, j) });
+    i = j;
+  }
+  return out;
+}
 /**
  * What names a place in any text, not a value: an id of SAP GUI, a screen, a row, a node, and the numbers of a ready-made
  * call. A learned number is not hidden there.

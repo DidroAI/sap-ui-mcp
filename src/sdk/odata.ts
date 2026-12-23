@@ -37,7 +37,8 @@ function sapError(a: ODataAnswer): string {
     const text = typeof m === "string" ? m : m?.value;
     if (text) return text;
   } catch {}
-  return /<message[^>]*>([^<]{1,300})<\/message>/.exec(body)?.[1] ?? "";
+  // Bounded, and no part of the pattern crosses a "<": a long answer cannot make it slow.
+  return /<message(?:\s[^<>]*)?>([^<]{1,300})<\/message>/.exec(body.slice(0, 20_000))?.[1] ?? "";
 }
 
 /** The data of a JSON answer, one level unwrapped: V2's `d` (its `results` for a collection), V4's `value` for a collection or a property. */

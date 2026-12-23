@@ -75,7 +75,7 @@ describe.skipIf(!exe)("an OData read inside a real tab (SAP-49)", () => {
     const r = await odataGetInTab(page, `${a.origin}/sap/opu/odata/sap/ZSALES_SRV/SalesOrders?sap-client=100`, "json", 5000);
     expect(r).toMatchObject({ status: 200, type: expect.stringContaining("application/json"), body: '{"d":{"results":[{"OrderId":"5000"}]}}', cut: false });
     expect(a.seen.map((s) => [s.method, s.path, s.headers.cookie, s.headers.accept, s.body])).toEqual([["GET", "/sap/opu/odata/sap/ZSALES_SRV/SalesOrders?sap-client=100", "SAP_SESSIONID_SBX_100=tab-logon", "application/json", ""]]);
-    const own = Object.keys(a.seen[0]?.headers ?? {}).filter((h) => /^x-|method|override|csrf/i.test(h));
+    const own = Object.keys(a.seen[0]?.headers ?? {}).filter((h) => h.startsWith("x-") || /method|override|csrf/i.test(h));
     expect(own).toEqual([]);
   });
 

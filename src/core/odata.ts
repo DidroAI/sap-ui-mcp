@@ -169,7 +169,8 @@ export function metadataRequest(req: ODataRequest): ODataRequest {
 /** The names of a service's $metadata (EDMX, V2 or V4); undefined when the text is no service metadata. */
 export function parseMetadata(xml: string): ODataMetadata | undefined {
   if (!/<(?:\w+:)?Edmx\b/.test(xml) || !/<(?:\w+:)?EntityContainer\b/.test(xml)) return undefined;
-  const names = (tags: string) => new Set([...xml.matchAll(new RegExp(`<(?:\\w+:)?(?:${tags})\\b[^>]*?\\sName="([^"]+)"`, "g"))].map((m) => m[1] as string));
+  // No part of the pattern crosses a "<": each try ends at the next tag, so a long $metadata cannot make it slow.
+  const names = (tags: string) => new Set([...xml.matchAll(new RegExp(`<(?:\\w+:)?(?:${tags})\\b[^<>]*?\\sName="([^"<>]+)"`, "g"))].map((m) => m[1] as string));
   return { sets: names("EntitySet|Singleton"), imports: names("FunctionImport|ActionImport"), operations: names("Function|Action") };
 }
 
