@@ -416,7 +416,8 @@ function columnSelected(id: string, named: string, col: string, selected: unknow
   // The call ran and the column is not among them: said as that, not as selected.
   if (!now.includes(col)) return `column ${named} of ${id} is not selected: SAP GUI took the call, and lists ${now.length ? `only ${now.join(", ")}` : "no column"} as selected`;
   if (now.length === 1) return done;
-  return `${done}; selected now: ${now.join(", ")} ({"do":"select","id":"${id}","row":0,"value":false} clears the selection)`;
+  // A space after the id, not a ";": the server cuts an id to its handle up to the next space (batch.ts shortNote).
+  return `${done} (selected now: ${now.join(", ")}; {"do":"select","id":"${id}","row":0,"value":false} clears the selection)`;
 }
 
 /**

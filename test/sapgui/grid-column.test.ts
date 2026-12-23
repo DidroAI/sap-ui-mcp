@@ -13,12 +13,15 @@
  * them once there is more than the column named, with the call that clears the selection.
  */
 import { describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
+import { createServer } from "../../src/server.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
@@ -59,11 +62,14 @@ interface Sap {
   deaf?: boolean;
 }
 
-/** The server's path: normalise, assess, decide under writes off, act with the action judged. */
-async function serve(raw: Record<string, unknown>, sap: Sap = { selected: [] }) {
-  const acts: unknown[] = [];
-  const host: Transport = {
+/** The made-up SAP GUI as the server's host: the screen, and each action sent, kept in `acts`. */
+function hostOf(sap: Sap, acts: unknown[]): Transport {
+  return {
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+      if (op === "sessions" || op === "info") {
+        const ses = { id: "/app/con[0]/ses[0]", busy: false, system: "XYZ", client: "100", user: "TESTER", transaction: "ZT05", program: "ZLIST", screen: "0500", sessionNumber: 1, language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Synthetic List of Orders" }] };
+        return (op === "info" ? ses : { active: ses.id, connections: [{ id: "/app/con[0]", description: "XYZ", disabledByServer: false, sessions: [ses] }] }) as T;
+      }
       if (op === "screen") return list() as T;
       if (op === "describe") return { found: false } as T;
       if (op === "act") {
@@ -81,7 +87,12 @@ async function serve(raw: Record<string, unknown>, sap: Sap = { selected: [] }) 
     },
     close() {},
   };
-  const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+}
+
+/** The server's path: normalise, assess, decide under writes off, act with the action judged. */
+async function serve(raw: Record<string, unknown>, sap: Sap = { selected: [] }) {
+  const acts: unknown[] = [];
+  const d = await sapguiSurface({}, { platform: "win32", transport: hostOf(sap, acts) }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
   const a = normalizeAction(raw as Action);
   try {
     const assessment = await d.assess(a);
@@ -135,11 +146,11 @@ describe("SelectColumn adds to the columns already selected: the answer says whi
     await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, sap);
     const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "VBAP_NETWR", how: "select" }, sap);
     expect(r.acts).toEqual([{ do: "gridcol", id: GRID, col: "VBAP_NETWR" }]);
-    expect(r.answer).toBe(`selected column VBAP_NETWR of ${GRID}; selected now: KWMENG, VBAP_NETWR (${CLEAR} clears the selection)`);
+    expect(r.answer).toBe(`selected column VBAP_NETWR of ${GRID} (selected now: KWMENG, VBAP_NETWR; ${CLEAR} clears the selection)`);
   });
   test("a column left selected by an earlier step (or by the person) is said before a Sort takes it too; the column named by its title", async () => {
     const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "Sales Document", how: "select" }, { selected: ["VBAP_NETWR"] });
-    expect(r.answer).toBe(`selected column Sales Document of ${GRID}; selected now: VBAP_NETWR, VBELN (${CLEAR} clears the selection)`);
+    expect(r.answer).toBe(`selected column Sales Document of ${GRID} (selected now: VBAP_NETWR, VBELN; ${CLEAR} clears the selection)`);
   });
   test("the call the answer names runs with writes off, clears the columns too, and says so; the next column is then alone", async () => {
     const sap: Sap = { selected: ["KWMENG", "VBAP_NETWR"] };
@@ -159,6 +170,27 @@ describe("SelectColumn adds to the columns already selected: the answer says whi
     expect(none.answer).toBe(`column KWMENG of ${GRID} is not selected: SAP GUI took the call, and lists no column as selected`);
     const other = await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { selected: ["VBELN"], deaf: true });
     expect(other.answer).toBe(`column KWMENG of ${GRID} is not selected: SAP GUI took the call, and lists only VBELN as selected`);
+  });
+});
+
+describe("as the agent reads it, through sap_act with writes off", () => {
+  test("two columns and the clearing call in one batch: the lines name the grid by its handle, in the call too", async () => {
+    const acts: { do: string }[] = [];
+    const sap: Sap = { selected: [] };
+    const { server } = createServer({ policy: OFF, surfaces: [sapguiSurface({}, { platform: "win32", transport: hostOf(sap, acts) })], code: false });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_act", arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n").split("\n");
+    const out = await call({ actions: [{ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" }, { do: "grid", id: "cntlGRID1/shell", col: "VBAP_NETWR", how: "select" }] });
+    expect(out).toContain("1. selected column KWMENG of cntlGRID1/shell");
+    expect(out).toContain('2. selected column VBAP_NETWR of cntlGRID1/shell (selected now: KWMENG, VBAP_NETWR; {"do":"select","id":"cntlGRID1/shell","row":0,"value":false} clears the selection)');
+    // The call as the answer wrote it, then a column for a Sort: that column alone.
+    const next = await call({ actions: [{ do: "select", id: "cntlGRID1/shell", row: 0, value: false }, { do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }] });
+    expect(next).toContain("1. cleared the selection of cntlGRID1/shell (all rows and columns)");
+    expect(next).toContain("2. selected column VBELN of cntlGRID1/shell");
+    expect(sap.selected).toEqual(["VBELN"]);
+    expect(acts.map((x) => x.do)).toEqual(["gridcol", "gridcol", "grid", "gridcol"]);
   });
 });
 

@@ -232,12 +232,12 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
   check(
     "a second column: the answer lists both, and the call that clears the selection",
-    !r.error && r.text.includes('selected column VBELN of wnd[0]/usr/cntlGRID1/shellcont/shell; selected now: NETWR, VBELN ({"do":"select","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","row":0,"value":false} clears the selection)'),
+    !r.error && r.text.includes('selected column VBELN of cntlGRID1/shell (selected now: NETWR, VBELN; {"do":"select","id":"cntlGRID1/shell","row":0,"value":false} clears the selection)'),
     r.text.split("\n").slice(0, 3).join(" / "),
   );
   // That call, with the grid scrolled away from row 0: ClearSelection, and the grid stays where it stands.
   await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
-  r = await act({ do: "select", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 0, value: false }, "VA05");
+  r = await act({ do: "select", id: "cntlGRID1/shell", row: 0, value: false }, "VA05");
   check("the grid's selection cleared, without a scroll", !r.error && r.text.includes("cleared the selection of") && r.text.includes("(all rows and columns)") && r.text.includes("fake: ClearSelection at 30 in"), r.text.split("\n").slice(0, 3).join(" / "));
   r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
   check("after it, a column is selected alone", !r.error && r.text.includes("selected column VBELN") && !r.text.includes("selected now:"), r.text.split("\n").slice(0, 3).join(" / "));
