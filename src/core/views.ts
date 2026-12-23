@@ -69,6 +69,9 @@ interface Given {
 
 export class Views {
   private bySession = new Map<string, Given[]>();
+  /** Views given so far, and the count at each session's last one (`givenSince`). */
+  private count = 0;
+  private givenAt = new Map<string, number>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
   /** Per session: the fields' values as the agent saw them, to mark what SAP changed by itself (setbysap.ts). */
@@ -90,8 +93,19 @@ export class Views {
     this.bySap.ran(session, action, this.lastComplete(session));
   }
 
+  /** How many views were given so far, over all sessions: taken before a call, it tells `givenSince` what the call gave. */
+  get mark(): number {
+    return this.count;
+  }
+
+  /** Was the session given a view after `mark`? A call that read its screen for the agent says so. */
+  givenSince(session: string, mark: number): boolean {
+    return (this.givenAt.get(session) ?? 0) > mark;
+  }
+
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
+    this.givenAt.set(session, ++this.count);
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
     this.bySession.set(session, kept.slice(-KEPT));

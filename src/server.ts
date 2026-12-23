@@ -29,7 +29,8 @@ import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
-import { hiddenLines, Registry } from "./core/registry.js";
+import { hiddenLines, namesNoSession, Registry } from "./core/registry.js";
+import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
@@ -261,6 +262,8 @@ export interface ServerOptions {
   pollMs?: number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
+  /** The least time a session's answers say it does not answer before one says to stop (core/stuck.ts), in ms (tests). Default: 15 s. */
+  stuckMinMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
   /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
@@ -356,7 +359,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
   ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
@@ -521,6 +524,24 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return out;
   }
 
+  /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
+  const stuck = new Stuck(Date.now, stuckMinMs);
+  /**
+   * The answer of a call on a session, which starts with the line that says to stop once the session's answers have
+   * said for long enough that it does not answer. Told from the answer's text, and from the screen the call read
+   * for the agent when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done.
+   */
+  async function watched(ref: string | undefined, call: () => Promise<CallToolResult>): Promise<CallToolResult> {
+    const mark = views.mark;
+    const r = await call();
+    const first = r.content[0];
+    // The session the call was for, as it is now (sap_use made it the active one).
+    const info = ref !== undefined && !namesNoSession(ref) ? registry.resolve(ref) : registry.active ? registry.resolve(registry.active) : undefined;
+    if (!info || first?.type !== "text") return r;
+    const text = stuck.said(info.id, first.text, views.givenSince(info.id, mark) ? views.lastComplete(info.id) : undefined, info.surface);
+    return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
+  }
+
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
   async function laneOf(ref: string | undefined): Promise<string> {
     return (await registry.target(ref)).id;
@@ -681,14 +702,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     ({ session: raw }) =>
-      answer(() =>
-        serial(raw, "sap_use", async (at) => {
-          const { driver, info } = await attach(at);
-          registry.active = info.id;
-          actShown.delete(info.id);
-          const v = await driver.look({ compact: true });
-          return text(await said(driver, info.id, v, views.present(info.id, v, true)));
-        }, READS),
+      watched(raw, () =>
+        answer(() =>
+          serial(raw, "sap_use", async (at) => {
+            const { driver, info } = await attach(at);
+            registry.active = info.id;
+            actShown.delete(info.id);
+            const v = await driver.look({ compact: true });
+            return text(await said(driver, info.id, v, views.present(info.id, v, true)));
+          }, READS),
+        ),
       ),
   );
 
@@ -712,7 +735,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(settingNotice),
+      watched(raw, () => answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS))).then(settingNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
@@ -1344,7 +1367,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     (input, extra) =>
-      answer(async () => {
+      watched((input as { session?: string }).session, () => answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
@@ -1358,7 +1381,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
-      }).then(settingNotice),
+      })).then(settingNotice),
   );
 
   /**

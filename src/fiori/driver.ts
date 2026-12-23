@@ -759,6 +759,36 @@ export function blankPageNote(parts: string[]): string | undefined {
   return "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
 }
 
+/**
+ * The line of a Web Dynpro app in the launchpad whose frame gave nothing to read: it has not loaded (yet). In place of
+ * the line that points to the frame's view below (ui5.ts): M5 open-ended set, three answers in a row pointed to a
+ * frame that was not there, and the agent listed the sessions and opened the app again.
+ */
+export const FRAME_NOT_LOADED = (app: string): string =>
+  `FRAME Web Dynpro app${app ? ` ${app}` : ""}: its frame has not loaded yet, so nothing of the app can be read. Look again in a few seconds; if it stays so, open the app again.`;
+
+const FRAME_POINTER = /^FRAME Web Dynpro app(?: (\S+))?: see WEBDYNPRO FRAME below$/;
+
+/**
+ * The parts of a view, with each line that points to a Web Dynpro frame's view kept only when such a view follows.
+ * Without one: FRAME_NOT_LOADED for the app it names; no line for a container that names none (the launchpad keeps
+ * the container of an app that was left, seen on its home page in the 0.9.0 check).
+ */
+export function framePointers(parts: string[]): string[] {
+  if (parts.some((p) => p.startsWith(WEBDYNPRO_MARK))) return parts;
+  return parts.map((p) =>
+    p.includes("see WEBDYNPRO FRAME below")
+      ? p
+          .split("\n")
+          .flatMap((l) => {
+            const m = FRAME_POINTER.exec(l);
+            return !m ? [l] : m[1] ? [FRAME_NOT_LOADED(m[1])] : [];
+          })
+          .join("\n")
+      : p,
+  );
+}
+
 /** The open without its key: a Web Dynpro application opened by its name opens at its first screen (wdaKeyNote). */
 const withoutKey = (action: Action): Action => {
   const { key: _k, ...rest } = action;
@@ -1672,6 +1702,8 @@ export class FioriDriver implements Driver {
       const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
+    // A Web Dynpro app's line points to its frame's view only when that view is there.
+    parts.splice(0, parts.length, ...framePointers(parts));
     const blank = blankPageNote(parts.slice(1));
     if (blank) parts.splice(1, parts.length - 1, ...parts.slice(1).map((p) => p.replace(/\s+$/, "")), blank);
     return parts.join("\n");
