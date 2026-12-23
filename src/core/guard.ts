@@ -23,6 +23,7 @@ export type WriteMode = "off" | "on";
  */
 export const CONFIRM_REMOVED = "SAP_WRITE=confirm was removed and now means off. Set SAP_WRITE=on to allow writes, or off to drop this note.";
 
+/** @experimental */
 export interface Policy {
   write: WriteMode;
   /**
@@ -129,6 +130,7 @@ export function checkedList(name: string, entries: string[], kind: "tcode" | "sy
   return out;
 }
 
+/** @experimental */
 export function policyFromEnv(env: Record<string, string | undefined> = process.env): Policy {
   // An empty value counts as unset: clients such as Claude Desktop pass "" for a setting left blank.
   const w = (env.SAP_WRITE?.trim() || "on").toLowerCase();
@@ -270,6 +272,7 @@ function unlistedApp(entries: readonly string[], x: InnerApp): string | undefine
  * session (`decide` runs a write under a list only then). Without a list, or with writes off, the policy as it is.
  * Every judgement of an action on a session (assess's `writes`, decide, preparedStep) takes the session's policy, read
  * right before it.
+ * @experimental
  */
 export function policyOn(policy: Policy, s: Partial<SessionInfo>): Policy {
   if (policy.write !== "on" || !policy.writeSystems?.length) return policy;
@@ -727,6 +730,7 @@ export const UNSURE = "To only move or read (another tab, view or list), use a c
  * so a refused write is left on the screen for them (`handoff`); otherwise (DIAG, a headless window, a replay or a
  * script) the agent is told to leave as before. With SAP_WRITE_SYSTEMS set, pass the session's policy (policyOn): any
  * other runs no write.
+ * @experimental
  */
 export function decide(given: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
   // With SAP_WRITE_SYSTEMS, the policy of the session (policyOn); any other is judged as writes off.

@@ -50,7 +50,9 @@ import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, stru
 
 export { labelOn, statusTop, withStatus } from "./answers.js";
 
+/** @experimental */
 export const SERVER_NAME = "sap-ui-automation";
+/** @experimental */
 export const SERVER_VERSION = "0.8.4";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
@@ -360,6 +362,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
+/** @experimental */
 export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
   ledger?.runsUnder(policy, SERVER_VERSION);

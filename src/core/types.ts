@@ -8,7 +8,10 @@
 
 export type SurfaceName = "sapgui" | "webgui" | "webdynpro" | "fiori";
 
-/** An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo). */
+/**
+ * An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo).
+ * @experimental
+ */
 export interface InnerApp {
   system?: string;
   client?: string;
@@ -19,7 +22,10 @@ export interface InnerApp {
   unread?: true;
 }
 
-/** One SAP session the user has open, as discovery found it. */
+/**
+ * One SAP session the user has open, as discovery found it.
+ * @experimental
+ */
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
   id: string;
@@ -97,9 +103,11 @@ export interface Action {
  * - navigate: moves between screens or changes unsaved input (set, Enter, tabs, Back);
  * - commit: saves, posts, deletes, releases or otherwise writes to the database.
  * A surface returns "commit" whenever it cannot rule it out.
+ * @experimental
  */
 export type Risk = "read" | "navigate" | "commit";
 
+/** @experimental */
 export interface Assessment {
   risk: Risk;
   /** Why, in a few words a user can check: 'button "Save (Ctrl+S)"', "okcode /11". */
@@ -190,6 +198,7 @@ export interface Assessment {
   mac?: boolean;
 }
 
+/** @experimental */
 export interface LookOptions {
   /** Compact view (default) or the full view with every id and column. */
   compact: boolean;
@@ -237,11 +246,13 @@ export interface LookOptions {
  * How an assessment is used. `writes: "on"`: no write is refused, so a surface may skip what only words a refusal
  * (Assessment.editing): Fiori reads every UI5 frame again for it. The verdict depends on it only where nothing is
  * refused anyway: Fiori judges whose draft is typed into (SAP-164) with writes off alone.
+ * @experimental
  */
 export interface AssessOptions {
   writes?: "on" | "off";
 }
 
+/** @experimental */
 export interface Driver {
   readonly info: SessionInfo;
   /** Open a fresh Web GUI entry tab and report whether its SAP identity matches the source. */
@@ -292,7 +303,10 @@ export interface Driver {
   watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher>;
 }
 
-/** A watch of what a person does (Driver `watchPerson`). */
+/**
+ * A watch of what a person does (Driver `watchPerson`).
+ * @experimental
+ */
 export interface PersonWatcher {
   /**
    * Ends the watch, once every step is handed on. Answers what the person should know about it, if anything. Throws
@@ -305,12 +319,18 @@ export interface PersonWatcher {
   typed?(action: Action): void;
 }
 
-/** A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded. */
+/**
+ * A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded.
+ * @experimental
+ */
 export class RecordingLost extends Error {
   override name = "RecordingLost";
 }
 
-/** One step a person did, as a surface saw it: it had already happened when it was seen. */
+/**
+ * One step a person did, as a surface saw it: it had already happened when it was seen.
+ * @experimental
+ */
 export interface ObservedStep {
   /** The action, as `sap_act` takes it; absent when what was sent maps to none (`unmapped`). */
   action?: Action;
@@ -335,7 +355,10 @@ export interface ObservedStep {
   unlabelled?: boolean;
 }
 
-/** One setup check: a short name, what was found, and (when not ok) the one thing to do. */
+/**
+ * One setup check: a short name, what was found, and (when not ok) the one thing to do.
+ * @experimental
+ */
 export interface DoctorCheck {
   ok: boolean;
   check: string;
@@ -347,17 +370,22 @@ export interface DoctorCheck {
  * Thrown by `discover({ quiet: true })` when the surface would have to open something to find sessions
  * (the SAP window, a Chrome the server starts). The registry asks again, without `quiet`, only when no
  * surface found a session: a user who works in SAP GUI for Windows gets no Chrome window they did not ask for.
+ * @experimental
  */
 export class NotOpenYet extends Error {
   override name = "NotOpenYet";
 }
 
+/** @experimental */
 export interface DiscoverOptions {
   /** Open nothing: when the surface's browser window does not run, throw NotOpenYet. */
   quiet?: boolean;
 }
 
-/** A surface finds sessions and opens drivers on them. */
+/**
+ * A surface finds sessions and opens drivers on them.
+ * @experimental
+ */
 export interface Surface {
   readonly name: SurfaceName;
   /** A second way to read the same surface (SAP GUI: "diag"); its sessions carry the same `method`. */
@@ -373,7 +401,10 @@ export interface Surface {
   close?(): Promise<void>;
 }
 
-/** What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined". */
+/**
+ * What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined".
+ * @experimental
+ */
 export function messageOf(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "string") return e;
