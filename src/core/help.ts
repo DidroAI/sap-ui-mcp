@@ -5,8 +5,9 @@
  * Read as a person does it, on SAP GUI (scripting) and Web GUI: the cursor on the field, F1, the help window read;
  * its Technical Information pressed and read; then every window it opened closed again. Each of those steps is an
  * action the caller sends through the guard (`HelpSteps.step`: normalise, assess, decide), so the help runs with
- * writes off and refuses what the guard refuses. Nothing else is sent: a step that does not run stops the help,
- * and the windows it opened are closed; one that cannot be closed is said, never left silently.
+ * writes off and refuses what the guard refuses; the caller sends no step rated a write, writes on or off: the help is
+ * a read. Nothing else is sent: a step that does not run stops the help, and the windows it opened are closed; one
+ * that cannot be closed, or that may still open, is said, never left silently.
  *
  * Everything here reads the full view (the format record/screen.ts describes), so the two surfaces share it.
  */
@@ -19,12 +20,21 @@ export function helpTarget(id: string | undefined): { field?: string } | undefin
   return field ? { field } : {};
 }
 
+/**
+ * A step that did not run as asked: why, in one line, and whether it may have reached SAP all the same (an error of the
+ * act itself, or SAP still working when the wait was over). A refusal, or an error before the act, sent nothing.
+ */
+export interface Stopped {
+  why: string;
+  sent?: boolean;
+}
+
 /** What the help needs of the server: each step judged by the guard, and the screen read between them. */
 export interface HelpSteps {
   /** The full view now, once SAP is done with the last step; listed values already masked. */
   full(): Promise<string>;
-  /** One action through the guard: undefined when it ran, else what stopped it (a refusal or an error), in one line. */
-  step(action: Record<string, unknown>): Promise<string | undefined>;
+  /** One action through the guard: undefined when it ran, else what stopped it. */
+  step(action: Record<string, unknown>): Promise<Stopped | undefined>;
   /** A pause before the next read: an HTML viewer's text comes after its window. */
   wait(ms: number): Promise<void>;
 }
@@ -116,6 +126,7 @@ export function helpText(w: HelpWindow, max = HELP_TEXT): { lines: string[]; unr
   const out: string[] = [];
   let unread = false;
   let viewer = false;
+  let editor = false;
   let row: string | undefined;
   const push = (t: string, at?: string) => {
     const s = t.replace(/[ \t]+/g, " ").trim();
@@ -128,9 +139,12 @@ export function helpText(w: HelpWindow, max = HELP_TEXT): { lines: string[]; unr
     if (l.startsWith("  ")) {
       // The viewer's text; its last line may say how much is left: that is for a read by its id, which is gone with the window.
       if (viewer && !/^\.\.\. \d+ more characters of text/.test(l.trim())) push(l);
+      // A long text editor's lines (Web GUI): "  line 3: text".
+      else if (editor) push(/^\s*line \d+: (.*)$/.exec(l)?.[1] ?? "");
       continue;
     }
     viewer = false;
+    editor = false;
     const p = parts(l);
     if (!p) continue;
     if (p.kind === "html-viewer") {
@@ -142,8 +156,10 @@ export function helpText(w: HelpWindow, max = HELP_TEXT): { lines: string[]; unr
       const f = fieldOf(p.rest);
       if (f?.value) push(f.label ? `${f.label}: ${f.value}` : f.value);
     } else if (p.kind === "text-editor") {
-      const m = /^"(.*)"$/s.exec(p.rest);
-      for (const t of unescape(m?.[1] ?? "").split("\n")) push(t);
+      // `"Line one\nLine two"`, `"..."  (read-only)` (Web GUI), or `120 lines` with the lines under it.
+      const m = /^"(.*)"$/s.exec(p.rest.replace(/\s+\(read-only\)$/, ""));
+      if (m) for (const t of unescape(m[1] ?? "").split("\n")) push(t);
+      else editor = /^\d+ lines\b/.test(p.rest);
     }
   }
   const kept: string[] = [];
@@ -230,15 +246,20 @@ export function docButton(view: string): Step | undefined {
   return undefined;
 }
 
-/** The control a field help is about, as the view names it: `wnd[0]/usr/ctxtVBAK-AUART "Order Type"`. */
-function named(view: string, id: string): string {
+/** The control `id` names in the full view (its whole id, a short one, or its end): whole id, kind and label. */
+export function controlOf(view: string, id: string): { id: string; kind: string; label: string } | undefined {
   for (const l of view.split("\n")) {
     const p = parts(l);
     if (!p || (p.id !== id && !p.id.endsWith(`/${id}`))) continue;
-    const label = p.kind === "field" ? fieldOf(p.rest)?.label : nameOf(p.rest.split("  (")[0] ?? "");
-    return label ? `${p.id} "${label}"` : p.id;
+    return { id: p.id, kind: p.kind, label: (p.kind === "field" ? fieldOf(p.rest)?.label : nameOf(p.rest.split("  (")[0] ?? "")) ?? "" };
   }
-  return id;
+  return undefined;
+}
+
+/** The control a field help is about, as the view names it: `wnd[0]/usr/ctxtVBAK-AUART "Order Type"`. */
+function named(view: string, id: string): string {
+  const c = controlOf(view, id);
+  return !c ? id : c.label ? `${c.id} "${c.label}"` : c.id;
 }
 
 const statusOf = (view: string): string => {
@@ -256,19 +277,24 @@ const stepName = (s: Step) => (s.do === "key" ? `key ${String(s.key)}` : String(
 const VIEWER_POLLS = 8;
 const VIEWER_POLL_MS = 250;
 
-/** The window `step` opened, read once its HTML viewer shows its text; undefined when none opened. */
-async function opened(io: HelpSteps, before: string): Promise<{ view: string; win: HelpWindow } | undefined> {
-  let view = await io.full();
-  let win = newWindow(before, view);
+/** The window `pick` finds in the view, read once its HTML viewer shows its text; undefined when there is none. */
+async function readWindow(io: HelpSteps, pick: (view: string) => HelpWindow | undefined, first?: string): Promise<{ view: string; win: HelpWindow } | undefined> {
+  let view = first ?? (await io.full());
+  let win = pick(view);
   for (let i = 0; win && i < VIEWER_POLLS; i++) {
     const t = helpText(win);
     if (t.lines.length || t.unread || !win.lines.some((l) => parts(l)?.kind === "html-viewer")) break;
     await io.wait(VIEWER_POLL_MS);
     view = await io.full();
-    win = newWindow(before, view);
+    win = pick(view);
   }
   return win ? { view, win } : undefined;
 }
+
+/** The window a step opened (above the top window of `before`), read once its text came. */
+const opened = (io: HelpSteps, before: string) => readWindow(io, (v) => newWindow(before, v));
+/** Did the window give text: some read, or text said to be unreadable (SAP GUI's HTML)? An empty answer may be one read too early. */
+const gaveText = (t: { lines: string[]; unread: boolean }) => t.lines.length > 0 || t.unread;
 
 /**
  * Closes window `w` (closeSteps, each through the guard), until a window below it is the top one again. F12 goes only
@@ -287,45 +313,46 @@ async function close(io: HelpSteps, w: HelpWindow): Promise<{ closed: true } | {
     const top = topOf(await io.full());
     if (!top || top.n < w.n) return { closed: true };
     if (top.n > w.n) return { closed: false, why: `${stepName(s)} opened ${windowName(top)}` };
-    why = stopped ?? `${stepName(s)} left it open`;
+    why = stopped?.why ?? `${stepName(s)} left it open`;
   }
   return { closed: false, why };
 }
 
 const notClosed = (w: HelpWindow, why: string) => `NOT CLOSED: ${windowName(w)} is still open (${why}). Close it before anything else.`;
+/** A step that may have reached SAP and opened nothing yet: what it opens may still come. */
+const mayOpen = (what: string, why: string) => `${what} did not finish: ${why}. A window may still open: look at the screen before anything else.`;
 
 /** A field's F1 help: the help window's text and its technical information, every window it opened closed again. */
 export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> {
   const before = await io.full();
   const name = named(before, id);
-  for (const s of [{ do: "focus", id }, { do: "key", key: "F1" }]) {
-    const stopped = await io.step(s);
-    if (stopped) return { text: `No F1 help of ${name}: ${stopped}`, closed: true, keep: false };
+  const focus = await io.step({ do: "focus", id });
+  if (focus) return { text: `No F1 help of ${name}: ${focus.why}`, closed: true, keep: false };
+  const f1 = await io.step({ do: "key", key: "F1" });
+  // A refused F1 sent nothing; one whose act failed may have reached SAP: what it opened is read and closed as usual.
+  const help = f1 && !f1.sent ? undefined : await opened(io, before);
+  if (!help) {
+    if (f1) return f1.sent ? { text: mayOpen(`F1 on ${name}`, f1.why), closed: false, keep: false } : { text: `No F1 help of ${name}: ${f1.why}`, closed: true, keep: false };
+    return { text: `F1 on ${name} showed no help window in this session.${statusOf(await io.full())}`, closed: true, keep: false };
   }
-  const help = await opened(io, before);
-  if (!help) return { text: `F1 on ${name} showed no help window in this session.${statusOf(await io.full())}`, closed: true, keep: false };
   const doc = helpText(help.win);
   const out = [...doc.lines];
   if (doc.unread) out.push("(Its text is HTML, which SAP GUI scripting cannot read.)");
   const tech = techButton(help.win);
-  let whole = true;
+  let whole = gaveText(doc);
   if (tech) {
     const stopped = await io.step(tech);
-    whole = !stopped;
-    if (stopped) out.push(`(Technical Information was not pressed: ${stopped})`);
-    else {
-      const info = await opened(io, help.view);
-      if (!info) {
-        whole = false;
-        out.push("(Technical Information opened no window.)");
-      }
-      else {
-        const fields = techFields(info.win);
-        if (fields) out.push(`Technical information: ${fields}`);
-        const c = await close(io, info.win);
-        // The help window is not closed while the window above it is open: its F12 or Continue would go to that one.
-        if (!c.closed) return { text: [`F1 help of ${name}:`, ...out, notClosed(info.win, c.why)].join("\n"), closed: false, keep: false };
-      }
+    const info = stopped && !stopped.sent ? undefined : await opened(io, help.view);
+    if (!info) {
+      whole = false;
+      out.push(!stopped ? "(Technical Information opened no window.)" : stopped.sent ? `(Technical Information did not finish: ${stopped.why})` : `(Technical Information was not pressed: ${stopped.why})`);
+    } else {
+      const fields = techFields(info.win);
+      if (fields) out.push(`Technical information: ${fields}`);
+      else whole = false;
+      const c = await close(io, info.win);
+      // The help window is not closed while the window above it is open: its F12 or Continue would go to that one.
+      if (!c.closed) return { text: [`F1 help of ${name}:`, ...out, notClosed(info.win, c.why)].join("\n"), closed: false, keep: false };
     }
   }
   if (!out.length) out.push("(The help window shows no text.)");
@@ -345,24 +372,26 @@ export async function screenHelp(io: HelpSteps): Promise<HelpAnswer> {
   const button = docButton(before);
   if (!button) return { text: `${tcode} has no documentation button on this screen (SAP offers one on a report's selection screen). A field's F1 help: id "help:<field id>".`, closed: true, keep: false };
   const stopped = await io.step(button);
-  if (stopped) return { text: `No documentation of ${tcode}: ${stopped}`, closed: true, keep: false };
+  if (stopped && !stopped.sent) return { text: `No documentation of ${tcode}: ${stopped.why}`, closed: true, keep: false };
   const doc = await opened(io, before);
   if (doc) {
     const t = helpText(doc.win);
     const lines = t.lines.length ? t.lines : [t.unread ? "(Its text is HTML, which SAP GUI scripting cannot read.)" : "(The window shows no text.)"];
     const c = await close(io, doc.win);
     if (!c.closed) return { text: [`Documentation of ${tcode}:`, ...lines, notClosed(doc.win, c.why)].join("\n"), closed: false, keep: false };
-    return { text: [`Documentation of ${tcode} (SAP's window, closed again):`, ...lines].join("\n"), closed: true, keep: true };
+    return { text: [`Documentation of ${tcode} (SAP's window, closed again):`, ...lines].join("\n"), closed: true, keep: gaveText(t) };
   }
   const now = await io.full();
-  if (headOf(now) === headOf(before) && mainTitle(now) === mainTitle(before)) return { text: `The documentation button of ${tcode} opened nothing.${statusOf(now)}`, closed: true, keep: false };
-  // A screen of its own: read, then Back.
-  const page = windowsOf(now).find((w) => w.n === 0);
-  const t = page ? helpText(page) : { lines: [], unread: false };
-  const lines = t.lines.length ? t.lines : ["(The screen shows no text.)"];
+  const moved = headOf(now) !== headOf(before) || mainTitle(now) !== mainTitle(before);
+  if (stopped && !moved) return { text: mayOpen(`The documentation button of ${tcode}`, stopped.why), closed: false, keep: false };
+  if (!moved) return { text: `The documentation button of ${tcode} opened nothing.${statusOf(now)}`, closed: true, keep: false };
+  // A screen of its own: read once its text came, then Back.
+  const page = await readWindow(io, (v) => windowsOf(v).find((w) => w.n === 0), now);
+  const t = page ? helpText(page.win) : { lines: [], unread: false };
+  const lines = t.lines.length ? t.lines : [t.unread ? "(Its text is HTML, which SAP GUI scripting cannot read.)" : "(The screen shows no text.)"];
   const back = await io.step({ do: "key", key: "F3" });
   const after = await io.full();
   if (back || headOf(after) !== headOf(before) || mainTitle(after) !== mainTitle(before))
-    return { text: [`Documentation of ${tcode}:`, ...lines, `NOT BACK: ${back ? `Back did not run (${back})` : `Back led to "${mainTitle(after)}", not to "${mainTitle(before)}"`}. Look at the screen before anything else.`].join("\n"), closed: false, keep: false };
-  return { text: [`Documentation of ${tcode} (SAP's screen, left again with Back):`, ...lines].join("\n"), closed: true, keep: true };
+    return { text: [`Documentation of ${tcode}:`, ...lines, `NOT BACK: ${back ? `Back did not run (${back.why})` : `Back led to "${mainTitle(after)}", not to "${mainTitle(before)}"`}. Look at the screen before anything else.`].join("\n"), closed: false, keep: false };
+  return { text: [`Documentation of ${tcode} (SAP's screen, left again with Back):`, ...lines].join("\n"), closed: true, keep: gaveText(t) };
 }

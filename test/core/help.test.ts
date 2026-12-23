@@ -3,7 +3,7 @@
  * that open and close it. Synthetic views in the formats of SAP GUI scripting and Web GUI; no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { closeSteps, docButton, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, techButton, techFields, windowsOf } from "../../src/core/help.js";
+import { closeSteps, controlOf, docButton, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, type Stopped, techButton, techFields, windowsOf } from "../../src/core/help.js";
 
 const lines = (...l: string[]) => l.join("\n");
 
@@ -91,6 +91,18 @@ describe("help: reading the windows", () => {
     expect(helpText(newWindow(MAIN, classic)!)).toEqual({ lines: ["Sales Document Type", "A classification that distinguishes sales documents.", "Use", "The type decides the screens.", "Example: OR"], unread: false });
   });
 
+  test("Web GUI's text editors: a read-only one, and a long one whose lines are under it", () => {
+    const ro = lines(MAIN, 'WINDOW wnd[1]  "Help"', 'wnd[1]/usr/cntlEDIT/shellcont/shell  text-editor  "Order type\\nUsed to "group" documents"  (read-only)');
+    expect(helpText(newWindow(MAIN, ro)!).lines).toEqual(["Order type", 'Used to "group" documents']);
+    const long = lines(MAIN, 'WINDOW wnd[1]  "Help"', "wnd[1]/usr/cntlEDIT/shellcont/shell  text-editor  3 lines  (read-only)", "  line 1: Order type", "  line 2: ", "  line 3: Used to group documents", "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)");
+    expect(helpText(newWindow(MAIN, long)!).lines).toEqual(["Order type", "Used to group documents"]);
+  });
+
+  test("the control a help is about: its whole id from a short one, its kind and label", () => {
+    expect(controlOf(MAIN, "ctxtVBAK-AUART")).toEqual({ id: "wnd[0]/usr/ctxtVBAK-AUART", kind: "field", label: "Order Type" });
+    expect(controlOf(MAIN, "ctxtVBAK-NONE")).toBeUndefined();
+  });
+
   test("a long text is cut, and says so", () => {
     const long = lines(MAIN, 'WINDOW wnd[1]  "Help"', "wnd[1]/usr/cntlH/shellcont/shell  html-viewer", ...Array.from({ length: 40 }, (_, i) => `  Paragraph ${i}: ${"word ".repeat(20)}`));
     const t = helpText(newWindow(MAIN, long)!);
@@ -136,8 +148,12 @@ describe("help: the controls it presses", () => {
   });
 });
 
-/** A session in views: each step moves it to the view `on` answers, or fails with its error; steps that ran are `sent`, every one `tried`. */
-function scripted(start: string, on: (step: Record<string, unknown>, view: string) => string | Error | undefined) {
+/**
+ * A session in views: each step moves it to the view `on` answers, or fails with its error (an Error: refused, nothing
+ * sent; a Stopped with `sent`, and a view or not: its act failed after it may have reached SAP). Steps that ran are
+ * `sent`, every one `tried`.
+ */
+function scripted(start: string, on: (step: Record<string, unknown>, view: string) => string | Error | (Stopped & { then?: string }) | undefined) {
   let view = start;
   const sent: Record<string, unknown>[] = [];
   const tried: Record<string, unknown>[] = [];
@@ -146,7 +162,11 @@ function scripted(start: string, on: (step: Record<string, unknown>, view: strin
     step: async (s) => {
       tried.push(s);
       const next = on(s, view);
-      if (next instanceof Error) return next.message;
+      if (next instanceof Error) return { why: next.message };
+      if (typeof next === "object") {
+        if (next.then !== undefined) view = next.then;
+        return { why: next.why, ...(next.sent ? { sent: true } : {}) };
+      }
       sent.push(s);
       if (next !== undefined) view = next;
       return undefined;
@@ -225,6 +245,31 @@ describe("help: a field's F1 help, start to end", () => {
     const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
     expect(s.sent).toEqual([{ do: "focus", id: "ctxtVBAK-AUART" }]);
     expect(r).toEqual({ closed: true, keep: false, text: 'No F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type": Refused: this action may write to SAP (key F1)' });
+  });
+
+  test("F1 whose act failed after it reached SAP: the window it opened is read and closed all the same", async () => {
+    const s = scripted(MAIN, (st, v) => (st.do === "key" && st.key === "F1" ? { why: "timed out waiting for the page", sent: true, then: V1 } : sapguiHelp(st, v)));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r.closed).toBe(true);
+    expect(r.text).toContain("Technical information: Program Name: SAPMV45A");
+    expect(s.now()).toBe(MAIN);
+  });
+
+  test("F1 whose act failed and nothing opened yet: an answer that says a window may still open, not one that says it is closed", async () => {
+    const s = scripted(MAIN, (st) => (st.do === "key" ? { why: "SAP was still working on it after 15 s", sent: true } : undefined));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r).toEqual({ closed: false, keep: false, text: 'F1 on wnd[0]/usr/ctxtVBAK-AUART "Order Type" did not finish: SAP was still working on it after 15 s. A window may still open: look at the screen before anything else.' });
+  });
+
+  test("a help window that showed no text in time, or technical information with no field: answered, never kept", async () => {
+    const empty = lines(MAIN, 'WINDOW wnd[1]  "Performance Assistant"', "wnd[1]/usr/cntlHELP/shellcont/shell  html-viewer", "wnd[0]/dialogshell/shell/shellcont[0]/shell/btnCLOSE  button  Close");
+    const s = scripted(MAIN, (st) => (st.do === "focus" ? undefined : st.do === "key" && st.key === "F1" ? empty : String(st.id).endsWith("btnCLOSE") ? MAIN : new Error("no")));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r).toEqual({ closed: true, keep: false, text: lines('F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type" (SAP\'s help window, closed again):', "(The help window shows no text.)") });
+    const bare = lines(MAIN, SAPGUI_HELP, 'WINDOW wnd[2]  "Technical Information"', "wnd[2]/tbar[0]/btn[12]  button  Cancel   (F12)");
+    const t = scripted(MAIN, (st, v) => (st.id === "wnd[1]/tbar[0]/btn[9]" ? bare : st.id === "wnd[2]/tbar[0]/btn[12]" ? V1 : sapguiHelp(st, v)));
+    const u = await fieldHelp(t.io, "ctxtVBAK-AUART");
+    expect([u.closed, u.keep]).toEqual([true, false]);
   });
 
   test("no window after F1: said, with the status bar's message", async () => {
@@ -306,6 +351,21 @@ describe("help: the transaction's documentation", () => {
     const s = scripted(REPORT, (st) => (st.id === "wnd[0]/tbar[1]/btn[17]" ? page : st.do === "key" && st.key === "F3" ? REPORT : new Error("no")));
     const r = await screenHelp(s.io);
     expect(s.sent).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[17]" }, { do: "key", key: "F3" }]);
+    expect(r).toEqual({ closed: true, keep: true, text: lines("Documentation of ZREP (SAP's screen, left again with Back):", "Lists the open sales orders.") });
+  });
+
+  test("the documentation on a screen of its own whose viewer fills in late: read once it came", async () => {
+    const head = "TRANSACTION ZREP  PROGRAM SAPLSHL2  SCREEN 100  SYSTEM ABA (800)";
+    const empty = lines(head, 'WINDOW wnd[0]  "Display Documentation"', "wnd[0]/usr/cntlDOC/shellcont/shell  html-viewer");
+    const filled = lines(empty, "  Lists the open sales orders.");
+    let waited = 0;
+    const s = scripted(REPORT, (st) => (st.id === "wnd[0]/tbar[1]/btn[17]" ? empty : st.do === "key" && st.key === "F3" ? REPORT : new Error("no")));
+    s.io.wait = async () => {
+      waited++;
+      if (s.now() === empty) s.set(filled);
+    };
+    const r = await screenHelp(s.io);
+    expect(waited).toBe(1);
     expect(r).toEqual({ closed: true, keep: true, text: lines("Documentation of ZREP (SAP's screen, left again with Back):", "Lists the open sales orders.") });
   });
 

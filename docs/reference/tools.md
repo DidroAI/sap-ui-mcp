@@ -181,14 +181,16 @@ Returns: text.
   window's text, its Technical Information (table, field, data element,
   program, screen), then every window it opened closed again. Each of these
   steps is an action the guard judges as it judges `sap_act`, so it runs with
-  writes off and stops where the guard refuses; nothing else is sent. A window
-  that cannot be closed is said, with the screen, as an error. SAP GUI
+  writes off and stops where the guard refuses; a step rated a write is never
+  sent, writes on or off, and nothing else is sent. A window that cannot be
+  closed, or may still open, is said, with the screen, as an error. SAP GUI
   scripting cannot read the help text (it is HTML): the answer says so and
   gives the technical information. `"help"` presses the documentation button
   of a report's selection screen, reads the documentation and closes it (or
-  goes Back from it); a screen without one is said, and nothing is sent. An
-  answer is kept per system, logon and screen: asked again, it comes back
-  without a step. Not in a step of `actions`.
+  goes Back from it); a screen without one is said, and nothing is sent. A
+  whole answer is kept per system, logon, screen and control: asked again, it
+  comes back without a step (not for a grid, table or tree, whose help is the
+  cell's). Not in a step of `actions`.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 

@@ -115,8 +115,8 @@ function sapgui() {
   return { surface, acts, open: () => open };
 }
 
-async function serve(surfaces: Surface[], env: Record<string, string> = {}) {
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces, pollMs: 5, mask: useMasker({ SAP_MASK_FIELDS: env.SAP_MASK_FIELDS }) });
+async function serve(surfaces: Surface[], env: Record<string, string> = {}, busyWaitMs?: number) {
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces, pollMs: 5, mask: useMasker({ SAP_MASK_FIELDS: env.SAP_MASK_FIELDS }), ...(busyWaitMs !== undefined ? { busyWaitMs } : {}) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -227,7 +227,7 @@ function webgui(rate: (a: Action) => Assessment = (a) => ({ risk: a.do === "focu
 }
 
 describe("help through the server: the guard decides every step", () => {
-  // The fake rates F1 a write: with writes off the help stops before it, with writes on F1 runs. The help has no way round the guard.
+  // The fake rates F1 a write: the help stops before it, writes off (the guard refuses it) and on (help is a read).
   const f1Writes = (a: Action): Assessment => (a.do === "key" && a.key === "F1" ? { risk: "commit", reason: "key F1 (made up: rated a write)" } : { risk: "navigate", reason: a.do });
 
   test("writes off: a step the guard rates a write is refused, and nothing after it is sent", async () => {
@@ -239,12 +239,57 @@ describe("help through the server: the guard decides every step", () => {
     expect(surface.acts()).toEqual([{ do: "focus", id: "ctxtVBAK-AUART" }]);
   });
 
-  test("writes on: the same step runs, and the help is read and closed", async () => {
+  test("writes on: the step rated a write is still not sent, as sap_look is a read", async () => {
     const surface = webgui(f1Writes);
     const call = await serve([surface], { SAP_WRITE: "on" });
     const r = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(r.text).toBe('No F1 help of wnd[0]/usr/ctxtVBAK-AUART "Order Type": Refused: help sends no step that may write (key F1 (made up: rated a write))');
+    expect(surface.acts()).toEqual([{ do: "focus", id: "ctxtVBAK-AUART" }]);
+  });
+
+  test("the transaction lists, both ways: in an allowed transaction the help runs, outside the list nothing is sent", async () => {
+    const allowed = webgui();
+    const r = await (await serve([allowed], { SAP_ALLOW_TCODES: "VA01" }))("sap_look", { id: "help:ctxtVBAK-AUART" });
     expect(r.text).toContain("Technical information: Table Name: VBAK; Data Element: AUART");
-    expect(surface.acts().map((a) => a.key ?? a.id)).toEqual(["ctxtVBAK-AUART", "F1", "wnd[1]/usr/cntlHELP/shellcont/shell/html[1]", "wnd[2]/tbar[0]/btn[12]", "wnd[0]/dialogshell/shell/shellcont[0]/shell/btnCLOSE"]);
+    expect(allowed.acts().map((a) => a.key ?? a.id)).toContain("F1");
+    const other = webgui();
+    const no = await (await serve([other], { SAP_ALLOW_TCODES: "VA03" }))("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(no.text).toContain("Refused: this session is in a transaction the agent may not work in");
+    expect(other.acts()).toEqual([]);
+  });
+
+  test("SAP still working when the wait for F1 is over: an error that says a window may still open, with the screen", async () => {
+    const surface = webgui();
+    const s = surface.sessions[0]!;
+    const busy = `${MAIN}\nNOTE SAP is still working on a step (made up): this screen is from before that step and will change.`;
+    s.onAct = (a) => {
+      if (a.do === "key") s.view = s.fullView = busy;
+    };
+    const r = await (await serve([surface], {}, 1000))("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(r.error).toBe(true);
+    expect(r.text).toStartWith('F1 on wnd[0]/usr/ctxtVBAK-AUART "Order Type" did not finish: SAP was still working on it after 1 s. A window may still open: look at the screen before anything else.');
+  });
+
+  test("kept answers: a field's help comes back without a step; a grid's is asked again, as it is the cell's", async () => {
+    const surface = webgui();
+    const s = surface.sessions[0]!;
+    const grid = `${MAIN}\nwnd[0]/usr/cntlGRID/shellcont/shell  grid  2 rows; columns: VBELN=Sales Document`;
+    s.view = s.fullView = grid;
+    const helpOn = HELP.replace(MAIN, grid);
+    s.onAct = (a) => {
+      const next = a.do === "key" && a.key === "F1" ? helpOn : String(a.id).endsWith("html[1]") ? TECH.replace(MAIN, grid) : a.id === "wnd[2]/tbar[0]/btn[12]" ? helpOn : String(a.id).endsWith("btnCLOSE") ? grid : (s.fullView ?? grid);
+      s.view = s.fullView = next;
+    };
+    const call = await serve([surface]);
+    await call("sap_look", { id: "help:cntlGRID/shellcont/shell" });
+    const once = surface.acts().length;
+    await call("sap_look", { id: "help:cntlGRID/shellcont/shell" });
+    expect(surface.acts().length).toBe(2 * once);
+    await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    const field = surface.acts().length;
+    const again = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(surface.acts().length).toBe(field);
+    expect(again.text).toEndWith("(kept from an earlier ask on this system: nothing sent)");
   });
 
   test("Web GUI, writes off: the help text, its technical information, Close; every step assessed before it ran", async () => {

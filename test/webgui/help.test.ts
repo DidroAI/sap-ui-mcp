@@ -63,10 +63,10 @@ describe.skipIf(!exe)("Web GUI: a field's F1 help, in a browser", () => {
         const r = await webguiAssessInFrame(frame, a);
         const v = decide(OFF, a, r);
         judged.push(`${String(a.key ?? a.id)}: ${r.risk}`);
-        if (!v.run) return `Refused: ${v.refused}`;
+        if (!v.run) return { why: `Refused: ${v.refused}` };
         return webguiActInFrame(frame, asJudged(a, r)).then(
           () => undefined,
-          (e: unknown) => messageOf(e),
+          (e: unknown) => ({ why: messageOf(e), sent: true }),
         );
       },
       wait: (ms) => page.waitForTimeout(ms),
