@@ -13,7 +13,7 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { Phases } from "../../src/core/phases.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { ui5Idle } from "../../src/fiori/ui5.js";
+import { ACT_HOLD_MS, ui5Idle } from "../../src/fiori/ui5.js";
 import { ui5Settle } from "../../src/fiori/watch.js";
 import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
@@ -84,12 +84,23 @@ class FakePage {
   settle: number | (() => number) = 3;
   ran: string[] = [];
   sleeps: number[] = [];
+  /** What each wait (ui5Idle, not its quick look) was asked with. */
+  idleArgs: Record<string, unknown>[] = [];
+  /** How long a wait (ui5Idle, not its quick look) takes in the page: ACT_HOLD_MS plays the hold after an action. */
+  idleMs = 0;
   /** Run in the middle of a read: the page changes while it is read. */
   duringRead: (() => void) | undefined = undefined;
   readonly frame = {
     isDetached: () => false,
     url: () => "https://host/sap/bc/ui2/flp?sap-client=100#SalesOrder-display",
-    evaluate: async (fn: (...a: unknown[]) => unknown, arg?: unknown) => this.run(fn.name, arg as Record<string, unknown> | undefined),
+    evaluate: async (fn: (...a: unknown[]) => unknown, arg?: unknown) => {
+      const a = arg as Record<string, unknown> | undefined;
+      if (fn.name === "ui5Idle" && !a?.quick) {
+        this.idleArgs.push(a ?? {});
+        if (this.idleMs) await new Promise((r) => setTimeout(r, this.idleMs));
+      }
+      return this.run(fn.name, a);
+    },
     waitForLoadState: async () => {},
     locator: () => ({ first: () => ({ click: async () => this.ran.push("click"), evaluate: async () => false }) }),
   };
@@ -183,10 +194,14 @@ describe("idle: the wait after UI5 is idle", () => {
     expect(p.sleeps).toEqual([300]);
   });
 
-  /** A press whose route begins `lateMs` after the press, past the autowaiter's idle (-1: none); real sleeps. */
-  const press = async (lateMs: number, settle: number | (() => number) = 3) => {
+  /**
+   * A press whose route begins `lateMs` after the press, past the autowaiter's idle (-1: none); real sleeps. `holdMs`:
+   * how long the page's wait after the press lasts (ACT_HOLD_MS: the page held it, as a launchpad's does).
+   */
+  const press = async (lateMs: number, settle: number | (() => number) = 3, holdMs = 0) => {
     const p = new FakePage();
     p.settle = settle;
+    p.idleMs = holdMs;
     const tab = p.tab();
     const page = (tab as unknown as { page: Record<string, unknown> }).page;
     let url = p.frame.url();
@@ -218,7 +233,7 @@ describe("idle: the wait after UI5 is idle", () => {
     expect(p.sleeps.filter((ms) => ms === 150).length).toBeGreaterThanOrEqual(2);
   });
 
-  test("a press whose route does not change: its address watched as long as the fixed wait left out, then done", async () => {
+  test("a press whose wait ended before the hold and whose route does not change: its address watched as long as the fixed wait left out, then done", async () => {
     const { p, ms } = await press(-1);
     expect(p.count("idle")).toBe(1);
     expect(ms).toBeGreaterThanOrEqual(290);
@@ -226,6 +241,39 @@ describe("idle: the wait after UI5 is idle", () => {
     // The fixed wait already ran (the page could not tell): no watch on top of it.
     const fixed = await press(-1, -1);
     expect(fixed.p.sleeps).toEqual([300]);
+    // A wait a little short of the hold (the page did not hold it to its end): watched as before.
+    const short = await press(-1, 3, ACT_HOLD_MS - 200);
+    expect(short.p.sleeps.filter((x) => x === 150).length).toBeGreaterThanOrEqual(2);
+  });
+
+  // 0.9.0, the hunt's perf finding F8: the 300 ms watch came from the time a wait could end 100 ms after a press. Since
+  // #243 the page holds every wait ACT_HOLD_MS from the press: a route that begins in that time has begun when the wait
+  // ends, and is seen in the address then. In the timing samples of builds that waited a second after a press
+  // (2026-12-17/18, 989 presses) the watch first saw no route; 2.4 presses a Fiori run paid its 300 ms.
+  test("a press the page held to the end of its hold, no route: the address is read once, no 300 ms watch on top", async () => {
+    const { p, ms } = await press(-1, 3, ACT_HOLD_MS);
+    expect(p.count("idle")).toBe(1);
+    expect(p.sleeps).toEqual([]);
+    expect(ms).toBeGreaterThanOrEqual(ACT_HOLD_MS);
+    expect(ms).toBeLessThan(ACT_HOLD_MS + 250);
+  });
+
+  test("a press whose route begins within the hold, by work the autowaiter does not count (FIN-08's kind): seen when the hold ends, the route waited for and the page asked again", async () => {
+    for (const late of [400, 1100, 1450]) {
+      const { p, url, ms } = await press(late, 3, ACT_HOLD_MS);
+      expect([late, url.endsWith("#SalesOrder-change")]).toEqual([late, true]);
+      // The press's wait, then the route's: the address quiet for its 700 ms, and the page asked again.
+      expect([late, p.count("idle")]).toEqual([late, 2]);
+      expect([late, ms >= ACT_HOLD_MS + 700]).toEqual([late, true]);
+    }
+  });
+
+  test("a press held longer than the hold (a request of 3 s): no watch on top either; its route is read when the wait ends", async () => {
+    const still = await press(-1, 3, 3000);
+    expect(still.p.sleeps).toEqual([]);
+    const moved = await press(2900, 3, 3000);
+    expect(moved.url).toEndWith("#SalesOrder-change");
+    expect(moved.p.count("idle")).toBe(2);
   });
 
   test("a key (not a press): no watch of the address", async () => {
@@ -239,6 +287,47 @@ describe("idle: the wait after UI5 is idle", () => {
     await driverOn(p).look({ compact: true });
     expect(p.count("ui5Settle")).toBe(1);
     expect(p.sleeps).toEqual([]);
+  });
+
+  test("a look's wait asks UI5 at once (the session left the page alone); the wait after an action does not", async () => {
+    const p = new FakePage();
+    const d = driverOn(p);
+    await d.look({ compact: true });
+    expect(p.idleArgs.map((a) => a.atOnce)).toEqual([true]);
+    await d.act({ do: "key", key: "Enter" });
+    await d.act({ do: "key", key: "Tab" });
+    expect(p.idleArgs.slice(1).map((a) => a.atOnce)).toEqual([undefined, undefined]);
+    // The look right after an action reads without a wait of its own (the action's wait was the page's).
+    await d.look({ compact: true });
+    expect(p.idleArgs).toHaveLength(3);
+    // A look later (the page left alone for a second) waits again, at once.
+    await new Promise((r) => setTimeout(r, 1000));
+    await d.look({ compact: false });
+    expect(p.idleArgs.map((a) => a.atOnce)).toEqual([true, undefined, undefined, true]);
+  });
+
+  test("a look that scrolls a table to read its rows moved the page itself: the wait after each scroll is not at once", async () => {
+    const p = new FakePage();
+    const base = p.run.bind(p);
+    let first = 0;
+    p.run = (name: string, arg?: Record<string, unknown>) => {
+      if (name === "ui5Control" && arg?.op === "scroll") {
+        p.ran.push("scroll");
+        first = Number(arg.how);
+        return { status: "DONE", note: "scrolled" };
+      }
+      if (name === "ui5Look" && arg?.id === "tbl") {
+        p.ran.push("ui5Look");
+        const rows = [0, 1].map((i) => `  row ${first + i} #tbl-rows-row${i}: Item="${first + i}"`);
+        return [`Table #tbl "Items" (10 rows, 2 drawn)`, ...(first === 0 ? ["NOTE rows 4-5: the table shows rows 0-1 of 10; they are not drawn."] : []), ...rows].join("\n");
+      }
+      return base(name, arg);
+    };
+    const view = await driverOn(p).look({ compact: true, id: "tbl", rows: { from: 4, to: 5 } });
+    expect(view).toContain('row 4: Item="4"');
+    expect(p.count("scroll")).toBe(2);
+    // The look's own wait at once; the two after its scrolls (to the rows, and back) as after an action.
+    expect(p.idleArgs.map((a) => a.atOnce)).toEqual([true, undefined, undefined]);
   });
 
   test("the page cannot tell (an older UI5, an error): the fixed 300 ms", async () => {

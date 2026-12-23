@@ -3425,6 +3425,12 @@ export function ui5Draft(own?: string[]): { title: string; hash: string; bound?:
   return bound.length ? { title: String(document.title ?? ""), hash: location.hash, bound } : { title: String(document.title ?? ""), hash: location.hash };
 }
 
+/**
+ * How long a wait lasts after an action, at least, from when the page got it (ui5Idle holds it in the page, under the
+ * same name and with the same number: a function that runs in the page takes nothing from this file).
+ */
+export const ACT_HOLD_MS = 1500;
+
 export interface IdleOptions {
   timeoutMs: number;
   /** Use sap/ui/test/RecordReplay.waitForUI5 (loads the module into the page once). */
@@ -3439,6 +3445,13 @@ export interface IdleOptions {
    * and where they were set (read from the autowaiter's own debug log). Added to the note as " [waited on ...]".
    */
   diagnose?: boolean;
+  /**
+   * A wait before which the session did nothing to the page (the one before a look): UI5's autowaiter is asked at
+   * once, not after the first 100 ms. A page it finds idle answers 100 ms sooner; work it has is waited for as ever.
+   * Not within the hold after an action (the page got an input less than ACT_HOLD_MS ago, a person's), and not when
+   * RecordReplay comes into the page with this call: its autowaiter knows nothing of what began before it.
+   */
+  atOnce?: boolean;
 }
 
 /** Resolves when UI5 is idle, with how it knew; "busy: ..." when the time ran out. */
@@ -3716,6 +3729,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
       return named.length ? `${out}; ${named.join("; ")}` : out;
     };
+    /** RecordReplay was in the page before this wait: its autowaiter has seen what the page began (atOnce). */
+    const had = !!sap.ui.require?.("sap/ui/test/RecordReplay");
     const RR: C = await new Promise((res) => {
       const have = sap.ui.require?.("sap/ui/test/RecordReplay");
       if (have) return res(have);
@@ -3734,8 +3749,11 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       // its timeout, and every waitForUI5 until then fails at once ("already running").
       const start = Date.now();
       let lost = 0;
+      // A look's wait asks at once (atOnce); every other wait, and every later question, after 100 ms.
+      let now = o.atOnce === true && had && !inActHold();
       for (;;) {
-        await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
+        if (!now) await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
+        now = false;
         let free = false;
         try {
           free = !AW.hasToWait();

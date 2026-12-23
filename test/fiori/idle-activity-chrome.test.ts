@@ -178,7 +178,10 @@ const APP = `
   const text = () => document.getElementById("t1").textContent;
   const ctl = { getId: () => "t1", isA: (t) => t === "sap.m.Text", getText: () => (window.reads++, text()), getDomRef: () => document.getElementById("t1"), getVisible: () => true, getParent: () => null, getTooltip_AsString: () => "",
     getMetadata: () => ({ getName: () => "sap.m.Text", getAllProperties: () => ({ text: {} }), getAllAggregations: () => ({}) }), getProperty: (k) => (k === "text" ? (window.reads++, text()) : undefined) };
-  const all = { t1: ctl };
+  // The Go button as a UI5 Button, for the driver to press (its press is the DOM's click).
+  const go = { getId: () => "go", isA: (t) => t === "sap.m.Button", getDomRef: () => document.getElementById("go"), getFocusDomRef: () => document.getElementById("go"), getVisible: () => true, getEnabled: () => true, getParent: () => null, getTooltip_AsString: () => "", getText: () => "Go",
+    getMetadata: () => ({ getName: () => "sap.m.Button", getAllProperties: () => ({ text: {} }), getAllAggregations: () => ({}) }), getProperty: (k) => (k === "text" ? "Go" : undefined) };
+  const all = { t1: ctl, go };
   const Element = { registry: { all: () => all }, getElementById: (id) => all[id] };
   const req = window.sap.ui.require;
   window.sap.ui.require = (n, ok) => (n === "sap/ushell/Container" ? Container : n === "sap/ui/core/Element" ? Element : req(n, ok));
@@ -564,6 +567,125 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     await S().p.waitForTimeout(850);
     expect(await d.look({ compact: true })).toContain('Text #t1 "Status: posted"');
   }, 20_000);
+
+  // 0.9.0 (the hunt's perf finding F8). A look's wait asks UI5 at once (ui5Idle's atOnce): before, after 100 ms.
+  /** A look's wait as the driver asks it, and how long the page took for it (the note's ms: the page's own clock). */
+  const lookWait = async () => {
+    const note = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, atOnce: true });
+    return { note, ms: Number(/, (\d+) ms\)/.exec(note)?.[1] ?? Number.NaN) };
+  };
+
+  test("a look's wait on a page with nothing to do: idle at once, not after 100 ms", async () => {
+    await open();
+    const r = await lookWait();
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    // The page's own clock, and no timer in the way: a loaded machine does not add 100 ms to it.
+    expect(r.ms).toBeLessThan(90);
+    // The wait after an action on the same page: its first question after 100 ms, as before.
+    const after = await S().p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    expect(Number(/, (\d+) ms\)/.exec(after)?.[1])).toBeGreaterThanOrEqual(100);
+  });
+
+  test("a look's wait while a timer of the app runs (300 ms): waited for, its change is there", async () => {
+    await open();
+    await S().p.evaluate(() => void setTimeout(() => ((document.getElementById("t1") as HTMLElement).textContent = "Status: loaded"), 300));
+    await lookWait();
+    expect(await S().p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: loaded");
+  });
+
+  test("a look's wait while a request of the page is open: waited for", async () => {
+    await open();
+    await S().p.evaluate(() => {
+      const x = new XMLHttpRequest();
+      x.open("GET", "/slow?ms=400");
+      x.onload = () => ((document.getElementById("t1") as HTMLElement).textContent = "Status: answered");
+      x.send();
+    });
+    await lookWait();
+    expect(await S().p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: answered");
+  });
+
+  test("a look's wait while the launchpad's activity timer runs (a person moved the mouse): waited for, as before", async () => {
+    await open();
+    await S().p.mouse.move(400, 300);
+    await S().p.mouse.move(410, 310);
+    await lookWait();
+    // The timer the move started has run (the SessionHandler drops it then): the wait did not end before it.
+    expect(await S().p.evaluate(() => (window as unknown as { __sh: { oUserActivityTimer?: unknown } }).__sh.oUserActivityTimer === undefined)).toBe(true);
+    expect(await autowaiterWaits()).toBe(false);
+  });
+
+  // FIN-08's page, pressed by a person (no action of the session): the look right after is held as a wait after an
+  // action is, at once or not.
+  for (const ms of [800, 1100, 1250])
+    test(`a look's wait right after a person's press: held; the page re-read ${ms} ms after the press is waited for`, async () => {
+      await open();
+      await S().p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), reverse(ms));
+      await S().p.click("#go");
+      const r = await lookWait();
+      expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+      expect(await sincePress(Date.now())).toBeGreaterThanOrEqual(ms + 50);
+      expect(await S().p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: dialog; attachments 0");
+    });
+
+  test("driver: a look on a page that changed since it was read asks UI5 at once", async () => {
+    await open();
+    const d = driverOf();
+    await d.look({ compact: true });
+    // More than the 800 ms within which a look takes the wait before it for its own.
+    await S().p.waitForTimeout(900);
+    await S().p.evaluate(() => void ((document.getElementById("t1") as HTMLElement).textContent = "Status: changed"));
+    const t0 = Date.now();
+    expect(await d.look({ compact: true })).toContain('Text #t1 "Status: changed"');
+    const waited = /\bidle \d+ \(waitForUI5 (\d+) ms\)/.exec(String(d.timing(t0)));
+    expect(waited).not.toBeNull();
+    expect(Number(waited?.[1])).toBeLessThan(90);
+  }, 20_000);
+
+  // The watch of the address after a press (300 ms, for a route that begins after the wait) is left out after a wait
+  // the page held to the end of its hold: a route that began in the hold is in the address when the wait ends.
+  /** The driver presses Go; what the press's handler does is `onPress`. The timing line of the press, and the address after it. */
+  const drive = async (onPress: string) => {
+    await open();
+    const d = driverOf();
+    await d.look({ compact: true });
+    await S().p.evaluate((src) => ((window as unknown as { onPress: () => void }).onPress = new Function(src) as () => void), onPress);
+    const t0 = Date.now();
+    const said = await d.act({ do: "press", id: "go" });
+    return { d, said, timing: String(d.timing(t0)), since: await sincePress(Date.now()), url: S().p.url() };
+  };
+
+  test("driver: a press that changes no address is held its 1,500 ms, and the address is not watched on top", async () => {
+    // The driver leaves the watch out when its own clock says 1,500 ms since the click came back. A machine so loaded
+    // that the click comes back later than the wait's last steps take keeps the watch: that round says nothing, and
+    // another is made (48 of 48 presses were not watched at a load of 23 to 47).
+    let watched = Number.NaN;
+    for (let round = 0; !(watched < 140) && round < 3; round++) {
+      const r = await drive(`document.getElementById("t1").textContent = "Status: pressed";`);
+      expect(r.said).toContain("press ");
+      expect(r.since).toBeGreaterThanOrEqual(1500);
+      expect(r.timing).not.toMatch(/\bidle 2×/);
+      // The watch took 300 ms and more: polls of 150 ms. Now the address is read once.
+      watched = Number(/\broute (\d+)/.exec(r.timing)?.[1]);
+    }
+    expect(watched).toBeLessThan(140);
+  }, 60_000);
+
+  for (const ms of [400, 1200])
+    test(`driver: a press whose route begins ${ms} ms after it, on a tick UI5 does not count: read when the hold ends, the route waited for`, async () => {
+      const r = await drive(`const h = setInterval(() => { clearInterval(h); location.hash = "#Customer-manage&/Customer('1')"; document.getElementById("t1").textContent = "Status: customer 1"; }, ${ms});`);
+      expect(r.url).toEndWith("#Customer-manage&/Customer('1')");
+      // The press's wait, then the route's (the address quiet for 700 ms, and UI5 asked again).
+      expect(r.timing).toMatch(/\bidle 2× /);
+      expect(r.since).toBeGreaterThanOrEqual(ms + 700);
+      expect(await r.d.look({ compact: true })).toContain('Text #t1 "Status: customer 1"');
+    }, 20_000);
+
+  for (const ms of [1100, 1250, 1400])
+    test(`driver, FIN-08: a press (Reverse) whose page is re-read ${ms} ms after it: the answer's read has the re-read page`, async () => {
+      const r = await drive(reverse(ms));
+      expect(await r.d.look({ compact: true })).toContain('Text #t1 "Status: dialog; attachments 0"');
+    }, 20_000);
 
   test("diagnose: a wait on an app promise says where the promise was made", async () => {
     await open();

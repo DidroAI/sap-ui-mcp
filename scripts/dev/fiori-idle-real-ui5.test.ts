@@ -178,6 +178,58 @@ describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori idle on UI5's real 
     expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: attachments 0");
   }, 90_000);
 
+  // A look's wait asks UI5 at once (ui5Idle's atOnce, 0.9.0): the real autowaiter, asked with no 100 ms before it.
+  /** A fresh page, waited on once (RecordReplay comes in), left alone; then `before` runs in it and a look's wait is made. */
+  async function lookWait(before: () => Promise<unknown> = async () => {}) {
+    await p.goto("about:blank");
+    await p.goto("https://flp.test/x");
+    await p.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true, null, { timeout: 60_000 });
+    await p.waitForTimeout(1200);
+    await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true });
+    await p.waitForTimeout(1600);
+    await before();
+    const note = await p.evaluate(ui5Idle, { timeoutMs: 5000, recordReplay: true, diagnose: true, atOnce: true });
+    return { note, ms: Number(/, (\d+) ms\)/.exec(note)?.[1] ?? Number.NaN) };
+  }
+
+  test("a look's wait on a page with nothing to do: UI5's autowaiter says idle at once", async () => {
+    const r = await lookWait();
+    expect(r.note).toMatch(/^idle \(waitForUI5, \d+ ms\)$/);
+    expect(r.ms).toBeLessThan(90);
+  }, 90_000);
+
+  test("a look's wait while a timer of the app runs (300 ms): waited for, its change read", async () => {
+    await lookWait(() => p.evaluate(() => void setTimeout(() => ((document.getElementById("t1") as HTMLElement).textContent = "Status: loaded"), 300)));
+    expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: loaded");
+  }, 90_000);
+
+  test("a look's wait while a dialog the app opened by itself is still opening: read open", async () => {
+    await lookWait(() => p.evaluate(() => (window as unknown as { openDialog: () => void }).openDialog()));
+    expect(await dialogOpen()).toBe(true);
+    expect(await autowaiterWaits()).toBe(false);
+  }, 90_000);
+
+  test("a look's wait while a request of the page is open: waited for", async () => {
+    await lookWait(() =>
+      p.evaluate(() => {
+        const x = new XMLHttpRequest();
+        // Asynchronous by its third argument, as UI5's models and jQuery open theirs: UI5's autowaiter counts no other.
+        x.open("GET", "/slow?ms=400", true);
+        x.onload = () => ((document.getElementById("t1") as HTMLElement).textContent = "Status: answered");
+        x.send();
+      }),
+    );
+    expect(await p.evaluate(() => document.getElementById("t1")?.textContent)).toBe("Status: answered");
+  }, 90_000);
+
+  test("FIN-08: a look's wait right after a person's press whose dialog opens on IntervalTrigger's third tick: held, the dialog read open", async () => {
+    await lookWait(async () => {
+      await p.evaluate(() => ((window as unknown as { onPress: () => void }).onPress = () => void ((window as unknown as { later: unknown }).later = { n: 3, fn: (window as unknown as { openDialog: () => void }).openDialog })));
+      await p.click("#go");
+    });
+    expect(await dialogOpen()).toBe(true);
+  }, 90_000);
+
   /** FIN-08's steps: Reverse drew something and was done, then a combo through the Select's API whose change handler does `onCombo`; waited for. */
   async function pressThenCombo(onCombo: string, key: string) {
     const first = await run(`document.getElementById("t1").textContent = "Status: dialog"; setTimeout(() => { document.getElementById("t1").textContent = "Status: dialog open"; }, 50);`);
