@@ -815,9 +815,28 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     // Refused, so PREPARED (SAP-224): not a pass, no error, the save never sent.
     expect(r.error).toBe(false);
     expect(r.text).toStartWith("PREPARED  t");
-    expect(r.text).toContain("may write to SAP (key 11: Save) and writes are off");
+    expect(r.text).toContain('PREPARED: writes are off, so the write was not sent; the session stays on its screen. Left to the person: press "Save');
     expect(fake.orders.size).toBe(1);
   });
+
+  // Review of 0.9.0: as in the runner, the test after a PREPARED one is not run on the session: its first okcode would
+  // drop the input left for the user.
+  test("after a PREPARED test nothing more is sent: the next test is skipped with the reason, the input stays for the user (guard)", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    await writeFile(join(dir, "unmarked-create.saptest.json"), serializeTest(await unmarkedRun()));
+    const code = `${HEAD}\ntest("creates", async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.set("ctxtZORD-KUNNR", "2200");\n  await sap.key("Enter");\n  await sap.save();\n});\n\ntest("reads", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "unmarked create" });
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("PREPARED  creates");
+    expect(r.text).toContain('SKIPPED  reads  (0.0 s)  not run: "creates" is PREPARED and its screen is left for the person');
+    expect(r.text).toContain("Left to the user: press");
+    expect(r.text).not.toMatch(/leave without saving|"\/n"/);
+    const sent = fake.acts.map((a) => (a.do === "okcode" ? String(a.value) : a.do === "key" ? `key ${String(a.key)}` : a.do));
+    expect(sent).toEqual(["/nZA01", "set", "key Enter"]);
+    expect([fake.transaction, fake.screen, fake.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+  }, 30_000);
 
   test("a workflow dropped into the library that the old checks passed does not run: no marker, no action", async () => {
     const fake = new FakeSap();

@@ -196,9 +196,11 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
   const fromT = fromTrace(o.trace, r.drift ? { screen: r.drift.screen } : undefined);
   const base = { title: [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ") || r.title, ...(o.at || r.file ? { file: o.at ?? r.file } : {}), error: r.error?.message ?? "failed", ...(o.write ? { write: o.write } : {}), ...(o.tracePath ? { trace: o.tracePath } : {}), ...fromT };
   const steps = o.tracePath ? [`Read its steps: \`sap-ui-automation trace steps ${quote(o.tracePath)}\`.`] : [];
-  // A test of a chain needs the values of those before it.
+  // A test of a chain needs the values of those before it. --grep matches the title path joined with spaces, anywhere
+  // in it (plan): anchored, so a test whose title holds this one's ("post invoice reversal") does not run too.
   const only = r.chain ? r.chain.join(" ") : r.titlePath.join(" ") || r.title;
-  const rerun = `Run ${r.chain ? "its chain again" : "it again alone"}: \`sap-ui-automation test ${quote(r.file)}${only ? ` --grep ${quote(regex(only))}` : ""}\`.`;
+  const grep = only && (r.chain ? `^${regex(only)}( |$)` : `^${regex(only)}$`);
+  const rerun = `Run ${r.chain ? "its chain again" : "it again alone"}: \`sap-ui-automation test ${quote(r.file)}${grep ? ` --grep ${quote(grep)}` : ""}\`.`;
   const look = "Read the screen as it is now: `sap-ui-automation look`.";
   // The run may have written: a second run could save it twice, so no command here runs the test again.
   const wrote = r.attempts.at(-1)?.noRetry;
@@ -240,8 +242,35 @@ export function testFailureContext(r: TestResult, o: TestContextOptions = {}): F
   return { ...base, where: "error", next: [...first, look, ...steps, ...again] };
 }
 
-/** The context of a failed replay of a recording. */
-export function replayFailureContext(file: string, test: SapTest, r: ReplayResult, write: string): FailureContext {
+/** How the failed replay ran: what its commands give again. */
+export interface ReplayRun {
+  /** The --session it ran on, when one was named. */
+  session?: string | undefined;
+}
+
+/**
+ * The flags that run a recording as this run did: its --session, and a --var for each value that is not the recorded one
+ * (given, or captured before the failure, which a run resumed after it does not capture again). A secret is <value>.
+ */
+function replayFlags(test: SapTest, r: ReplayResult, run: ReplayRun): string {
+  // The result has a secret as *** (replay.ts finish: a secret variable, or one whose name looks secret), "" when not given.
+  const secret = (k: string, v: string) => test.variables[k]?.secret === true || v === "***";
+  const vars = Object.entries(r.variables ?? {})
+    .filter(([k, v]) => k in test.variables && (secret(k, v) ? v !== "" : v !== test.variables[k]?.value))
+    .map(([k, v]) => (secret(k, v) ? `--var ${k}=<value>` : `--var ${quote(`${k}=${v}`)}`));
+  return [run.session !== undefined ? `--session ${quote(run.session)}` : "", ...vars].filter(Boolean).map((f) => ` ${f}`).join("");
+}
+
+/** What an abort's text says to do: its last sentence, else what follows its colon ("...: log on first"); none when it says no remedy. */
+function remedyOf(why: string): string | undefined {
+  const sentences = why.split(/\.\s+/);
+  if (sentences.length > 1) return sentences.at(-1);
+  const colon = why.lastIndexOf(": ");
+  return colon > 0 && !/^(?:could not start|the test has no variable)/.test(why) ? why.slice(colon + 2) : undefined;
+}
+
+/** The context of a failed replay of a recording. `run`: how it ran (its session), for the commands it gives. */
+export function replayFailureContext(file: string, test: SapTest, r: ReplayResult, write: string, run: ReplayRun = {}): FailureContext {
   const failed = r.steps.find((s) => s.outcome === "fail");
   const recorded = failed ? test.steps[failed.n - 1] : undefined;
   const last = lastOnce(
@@ -253,13 +282,23 @@ export function replayFailureContext(file: string, test: SapTest, r: ReplayResul
   );
   const look = "Read the screen as it is now: `sap-ui-automation look`.";
   const base = { title: r.name, file, write, ...(r.screen ? { screen: r.screen } : {}), ...last };
-  if (r.aborted || !failed)
-    return { ...base, where: "before step 1", error: r.aborted ?? "failed", next: [look, `Open the screen the recording starts on, then: \`sap-ui-automation replay ${quote(file)}\`.`] };
+  const replayIt = `sap-ui-automation replay ${quote(file)}${replayFlags(test, r, run)}`;
+  if (r.aborted || !failed) {
+    // The replay opens its start screen itself: what stopped it is what to do first, as its reason says.
+    const why = r.aborted ?? "failed";
+    const missing = /^no value for /.test(why) ? Array.from(why.matchAll(/\$\{([^}]+)\}/g), (m) => m[1] as string) : [];
+    const said = remedyOf(why);
+    const next = missing.length
+      ? [`Give ${missing.map((n) => `\${${n}}`).join(", ")}: \`${replayIt}${missing.map((n) => ` --var ${n}=<value>`).join("")}\`.`]
+      : [...(said ? [`${said.charAt(0).toUpperCase()}${said.slice(1)}.`] : []), `Then run it again: \`${replayIt}\`.`];
+    return { ...base, where: "before step 1", error: why, next: [look, ...next] };
+  }
   const after = recorded?.after;
   const expected = [screenLabel(after), after?.title && `"${after.title}"`, statusText(after?.status) && `status ${statusText(after?.status)}`].filter(Boolean).join(", ");
   const missed = failed.missed?.length ? { expected: failed.missed.map((m) => m.expected).join("; "), actual: failed.missed.map((m) => m.actual).join("; ") } : undefined;
   const refused = failed.phase === "refused";
-  const replayIt = `sap-ui-automation replay ${quote(file)}`;
+  // A step this version cannot replay: done by hand, then the run goes on after it.
+  const unmapped = !!recorded?.unmapped && !recorded.action;
   // Steps that may have written: sending one again could save it twice.
   const before = r.steps.filter((s) => s.mayHaveWritten && s.n !== failed.n).map((s) => s.n);
   const earlier = before.length ? [`Step ${before.join(", ")} may have written to SAP: do not replay the recording from the start again before you have checked there, it could save twice.`] : [];
@@ -280,6 +319,8 @@ export function replayFailureContext(file: string, test: SapTest, r: ReplayResul
         ]
       : refused
       ? [...earlier, "Read the guard's reason above: the action did not run.", "Re-record the step without that action, or leave it to the person."]
+      : unmapped
+      ? [...earlier, look, `Do that part by hand, then go on after it: \`${replayIt} --from ${failed.n + 1}\` (writes no receipt).`, "Or record the test again without it."]
       : [...earlier, look, `Put the session on the screen step ${failed.n} expects, then resume there: \`${replayIt} --from ${failed.n}\` (writes no receipt).`, "If the recording is wrong, record it again or edit the step's checks."],
   };
 }

@@ -631,12 +631,13 @@ describe("what test.use may set (review, 2026-11-24)", () => {
     delete process.env.SAP_WRITE;
     try {
       const dir = await project({
-        "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("saves", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
+        // The save first: after a PREPARED test no other test is run on its session.
+        "a.sap.ts": `${head}test("saves", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
       });
       const fake = new FakeSap();
       const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
-      expect(r.tests.map((t) => t.status)).toEqual(["prepared", "passed"]);
-      expect(r.tests[0]?.error?.message).toContain("writes are off");
+      expect(r.tests.map((t) => t.status)).toEqual(["passed", "prepared"]);
+      expect(r.tests[1]?.error?.message).toContain("writes are off");
       expect(fake.orders.size).toBe(2);
     } finally {
       if (saved === undefined) delete process.env.SAP_WRITE;
@@ -665,12 +666,16 @@ describe("the environment is a ceiling for the test command (2026-12-05)", () =>
       "sap.config.json": JSON.stringify({ use: { write: "on" }, projects: [{ name: "p", use: { write: "on" } }] }),
       "a.sap.ts": `${head}test.use({ write: "on" });\ntest("file", ${save});\ntest("per test", { use: { write: "on" } }, ${save});`,
     });
-    const fake = new FakeSap();
-    const { code, out } = await withEnv({ SAP_WRITE: "off" }, () => cli(dir, [], fake));
-    expect(code).toBe(1);
-    expect(out.match(/writes are off/g)?.length).toBe(2);
-    expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
-    expect(fake.orders.size).toBe(new FakeSap().orders.size);
+    // One run each: after a PREPARED test no other test is run on its session.
+    for (const which of ["file", "per test"]) {
+      const fake = new FakeSap();
+      const { code, out } = await withEnv({ SAP_WRITE: "off" }, () => cli(dir, ["--grep", `^${which}$`], fake));
+      expect(code).toBe(1);
+      expect(out).toContain(`${which}  PREPARED (not passed)`);
+      expect(out.match(/writes are off/g)?.length).toBe(1);
+      expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+      expect(fake.orders.size).toBe(new FakeSap().orders.size);
+    }
   });
 
   test("SAP_BLOCK_TCODES stays blocked when a test sets its own blockTcodes", async () => {

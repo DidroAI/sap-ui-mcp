@@ -25,8 +25,8 @@ are listed only with `SAP_RECORD_TOOLS=on` in the server's settings
 ([Configuration](../reference/configuration.md#recording-and-files)). The
 CLI's `record` and `replay` work without it.
 
-To record what a person does by hand in Web GUI instead of an agent:
-[Record a person](record-a-person.md).
+To record what a person does by hand in Web GUI or SAP GUI for Windows
+instead of an agent: [Record a person](record-a-person.md).
 
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
@@ -164,6 +164,7 @@ Options:
 | `--junit <file>` | | JUnit XML, one case per step |
 | `--until-write` | | exit code 0 for a PREPARED run (still not a pass), when every file ran |
 | `--verify` | `"from"` + `"verify"` | after the person saved: go on from the PREPARED step ([below](#prepared-replay-up-to-the-write)) |
+| `--from <step>` | `"from"` | start at this step, on the screen as it is; with `--verify`, the step the person did |
 | `--session <ref>` | `"session"` | the session to run on |
 | several files | | run in order on one session, handing variables on |
 | | `"from"`, `"repair"` | resume at a failed step with a repair ([below](#repairing-one-step-and-going-on)) |
@@ -202,7 +203,7 @@ save, stops at it and ends **PREPARED**:
 
 ```text
 PREPARED  Create order  on webgui ABA/800  (4/8 steps, 3.1 s)
-Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" (CLI: --verify).
+Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" and the same variables (CLI: --verify).
 ```
 
 - The session stays on the save screen with the input in it: no `/n`.
@@ -217,11 +218,19 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   `"verify": true`. The PREPARED step is not sent again. Its screen, its
   checks and its captures (the new document number) are judged, and the
   steps after it run as recorded. The screen alone does not show a save
-  (Back leads there too): the step needs a check or capture of its own, or
-  SAP must show the success message it showed when recorded (numbers may
-  differ). Otherwise the step fails and the receipt stays `prepared`. The
-  receipt is `passed` only after this verify run passes.
+  (Back leads there too), nor does a title, transaction, field, visible or
+  editable check, or a capture from the title or a field, which holds there
+  too: the step needs a status check or a capture from the status bar of
+  its own, or SAP must show the success message it showed when recorded
+  (numbers may differ). Otherwise the step fails and the
+  receipt stays `prepared`. The receipt is `passed` only after this verify
+  run passes.
+- A verify run that fails stays on the screen, as `--from` does: no `/n`.
+  Run before the save, it says `not saved yet`: save, then verify again.
 - Give the same `--var` values again: the receipt keeps no values.
+  `sap_replay` keeps the variables of each recording's last run on each
+  session in the server, and a `"from"` without `"variables"` on that
+  session goes on with them.
 - Only a write is PREPARED: a step the recording marked as a write, or in
   a person recording a write the server knows. And only when the guard
   refuses it because writes are off. Every other refusal fails the step:
@@ -232,7 +241,10 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
 
 `sap-ui-automation test` does the same for code tests: a test the guard
 stops at a write is `prepared`, not passed and not retried, with exit code
-1 unless `--until-write`.
+1 unless `--until-write`. Its afterEach hooks and the later tests that may
+use its session are not run, so its screen stays for the person
+([Reset](../reference/test-runner.md#reset)). With `--until-write` (CI,
+where nobody saves) they run, and the next reset drops the input.
 
 ### Repairing one step and going on
 
@@ -247,8 +259,13 @@ it can hand back a repair for that one step and let the replay go on:
             "place": "after"}}
 ```
 
-`from` resumes at that step on the screen as it is, with the variables the
-failed run ended with. `place` says how the actions relate to the recorded
+`from` resumes at that step on the screen as it is. Without `variables` it
+goes on with the variables the last run of that recording on that session
+(and system) in this server ended with, inputs and captures; when the
+server has none (it restarted, or the run was on another session),
+the answer asks for `variables` again, which the failed run's `Variables`
+line lists. On the command line give the same `--var` values again.
+`place` says how the actions relate to the recorded
 action: `before` (do them, then the recorded action runs), `instead` (they
 replace it: its control has another id now), `after` (it already ran; they
 complete it: a popup it raised). The other kind of repair is a capture, for

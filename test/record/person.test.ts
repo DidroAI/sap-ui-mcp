@@ -1265,6 +1265,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
     expect(await checksCommand([file, "--accept", "all"], (l) => out.push(l))).toBe(0);
     expect(out.join("\n")).toContain("6 checks added");
     expect(parseTest(await readFile(file, "utf8")).steps[6]?.expect).toHaveLength(4);
-    await expect(checksCommand([file, "--accept", "all"], () => {})).rejects.toThrow("has no proposed checks");
+    // Review of 0.9.0: it said to assert while recording, after the recording was over.
+    await expect(checksCommand([file, "--accept", "all"], () => {})).rejects.toThrow(`has no proposed checks: add checks by editing "expect" in the file, or with {"op":"code","tidy":true}`);
   });
 });

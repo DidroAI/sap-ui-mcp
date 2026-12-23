@@ -16,17 +16,18 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
+import type { SessionInfo } from "../core/types.js";
 import { ledgerOf } from "../ledger.js";
 import { codeOf, draftTest } from "../sdk/code.js";
 import { codeToolsOn, tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, writeNew } from "../core/files.js";
-import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
+import { FILE_SUFFIX, inputsOf, type Step, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
 import { receiptWriter } from "./receipts.js";
 import { repairSchema } from "./repair.js";
-import { replay, resultText } from "./replay.js";
+import { type StepResult, realVariablesOf, replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
@@ -75,6 +76,28 @@ export function goOnText(n: number): string {
   return `To go on from step ${n}: fix the screen yourself with sap_act, then sap_replay with "from":${n} (the run's variables are kept). Or let the replay fix that one step: "from":${n},"repair":{"why":"what changed","actions":[...],"place":"before|instead|after"} (at most 4 actions as sap_act takes them; after: the recorded action already ran), or "repair":{"why":"...","capture":{"var":"order","from":"status","pattern":"Order (\\\\d+)"}} for a number SAP makes anew. A repair may not write what the step does not, leave the transaction, or type a value neither recorded nor on the screen; the recorded checks still judge the step. The answer proposes a changed test; nothing is saved. Do not replay to retry a failed write: check in SAP first whether the document was created.`;
 }
 
+/**
+ * What a failed replay's answer offers after it: to resume or repair (goOnText) only where that cannot send a write again
+ * or get around the guard. A step that may have written is verified, never sent again; one that led where it was
+ * recorded to and failed its checks (a new number) is judged again with a capture, as a verify would only repeat the same
+ * checks; a refusal of the guard is not worked around; a step this version cannot replay is done by hand, and the run
+ * goes on after it. `wrote`: the earlier steps of the run that may have written, which a run from the start sends again.
+ */
+export function nextText(failed: StepResult, recorded?: Step, wrote: number[] = []): string {
+  const n = failed.n;
+  const earlier = wrote.length ? ` Step ${wrote.join(", ")} may have written: never replay from the start before you have checked in SAP, it could save twice.` : "";
+  if (failed.mayHaveWritten && failed.phase === "check") {
+    // A capture repair is for the write the step recorded (repair.ts repairRefusal), and sends nothing again.
+    const capture = recorded?.risk === "commit" ? ` For a number SAP made anew: sap_replay {"from":${n},"repair":{"why":"...","capture":{"var":"order","from":"status","pattern":"Order (\\\\d+)"}}} reads it on this screen, sends nothing again, and the steps after it use it. Else check` : " Check";
+    return `Step ${n} may have written: it led where it was recorded to, and its checks failed. Do not send it again.${capture} in SAP whether it saved, and change the test.${earlier}`;
+  }
+  if (failed.mayHaveWritten)
+    return `Step ${n} may have written: check in SAP whether it saved. If it did, put the session on the screen step ${n} led to and call sap_replay {"from":${n},"verify":true}; never "from":${n} alone.${earlier}`;
+  if (failed.phase === "refused") return `The guard refused step ${n}: change the test or leave that step to the person.${earlier}`;
+  if (recorded?.unmapped && !recorded.action) return `To go on: sap_replay with "from":${n + 1} once that part is done by hand.${earlier}`;
+  return `${goOnText(n)}${earlier}`;
+}
+
 /** Runs a call in the session's turn (server.ts): one call at a time per session. */
 /** Runs `f` in the session's turn (server.ts `serial`). `reads`: the call only reads the session. */
 export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>, options?: { reads?: boolean }) => Promise<CallToolResult>;
@@ -97,6 +120,13 @@ export const recordToolsOn = (env: Record<string, string | undefined> = process.
  */
 export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string, listed = true): RecordControls {
   const receipt = receiptWriter(state, policy.write);
+  /**
+   * Each recording's last replay on each session in this server: the variables it ended with, for a resume ("from")
+   * without "variables". By session, system and client: a resume never goes on with another session's values, its
+   * secrets least of all.
+   */
+  const kept = new Map<string, Record<string, string>>();
+  const keptKey = (info: SessionInfo, path: string) => JSON.stringify([info.id, info.system ?? "", info.client ?? "", path]);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
@@ -157,9 +187,9 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
       description: `Use before performing a task to record a regression test for sap_replay, or to manage recorded tests. Recordings include typed values.`,
       inputSchema: {
         op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. watch: record what the user does by hand (Web GUI, SAP GUI). Use help for operation examples.'),
-        name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
+        name: z.string().optional().describe("the recording's (start, watch, export, assert with accept, code with tidy) or the variable's (variable, capture)"),
         description: z.string().optional().describe("Purpose of the recording or variable."),
-        replace: z.boolean().optional().describe("start, export: write over a file of the same name"),
+        replace: z.boolean().optional().describe("start, watch, export: write over a file of the same name"),
         check: z.enum(["status", "field", "title", "transaction", "text", "visible", "editable", "checked", "statusType", "cell"]).optional(),
         id: z.string().optional().describe("Control ID for a control check or a capture."),
         row: z.union([z.number().int().min(0), z.record(z.string(), z.string())]).optional().describe('cell check: row number now, or its cells {"VBELN":"4711"}'),
@@ -308,19 +338,31 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         const name = a.name ?? last;
         if (!name) return fail('Give "name", the recording to replay (sap_record {"op":"list"} lists them).');
         const test = await recorder.load(name);
+        const path = recorder.pathOf(name);
         // The whole replay is one turn of the session: no other call acts in between.
         return serial(a.session, `sap_replay ${test.name}`, async (at) => {
-          const { driver } = await registry.session(at);
+          const { driver, info } = await registry.session(at);
+          const key = keptKey(info, path);
+          // A resume goes on with what the last run on this session ended with (inputs and captures), unless "variables" says otherwise.
+          const ended = a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length ? kept.get(key) : undefined;
+          // Only the test's own: the file may have changed since.
+          const resumed = ended && Object.fromEntries(Object.entries(ended).filter(([k]) => k in test.variables));
+          if (a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length && !resumed)
+            return fail(`"from" without "variables": this server keeps no earlier run of "${test.name}" on session ${info.id} (it restarted, or the run was on another session or system). Pass "variables" again, as the Variables line of that run lists them ({} for the recorded values).`);
+          const variables = a.variables ?? resumed;
           // A secret-named variable ("api_token") is *** in the ledger, from "variables" or the recording, as for the CLI's replay.
           const ledger = ledgerOf(driver);
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
-          ledger?.hide(a.variables ?? {});
-          const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
+          ledger?.hide(variables ?? {});
+          const r = await replay(driver, policy, test, { ...(variables ? { variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
           // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end. A verify run ends a PREPARED one.
-          await receipt(recorder.pathOf(name), test, r, { from: a.from, repair: a.repair, verify: a.verify }, writesOn(policy, driver.info));
+          await receipt(path, test, r, { from: a.from, repair: a.repair, verify: a.verify }, writesOn(policy, driver.info));
+          const real = realVariablesOf(r);
+          if (real && !r.aborted) kept.set(key, real);
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
-          const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${goOnText(failed.n)}` : ""}`;
+          const wrote = failed ? r.steps.filter((s) => s.mayHaveWritten && s.n !== failed.n).map((s) => s.n) : [];
+          const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${nextText(failed, test.steps[failed.n - 1], wrote)}` : ""}`;
           const out = a.format === "json" ? JSON.stringify({ ...r, text: said }) : said;
           // PREPARED is no error: the run did what writes off allow and hands the write over (never a pass either).
           return withData(r.passed || r.prepared ? text(out) : fail(out), structured ? replayData(r) : undefined);

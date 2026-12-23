@@ -48,7 +48,7 @@ The following commands support project setup, testing, and interactive use:
 | --- | --- | --- |
 | `init [--yes] [--force] [--dry-run]` | sets a project up: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients, `.gitignore` | [Writing tests](../guides/sdk-tests.md) |
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
-| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
+| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--trace always\|on-failure\|off] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `trace summary\|steps\|step <n> <file> [--json]` | reads a trace as text: its summary, one line per step, or one step with its screen | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
@@ -380,12 +380,12 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--session <ref>` | the session: number, id, system, transaction or surface, as in `sap_use`. Omitted: the first one found. An unavailable explicit target fails; list sessions and verify the intended id before retrying |
 | `--loose` | landing on another screen than recorded is a note, not a failure |
 | `--continue` | on a screen with a choice the recording does not have (availability control), press its neutral Continue and say so |
-| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped); on Fiori, close the popups and open the launchpad's home page |
+| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped); on Fiori, close the popups and open the launchpad's home page. A run with `--verify` or `--from` always stays |
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 | `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass. With several files, 0 only when the one that stops is the last |
-| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; its checks, or the success message it had when recorded, must show the save |
-| `--from <step>` | one file: start at this step, on the screen as it is. With `--verify`, the step the person did |
+| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet` |
+| `--from <step>` | one file: start at this step, on the screen as it is, with the `--var` values given (none are kept from the run before). With `--verify`, the step the person did |
 
 Under `SAP_WRITE=off`, or on a system `SAP_WRITE_SYSTEMS` leaves out, a step
 that may write is refused, and the run stops there, PREPARED, on that screen
@@ -395,7 +395,8 @@ result is saved for the [library](#library) page. A failed run also writes
 screen at the failure, expected and actual, the write setting on the session, and the next command to
 try. It goes next to the result (`replays/<name>-<hash>.error-context.md`); a
 later pass or PREPARED run removes it. When the failing step may have written, it
-says to check in SAP first, then to go on with `--from <step> --verify`. Guide:
+says to check in SAP first, then to go on with `--from <step> --verify`. Its commands
+carry the run's `--session` and `--var` values (a secret as `<value>`). Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export

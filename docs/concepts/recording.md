@@ -232,11 +232,17 @@ without named columns, a button in a table row, and steps recorded before this.
   an information popup with its Continue, any other with Cancel (F12).
   Where F12 is off, as in the ALV Details popup, it presses the popup's
   Cancel, Close or Close window toolbar button. It never presses a button of
-  a popup that asks a question, and never one the guard rates a write, with
-  writes on too. A popup it cannot close stops the run, with its title and
-  buttons.
+  a popup that asks a question. A popup it cannot close stops the run, with
+  its title and buttons.
   On Fiori the replay closes the popups that are open (Escape, else their
-  Cancel or Close). A first step `open` is then sent once, in the tab
+  Cancel or Close).
+  The rule for closing a popup is the one of the runner's
+  [reset](../reference/test-runner.md#reset): the guard rates each action as
+  with writes off, and one that may write is never sent, with writes on too,
+  as it would run unrecorded before step 1. The run then stops before step 1
+  and names the popup: close it in SAP, then replay again. That holds for an
+  information popup's Continue too, which can carry a save on.
+  A first step `open` is then sent once, in the tab
   reloaded at its address, so filters, tokens and apps the launchpad kept
   are gone. A recording that begins with another action holds only the name
   of its app: the replay reloads the tab at that app's first page, and stops

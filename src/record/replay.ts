@@ -59,7 +59,7 @@ export interface ReplayOptions {
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
    */
   verify?: boolean;
-  /** After a failure, leave the transaction with /n (default true). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
+  /** After a failure, leave the transaction with /n (default true; the CLI's --verify and --from do not). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
   onStep?: (r: StepResult) => void;
@@ -228,6 +228,14 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
     .join("");
   return new RegExp(`^${shape}$`).test(screen.status.text ?? "");
 }
+
+/**
+ * Can the step's own checks show that it saved (a verify run)? A check of the status bar, or a capture from it (the new
+ * document number): they differ between the screen before a save and the one after it. A title, transaction, field,
+ * visible, editable or text check, or a capture from the title or a field, can hold on both, and on the screen Back
+ * leads to.
+ */
+const savedProof = (step: Step): boolean => (step.capture ?? []).some((c) => c.from === "status") || (step.expect ?? []).some((c) => c.check === "status" || c.check === "statusType");
 
 /** A recorded text with its variables filled in; as written when one has no value. */
 function filled(recorded: string, vars: Record<string, string>): string {
@@ -566,7 +574,20 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
 
   /** A clean start: popups left open are closed, and the recording's first transaction is opened fresh. */
   const readNow = () => read(driver, options.pollMs);
-  /** Fiori: closes the popups open now, each with Escape, else with its Cancel or Close, through the guard. Stops at one that stays. */
+  /**
+   * An action that closes a popup left open, at a clean start or after a failure: never sent where the guard rates it a
+   * write with writes off, writes on too. It would run unrecorded, before step 1 (as the runner's reset rules it).
+   */
+  const closing = async (a: NormalizedAction) => {
+    const rated = await driver.assess(a, { writes: "off" });
+    if (rated.risk === "commit") {
+      const why = `it may write (${rated.reason}), and the replay start never sends such an action`;
+      refusedOn(driver, a, why, rated.risk);
+      throw new GuardRefusal(`refused: ${actionText(a)}: ${why}`);
+    }
+    return guarded(driver, policy, a);
+  };
+  /** Fiori: closes the popups open now, each with Escape, else with its Cancel or Close, through `closing`. Stops at one that stays. */
   const closeFioriPopups = async (at: ParsedScreen, say: (what: string) => void): Promise<ParsedScreen> => {
     let screen = at;
     for (let i = 0; i < MAX_DETOURS; i++) {
@@ -574,12 +595,17 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       if (!pop) break;
       const open = screen.windows.length;
       let how = "closed it with Escape";
-      await guarded(driver, policy, normalizeAction({ do: "key", key: "Escape" }));
+      const close = (a: NormalizedAction) =>
+        closing(a).catch((e: unknown) => {
+          if (e instanceof GuardRefusal) throw new Abort(`popup "${pop.title}" is open, and the replay could not close it: ${first(e)}. Close it in SAP, then run the replay again`);
+          throw e;
+        });
+      await close(normalizeAction({ do: "key", key: "Escape" }));
       screen = await readNow();
       const top = popupOf(screen);
       const button = top && screen.windows.length >= open ? screen.controls.find((c) => c.window === top.id && c.type === "button" && CLOSES.test(c.label.trim())) : undefined;
       if (button) {
-        await guarded(driver, policy, normalizeAction({ do: "press", id: button.id }));
+        await close(normalizeAction({ do: "press", id: button.id }));
         how = `pressed ${button.label}`;
         screen = await readNow();
       }
@@ -642,24 +668,15 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     // A popup left open blocks the command field: an Information popup is confirmed, any other is cancelled
     // (Cancel never saves; the /n that follows drops unsaved input, as every replay start does). Where Cancel is off
-    // (the ALV Details popup), its button that only closes it; never one that answers (cancelPopup). As in the runner's
-    // reset, none of these is sent where the guard rates it a write with writes off, writes on too: it would run
-    // unrecorded, before step 1.
-    const closing = async (a: NormalizedAction) => {
-      const rated = await driver.assess(a, { writes: "off" });
-      if (rated.risk === "commit") {
-        const why = `it may write (${rated.reason}), and the replay start never sends such an action`;
-        refusedOn(driver, a, why, rated.risk);
-        throw new GuardRefusal(`refused: ${actionText(a)}: ${why}`);
-      }
-      return guarded(driver, policy, a);
-    };
+    // (the ALV Details popup), its button that only closes it; never one that answers (cancelPopup). Each goes through
+    // `closing`: none is sent where the guard rates it a write with writes off (an Information popup's Continue can
+    // carry a save on).
     for (let i = 0; i < MAX_DETOURS && popupOf(screen); i++) {
       const d = detour(screen);
       const what = d?.what ?? "a popup";
       const stuck = (why: string) => new Abort(`${what} is open, and the replay could not close it: ${why}. Close it in SAP, then run the replay again`);
       if (d?.kind === "pass" && d.action) {
-        await guarded(driver, policy, d.action as NormalizedAction).catch((e: unknown) => {
+        await closing(d.action as NormalizedAction).catch((e: unknown) => {
           throw stuck(first(e));
         });
         (result.before ??= []).push(`${what} was open: ${d.answer}`);
@@ -876,14 +893,20 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           if (j > i + 1 && last && asRecorded(last, screen, vars)) judged = { ...step, ...(last.after ? { after: last.after } : {}) };
         }
         if (!r.failures.length) implicit(judged, screen, strict, r, vars);
-        // The step the person did: the screen it led to is no proof of a save (Back leads there too). A check of the
-        // step's own, or the success message the recording had, is.
-        if (byHand && !r.failures.length && !step.expect?.length && !step.capture?.length && !savedAsRecorded(judged, screen)) {
+        // The step the person did: the screen it led to is no proof of a save (Back leads there too), nor is a title,
+        // transaction, field, visible or editable check, or a capture from the title or a field, which holds there too,
+        // and on the PREPARED screen where a save does not change screens. A status check, a capture from the status
+        // bar, or the success message the recording had, is.
+        if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen)) {
           const was = judged.after?.status;
           r.failures.push(
-            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no check. Save it and verify again, or replay with writes on`,
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the status bar that would. Save it and verify again, or replay with writes on`,
           );
         }
+        // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.
+        const prior = test.steps[i - 1];
+        if (byHand && r.failures.length && prior && asRecorded(prior, screen, vars) && !asRecorded(judged, screen, vars))
+          r.failures.unshift('not saved yet: save it in SAP, then run --verify again ("verify" in sap_replay)');
       } else if (!repair) {
         screen = await readNow();
         const whole = await undamaged(driver, screen, undefined, options.pollMs);
@@ -1002,6 +1025,9 @@ export function slowerNote(actMs: number | undefined, recordedMs: number | undef
 /** The variables of a replay's answer before its secrets were masked (`replay` finish): what `replayAll` carries on. */
 const realVariables = new WeakMap<ReplayResult, Record<string, string>>();
 
+/** The variables a replay ended with, secrets as they were (the answer has them as ***): what a resumed run goes on with. */
+export const realVariablesOf = (r: ReplayResult): Record<string, string> | undefined => realVariables.get(r);
+
 /**
  * A copy of `x` with each of `secrets` in its strings replaced by ***. As the ledger's mask: a secret shorter than
  * 3 characters is not looked for, or every "80" in the answer would go.
@@ -1034,7 +1060,7 @@ export function resultText(r: ReplayResult): string {
   if (r.aborted) lines.push(`Not run: ${r.aborted}.`);
   if (r.prepared)
     lines.push(
-      `Stopped before the write at step ${r.prepared.step}: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: ${r.prepared.press}. Once it is saved, verify the rest: replay from step ${r.prepared.step} with "verify" (CLI: --verify).`,
+      `Stopped before the write at step ${r.prepared.step}: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: ${r.prepared.press}. Once it is saved, verify the rest: replay from step ${r.prepared.step} with "verify" and the same variables (CLI: --verify).`,
     );
   if (r.from !== undefined) lines.push(`Resumed at step ${r.from}, on the screen as it was.`);
   for (const b of r.before ?? []) lines.push(`Before step 1: ${b}.`);

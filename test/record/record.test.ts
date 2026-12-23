@@ -803,6 +803,35 @@ describe("replay: windows the recording does not have", () => {
       }
     });
 
+  // Review of 0.9.0: the Information popup's Continue is the same rule. Its Enter over an edit screen can carry a save on.
+  for (const writes of [true, false])
+    test(`writes on, an Information popup's Continue the guard rates ${writes ? "a write (with writes off): refused, nothing sent before step 1 (guard)" : "navigate: pressed, the replay runs"}`, async () => {
+      const { test: t, sap } = await recordDisplay();
+      const d = sap.driver();
+      const assess = d.assess.bind(d);
+      const asked: string[] = [];
+      d.assess = async (a, o) => {
+        if (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[0]") asked.push(o?.writes ?? "");
+        return writes && a.do === "press" && o?.writes === "off" ? { risk: "commit", reason: "continues the save" } : assess(a, o);
+      };
+      sap.popups = [info];
+      sap.acts = [];
+      const r = await replay(d, policyFromEnv({ SAP_WRITE: "on" }), t);
+      expect(asked).toContain("off");
+      if (writes) {
+        expect(r.passed).toBe(false);
+        expect(r.aborted).toBe(
+          'popup "Information" (Consider the subsequent documents) is open, and the replay could not close it: refused: {"do":"press","id":"wnd[1]/tbar[0]/btn[0]"}: it may write (continues the save), and the replay start never sends such an action. Close it in SAP, then run the replay again',
+        );
+        expect(sap.acts).toEqual([]);
+        expect(sap.popups).toHaveLength(1);
+      } else {
+        expect(r.passed).toBe(true);
+        expect(sap.acts[0]).toEqual({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
+        expect(r.before).toEqual(['popup "Information" (Consider the subsequent documents) was open: pressed Continue (Enter)']);
+      }
+    });
+
   // Review of #308: key 12 taken, and SAP shows a second popup with the same title: key 12 again, as before.
   test("a replay start on two popups with the same title, key 12 taking one at a time: both cancelled, the replay runs", async () => {
     const { test: t, sap, policy } = await recordDisplay();

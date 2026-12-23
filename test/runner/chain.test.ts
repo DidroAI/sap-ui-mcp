@@ -92,9 +92,12 @@ describe("a chain", () => {
     const alone = { grep: /displays it/ };
     const missing = await run(chain(CREATE, DISPLAY), new FakeSap(), alone);
     expect(missing.statuses).toEqual(["failed"]);
-    expect(missing.tests[0]?.error?.message).toContain('Missing input "order". An earlier test of this chain gives it with output("order", value): run the whole chain, or give it with --var order=<value>.');
+    expect(missing.tests[0]?.error?.message).toBe('Missing input "order". If an earlier test of this chain gives it with output("order", value), run the whole chain; else give it with --var order=<value>.');
     const given = await run(chain(CREATE, DISPLAY), new FakeSap(), { ...alone, inputs: { order: "5000" } });
     expect(given.statuses).toEqual(["passed"]);
+    // Review of 0.9.0: the chain's first test has no earlier test to give it.
+    const first = await run(chain(DISPLAY, CREATE));
+    expect(first.tests[0]?.error?.message).toBe('Missing input "order".');
   });
 
   test("values stay inside their chain and their project; a nested describe is part of the chain", async () => {
@@ -182,7 +185,7 @@ describe("no test of a chain runs again once one may have written (guard)", () =
   test("a failure before any write says how to run the chain, not the test alone", async () => {
     const { tests } = await run(chain(`test("reads", async ({ sap }) => { await sap.okcode("/nZA03"); });`, `test("breaks", async ({ sap }) => { await sap.okcode("/nZA03"); throw new Error("no"); });`));
     const context = await readFile(tests[1]?.errorContext as string, "utf8");
-    expect(context).toContain("Run its chain again: `sap-ui-automation test a.sap.ts --grep 'order to display'`");
+    expect(context).toContain("Run its chain again: `sap-ui-automation test a.sap.ts --grep '^order to display( |$)'`");
     expect(context).not.toContain("breaks'`");
   });
 });

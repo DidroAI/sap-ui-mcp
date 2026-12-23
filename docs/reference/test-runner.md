@@ -61,7 +61,7 @@ in file order. Calling `test()` outside the runner throws: run the file with
 | `test.describe.skip(title, body)` | a group whose tests are skipped |
 | `test.describe.serial(title, body)` | a [chain](#chains): its tests pass values on, and the rest does not run after a failure |
 | `test.beforeEach(fn)` | runs before each test of this file or describe, with the test's fixtures. Outer ones first |
-| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout. An error in it fails a test that passed |
+| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout, and not after a `prepared` test, whose screen is left for the person. An error in it fails a test that passed |
 | `test.use(options)` | [`use` options](#use) for the tests of this file or describe, over the config's and the project's |
 | `test.setTimeout(ms)` | inside a test: its timeout, counted from its start. Elsewhere: the timeout of this file's or describe's tests |
 | `test.info()` | the running test's [`info`](#fixtures). Throws outside a test |
@@ -229,9 +229,15 @@ session is dropped.**
   Close or Close window toolbar button, but no button of a popup that asks a question. A popup still
   open after that fails the test, with its title and buttons.
 - If `/n` does not leave the transaction, such as when SAP asks whether to drop the input, the test fails and does not run.
-- Its actions go through the guard, and one that may write is refused, with writes on too.
-- It also drops what a `prepared` test left on the screen for the person to save: run such a
-  test alone.
+- Its actions go through the guard, which rates each as with writes off: one that may write is never sent, with
+  writes on too, as it would run outside the test. A replay's clean start follows the same rule
+  ([recording](../concepts/recording.md)); it also confirms a plain information popup, but only a Continue the guard
+  rates no write.
+- After a `prepared` test the run sends nothing more on its session: no reset, no later test
+  that may use that session (another surface, system or client does not), no afterEach hook.
+  Those tests are `skipped`, with the reason `not run: "<title>" is PREPARED and its screen is left
+  for the person`, in the list, its summary, JUnit and `results.json`. Not with `--until-write`,
+  where nobody saves (CI): the later tests run, and the next reset drops the input.
 - It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in
   the trace or the lock. That holds for a reset cut off by the test's timeout too.
 - SAP GUI and Web GUI only. Fiori and Web Dynpro have no `/n`: a test starts on the page that is open.
@@ -267,7 +273,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
-| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)) |
+| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Its session is not held for the person: the later tests run, and their reset drops its input (CI, where nobody saves). Without this flag they are skipped ([Reset](#reset)) |
 
 A flag's value may also follow `=`: `--grep=order`. An unknown flag is an error that prints
 the usage; a flag without its value, or a `--var` without `=`, is an error that says so.
