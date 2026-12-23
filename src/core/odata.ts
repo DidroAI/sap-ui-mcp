@@ -61,6 +61,8 @@ export interface ODataMetadata {
   imports: Set<string>;
   /** Functions and actions (bound or not), by their name without namespace. */
   operations: Set<string>;
+  /** The key properties of its entity types: masking hides a key written without its name when one is listed. */
+  keys: Set<string>;
 }
 
 /** What a read gives back: JSON data, a number ($count), a text ($value) or the service's $metadata (XML). */
@@ -71,14 +73,20 @@ export type ODataAssessment =
   /** `metadata`: refused only because the service's $metadata is not known yet; read it, then assess again. */
   | { read: false; reason: string; metadata?: true };
 
-/** SAP Gateway's service roots: OData V2 and V4. */
-const ROOT = /^\/sap\/opu\/odata4?\//i;
+/**
+ * SAP Gateway's service roots, the service alone: V2 /sap/opu/odata/<namespace>/<service>, V4
+ * /sap/opu/odata4/<namespace>/<group or binding>/<repository>/<namespace>/<service>/<version>. A longer "root" would
+ * end in a name the $metadata checks do not see (a function import).
+ */
+const ROOT = /^\/sap\/opu\/(?:odata(?:\/[^/]+){2}|odata4(?:\/[^/]+){6})$/i;
 /** What a service root is written with ("/sap/opu/odata/sap/API_SALES_ORDER_SRV;v=0002"): no escape, no blank. */
 const ROOT_CHARS = /^[A-Za-z0-9_/;=.-]*$/;
 /** An OData simple identifier. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The query options a read takes: OData's own for reading, SAP's client and language, and SAP's V2 search. */
-const QUERY = new Set(["$filter", "$select", "$expand", "$orderby", "$top", "$skip", "$skiptoken", "$inlinecount", "$count", "$search", "$apply", "$format", "sap-client", "sap-language", "search"]);
+const QUERY = new Set(["$filter", "$select", "$expand", "$orderby", "$top", "$skip", "$search", "$apply", "$format", "sap-client", "sap-language", "search"]);
+/** What SAP gives beside the data, which get() does not return: a count, the next page's address. */
+const BESIDE = new Set(["$inlinecount", "$count", "$skiptoken"]);
 
 /** A query value as text: strings, numbers and booleans only. */
 function queryValue(name: string, v: unknown): string {
@@ -171,7 +179,7 @@ export function parseMetadata(xml: string): ODataMetadata | undefined {
   if (!/<(?:\w+:)?Edmx\b/.test(xml) || !/<(?:\w+:)?EntityContainer\b/.test(xml)) return undefined;
   // No part of the pattern crosses a "<": each try ends at the next tag, so a long $metadata cannot make it slow.
   const names = (tags: string) => new Set([...xml.matchAll(new RegExp(`<(?:\\w+:)?(?:${tags})\\b[^<>]*?\\sName="([^"<>]+)"`, "g"))].map((m) => m[1] as string));
-  return { sets: names("EntitySet|Singleton"), imports: names("FunctionImport|ActionImport"), operations: names("Function|Action") };
+  return { sets: names("EntitySet|Singleton"), imports: names("FunctionImport|ActionImport"), operations: names("Function|Action"), keys: names("PropertyRef") };
 }
 
 /** A segment's name and whether a key follows it: "A_SalesOrder('4711')" is A_SalesOrder; undefined when it is no name with an optional key. */
@@ -195,12 +203,19 @@ export function assessOData(req: ODataRequest, meta?: ODataMetadata): ODataAsses
   if (req.extra.length) return no(`no ${req.extra.join(" or ")} may be given: a header can make a GET run as another method, a body can carry a change`);
   // As SAP names a root: an escape could hide a path (%2F) or a system alias (%3B) from the checks below.
   if (!ROOT_CHARS.test(req.service)) return no(`${req.service} holds a character a service root has not: write it as SAP names it, with letters, digits and _ - . / ; = only`);
-  if (!ROOT.test(`${req.service}/`) || req.service.split("/").slice(1).some((s) => s === "." || s === ".." || s === ""))
-    return no(`${req.service || "/"} is no OData service root: it must start with /sap/opu/odata/ or /sap/opu/odata4/ (SAP Gateway), as other SAP addresses can run code on a GET`);
+  // Its shape without matrix parameters: "/sap/opu/odata/sap/X_SRV;v=2/Fn" has three segments below /sap/opu/odata/.
+  if (!ROOT.test(req.service.replace(/;[^/]*/g, "")) || req.service.split("/").slice(1).some((s) => s === "." || s === ".." || s === ""))
+    return no(
+      `${req.service || "/"} is no OData service root: give SAP Gateway's root alone, /sap/opu/odata/<namespace>/<service> or /sap/opu/odata4/<namespace>/<group>/<repository>/<namespace>/<service>/<version>, and what to read in get() (other SAP addresses can run code on a GET)`,
+    );
   const alias = req.matrix.find((m) => !/^v=\w+$/i.test(m));
   if (alias) return no(`;${alias} in the service root names a system alias or an option the guard cannot check: give the root without it (;v= for a version is fine)`);
   if (req.segments.some((s) => s.toLowerCase() === "$batch")) return no("$batch is sent as one multipart request that can hold change sets: read with one get() per request instead");
   for (const [k, v] of req.query) {
+    if (BESIDE.has(k.toLowerCase())) {
+      const set = req.segments[0] && segmentName(req.segments[0]);
+      return no(`${k} is not read here: get() gives the data alone. Read "${set || "<entity set>"}/$count", and page with $top and $skip`);
+    }
     if (!QUERY.has(k.toLowerCase())) return no(`the query option ${k} is not one a read takes (${[...QUERY].join(", ")}): a custom option can be a function's parameter or a method override`);
     if (k.toLowerCase() === "$format" && !/^(?:json|application\/json)\b/i.test(v)) return no(`$format=${v}: only JSON answers are read; leave $format out`);
   }

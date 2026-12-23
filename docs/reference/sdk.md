@@ -277,7 +277,7 @@ for SDK scripts only: no MCP tool offers it, and a workflow the server runs may 
 | Member | Returns | Does |
 | --- | --- | --- |
 | `service` | string | the service root, as given |
-| `get(resource, query?)` | `Promise<any>` | one GET below the service. `resource` is an entity set (`"A_SalesOrder"`, gives an array), an entity (`"A_SalesOrder('4711')"`, gives an object), its navigation or a property, `".../$count"` (a number), `".../$value"` (a text) or `"$metadata"` (its XML). `query` holds the read options: `$filter`, `$select`, `$expand`, `$orderby`, `$top`, `$skip`, `$skiptoken`, `$inlinecount`, `$count`, `$search`, `$apply`, `$format` (JSON only), `sap-language`, `search`. Throws `Refused` when the guard says no, and an `Error` with SAP's message when SAP answers with an error (a 404 for an entity that does not exist) or a logon page |
+| `get(resource, query?)` | `Promise<any>` | one GET below the service. `resource` is an entity set (`"A_SalesOrder"`, gives an array), an entity (`"A_SalesOrder('4711')"`, gives an object), its navigation or a property, `".../$count"` (a number), `".../$value"` (a text) or `"$metadata"` (its XML). `query` holds the read options: `$filter`, `$select`, `$expand`, `$orderby`, `$top`, `$skip`, `$search`, `$apply`, `$format` (JSON only), `sap-language`, `search`. `$inlinecount`, `$count` and `$skiptoken` are refused, as `get` gives the data alone: read `".../$count"`. Throws `Refused` when the guard says no, and an `Error` with SAP's message when SAP answers with an error (a 404 for an entity that does not exist) or a logon page |
 
 ```ts
 import { expect, type Sap } from "sap-ui-automation";
@@ -294,8 +294,10 @@ The guard ([Safety model](../concepts/safety.md#odata-reads)) lets a request run
 reads, with `write: "on"` or `"off"`:
 
 - the method is GET. A request that asks for another method, a header or a body is refused;
-- the address is below `/sap/opu/odata/` or `/sap/opu/odata4/`, at the tab's own origin, in the
-  session's client (`sap-client` is added when you give none). A system alias (`;o=`) is refused;
+- the service is a SAP Gateway root, the service alone: `/sap/opu/odata/<namespace>/<service>` or
+  `/sap/opu/odata4/<namespace>/<group>/<repository>/<namespace>/<service>/<version>`, at the tab's own
+  origin, in the session's client (`sap-client` is added when you give none). A system alias (`;o=`)
+  is refused, and so is a tab that shows SAP's logon page;
 - it starts with an entity set or singleton that the service's `$metadata` names. The first read
   of an `OData` object reads `$metadata` once. Function and action imports are refused, also those
   SAP calls with GET, and so are bound operations, `$batch` and query options not listed above;
@@ -303,13 +305,16 @@ reads, with `write: "on"` or `"off"`:
   service is no transaction.
 
 Each request, the `$metadata` read and each refusal is one line in the ledger (`odata GET ...`,
-rated a read). With `SAP_MASK_FIELDS`, a listed property reads `[masked]` in the answer, and its
-value is hidden in the ledger and in error messages. A property counts as a column: `NetAmount`
-is listed by `Net Amount`, `Netwr` by `VBAK-NETWR`.
+rated a read). With `SAP_MASK_FIELDS`, a listed property reads `[masked]` in the answer. In the
+ledger and in error messages its value is hidden where the address names it (`$filter`, a key, an
+option), and every key is hidden when one of the service's key properties is listed. A `$apply` or
+`$compute` that names a listed property is refused: it could give the value under another name. A
+property counts as a column: `NetAmount` is listed by `Net Amount`, `Netwr` by `VBAK-NETWR`.
 
 Limits: one page of results, as SAP sends it for one request (`$top` and `$skip` page through);
 `$value` reads text, not media; requests are not in the trace; Web Dynpro and SAP GUI sessions
-cannot read OData. A GET runs whatever the service's own code does on a read: SAP's services only
+cannot read OData. A logon that expired gives SAP's 401 as an `Error`; through the extension
+(`SAP_BROWSER=extension`), Chrome may show its password prompt in the tab instead. A GET runs whatever the service's own code does on a read: SAP's services only
 read there, a custom one is not checked. On a hub (front-end) system the service may read from the
 back-end system its alias names; `allowSystems` is checked against the session's system.
 

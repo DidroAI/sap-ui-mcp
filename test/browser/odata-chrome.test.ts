@@ -42,6 +42,8 @@ function sap() {
       if (u.pathname === "/sap/opu/odata/sap/ZSALES_SRV/$metadata") return new Response(V2_METADATA, { headers: { "content-type": "application/xml" } });
       if (u.pathname === "/sap/opu/odata/sap/ZSALES_SRV/SalesOrders") return Response.json({ d: { results: [{ OrderId: "5000" }] } });
       if (u.pathname === "/sap/opu/odata/sap/ZSALES_SRV/Logon") return new Response(null, { status: 302, headers: { location: "/sap/bc/logon" } });
+      // As SAP answers an expired logon: 401 with a Basic challenge, for which Chrome would hold the request for a password prompt.
+      if (u.pathname === "/sap/opu/odata/sap/ZSALES_SRV/Expired") return new Response("<html>Logon</html>", { status: 401, headers: { "www-authenticate": 'Basic realm="SAP NetWeaver Application Server [SBX/100]"', "content-type": "text/html" } });
       if (u.pathname === "/sap/opu/odata/sap/ZSALES_SRV/Slow") return new Promise((r) => setTimeout(() => r(Response.json({ d: {} })), 2000));
       return new Response("not here", { status: 404 });
     },
@@ -83,6 +85,17 @@ describe.skipIf(!exe)("an OData read inside a real tab (SAP-49)", () => {
     await fresh(a);
     expect(await odataGetInTab(page, `${a.origin}/sap/opu/odata/sap/ZSALES_SRV/Logon`, "json", 5000)).toEqual({ redirect: true });
     expect(a.seen.map((s) => s.path)).toEqual(["/sap/opu/odata/sap/ZSALES_SRV/Logon"]);
+  });
+
+  test("SAP's 401 with a Basic challenge (an expired logon) comes back at once, with no password prompt", async () => {
+    await fresh(a);
+    const t0 = Date.now();
+    expect(await odataGetInTab(page, `${a.origin}/sap/opu/odata/sap/ZSALES_SRV/Expired?sap-client=100`, "json", 5000)).toMatchObject({ status: 401, body: "<html>Logon</html>" });
+    expect(Date.now() - t0).toBeLessThan(1800);
+    expect(a.seen.map((s) => [s.method, s.path, s.headers.authorization])).toEqual([["GET", "/sap/opu/odata/sap/ZSALES_SRV/Expired?sap-client=100", undefined]]);
+    // The next read of the tab still goes out with its logon.
+    expect(await odataGetInTab(page, `${a.origin}/sap/opu/odata/sap/ZSALES_SRV/SalesOrders`, "json", 5000)).toMatchObject({ status: 200 });
+    expect(a.seen.at(-1)?.headers.cookie).toBe("SAP_SESSIONID_SBX_100=tab-logon");
   });
 
   test("a URL of another origin than the tab's sends nothing", async () => {

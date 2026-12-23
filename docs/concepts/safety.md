@@ -229,11 +229,11 @@ and pressing Enter would pass none of the rules above.
 SDK scripts can read OData from a Web GUI or Fiori tab
 ([`sap.odata`](../reference/sdk.md#odata), experimental). No MCP tool
 offers it, and a workflow the server runs may not call it. A request runs
-only when it reads, with writes on or off and on any system: a GET below
-`/sap/opu/odata/` or `/sap/opu/odata4/`, at the tab's own origin and in the
-session's client, of an entity set or singleton the service's `$metadata`
-names (its navigation, a property, `$count`, `$value`), or `$metadata`
-itself. Refused: any other method, a header or a body, `$batch`, every
+only when it reads, with writes on or off and on any system: a GET of a SAP
+Gateway service root (`/sap/opu/odata/<namespace>/<service>`, or a V4 root
+below `/sap/opu/odata4/`), at the tab's own origin and in the session's
+client, of an entity set or singleton the service's `$metadata` names (its
+navigation, a property, `$count`, `$value`), or `$metadata` itself. Refused: any other method, a header or a body, `$batch`, every
 function and action import (also those SAP calls with GET), bound
 operations, query options a read does not take, and a system alias. The
 tab sends the request with the method fixed to GET and follows no

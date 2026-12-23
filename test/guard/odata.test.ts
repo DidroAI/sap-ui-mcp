@@ -46,14 +46,15 @@ describe("OData GET runs, with writes off and on (SAP-49)", () => {
     ["a property's raw value", { resource: "SalesOrders('4711')/Status/$value" }],
     ["the count", { resource: "SalesOrders/$count" }],
     ["the service metadata", { resource: "$metadata" }],
-    ["the read options", { resource: "SalesOrders", query: { $filter: "Status eq 'A'", $select: "OrderId", $expand: "Items", $orderby: "OrderId desc", $top: 5, $skip: 0, $inlinecount: "allpages", $format: "json", "sap-language": "EN" } }],
+    ["the read options", { resource: "SalesOrders", query: { $filter: "Status eq 'A'", $select: "OrderId", $expand: "Items", $orderby: "OrderId desc", $top: 5, $skip: 0, $format: "json", "sap-language": "EN" } }],
     ["a query in the resource", { resource: "SalesOrders?$top=2&$filter=Status%20eq%20'A'" }],
     ["a version in the root", { service: `${SERVICE};v=0002`, resource: "SalesOrders" }],
     ["the root with the tab's origin", { service: `${ORIGIN}${SERVICE}`, resource: "SalesOrders" }],
     ["the session's own client", { resource: "SalesOrders", query: { "sap-client": "100" } }],
     ["a V4 entity set", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001", resource: "SalesOrder('1')" }, V4],
     ["a V4 singleton", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001", resource: "Me" }, V4],
-    ["the V4 count, search and apply options", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001", resource: "SalesOrder", query: { $count: true, $search: "x", $apply: "groupby((SalesOrder))" } }, V4],
+    ["the V4 search and apply options", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001", resource: "SalesOrder", query: { $search: "x", $apply: "groupby((SalesOrder))" } }, V4],
+    ["a V2 root of another namespace, with a version", { service: "/sap/opu/odata/IWBEP/ZSALES_SRV;v=2", resource: "SalesOrders" }],
   ];
   for (const [setting, env] of Object.entries(SETTINGS))
     // A rest parameter: Bun takes a callback with more parameters than the row has values for one with a done callback.
@@ -118,6 +119,13 @@ describe("anything but a GET read is refused, with writes off and on (SAP-49)", 
     ["a root that leaves the service, its slashes escaped", { service: "/sap/opu/odata/x%2F..%2F..%2F..%2Fbc%2Fgui%2Fsap%2Fits%2Fwebgui", resource: "$metadata" }, /holds a character a service root has not/],
     ["a system alias, escaped", { service: "/sap/opu/odata/sap/ZSALES_SRV%3Bo%3DPRD", resource: "SalesOrders" }, /holds a character a service root has not/],
     ["a root with a space", { service: "/sap/opu/odata/sap/ZSALES SRV", resource: "SalesOrders" }, /holds a character a service root has not/],
+    // The root is the service alone: SAP Gateway's V2 root has two segments below /sap/opu/odata/, its V4 root six.
+    ["a function import as the root's last segment, its $metadata", { service: `${SERVICE}/CancelOrder`, resource: "$metadata" }, /is no OData service root: give SAP Gateway's root alone/],
+    ["a function import SAP calls with GET as the root's last segment", { service: `${SERVICE}/ReleaseOrder`, resource: "SalesOrders" }, /is no OData service root/],
+    ["a function import with a version in the root", { service: `${SERVICE};v=2/ReleaseOrder`, resource: "$metadata" }, /is no OData service root/],
+    ["a V4 action import as the root's last segment", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001/SubmitAllOrders", resource: "$metadata" }, /is no OData service root/, V4],
+    ["a V2 root without its service", { service: "/sap/opu/odata/sap", resource: "$metadata" }, /is no OData service root/],
+    ["a V4 root without its version", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales", resource: "$metadata" }, /is no OData service root/, V4],
     ["a path out of the service", { resource: "SalesOrders/../../../../bc/gui/sap/its/webgui" }, /\.\. is a qualified name/],
     ["a path out of the service, escaped", { resource: "SalesOrders/%2e%2e/%2E%2E/x" }, /\.\. is a qualified name/],
     ["an empty segment", { resource: "SalesOrders//Items" }, /no entity set, navigation or property name/],
@@ -127,6 +135,10 @@ describe("anything but a GET read is refused, with writes off and on (SAP-49)", 
     ["a count alone", { resource: "$count" }, /follows what it counts/],
     ["nothing below the root", { resource: "" }, /name what to read below the service/],
     ["an XML answer", { resource: "SalesOrders", query: { $format: "xml" } }, /only JSON answers are read/],
+    // get() gives the data alone: a count or a next page SAP sends beside it would be lost.
+    ["an inline count", { resource: "SalesOrders", query: { $inlinecount: "allpages" } }, /\$inlinecount is not read here: get\(\) gives the data alone\. Read "SalesOrders\/\$count", and page with \$top and \$skip/],
+    ["a V4 inline count", { service: "/sap/opu/odata4/sap/zsales/srvd/sap/zsales/0001", resource: "SalesOrder", query: { $count: true } }, /\$count is not read here/, V4],
+    ["a skip token", { resource: "SalesOrders?$skiptoken=10" }, /\$skiptoken is not read here/],
   ];
   for (const [setting, env] of Object.entries(SETTINGS))
     test.each(refused)(`${setting}: %s`, (...row) => {
@@ -195,6 +207,10 @@ describe("the systems, the origin and the client (SAP-49)", () => {
     expect(runs({ resource: "SalesOrders" }, { session: noUrl })).toMatchObject({ run: false, refused: expect.stringMatching(/address is not known/) });
   });
 
+  test("a tab on SAP's logon page is not read: nothing is sent before the user logs on", () => {
+    for (const env of Object.values(SETTINGS)) expect(runs({ resource: "$metadata" }, { env, session: { ...TAB, logon: true } })).toMatchObject({ run: false, refused: expect.stringMatching(/shows SAP's logon page: log on in the tab, then call again/) });
+  });
+
   test("the transaction lists do not apply: a service is no transaction", () => {
     expect(runs({ resource: "SalesOrders" }, { env: { SAP_ALLOW_TCODES: "VA03", SAP_BLOCK_TCODES: "SE16" }, session: { ...TAB, transaction: "SE16" } })).toEqual({ run: true });
   });
@@ -207,6 +223,10 @@ describe("the service's $metadata (SAP-49)", () => {
     expect([...V4.sets]).toEqual(["SalesOrder", "Me"]);
     expect([...V4.imports]).toEqual(["SubmitAllOrders", "TopOrders"]);
     expect([...V4.operations].sort()).toEqual(["GetTotal", "Release", "SubmitAll", "TopOrders"]);
+  });
+  test("names the key properties of its entity types", () => {
+    expect([...V2.keys]).toEqual(["OrderId", "ItemNo"]);
+    expect([...V4.keys]).toEqual(["SalesOrder"]);
   });
   test("a text that is no service metadata gives none: the read is refused", () => {
     expect(parseMetadata("<html><body>Logon</body></html>")).toBeUndefined();

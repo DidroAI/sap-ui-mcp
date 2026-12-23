@@ -505,23 +505,18 @@ export class Masker {
   /**
    * An OData address as a person reads it, with every value hidden in a part of it that names a listed property: a
    * segment with its key (`A_Employee(PersonnelNumber='1001',Salary=5000)`), a query option's value (`Salary gt 5000`,
-   * `5000 lt Salary`, `substringof('5000', Salary)`, `Salary in (5000, 6000)`); then every learned value. A value
-   * compared with the listed property is learned. A key written without its name (`A_Employee('1001')`) is hidden only
-   * once its value was learned.
+   * `5000 lt Salary`, `substringof('5000', Salary)`, `Salary in (5000, 6000)`), the whole value of an option named as a
+   * listed property (`?Salary=5000`); then every learned value. A value compared with the listed property is learned.
+   * `root`, the service root, given when a key property may be listed (sdk/odata.ts): below it every value of the path
+   * is hidden, a key written without its name (`A_Employee('1001')`) too.
    */
-  odataPath(path: string): string {
+  odataPath(path: string, root?: string): string {
     if (!this.on) return path;
-    const decoded = (s: string) => {
-      try {
-        return decodeURIComponent(s);
-      } catch {
-        return s;
-      }
-    };
+    const decoded = decodedPart;
     const listed = (t: OdataToken | undefined) => t?.kind === "name" && this.listedColumn(t.text, t.text);
-    const part = (raw: string) => {
+    const part = (raw: string, all = false) => {
       const tokens = odataTokens(decoded(raw));
-      if (!tokens.some(listed)) return tokens.map((t) => t.text).join("");
+      if (!all && !tokens.some(listed)) return tokens.map((t) => t.text).join("");
       // A value compared with a listed property, either side ("Salary gt 5000", "5000 lt Salary", "Salary=5000"), is learned.
       const words = tokens.filter((t) => t.kind !== "blank");
       words.forEach((t, i) => {
@@ -535,9 +530,51 @@ export class Masker {
     };
     // Each segment of the path (its key) and each query option's value on its own: "$filter=" names an option, no property.
     const at = path.indexOf("?");
-    const segments = (at < 0 ? path : path.slice(0, at)).split("/").map(part);
-    const options = at < 0 ? [] : path.slice(at + 1).split("&").map((kv) => (kv.includes("=") ? `${decoded(kv.slice(0, kv.indexOf("=")))}=${part(kv.slice(kv.indexOf("=") + 1))}` : decoded(kv)));
+    const p = at < 0 ? path : path.slice(0, at);
+    const below = root !== undefined && p.startsWith(`${root}/`) ? root.length : -1;
+    const segments = below < 0 ? p.split("/").map((s) => part(s)) : [...p.slice(0, below).split("/").map((s) => part(s)), ...p.slice(below + 1).split("/").map((s) => part(s, true))];
+    const option = (kv: string) => {
+      if (!kv.includes("=")) return decoded(kv);
+      const k = decoded(kv.slice(0, kv.indexOf("=")));
+      const v = kv.slice(kv.indexOf("=") + 1);
+      // An option named as a listed property (a filter taken for an option, a function's parameter): its whole value.
+      if (!this.listedColumn(k, k)) return `${k}=${part(v)}`;
+      this.learn(unquoted(decoded(v)));
+      return `${k}=${MASKED}`;
+    };
+    const options = at < 0 ? [] : path.slice(at + 1).split("&").map(option);
     return this.hideLearned(`${segments.join("/")}${at < 0 ? "" : `?${options.join("&")}`}`);
+  }
+
+  /** The values written in an OData path below its service root (its keys): what `hiding` hides in a text about it. */
+  odataValues(path: string, root: string): string[] {
+    const at = path.indexOf("?");
+    const p = at < 0 ? path : path.slice(0, at);
+    if (!this.on || !p.startsWith(`${root}/`)) return [];
+    const values = p.slice(root.length + 1).split("/").flatMap((s) => odataTokens(decodedPart(s)).filter((t) => t.kind === "string" || t.kind === "number"));
+    return values.map((t) => unquoted(t.text));
+  }
+
+  /** `text` with each of `values` hidden where it stands as a whole word, as a learned value is, without learning it. */
+  hiding(text: string, values: readonly string[]): string {
+    if (!this.on || !values.length) return text;
+    const once = new Masker(this.entries);
+    for (const v of values) once.learn(v);
+    return once.hideLearned(text);
+  }
+
+  /**
+   * Why an OData query could give a listed property's value under another name, or undefined: a $apply or $compute
+   * (also one inside $expand) that names a listed property, as `aggregate(Salary with max as Pay)` does.
+   */
+  odataRenames(query: [string, string][]): string | undefined {
+    if (!this.on) return undefined;
+    for (const [k, v] of query) {
+      if (!/^\$(?:apply|compute)$/i.test(k) && !/\$(?:apply|compute)\b/i.test(v)) continue;
+      const name = odataTokens(v).find((t) => t.kind === "name" && this.listedColumn(t.text, t.text));
+      if (name) return `${k} names ${name.text}, which SAP_MASK_FIELDS lists: SAP could give its value under another name. Leave it out of $apply and $compute`;
+    }
+    return undefined;
   }
 
   /**
@@ -1078,6 +1115,14 @@ const COMPARE = new Set(["eq", "ne", "gt", "ge", "lt", "le"]);
 interface OdataToken {
   kind: "string" | "number" | "name" | "blank" | "other";
   text: string;
+}
+/** A part of an address, decoded; as written when it does not decode. */
+function decodedPart(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 const unquoted = (v: string) => (v.startsWith("'") ? v.slice(1, v.endsWith("'") && v.length > 1 ? -1 : undefined).replaceAll("''", "'") : v);
 /**

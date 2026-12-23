@@ -848,6 +848,7 @@ export function decideOData(policy: Policy, s: Partial<SessionInfo>, req: ODataR
   const notRead = (a: ODataAssessment) => `${a.reason}. OData reads are GET only, with writes on or off.`;
   if (!assessment.read && !assessment.metadata) return no(notRead(assessment));
   if (s.surface !== "webgui" && s.surface !== "fiori") return no(`OData is read through a Web GUI or Fiori tab, and this session is ${s.surface ?? "neither"}: connect to such a tab of the same system`);
+  if (s.logon) return no("the tab shows SAP's logon page: log on in the tab, then call again");
   const system = systemRefusal(policy, s);
   if (system) return no(system);
   const tab = originOf(s);

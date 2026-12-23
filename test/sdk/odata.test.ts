@@ -26,7 +26,11 @@ afterEach(() => resetMasker());
 const ORIGIN = "https://sap.example.com";
 const SERVICE = "/sap/opu/odata/sap/ZSALES_SRV";
 const HR = "/sap/opu/odata/sap/ZHR_SRV";
-const HR_METADATA = V2_METADATA.replace('<EntitySet Name="Items"', '<EntitySet Name="Employees" EntityType="ZSALES_SRV.Item"/><EntitySet Name="Items"');
+/** The sales service with employees, keyed by their personnel number. */
+const HR_METADATA = V2_METADATA.replace("<EntityContainer", '<EntityType Name="Employee"><Key><PropertyRef Name="PersonnelNumber"/></Key><Property Name="PersonnelNumber" Type="Edm.String"/></EntityType><EntityContainer').replace(
+  '<EntitySet Name="Items"',
+  '<EntitySet Name="Employees" EntityType="ZSALES_SRV.Employee"/><EntitySet Name="Items"',
+);
 const json = (status: number, body: unknown): ODataAnswer => ({ status, statusText: status === 200 ? "OK" : "Not Found", type: "application/json", body: JSON.stringify(body) });
 
 /** FakeSap's Web GUI tab with a synthetic OData service over its orders, at ORIGIN, in client 100. */
@@ -53,6 +57,10 @@ class ODataSap extends FakeSap {
     const path = decodeURIComponent(u.pathname);
     if (path === `${SERVICE}/$metadata`) return { status: 200, statusText: "OK", type: "application/xml", body: V2_METADATA };
     if (path === `${HR}/$metadata`) return { status: 200, statusText: "OK", type: "application/xml", body: HR_METADATA };
+    // As SAP Gateway answers a service it does not have, and one the user may not read.
+    if (path === "/sap/opu/odata/sap/ZSALE_SRV/$metadata") return json(404, { error: { code: "/IWFND/MED/170", message: { lang: "en", value: "No service found for namespace 'sap', name 'ZSALE_SRV', version '0001'" } } });
+    if (path === "/sap/opu/odata/sap/ZSECRET_SRV/$metadata") return { ...json(403, { error: { code: "/IWFND/CM_CONSUMER/101", message: { lang: "en", value: "No authorization to access service 'ZSECRET_SRV'" } } }), statusText: "Forbidden" };
+    if (path === `${HR}/Employees` && u.searchParams.has("$apply")) return json(200, { d: { results: [{ PersonnelNumber: "1001", Pay: 85000 }] } });
     const row = (n: string) => {
       const o = this.orders.get(n);
       return o && { __metadata: { uri: `${ORIGIN}${SERVICE}/SalesOrders('${n}')` }, OrderId: n, Customer: o.customer, Quantity: o.quantity };
@@ -149,10 +157,45 @@ describe("sap.odata reads from the tab (SAP-49)", () => {
     const moved = await so.get("SalesOrders").catch((x: unknown) => x as Error);
     bunExpect(moved).toBeInstanceOf(Refused);
     bunExpect((moved as Error).message).toMatch(/the tab is at https:\/\/idp\.example\.com now, not at the origin judged\. Nothing was sent/);
+    // SAP's answer to an expired logon: the tab gets it, as Chrome's password prompt is cancelled (browser/odata.ts).
+    fake.instead = { status: 401, statusText: "Unauthorized", type: "text/html", body: "<html>Logon</html>" };
+    await bunExpect(so.get("SalesOrders")).rejects.toThrow(/SAP answered 401 Unauthorized\. Log on in the tab, then call again/);
     fake.instead = { error: "no answer within 30000 ms" };
     await bunExpect(so.get("SalesOrders")).rejects.toThrow(/no answer from SAP \(no answer within 30000 ms\)/);
     fake.instead = { status: 200, type: "application/json", body: "x".repeat(10), cut: true };
     await bunExpect(so.get("SalesOrders")).rejects.toThrow(/larger than 10 MB: narrow it with \$top, \$select or \$filter/);
+    await sap.close();
+  });
+
+  test("the first read's $metadata: SAP's error, a redirect or a logon page is an Error that says so, not a refusal", async () => {
+    const fake = new ODataSap();
+    const sap = await connect({ surfaces: [fake] });
+    const said = (p: Promise<unknown>) => p.then(() => new Error("no error"), (x: unknown) => x as Error);
+    const unknown = await said(sap.odata("/sap/opu/odata/sap/ZSALE_SRV").get("SalesOrders('1')"));
+    bunExpect(unknown).not.toBeInstanceOf(Refused);
+    bunExpect(unknown.message).toBe("odata GET /sap/opu/odata/sap/ZSALE_SRV/$metadata?sap-client=100: SAP answered 404 Not Found: No service found for namespace 'sap', name 'ZSALE_SRV', version '0001'.");
+    const forbidden = await said(sap.odata("/sap/opu/odata/sap/ZSECRET_SRV").get("SalesOrders"));
+    bunExpect(forbidden).not.toBeInstanceOf(Refused);
+    bunExpect(forbidden.message).toBe("odata GET /sap/opu/odata/sap/ZSECRET_SRV/$metadata?sap-client=100: SAP answered 403 Forbidden: No authorization to access service 'ZSECRET_SRV'.");
+    const answers: [ODataAnswer, RegExp][] = [
+      [{ redirect: true }, /\$metadata\?sap-client=100: SAP answered with a redirect, often to its logon page: log on in the tab, then call again/],
+      [{ status: 200, statusText: "OK", type: "text/html", body: "<html>Logon</html>" }, /\$metadata\?sap-client=100: SAP answered with a web page, not OData \(a logon page\?\)/],
+      [{ status: 401, statusText: "Unauthorized", type: "text/html", body: "<html>Logon</html>" }, /\$metadata\?sap-client=100: SAP answered 401 Unauthorized\. Log on in the tab, then call again/],
+    ];
+    for (const [answer, why] of answers) {
+      fake.instead = answer;
+      // The first read of a service, and a read of $metadata itself: neither hands a logon page back as metadata.
+      for (const e of [await said(sap.odata(SERVICE).get("SalesOrders")), await said(sap.odata(SERVICE).get("$metadata"))]) {
+        bunExpect(e).not.toBeInstanceOf(Refused);
+        bunExpect(e.message).toMatch(why);
+      }
+    }
+    // A $metadata cut at the most taken is not read in part: what it names after the cut (an action) would be missed.
+    fake.instead = { status: 200, statusText: "OK", type: "application/xml", body: V2_METADATA, cut: true };
+    bunExpect((await said(sap.odata(SERVICE).get("SalesOrders"))).message).toMatch(/\$metadata\?sap-client=100: the service's \$metadata is larger than 10 MB, so what a request names cannot be checked/);
+    bunExpect(fake.calls.at(-1)?.url).toContain("/$metadata");
+    fake.instead = { status: 200, statusText: "OK", type: "application/xml", body: "<nothing/>" };
+    bunExpect((await said(sap.odata(SERVICE).get("SalesOrders"))).message).toBe("odata GET /sap/opu/odata/sap/ZSALES_SRV/$metadata?sap-client=100: SAP's answer is no OData $metadata: check the service root.");
     await sap.close();
   });
 
@@ -182,6 +225,9 @@ describe("what is not a GET read never reaches the tab, with writes off and on (
     ["another origin", (so) => new OData((so as unknown as { host: ConstructorParameters<typeof OData>[0] }).host, `https://other.example.com${SERVICE}`).get("SalesOrders")],
     ["a system alias", (so) => new OData((so as unknown as { host: ConstructorParameters<typeof OData>[0] }).host, `${SERVICE};o=PRD`).get("SalesOrders")],
     ["Web GUI's address with a function code", (so) => new OData((so as unknown as { host: ConstructorParameters<typeof OData>[0] }).host, "/sap/bc/gui/sap/its/webgui").get("x?~okcode=SAVE")],
+    // A function import as the root's last segment: not even the first read's $metadata is sent.
+    ["a function import SAP calls with GET as the root's last segment", (so) => new OData((so as unknown as { host: ConstructorParameters<typeof OData>[0] }).host, `${SERVICE}/ReleaseOrder`).get("SalesOrders")],
+    ["the $metadata of a function import as the root's last segment", (so) => new OData((so as unknown as { host: ConstructorParameters<typeof OData>[0] }).host, `${SERVICE}/CancelOrder`).get("$metadata")],
   ];
   /** Refused once the service's $metadata says what they name: only that GET is sent. */
   const named: [string, string][] = [
@@ -295,6 +341,80 @@ describe("the ledger and masking (SAP-49)", () => {
     const ledger = JSON.stringify(entries);
     for (const v of ["85000.00", "99000", "77000", "91000", "92000", "93000", "94000"]) bunExpect([v, ledger.includes(v), error.includes(v)]).toEqual([v, false, false]);
     bunExpect(entries.find((e) => String(e.action.url).includes("$filter"))?.action.url).toBe(`${HR}/Employees?$filter=AnnualSalary gt [masked]&sap-client=100`);
+    // No key property is listed: a key stays as written.
+    bunExpect(entries.map((e) => e.action.url)).toContain(`${HR}/Employees('1001')?sap-client=100`);
+  });
+
+  test("SAP_MASK_FIELDS listing a key property: a key written without its name is hidden in the ledger and in errors", async () => {
+    const fake = new ODataSap();
+    let employee: Record<string, unknown> = {};
+    const errors: string[] = [];
+    const entries = await withLedger(
+      fake,
+      "off",
+      async (sap) => {
+        // Refused before the service's $metadata is read: its keys are not known, so every key value is hidden.
+        errors.push(await (sap.odata(HR).get as (...a: unknown[]) => Promise<unknown>)("Employees('1001')", undefined, { method: "DELETE" }).then(() => "", (e: Error) => e.message));
+        const hr = sap.odata(HR);
+        employee = await hr.get("Employees('1001')");
+        errors.push(await hr.get("Employees('1003')").then(() => "", (e: Error) => e.message));
+      },
+      { SAP_MASK_FIELDS: "PersonnelNumber" },
+    );
+    bunExpect(employee).toMatchObject({ PersonnelNumber: "[masked]", Name: "Jane Roe" });
+    const all = `${JSON.stringify(entries)}${errors.join("\n")}`;
+    for (const v of ["1001", "1003"]) bunExpect([v, all.includes(v)]).toEqual([v, false]);
+    bunExpect(entries.map((e) => [e.outcome, e.action.url])).toEqual([
+      ["refused", `${HR}/Employees([masked])?sap-client=100`],
+      ["ran", `${HR}/$metadata?sap-client=100`],
+      ["ran", `${HR}/Employees([masked])?sap-client=100`],
+      ["ran", `${HR}/Employees([masked])?sap-client=100`],
+    ]);
+  });
+
+  test("SAP_MASK_FIELDS: a query option named as a listed property hides its value in the refusal and the ledger", async () => {
+    const fake = new ODataSap();
+    const errors: string[] = [];
+    const entries = await withLedger(
+      fake,
+      "off",
+      async (sap) => {
+        const hr = sap.odata(HR);
+        for (const ask of [() => hr.get("Employees", { AnnualSalary: 99000 }), () => hr.get("Employees?AnnualSalary=98000")]) {
+          const e = await ask().catch((x: unknown) => x as Error);
+          bunExpect(e).toBeInstanceOf(Refused);
+          errors.push((e as Error).message);
+        }
+      },
+      { SAP_MASK_FIELDS: "AnnualSalary" },
+    );
+    bunExpect(fake.calls).toEqual([]);
+    const all = `${JSON.stringify(entries)}${errors.join("\n")}`;
+    for (const v of ["99000", "98000"]) bunExpect([v, all.includes(v)]).toEqual([v, false]);
+    bunExpect(errors[0]).toMatch(/^odata GET \/sap\/opu\/odata\/sap\/ZHR_SRV\/Employees\?AnnualSalary=\[masked\]&sap-client=100: the query option AnnualSalary is not one a read takes/);
+  });
+
+  test("SAP_MASK_FIELDS: a $apply or $compute that names a listed property is refused, nothing sent; without the list it runs", async () => {
+    const apply = { $apply: "groupby((PersonnelNumber),aggregate(AnnualSalary with max as Pay))" };
+    const fake = new ODataSap();
+    const entries = await withLedger(
+      fake,
+      "off",
+      async (sap) => {
+        const hr = sap.odata(HR);
+        for (const query of [apply, { $expand: "Items($compute=AnnualSalary mul 1 as Pay)" }]) {
+          const e = await hr.get("Employees", query).catch((x: unknown) => x as Error);
+          bunExpect(e).toBeInstanceOf(Refused);
+          bunExpect((e as Error).message).toMatch(/: \$(?:apply|expand) names AnnualSalary, which SAP_MASK_FIELDS lists: SAP could give its value under another name\. Leave it out of \$apply and \$compute/);
+        }
+      },
+      { SAP_MASK_FIELDS: "Annual Salary" },
+    );
+    bunExpect(fake.calls).toEqual([]);
+    bunExpect(entries.map((e) => e.outcome)).toEqual(["refused", "refused"]);
+    const sap = await connect({ surfaces: [new ODataSap()] });
+    bunExpect(await sap.odata(HR).get("Employees", apply)).toEqual([{ PersonnelNumber: "1001", Pay: 85000 }]);
+    await sap.close();
   });
 
   test("without SAP_MASK_FIELDS the answer is as SAP gives it", async () => {

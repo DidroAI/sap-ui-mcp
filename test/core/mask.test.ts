@@ -836,6 +836,21 @@ describe("an OData address (SAP-49, sdk/odata.ts)", () => {
     expect(m().odataPath("/s/Field2s('A1')?$filter=Field2 eq 3&$skip=10")).toBe("/s/Field2s('A1')?$filter=Field2 eq 3&$skip=10");
     expect(m().odataPath("/s/E?$filter=AnnualSalary2 eq 5 and X12 eq 7")).toBe("/s/E?$filter=AnnualSalary2 eq 5 and X12 eq 7");
   });
+  test("a query option named as a listed property: its value hidden whole, and learned", () => {
+    const k = m();
+    expect(k.odataPath("/s/Employees?AnnualSalary=99000&Betrg=x%20y&$top=5&sap-client=100")).toBe("/s/Employees?AnnualSalary=[masked]&Betrg=[masked]&$top=5&sap-client=100");
+    expect(k.odataPath("/s/Other('99000')")).toBe("/s/Other('[masked]')");
+  });
+  test("keys: every value of the path is hidden, also a key written without its name; the query stays", () => {
+    expect(m().odataPath("/sap/opu/odata4/n/g/srvd/n/s/0001/Employees('1001')/Items(7)?$top=5&sap-client=100", "/sap/opu/odata4/n/g/srvd/n/s/0001")).toBe("/sap/opu/odata4/n/g/srvd/n/s/0001/Employees([masked])/Items([masked])?$top=5&sap-client=100");
+    expect(m().odataPath("/s/Employees('1001')?$top=5")).toBe("/s/Employees('1001')?$top=5");
+  });
+  test("a $apply or $compute that names a listed property could give its value under another name", () => {
+    expect(m().odataRenames([["$apply", "groupby((PersonnelNumber),aggregate(AnnualSalary with max as Pay))"]])).toMatch(/^\$apply names AnnualSalary, which SAP_MASK_FIELDS lists/);
+    expect(m().odataRenames([["$expand", "Items($select=Name;$compute=Betrg mul 2 as X)"]])).toMatch(/^\$expand names Betrg/);
+    expect(m().odataRenames([["$apply", "groupby((Name))"], ["$expand", "Items($select=AnnualSalary)"], ["$filter", "AnnualSalary gt 5"]])).toBeUndefined();
+    expect(new Masker(parseMaskFields("")).odataRenames([["$apply", "aggregate(AnnualSalary with max as Pay)"]])).toBeUndefined();
+  });
   test("a long hostile text takes one scan, not a slow pattern", () => {
     for (const text of ["'".repeat(50_000), "!".repeat(50_000), "AnnualSalary ".repeat(10_000), `AnnualSalary eq '${"''".repeat(25_000)}`]) {
       const t0 = performance.now();

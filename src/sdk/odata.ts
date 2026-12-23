@@ -82,33 +82,51 @@ export class OData {
     const req = normalizeOData({ service: this.service, resource, ...(query !== undefined ? { query } : {}), method: extra.method, headers: extra.headers, body: extra.body }, info);
     let assessed = assessOData(req, this.metadata);
     let verdict = decideOData(this.host.policy, info, req, assessed);
+    // With SAP_MASK_FIELDS, a $apply or $compute could give a listed property's value under a name no list holds.
+    const renames = masker().odataRenames(req.query);
+    if (renames && (verdict.run || verdict.metadata)) verdict = { run: false, refused: renames };
     // Only the service's $metadata is missing: read it (a read, through the guard and the ledger too), then judge again.
     if (verdict.metadata) {
-      const meta = await this.meta(driver, info, req);
-      assessed = typeof meta === "string" ? { read: false, reason: meta } : assessOData(req, meta);
+      assessed = assessOData(req, await this.meta(driver, info, req));
       verdict = decideOData(this.host.policy, info, req, assessed);
     }
     const answer = await this.send(driver, info, req, assessed, verdict);
     return this.value(req, assessed, answer) as T;
   }
 
-  /** The service's $metadata, or why it could not be read (asked again next time). */
-  private async meta(driver: Driver, info: SessionInfo, req: ODataRequest): Promise<ODataMetadata | string> {
+  /** The service's $metadata, read once; throws as a read does (SAP's error, a redirect, a logon page), asked again next time. */
+  private async meta(driver: Driver, info: SessionInfo, req: ODataRequest): Promise<ODataMetadata> {
     const m = metadataRequest(req);
     const assessed = assessOData(m);
-    const a = await this.send(driver, info, m, assessed, decideOData(this.host.policy, info, m, assessed));
-    if (a.status !== 200) return `the service's $metadata could not be read (SAP answered ${a.redirect ? "with a redirect, often to its logon page" : `${a.status ?? "nothing"}${a.statusText ? ` ${a.statusText}` : ""}`}), so what the request names cannot be checked`;
-    this.metadata = parseMetadata(a.body ?? "");
-    return this.metadata ?? "the service's $metadata is no OData metadata, so what the request names cannot be checked";
+    const xml = this.value(m, assessed, await this.send(driver, info, m, assessed, decideOData(this.host.policy, info, m, assessed))) as string;
+    this.metadata = parseMetadata(xml);
+    if (!this.metadata) {
+      const { shown, hide } = this.masking(m);
+      throw new Error(hide(`odata GET ${shown}: SAP's answer is no OData $metadata: check the service root.`));
+    }
+    return this.metadata;
+  }
+
+  /**
+   * How a request shows in the ledger and in errors, masked (core/mask.ts): its address (`odataPath`), and a text about
+   * it. Where a key property may be listed (one of the service's is, or its $metadata is not read yet), every value of
+   * the path below the root is hidden, a key written without its name too, also where a refusal or SAP repeats it.
+   */
+  private masking(req: ODataRequest): { shown: string; hide: (text: string) => string } {
+    const m = masker();
+    const keys = this.metadata?.keys;
+    const root = !keys || [...keys].some((k) => m.listedColumn(k, k)) ? req.service : undefined;
+    const values = root === undefined ? [] : m.odataValues(req.path, root);
+    return { shown: m.odataPath(req.path, root), hide: (text) => m.text(m.hiding(text, values)) };
   }
 
   /** One request the guard judged, through the tab and the ledger: SAP's answer, or throws (refused, no answer). */
   private async send(driver: Driver, info: SessionInfo, req: ODataRequest, assessed: ODataAssessment, verdict: ReturnType<typeof decideOData>): Promise<ODataAnswer> {
     const ledger = ledgerOf(driver);
-    const shown = masker().odataPath(req.path);
+    const { shown, hide } = this.masking(req);
     const refuse = (why: string, then = "") => {
-      ledger?.odata(info, req.method, shown, "refused", why);
-      return this.host.refuse(masker().text(`odata ${req.method} ${shown}: ${why}${then}`));
+      ledger?.odata(info, req.method, shown, "refused", hide(why));
+      return this.host.refuse(hide(`odata ${req.method} ${shown}: ${why}${then}`));
     };
     if (!verdict.run) throw refuse(verdict.refused);
     if (!driver.odataGet) throw refuse(`this ${info.surface} session cannot read OData`, ". Connect to a Web GUI or Fiori tab of the same system.");
@@ -119,8 +137,8 @@ export class OData {
     const ms = Date.now() - t0;
     if (a.moved !== undefined) throw refuse(`the tab is at ${a.moved} now, not at the origin judged`, ". Nothing was sent: look at the session again.");
     if (a.error !== undefined) {
-      ledger?.odata(info, req.method, shown, "failed", a.error, ms);
-      throw new Error(masker().text(`odata GET ${shown}: no answer from SAP (${a.error}).`));
+      ledger?.odata(info, req.method, shown, "failed", hide(a.error), ms);
+      throw new Error(hide(`odata GET ${shown}: no answer from SAP (${a.error}).`));
     }
     ledger?.odata(info, req.method, shown, "ran", a.redirect ? "a redirect, not followed" : `${a.status ?? "?"}${a.statusText ? ` ${a.statusText}` : ""}`, ms);
     return a;
@@ -129,17 +147,18 @@ export class OData {
   /** What `get` gives for SAP's answer: the data, masked; or throws with SAP's error. */
   private value(req: ODataRequest, assessed: ODataAssessment, a: ODataAnswer): unknown {
     const kind: ODataKind = assessed.read ? assessed.kind : "data";
-    const fail = (why: string) => new Error(masker().text(`odata GET ${masker().odataPath(req.path)}: ${why}`));
+    const { shown, hide } = this.masking(req);
+    const fail = (why: string) => new Error(hide(`odata GET ${shown}: ${why}`));
     if (a.redirect) throw fail("SAP answered with a redirect, often to its logon page: log on in the tab, then call again.");
     const status = a.status ?? 0;
     if (status < 200 || status > 299) {
       const said = sapError(a);
-      throw fail(`SAP answered ${status}${a.statusText ? ` ${a.statusText}` : ""}${said ? `: ${said}` : ""}.`);
+      throw fail(`SAP answered ${status}${a.statusText ? ` ${a.statusText}` : ""}${said ? `: ${said}` : ""}.${status === 401 ? " Log on in the tab, then call again." : ""}`);
     }
-    if (a.cut) throw fail("the answer is larger than 10 MB: narrow it with $top, $select or $filter.");
+    if (a.cut) throw fail(kind === "metadata" ? "the service's $metadata is larger than 10 MB, so what a request names cannot be checked." : "the answer is larger than 10 MB: narrow it with $top, $select or $filter.");
     const body = a.body ?? "";
-    if (kind === "metadata") return body;
     if (/text\/html/i.test(a.type ?? "")) throw fail("SAP answered with a web page, not OData (a logon page?): log on in the tab, then call again.");
+    if (kind === "metadata") return body;
     if (kind === "count") {
       const n = Number(body.trim());
       return Number.isFinite(n) ? n : masker().text(body);

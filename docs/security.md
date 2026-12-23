@@ -257,8 +257,10 @@ with a list or without.
   check of a listed field expected. An OData read does not get it: a listed
   property reads `[masked]`. In the ledger, a value in an OData address is
   hidden where the address names its property (`Salary gt 5000`,
-  `Employee(PersonnelNumber='1001')`), or once the value was seen; a key
-  written without its name (`Employee('1001')`) shows until then.
+  `Employee(PersonnelNumber='1001')`, `?Salary=5000`), in every key when one
+  of the service's key properties is listed (`Employee('1001')`), and once
+  the value was seen. A `$apply` or `$compute` that names a listed property
+  is refused: it could give the value under another name.
 - A listed value that equals other text on the screen hides that text too,
   and a row whose cells cannot be told apart is hidden whole.
 - In code, a value is not hidden in a name (`const order4711`), nor a
