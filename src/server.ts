@@ -13,6 +13,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
@@ -22,7 +23,7 @@ import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, ty
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, writesOn } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
@@ -31,6 +32,7 @@ import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.
 import { cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
+import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
@@ -126,12 +128,8 @@ function originOf(s: SessionInfo): string | undefined {
   }
 }
 
-/**
- * Where the user sees this session, so a write refused there is left on the screen for them (guard.ts handoff):
- * their SAP GUI window (by scripting or the network reader, which drives the same window), or a tab in their
- * Chrome or in a SAP window that shows. Undefined for a tab of a headless SAP window: nobody sees it.
- */
-export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
+// Where the user sees a session (their SAP GUI window, a tab that shows): the guard's, for the server and the SDK.
+export { userSees };
 
 /** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
@@ -267,6 +265,8 @@ export interface ServerOptions {
   pollMs?: number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
+  /** The least time a session's answers say it does not answer before one starts with the line of core/stuck.ts, in ms (tests). Default: 15 s. */
+  stuckMinMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
   /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
@@ -362,7 +362,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
   ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
@@ -449,6 +449,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (was !== undefined && was !== logon) {
       sessionState.forget(id);
       views.forget(id);
+      stuck.forget(id);
     }
     logons.set(id, logon);
     factsOf.set(id, hit.info);
@@ -522,6 +523,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
+    // The screen this answer was read from, also when it gives one control or a query's lines of it (watched).
+    views.read(session, view);
     await learn(d, session, view).catch(() => {});
     const n = notations.get(session);
     const whole = notationLine(n);
@@ -532,9 +535,38 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return out;
   }
 
+  /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
+  const stuck = new Stuck(Date.now, stuckMinMs);
+  /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
+  const callOn = new AsyncLocalStorage<{ session?: SessionInfo }>();
+  /**
+   * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
+   * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
+   * read for it when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done,
+   * and nothing here can fail it. Counted on the session the call ran on, not on what its reference names by now:
+   * a loose one (a system, a transaction) may fit several sessions once the call has ended.
+   */
+  async function watched(call: () => Promise<CallToolResult>): Promise<CallToolResult> {
+    const mark = views.mark;
+    const on: { session?: SessionInfo } = {};
+    const r = await callOn.run(on, call);
+    const first = r.content[0];
+    if (!on.session || first?.type !== "text") return r;
+    const text = stuck.said(on.session.id, first.text, views.readSince(on.session.id, mark), on.session.surface);
+    return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
+  }
+
+  /** The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`). */
+  async function targetOf(ref: string | undefined): Promise<SessionInfo> {
+    const info = await registry.target(ref);
+    const call = callOn.getStore();
+    if (call) call.session ??= info;
+    return info;
+  }
+
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
   async function laneOf(ref: string | undefined): Promise<string> {
-    return (await registry.target(ref)).id;
+    return (await targetOf(ref)).id;
   }
 
   /** The result, with a first line that says how long it waited for the call before it, when it did. */
@@ -692,14 +724,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     ({ session: raw }) =>
-      answer(() =>
-        serial(raw, "sap_use", async (at) => {
-          const { driver, info } = await attach(at);
-          registry.active = info.id;
-          actShown.delete(info.id);
-          const v = await driver.look({ compact: true });
-          return text(await said(driver, info.id, v, views.present(info.id, v, true)));
-        }, READS),
+      watched(() =>
+        answer(() =>
+          serial(raw, "sap_use", async (at) => {
+            const { driver, info } = await attach(at);
+            registry.active = info.id;
+            actShown.delete(info.id);
+            const v = await driver.look({ compact: true });
+            return text(await said(driver, info.id, v, views.present(info.id, v, true)));
+          }, READS),
+        ),
       ),
   );
 
@@ -723,7 +757,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(settingNotice),
+      watched(() => answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS))).then(settingNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
@@ -1028,7 +1062,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
-    const source = await registry.target(ref);
+    const source = await targetOf(ref);
     // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
     // another app, twice). What works in this tab, said plainly.
     if (source.surface === "fiori")
@@ -1451,7 +1485,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     (input, extra) =>
-      answer(async () => {
+      watched(() => answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
@@ -1465,7 +1499,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
-      }).then(settingNotice),
+      })).then(settingNotice),
   );
 
   /**
