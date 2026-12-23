@@ -1482,18 +1482,36 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     return out;
   };
-  /** The handle of the settings button of the smart table around a table ("<smart table>-btnPersonalisation"), if drawn. */
-  const settingsOf = (t: C): string => {
+  /**
+   * The smart table (V2) or V4 table a table is the inner table of, when its own Settings button is drawn
+   * ("<smart table>-btnPersonalisation", "<V4 table>-settings"): one call then shows columns of it by title
+   * (fiori/driver.ts showColumns). `server`: it keeps its settings for the user on the server as they change, so that
+   * call is a write (ui5Control's keepsSettings: the same rule). Null for a table with no settings of UI5's own.
+   */
+  const ownSettings = (t: C): { server: boolean } | null => {
     try {
-      for (let p: C = t, i = 0; p && i < 4; p = p.getParent?.(), i++) {
-        if (!isA(p, "sap.ui.comp.smarttable.SmartTable")) continue;
-        const b = byId(`${p.getId()}-btnPersonalisation`);
-        return b?.getDomRef?.() ? handleOf(b.getId()) : "";
+      const up: C = t.getParent?.();
+      const smart = isA(up, "sap.ui.comp.smarttable.SmartTable");
+      if (!up || (!smart && !isA(up, "sap.ui.mdc.Table"))) return null;
+      const b = byId(`${up.getId()}-${smart ? "btnPersonalisation" : "settings"}`);
+      if (!b?.getDomRef?.() || b.getVisible?.() === false) return null;
+      if (smart) {
+        const vm = up.getUseVariantManagement?.();
+        const key = up.getPersistencyKey?.();
+        return { server: !(vm === true || (vm === false && (key === "" || key == null))) };
       }
+      const above = new Set<string>();
+      for (let p: C = up, i = 0; p && i < 60; p = p.getParent?.(), i++) above.add(String(p.getId?.()));
+      const forIt = (x: C) => {
+        const f: unknown = x.getFor?.();
+        return (Array.isArray(f) ? f : f ? [f] : []).some((id: C) => above.has(String(typeof id === "string" ? id : id?.getId?.())));
+      };
+      const modes = allControls.filter((x) => (isA(x, "sap.m.p13n.PersistenceProvider") || isA(x, "sap.ui.mdc.p13n.PersistenceProvider")) && forIt(x)).map((x) => String(x.getMode?.() ?? ""));
+      const view = allControls.some((x) => isA(x, "sap.ui.fl.variants.VariantManagement") && forIt(x));
+      return { server: modes.some((m) => m !== "Transient" && m !== "Auto") || (modes.includes("Auto") && !view) };
     } catch {
-      /* none */
+      return null;
     }
-    return "";
   };
   /**
    * A table or list read alone with rows or columns: one line per row of those the page has loaded, the
@@ -1520,16 +1538,19 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (opts.cols?.length) {
       if (!titles.length) notes.push(`NOTE ${short(typeName(t))} #${handleOf(t.getId())} has no columns: "cols" was not used.`);
       else {
-        const want = opts.cols.map((x) => norm(x).toLowerCase()).filter(Boolean);
+        const asked = opts.cols.map((x) => norm(x)).filter(Boolean);
+        const want = asked.map((x) => x.toLowerCase());
         const colIds: string[] = tableCols.map((x: C) => String(x.getId?.() ?? "").toLowerCase());
         const hit = (w: string) => titles.findIndex((x, i) => x.toLowerCase() === w || colIds[i]?.endsWith(`-${w}`) || colIds[i]?.endsWith(`::${w}`) || colIds[i]?.endsWith(`--${w}`));
         const found = want.map(hit);
         let missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
         // Columns the table has but does not display (SAP-173, field test 2026-12-16: "Item Payment Block" of a smart
-        // table was dropped with no word): said, with the settings that show them. Their cells are not read: the
+        // table was dropped with no word): said, with the call that shows them. Their cells are not read: the
         // table asks SAP only for the columns it displays. A smart table builds only some of the columns its settings
-        // offer (review of #228): a name none of its built columns has may still be there, so the settings are named.
-        const settings = settingsOf(t);
+        // offer (review of #228): a name none of its built columns has may still be there, so the call is named for
+        // those too. One call ticks them in the table's own settings and confirms (0.9.0 hunt: 9 of 68 open-ended
+        // Fiori runs walked View Settings, 2 to 5 turns each; the 4 that came from this note took 4 or 5).
+        const settings = ownSettings(t);
         const hidden = missing.length ? hiddenColumns(t) : [];
         const off: string[] = [];
         missing = missing.filter((w) => {
@@ -1538,9 +1559,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
           if (!off.includes(h.title)) off.push(h.title);
           return false;
         });
-        const show = settings ? `show them in the table's settings ({"do":"press","id":"${settings}"}: tick them under Columns, then OK), then read again` : "show them with the table's settings, then read again";
+        const call = (cols: string[]) => `{"do":"select","id":${JSON.stringify(handleOf(t.getId()))},"col":${JSON.stringify(cols.join(", "))}}`;
+        const write = settings?.server ? " (a write: this table saves its settings for the user on the server)" : "";
+        const show = settings ? `${call(off)} shows them${write}, then read again` : "show them with the table's settings, then read again";
         if (off.length) notes.push(`NOTE not displayed: ${off.map((m) => `"${m}"`).join(", ")}: columns the table hides, so their cells are not read; ${show}.`);
-        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.map((x, i) => (narrow.has(i) ? `${x} (hidden for width on screen)` : x)).join(" | ")}${settings ? `; other columns it can show are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
+        // The names as the agent wrote them: the settings list titles in their own case.
+        const named = missing.map((m) => asked[want.indexOf(m)] ?? m);
+        if (missing.length)
+          notes.push(
+            `NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.map((x, i) => (narrow.has(i) ? `${x} (hidden for width on screen)` : x)).join(" | ")}${settings ? `; its settings may have them: ${call(named)} shows columns by title${write}` : ""}.`,
+          );
         const picked = found.filter((i): i is number => i >= 0);
         if (picked.length) keep = picked;
       }
@@ -1845,6 +1873,11 @@ export interface ControlFacts {
     semicolon?: boolean;
     kind?: string;
     confirms?: string[];
+    /**
+     * The settings dialog (columns, sort, filter, group) of a smart table or a V4 table that keeps its settings for the
+     * user on the server as they change (ColumnSettings.keeps "server", or a table that does not say): its OK saves them.
+     */
+    savesSettings?: boolean;
   };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
@@ -1890,9 +1923,34 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
+  op: "facts" | "columns" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
   value?: unknown;
   how?: string;
+}
+
+/**
+ * A table's own column settings, UI5's: those of the smart table (V2) or of the V4 table (sap.ui.mdc.Table) the control
+ * named is, or sits in (ui5Control's "columns"). What the driver needs to show columns in one call, and the guard to
+ * judge it.
+ */
+export interface ColumnSettings {
+  /** The control named, as the view writes it: "Table #responsiveTable". */
+  what: string;
+  /** Its own Settings button ("<smart table>-btnPersonalisation", "<V4 table>-settings"), when it has one to press: its whole id. */
+  button?: string;
+  /**
+   * Where the table keeps its settings: "view" (a view the user saves: variant management), "page" (on the page
+   * only), "server" (saved for the user on the server as they change: a smart table with a persistency key and no
+   * variant management; a V4 table whose persistence provider is global, or automatic with no variant management, as
+   * sap.m.p13n decides it), "unknown" (the table does not say). Real SAPUI5 1.71 to 1.154: "server" posts to
+   * /sap/bc/lrep on the dialog's OK, "view" and "page" send nothing.
+   */
+  keeps: "view" | "page" | "server" | "unknown";
+  /**
+   * Its settings dialog, when open: its OK and Cancel (whole ids), and the rows of its list of columns when that list
+   * is the one drawn, each with its title and whether it is ticked. `more`: rows the list has not loaded.
+   */
+  dialog?: { ok?: string; cancel?: string; rows?: { id: string; title: string; selected: boolean }[]; more?: number };
 }
 
 export interface ControlResult {
@@ -1922,6 +1980,8 @@ export interface ControlResult {
   id?: string;
   /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
   several?: string[];
+  /** "columns" on a table: its own column settings. Absent with FACTS: the control is no table. */
+  columns?: ColumnSettings;
 }
 
 export function ui5Control(a: ControlRequest): ControlResult {
@@ -2123,6 +2183,67 @@ export function ui5Control(a: ControlRequest): ControlResult {
   ];
   /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
   const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
+  /** The tables with settings of UI5's own (columns, sort, filter, group): a smart table (V2), a V4 table. */
+  const SETTINGS_TABLES = ["sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table"];
+  const settingsTable = (x: C): boolean => SETTINGS_TABLES.some((t) => isA(x, t));
+  /** The smart table or V4 table a control is, or the one whose inner table it is. */
+  const tableWithSettings = (x: C): C => {
+    if (!x) return null;
+    if (settingsTable(x)) return x;
+    const up: C = (isA(x, "sap.m.ListBase") || isA(x, "sap.ui.table.Table")) && x.getParent?.();
+    return up && settingsTable(up) ? up : null;
+  };
+  /**
+   * The table whose settings dialog `dlg` is. UI5's own dialog: a sap.m.p13n.Popup's (1.110 and later), a plain dialog
+   * around a control of a p13n class (1.108), or a sap.m.P13nDialog (1.71). UI5 makes it a dependent of the table (of
+   * its inner table); 1.71 keeps a smart table's outside the tree, named "<smart table>-persoController-P13nDialog".
+   * Null for any other dialog: an app's own that hangs on the table, a value help of a field in one of its rows.
+   */
+  const settingsOwnerOf = (dlg: C): C => {
+    try {
+      const up: C = dlg?.getParent?.();
+      const popup = isA(up, "sap.m.p13n.Popup");
+      const old = isA(dlg, "sap.m.P13nDialog");
+      if (!popup && !old && !(dlg?.getContent?.() ?? []).some((x: C) => /\.p13n\./.test(name(x)))) return null;
+      const owner = tableWithSettings(popup ? up.getParent?.() : up);
+      if (owner || !old) return owner;
+      const id = String(dlg.getId?.() ?? "");
+      const OLD = "-persoController-P13nDialog";
+      const st: C = id.endsWith(OLD) && id.length > OLD.length ? byId(id.slice(0, -OLD.length)) : null;
+      return st && isA(st, SETTINGS_TABLES[0] as string) ? st : null;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Where a smart table or a V4 table keeps its settings (ColumnSettings.keeps; the same rule in ui5Look, for its
+   * notes). A smart table: its variant management, else its persistency key (SmartTable's implicit persistence). A V4
+   * table as sap.m.p13n's Engine decides: the persistence providers and variant managements whose "for" names the
+   * table or a parent of it; a global provider saves at once, an automatic one where no variant management is.
+   */
+  const keepsSettings = (t: C): "view" | "page" | "server" | "unknown" => {
+    try {
+      if (isA(t, SETTINGS_TABLES[0] as string)) {
+        const vm = t.getUseVariantManagement?.();
+        const key = t.getPersistencyKey?.();
+        if (vm === true) return "view";
+        return vm === false && (key === "" || key == null) ? "page" : vm === false && typeof key === "string" ? "server" : "unknown";
+      }
+      const above = new Set<string>();
+      for (let p: C = t, i = 0; p && i < 60; p = p.getParent?.(), i++) above.add(String(p.getId?.()));
+      const forIt = (x: C) => {
+        const f: unknown = x.getFor?.();
+        return (Array.isArray(f) ? f : f ? [f] : []).some((id: C) => above.has(String(typeof id === "string" ? id : id?.getId?.())));
+      };
+      const modes = all.filter((x) => (isA(x, "sap.m.p13n.PersistenceProvider") || isA(x, "sap.ui.mdc.p13n.PersistenceProvider")) && forIt(x)).map((x) => String(x.getMode?.() ?? ""));
+      const view = all.some((x) => isA(x, "sap.ui.fl.variants.VariantManagement") && forIt(x));
+      if (modes.some((m) => m !== "Transient" && m !== "Auto" && m !== "Global")) return "unknown";
+      if (modes.includes("Global") || (modes.includes("Auto") && !view)) return "server";
+      return modes.includes("Transient") ? "page" : view ? "view" : "page";
+    } catch {
+      return "unknown";
+    }
+  };
   /** What makes the links of a quick view or of a smart link's popover of navigation targets from their addresses. */
   const QUICK_VIEW = /^sap\.m\.QuickView(Card|Page)?$|^sap\.ui\.comp\.navpopover\.(NavigationPopover|NavigationContainer|Panel)$/;
   /** The aggregations of a quick view or a popover of navigation targets that hold what the app makes, not UI5. */
@@ -2245,6 +2366,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (prop(c, "enabled") === false) f.enabled = false;
     // The popup around the dialog (a SelectDialog around its sap.m.Dialog): choosing an entry of it runs its confirm.
     let popup: C = null;
+    /** The dialog or popover the control sits in. */
+    let around: C = null;
     for (let p = c, i = 0; p && i < 60; p = p.getParent?.(), i++) {
       const t = name(p);
       if (p.sParentAggregationName === "footer" || /::FooterBar\b/.test(p.getId?.() ?? "")) f.inFooter = true;
@@ -2252,6 +2375,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (/ValueHelp|valuehelp/.test(t) || /valueHelpDialog|ValueHelpDialog|::FieldValueHelp|-valueHelp/.test(p.getId?.() ?? "")) f.inValueHelp = true;
       if (!f.dialog && (isA(p, "sap.m.Dialog") || isA(p, "sap.m.Popover") || isA(p, "sap.m.ActionSheet") || /Menu$/.test(t))) {
         const d: HTMLElement | null = p.getDomRef?.() ?? null;
+        around = p;
         // Its start and its end: a question that follows a long list ends with its "?" just before the buttons.
         const all = text(d?.innerText ?? "");
         f.dialog = {
@@ -2297,6 +2421,19 @@ export function ui5Control(a: ControlRequest): ControlResult {
         f.dialog.kind = t;
         popup = p;
       }
+    }
+    if (f.dialog && around) {
+      // SAPUI5 1.108 draws a table's settings in a plain sap.m.Dialog around UI5's own p13n container (no popup of a
+      // p13n class around it): known by that container, so its OK is judged as a settings dialog's.
+      try {
+        const held: C = isA(around, "sap.m.Dialog") ? (around.getContent?.() ?? []).find((x: C) => isA(x, "sap.m.p13n.Container")) : null;
+        if (held && !f.dialog.kind) f.dialog.kind = name(held);
+      } catch {
+        /* no content */
+      }
+      // The settings of a table that keeps them on the server (or does not say where): its OK saves them at once.
+      const owner = isA(around, "sap.m.Dialog") ? settingsOwnerOf(around) : null;
+      if (owner && /^(server|unknown)$/.test(keepsSettings(owner))) f.dialog.savesSettings = true;
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
@@ -2870,6 +3007,56 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const lang = language();
     if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
     return { status: "FACTS", note: "", facts: factsOf(c), ...(h ? { id: String(c.getId()) } : {}), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+  }
+
+  // ---- columns: a table's own column settings (a read): its Settings button, where it keeps its settings, and its
+  // settings dialog when that is open, with the rows of its list of columns.
+  if (a.op === "columns") {
+    if (!c) return { status: "NOTFOUND", note: h };
+    if (!settingsTable(c) && !isA(c, "sap.m.ListBase") && !isA(c, "sap.ui.table.Table")) return { status: "FACTS", note: "", id: String(c.getId()) };
+    const out: ColumnSettings = { what: `${name(c).split(".").pop()} #${ids.handle(c)}`, keeps: "unknown" };
+    const owner = tableWithSettings(c);
+    if (!owner) return { status: "FACTS", note: "", id: String(c.getId()), columns: out };
+    out.keeps = keepsSettings(owner);
+    const button: C = byId(`${owner.getId()}-${isA(owner, SETTINGS_TABLES[0] as string) ? "btnPersonalisation" : "settings"}`);
+    if (button && isA(button, "sap.m.Button") && button.getVisible?.() !== false && prop(button, "enabled") !== false) out.button = String(button.getId());
+    const dlg = all.find((d) => isA(d, "sap.m.Dialog") && d.isOpen?.() === true && settingsOwnerOf(d) === owner);
+    if (dlg) {
+      const inside = (x: C, top: C, depth: number) => {
+        for (let p: C = x, i = 0; p && i <= depth; p = p.getParent?.(), i++) if (p === top) return true;
+        return false;
+      };
+      const btns: C[] = [...new Set<C>([...(dlg.getButtons?.() ?? []), dlg.getBeginButton?.(), dlg.getEndButton?.()])].filter(Boolean);
+      const ok = btns.find((b) => prop(b, "type") === "Emphasized") ?? btns.find((b) => /-(?:confirmBtn|ok)$/.test(String(b.getId())));
+      const cancel = btns.find((b) => b !== ok && /cancel/i.test(String(b.getId()))) ?? btns.find((b) => b !== ok);
+      out.dialog = { ...(ok ? { ok: String(ok.getId()) } : {}), ...(cancel ? { cancel: String(cancel.getId()) } : {}) };
+      // The list of columns, when it is the panel drawn: UI5's selection panel (sap.m.p13n, sap.ui.mdc.p13n) or the
+      // older P13nColumnsPanel, a list with a box to tick on each row.
+      const PANEL = /\.p13n\.(?:panels\.)?(?:SelectionPanel|ListView)$|\.P13nColumnsPanel$/;
+      const list = all.find((l) => {
+        if (!isA(l, "sap.m.ListBase") || !/MultiSelect/.test(String(l.getMode?.() ?? "")) || !shownNow(l) || !inside(l, dlg, 12)) return false;
+        for (let p: C = l.getParent?.(), i = 0; p && p !== dlg && i < 4; p = p.getParent?.(), i++) if (PANEL.test(name(p))) return true;
+        return false;
+      });
+      if (list) {
+        /** A row's title: the text of its first cell, a text or a label in a box. */
+        const titleOf = (x: C, deep: number): string => {
+          if (!x) return "";
+          const t = text(x.getText?.() ?? "");
+          if (t || deep <= 0) return t;
+          for (const k of [...(x.getItems?.() ?? []), ...(x.getContent?.() ?? [])] as C[]) {
+            const s = titleOf(k, deep - 1);
+            if (s) return s;
+          }
+          return "";
+        };
+        const items: C[] = (list.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+        out.dialog.rows = items.map((x) => ({ id: String(x.getId()), title: titleOf(x.getCells?.()[0], 2), selected: !!x.getSelected?.() })).filter((r) => r.title);
+        const total = Number(list.getBinding?.("items")?.getLength?.());
+        if (Number.isInteger(total) && total > items.length) out.dialog.more = total - items.length;
+      }
+    }
+    return { status: "FACTS", note: "", id: String(c.getId()), columns: out };
   }
 
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);

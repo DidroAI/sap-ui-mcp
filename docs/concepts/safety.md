@@ -436,6 +436,16 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   a value help, a filter bar, and a sort, filter or settings dialog known
   by its class, by the button that opened it, or by a title over a text
   that says nothing else;
+- the OK of a table's settings dialog (columns, sort, filter, group)
+  changes the view only where the table keeps its settings in a view you
+  save (variant management) or on the page: there it runs, the view shows
+  as changed, and the view's own Save stays a write. A table that saves
+  its settings for your user as they change (a smart table with a
+  persistency key and no variant management; a V4 table whose persistence
+  provider is global, or automatic with no variant management) posts them
+  to the server on that OK: there the OK is a write, and so is `select`
+  with `col`, which shows columns through that dialog in one call. A
+  table that does not say where it keeps them is judged as one that saves;
 - a link to a logoff address (`/logoff`, `sap-sessioncmd=logoff`,
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,
@@ -690,6 +700,10 @@ does not change. Known cases:
 - The Fiori launchpad keeps the apps you opened, what you searched for
   and the state of its Web Assistant in your personalisation (table
   `/UI2/CONTAINER`).
+- A Fiori table that saves its settings for your user as they change
+  (above) also saves a sort or a grouping chosen from a column header's
+  menu. The guard refuses the OK of its settings dialog; a choice in a
+  column header's menu still runs, and SAPUI5 saves it as your setting.
 - Object value help (F4) in the ABAP Workbench (SE24, SE38, SE80) adds
   what you pick to its "Last Object Selected" list.
 - The Object Navigator (SE80) remembers the last object it showed.

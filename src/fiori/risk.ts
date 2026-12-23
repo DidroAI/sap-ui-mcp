@@ -679,6 +679,9 @@ const customActionShows = (f: ControlFacts, ctx: RuleContext) => {
   return !!name && hs.length > 0 && isButton(f) && safeText(f, ctx) && namedToShow(name) && hs.every(namedToShow);
 };
 
+/** The rule of a settings dialog's OK on a table that saves its settings at once (ColumnSettings.keeps "server"). */
+export const SAVES_SETTINGS_RULE = "saves the table's settings for the user on the server (not in a view the user saves)";
+
 export interface Rule {
   /** Short name, shown in tests and used in the reason. */
   name: string;
@@ -758,6 +761,17 @@ export const RULES: Rule[] = [
   { name: SMART_LINK_RULE, risk: "navigate", when: smartLinkOpens },
   { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
+  // The OK of the settings of a table that keeps them for the user on the server as they change: a smart table with a
+  // persistency key and no variant management, a V4 table with a global persistence provider. It saves them at once
+  // (real SAPUI5 1.71 to 1.154: POST /sap/bc/lrep/variants or /changes, layer USER). Known by its text or by being the
+  // dialog's emphasized button, as UI5 draws it in every language. Cancel, a tick, a tab or a button inside the dialog
+  // (Show Selected, Move Up) saves nothing. A table with a view only marks the view changed.
+  {
+    name: SAVES_SETTINGS_RULE,
+    risk: "commit",
+    hint: "its Cancel changes nothing",
+    when: (f, ctx) => isButton(f) && f.dialog?.savesSettings === true && personalizes(f, ctx) && (agrees(f, ctx) || f.buttonType === "Emphasized"),
+  },
   { name: "agrees to a filter, sort or layout dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && personalizes(f, ctx) },
   // Reset, Back and the like of a dialog that by its class only sorts, filters or lays out a list (ViewSettingsDialog, P13nDialog).
   { name: "button of a filter, sort or layout dialog", risk: "navigate", when: (f) => isButton(f) && !!f.dialog && p13nType(kindOf(f.dialog)) && !commitText(f.text) && !actWord(f.text) },
@@ -811,6 +825,26 @@ export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessmen
   for (const r of RULES) if (r.when(f, ctx)) return { risk: r.risk, reason: `${label(f)}: ${r.name}${r.hint ? ` (${r.hint})` : ""}`, rule: r.name };
   // A text, a title, a layout: nothing to press.
   return { risk: "navigate", reason: label(f), rule: "default" };
+}
+
+/**
+ * {"do":"select","id":<table>,"col":"<titles>"}: columns of a smart table or a V4 table shown through the table's own
+ * settings (fiori/driver.ts showColumns: its Settings button, a tick on each column's row, OK). `press`: the Settings
+ * button as the rules judge it. A change of the view where the table keeps its settings in a view the user saves, or
+ * on the page only; a write where it saves them for the user on the server as they change, or does not say where
+ * (ColumnSettings.keeps): the dialog's OK is judged the same when it is pressed alone (SAVES_SETTINGS_RULE).
+ */
+export function assessColumns(press: Assessment, s: { what: string; keeps: "view" | "page" | "server" | "unknown" }, titles: string[]): Assessment {
+  const what = `columns ${titles.map((t) => `"${t}"`).join(", ")} of ${s.what}`;
+  if (press.risk === "commit") return { ...press, reason: `${what}: its Settings button: ${press.reason}` };
+  if (s.keeps === "view") return { risk: "navigate", reason: `${what}: shown through its settings (a change of the view, saved only when the user saves the view)` };
+  if (s.keeps === "page") return { risk: "navigate", reason: `${what}: shown through its settings (kept on the page only)` };
+  const why = s.keeps === "server" ? "this table saves its settings for the user on the server as they change, not in a view the user saves" : "this table does not say where it keeps its settings, so it may save them for the user on the server";
+  return {
+    risk: "commit",
+    reason: `${what}: ${why}`,
+    refusal: `The columns were not shown: ${why}, and writes are off. To prepare it for the user, tick the columns in the table's settings and leave its OK to them; or read the value where it is shown (the row's object page, another app).`,
+  };
 }
 
 /** The launchpad's Sign Out entry by its id (old and new user menu), in any language. */
