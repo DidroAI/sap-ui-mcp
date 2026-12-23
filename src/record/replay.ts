@@ -59,7 +59,7 @@ export interface ReplayOptions {
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
    */
   verify?: boolean;
-  /** After a failure, leave the transaction with /n (default true). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
+  /** After a failure, leave the transaction with /n (default true; the CLI's --verify and --from do not). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
   onStep?: (r: StepResult) => void;
@@ -901,6 +901,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no capture or status check that would. Save it and verify again, or replay with writes on`,
           );
         }
+        // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.
+        const prior = test.steps[i - 1];
+        if (byHand && r.failures.length && prior && asRecorded(prior, screen, vars) && !asRecorded(judged, screen, vars))
+          r.failures.unshift('not saved yet: save it in SAP, then run --verify again ("verify" in sap_replay)');
       } else if (!repair) {
         screen = await readNow();
         const whole = await undamaged(driver, screen, undefined, options.pollMs);
@@ -1018,6 +1022,9 @@ export function slowerNote(actMs: number | undefined, recordedMs: number | undef
 
 /** The variables of a replay's answer before its secrets were masked (`replay` finish): what `replayAll` carries on. */
 const realVariables = new WeakMap<ReplayResult, Record<string, string>>();
+
+/** The variables a replay ended with, secrets as they were (the answer has them as ***): what a resumed run goes on with. */
+export const realVariablesOf = (r: ReplayResult): Record<string, string> | undefined => realVariables.get(r);
 
 /**
  * A copy of `x` with each of `secrets` in its strings replaced by ***. As the ledger's mask: a secret shorter than

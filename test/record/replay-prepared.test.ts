@@ -341,6 +341,23 @@ describe("the replay command", () => {
     await expect(replayCommand([path, "--verify"], [sap], off, () => {}, undefined, state)).rejects.toThrow("its last run passed");
   });
 
+  // Review of 0.9.0: a failed --verify (or --from) left with /n as any failed run, and dropped the input left for the person.
+  test("--verify before the person saved: exit code 1, not saved yet; no /n, the session stays on the PREPARED screen", async () => {
+    const { sap, path, dir } = await recorded();
+    const state = join(dir, "state");
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    const from = sap.acts.length;
+    const out: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => out.push(s), undefined, state)).toBe(1);
+    expect(out.join("\n")).toContain("not saved yet: save it in SAP, then run --verify again");
+    expect(sap.acts.slice(from)).toEqual([]);
+    expect([sap.transaction, sap.screen, sap.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+    // --from too: on the screen as it is, and it stays there (step 8, Enter, lands elsewhere than recorded).
+    expect(await replayCommand([path, "--from", "8"], [sap], off, () => {}, undefined, state)).toBe(1);
+    expect(sap.acts.slice(from)).toEqual([{ do: "key", key: 0 }]);
+    expect([sap.transaction, sap.screen]).toEqual(["ZA01", "200"]);
+  });
+
   test("a resumed run that is no verify of the PREPARED step writes no receipt", async () => {
     const { sap, path, dir } = await recorded();
     const state = join(dir, "state");

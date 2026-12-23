@@ -127,7 +127,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       variables,
       screens: flags.has("--loose") ? "loose" : "strict",
       ...(flags.has("--continue") ? { choices: "continue" as const } : {}),
-      leaveOnFailure: !flags.has("--stay"),
+      // A verify or resumed run is on the screen as it is: a failure there leaves it so (the PREPARED input is the person's).
+      leaveOnFailure: !flags.has("--stay") && !verify && from === undefined,
       ...(from !== undefined ? { from } : {}),
       ...(verify ? { verify } : {}),
     });
