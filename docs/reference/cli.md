@@ -231,7 +231,10 @@ Claude Code's subagents are files, `~/.claude/agents/<name>.md`
 (`$CLAUDE_CONFIG_DIR/agents`), installed with its skills. Setup replaces a
 file only when it carries the line `# Shipped by sap-ui-automation` that
 this package writes; another file of the same name, or a link, is left as
-it is and named under "Needs your attention".
+it is and named under "Needs your attention". When Claude Code's skills
+folder is the same place as another agent's (a link between them), the
+test agents are skills there, so setup does not add them as subagents too,
+and says so.
 
 ### What it never does
 

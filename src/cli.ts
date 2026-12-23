@@ -281,7 +281,7 @@ function installCommand(args: string[]): number {
   const global = args.includes("--global");
   const dryRun = args.includes("--dry-run");
   // Claude Code: the test agents as subagents, not skills (SAP-45).
-  const lines = [...installSkills({ targets, global, dryRun }).lines, ...(targets.includes("claude") ? installAgents({ global, dryRun }).lines : [])];
+  const lines = [...installSkills({ targets, global, dryRun }).lines, ...(targets.includes("claude") ? installAgents({ global, dryRun, overwrite: "ours" }).lines : [])];
   console.log(lines.join("\n"));
   return lines.some((l) => l.startsWith("✗")) ? 1 : 0;
 }

@@ -26,11 +26,13 @@ planner's tool list).
   skills ([setup](../reference/cli.md#setup)).
 - The Claude Code plugin has them as subagents. With both the plugin and
   setup, Claude Code lists each twice (once as
-  `sap-ui-automation:<name>`): keep one.
+  `sap-ui-automation:<name>`): with the plugin, leave Claude Code out of
+  setup (`setup --agent <the others>`).
 - In a project, to commit them with the tests:
   `npx sap-ui-automation install --skills` writes the subagents to
-  `.claude/agents/`; `--target codex|cursor|all` puts the skills where
-  other agents read them.
+  `.claude/agents/` (a file of the same name that is not this package's,
+  or a link, is left as it is); `--target codex|cursor|all` puts the
+  skills where other agents read them.
 - Any other agent: the files are plain Markdown. Give it the text of
   `agents/<name>.md`, from the npm package or
   [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents).

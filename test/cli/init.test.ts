@@ -49,6 +49,20 @@ describe("init", () => {
     expect(read(join(cwd, ".gitignore")).match(/sap-results/g)?.length).toBe(1);
   });
 
+  test("Claude Code's project: the test agents as subagents in .claude/agents, none as skills; a file that differs is kept, replaced with --force", async () => {
+    const names = shippedAgents().map((a) => a.name);
+    const r = await init({ ...base(), yes: true });
+    for (const n of names) expect(read(join(cwd, ".claude", "agents", `${n}.md`))).toBe(read(join(packageRoot(), "agents", `${n}.md`)));
+    expect(readdirSync(join(cwd, ".claude", "skills")).filter((n) => names.includes(n))).toEqual([]);
+    expect(r.lines).toContain(`• Claude Code subagent sap-ui-test-planner: created (${join(".claude", "agents", "sap-ui-test-planner.md")})`);
+    const file = join(cwd, ".claude", "agents", "sap-ui-test-planner.md");
+    writeFileSync(file, "mine");
+    await init({ ...base(), yes: true });
+    expect(read(file)).toBe("mine");
+    await init({ ...base(), yes: true, force: true });
+    expect(read(file)).toBe(read(join(packageRoot(), "agents", "sap-ui-test-planner.md")));
+  });
+
   test("a git project without a .gitignore gets one; a folder that is not a repository does not", async () => {
     await init({ ...base(), yes: true });
     expect(existsSync(join(cwd, ".gitignore"))).toBe(false);

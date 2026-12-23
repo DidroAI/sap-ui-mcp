@@ -78,7 +78,11 @@ describe("the files", () => {
     expect(agentSkills().map((s) => s.name)).toEqual(NAMES);
     // Not in skills/, which the Claude Code plugin reads: there each would be listed twice.
     expect(shippedSkills().map((s) => s.name).filter((n) => NAMES.includes(n))).toEqual([]);
-    for (const made of agentSkills()) expect(made.text).toBe(skillOfAgent(read(join(ROOT, "agents", `${made.name}.md`))));
+    // What every other agent gets: the subagent's name and description, then its text; no tool list, no marker line.
+    for (const made of agentSkills()) {
+      const a = agent(made.name);
+      expect(made.text).toBe(`---\nname: ${made.name}\ndescription: ${a.front.description}\n---\n${a.body}`);
+    }
     for (const name of NAMES) {
       const s = skill(name);
       const a = agent(name);
@@ -348,7 +352,7 @@ describe("install --skills: Claude Code's subagents", () => {
     expect(read(join(home, "cc", "agents", "sap-ui-test-generator.md"))).toBe(shipped("sap-ui-test-generator"));
   });
 
-  test("a file that differs is replaced, as install --skills does; without overwrite it is kept; a dry run writes nothing", () => {
+  test("a file that differs is replaced with overwrite (init --force); without it is kept (init); a dry run writes nothing", () => {
     const file = join(cwd, ".claude", "agents", "sap-ui-test-planner.md");
     mkdirSync(join(cwd, ".claude", "agents"), { recursive: true });
     writeFileSync(file, "mine");
@@ -387,11 +391,36 @@ describe("install --skills: Claude Code's subagents", () => {
       expect(read(join(cwd, ".cursor", "rules", `${name}.mdc`))).toContain(agent(name).body);
     }
     expect(readdirSync(join(cwd, ".claude", "skills")).sort()).toEqual(shippedSkills().map((x) => x.name));
+    // A file of the user's and a link of the same name are left, and named; our older copy is updated.
+    const own = join(cwd, ".claude", "agents", "sap-ui-test-healer.md");
+    writeFileSync(own, "my own healer\n");
+    writeFileSync(join(tmp, "elsewhere.md"), "not ours\n");
+    rmSync(join(cwd, ".claude", "agents", "sap-ui-test-generator.md"));
+    symlinkSync(join(tmp, "elsewhere.md"), join(cwd, ".claude", "agents", "sap-ui-test-generator.md"));
+    writeFileSync(join(cwd, ".claude", "agents", "sap-ui-test-planner.md"), `---\n${AGENT_MARKER}\n---\nolder\n`);
+    const again = run("--skills");
+    expect(again.status).toBe(0);
+    expect(read(own)).toBe("my own healer\n");
+    expect(read(join(tmp, "elsewhere.md"))).toBe("not ours\n");
+    expect(read(join(cwd, ".claude", "agents", "sap-ui-test-planner.md"))).toBe(shipped("sap-ui-test-planner"));
+    expect(again.stdout).toContain("Claude Code subagent sap-ui-test-healer: not from this package, left as it is");
+    expect(again.stdout).toContain("Claude Code subagent sap-ui-test-generator: not from this package, left as it is");
     const usage = run();
     expect(usage.status).toBe(2);
     expect(usage.stderr).toContain("install --skills");
     expect(usage.stderr).not.toContain("--agents");
   }, 60_000);
+
+  test("a link is never followed, in any mode: what it points to is left as it was", () => {
+    mkdirSync(join(cwd, ".claude", "agents"), { recursive: true });
+    writeFileSync(join(tmp, "mine.md"), "mine\n");
+    symlinkSync(join(tmp, "mine.md"), join(cwd, ".claude", "agents", "sap-ui-test-planner.md"));
+    for (const overwrite of [true, false, "ours"] as const) {
+      const r = installAgents({ cwd, home, env: {}, overwrite });
+      expect([overwrite, r.states["sap-ui-test-planner"]]).toEqual([overwrite, "left"]);
+      expect(read(join(tmp, "mine.md"))).toBe("mine\n");
+    }
+  });
 });
 
 describe("setup", () => {
@@ -441,6 +470,44 @@ describe("setup", () => {
     expect(read(join(shared, "sap-ui-test-healer", "SKILL.md"))).toBe(skillOfAgent(shipped("sap-ui-test-healer")));
     expect(read(join(shared, "sap-ui-test-planner", "SKILL.md"))).toBe("---\nname: sap-ui-test-planner\n---\nmine\n");
     expect(update.lines.find((l) => l.startsWith("✓ Codex:"))).toContain(`skill sap-ui-test-healer updated in ${join("~", ".agents", "skills")}`);
+  });
+
+  test("Claude Code's skills folder linked to ~/.agents/skills: the test agents are skills there, so no subagent; said", () => {
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, ".agents", "skills"), { recursive: true });
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    symlinkSync(join(home, ".agents", "skills"), join(home, ".claude", "skills"));
+    const r = setup({ dryRun: false, only: ["claude-code", "codex"], cwd, onPath: on, claude }, {}, "linux", home);
+    for (const name of NAMES) {
+      const entries = [existsSync(join(home, ".claude", "skills", name, "SKILL.md")) ? "skill" : "", existsSync(join(dir(), `${name}.md`)) ? "subagent" : ""].filter(Boolean);
+      expect([name, entries]).toEqual([name, ["skill"]]);
+    }
+    const at = r.lines.findIndex((l) => l.startsWith("! Claude Code's skills folder"));
+    expect(r.lines[at]).toBe(`! Claude Code's skills folder ${join("~", ".claude", "skills")} is the same place as another agent's, so it has the test agents as skills; they were not added as its subagents too. For the subagents (the planner with its read-only tool list), make ${join("~", ".claude", "skills")} a folder of its own, then run setup again.`);
+    expect(r.failed).toBe(0);
+  });
+
+  test("the other way: Gemini CLI's skills folder linked to Claude Code's still gets the test agents' skills, and Claude Code no subagent", () => {
+    mkdirSync(join(home, ".gemini"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "settings.json"), "{}");
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+    symlinkSync(join(home, ".claude", "skills"), join(home, ".gemini", "skills"));
+    const r = setup({ dryRun: false, only: ["claude-code", "gemini-cli"], cwd, onPath: on, claude }, {}, "linux", home);
+    for (const name of NAMES) expect(read(join(home, ".gemini", "skills", name, "SKILL.md"))).toBe(skillOfAgent(shipped(name)));
+    expect(existsSync(dir())).toBe(false);
+    expect(r.lines.some((l) => l.startsWith("! Claude Code's skills folder"))).toBe(true);
+  });
+
+  test("Claude Code alone keeps the test agents' skills that an earlier setup put in ~/.agents/skills up to date", () => {
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    setup({ dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
+    const file = join(home, ".agents", "skills", "sap-ui-test-healer", "SKILL.md");
+    writeFileSync(file, "older");
+    setup({ dryRun: false, only: ["claude-code"], cwd, onPath: on, claude }, {}, "linux", home);
+    expect(read(file)).toBe(skillOfAgent(shipped("sap-ui-test-healer")));
+    // Claude Code itself: the subagents, no skill.
+    expect(readdirSync(join(home, ".claude", "skills")).filter((n) => NAMES.includes(n))).toEqual([]);
+    expect(existsSync(join(dir(), "sap-ui-test-healer.md"))).toBe(true);
   });
 
   test("Claude Code alone: no test agent's skill is written anywhere, the subagents are", () => {

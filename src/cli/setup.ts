@@ -29,7 +29,7 @@ import { addToGoose, addToJson, type Edit, type EnvEdit, gooseCommand, jsonComma
 import { type Choice, multiSelect } from "./prompt.js";
 import { policyFromEnv } from "../core/guard.js";
 import { chosenRoute, PAIR_STEP, type RouteState, routeBlock, type WriteMode, writeMode, writesBlock } from "./route.js";
-import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
+import { type FolderResult, type SkillState, setupSharedSkills, shippedAgents } from "./skills.js";
 import { type AgentsResult, installAgents } from "./subagents.js";
 import { type Style, style } from "./style.js";
 
@@ -724,8 +724,11 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   // Claude Code gets the test agents as subagents only (SAP-45): not in its skills folder, so each is listed once.
   const claudeSkills = skillDir.get("claude-code");
   const folders = skillDir.size ? setupSharedSkills([...new Set(skillDir.values())], { canonical, dryRun: dry, platform, root: opts.skillsRoot, link: opts.link, subagents: claudeSkills ? [claudeSkills] : [] }) : [];
+  // Its folder may be the same place as another agent's (a link): the test agents are skills there, so not its subagents too.
+  const claudeFolder = folders.find((f) => f.dir === claudeSkills);
+  const sharedPlace = !!claudeFolder && shippedAgents(opts.skillsRoot).some((a) => (claudeFolder.states[a.name] ?? "left") !== "left");
   // A file of the same name that is not ours stays.
-  const subagents = claudeSkills ? installAgents({ global: true, dryRun: dry, cwd: ctx.cwd, home, env, root: opts.skillsRoot, overwrite: "ours" }) : undefined;
+  const subagents = claudeSkills && !sharedPlace ? installAgents({ global: true, dryRun: dry, cwd: ctx.cwd, home, env, root: opts.skillsRoot, overwrite: "ours" }) : undefined;
   const subagentsChanged = Object.values(subagents?.states ?? {}).some((st) => st === "created" || st === "updated");
 
   const rows: Row[] = agents.map((a) => {
@@ -759,7 +762,7 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       `or add this command to your agent's MCP settings by hand: ${command.join(" ")}`,
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
-  lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars), subagents }));
+  lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars), subagents, sharedPlace: sharedPlace ? claudeSkills : undefined }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
   const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0) + (Object.keys(subagents?.errors ?? {}).length ? 1 : 0);
@@ -883,7 +886,7 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
 }
 
 /** What the user has to do by hand: one entry per issue, the agents under it. */
-function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style; wanted: string; subagents?: AgentsResult | undefined }): string[] {
+function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style; wanted: string; subagents?: AgentsResult | undefined; sharedPlace?: string | undefined }): string[] {
   const { s, show } = o;
   const warn = s.yellow("!");
   const out: string[] = [];
@@ -915,6 +918,8 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
   if (o.subagents && mine.length) item(warn, "Subagents of the same name not from this package, left as they are:", [`${show(o.subagents.dir)}: ${mine.join(", ")}`]);
   const broken = Object.entries(o.subagents?.errors ?? {}).map(([k, why]) => `${k}.md: ${why}`);
   if (o.subagents && broken.length) item(s.red("✗"), `Claude Code's subagents could not be written in ${show(o.subagents.dir)}: check that it is a folder you can write to, then run setup again.`, broken);
+  if (o.sharedPlace)
+    item(warn, `Claude Code's skills folder ${show(o.sharedPlace)} is the same place as another agent's, so it has the test agents as skills; they were not added as its subagents too. For the subagents (the planner with its read-only tool list), make ${show(o.sharedPlace)} a folder of its own, then run setup again.`, []);
   return out.length ? ["", s.bold("Needs your attention"), ...out] : [];
 }
 

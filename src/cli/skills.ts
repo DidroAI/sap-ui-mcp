@@ -399,12 +399,15 @@ function defaultLink(platform: NodeJS.Platform) {
  * a copy. A folder of the same name that is not this package's stays as it is, and old-named
  * copies are removed only when they are ours. Folders that are the same place (a link
  * between them, or the same path) are written once. The test agents' skills go to every
- * folder but those in `subagents`.
+ * folder but those in `subagents`, unless such a folder is the same place as another.
  */
 export function setupSharedSkills(dirs: string[], opts: SharedSkillsOptions): FolderResult[] {
   const subagents = new Set(opts.subagents ?? []);
-  // The test agents' skills only when an agent reads them as skills: not for Claude Code alone.
-  const skills = skillsFor(opts.root, !dirs.some((d) => !subagents.has(d)));
+  // The places an agent reads the test agents from as skills: every folder but Claude Code's, by real path (a link
+  // between two folders makes them one place, and then both read the skills).
+  const asSkills = new Set(dirs.filter((d) => !subagents.has(d)).map(real));
+  // In the shared copy: when some agent reads them as skills, or to keep a copy already there up to date.
+  const skills = skillsFor(opts.root, false).filter((x) => x.text === undefined || asSkills.size > 0 || lstat(join(opts.canonical, x.name)));
   const link = opts.link ?? defaultLink(opts.platform);
   const results: FolderResult[] = [];
   const dropOld = (dir: string) => {
@@ -431,7 +434,7 @@ export function setupSharedSkills(dirs: string[], opts: SharedSkillsOptions): Fo
       continue;
     }
     const r: FolderResult = { dir, canonical: false, states: {}, removed: dropOld(dir) };
-    for (const skill of subagents.has(dir) ? skills.filter((x) => x.text === undefined) : skills) {
+    for (const skill of asSkills.has(where) ? skills : skills.filter((x) => x.text === undefined)) {
       const p = join(dir, skill.name);
       const target = join(opts.canonical, skill.name);
       const shared = top.states[skill.name];

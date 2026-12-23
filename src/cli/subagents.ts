@@ -35,8 +35,8 @@ export interface AgentsOptions {
   /** Where the files come from (tests): the folder that holds `agents/`. Default: this package. */
   root?: string | undefined;
   /**
-   * A file there that differs: true replaces it (install, as `install --skills`), false keeps it, "ours" replaces it
-   * only when it is a file (not a link) with the marker, and leaves any other (setup). Default: true.
+   * A file there that differs: true replaces it (init --force), false keeps it (init), "ours" replaces it only when
+   * it has the marker, and leaves any other (setup, install). A link is left in every mode. Default: true.
    */
   overwrite?: boolean | "ours" | undefined;
 }
@@ -75,9 +75,11 @@ export function installAgents(opts: AgentsOptions = {}): AgentsResult {
     let state: AgentState;
     try {
       const content = readFileSync(a.path);
-      if (mode !== "ours") state = put(path, content, dryRun, mode);
+      const l = lstat(path);
+      // A link is never followed: what it points to is not ours to replace.
+      if (l?.isSymbolicLink()) state = "left";
+      else if (mode !== "ours") state = put(path, content, dryRun, mode);
       else {
-        const l = lstat(path);
         const text = l?.isFile() ? readIfThere(path) : undefined;
         if (!l) state = put(path, content, dryRun, true);
         else if (text?.equals(content)) state = "unchanged";
