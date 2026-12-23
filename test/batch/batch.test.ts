@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type CallToolResult, ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { idOn, MAX_BATCH, MAX_WARNINGS, parseBatch, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "../../src/batch.js";
+import { idOn, MAX_WARNINGS, parseBatch, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "../../src/batch.js";
 import { type BatchContext, batchRefusal, runBatch } from "../../src/batch-runner.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { policyFromEnv } from "../../src/core/guard.js";
@@ -621,7 +621,7 @@ describe("a batch and the guard: each action has its own decision", () => {
     expect(unknown.error).toBe(true);
     expect(unknown.text).toContain('Action 3 of 3: Unknown action "eval"');
     expect(sap.acts).toEqual([]);
-    expect((await batch(Array.from({ length: MAX_BATCH + 1 }, () => ENTER))).text).toContain(`${MAX_BATCH} actions at most`);
+    // More than MAX_BATCH actions: the first ones run (test/batch/batch-stops.test.ts).
     expect((await call("sap_act", { action: ENTER, actions: [ENTER] })).text).toBe('Send one action ("do" and its fields) or "actions", not both.');
     expect((await call("sap_act", { ...ENTER, actions: [CUSTOMER, ENTER] })).error).toBe(true);
     // A step's own key next to "actions" (a top-level "expect" is taken for the last action, see below): said as such, not "not both".

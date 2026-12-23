@@ -24,7 +24,8 @@ browser says no.
 - A call keeps to the session it named, even if another one becomes the
   active one meanwhile (`sap_use`, a logon, an `/o` command).
 - Without `session`, a call goes to the active session (`*` in the list).
-  That is fine for one task; with several, always name the id.
+  So does `""`, `"active"`, `"current"`, `"default"` or `"*"`. That is
+  fine for one task; with several, always name the id.
 
 The same rule holds for the [CLI](cli-for-agents.md) (`--session <id>`)
 and the [SDK](sdk-tests.md) (`connect({ session })`).

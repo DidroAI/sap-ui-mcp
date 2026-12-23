@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
+import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -110,6 +110,16 @@ async function goesOnAfter(ctx: BatchContext, d: Driver, session: string, next: 
   }
   try {
     const j = await judge(session, a, true);
+    return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
+  } catch {
+    return false;
+  }
+}
+
+/** Would the guard let `action` run on the screen as it is now, and judge it no write? A look-ahead: nothing is recorded. */
+async function readsOn(ctx: BatchContext, session: string, action: NormalizedAction): Promise<boolean> {
+  try {
+    const j = await ctx.judge(session, action, true);
     return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
   } catch {
     return false;
@@ -247,6 +257,11 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     };
     for (const [i, s] of steps.entries()) {
       const n = s.n;
+      // Past the first MAX_BATCH entries: the rest is the agent's next call (M5, 2026-12-22: a list of 24 was refused whole).
+      if (n > MAX_BATCH) {
+        end ??= held ?? { why: "limit", text: `a call runs ${MAX_BATCH} actions at most; send actions ${n} to ${total} next`, error: false, next: total + 1 };
+        break;
+      }
       began.push([n, Date.now()]);
       const what = `action ${n} (${actionText(s.action)})`;
       // The client cancelled the call (the user pressed Esc): the actions after the one running end here.
@@ -529,12 +544,18 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           // later in the batch still waits (erred).
           erred.push(after.status.text);
           lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the next action leaves this transaction, so the batch went on)`;
-        } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
-          // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
-          held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };
         } else {
-          end = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: n + 1 };
-          break;
+          // A key names no control to check on the new screen (goesOnAfter): the stop says how the batch goes on (M5,
+          // 2026-12-22: 13 such stops, each a turn), when the guard would let the key run there and it may not write. With
+          // that "expect" the key is still judged on that screen when its turn comes; a write there waits for "unseen".
+          const key = stop.why === "screen" && next.action.do === "key" && typeof next.action.id !== "string" && (await readsOn(ctx, id, next.action));
+          const text = `after action ${n}, ${stop.text}${key ? `; a key is sent only to the screen it was written for: add "expect":{"screen":"*"} to action ${n} to go on` : ""}`;
+          // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
+          if (readsNext && stop.why !== "busy" && stop.why !== "lost") held = { why: stop.why, text, error: false, next: next.n };
+          else {
+            end = { why: stop.why, text, error: false, next: n + 1 };
+            break;
+          }
         }
       }
       // Nothing follows the last action: only what it said it expects is worth a line.

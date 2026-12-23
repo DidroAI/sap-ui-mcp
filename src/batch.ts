@@ -50,7 +50,10 @@ export const MAX_WARNINGS = 3;
 /** An Enter: the key a warning is accepted with. */
 export const isEnter = (a: { do: string; key?: unknown }): boolean => a.do === "key" && (a.key === 0 || a.key === "Enter");
 
-/** The most actions one call runs. */
+/**
+ * The most actions one call runs. A longer list is read and checked whole (parseBatch, batch-runner.ts batchRefusal);
+ * its first MAX_BATCH entries run, and the answer names the rest to send next (batch-runner.ts runBatch).
+ */
 export const MAX_BATCH = 20;
 
 /** What a step says the screen is like after it. */
@@ -167,7 +170,6 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  */
 export function parseBatch(input: unknown): BatchStep[] & { emptyOkcodes?: number[] } {
   if (!Array.isArray(input)) throw new ActionError('"actions" is a list of actions, e.g. [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}].');
-  if (input.length > MAX_BATCH) throw new ActionError(`"actions" takes ${MAX_BATCH} actions at most (got ${input.length}): send the actions of one screen, then go on from the answer.`);
   const steps: BatchStep[] & { emptyOkcodes?: number[] } = [];
   /** The numbers of okcodes with no command that were not sent (emptyOkcode). */
   const skipped: number[] = [];
@@ -384,7 +386,10 @@ export function stopAfter(action: NormalizedAction, before: ParsedScreen, after:
   const unmet: string[] = [];
   if (expect.screen !== undefined && expect.screen !== ANY && number(expect.screen) !== number(after.screen)) unmet.push(`screen ${expect.screen} (it is ${after.screen ?? "unknown"})`);
   // SAP Easy Access is SMEN on one surface and SESSION_MANAGER on another (S/4): the home screens are one (sameTransaction).
-  if (expect.transaction !== undefined && expect.transaction !== ANY && !sameTransaction(expect.transaction, after.transaction)) unmet.push(`transaction ${expect.transaction} (it is ${after.transaction ?? "unknown"})`);
+  // In the launchpad's Web GUI frame, the frame's transaction too (FB03 typed in SalesOrder-display, M5 2026-12-22).
+  const inFrame = after.frameTransaction !== undefined && sameTransaction(expect.transaction ?? "", after.frameTransaction);
+  if (expect.transaction !== undefined && expect.transaction !== ANY && !sameTransaction(expect.transaction, after.transaction) && !inFrame)
+    unmet.push(`transaction ${expect.transaction} (it is ${after.frameTransaction ?? after.transaction ?? "unknown"})`);
   if (expect.title !== undefined && expect.title !== ANY && !(after.title ?? "").toLowerCase().includes(expect.title.toLowerCase())) unmet.push(`a title with "${expect.title}" (it is "${after.title ?? ""}")`);
   if (expect.status !== undefined && !statusMet(after, expect.status)) unmet.push(`status ${expect.status} (${st ? `it is ${st.type ? `${st.type}: ` : ""}${st.text}` : "the status bar is empty"})`);
   if (expect.popup === true && !opened) unmet.push("a popup (none opened)");
