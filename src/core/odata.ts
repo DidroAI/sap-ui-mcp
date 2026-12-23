@@ -73,6 +73,8 @@ export type ODataAssessment =
 
 /** SAP Gateway's service roots: OData V2 and V4. */
 const ROOT = /^\/sap\/opu\/odata4?\//i;
+/** What a service root is written with ("/sap/opu/odata/sap/API_SALES_ORDER_SRV;v=0002"): no escape, no blank. */
+const ROOT_CHARS = /^[A-Za-z0-9_/;=.-]*$/;
 /** An OData simple identifier. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The query options a read takes: OData's own for reading, SAP's client and language, and SAP's V2 search. */
@@ -172,7 +174,7 @@ export function parseMetadata(xml: string): ODataMetadata | undefined {
 }
 
 /** A segment's name and whether a key follows it: "A_SalesOrder('4711')" is A_SalesOrder; undefined when it is no name with an optional key. */
-function segmentName(segment: string): string | undefined {
+export function segmentName(segment: string): string | undefined {
   const open = segment.indexOf("(");
   const name = open < 0 ? segment : segment.slice(0, open);
   if (open >= 0 && !segment.endsWith(")")) return undefined;
@@ -190,6 +192,8 @@ export function assessOData(req: ODataRequest, meta?: ODataMetadata): ODataAsses
   const no = (reason: string): ODataAssessment => ({ read: false, reason });
   if (req.method !== "GET") return no(`${req.method} is no read: ${ONLY}, with writes on or off`);
   if (req.extra.length) return no(`no ${req.extra.join(" or ")} may be given: a header can make a GET run as another method, a body can carry a change`);
+  // As SAP names a root: an escape could hide a path (%2F) or a system alias (%3B) from the checks below.
+  if (!ROOT_CHARS.test(req.service)) return no(`${req.service} holds a character a service root has not: write it as SAP names it, with letters, digits and _ - . / ; = only`);
   if (!ROOT.test(`${req.service}/`) || req.service.split("/").slice(1).some((s) => s === "." || s === ".." || s === ""))
     return no(`${req.service || "/"} is no OData service root: it must start with /sap/opu/odata/ or /sap/opu/odata4/ (SAP Gateway), as other SAP addresses can run code on a GET`);
   const alias = req.matrix.find((m) => !/^v=\w+$/i.test(m));

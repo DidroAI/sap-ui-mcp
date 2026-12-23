@@ -12,7 +12,7 @@
  */
 import { decideOData, type Policy } from "../core/guard.js";
 import { MASKED, masker } from "../core/mask.js";
-import { assessOData, metadataRequest, normalizeOData, type ODataAssessment, type ODataKind, type ODataMetadata, type ODataRequest, parseMetadata } from "../core/odata.js";
+import { assessOData, metadataRequest, normalizeOData, type ODataAssessment, type ODataKind, type ODataMetadata, type ODataRequest, parseMetadata, segmentName } from "../core/odata.js";
 import type { Driver, ODataAnswer, SessionInfo } from "../core/types.js";
 import { ledgerOf } from "../ledger.js";
 
@@ -153,6 +153,11 @@ export class OData {
     } catch {
       throw fail(`SAP's answer is no JSON (${a.type || "no content type"}): add $format: "json" to the query.`);
     }
-    return masker().data(unwrapped(j));
+    const data = unwrapped(j);
+    // A navigation or a property read alone: V4 gives a property's value alone or as an array, without its name. It
+    // is masked by the name the address gives it, as a value of the object it is part of would be.
+    const name = req.segments.length > 1 ? (segmentName(req.segments.at(-1) ?? "") ?? "") : "";
+    const named = !!data && typeof data === "object" && !Array.isArray(data) && name in data;
+    return name && !named ? (masker().data({ [name]: data }) as Record<string, unknown>)[name] : masker().data(data);
   }
 }

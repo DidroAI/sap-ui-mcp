@@ -480,14 +480,20 @@ export class Masker {
    */
   data<T>(value: T): T {
     if (!this.on) return value;
+    const shows = (x: unknown) => (typeof x === "string" && x !== "") || typeof x === "number" || typeof x === "bigint";
+    /** Learns every value under a listed property that holds an object or an array (an address, a bank account). */
+    const learnAll = (x: unknown): void => {
+      if (shows(x)) this.learn(String(x));
+      else if (x && typeof x === "object") Object.values(x as Record<string, unknown>).forEach(learnAll);
+    };
     const walk = (v: unknown): unknown => {
       if (Array.isArray(v)) return v.map(walk);
       if (!v || typeof v !== "object" || !plain(v)) return v;
       const out: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-        const shows = (typeof x === "string" && x !== "") || typeof x === "number" || typeof x === "bigint";
-        if (shows && this.listedColumn(k, k)) {
-          this.learn(String(x));
+        const whole = !!x && typeof x === "object";
+        if ((shows(x) || whole) && this.listedColumn(k, k)) {
+          learnAll(x);
           out[k] = MASKED;
         } else out[k] = walk(x);
       }
@@ -497,9 +503,11 @@ export class Masker {
   }
 
   /**
-   * An OData address as a person reads it, with the values of listed properties hidden where it names them, in a key
-   * (`A_Employee(PersonnelNumber='1001')`) or a filter (`Salary gt 5000`), and every learned value. A key written
-   * without its name (`A_Employee('1001')`) is hidden only once its value was learned.
+   * An OData address as a person reads it, with every value hidden in a part of it that names a listed property: a
+   * segment with its key (`A_Employee(PersonnelNumber='1001',Salary=5000)`), a query option's value (`Salary gt 5000`,
+   * `5000 lt Salary`, `substringof('5000', Salary)`, `Salary in (5000, 6000)`); then every learned value. A value
+   * compared with the listed property is learned. A key written without its name (`A_Employee('1001')`) is hidden only
+   * once its value was learned.
    */
   odataPath(path: string): string {
     if (!this.on) return path;
@@ -510,16 +518,20 @@ export class Masker {
         return s;
       }
     };
-    const compared = (s: string) =>
-      decoded(s).replace(ODATA_COMPARISON, (all, name: string, op: string, v: string) => {
-        if (!this.listedColumn(name, name)) return all;
-        this.learn(v.startsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : v);
-        return `${name}${op}${MASKED}`;
-      });
-    // The path (its keys) and each query option's value on its own: "$filter=" names an option, no property.
+    const unquoted = (v: string) => (v.startsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : v);
+    const listed = (name: string) => this.listedColumn(name, name);
+    const part = (raw: string) => {
+      const text = decoded(raw);
+      if (![...text.replace(ODATA_STRING, "''").matchAll(ODATA_NAME)].some((m) => listed(m[0]))) return text;
+      for (const m of text.matchAll(ODATA_COMPARISON)) if (listed(m[1] as string)) this.learn(unquoted(m[3] as string));
+      for (const m of text.matchAll(ODATA_COMPARED_FIRST)) if (listed(m[3] as string)) this.learn(unquoted(m[1] as string));
+      return text.replace(ODATA_LITERAL, MASKED);
+    };
+    // Each segment of the path (its key) and each query option's value on its own: "$filter=" names an option, no property.
     const at = path.indexOf("?");
-    const options = at < 0 ? [] : path.slice(at + 1).split("&").map((kv) => (kv.includes("=") ? `${decoded(kv.slice(0, kv.indexOf("=")))}=${compared(kv.slice(kv.indexOf("=") + 1))}` : decoded(kv)));
-    return this.hideLearned(`${compared(at < 0 ? path : path.slice(0, at))}${at < 0 ? "" : `?${options.join("&")}`}`);
+    const segments = (at < 0 ? path : path.slice(0, at)).split("/").map(part);
+    const options = at < 0 ? [] : path.slice(at + 1).split("&").map((kv) => (kv.includes("=") ? `${decoded(kv.slice(0, kv.indexOf("=")))}=${part(kv.slice(kv.indexOf("=") + 1))}` : decoded(kv)));
+    return this.hideLearned(`${segments.join("/")}${at < 0 ? "" : `?${options.join("&")}`}`);
   }
 
   /**
@@ -1056,6 +1068,12 @@ const FIORI_VALUE = new Set(["text", "value", "title", "heading", "number", "obj
 const APP_PARAMETER = /([?&(,/])([A-Za-z_][\w.-]*)=('?)([^&,()'?#/]+)/g;
 /** In an OData address, a property compared with a value: in a key (`Name='x'`, `Name=10`) or a filter (`Name eq 'x'`). */
 const ODATA_COMPARISON = /\b([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*|\s+(?:eq|ne|gt|ge|lt|le)\s+)('(?:[^']|'')*'|[^\s,)&'(]+)/g;
+/** The same with the value first: `5000 lt Salary`. */
+const ODATA_COMPARED_FIRST = /('(?:[^']|'')*'|[^\s,()&']+)(\s+(?:eq|ne|gt|ge|lt|le)\s+)([A-Za-z_][A-Za-z0-9_]*)\b/g;
+/** An OData string literal, a name, and any literal: a string, or a number standing alone (not a digit of a name). */
+const ODATA_STRING = /'(?:[^']|'')*'/g;
+const ODATA_NAME = /[A-Za-z_][A-Za-z0-9_]*/g;
+const ODATA_LITERAL = /'(?:[^']|'')*'|(?<![\w.$])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[mMdDfFlL]?(?![\w.])/g;
 /**
  * What names a place in any text, not a value: an id of SAP GUI, a screen, a row, a node, and the numbers of a ready-made
  * call. A learned number is not hidden there.

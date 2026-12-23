@@ -63,6 +63,10 @@ class ODataSap extends FakeSap {
     if (one && row(one[1] as string)) return json(200, { d: row(one[1] as string) });
     if (path === `${HR}/Employees('1001')`) return json(200, { d: { PersonnelNumber: "1001", Name: "Jane Roe", AnnualSalary: "85000.00", Active: true, Note: "raised to 85000.00" } });
     if (path === `${HR}/Employees('1001')/AnnualSalary/$value`) return { status: 200, statusText: "OK", type: "text/plain", body: "85000.00" };
+    // As a V4 service answers a property: its value alone, and a collection-valued one as an array.
+    if (path === `${HR}/Employees('1001')/AnnualSalary`) return json(200, { "@odata.context": "$metadata#Employees('1001')/AnnualSalary", value: 85000 });
+    if (path === `${HR}/Employees('1001')/AnnualSalary_History`) return json(200, { "@odata.context": "$metadata#Employees('1001')/AnnualSalary_History", value: ["80000.00", "82500.00"] });
+    if (path === `${HR}/Employees('1002')`) return json(200, { d: { PersonnelNumber: "1002", BankAccount: { Iban: "DE00 1234 5678 9012", Bank: "Example Bank" } } });
     return json(404, { error: { code: "/IWBEP/CM_MGW_RT/020", message: { lang: "en", value: `Resource not found for segment '${path.split("/").pop()}'` } } });
   }
 }
@@ -256,7 +260,10 @@ describe("the ledger and masking (SAP-49)", () => {
     let employee: Record<string, unknown> = {};
     let raw: unknown;
     let error = "";
-    const env = { SAP_MASK_FIELDS: '"Annual Salary"' };
+    let v4: unknown;
+    let history: unknown;
+    let account: Record<string, unknown> = {};
+    const env = { SAP_MASK_FIELDS: '"Annual Salary",AnnualSalary_History,BankAccount' };
     const entries = await withLedger(
       fake,
       "off",
@@ -264,7 +271,12 @@ describe("the ledger and masking (SAP-49)", () => {
         const hr = sap.odata(HR);
         employee = await hr.get("Employees('1001')");
         raw = await hr.get("Employees('1001')/AnnualSalary/$value");
+        v4 = await hr.get("Employees('1001')/AnnualSalary");
+        history = await hr.get("Employees('1001')/AnnualSalary_History");
+        account = await hr.get("Employees('1002')");
         await hr.get("Employees", { $filter: "AnnualSalary gt 99000" }).catch(() => {});
+        // The value first, in a function, in a list: every value of an option that names a listed property.
+        await hr.get("Employees", { $filter: "91000 lt AnnualSalary or substringof('92000', AnnualSalary) or AnnualSalary in (93000, 94000)" }).catch(() => {});
         error = await hr.get("Employees(PersonnelNumber='1001',AnnualSalary='77000')").then(
           () => "",
           (e: Error) => e.message,
@@ -275,8 +287,13 @@ describe("the ledger and masking (SAP-49)", () => {
     // The label "Annual Salary" names the property AnnualSalary; the value it hid is hidden in the other properties too.
     bunExpect(employee).toEqual({ PersonnelNumber: "1001", Name: "Jane Roe", AnnualSalary: "[masked]", Active: true, Note: "raised to [masked]" });
     bunExpect(raw).toBe("[masked]");
+    // A property read alone (V4: its value alone, or an array) is masked by the property's name.
+    bunExpect(v4).toBe("[masked]");
+    bunExpect(history).toBe("[masked]");
+    // A listed property that holds an object is masked whole.
+    bunExpect(account).toEqual({ PersonnelNumber: "1002", BankAccount: "[masked]" });
     const ledger = JSON.stringify(entries);
-    for (const v of ["85000.00", "99000", "77000"]) bunExpect([v, ledger.includes(v), error.includes(v)]).toEqual([v, false, false]);
+    for (const v of ["85000.00", "99000", "77000", "91000", "92000", "93000", "94000"]) bunExpect([v, ledger.includes(v), error.includes(v)]).toEqual([v, false, false]);
     bunExpect(entries.find((e) => String(e.action.url).includes("$filter"))?.action.url).toBe(`${HR}/Employees?$filter=AnnualSalary gt [masked]&sap-client=100`);
   });
 
