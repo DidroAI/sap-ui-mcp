@@ -260,8 +260,10 @@ async function runnable(src: string, variables: Record<string, string> | undefin
 
 // ---- tidy answer -----------------------------------------------------------------
 
-/** What `sap_record {"op":"code","tidy":true}` answers: the tidied code, what was removed and why, and what to look at. */
-/** The tidy code, and what tidy changed in it: a code answer and a text one (core/mask.ts asSource). */
+/**
+ * What `sap_record {"op":"code","tidy":true}` answers: the tidied code (masked as code, core/mask.ts asSource), and as
+ * text what was removed and why, and what to look at.
+ */
 export function tidyAnswer(test: SapTest): { code: string; notes: string } {
   const r = exportTidy(test);
   const notes = [

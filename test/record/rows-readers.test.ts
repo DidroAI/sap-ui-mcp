@@ -102,6 +102,10 @@ test("Fiori: a grid table's row fixed at its bottom is read, and found by its ce
   // A line of notes with no cells is no row; notes and an id in any order before the cells are read.
   expect(parseGrid(`${page}\n  row 4${" ()".repeat(1_000)}\n  row 5${") (".repeat(1_000)}`, "stock").rows.length).toBe(4);
   expect(parseGrid("Table #s columns: A | B (1 rows)\n  row 0 r2 (selected) #s-row0 (fixed at the bottom): x | y", "s").rows[0]?.cells).toEqual(["x", "y"]);
+  // An id may hold ":" but never ": ": the cells start at the first ": " after the notes and the id, whatever they hold.
+  expect(parseGrid("Table #s columns: A | B (1 rows)\n  row 0 #s:row:0: x: 1 | y", "s").rows[0]?.cells).toEqual(["x: 1", "y"]);
+  const long = parseGrid(`Table #s columns: A | B (1 rows)\n  row 0${" #!:".repeat(20_000)} x\u2028 | y`, "s").rows[0];
+  expect(long?.cells).toEqual([`${"#!: ".repeat(19_999)}x`, "y"]);
 });
 
 test("Fiori: a row past the drawn ones is found by its cells; cells no row has are refused", async () => {

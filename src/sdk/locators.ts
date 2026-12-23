@@ -308,9 +308,10 @@ export function parseGrid(text: string, id: string): GridState {
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
   }
   for (const l of lines) {
-    // A Fiori grid table's row fixed at its bottom says so before its id: "row 3 (fixed at the bottom) #id: ...". One
-    // repeated choice, each starting with its own character: no two ways to read " () ()", so no slow backtracking.
-    const m = /^ {2}row (\d+)(?: \([^)]*\)| r\d+| #\S+)*: (.*)$/.exec(l);
+    // A Fiori grid table's row fixed at its bottom says so before its id: "row 3 (fixed at the bottom) #id: ...". Notes,
+    // r<n> and #id in one repeated choice, each starting with its own character, an id never holding ": ", and cells
+    // that cannot fail to match: a line is read one way only, in linear time.
+    const m = /^ {2}row (\d+)(?: \([^)]*\)| r\d+| #(?:[^\s:]|:(?=\S))+)*: ([\s\S]*)/.exec(l);
     if (!m) continue;
     const body = m[2] ?? "";
     let cells: string[];
