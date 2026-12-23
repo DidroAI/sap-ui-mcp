@@ -326,6 +326,14 @@ On Fiori, a field that has value help shows `(f4)`. On an input without
 one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
 
+The value help is a popup, and it stays open until a value is chosen or it
+is closed: nothing on the screen behind it runs until then. On SAP GUI and
+Web GUI, the answer to the `f4` names the call that closes it
+(`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
+says so when the value help only shows values and takes no row. On Fiori,
+the answer shows the dialog with its Cancel, and one line for the page
+behind it. The server does not close a value help by itself.
+
 On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
 the entries), and `select` with `value` or `key` is its `combo` with that
 entry: judged and run as `combo`.
@@ -503,7 +511,12 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match, as an answer and not an error; nothing is opened. An intent the launchpad cannot open alone opens as its
+  apps that match, as an answer and not an error; nothing is opened. It
+  names the five closest, each once, and says how many there are when it
+  leaves some out: more words narrow the list. An intent the launchpad
+  does not have is answered with the apps that have its words; when none
+  of them is the app, search by words of its title rather than try
+  another intent. An intent the launchpad cannot open alone opens as its
   tile does, with the parameters the tile passes. Only apps the launchpad
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
