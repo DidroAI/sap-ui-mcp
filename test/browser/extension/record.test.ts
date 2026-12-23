@@ -84,26 +84,37 @@ describe("the extension asks, the server answers", () => {
       return bg.slice(start, bg.indexOf("\n}\n", start) + 2);
     };
     const sent: Msg[] = [];
-    const make = (requests: string[]) =>
+    // Copies of the server on ports 1 and 2, each with the requests its hello listed; tab 5 is held by `owner`.
+    const make = (requests: string[][], owner?: number) =>
       new Function(
         "SERVER_TOO_OLD",
-        "send",
-        `const SERVER_REQUEST_MS = 90000; const serverPending = new Map(); let nextRid = 0; let ws = {}; let serverRequests = ${JSON.stringify(requests)};
+        "sent",
+        `const SERVER_REQUEST_MS = 90000; const serverPending = new Map(); let nextRid = 0; let recordingConn = null;
+         const NO_AGENT = "No agent is connected.";
+         const conns = new Map(${JSON.stringify(requests)}.map((requests, i) => [i + 1, { port: i + 1, requests }]));
+         const owners = new Map(${owner ? `[[5, conns.get(${owner})]]` : "[]"});
+         function sendTo(c, m) { sent.push({ to: c.port, ...m }); return true; }
+         ${fn("serverFor")}
          ${fn("serverRequest")}
          return serverRequest;`,
-      )(record.SERVER_TOO_OLD, (m: Msg) => (sent.push(m), true)) as (op: string, f: Msg) => Promise<unknown>;
-    await expect(make([])("record", { action: "start", tabId: 5 })).rejects.toThrow(record.SERVER_TOO_OLD);
+      )(record.SERVER_TOO_OLD, sent) as (op: string, f: Msg) => Promise<unknown>;
+    await expect(make([[]])("record", { action: "start", tabId: 5 })).rejects.toThrow(record.SERVER_TOO_OLD);
     expect(sent).toEqual([]);
-    void make(["record"])("record", { action: "start", tabId: 5 }).catch(() => {});
-    expect(sent).toEqual([{ action: "start", tabId: 5, type: "request", rid: 1, op: "record" }]);
+    void make([["record"]])("record", { action: "start", tabId: 5 }).catch(() => {});
+    expect(sent).toEqual([{ to: 1, action: "start", tabId: 5, type: "request", rid: 1, op: "record" }]);
+    // Two copies: Start goes to the one that holds the tab; an older one that holds it is passed over.
+    sent.length = 0;
+    void make([["record"], ["record"]], 2)("record", { action: "start", tabId: 5 }).catch(() => {});
+    void make([[], ["record"]], 1)("record", { action: "start", tabId: 5 }).catch(() => {});
+    expect(sent.map((m) => m.to)).toEqual([2, 2]);
     // From the hello to the panel: kept with the connection, forgotten when it ends.
     expect(fn("tryPort")).toContain("requests = Array.isArray(m.requests)");
-    expect(fn("tryPort")).toContain("finish({ ok: true, chan: c, requests });");
-    expect(fn("adopt")).toContain("serverRequests = r.requests || [];");
-    expect(fn("dropConnection")).toContain("serverRequests = [];");
-    expect(fn("teardown")).toContain("await dropConnection();");
-    expect(fn("dropForReconnect")).toContain("await dropConnection();");
-    expect(fn("panelState")).toContain('serverRecords: !!ws && serverRequests.includes("record"),');
+    expect(fn("tryPort")).toContain("finish({ ok: true, chan: c, requests, version });");
+    expect(fn("adopt")).toContain("requests: r.requests || []");
+    expect(fn("dropConnection")).toContain("if (conns.get(conn.port) === conn) conns.delete(conn.port);");
+    expect(fn("teardown")).toContain("await dropConnection(conn);");
+    expect(fn("dropForReconnect")).toContain("await dropConnection(c);");
+    expect(fn("panelState")).toContain('serverRecords: [...conns.values()].some((c) => c.requests.includes("record")),');
   });
 
   test("start names the tab; the server records on its session and replies", async () => {
@@ -232,7 +243,8 @@ describe("recordingDisabled", () => {
     expect(handler).toContain('if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);');
     expect(handler.indexOf('const action = msg.action === "stop"')).toBeLessThan(handler.indexOf("RECORDING_OFF"));
     // The server hears of it on every connection and when the policy changes.
-    expect(bg).toContain('send({ type: "settings", recordingDisabled: cfg.recordingDisabled });');
+    expect(bg).toContain('const msg = { type: "settings", recordingDisabled: cfg.recordingDisabled };');
+    expect(bg).toContain("await sendSettings(conn).catch(() => {});");
     expect(bg).toMatch(/area === "managed" && "recordingDisabled" in changes\) sendSettings\(\)/);
   });
   test("every text the user, the admin and the store read says who starts a recording: the person or the agent", () => {
@@ -570,19 +582,19 @@ describe("the side panel", () => {
     expect(record.recordView({ ...base, currentTab: null }, "Saved 3 steps.")).toMatchObject({ hidden: false, title: "Recording saved" });
   });
 
-  test("the panel draws the view, the badge follows the note, and the version is 0.5.3", () => {
+  test("the panel draws the view, the badge follows the note, and the version is 0.6.0", () => {
     const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
     expect(panel).toContain("recordView(s, recordSaid, recordProposed, recordLibrary)");
     // Add checks sends the ticked boxes for the recording the Stop named.
     expect(panel).toContain('send({ cmd: "record", action, name: recordProposed.name, accept })');
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) })');
     const bg = readFileSync(resolve(ext, "background.js"), "utf8");
-    expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');
+    expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m), conn);');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
     // The server gone, its recording is gone: no badge left behind.
     const drop = bg.slice(bg.indexOf("async function dropConnection("), bg.indexOf("\n}\n", bg.indexOf("async function dropConnection(")));
     expect(drop).toContain("setRecording(null);");
-    expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.5.3");
+    expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.6.0");
   });
 });
 

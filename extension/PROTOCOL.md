@@ -17,10 +17,14 @@ is the contract both sides implement; change both together.
     bytes made at relay start and never written anywhere: only this process
     knows it. Requests with an `Origin` header are refused. One CDP client at a
     time.
+  - `GET /status`, without an `Origin` header and with `Host` `127.0.0.1:<port>`
+    or `localhost:<port>`: `{"server":"sap-ui-automation","version","extension":true|false,"extensionVersion"?}`,
+    for another copy of the server (see Several copies of the server).
   - Any other path or plain HTTP: 404. `GET /json/version` is NOT served.
-- **Extension** (service worker `background.js`): scans the port range (or the
-  one port set in its options), connects, authenticates, then executes the
-  relay's requests with `chrome.debugger` on allowed tabs only.
+- **Extension** (service worker `background.js`): tries every port of the range
+  at once (or the one port set in its options), connects to each relay that
+  answers and authenticates, then executes each relay's requests with
+  `chrome.debugger` on allowed tabs only.
 
 ## Pairing
 
@@ -112,6 +116,52 @@ extension ignores them):
 | `{"type":"panel","agent","policy":{"write","writeSystems"?,"systems","transactions","blocked","logoff"}}` | after `welcome`, and when the agent's client says its name: who the agent is ("Codex") and what `SAP_WRITE`, `SAP_WRITE_SYSTEMS`, `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF` allow. `write` is `on`, `off` or `listed` (on only on the systems of `writeSystems`). An extension that knows only `on` and `off` (0.5.3 and before) hides the whole settings block for `listed`; it never says "run without asking". Never a secret |
 | `{"type":"activity","state","do","label","value","transaction","title","system","client","agent","at"}` | a step of the agent: `ran` or `refused` (the extension shows no other state); `label` is the control's label on the screen the agent saw, `value` what it typed (at most 80 characters). The extension keeps the last 80 in `chrome.storage.session` |
 | `{"type":"recording","state","name","steps","actor","tabId"?}` | a recording started (`state` `on`), got or lost a step, or ended (`off`); `actor` `person` or `agent`; `tabId` the tab it records, when the relay knows it. Sent again after `welcome`. The extension keeps it in `chrome.storage.session` and forgets it when the socket closes |
+
+## Several copies of the server
+
+An agent app may run several copies of the server at once (the Claude
+desktop app runs one for the chat and one for its agent panel; several agent
+apps each run their own). Each copy has its own relay, on the next free port.
+The extension keeps one connection to each, so that every copy sees it:
+
+- **Finding them.** Every port of the range is tried at once (a refused
+  connect takes a second or two on Windows). While at least one copy is
+  connected, the ports without a connection are tried again every 10 s, so a
+  copy that starts later is found; a relay that refused (another pairing
+  code, another browser holds it) is asked again after 30 s. With no copy
+  connected, the extension looks every few seconds while its worker is awake,
+  and at each 30 s alarm. **Reconnect** drops every connection and tries every
+  port again.
+- **One copy per tab.** Every copy gets `tabs`, `tabAdded` and `tabRemoved`,
+  `systems` and `logon`, and `settings`. A tab is driven by one copy at a time:
+  the first whose `attach` the extension accepted. Until that copy lets go,
+  an `attach` of the tab by another copy is refused with
+  `{"error":{"message":"tab <id> is not shared with this copy of sap-ui-automation: another copy (port <port>) uses it. …","reason":"other_copy","copy":<port>}}`,
+  its `cdp` requests on the tab are refused as not attached, and its
+  `detach` of the tab does nothing. The tab's events, and `detached`, go to
+  the copy that holds it only. No command of one copy ever reaches a tab
+  another copy holds; each copy's guard and ledger are its own, as before.
+- **Letting go.** A copy lets go of a tab with `detach` (its CDP client left),
+  or when its socket closes (the copy stopped, or Reconnect). The debugger is
+  detached, and every other copy that knows the tab gets `tabAdded` for it
+  again; a relay with a CDP client attaches it then.
+- **A tab a copy logged on in** (`logon`, `newSession` included) is that
+  copy's to take first: refused to the others as `other_copy` while held back,
+  and for 60 s once shared. The same holds for the new tab opened for SAP's
+  logon page in place of a tab a copy held (Pages with a password field are
+  never shared). A `logon` that would reuse a logged-on tab another copy
+  holds opens a tab of its own instead.
+- **The side panel** lists each copy: its port, the agent's name from its
+  `panel` note, and how many tabs it holds. Start recording goes to the copy
+  that holds the tab; Stop and Add checks to the copy that records.
+- **A copy the extension is not connected to** (an extension before 0.6.0
+  connects to one copy only) asks the other ports' `GET /status`, and says
+  which copy holds the extension and what to do. A relay counts the tabs it
+  was refused as `other_copy`, and `sap_sessions` says another copy holds
+  them.
+
+An older relay treats `other_copy` as any refused attach: the message says
+the tab is not shared, so it does not try again.
 
 ## Requests from the extension
 
@@ -218,6 +268,7 @@ asks the user to take:
 | Chrome is not running | macOS and Windows: the server starts the user's own browser (Edge when the extension last connected from Edge, else the first installed of Chrome, Edge, Chromium and Brave; no debugging switch, their profile) and waits for the extension. Otherwise, or if it still does not connect: "No Chrome or Edge is running … ask the user to open their browser". |
 | Chrome runs, no extension dials in | "not installed, switched off in chrome://extensions, or in another Chrome profile", with the install and pair steps. |
 | The extension dials in with another code | "Ask the user to click the extension's icon and Pair Again". |
+| Another copy of the server holds the extension (an extension before 0.6.0) | "The SAP UI MCP extension is connected to another copy of sap-ui-automation (port …), not to this one": update the extension, or set its fixed port to this copy's. |
 | Another server holds the extension | "Another sap-ui-automation is connected … ask the user to close the other agent". |
 | Sharing is stopped (Cancel on Chrome's bar) | error `paused`: "ask the user to click Share again in the extension's side panel". |
 | The system is not registered | error `not_registered`, with the registered names: "ask the user to open it in Chrome and click Add This SAP Page. Never ask the user for a password." |

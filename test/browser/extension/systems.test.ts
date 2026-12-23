@@ -361,6 +361,17 @@ describe("sap_systems and sap_logon", () => {
     expect((await call("sap_sessions")).text).toContain("Systems registered in the Chrome extension: ECC dev, S/4 sandbox. sap_logon opens one and logs on.");
   });
 
+  test("tabs another copy of the server holds (another chat or agent panel): sap_sessions says so, and how to get a tab of this one's own (#314)", async () => {
+    const said = "1 SAP tab is held by another copy of sap-ui-automation (port 47823), such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon with newSession: true opens a window of this chat's own.";
+    const none = await setup({ list: async () => [ECC], logon: async () => ({}) as LogonResult, elsewhere: () => said });
+    expect((await none.call("sap_sessions")).text).toBe(`No SAP session found. ${said} Systems registered in the Chrome extension: ECC dev. sap_logon opens one and logs on.`);
+    const some = await setup({ list: async () => [ECC], logon: async () => ({}) as LogonResult, elsewhere: () => said });
+    some.surface.add({ id: "webgui:1", system: "ECD", client: "800", user: "JDOE", transaction: "VA03" });
+    expect((await some.call("sap_sessions")).text).toContain(`\n${said}`);
+    const nothing = await setup({ list: async () => [ECC], logon: async () => ({}) as LogonResult, elsewhere: () => undefined });
+    expect((await nothing.call("sap_sessions")).text).not.toContain("another copy");
+  });
+
   test("sap_logon: logs on, then the tab's session becomes the active one", async () => {
     let surface!: FakeSurface;
     const asked: string[] = [];

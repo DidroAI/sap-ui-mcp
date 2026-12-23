@@ -187,6 +187,17 @@ The agent then also has `sap_systems` (your registered systems) and
 `newSession: true` opens another session in a window of its own, on the
 same system or another.
 
+**Several agents, or several copies of one.** Each copy of the server
+listens on the next free port from 47823; an agent app may run more than
+one (the Claude desktop app runs one for the chat and one for its agent
+panel). The extension connects to every copy, and the side panel's
+**Settings** lists each one with its port. A tab belongs to one copy at a
+time: the first that takes it keeps it until that copy stops, and another
+copy's `sap_sessions` says which port holds it. A tab a copy opened with
+`sap_logon` is that copy's, so two chats work side by side in their own
+tabs. **Reconnect** under **Settings** connects to every copy again.
+Extension versions before 0.6.0 connect to one copy only: update it.
+
 The side panel shows what the agent does in SAP, step by step. While the
 server works in a tab, Chrome shows
 "SAP UI MCP started debugging this browser". Clicking **Cancel**

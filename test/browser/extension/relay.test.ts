@@ -8,12 +8,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { extensionDoctor, extensionEndpoint, extensionRelay, panelRecording, stopExtensionRelay } from "../../../src/browser/extension/index.js";
+import { elsewhereHint, elsewhereStep, extensionDoctor, extensionEndpoint, extensionRelay, otherCopies, panelRecording, stopExtensionRelay, versionAtLeast } from "../../../src/browser/extension/index.js";
 import { installNativeHost } from "../../../src/browser/extension/native.js";
 import { FrameCipher, hmac, sessionKey } from "../../../src/browser/extension/pairing.js";
 import { ExtensionRelay, type ExtensionTab } from "../../../src/browser/extension/relay.js";
@@ -422,6 +422,89 @@ describe("handshake", () => {
     await FakeExtension.connect(relay);
     await Cdp.connect(relay.cdpUrl);
     expect(await refusedStatus(relay.cdpUrl)).toContain("409");
+  });
+});
+
+describe("several copies of the server (#314)", () => {
+  /** GET /status with these headers, as node:http sends it (fetch cannot set Host). */
+  function status(port: number, headers: Record<string, string> = {}, method = "GET"): Promise<{ code: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path: "/status", method, headers }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve({ code: res.statusCode ?? 0, body }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+  const refusedAsOtherCopy = (tabId: number, port: number) =>
+    Object.assign(new Error(`tab ${tabId} is not shared with this copy of sap-ui-automation: another copy (port ${port}) uses it. One copy drives a tab at a time.`), { reason: "other_copy", copy: port });
+
+  test("a tab another copy holds: not announced, not tried again, said with that copy's port; offered again, it is attached", async () => {
+    const relay = await startRelay();
+    const ext = await FakeExtension.connect(relay, [TAB5, TAB7]);
+    let held = true;
+    ext.onAttach = (req) => {
+      if (req.tabId === 7 && held) throw refusedAsOtherCopy(7, 47823);
+      return { tab: req.tabId === 5 ? TAB5 : TAB7 };
+    };
+    const cdp = await Cdp.connect(relay.cdpUrl);
+    expect((await cdp.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })).result).toEqual({});
+    expect((await cdp.event("Target.attachedToTarget")).params.sessionId).toBe("tab-5");
+    expect(relay.extensionInfo().elsewhere).toEqual({ tabs: 1, ports: [47823] });
+    expect(elsewhereHint(relay.extensionInfo())).toBe(
+      "1 SAP tab is held by another copy of sap-ui-automation (port 47823), such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon with newSession: true opens a window of this chat's own.",
+    );
+    // Offered while the other copy still holds it: one try, no retry (a transient failure is tried again after 200 ms).
+    ext.send({ type: "tabAdded", tab: TAB7 });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(ext.of("attach").filter((r) => r.tabId === 7)).toHaveLength(2);
+    expect(relay.extensionInfo().elsewhere?.tabs).toBe(1);
+    // The other copy let go: the extension offers the tab again, and this copy takes it.
+    held = false;
+    ext.send({ type: "tabAdded", tab: TAB7 });
+    expect((await cdp.event("Target.attachedToTarget")).params.sessionId).toBe("tab-7");
+    expect(relay.extensionInfo().elsewhere).toBeUndefined();
+    expect(elsewhereHint(relay.extensionInfo())).toBeUndefined();
+  });
+
+  test("GET /status tells another copy whether the extension is connected here; never a web page, another host name or another method", async () => {
+    const relay = await startRelay();
+    const host = { host: `127.0.0.1:${relay.port}` };
+    expect(JSON.parse((await status(relay.port, host)).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: false });
+    const ext = await FakeExtension.connect(relay);
+    expect(JSON.parse((await status(relay.port, { host: `localhost:${relay.port}` })).body)).toEqual({ server: "sap-ui-automation", version: "0.1.0", extension: true, extensionVersion: "0.1.0" });
+    expect((await status(relay.port, { ...host, origin: "https://evil.example" })).code).toBe(404);
+    // A page that rebound its own name to 127.0.0.1 sends that name.
+    expect((await status(relay.port, { host: `evil.example:${relay.port}` })).code).toBe(404);
+    expect((await status(relay.port, host, "POST")).code).toBe(404);
+    ext.client.close();
+  });
+
+  test("a copy without the extension finds the copy that has it, and says what to do for an older and a newer extension", async () => {
+    const holder = await startRelay();
+    const here = await startRelay();
+    await FakeExtension.connect(holder);
+    const nothing = await startRelay();
+    const unused = nothing.port;
+    await nothing.close();
+    const found = await otherCopies(here.port, [holder.port, here.port, unused]);
+    expect(found).toEqual([{ port: holder.port, version: "0.1.0", extension: true, extensionVersion: "0.1.0" }]);
+    const older = elsewhereStep(found[0]!, here.port);
+    expect(older.what).toBe(`the SAP UI MCP extension is connected to another copy of sap-ui-automation (port ${holder.port}), not to this one (port ${here.port})`);
+    expect(older.why).toBe("The extension is 0.1.0; versions before 0.6.0 connect to one copy only, and an agent app may run several.");
+    expect(older.todo).toBe(`update the extension (chrome://extensions, Update), then click Reconnect in its side panel's Settings. Until then, Settings > Use a fixed port ${here.port} there connects it to this copy.`);
+    const newer = elsewhereStep({ ...found[0]!, extensionVersion: "0.6.0" }, here.port);
+    expect(newer.todo).toContain("clear Settings > Use a fixed port");
+    expect([versionAtLeast("0.6.0", "0.6.0"), versionAtLeast("0.10.1", "0.6.0"), versionAtLeast("1.0", "0.6.0"), versionAtLeast("0.5.3", "0.6.0"), versionAtLeast("", "0.6.0"), versionAtLeast(undefined, "0.6.0")]).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

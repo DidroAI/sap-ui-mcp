@@ -117,7 +117,9 @@ To check the setup, run:
 SAP_BROWSER=extension npx -y sap-ui-automation doctor
 ```
 
-(Close the agent app first: one server at a time can hold the extension.)
+(Doctor runs a copy of the server of its own: the extension connects to it
+too, within 10 seconds. An extension before 0.6.0 connects to one copy only:
+close the agent app first.)
 
 ## When SAP says no
 
@@ -172,7 +174,8 @@ in could show a password field of its own.
   reading a form that sends a password, and navigating the tab to a site you
   did not register.
 - **How it reaches the agent.** The extension connects only to `127.0.0.1`,
-  ports 47823 to 47830, or the one port set under **Settings**. Before it
+  ports 47823 to 47830 (each copy of the server your agent apps run, all of
+  them), or the one port set under **Settings**. Before it
   acts, the server must prove that it holds the pairing code; after that,
   every message is encrypted and authenticated. Web pages cannot connect.
 - **Recording what you do.** Only while a recording is on, in a tab of a
@@ -222,6 +225,11 @@ pairing code stays (in the server's settings folder), for the server. Then, in
 - **"Pair again":** this extension and your agent hold different codes; click **Pair**.
 - **"Your agent is connected to another Chrome":** it works with one Chrome at a time. Close the
   other Chrome or profile, then click **Reconnect**.
+- **The agent says the extension is connected to another copy of
+  sap-ui-automation:** the extension is older than 0.6.0, which connects to
+  one copy only. Update it (`chrome://extensions`, **Update**), then click
+  **Reconnect**. Until then, **Settings** > **Use a fixed port** with the port
+  the agent names connects it to that copy.
 - **The helper stopped working after switching Node.js** (Homebrew, nvm,
   Volta): run the install command again.
 - **The browser is closed:** on a Mac or Windows the agent starts it when
@@ -268,9 +276,15 @@ let each user pair with their own. Patterns that match every host
 
 ## Limits
 
-- **One server at a time.** A second agent app takes the next port and finds
-  no extension; close the first one, or click **Reconnect** under
-  **Settings**.
+- **One copy of the server per tab.** An agent app may run several copies of
+  the server (the Claude desktop app runs one for the chat and one for its
+  agent panel), and several agent apps run one each. The extension connects
+  to all of them, and **Settings** lists each with its port. A tab is driven
+  by one copy at a time: the first that takes it keeps it until it stops; the
+  others are told which copy holds it, and get a tab of their own with
+  `sap_logon` (`newSession: true` opens a window). A tab a copy logged on in
+  goes to that copy. **Reconnect** under **Settings** connects to every copy
+  again.
 - **The agent opens tabs only through `sap_logon`**, for your registered
   systems. `/o` sessions and popup windows of a registered system are shared
   once they open.

@@ -359,6 +359,35 @@ open Chrome or Edge, click the extension's icon and **Pair**, then run `doctor`
 again. If the side panel shows another port, set `SAP_EXTENSION_PORT` to
 it.
 
+### Chrome extension: connected to another copy of sap-ui-automation
+
+**Symptom.** `✗ Chrome extension: the SAP UI MCP extension is connected to
+another copy of sap-ui-automation (port 47823), not to this one (port
+47824)`, or the same from the agent.
+
+**Cause.** The agent app runs more than one copy of the server (the Claude
+desktop app runs one for the chat and one for its agent panel), each on its
+own port, and the extension is older than 0.6.0: it connects to one copy
+only, often not the one the chat uses.
+
+**Fix.** Update the extension (Chrome updates the store's copy by itself;
+`chrome://extensions`, **Update** does it now), then click **Reconnect** under
+**Settings** in its side panel: from 0.6.0 it connects to every copy. Until
+then, **Settings** > **Use a fixed port** with this copy's port (the second
+one in the message) connects it to this copy instead.
+
+### Chrome extension: a tab is held by another copy
+
+**Symptom.** `sap_sessions` says `1 SAP tab is held by another copy of
+sap-ui-automation (port 47823)`.
+
+**Cause.** Another copy of the server (another chat, the agent panel, or
+another agent app) drives that tab: a tab belongs to one copy until that
+copy stops.
+
+**Fix.** Let the agent call `sap_logon` with `newSession: true`: it opens a
+window of its own for this chat. Or quit the agent app that holds the tab.
+
 ### Chrome: no Chrome with remote debugging allowed
 
 **Symptom.** `✗ Chrome: no Chrome with remote debugging allowed is running
