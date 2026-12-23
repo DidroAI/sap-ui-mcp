@@ -33,7 +33,7 @@
  *
  * This file is the part without a session: reading the batch, and the rules.
  */
-import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
+import { emptyOkcode, LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind, sameTransaction } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
@@ -153,20 +153,24 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  * Any step that is not a valid action refuses the whole batch: nothing runs.
  * An empty list is no steps: the server answers with the screen.
  *
- * Two habits of agents are taken as meant rather than refused:
+ * Habits of agents taken as meant rather than refused:
  * - `{"do":"look"}` asks for the screen after the action before it (`show`);
  *   with "id", "rows", "cols" or "full" it is a read step (`read`): what
  *   sap_look with them answers (bench 2026-12-04: 360 such steps were sent,
  *   and each cost the agent a sap_look of its own);
+ * - an okcode with no command ({"do":"okcode","id":"","key":""}) and only looks after it sends nothing: the
+ *   looks answer (`emptyOkcodes` lists it);
  * - a bare Enter right after an okcode (read steps between do not count; "show" moves to the okcode)
  *   does not run: the okcode already submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
  *   document. The okcode's line says it was skipped.
  */
-export function parseBatch(input: unknown): BatchStep[] {
+export function parseBatch(input: unknown): BatchStep[] & { emptyOkcodes?: number[] } {
   if (!Array.isArray(input)) throw new ActionError('"actions" is a list of actions, e.g. [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}].');
   if (input.length > MAX_BATCH) throw new ActionError(`"actions" takes ${MAX_BATCH} actions at most (got ${input.length}): send the actions of one screen, then go on from the answer.`);
-  const steps: BatchStep[] = [];
+  const steps: BatchStep[] & { emptyOkcodes?: number[] } = [];
+  /** The numbers of okcodes with no command that were not sent (emptyOkcode). */
+  const skipped: number[] = [];
   /** The last action (not a read): a bare look shows the screen after it. */
   let lastAct: BatchStep | undefined;
   /** An okcode with only read steps after it: a bare Enter now comes right after it. */
@@ -189,6 +193,11 @@ export function parseBatch(input: unknown): BatchStep[] {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) step = { n, action: normalizeAction(raw), show: false, unseen: false };
       else {
         const { expect, show, unseen, ...rest } = raw as Record<string, unknown>;
+        // An okcode with no command and only looks after it: nothing to send, the looks answer (emptyOkcode).
+        if (emptyOkcode(rest) && input.slice(i + 1).every(isLook)) {
+          skipped.push(n);
+          continue;
+        }
         // [focus X, f4]: value help on X, the field just focused (0.8.3 release check: 5 failed calls).
         const focused = lastAct?.action.do === "focus" && typeof lastAct.action.id === "string" ? lastAct.action.id : undefined;
         if (focused && typeof rest.do === "string" && rest.do.trim().toLowerCase() === "f4" && (typeof rest.id !== "string" || !rest.id.trim())) rest.id = focused;
@@ -213,6 +222,7 @@ export function parseBatch(input: unknown): BatchStep[] {
     lastAct = step;
     okcode = step.action.do === "okcode" ? step : undefined;
   }
+  if (skipped.length) steps.emptyOkcodes = skipped;
   return steps;
 }
 

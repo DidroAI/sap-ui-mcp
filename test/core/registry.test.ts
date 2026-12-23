@@ -176,6 +176,45 @@ describe("messages and references", () => {
   });
 });
 
+describe("a session field that names no session (M5, 2026-12-22: 11 calls)", () => {
+  // The field's own description says "default: the active session"; Haiku sent "active", and once "".
+  const NONE = ["", "  ", "active", "Active", "current", "default", "*"];
+  test('"", "active", "current", "default" and "*" (the mark sap_sessions prints) are the active session, as when left out', async () => {
+    const { webgui, registry } = setup();
+    webgui.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
+    webgui.add({ id: "chrome:2", system: "S4H", transaction: "MM03" });
+    await registry.discover();
+    registry.active = "chrome:2";
+    for (const ref of NONE) {
+      expect([ref, registry.resolve(ref)?.id]).toEqual([ref, "chrome:2"]);
+      expect([ref, (await registry.session(ref)).info.id]).toEqual([ref, "chrome:2"]);
+    }
+    registry.active = "chrome:1";
+    for (const ref of NONE) expect([ref, (await registry.session(ref)).info.id]).toEqual([ref, "chrome:1"]);
+  });
+  test("before any discovery: the active session is found as for no session named", async () => {
+    const { webgui, registry } = setup();
+    webgui.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
+    expect((await registry.session("active")).info.id).toBe("chrome:1");
+  });
+  test("no session open: the answer for no session named, not 'No open SAP session matches \"active\"'", async () => {
+    const { registry } = setup();
+    await expect(registry.session("active")).rejects.toThrow("No open SAP session found.");
+    await expect(registry.session("")).rejects.toThrow("No open SAP session found.");
+  });
+  test("a session whose title holds 'active' is still reached by another word of it", async () => {
+    const { webgui, registry } = setup();
+    webgui.add({ id: "chrome:1", system: "ABA", transaction: "VA03", title: "Display Sales Order" });
+    webgui.add({ id: "chrome:2", system: "ABA", transaction: "SM37", title: "Job Overview: active jobs" });
+    await registry.discover();
+    registry.active = "chrome:1";
+    expect(registry.resolve("active")?.id).toBe("chrome:1");
+    expect(registry.resolve("jobs")?.id).toBe("chrome:2");
+    expect(registry.resolve("SM37")?.id).toBe("chrome:2");
+    expect((await registry.session("2")).info.id).toBe("chrome:2");
+  });
+});
+
 describe("SAP GUI read two ways at once (auto)", () => {
   test("each session opens through the reader that found it, and one reader failing leaves the other's sessions", async () => {
     const scripting = new FakeSurface("sapgui");

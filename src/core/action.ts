@@ -462,6 +462,19 @@ export function normalizeAction(input: unknown): NormalizedAction {
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
 }
 
+/**
+ * An okcode that names no command: no "value", "key" or "id", or only blank ones ({"do":"okcode","id":"","key":""},
+ * the first call of 4 SAP GUI runs of the M5 field test, each with a look after it). normalizeAction refuses it; a
+ * batch in which only looks follow it sends nothing for it (batch.ts parseBatch).
+ */
+export function emptyOkcode(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.do !== "string" || r.do.trim().toLowerCase() !== "okcode") return false;
+  const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
+  return Object.entries(r).every(([k, v]) => k === "do" || (["value", "key", "id"].includes(k) && blank(v)));
+}
+
 const PATH_HELP = 'tree "path" lists the texts of the nodes from the top down to the one meant, e.g. ["Sales and Distribution","Sales","Sales Documents"] (or one text: "Sales and Distribution > Sales").';
 
 /**

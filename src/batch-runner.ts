@@ -196,7 +196,9 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
   const token = call?._meta?.progressToken;
   const steps = parseBatch(input);
   const total = Array.isArray(input) ? input.length : steps.length;
-  if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
+  /** Okcodes with no command, with only looks after them: not sent (batch.ts parseBatch). */
+  const unsent = (steps.emptyOkcodes ?? []).map((n) => `${n}. okcode with no "value": nothing was sent`);
+  if (!steps.length) return current(ref, unsent.length ? `${unsent.join("\n")}\nThis is the screen.` : total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
   // What can be refused without a screen is refused before anything runs.
   const no = await batchRefusal(ctx, ref, input);
   if (no) return fail(no);
@@ -206,7 +208,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const t0 = Date.now();
     /** When each step began (SAP_TIMINGS), by its number. */
     const began: [number, number][] = [];
-    const lines: string[] = [];
+    const lines: string[] = [...unsent];
     const codes: string[] = [];
     let ran = 0;
     /** An action sent the screen to SAP: the status bar is said, even unchanged (answers.ts withStatus). */

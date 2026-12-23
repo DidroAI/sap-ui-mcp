@@ -35,7 +35,7 @@ and the [SDK](sdk-tests.md) (`connect({ session })`).
 | --- | --- | --- |
 | SAP GUI for Windows | `sap_act {"newSession":"VA03","session":"<source-id>"}` | a new window of the same logon, opened with `/oVA03` |
 | Web GUI (`launch` or `attach`) | the same call | a new Web GUI tab of the same system, sent to VA03 |
-| Fiori | not with `newSession`: open a second launchpad tab, or `sap_logon` with `newSession: true` | |
+| Fiori | not with `newSession`: open a second launchpad tab, or `sap_logon` with `newSession: true` | the answer names what works in the tab: `{"do":"open","app":"VA03"}`, Back to return |
 | any registered system, with the extension | `sap_logon {"system":"S4H","newSession":true}` | a new window, logged on by the extension, even when the system is open already |
 
 `newSession` goes with the source session and, optionally, `actions`:

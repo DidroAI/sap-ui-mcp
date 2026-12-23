@@ -158,6 +158,25 @@ export async function webguiView(session: WebGuiSession, options: LookOptions): 
   return text;
 }
 
+/**
+ * Why no second tab is opened from a Web GUI tab (newSession): the fact of its logon its screen does not show, or shows
+ * otherwise than sap_sessions listed it, and what to do then; undefined when it shows the same system, client and user.
+ * Discovery can take a system and client from a cookie other tabs share: a new tab needs the ones on this screen. M5
+ * (2026-12-22): "Verify the source system and client" while SAP was still working, 5 calls in a loop.
+ */
+export function notFromHere(live: PageFacts | undefined, source: SessionInfo): string | undefined {
+  const again = "wait and look again (sap_look), or ask the user";
+  if (!live?.webgui) return `the tab shows no Web GUI screen now, so its system and client cannot be read: ${again}`;
+  if (live.logon) return "the tab shows SAP's logon page: the user logs on there first, then send newSession again";
+  const missing = [!live.system && "system", !live.client && "client"].filter(Boolean).join(" and ");
+  // No program in the header either: SAP has not drawn the screen yet.
+  if (missing) return !live.program ? `the tab is still waiting for SAP, so its ${missing} cannot be read: ${again}` : `the tab's screen does not show its ${missing}: ${again}`;
+  const listed = "as sap_sessions listed it: call sap_sessions and name the session to open it from";
+  if (live.system.toUpperCase() !== source.system?.toUpperCase() || live.client !== source.client) return `the tab shows ${live.system}/${live.client} now, not ${source.system ?? "?"}/${source.client ?? "?"} ${listed}`;
+  if (source.user && live.user.toUpperCase() !== source.user.toUpperCase()) return `the tab shows user ${live.user || "(none)"} now, not ${source.user} ${listed}`;
+  return undefined;
+}
+
 class WebGuiDriver implements Driver {
   constructor(
     public info: SessionInfo,
@@ -204,9 +223,8 @@ class WebGuiDriver implements Driver {
     // Discovery can infer a system/client from a cookie shared with other tabs.
     // Opening another session needs the identity shown on this particular screen.
     const live = await facts(this.frame);
-    if (new URL(this.page.url()).origin !== address.origin || !live?.webgui || live.logon || !live.system || !live.client || live.system.toUpperCase() !== source.system?.toUpperCase() ||
-        live.client !== source.client || (source.user && live.user.toUpperCase() !== source.user.toUpperCase()))
-      throw new ActionError("Verify the source system and client on its SAP screen and list sap_sessions before opening another tab.");
+    const why = new URL(this.page.url()).origin !== address.origin ? "the tab moved to another address while it was read: look at it again (sap_look)" : notFromHere(live, source);
+    if (why || !live) throw new ActionError(`No second tab was opened: ${why ?? "the tab shows no Web GUI screen now"}.`);
     const start = new URL(address.origin);
     start.pathname = path;
     start.searchParams.set("sap-client", live.client);
