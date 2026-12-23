@@ -66,7 +66,7 @@ describe("a failed runner test", () => {
     expect(md).toStartWith("# Failed: orders.sap.ts › shows the sold-to party\n");
     expect(md).toMatch(/- File: orders\.sap\.ts:\d+:\d+/);
     expect(md).toContain("- Failed at: check");
-    expect(md).toContain("- SAP_WRITE: off");
+    expect(md).toContain("- Writes on this session: off");
     expect(md).toContain('- Expected: expect(control ZORD-KUNNR).toHaveValue("9999")');
     expect(md).toMatch(/- Actual: .*2200/);
     expect(md).toContain("## Screen at the failure");
@@ -246,7 +246,7 @@ describe("a failed replay", () => {
     expect(out.join("\n")).toContain(`error context: ${ctx}`);
     const md = await readFile(ctx, "utf8");
     expect(md).toStartWith("# Failed: Display order\n");
-    expect(md).toContain("- SAP_WRITE: off");
+    expect(md).toContain("- Writes on this session: off");
     expect(md).toContain("Step 3: `");
     expect(md).toMatch(/- Expected: .*ZORD-KUNNR\) is "9999"\n- Actual: "2200"/);
     expect(md).toContain("## Screen at the failure");

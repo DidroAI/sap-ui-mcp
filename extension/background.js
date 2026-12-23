@@ -1137,7 +1137,7 @@ function onServerNote(m) {
     panelInfo = {
       agent: str(m.agent, 40),
       // "listed": writes on only on the systems of SAP_WRITE_SYSTEMS (writeSystems).
-      policy: { write: ["off", "on", "listed"].includes(p.write) ? p.write : "", writeSystems: list(p.writeSystems), systems: list(p.systems), transactions: list(p.transactions), blocked: list(p.blocked), logoff: !!p.logoff },
+      policy: { write: ["off", "on", "listed"].includes(p.write) ? p.write : "", writeSystems: Array.isArray(p.writeSystems) ? p.writeSystems.filter((x) => typeof x === "string").slice(0, 50).map((x) => x.slice(0, 100)) : [], systems: list(p.systems), transactions: list(p.transactions), blocked: list(p.blocked), logoff: !!p.logoff },
       at: Date.now(),
     };
     chrome.storage.session.set({ panelInfo }).catch(() => {});

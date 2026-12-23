@@ -79,11 +79,12 @@ The daemon keeps the `SAP_*` settings it started with. A later command with
 different settings is refused: run `sap-ui-automation daemon stop` first.
 
 The same settings apply as for the MCP server: writes run unless
-`SAP_WRITE=off` ([configuration](../reference/configuration.md)). The CLI
+`SAP_WRITE=off`, and with `SAP_WRITE_SYSTEMS` only on its systems
+([configuration](../reference/configuration.md)). The CLI
 asks nothing itself: your approval of each command is the only question
 before a write. The settings are yours: the bundled skill tells the agent
 never to set `SAP_*` itself, but an agent with a shell could put
-`SAP_WRITE=on` in front of a command, and only your command approval stops
+`SAP_WRITE=on` (or an empty `SAP_WRITE_SYSTEMS=`) in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
 
 ## Teaching the agent

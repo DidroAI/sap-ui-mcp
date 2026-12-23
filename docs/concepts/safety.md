@@ -42,10 +42,11 @@ Writes are on by default. The agent is told the setting in the server's
 instructions and on the first line of the server's first answer
 (`WRITES on (SAP_WRITE=on): ...`, `WRITES off (SAP_WRITE=off): ...` or
 `WRITES on only on SBX/100 (SAP_WRITE_SYSTEMS): ...`).
-You see it under `Writes` in `npx sap-ui-automation setup`, for each
-agent's MCP entry, which is what the agent's server runs with. `doctor`
-shows only the setting of the shell it runs in; a client such as Codex
-does not pass the shell's variables to its server.
+You see `SAP_WRITE` under `Writes` in `npx sap-ui-automation setup`, for
+each agent's MCP entry, which is what the agent's server runs with (setup
+does not read an entry's `SAP_WRITE_SYSTEMS`). `doctor` shows only the
+setting of the shell it runs in, `SAP_WRITE_SYSTEMS` included; a client
+such as Codex does not pass the shell's variables to its server.
 
 ### What writes on protects, and what it does not
 
@@ -126,18 +127,36 @@ Reads, navigation, filling fields and value help run on every system.
 - **It only narrows.** `SAP_WRITE=off` turns writes off on every system,
   the list or not. Without the list, nothing changes.
 - **Entries as in `SAP_ALLOW_SYSTEMS`.** `SBX` is every client of SBX,
-  `SBX/100` only client 100. No wildcards.
+  `SBX/100` only client 100. No wildcards. Write each system and client as
+  `sap_sessions` shows them: `SBX (100)` is `SBX/100`. SAP GUI also shows
+  them in its status bar and under System > Status.
 - **Fail closed.** A session whose system the server cannot read, or whose
   client it cannot read for an entry with a client, is not listed: its
-  writes are refused.
-- **Browser tabs that name no system** (a cloud launchpad; a Web GUI or Web
-  Dynpro tab whose system SAP does not show) are listed only by an origin
-  entry of exactly their origin: `origin:https://sbx.example.com`. A tab
-  that names its system is judged by its system only.
-- **Apps inside a launchpad.** Each Web GUI, Web Dynpro or UI5 app of
-  another origin inside a Fiori launchpad tab is judged by its own system
-  (or origin), also when the launchpad names a listed system: a write in a
-  Web GUI app that runs on a back end the list leaves out is refused.
+  writes are refused. A launchpad whose page and address name no client
+  (no `sap-client=`) has none for the server: list its system without a
+  client (`SBX`), or open it with `?sap-client=100`.
+- **A launchpad that names no system** (a cloud launchpad) is listed only by
+  an origin entry of exactly its origin, `origin:https://flp.example.com`,
+  as in `SAP_ALLOW_SYSTEMS`. A tab that names its system is judged by its
+  system only. A Web GUI or Web Dynpro tab that names none (its logon page,
+  a page still loading) is not listed.
+- **Apps inside a launchpad.** Each app inside a Fiori launchpad tab is
+  judged by its own system, also when the launchpad names a listed system: a
+  Web GUI or Web Dynpro app by the system it names, a UI5 app or a page the
+  server does not read (a BSP app) of another origin by an origin entry of
+  that origin. An app the launchpad starts on a system alias
+  (`sap-system=PRD` in its address, or in the address its target mapping
+  resolves to) is not listed: no entry can name an alias. An `open` or a
+  link whose target the launchpad resolves to another origin, an alias, or
+  nothing is judged there.
+- **Hub launchpads.** A UI5 app of the launchpad's own origin is judged by
+  the launchpad's system. In a hub deployment (a front-end server whose apps
+  read and write a back end through a system alias that its addresses do
+  not show), list the launchpad's system only if writes may run on every
+  back end it reaches.
+- **One system at a time.** The list judges the system the session works
+  in. A write there that SAP passes on to other systems (an ALE message, a
+  transport import, a remote BAPI) is not judged again.
 - **Judged on the session as it is now.** Every action is judged on the
   system its session shows at that moment, also each step of a batch: a
   session that moves to another system writes only if that one is listed.

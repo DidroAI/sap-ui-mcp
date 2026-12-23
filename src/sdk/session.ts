@@ -222,13 +222,14 @@ function withinProcessEnv(p: Policy): Policy {
     outside("allowSystems", "SAP_ALLOW_SYSTEMS", allowSystems.filter((e) => !systemWithin(ceiling.allowSystems, e)));
     if (!allowSystems.length) allowSystems = ceiling.allowSystems;
   }
+  // The script's own write list names only systems it may work in at all. One it inherits from the process (below) is
+  // not checked against a narrower allowSystems: an entry the script cannot reach matches no session it can use.
+  writeSystemsWithin("writeSystems", writeSystems, "allowSystems", allowSystems, "the script");
   const ceilingWrites = ceiling.writeSystems ?? [];
   if (ceilingWrites.length) {
     outside("writeSystems", "SAP_WRITE_SYSTEMS", writeSystems.filter((e) => !systemWithin(ceilingWrites, e)));
     if (!writeSystems.length) writeSystems = ceilingWrites;
   }
-  // The write list names only systems the script may work in at all.
-  writeSystemsWithin("writeSystems", writeSystems, "allowSystems", allowSystems);
   if (ceiling.allowTcodes.length) {
     outside("allowTcodes", "SAP_ALLOW_TCODES", allowTcodes.filter((t) => !ceiling.allowTcodes.includes(t)));
     if (!allowTcodes.length) allowTcodes = ceiling.allowTcodes;
@@ -628,9 +629,12 @@ export class Sap {
         if (i === 7) return undefined;
       }
       if (stillWorking(view) || IN_FRAME.test(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
-      const again = await driver.assess(action, { writes: policy.write });
+      // The session as it is after the wait: its system says the write setting (SAP_WRITE_SYSTEMS).
+      const after = policyOn(this.policy, await driver.refresh());
+      if (after.write !== policy.write) return undefined;
+      const again = await driver.assess(action, { writes: after.write });
       const rank = { read: 0, navigate: 1, commit: 2 } as const;
-      if (rank[again.risk] > rank[assessment.risk] || !decide(policy, action, again).run) return undefined;
+      if (rank[again.risk] > rank[assessment.risk] || !decide(after, action, again).run) return undefined;
       if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
       return view;
     };

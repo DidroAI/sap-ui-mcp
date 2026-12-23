@@ -10,10 +10,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { decide, policyFromEnv, policyOn, preparedStep, unlistedWriteSystem, writesOn } from "../../src/core/guard.js";
+import { decide, policyFromEnv, policyOn, preparedStep, systemRefusal, unlistedWriteSystem, writesOn } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import type { Action, Assessment, SessionInfo, SurfaceName } from "../../src/core/types.js";
-import { sessionOf } from "../../src/fiori/driver.js";
+import { sessionOf, targetApp } from "../../src/fiori/driver.js";
+import { extractFacts } from "../../src/webgui/page.js";
+import { pageIdentity } from "../../src/webgui/index.js";
+import { openTestPage } from "../helpers/shared-chrome.js";
 import { Ledger, type LedgerEntry } from "../../src/ledger.js";
 import { writeMode } from "../../src/cli/route.js";
 import { parseTest } from "../../src/record/format.js";
@@ -41,6 +44,10 @@ describe("the setting", () => {
     for (const v of [undefined, "", "  ", ","]) expect(policyFromEnv({ SAP_WRITE_SYSTEMS: v })).toEqual(policyFromEnv({}));
     expect(policyFromEnv({}).writeSystems).toBeUndefined();
   });
+  test('"SBX 100" (a space for the slash) is refused, not read as every client of SBX', () => {
+    expect(() => policyFromEnv({ SAP_WRITE_SYSTEMS: "SBX 100" })).toThrow('SAP_WRITE_SYSTEMS: "100" is a client, not a system: write the system and its client together, as ABA/100.');
+    expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: "SBX, 100" })).toThrow("SAP_ALLOW_SYSTEMS");
+  });
   test("a malformed entry stops the server at start, naming the variable", () => {
     expect(() => policyFromEnv({ SAP_WRITE_SYSTEMS: "SBX*" })).toThrow('SAP_WRITE_SYSTEMS: "SBX*" is not a system');
     expect(() => policyFromEnv({ SAP_WRITE_SYSTEMS: "origin:https://flp.example.com/cp.portal" })).toThrow("SAP_WRITE_SYSTEMS");
@@ -50,7 +57,7 @@ describe("the setting", () => {
     expect(policyFromEnv({ SAP_ALLOW_SYSTEMS: `SBX/100,origin:${FLP}`, SAP_WRITE_SYSTEMS: `SBX/100,origin:${FLP}` }).writeSystems).toEqual(["SBX/100", `origin:${FLP}`]);
     expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: "SBX", SAP_WRITE_SYSTEMS: "PRD" })).toThrow('SAP_WRITE_SYSTEMS: "PRD" is not inside SAP_ALLOW_SYSTEMS (SBX): the server never works there.');
     // Every client of SBX is more than client 100.
-    expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: "SBX/100", SAP_WRITE_SYSTEMS: "SBX" })).toThrow('"SBX" is not inside SAP_ALLOW_SYSTEMS');
+    expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: "SBX/100", SAP_WRITE_SYSTEMS: "SBX" })).toThrow('SAP_WRITE_SYSTEMS: "SBX" names every client of SBX, but SAP_ALLOW_SYSTEMS allows only SBX/100. Write those clients (SBX/<client>), or add SBX to SAP_ALLOW_SYSTEMS.');
     expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: "SBX/100", SAP_WRITE_SYSTEMS: `origin:${FLP}` })).toThrow("is not inside SAP_ALLOW_SYSTEMS");
   });
   test("SAP_WRITE=off (and confirm, which reads as off) keeps writes off everywhere, the list or not", () => {
@@ -69,19 +76,20 @@ describe("which sessions it names (fail closed)", () => {
     expect(unlistedWriteSystem(all, session({ system: "sbx" }))).toBeUndefined();
     expect(unlistedWriteSystem(all, session({ system: "DEV", client: "200" }))).toBeUndefined();
     expect(unlistedWriteSystem(all, session({ system: "DEV", client: "100" }))).toBe("DEV/100");
-    expect(unlistedWriteSystem(all, session({ system: "DEV" }))).toBe("DEV");
+    expect(unlistedWriteSystem(all, session({ system: "DEV" }))).toBe("DEV (the server cannot read its client)");
     expect(unlistedWriteSystem(all, session({ system: "PRD", client: "100" }))).toBe("PRD/100");
   });
   test("a session whose system the server cannot read is not listed", () => {
     expect(unlistedWriteSystem(all, session())).toBe("a system the server cannot read");
     expect(unlistedWriteSystem(all, session({ system: "  " }))).toBe("a system the server cannot read");
   });
-  test("a browser tab that names no system: only by an origin entry of exactly its origin", () => {
-    for (const surface of ["webgui", "webdynpro", "fiori"] as const) {
-      expect(unlistedWriteSystem(all, session({ surface, url: `${FLP}/sap/bc/gui/sap/its/webgui` }))).toBeUndefined();
-      expect(unlistedWriteSystem(all, session({ surface, url: "https://flp.example.com:8443/x" }))).toBe("https://flp.example.com:8443 (SAP names no system there)");
-      expect(unlistedWriteSystem(all, session({ surface, url: "http://flp.example.com/x" }))).toBe("http://flp.example.com (SAP names no system there)");
-    }
+  test("a launchpad that names no system: only by an origin entry of exactly its origin, as in SAP_ALLOW_SYSTEMS", () => {
+    expect(unlistedWriteSystem(all, session({ surface: "fiori", url: `${FLP}/cp.portal/site` }))).toBeUndefined();
+    expect(unlistedWriteSystem(all, session({ surface: "fiori", url: "https://flp.example.com:8443/x" }))).toBe("https://flp.example.com:8443 (SAP names no system there)");
+    expect(unlistedWriteSystem(all, session({ surface: "fiori", url: "http://flp.example.com/x" }))).toBe("http://flp.example.com (SAP names no system there)");
+  });
+  test("a Web GUI or Web Dynpro tab that names no system (its logon page, still loading) is not listed by its origin", () => {
+    for (const surface of ["webgui", "webdynpro"] as const) expect(unlistedWriteSystem(all, session({ surface, url: `${FLP}/sap/bc/gui/sap/its/webgui` }))).toBe("a system the server cannot read");
   });
   test("a tab that names its system is judged by its system only, at a listed origin too", () => {
     expect(unlistedWriteSystem(all, session({ surface: "webgui", system: "PRD", client: "100", url: `${FLP}/x` }))).toBe("PRD/100");
@@ -94,6 +102,58 @@ describe("which sessions it names (fail closed)", () => {
     expect(unlistedWriteSystem(all, flp([{}]))).toBe("a system the server cannot read, which the app in this launchpad tab runs on");
     // A launchpad that names a listed system, with a Web GUI app on a back end the list leaves out (a hub).
     expect(unlistedWriteSystem(all, flp([{ system: "PRD", client: "100" }], { system: "SBX", client: "100" }))).toBe("PRD/100, which the app in this launchpad tab runs on");
+  });
+  test("a frame the server does not read, and a system alias, are not listed; SAP_ALLOW_SYSTEMS leaves them out as before", () => {
+    const flp = (inner: NonNullable<SessionInfo["inner"]>) => session({ surface: "fiori", system: "SBX", client: "100", url: `${FLP}/x`, inner });
+    expect(unlistedWriteSystem(all, flp([{ origin: "https://prd.example.com", unread: true }]))).toBe("https://prd.example.com (a page the server does not read), which the app in this launchpad tab runs on");
+    expect(unlistedWriteSystem(all, flp([{ origin: FLP, unread: true }]))).toBeUndefined();
+    expect(unlistedWriteSystem(all, flp([{ alias: "PRD", unread: true }]))).toBe("the system alias PRD (sap-system), which no entry can name, which the app in this launchpad tab runs on");
+    // The systems the server may touch: a launchpad that names none, with such apps inside, is judged as before.
+    const allow = policyFromEnv({ SAP_ALLOW_SYSTEMS: `origin:${FLP}` });
+    expect(systemRefusal(allow, session({ surface: "fiori", url: `${FLP}/x`, inner: [{ origin: "https://prd.example.com", unread: true }, { alias: "PRD", unread: true }] }))).toBeUndefined();
+  });
+  test("where a launchpad address goes (targetApp): an alias, another origin, not known; LOCAL and its own origin are the launchpad's", () => {
+    const page = `${FLP}/sap/bc/ui2/flp?sap-client=100#Shell-home`;
+    expect(targetApp("#SalesOrder-manage?sap-system=prd", page)).toEqual({ alias: "PRD", unread: true });
+    expect(targetApp("/sap/bc/gui/sap/its/webgui;?%7etransaction=VA02&sap-system=LOCAL", page)).toBeUndefined();
+    expect(targetApp("/sap/bc/ui5_ui5/sap/sd_so_manages1/~C6~5?sap-xapp-state=X", page)).toBeUndefined();
+    expect(targetApp("https://prd.example.com/sap/bc/gui/sap/its/webgui?~transaction=*VA02", page)).toEqual({ origin: "https://prd.example.com" });
+    expect(targetApp(null, page)).toEqual({});
+    // The tab's own address: an app the launchpad started on a system alias.
+    const info = { ui5: true, launchpad: true, title: "Sales", sources: {}, system: "SBX", client: "100" } as Parameters<typeof sessionOf>[2];
+    expect(sessionOf({ id: "1", title: "Sales", url: `${FLP}/x#SalesOrder-manage?sap-system=PRD` }, 0, info, undefined, undefined, undefined, true).inner).toEqual([{ alias: "PRD", unread: true }]);
+    expect(sessionOf({ id: "1", title: "Sales", url: `${FLP}/x#SalesOrder-manage?sap-system=PRD` }, 0, info).inner).toBeUndefined();
+  });
+  test("an open on a listed launchpad that writes on another system is refused there; one that stays runs", () => {
+    const sbx = policyOn(listed, session({ surface: "fiori", system: "SBX", client: "100", url: `${FLP}/x` }));
+    const open = { do: "open", app: "#SalesOrder-change" } as Action;
+    const writes: Assessment = { risk: "commit", reason: "open #SalesOrder-change: the launchpad starts it in edit mode", refusal: "open #SalesOrder-change was not run: it starts in edit mode." };
+    const r = decide(sbx, open, { ...writes, writesTo: { origin: "https://prd.example.com" } }, false, "fiori", "tab");
+    expect(r.run).toBe(false);
+    expect(!r.run && r.refused).toContain("SAP_WRITE_SYSTEMS allows writes only on SBX/100");
+    expect(decide(sbx, open, { ...writes, writesTo: { alias: "PRD", unread: true } }, false, "fiori", "tab").run).toBe(false);
+    expect(decide(sbx, open, { ...writes, writesTo: {} }, false, "fiori", "tab").run).toBe(false);
+    expect(decide(sbx, open, writes, false, "fiori", "tab").run).toBe(true);
+    // Reads go anywhere.
+    expect(decide(sbx, open, { risk: "navigate", reason: "open", writesTo: { alias: "PRD", unread: true } }, false, "fiori", "tab").run).toBe(true);
+  });
+  test("Web GUI's identity: a cookie of another system gives no client to a page that names its system", () => {
+    const url = new URL("https://sap.example.com/sap/bc/gui/sap/its/webgui");
+    expect(pageIdentity({ system: "SBX" }, { system: "PRD", client: "100" }, url)).toEqual({ system: "SBX" });
+    expect(pageIdentity({ system: "SBX" }, { system: "SBX", client: "100" }, url)).toEqual({ system: "SBX", client: "100" });
+    expect(pageIdentity(undefined, { system: "PRD", client: "100" }, url)).toEqual({ system: "PRD", client: "100" });
+    expect(pageIdentity({ system: "SBX" }, { system: "PRD", client: "200" }, new URL(`${url}?sap-client=100`))).toEqual({ system: "SBX", client: "100" });
+  });
+  test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI's identity: the status bar's message is no system of the session (S/4HANA 2025 status bar)", async () => {
+    const { context, page } = await openTestPage();
+    try {
+      await page.setContent(`<html><body><input id="ToolbarOkCode" lsdata="{0:'x'}"><div id="msgarea"><div id="wnd[0]/sbar_msg"><span ct="TV">Material SBX (100) does not exist</span></div><span ct="TV">PRD (300)</span></div></body></html>`);
+      expect(await page.evaluate(extractFacts)).toMatchObject({ system: "PRD", client: "300" });
+      await page.setContent(`<html><body><input id="ToolbarOkCode" lsdata="{0:'x'}"><div id="msgarea"><div id="wnd[0]/sbar_msg"><span ct="TV">Material SBX (100) does not exist</span></div></div></body></html>`);
+      expect(await page.evaluate(extractFacts)).toMatchObject({ system: "", client: "" });
+    } finally {
+      await context.close();
+    }
   });
   test("with writeSystems set, a launchpad that names its system keeps the systems of its apps (FioriDriver.readsInner)", () => {
     const info = { ui5: true, launchpad: true, title: "Home", sources: {}, system: "SBX", client: "100" } as Parameters<typeof sessionOf>[2];
@@ -345,6 +405,8 @@ describe("the SDK and the test runner", () => {
       expect(policyOf({ env: {} }).writeSystems).toEqual(["SBX"]);
       expect(policyOf({ writeSystems: ["sbx/100"], env: {} }).writeSystems).toEqual(["SBX/100"]);
       expect(() => policyOf({ writeSystems: ["PRD"], env: {} })).toThrow('writeSystems: "PRD" is not in SAP_WRITE_SYSTEMS (SBX)');
+      // A script that narrows allowSystems keeps the inherited list: it only narrows further.
+      expect(policyOf({ allowSystems: ["DEV"], env: {} })).toMatchObject({ allowSystems: ["DEV"], writeSystems: ["SBX"] });
       // write "off" of the process holds whatever the script says.
     } finally {
       if (before === undefined) delete process.env.SAP_WRITE_SYSTEMS;

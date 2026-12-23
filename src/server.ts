@@ -294,8 +294,8 @@ export function agentName(client: { name?: string | undefined; title?: string | 
 
 /**
  * What the side panel's settings say the agent may do: the server's policy, never a secret. Writes on only on the systems
- * of SAP_WRITE_SYSTEMS are "listed", with `writeSystems`: an older extension, which knows only on and off, then shows
- * no write setting rather than "run without asking".
+ * of SAP_WRITE_SYSTEMS are "listed", with `writeSystems`: an older extension, which knows only on and off, then hides
+ * its settings block rather than say "run without asking".
  */
 export function panelPolicy(policy: Policy): Record<string, unknown> {
   const listed = policy.write === "on" && !!policy.writeSystems?.length;

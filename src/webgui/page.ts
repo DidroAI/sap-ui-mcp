@@ -2487,7 +2487,9 @@ export function extractFacts(): PageFacts {
   let client = sys("CLIENT");
   // Without the system information items (S/4HANA 2025): the status bar shows "S4H (100)".
   if (!system) {
+    // Not the message: "Material SBX (100) does not exist" names no system of this session (as extractLook).
     const bar = Array.from(document.querySelectorAll("#msgarea [ct='TV']"))
+      .filter((x) => !x.closest("[id='wnd[0]/sbar_msg']"))
       .map((x) => norm((x as HTMLElement).innerText))
       .join(" ");
     const m = /\b([A-Z][A-Z0-9]{2}) ?\((\d{3})\)/.exec(bar);

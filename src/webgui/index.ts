@@ -82,13 +82,23 @@ export async function webguiAssessInFrame(frame: Frame, action: Action): Promise
   return assess(sessionOf(frame), action);
 }
 
+/**
+ * The system and client of a Web GUI tab: what its page shows, else SAP's session cookie, else the address's
+ * sap-client. A cookie of another system's logon (the host's other tab) gives no client to a page that names its system.
+ */
+export function pageIdentity(f: Pick<PageFacts, "system" | "client"> | undefined, cookie: { system?: string; client?: string }, url: URL): { system?: string; client?: string } {
+  const system = f?.system || cookie.system;
+  const sameLogon = !f?.system || !cookie.system || cookie.system.toUpperCase() === f.system.toUpperCase();
+  const client = f?.client || (sameLogon ? cookie.client : undefined) || url.searchParams.get("sap-client") || undefined;
+  return { ...(system ? { system } : {}), ...(client ? { client } : {}) };
+}
+
 async function describe(page: Page, id: string, f: PageFacts | undefined): Promise<SessionInfo> {
   const url = new URL(page.url());
   // A logon page belongs to no session yet: a cookie names another tab's (sap_sessions called an ECC logon tab
   // "S4H (300)", live 2026-11-23).
   const cookie = (f?.system && f.client) || f?.logon ? {} : await cookieIdentity(page, page.url());
-  const system = f?.system || cookie.system;
-  const client = f?.client || cookie.client || url.searchParams.get("sap-client") || undefined;
+  const { system, client } = pageIdentity(f, cookie, url);
   // A tab whose page does not answer gives no title either (SAP-235).
   const title = f?.title || (await within(page.title(), FACTS_TIMEOUT_MS, ""));
   return {

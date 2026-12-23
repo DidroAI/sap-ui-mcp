@@ -7,7 +7,7 @@
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
-import type { Action, Assessment, SessionInfo } from "./types.js";
+import type { Action, Assessment, InnerApp, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
 import { bareTcode, okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
 
@@ -117,6 +117,9 @@ export function checkedList(name: string, entries: string[], kind: "tcode" | "sy
         `${name}: ${badOrigins.map((b) => `"${b}"`).join(", ")} ${badOrigins.length === 1 ? "is" : "are"} not an origin entry. Write origin:https://host or origin:https://host:port: the scheme, host and port only, no path and no wildcards.`,
       );
   }
+  // "SBX 100" reads as two entries: SBX (every client) and a system "100". No SAP system id is digits only.
+  const clients = kind === "system" ? entries.filter((e) => /^\d{1,3}$/.test(e)) : [];
+  if (clients.length) throw new Error(`${name}: "${clients[0]}" is a client, not a system: write the system and its client together, as ABA/${clients[0]}.`);
   const out = entries.map((e) => (kind === "tcode" ? e.replace(/^#/, "") : (originEntry(e) ?? e)));
   const bad = out.filter((e) => !(kind === "tcode" ? TCODE_ENTRY : SYSTEM_ENTRY).test(e) && !(kind === "system" && e.startsWith(ORIGIN)));
   if (bad.length)
@@ -164,11 +167,15 @@ export function systemWithin(limit: readonly string[], e: string): boolean {
  * SAP_ALLOW_SYSTEMS=SBX, or "SBX" with SAP_ALLOW_SYSTEMS=SBX/100) names a system the server never works in, a mistake
  * that is said at start, as any other wrong entry is.
  */
-export function writeSystemsWithin(name: string, writeSystems: readonly string[], allowName: string, allowSystems: readonly string[]): void {
+export function writeSystemsWithin(name: string, writeSystems: readonly string[], allowName: string, allowSystems: readonly string[], who = "the server"): void {
   const outside = writeSystems.filter((e) => !systemWithin(allowSystems, e));
+  // "SBX" where only clients of SBX are allowed: the server does work on SBX, in those clients.
+  const wider = outside.find((e) => !e.includes("/") && !e.startsWith(ORIGIN) && allowSystems.some((a) => a.startsWith(`${e}/`)));
+  if (wider)
+    throw new Error(`${name}: "${wider}" names every client of ${wider}, but ${allowName} allows only ${allowSystems.filter((a) => a.startsWith(`${wider}/`)).join(", ")}. Write those clients (${wider}/<client>), or add ${wider} to ${allowName}.`);
   if (outside.length)
     throw new Error(
-      `${name}: ${outside.map((x) => `"${x}"`).join(", ")} ${outside.length === 1 ? "is" : "are"} not inside ${allowName} (${allowSystems.join(", ")}): the server never works there. Remove ${outside.length === 1 ? "it" : "them"} from ${name}, or add ${outside.length === 1 ? "it" : "them"} to ${allowName}.`,
+      `${name}: ${outside.map((x) => `"${x}"`).join(", ")} ${outside.length === 1 ? "is" : "are"} not inside ${allowName} (${allowSystems.join(", ")}): ${who} never works there. Remove ${outside.length === 1 ? "it" : "them"} from ${name}, or add ${outside.length === 1 ? "it" : "them"} to ${allowName}.`,
     );
 }
 
@@ -204,6 +211,8 @@ export function systemRefusal(policy: Policy, s: Partial<SessionInfo>): string |
   if (!unnamedLaunchpad(s) || !policy.allowSystems.includes(`${ORIGIN}${origin}`))
     return unnamedLaunchpad(s) ? `SAP names no system for this launchpad. To allow it, the user adds ${ORIGIN}${origin} to SAP_ALLOW_SYSTEMS.` : "System (unknown) is outside SAP_ALLOW_SYSTEMS.";
   for (const x of s.inner ?? []) {
+    // Read for SAP_WRITE_SYSTEMS only: the systems the server may touch are judged as before.
+    if (x.unread || x.alias) continue;
     if (x.system?.trim()) {
       if (!sidAllowed(policy.allowSystems, x.system, x.client)) return `System ${systemName(x.system, x.client)}, which the app in this launchpad tab runs on, is outside SAP_ALLOW_SYSTEMS.`;
     } else if (!x.origin) return "The app in this launchpad tab could not be read, so SAP_ALLOW_SYSTEMS cannot be checked. Look again in a moment (sap_look).";
@@ -222,26 +231,36 @@ export function systemAllowed(policy: Policy, s: Partial<SessionInfo>): boolean 
  * undefined when the list names it or no list is set. Fail closed: what the server cannot read is not listed.
  * - A session that names its system is judged by the system entries only: "SBX" names every client of SBX,
  *   "SBX/100" only client 100, so a session that shows no client is not in it.
- * - A browser tab that names no system (a cloud launchpad, a Web GUI or Web Dynpro tab whose system SAP does not
- *   show) by an origin entry of exactly its origin; any other session that names none is not listed.
- * - Each app in a launchpad tab (`inner`: Web GUI, Web Dynpro, a UI5 app of another origin) is judged the same way,
- *   as a write there goes to its system; one that could not be read is not listed.
+ * - A Fiori launchpad that names no system (a cloud launchpad) by an origin entry of exactly its origin, as in
+ *   SAP_ALLOW_SYSTEMS; any other session that names none (a Web GUI or Web Dynpro tab on its logon page) is not listed.
+ * - Each app in a launchpad tab (`inner`: Web GUI, Web Dynpro, a UI5 app of another origin, a frame the server does
+ *   not read, a system alias) is judged too, as a write there goes to its system: by its system, else by an origin
+ *   entry of its origin; an alias, or one that could not be read, is not listed.
  */
 export function unlistedWriteSystem(policy: Pick<Policy, "writeSystems">, s: Partial<SessionInfo>): string | undefined {
   const entries = policy.writeSystems ?? [];
   if (!entries.length) return undefined;
-  const one = (system: string | undefined, client: string | undefined, origin: string | undefined): string | undefined => {
-    if (system?.trim()) return sidAllowed(entries, system, client) ? undefined : systemName(system, client);
-    if (origin && entries.includes(`${ORIGIN}${origin}`)) return undefined;
-    return origin ? `${origin} (SAP names no system there)` : "a system the server cannot read";
-  };
-  const self = one(s.system, s.client, originOf(s));
+  const self = s.system?.trim() ? unlistedApp(entries, s) : unnamedLaunchpad(s) ? unlistedApp(entries, { origin: originOf(s) as string }) : "a system the server cannot read";
   if (self) return self;
   for (const x of s.inner ?? []) {
-    const r = one(x.system, x.client, x.origin);
+    const r = unlistedApp(entries, x);
     if (r) return `${r}, which the app in this launchpad tab runs on`;
   }
   return undefined;
+}
+
+/** Why the write list does not name this system, origin or alias (unlistedWriteSystem), or undefined when it does. */
+function unlistedApp(entries: readonly string[], x: InnerApp): string | undefined {
+  if (x.alias) return `the system alias ${x.alias} (sap-system), which no entry can name`;
+  if (x.system?.trim()) {
+    if (sidAllowed(entries, x.system, x.client)) return undefined;
+    // Listed with a client, and the session shows none (a launchpad opened without sap-client): said so.
+    const sys = x.system.trim().toUpperCase();
+    return !x.client?.trim() && entries.some((e) => e.startsWith(`${sys}/`)) ? `${sys} (the server cannot read its client)` : systemName(x.system, x.client);
+  }
+  if (x.origin && entries.includes(`${ORIGIN}${x.origin}`)) return undefined;
+  if (!x.origin) return "a system the server cannot read";
+  return x.unread ? `${x.origin} (a page the server does not read)` : `${x.origin} (SAP names no system there)`;
 }
 
 /**
@@ -270,9 +289,12 @@ const onListed = (policy: Policy): Policy => {
   return p;
 };
 /** The policy `decide` judges by: one with a write list that policyOn did not scope to a listed session is off. */
-function scoped(policy: Policy): Policy {
-  if (policy.write !== "on" || !policy.writeSystems?.length || LISTED.has(policy)) return policy;
-  return { ...policy, write: "off", writesOnlyOn: { systems: policy.writeSystems, here: "a session the server did not check" } };
+function scoped(policy: Policy, assessment: Assessment): Policy {
+  if (policy.write !== "on" || !policy.writeSystems?.length) return policy;
+  if (!LISTED.has(policy)) return { ...policy, write: "off", writesOnlyOn: { systems: policy.writeSystems, here: "a session the server did not check" } };
+  // A listed session, and an action that goes elsewhere (a Fiori open whose target is on another system): judged there.
+  const there = assessment.writesTo && unlistedApp(policy.writeSystems, assessment.writesTo);
+  return there ? { ...policy, write: "off", writesOnlyOn: { systems: policy.writeSystems, here: `${there}, where this action goes` } } : policy;
 }
 
 /** The write setting on this session: SAP_WRITE, off where SAP_WRITE_SYSTEMS does not name it (policyOn). */
@@ -708,7 +730,7 @@ export const UNSURE = "To only move or read (another tab, view or list), use a c
  */
 export function decide(given: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
   // With SAP_WRITE_SYSTEMS, the policy of the session (policyOn); any other is judged as writes off.
-  const policy = scoped(given);
+  const policy = scoped(given, assessment);
   const fiori = surface === true || surface === "fiori";
   const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
@@ -738,7 +760,7 @@ export function decide(given: Policy, action: Action, assessment: Assessment, ag
   const off = only ? `writes are off on ${only.here}` : "writes are off";
   // No write for the user to save (/h starts the debugger, a step of a non-exclusive debugger): the surface's own
   // refusal, not the hand-off; whatever risk the assessment says.
-  if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${how}` };
+  if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${only ? `Writes are off on ${only.here}. ` : ""}${how}` };
   if (assessment.risk !== "commit") return { run: true };
   // The server could not tell what the action does (a key with no button, an id the view does not show):
   // no write was meant, and one the server can read may well run. Said so, not as a write to give up on.

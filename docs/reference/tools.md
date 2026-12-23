@@ -110,7 +110,9 @@ Returns: one line per session.
 - where it is (`[SAP GUI ABA (800), session 1]` or the tab), the origin for
   a browser tab, and the session id;
 - with `SAP_WRITE_SYSTEMS` set, `writes off (not in SAP_WRITE_SYSTEMS)` on
-  a session of a system it leaves out.
+  a session of a system it leaves out, or whose system it cannot read. A
+  launchpad whose app runs on a system the list leaves out is not marked;
+  the write is refused in that app.
 
 It also says when no session was found, how many sessions of systems
 outside `SAP_ALLOW_SYSTEMS` are hidden (for a launchpad that names no
