@@ -86,7 +86,32 @@ describe("the view of a table control says which rows it does not show (SAP-137,
   });
   test("SAP's count with separators (\"Eintrag 1 von 13.489\") is a number", () => {
     const view = [...FRAME, `${T}  table  rows 13498 (visible 2); columns: A`, `${T}/txtZ-A[0,0]  field   = "x"  (read-only)`, `${T}/txtZ-A[0,1]  field   = "y"  (read-only)`, 'wnd[0]/usr/txtVIM_POSITION_INFO  field   = "Eintrag 1 von 13.489"  (read-only)'].join("\n");
-    expect(compact(view)).toContain('  (rows 0 to 1 of 13489 shown; 2 to 13488 below: sap_look {"id":"tblSAPLZTOLTCTRL_ZTOL","rows":"2-201"} reads them, "query":"<column>=<value>" in place of "rows" finds rows in all; SAP counts 13489 entries ("Eintrag 1 von 13.489"), the other 9 rows are blank)');
+    expect(compact(view)).toContain('  (rows 0 to 1 of 13489 shown; 2 to 13488 below: sap_look {"id":"tblSAPLZTOLTCTRL_ZTOL","rows":"2-201"} reads them, "query":"<column>=<value>" in place of "rows" searches 1,000 rows a call; SAP counts 13489 entries ("Eintrag 1 von 13.489"), the other 9 rows are blank)');
+  });
+  test("a maintenance view of 13,498 entries with Position: the batch that goes to a key, and what a query reads a call (M5, 2026-12-22)", () => {
+    const V = "wnd[0]/usr/tblSAPL0VTCTCTRL_V_T184";
+    const view = [
+      "TRANSACTION VOV4  PROGRAM SAPL0VTC  SCREEN 100",
+      'WINDOW wnd[0]  "Display View "Assignment of Item Categories": Overview"',
+      `${V}  table  rows 13506 (visible 2); columns: SaTy | ItCa`,
+      `${V}/ctxtV_T184-AUART[0,0]  field   = "AA"  (read-only)`,
+      `${V}/ctxtV_T184-PSTYV[1,0]  field   = "TAN"  (read-only)`,
+      `${V}/ctxtV_T184-AUART[0,1]  field   = "AA"  (read-only)`,
+      `${V}/ctxtV_T184-PSTYV[1,1]  field   = "TAS"  (read-only)`,
+      "wnd[0]/usr/btnVIM_POSI_PUSH  button  Position...",
+      'wnd[0]/usr/txtVIM_POSITION_INFO  field   = "Entry 1 of 13,498"  (read-only)',
+    ].join("\n");
+    const note = compact(view).split("\n").find((l) => l.startsWith("  (rows 0 to 1"));
+    expect(note).toBe(
+      '  (rows 0 to 1 of 13498 shown; 2 to 13497 below: sap_look {"id":"tblSAPL0VTCTCTRL_V_T184","rows":"2-201"} reads them, "query":"<column>=<value>" in place of "rows" searches 1,000 rows a call; Position goes to a key at once: sap_act {"actions":[{"do":"press","id":"btnVIM_POSI_PUSH"},{"do":"set","id":"ctxtSVALD-VALUE[0,21]","value":"<first key>"},{"do":"key","key":"Enter"}]}; SAP counts 13498 entries ("Entry 1 of 13,498"), the other 8 rows are blank)',
+    );
+    // No Position button: no Position, and still what a query reads a call.
+    const without = compact(view.split("\n").filter((l) => !l.includes("VIM_POSI_PUSH")).join("\n"));
+    expect(without).not.toContain("Position");
+    expect(without).toContain('"query":"<column>=<value>" in place of "rows" searches 1,000 rows a call');
+  });
+  test("a table that one search reads whole keeps \"finds rows in all\", Position or not", () => {
+    expect(compact(table().screen())).toContain('"query":"<column>=<value>" in place of "rows" finds rows in all');
   });
   test("a table whose rows are all in view gets no line", () => {
     const view = [...FRAME, `${T}  table  rows 2 (visible 9); columns: A`, `${T}/txtZ-A[0,0]  field   = "x"  (read-only)`, `${T}/txtZ-A[0,1]  field   = "y"  (read-only)`].join("\n");

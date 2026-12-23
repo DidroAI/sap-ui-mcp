@@ -194,3 +194,42 @@ describe("an okcode that starts a transaction in the launchpad's Web GUI frame (
     expect(surface.acts().map((a) => a.do)).toEqual(["okcode", "set", "set", "set", "key"]);
   });
 });
+
+describe("Position in one call: the batch the table note gives goes through the popup (M5, 2026-12-22)", () => {
+  const TV = "tblSAPL0VTCTCTRL_V_T184";
+  const TYPES = [...Array.from({ length: 4046 }, () => "AA"), ...Array.from({ length: 9452 }, () => "OR")];
+  const overview = (first: number) =>
+    [
+      "TRANSACTION VOV4  PROGRAM SAPL0VTC  SCREEN 100",
+      'WINDOW wnd[0]  "Display View "Assignment of Item Categories": Overview"',
+      "btnVIM_POSI_PUSH  button  Position...",
+      `${TV}  table  rows ${TYPES.length} (visible 2${first ? `, first ${first}` : ""}); rows can be selected  (cell id: <id>[col,row], e.g. ctxtV_T184-AUART[0,0])`,
+      "  columns: 0 SaTy=ctxtV_T184-AUART (read-only), 1 ItCa=ctxtV_T184-PSTYV (read-only)",
+      ...TYPES.slice(first, first + 2).map((t, i) => `  row ${first + i}: SaTy=${t}; ItCa=TAN`),
+      `txtVIM_POSITION_INFO  field   = "Entry ${first + 1} of 13,498"  (read-only)`,
+    ].join("\n");
+  const popup = (first: number) => `${overview(first)}\nWINDOW wnd[1]  "Another entry"\nbtn[0]  button  Continue (Enter)\nctxtSVALD-VALUE[0,21]  field  Sales Doc. Type = ""  (edit)`;
+  for (const write of ["off", "on"] as const)
+    test(`[press Position, set the key, Enter] runs whole, and the table lands on the key (SAP_WRITE=${write})`, async () => {
+      const surface = new FakeSurface("sapgui");
+      let key = "";
+      surface.add(
+        { id: "/app/con[0]/ses[0]", system: "ABA", client: "800", transaction: "VOV4" },
+        {
+          view: overview(0),
+          onAct: (a, s) => {
+            if (a.do === "press" && a.id === "btnVIM_POSI_PUSH") s.view = popup(0);
+            if (a.do === "set") key = String(a.value);
+            if (a.do === "key" && (s.view ?? "").includes("WINDOW wnd[1]")) s.view = overview(TYPES.indexOf(key));
+          },
+        },
+      );
+      const call = await connect(surface, { SAP_WRITE: write });
+      const r = await call({ actions: [{ do: "press", id: "btnVIM_POSI_PUSH" }, { do: "set", id: "ctxtSVALD-VALUE[0,21]", value: "OR" }, { do: "key", key: "Enter" }] });
+      expect(r.error).toBe(false);
+      expect(head(r.text)).toBe("Ran 3 actions.");
+      expect(r.text).toContain('1. did press (a popup opened ("Another entry"))');
+      expect(r.text).toContain(`3. did key (${TV} now starts at row 4046: SaTy=OR; ItCa=TAN)`);
+      expect(surface.acts().map((a) => a.do)).toEqual(["press", "set", "key"]);
+    });
+});

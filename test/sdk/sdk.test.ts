@@ -21,9 +21,17 @@ describe("connect", () => {
     bunExpect(sap.info.system).toBe("ABA");
     await sap.close();
   });
+  test('a session that names none ("", "active", "*") connects as when left out, to the session that fits', async () => {
+    for (const session of ["", "active", "*"]) {
+      const sap = await connect({ surfaces: [new FakeSap("webgui", "ABA")], session, system: "ABA" });
+      bunExpect(sap.info.system).toBe("ABA");
+      await sap.close();
+    }
+    await bunExpect(connect({ surfaces: [new FakeSap("webgui", "ABA")], session: "active", system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD/);
+  });
   test("says what is open when nothing fits", async () => {
     const fake = new FakeSap("webgui", "ABA");
-    await bunExpect(connect({ surfaces: [fake], session: "" })).rejects.toThrow('session ""');
+    await bunExpect(connect({ surfaces: [fake], session: "chrome:9" })).rejects.toThrow('session "chrome:9"');
     await bunExpect(connect({ surfaces: [fake], system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD\. Open now: webgui ABA\/800/);
   });
 });

@@ -24,7 +24,7 @@ import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
-import { Registry } from "../core/registry.js";
+import { namesNoSession, Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
 import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
@@ -291,7 +291,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
   const fits = (s: SessionInfo) => wanted.includes(s.surface) && (!sys || (s.system ?? "").toUpperCase() === sys) && (!cl || (s.client ?? "") === cl);
   let info: SessionInfo | undefined;
-  if (options.session !== undefined) {
+  // "", "active", "current", "default" or "*" name no session (core/registry.ts namesNoSession): as when left out.
+  if (options.session !== undefined && !namesNoSession(options.session)) {
     info = registry.resolve(options.session);
     if (info && !fits(info)) info = undefined;
   } else info = sessions.find(fits);

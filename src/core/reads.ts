@@ -35,6 +35,22 @@ export const VIEW_BUDGET = 30_000;
 /** The most rows one read takes (the server scrolls page by page). */
 export const MAX_READ_ROWS = 200;
 
+/** The most rows one search reads (core/rowsearch.ts): a longer control is searched in parts. */
+export const SEARCH_ROWS = 1000;
+
+/** A maintenance view's Position button (SM30, VOV4): it goes to a key at once, where a search reads 1,000 rows a call. */
+export const POSITION_BUTTON = "btnVIM_POSI_PUSH";
+/** Does a view of the screen have the Position button, by its id (alone or at the end of a path)? */
+export const hasPosition = (view: string): boolean => /(?:^|\/)btnVIM_POSI_PUSH\b/m.test(view);
+
+/**
+ * The call that goes to a key with Position: press it, type the key in the popup's first field ("Another entry", the
+ * same ids in SAP GUI and Web GUI), Enter. M5 (2026-12-22): 14 of 16 Position presses were sent alone, to learn the
+ * popup's ids; the 2 batched ones landed on the key in one call.
+ */
+export const positionCall = (key: string, button = POSITION_BUTTON): string =>
+  `sap_act ${JSON.stringify({ actions: [{ do: "press", id: button }, { do: "set", id: "ctxtSVALD-VALUE[0,21]", value: key }, { do: "key", key: "Enter" }] })}`;
+
 /** Quotes and blanks around a value: agents send `"'POSNR'"`, `" 0-9 "`. */
 const unquote = (s: string) => s.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
 
