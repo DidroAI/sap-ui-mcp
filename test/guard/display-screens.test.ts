@@ -628,6 +628,78 @@ describe("popups and links over a screen that only displays (field tests of 2026
     });
   });
 
+  // Field tests of 2026-12-22 and 2026-12-23 (SAP-219): the header of a document posted to a ledger group without the
+  // leading ledger says so in its status line (RF05L-ANZST, "Posting Not in Leading Ledger"). "Posting" there names the
+  // document, and the popup's Enter was refused for it. The status line of FB03's own program is not read for a
+  // question; any other text of the popup still is.
+  describe('FB03: the header\'s status line "Posting Not in Leading Ledger" names the document', () => {
+    const STATUS = "Posting Not in Leading Ledger";
+    /** The popup as the run's view showed it; `status`: its status line (id and text), `more`: lines after it. */
+    const webView = (o: { program?: string; main?: string; status?: [string, string]; more?: string[]; save?: boolean } = {}) => [
+      `TRANSACTION FB03  PROGRAM ${o.program ?? "SAPMF05L"}  SCREEN 750  SYSTEM ABA (800)  USER U`,
+      `WINDOW wnd[0]  "${o.main ?? "Display Document: Data Entry View"}"`,
+      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+      "wnd[0]/tbar[1]/btn[25]  button  Change Display/Change Mode (Ctrl+F1)",
+      'wnd[0]/usr/txtBKPF-BELNR  field  Document Number = "185"  (read-only)',
+      'WINDOW wnd[1]  "Document Header: 1000 Company Code"',
+      'wnd[1]/usr/ctxtBKPF-BLART  field  Document Type = "SA" G/L account document  (read-only)  (f4)',
+      'wnd[1]/usr/ctxtBKPF-BSTAT  field  Doc.status = "L"  (read-only)  (f4)',
+      `${(o.status ?? ["wnd[1]/usr/txtRF05L-ANZST", STATUS])[0]}  label  ${(o.status ?? ["wnd[1]/usr/txtRF05L-ANZST", STATUS])[1]}`,
+      'wnd[1]/usr/ctxtBKPF-LDGRP  field  Ledger Grp = "L5"  (read-only)  (f4)',
+      ...(o.more ?? []),
+      "wnd[1]/tbar[0]/btn[0]  button  Continue/Confirm (Enter)",
+      ...(o.save ? ["wnd[1]/tbar[0]/btn[11]  button  Save (Ctrl+S)"] : []),
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ];
+    const text = (id: string, t: string): Control => ({ id, type: "GuiTextField", name: id.slice(id.lastIndexOf("/") + 4), text: t, tip: "", changeable: false });
+    const sapView = (o: { program?: string; main?: string; status?: Control; more?: Control[] } = {}): Screen =>
+      screen({
+        transaction: "FB03",
+        program: o.program ?? "SAPMF05L",
+        windows: [
+          win("wnd[0]", o.main ?? "Display Document: Data Entry View", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)", false), field("wnd[0]/usr/txtBKPF-BELNR", "185", false)]),
+          win("wnd[1]", "Document Header: 1000 Company Code", [
+            field("wnd[1]/usr/ctxtBKPF-BLART", "SA", false),
+            o.status ?? text("wnd[1]/usr/txtRF05L-ANZST", STATUS),
+            ...(o.more ?? []),
+            btn("wnd[1]/tbar[0]/btn[0]", "", "Continue/Confirm   (Enter)"),
+            btn("wnd[1]/tbar[0]/btn[12]", "", "Cancel   (F12)"),
+          ]),
+        ],
+      });
+    const ENTER = "wnd[1]/tbar[0]/btn[0]";
+    test("Continue/Confirm runs, by its button and by Enter, on Web GUI and SAP GUI", () => {
+      expect(web(webView(), press(ENTER))).toEqual(RUNS);
+      expect(web(webView(), { do: "key", key: "Enter" })).toEqual(RUNS);
+      expect(com(sapView(), press(ENTER))).toEqual(RUNS);
+      expect(com(sapView(), { do: "key", key: 0 })).toEqual(RUNS);
+      // The same line drawn as a read-only field with no label.
+      const asField = webView().map((l) => (l.startsWith("wnd[1]/usr/txtRF05L-ANZST") ? `wnd[1]/usr/txtRF05L-ANZST  field   = "${STATUS}"  (read-only)` : l));
+      expect(web(asField, press(ENTER))).toEqual(RUNS);
+    });
+    test("still refused: the same words in any other text of the popup, or in the status line of another program", () => {
+      // A message line of the standard popup, and a text of the program's own under another name.
+      for (const id of ["wnd[1]/usr/txtSPOP-TEXTLINE1", "wnd[1]/usr/txtRF05L-ANZBZ", "wnd[1]/usr/lblTEXT1"]) {
+        expect([id, ...web(webView({ status: [id, STATUS] }), press(ENTER))]).toEqual([id, ...REFUSED]);
+        expect([id, ...com(sapView({ status: text(id, STATUS) }), press(ENTER))]).toEqual([id, ...REFUSED]);
+      }
+      expect(web(webView({ program: "ZFI_DISPLAY" }), press(ENTER))).toEqual(REFUSED);
+      expect(com(sapView({ program: "ZFI_DISPLAY" }), press(ENTER))).toEqual(REFUSED);
+      // Another field of the popup whose value says it: a value is still read.
+      expect(web(webView({ more: [`wnd[1]/usr/txtBKPF-BKTXT  field  Doc.Header Text = "${STATUS}"  (read-only)`] }), press(ENTER))).toEqual(REFUSED);
+    });
+    test("still refused: a line beside the status line that asks or writes, a main window that changes, Save in the popup", () => {
+      for (const body of ["Do you want to post the document?", "Reverse document 185?", "The document will be reversed. Release payment?"]) {
+        expect([body, ...web(webView({ more: [`wnd[1]/usr/txtSPOP-TEXTLINE1  label  ${body}`] }), press(ENTER))]).toEqual([body, ...REFUSED]);
+        expect([body, ...web(webView({ more: [`wnd[1]/usr/txtSPOP-TEXTLINE1  label  ${body}`] }), { do: "key", key: "Enter" })]).toEqual([body, ...REFUSED]);
+        expect([body, ...com(sapView({ more: [text("wnd[1]/usr/txtSPOP-TEXTLINE1", body)] }), press(ENTER))]).toEqual([body, ...REFUSED]);
+      }
+      expect(web(webView({ main: "Change Document: Data Entry View" }), press(ENTER))).toEqual(REFUSED);
+      expect(com(sapView({ main: "Change Document: Data Entry View" }), press(ENTER))).toEqual(REFUSED);
+      expect(web(webView({ save: true }), press(ENTER))).toEqual(REFUSED);
+    });
+  });
+
   // Release check of 0.8.2, 2026-12-18 (SAP-203's rest): Web GUI, ME23N's help viewer ("User Interface for the Purchase
   // Order"): its link "Display Release Strategy" opens a page of the documentation. A link of an HTML viewer whose words
   // only show something, on a screen that only displays.
