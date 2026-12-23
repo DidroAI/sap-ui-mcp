@@ -46,7 +46,7 @@ const foundAt = (exe: string): string => {
 };
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
-import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
+import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowHeadless, sapWindowStatus, startUrl, trimEndOf, usesSapWindow } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import { hostManifestDirs } from "./extension/native.js";
 import { pairingFile } from "./extension/pairing.js";
@@ -251,24 +251,8 @@ interface Connection {
   sapWindow?: { profileDir: string; launched: boolean; port: number };
 }
 
-/** Is the SAP window used: launch mode, and no endpoint named in SAP_CHROME_CDP? */
-const usesSapWindow = (env: Env): boolean => !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "launch";
-
-/**
- * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on, or --headless in SAP_CHROME_ARGS):
- * nobody can see its tabs, so a write refused there cannot be left on the screen for the user. False for the
- * user's own Chrome (extension), and for a Chrome reached with SAP_CHROME_CDP, whose window the server cannot
- * tell (docs/concepts/safety.md).
- */
-export function sapWindowHeadless(env: Env): boolean {
-  try {
-    // SAP_CHROME_ARGS comes after the server's own switches and wins (launch.ts chromeArgs).
-    return usesSapWindow(env) && (chromeHeadless(env) || /(^|\s)--headless(=\S*)?(\s|$)/.test(env.SAP_CHROME_ARGS ?? ""));
-  } catch {
-    // A wrong value is said by doctor and by the first answer that needs Chrome.
-    return false;
-  }
-}
+// Whether the SAP window is used, and whether it has a screen: launch.ts (the SDK asks too, without loading Chrome's driver).
+export { sapWindowHeadless };
 
 /** A call that must not start Chrome (doctor) says so. */
 interface OpenOptions {

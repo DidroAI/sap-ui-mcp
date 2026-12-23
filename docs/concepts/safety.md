@@ -549,6 +549,14 @@ writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.
 
+In SAP GUI for Windows a read asks SAP GUI for every control, so the first
+action of a call is judged on the screen the server read last (the answer
+of the call before), when the server has sent nothing since. The read right
+before the action must then find that very screen, control for control,
+and the same control with the focus: Enter presses a button that has it.
+If anything differs, nothing is sent on that judgement, and the action is
+judged again on the screen as it is now.
+
 ## The agent prepares, you save
 
 With `SAP_WRITE=off`, the agent can do everything up to the step that
@@ -572,8 +580,12 @@ window the server started that shows. In a headless SAP window
 (`SAP_CHROME_HEADLESS=on`, or `--headless` in `SAP_CHROME_ARGS`) nobody
 sees the screen: the agent tells you the values it prepared, to enter
 in your own SAP and save there, and leaves without saving. A Chrome reached with `SAP_CHROME_CDP` counts as one you
-see: the server cannot tell whether it has a screen. Replays and SDK
-scripts also leave, since nobody waits at the screen.
+see: the server cannot tell whether it has a screen. A replay or a test
+that reaches its write ends
+[PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write) on
+that screen, and an SDK script's `Refused` says the same as the agent's
+refusal: the step is left in your window or tab when you can see it, and
+the values to enter yourself when you cannot.
 
 While the work waits for you, SAP keeps the document locked for everyone
 else. If you will not save it, tell the agent: it leaves with `/n` (Web GUI

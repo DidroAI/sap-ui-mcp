@@ -138,6 +138,8 @@ function doingAt(s: Step): string {
     case "tree":
       return `${a.how === "expand" ? "Expand" : a.how === "select" ? "Select" : "Double-click"} the tree node ${typeof a.path === "string" && a.path ? `at ${a.path}` : String(a.node ?? "")} in ${what}`;
     case "grid":
+      // A column with no row: the column itself is selected.
+      if (a.row === undefined && a.col && (a.how === undefined || a.how === "select")) return `Select column ${a.col} of the list ${what}`;
       return `${a.how === "select" ? "Select" : a.how === "context" ? "Right-click" : "Double-click"} row ${Number(a.row ?? 0) + 1}${a.col ? `, column ${a.col}` : ""} of the list ${what}`;
     case "toolbar":
       return `Press the toolbar button ${String(a.button ?? "")} of ${what}`;

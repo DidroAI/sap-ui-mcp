@@ -801,7 +801,7 @@ export function kindRefusal(action: Action, target: Control): string | undefined
       : // Controls with verbs of their own: the answer gives the call (0.8.3 release check: "is a GuiShell, not a button:
         // use select for a tab" was sent for a grid and a tree, and the next call guessed again).
         target.type === "GuiShell" && target.sub === "GridView"
-        ? `${id} is a grid: {"do":"grid","id":"${id}","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, "double" opens it); a button of its toolbar: {"do":"toolbar","id":"${id}","button":"<button id>"}.`
+        ? `${id} is a grid: {"do":"grid","id":"${id}","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, or the column with no "row"; "double" opens it); a button of its toolbar: {"do":"toolbar","id":"${id}","button":"<button id>"}.`
         : target.type === "GuiShell" && target.sub === "Tree"
           ? `${id} is a tree: {"do":"tree","id":"${id}","how":"select","node":"<key or text>"} selects a node ("expand", "collapse", "double" opens it).`
           : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).

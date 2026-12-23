@@ -35,6 +35,8 @@ const synthetic: SapTest = {
     { action: { do: "grid", id: GRID, row: 2, col: "ZCOL" } },
     { action: { do: "grid", id: GRID, row: 3, col: "ZCOL", how: "select" } },
     { action: { do: "grid", id: GRID, row: 4, col: "ZCOL", how: "cell" } },
+    // A column with no row: the column is selected (selectColumn in the script), for the grid's Total, Sort and Filter.
+    { action: { do: "grid", id: GRID, col: "ZNETWR", how: "select" } },
     { action: { do: "toolbar", id: GRID, button: "&DETAIL" } },
     { action: { do: "toolbar", id: GRID, button: "&MB_VARIANT", value: "&LOAD" } },
     { action: { do: "toolbar", id: GRID, button: "&MB_EXPORT", value: "Spreadsheet..." } },
@@ -195,6 +197,47 @@ describe("import a SAP GUI recording (.vbs)", () => {
     expect(() => importVbs(apart.join("\n"), { name: "x", at: "" })).toThrow("line 4: ");
     // A row selected with no column known, then a double-click: no cell to name.
     expect(() => importVbs([byCell[1], byCell[2]].join("\n"), { name: "x", at: "" })).toThrow("line 2: ");
+  });
+
+  test("a click on a column's header as the recorder writes it (the cursor on the header, then selectColumn) is one grid step on the column", () => {
+    const column = (col: string) => ({ do: "grid", id: GRID, col, how: "select" });
+    const total = { do: "press", id: "wnd[0]/tbar[1]/btn[30]" };
+    const TOTAL = 'session.findById("wnd[0]/tbar[1]/btn[30]").press';
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "" }).test.steps.map((s) => s.action);
+    // The header click, then Total: the flow a column is selected for.
+    expect(actions(`session.findById("${GRID}").setCurrentCell -1,"ZNETWR"`, `session.findById("${GRID}").selectColumn "ZNETWR"`, TOTAL)).toEqual([column("ZNETWR"), total]);
+    // The cursor was in that column already: the recorder writes the row alone.
+    expect(actions(`session.findById("${GRID}").currentCellRow = -1`, `session.findById("${GRID}").selectColumn "ZNETWR"`, TOTAL)).toEqual([column("ZNETWR"), total]);
+    // A second header, the cursor's row unchanged: the column alone, then selectColumn. Two steps, one per column.
+    expect(
+      actions(
+        `session.findById("${GRID}").setCurrentCell -1,"ZQTY"`,
+        `session.findById("${GRID}").selectColumn "ZQTY"`,
+        `session.findById("${GRID}").currentCellColumn = "ZNETWR"`,
+        `session.findById("${GRID}").selectColumn "ZNETWR"`,
+        TOTAL,
+      ),
+    ).toEqual([column("ZQTY"), column("ZNETWR"), total]);
+    // selectColumn alone, as our own export writes it.
+    expect(actions(`session.findById("${GRID}").selectColumn "ZNETWR"`)).toEqual([column("ZNETWR")]);
+    // A cell's cursor before it is a step of its own: the column is selected after it.
+    expect(actions(`session.findById("${GRID}").setCurrentCell 2,"ZCOL"`, `session.findById("${GRID}").selectColumn "ZNETWR"`)).toEqual([{ do: "grid", id: GRID, row: 2, col: "ZCOL", how: "cell" }, column("ZNETWR")]);
+    // The row the recorder then writes alone is in the header's column.
+    const live = importVbs([`session.findById("${GRID}").setCurrentCell -1,"ZNETWR"`, `session.findById("${GRID}").selectColumn "ZNETWR"`, `session.findById("${GRID}").currentCellRow = 3`, TOTAL].join("\n"), { name: "x", at: "", recorded: true });
+    expect(live.test.steps.map((s) => s.unmapped ?? s.action)).toEqual([column("ZNETWR"), { do: "grid", id: GRID, row: 3, col: "ZNETWR", how: "cell" }, total]);
+  });
+
+  test("the cursor on a column's header with no selectColumn after it stops the import, and says what selects the column", () => {
+    const TOTAL = 'session.findById("wnd[0]/tbar[1]/btn[30]").press';
+    expect(() => importVbs(`${TOTAL}\nsession.findById("${GRID}").setCurrentCell -1,"ZNETWR"\n${TOTAL}`, { name: "x", at: "" })).toThrow(
+      `line 2: session.findById("${GRID}").setCurrentCell -1,"ZNETWR": the cursor on a column's header, with no selectColumn after it, has no action in a recorded test. Remove the line, or put selectColumn "ZNETWR" after it (that selects the column), and import again.`,
+    );
+    // A double-click on a header (the column's best width) has no action either, and is no step on a row.
+    expect(() => importVbs(`session.findById("${GRID}").setCurrentCell -1,"ZNETWR"\nsession.findById("${GRID}").doubleClickCurrentCell`, { name: "x", at: "" })).toThrow(
+      `line 2: session.findById("${GRID}").doubleClickCurrentCell: a double-click on a column's header has no action in a recorded test. Remove the line`,
+    );
+    // The header's row alone, its column not said, was dropped before and still is.
+    expect(importVbs(`session.findById("${GRID}").currentCellRow = -1\n${TOTAL}`, { name: "x", at: "" }).test.steps.map((s) => s.action)).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[30]" }]);
   });
 
   test("F4 and F2 after the cursor moved to a grid cell are not sent to the field focused before", () => {

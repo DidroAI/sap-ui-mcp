@@ -95,9 +95,9 @@ async function serve(s: Screen | (() => Screen), raw: Record<string, unknown>, m
 }
 
 describe("press or click on a grid, a tree, a radio button: the answer gives the call", () => {
-  test("a grid: the grid call with row and col, and its toolbar", async () => {
+  test("a grid: the grid call with row and col, the one that selects a column, and its toolbar", async () => {
     const r = await serve(shells(), { do: "click", id: "cntlGRID1/shell", col: "VBAP_NETWR" });
-    expect(r.error).toBe('wnd[0]/usr/cntlGRID1/shellcont/shell is a grid: {"do":"grid","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, "double" opens it); a button of its toolbar: {"do":"toolbar","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","button":"<button id>"}.');
+    expect(r.error).toBe('wnd[0]/usr/cntlGRID1/shellcont/shell is a grid: {"do":"grid","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, or the column with no "row"; "double" opens it); a button of its toolbar: {"do":"toolbar","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","button":"<button id>"}.');
     expect(r.acts).toEqual([]);
   });
   test("a tree without a node: the tree call", async () => {
