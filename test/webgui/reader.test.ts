@@ -328,7 +328,7 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: "btnBT_DEL", key: "A" }))).toContain("not a dropdown");
     expect(await refusal(webguiActInFrame(f, { do: "f4", id: "btnBT_DEL" }))).toContain("value help works on fields");
     // A click on a field that takes input puts the cursor in it (bench M5, INV-05).
-    expect(await webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" })).toStartWith("focus wnd[0]/usr/txtZHDR-TOKEN\n");
+    expect(await webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" })).toBe("focus wnd[0]/usr/txtZHDR-TOKEN");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain("not a field");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "html[3]", value: " " }))).toContain("not a field");
     const w = await page.evaluate(() => {

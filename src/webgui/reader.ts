@@ -29,7 +29,7 @@ import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode } from "../core/words.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, meantAction, noKeyOrButton, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
@@ -472,7 +472,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const written = tab ? { ...a, id: tab } : named ? asToolbarButton(before, { ...a, id: resolveIn(before, String(a.id)) }) : a;
     // The action the call means on this screen, as assess judged it (assess.ts meantAction): a column's id with a row,
     // a click on a grid, a tree, a list's cell or a field, a button by its text.
-    const meant = before ? meantAction(before, written) : { action: written, note: "" };
+    // Read as assess reads it (visible: the word tables' folding), so both find the same control.
+    const meant = before ? meantAction(visible(before), written) : { action: written, note: "" };
     const resolved = meant.action;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
@@ -506,7 +507,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // Said only when no frame of the page sent a request either: a request this session does not count as Web GUI's
     // (a Web Dynpro frame taken for Web GUI, live 2026-12-06: Enter reached SAP and the answer said nothing was sent)
     // leaves what SAP got unknown.
-    let nothing = session.posts === mark && session.allPosts === markAll && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(a) : undefined;
+    let nothing = session.posts === mark && session.allPosts === markAll && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(resolved) : undefined;
     // "Nothing was sent" is checked twice before it is said: once more for a request that left late, then by
     // the screen itself. Said wrongly, the agent's next action goes to a screen it has not seen.
     // A box that was already as asked: nothing is waiting in the page for SAP either.
@@ -514,7 +515,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // A dropdown can carry a function code of its own, whose request may leave a moment later.
     if (nothing?.startsWith("(Set in the page") && a.do === "combo" && (await session.sentLate(mark, false, markAll))) nothing = undefined;
     if (nothing?.startsWith("Nothing was sent")) {
-      if (await session.sentLate(mark, a.do === "key" && vkey(a.key ?? a.value) === "Enter", markAll)) nothing = undefined;
+      if (await session.sentLate(mark, resolved.do === "key" && vkey(a.key ?? a.value) === "Enter", markAll)) nothing = undefined;
       else if (before) {
         const now = await look(session).catch(() => "");
         if (now && headerOf(now) !== headerOf(before)) nothing = undefined;
@@ -522,18 +523,19 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       }
     }
     // A key the popup in front has no function for: the answer names the popup, the key did not reach the window behind it.
-    const front = nothing?.startsWith("Nothing was sent") && a.do === "key" && !LOCAL_KEY.test(vkey(a.key ?? a.value)) ? topPopup(before) : undefined;
+    // (A key written as a button's text was that button's press, meantAction: no key.)
+    const front = nothing?.startsWith("Nothing was sent") && resolved.do === "key" && !LOCAL_KEY.test(vkey(a.key ?? a.value)) ? topPopup(before) : undefined;
     if (front) nothing = `Nothing was sent to SAP: the popup ${popupName(before, front)} is open and this key does nothing on it.${hitListHint(front)}`;
     // A file SAP wrote with this step (an export to a "local file") is copied out of the browser and named (files.ts).
     const files = await collectFiles(session).catch(() => [] as string[]);
     // A press SAP answered with Cancel's question ("Cancel editing of properties?", GitHub #80): said instead of "pressed".
     // Read again only when a window opened above the pressed button's.
     const asked =
-      a.do === "press" && before && session.posts !== mark && (await session.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
+      resolved.do === "press" && before && session.posts !== mark && (await session.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
         ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
         : undefined;
     // A row of a value help that takes none (its OK greyed out): said now, not after Enter or OK has failed (SAP-158).
-    const hitList = a.do === "grid" ? topPopup(before) : undefined;
+    const hitList = resolved.do === "grid" ? topPopup(before) : undefined;
     const only = hitList && String(resolved.id) === `wnd[${hitList.n}]/shell/gridRESULT` ? showOnlyHint(hitList) : "";
     let note = [asked ?? done, ...(nothing ? [nothing] : []), ...(only ? [only] : []), ...files].join("\n");
     // Said with the note, as a fact and not as its words: a batch reads it (batch.ts stopAfter, SAP-144).
