@@ -10,7 +10,7 @@
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Transport } from "./facts.js";
+import type { HostOp, Transport } from "./facts.js";
 
 /** An error the host reported, with its code ("NO_SAPGUI", "NOT_FOUND", ...) when it gave one. */
 export class HostError extends Error {
@@ -58,6 +58,8 @@ export const MAX_TIMEOUT_MS = 600_000;
 interface Job {
   id: number;
   op: string;
+  /** The session it is about, when it names one: the timing line is a session's. */
+  session?: string;
   line: string;
   timeoutMs: number;
   resolve: (v: unknown) => void;
@@ -141,10 +143,14 @@ export function sapGuiBoxes(env: Record<string, string | undefined> = process.en
 
 /** How long the boxes may take to be read after a timeout (sapGuiBoxes' own PowerShell has 20 s). */
 const BOXES_MS = 25_000;
+/** The requests kept for the timing line, at most: older ones are dropped. */
+const KEEP_OPS = 5000;
 
 export interface PsHostOptions {
   /** Reads SAP GUI's dialog boxes after a request ran out of time (tests). Default: sapGuiBoxes, SAP GUI's processes. */
   boxes?: (signal: AbortSignal) => Promise<SapGuiBoxes | undefined>;
+  /** How long that read may take, in ms. Default: 25 s. */
+  boxesMs?: number;
 }
 
 /** Windows PowerShell 5.1, by its full path when Windows says where it is. */
@@ -156,8 +162,10 @@ export function powershellExe(env: Record<string, string | undefined>): string {
 export class PsHost implements Transport {
   private child: ChildProcessWithoutNullStreams | undefined;
   private queue: Job[] = [];
-  /** The request the host is working on, and its timer. */
-  private current: (Job & { timer: NodeJS.Timeout }) | undefined;
+  /** The request the host is working on, its timer, and when it was sent. */
+  private current: (Job & { timer: NodeJS.Timeout; sent: number }) | undefined;
+  /** The requests answered or failed, for the timing line. */
+  private done: HostOp[] = [];
   private next = 1;
   private stderr = "";
   /** SAP GUI's dialog boxes being read after a request ran out of time: stopped by close(). */
@@ -227,9 +235,20 @@ export class PsHost implements Transport {
     this.current = undefined;
     if (job) {
       clearTimeout(job.timer);
+      this.count(job);
       settle(job);
     }
     this.pump();
+  }
+
+  private count(job: Job & { sent: number }): void {
+    this.done.push({ op: job.op, ...(job.session ? { session: job.session } : {}), start: job.sent, ms: Date.now() - job.sent });
+    if (this.done.length > KEEP_OPS) this.done.splice(0, this.done.length - KEEP_OPS);
+  }
+
+  /** The requests sent at `since` or later, oldest first: op, session, and the time from send to answer. */
+  ops(since = 0): HostOp[] {
+    return this.done.filter((o) => o.start >= since);
   }
 
   /** Sends the next waiting request, if the host is free. */
@@ -258,7 +277,7 @@ export class PsHost implements Transport {
       const reading = (this.reading = new AbortController());
       const read = this.options.boxes ?? ((signal: AbortSignal) => sapGuiBoxes(this.env, undefined, signal));
       let cap: ReturnType<typeof setTimeout> | undefined;
-      void Promise.race([read(reading.signal), new Promise<undefined>((r) => (cap = setTimeout(() => r(undefined), BOXES_MS)))])
+      void Promise.race([read(reading.signal), new Promise<undefined>((r) => (cap = setTimeout(() => r(undefined), this.options.boxesMs ?? BOXES_MS)))])
         .catch(() => undefined)
         .then((found) => {
           clearTimeout(cap);
@@ -275,7 +294,7 @@ export class PsHost implements Transport {
           this.finish((j) => j.reject(error));
         });
     }, job.timeoutMs);
-    this.current = { ...job, timer };
+    this.current = { ...job, timer, sent: Date.now() };
     this.idle(false);
     child.stdin.write(job.line);
   }
@@ -300,7 +319,8 @@ export class PsHost implements Transport {
     return new Promise<T>((resolve, reject) => {
       const id = this.next++;
       const limit = Math.min(Math.max(1, timeoutMs), MAX_TIMEOUT_MS);
-      this.queue.push({ id, op, line: `${JSON.stringify({ id, op, ...params })}\n`, timeoutMs: limit, resolve: resolve as (v: unknown) => void, reject });
+      const session = typeof params.session === "string" ? params.session : undefined;
+      this.queue.push({ id, op, ...(session ? { session } : {}), line: `${JSON.stringify({ id, op, ...params })}\n`, timeoutMs: limit, resolve: resolve as (v: unknown) => void, reject });
       this.pump();
     });
   }

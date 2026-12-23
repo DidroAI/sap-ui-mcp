@@ -28,7 +28,7 @@ import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { assess, kindRefusal, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
-import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
+import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { vkeyName } from "../core/vkeys.js";
@@ -739,6 +739,14 @@ class SapguiDriver implements Driver {
     return this.debug.exited?.get(this.sid);
   }
 
+  /**
+   * Where the time went in the host (SAP_TIMINGS=on, or "timing":true): this session's requests since the call began,
+   * by op, with how many and how long, e.g. "host: screen 3× 2,100 ms, act 1× 450, info 3× 90".
+   */
+  timing(since = 0): string | undefined {
+    return hostTiming(this.host.ops?.(since).filter((o) => o.session === this.sid) ?? []);
+  }
+
   async look(options: LookOptions): Promise<string> {
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
@@ -1325,6 +1333,21 @@ class SapguiDriver implements Driver {
   async close(): Promise<void> {
     // The host is shared by every session of the surface and stops with the server.
   }
+}
+
+/** A session's host requests as one line, the longest op first; undefined when there are none. */
+export function hostTiming(ops: HostOp[]): string | undefined {
+  if (!ops.length) return undefined;
+  const by = new Map<string, { n: number; ms: number }>();
+  for (const o of ops) {
+    const s = by.get(o.op) ?? { n: 0, ms: 0 };
+    s.n++;
+    s.ms += o.ms;
+    by.set(o.op, s);
+  }
+  const ms = (n: number) => n.toLocaleString("en-US");
+  const parts = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms).map(([op, s], i) => `${op} ${s.n}× ${ms(s.ms)}${i === 0 ? " ms" : ""}`);
+  return `host: ${parts.join(", ")}`;
 }
 
 const OPTIONS = 'SAP Logon > Options > Accessibility & Scripting > Scripting';

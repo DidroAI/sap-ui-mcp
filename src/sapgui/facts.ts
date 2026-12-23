@@ -216,8 +216,18 @@ export interface RecordStop {
 }
 
 /** The channel to the host: one request, one answer. */
+/** One request a host answered (or failed): from when it was sent to its end. For the timing line (SAP_TIMINGS=on). */
+export interface HostOp {
+  op: string;
+  session?: string;
+  start: number;
+  ms: number;
+}
+
 export interface Transport {
   request<T>(op: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
+  /** The requests sent at `since` or later, oldest first (PsHost counts them; a fake may not). */
+  ops?(since?: number): HostOp[];
   /** Stops the host. A promise, when it waits for the process to end. */
   close(): void | Promise<void>;
   /** Gives up the request in flight with this error and stops the host (it is stuck in a call that does not return). */

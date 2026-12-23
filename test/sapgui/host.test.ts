@@ -144,15 +144,50 @@ describe("sapgui host process", () => {
   }, START);
 
   test("a box read that never ends is given up: the request still fails, and the host takes the next one", async () => {
-    const host = newHost({ boxes: () => new Promise(() => {}) });
+    // A read that would answer after 20 s, with a box: the cap (here 200 ms, 25 s by default) answers first, without it.
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const host = newHost({
+      boxesMs: 200,
+      boxes: () =>
+        new Promise((r) => {
+          late = setTimeout(() => r({ boxes: [{ title: "Too late", text: "" }] }), 20_000);
+          late.unref?.();
+        }),
+    });
+    await host.request("ping");
     const t0 = Date.now();
     const stuck = host.request("hang", {}, 100).catch((x: unknown) => x);
     const next = host.request<Pong>("ping", { text: "after" });
-    expect(await stuck).toBeInstanceOf(HostTimeout);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(25_000);
+    const e = (await stuck) as HostTimeout;
+    const took = Date.now() - t0;
+    clearTimeout(late);
+    expect(e).toBeInstanceOf(HostTimeout);
+    expect(e.boxes).toBeUndefined();
+    expect(took).toBeGreaterThanOrEqual(290);
+    expect(took).toBeLessThan(20_000);
     expect((await next).echo).toBe("after");
     host.close();
-  }, 60_000);
+  }, START);
+
+  test("each request is counted with its op, its session and its time from send to answer; a failed one too", async () => {
+    const host = newHost();
+    await host.request("ping"); // the host is up
+    const t0 = Date.now();
+    await host.request("slow", { ms: 120, session: "/app/con[0]/ses[0]" });
+    await host.request("ping", { session: "/app/con[0]/ses[1]" });
+    await host.request("fail", { session: "/app/con[0]/ses[0]" }).catch(() => {});
+    const ops = host.ops(t0);
+    expect(ops.map((o) => [o.op, o.session])).toEqual([
+      ["slow", "/app/con[0]/ses[0]"],
+      ["ping", "/app/con[0]/ses[1]"],
+      ["fail", "/app/con[0]/ses[0]"],
+    ]);
+    expect(ops[0]?.ms).toBeGreaterThanOrEqual(110);
+    expect(ops.every((o) => o.start >= t0 && o.ms >= 0)).toBe(true);
+    // Only those sent since: the first ping is not.
+    expect(host.ops(0)).toHaveLength(4);
+    host.close();
+  }, START);
 
   test("a box read that throws or answers junk still fails the request with the plain answer", async () => {
     for (const boxes of [async () => Promise.reject(new Error("no")), async () => ({ boxes: [{ title: 5, text: null }] }) as unknown as SapGuiBoxes]) {

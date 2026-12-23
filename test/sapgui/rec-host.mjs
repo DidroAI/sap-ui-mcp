@@ -1,4 +1,5 @@
-// A stand-in for ps/host.ps1 in recording-host.test.ts: same line protocol, two sessions, and SAP GUI's recorder.
+// A stand-in for ps/host.ps1 in recording-host.test.ts and timing.test.ts: same line protocol, two sessions, and SAP
+// GUI's recorder.
 // As in SAP GUI, a recording belongs to the process that started it: killed, its successor knows none (its file stays
 // on disk until a record-stop of that name, which says lost and deletes it, as Rec-Sweep would).
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
