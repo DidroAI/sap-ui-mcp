@@ -474,6 +474,55 @@ export class Masker {
   }
 
   /**
+   * Data by property name, as an OData read gives it (sdk/odata.ts): the value of each listed property is MASKED and
+   * learned (a property is named as a column is: "NetAmount" by the label "Net Amount", "Netwr" by VBAK-NETWR), then
+   * every learned value is hidden in the other strings (`json`). A boolean, null or "" stays: it shows no value.
+   */
+  data<T>(value: T): T {
+    if (!this.on) return value;
+    const walk = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(walk);
+      if (!v || typeof v !== "object" || !plain(v)) return v;
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        const shows = (typeof x === "string" && x !== "") || typeof x === "number" || typeof x === "bigint";
+        if (shows && this.listedColumn(k, k)) {
+          this.learn(String(x));
+          out[k] = MASKED;
+        } else out[k] = walk(x);
+      }
+      return out;
+    };
+    return this.json(walk(value) as T);
+  }
+
+  /**
+   * An OData address as a person reads it, with the values of listed properties hidden where it names them, in a key
+   * (`A_Employee(PersonnelNumber='1001')`) or a filter (`Salary gt 5000`), and every learned value. A key written
+   * without its name (`A_Employee('1001')`) is hidden only once its value was learned.
+   */
+  odataPath(path: string): string {
+    if (!this.on) return path;
+    const decoded = (s: string) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    };
+    const compared = (s: string) =>
+      decoded(s).replace(ODATA_COMPARISON, (all, name: string, op: string, v: string) => {
+        if (!this.listedColumn(name, name)) return all;
+        this.learn(v.startsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : v);
+        return `${name}${op}${MASKED}`;
+      });
+    // The path (its keys) and each query option's value on its own: "$filter=" names an option, no property.
+    const at = path.indexOf("?");
+    const options = at < 0 ? [] : path.slice(at + 1).split("&").map((kv) => (kv.includes("=") ? `${decoded(kv.slice(0, kv.indexOf("=")))}=${compared(kv.slice(kv.indexOf("=") + 1))}` : decoded(kv)));
+    return this.hideLearned(`${compared(at < 0 ? path : path.slice(0, at))}${at < 0 ? "" : `?${options.join("&")}`}`);
+  }
+
+  /**
    * Wraps a driver so that each view it reads teaches the masker (listed values, ids by label) and each action it
    * takes too (a value typed into a listed field). What `look` returns is not changed: the guard and the server read
    * the view as SAP gives it. The action goes to SAP as it is, but one that holds the placeholder never does.
@@ -1005,6 +1054,8 @@ const FIORI_PART = /^ *(?:([A-Za-z]+)=)?"/;
 const FIORI_VALUE = new Set(["text", "value", "title", "heading", "number", "objectTitle"]);
 /** A parameter of an app's address, or a property of its object's key: "?A=1&B=2", "&/Orders(A='1',B=2)". */
 const APP_PARAMETER = /([?&(,/])([A-Za-z_][\w.-]*)=('?)([^&,()'?#/]+)/g;
+/** In an OData address, a property compared with a value: in a key (`Name='x'`, `Name=10`) or a filter (`Name eq 'x'`). */
+const ODATA_COMPARISON = /\b([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*|\s+(?:eq|ne|gt|ge|lt|le)\s+)('(?:[^']|'')*'|[^\s,)&'(]+)/g;
 /**
  * What names a place in any text, not a value: an id of SAP GUI, a screen, a row, a node, and the numbers of a ready-made
  * call. A learned number is not hidden there.

@@ -129,6 +129,12 @@ leads into one is left with `/n`, then throws. It throws `ActionError` when it c
 this screen (the message says what to do instead), and `Drift` in verified mode where SAP
 answers otherwise than the lock says.
 
+### OData reads (experimental)
+
+| Member | Returns | Does |
+| --- | --- | --- |
+| `odata(service)` | `OData` | reads from an OData service in this session's Web GUI or Fiori tab, with its logon: `sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV")`. GET only, see [OData](#odata) |
+
 ### Steps, code and lifetime
 
 | Member | Returns | Does |
@@ -260,6 +266,52 @@ either one in any case: in the popup in front first, then anywhere.
 | `find(screen)` | `Control` | the button on a parsed screen. Throws an `Error` when no button has the label (the message lists the buttons) or several do (use `sap.press` with one of the ids it names), or when none has it and a button's label has not loaded |
 | `exists()` | `Promise<boolean>` | is exactly one such button found? Asks as `sap.asks` does. When none is and a button's label has not loaded, reads again up to `sap.timeout`, then throws |
 | `press()` | `Promise<string>` | finds the button on the screen now and presses it, through the guard like any action |
+
+## OData
+
+What `sap.odata(service)` returns. Experimental. It reads OData from the session's Web GUI or
+Fiori tab, so the user's logon, client and SAP authorisations apply and no password is needed.
+Use it for test setup and checks, for example to see that a document exists after a UI flow. It is
+for SDK scripts only: no MCP tool offers it, and a workflow the server runs may not call it.
+
+| Member | Returns | Does |
+| --- | --- | --- |
+| `service` | string | the service root, as given |
+| `get(resource, query?)` | `Promise<any>` | one GET below the service. `resource` is an entity set (`"A_SalesOrder"`, gives an array), an entity (`"A_SalesOrder('4711')"`, gives an object), its navigation or a property, `".../$count"` (a number), `".../$value"` (a text) or `"$metadata"` (its XML). `query` holds the read options: `$filter`, `$select`, `$expand`, `$orderby`, `$top`, `$skip`, `$skiptoken`, `$inlinecount`, `$count`, `$search`, `$apply`, `$format` (JSON only), `sap-language`, `search`. Throws `Refused` when the guard says no, and an `Error` with SAP's message when SAP answers with an error (a 404 for an entity that does not exist) or a logon page |
+
+```ts
+import { expect, type Sap } from "sap-ui-automation";
+declare const sap: Sap;
+
+const orders = sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV");
+const order = await orders.get("A_SalesOrder('4711')");
+expect(order.SoldToParty).toBe("17100001");
+const open = await orders.get("A_SalesOrder", { $filter: "OverallSDProcessStatus eq 'A'", $top: 5 });
+console.log(open.length, await orders.get("A_SalesOrder/$count"));
+```
+
+The guard ([Safety model](../concepts/safety.md#odata-reads)) lets a request run only when it
+reads, with `write: "on"` or `"off"`:
+
+- the method is GET. A request that asks for another method, a header or a body is refused;
+- the address is below `/sap/opu/odata/` or `/sap/opu/odata4/`, at the tab's own origin, in the
+  session's client (`sap-client` is added when you give none). A system alias (`;o=`) is refused;
+- it starts with an entity set or singleton that the service's `$metadata` names. The first read
+  of an `OData` object reads `$metadata` once. Function and action imports are refused, also those
+  SAP calls with GET, and so are bound operations, `$batch` and query options not listed above;
+- `allowSystems` applies to the session as for actions. `allowTcodes` and `blockTcodes` do not: a
+  service is no transaction.
+
+Each request, the `$metadata` read and each refusal is one line in the ledger (`odata GET ...`,
+rated a read). With `SAP_MASK_FIELDS`, a listed property reads `[masked]` in the answer, and its
+value is hidden in the ledger and in error messages. A property counts as a column: `NetAmount`
+is listed by `Net Amount`, `Netwr` by `VBAK-NETWR`.
+
+Limits: one page of results, as SAP sends it for one request (`$top` and `$skip` page through);
+`$value` reads text, not media; requests are not in the trace; Web Dynpro and SAP GUI sessions
+cannot read OData. A GET runs whatever the service's own code does on a read: SAP's services only
+read there, a custom one is not checked. On a hub (front-end) system the service may read from the
+back-end system its alias names; `allowSystems` is checked against the session's system.
 
 ## expect
 
@@ -463,7 +515,7 @@ await sap.close();
 
 | Error | Thrown by | Means | What to do |
 | --- | --- | --- | --- |
-| `Refused` | actions | the guard said no: the action did not run. The message gives the reason | do not look for another way. Let a person do it, or change `write` or the lists when the system is meant to be changed |
+| `Refused` | actions, `odata().get` | the guard said no: the action or request did not run. The message gives the reason | do not look for another way. Let a person do it, or change `write` or the lists when the system is meant to be changed |
 | `ExpectError` | `expect` matchers | the assertion did not hold: `expect(control ctxtKUAGV-KUNNR).toHaveValue("100001"): the value is "100002" (waited 5000 ms)` | check the screen in the trace; raise `timeout` only when SAP is slow |
 | `Drift` | actions, reads, `expect` and `sap.lock.finish` in verified mode | SAP answered otherwise than the lock says. Every later action and read throws the same `Drift` | if the new screen is expected (other data, a branch the lock has not seen), run with `--update-locks`, or `mode: "write"`, to add it |
 

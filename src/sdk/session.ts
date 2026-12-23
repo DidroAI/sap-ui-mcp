@@ -36,6 +36,7 @@ import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
+import { OData } from "./odata.js";
 
 /** Where `sap.at` asks the session to be: "SAPLATP4/0500", "SAPLATP4", or the parts by name. */
 export type Place = string | { program?: string; screen?: string; transaction?: string };
@@ -488,6 +489,27 @@ export class Sap {
   /** The status bar. */
   status(): StatusLocator {
     return new StatusLocator(this);
+  }
+
+  /**
+   * OData reads from this session's Web GUI or Fiori tab, with its logon, for test setup and checks:
+   * `sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV").get("A_SalesOrder('4711')")`. GET only, through the guard
+   * (core/guard.ts decideOData), with writes on or off; each request in the ledger, the answer masked.
+   * @experimental
+   */
+  odata(service: string): OData {
+    return new OData(
+      {
+        session: async () => {
+          const hit = await this.registry.session(this.sessionId);
+          this.driverInfo = hit.info;
+          return hit;
+        },
+        policy: this.policy,
+        refuse: (message) => new Refused(message),
+      },
+      service,
+    );
   }
 
   // ---- acting -------------------------------------------------------------------
