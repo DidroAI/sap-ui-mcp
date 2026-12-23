@@ -161,8 +161,13 @@ export type Verb = (typeof VERBS)[number];
  * schema takes it (`STEP_VERBS`) so that it is not refused as unknown.
  */
 export const LOOK = "look";
-/** What "do" may say in sap_act's schema: the verbs, and look. */
-export const STEP_VERBS = [...VERBS, LOOK] as const;
+/**
+ * `{"do":"readTable",...}`: not an action either, but a run of them (src/read-table.ts, GitHub #303): the server opens
+ * SE16N, sets the filters, runs it and reads the rows, each step judged as an action of its own. Sent alone.
+ */
+export const READ_TABLE = "readTable";
+/** What "do" may say in sap_act's schema: the verbs, look and readTable. */
+export const STEP_VERBS = [...VERBS, LOOK, READ_TABLE] as const;
 
 /** Older names that are still accepted, and the verb they mean. */
 export const VERB_ALIASES: Readonly<Record<string, Verb>> = { fill: "set", double: "dblclick" };
@@ -358,6 +363,9 @@ export function normalizeAction(input: unknown): NormalizedAction {
   const raw = input as Record<string, unknown>;
   if (typeof raw.do !== "string") throw new ActionError('An action needs "do", e.g. {"do":"set","id":"<id from sap_look>","value":"1000"}; an app opens with {"do":"open","app":"#SalesOrder-manage"}.');
   const named = raw.do.trim().toLowerCase();
+  // Answered by the server as one action (server.ts act); anywhere else, said how to send it.
+  if (named === READ_TABLE.toLowerCase())
+    throw new ActionError('readTable runs alone: send it as the one action of sap_act, e.g. {"do":"readTable","table":"T001","where":{"LAND1":"US"}}, not inside "actions".');
   const verb = VERB_ALIASES[named] ?? (VERBS as readonly string[]).find((v) => v === named);
   if (!verb) throw new ActionError(`Unknown action "${stripBreaks(raw.do).slice(0, 40)}". Use one of: ${VERBS.join(", ")}.`);
 

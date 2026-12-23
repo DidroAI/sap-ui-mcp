@@ -5,8 +5,9 @@ description: "Every action sap_act takes, its fields, and which surface supports
 
 # Actions reference
 
-This page lists every action `sap_act` takes (16 verbs), its fields, and
-which surface supports it.
+This page lists every action `sap_act` takes (16 verbs, and
+[readTable](#readtable-rows-of-a-table-in-one-call)), its fields, and which
+surface supports it.
 For how an action is judged and run, see [Actions](../concepts/actions.md)
 and [Safety model](../concepts/safety.md).
 
@@ -86,6 +87,40 @@ the transaction and fill its first screen.
 An entry `{"do":"look"}` (with `id`, `rows`, `cols` as `sap_look` takes
 them) is a read, not one of the verbs: it answers as `sap_look` does, on
 the screen after the step before it, and the guard does not judge it.
+
+## readTable: rows of a table in one call
+
+`{"do":"readTable"}` is not one of the verbs either: the server runs the
+steps a person runs in SE16N, each as an action of its own, and answers
+with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
+(scripting) and Web GUI only.
+
+```json
+{"do": "readTable", "table": "T001", "where": {"LAND1": "US"}, "cols": "BUKRS,BUTXT"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `table` | the table's name in the ABAP Dictionary |
+| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too |
+| `cols` | optional: the columns to read, as `sap_look` takes them; `columns` and a list are taken too. Default `"*"`, every column |
+
+The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits
+set to 201, each filter in the From value of its field's row (found by
+its technical name in SE16N's field list), F8, then a read of the rows as
+`sap_look` with the grid's `id`, `rows` and `cols` answers it. Each step is
+judged by the guard on the screen it acts on, and is kept in the history,
+the ledger and a recording that is on. readTable only reads: a step the
+guard rates as a possible write is not run, whatever `SAP_WRITE` says, and
+the run stops there. Your own SAP authorizations apply, as in SE16N by hand.
+
+The answer's first line says how many rows matched (SE16N's Number of
+hits): `readTable T001 (SE16N, where LAND1): 3 rows match.`, or
+`more than 200 rows match; rows 0 to 199 are read`. Every column of 200
+rows is cut at 30,000 characters, with the call that reads on. A field
+SE16N does not list, a table it does not take, or a step that did not run
+stops the run: the answer says why and shows the screen. The session stays
+on SE16N's list.
 
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or

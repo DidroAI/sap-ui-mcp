@@ -26,7 +26,7 @@
  * ids do (SAP-143).
  */
 import { compact, inHeadingColumns } from "./compact.js";
-import { type Column, legendColumns, pickColumns } from "./reads.js";
+import { allColumns, type Column, legendColumns, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
@@ -270,6 +270,15 @@ function inOrder(rows: Row[], cols: string[]): Row[] {
 
 /** The most sideways passes one read of a table control makes for columns out of view (one page each). */
 const MAX_SIDEWAYS = 4;
+/** The same for a read of every column ("*"): a page of columns each, as many as a scroll sideways goes (webgui/lists.ts). */
+const MAX_SIDEWAYS_ALL = 12;
+
+/** The columns a table control's line in the full view names ("...; columns: Item | Material | Qty"), by number. */
+function headColumns(block: string): string[] | undefined {
+  const line = block.split("\n").find((l) => / {2}table {2}/.test(l) && l.includes("; columns: "));
+  const titles = line ? line.slice(line.indexOf("; columns: ") + "; columns: ".length).split(" | ") : [];
+  return titles.length ? titles.map((_, i) => String(i)) : undefined;
+}
 
 /** Rows `from` to `to` of a control, page by page, as the screen shows them now (a sideways pass of readRows). */
 async function rowsOf(source: RowSource, id: string, from: number, to: number): Promise<{ rows: Row[]; page: ReadPage } | undefined> {
@@ -307,7 +316,7 @@ async function rowsOf(source: RowSource, id: string, from: number, to: number): 
  */
 export function onlyColumns(page: Page, cols: string[]): Page {
   const want = cols.map((c) => c.trim().toLowerCase()).filter(Boolean);
-  if (!want.length) return page;
+  if (!want.length || allColumns(cols)) return page;
   const near = (names: string[], asked = want) => nearColumns(names, asked);
   const split = (row: string) => {
     const m = /^( {2}row \d+(?: \(cell row \d+\))?(?: \((?:selected|total)\))*: )(.*)$/.exec(row);
@@ -804,8 +813,12 @@ function foldEmpty(rows: Row[]): string[] {
  * block of the full view): a table control is scrolled back there after the
  * read, and rows the range skips past are said.
  */
-export async function readRows(source: RowSource, id: string, from: number, to: number, cols?: string[], before?: { block: string; screen: string }): Promise<string> {
+export async function readRows(source: RowSource, id: string, from: number, to: number, asked?: string[], before?: { block: string; screen: string }): Promise<string> {
   const prior = before ? pageOf(before.block, before.screen) : undefined;
+  // "*": every column (GitHub #303). A grid, a list, a tree or an editor gives every column as read, so nothing is
+  // picked; a table control's columns are all of its head's, by number, so that Web GUI's are scrolled sideways to.
+  const every = allColumns(asked);
+  let cols = every ? undefined : asked;
   const skipped = skippedNote(prior, from);
   const got = new Map<number, Row>();
   let page: Page | undefined;
@@ -825,6 +838,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     page = read;
     lowest = Math.min(lowest, read.first);
     if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree, a list or an ABAP editor.`);
+    if (every && read.kind === "table" && !cols) cols = headColumns(now.block);
     // A classic list has title rows above the lines that scroll: read apart, see readList.
     if (read.kind === "list") return readList(source, id, from, to, read, cols, skipped, prior?.kind === "list" ? prior : undefined);
     let progress = false;
@@ -856,7 +870,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       const merged = new Merged();
       merged.add(page, [...got.values()], cols.filter((c) => c.trim() && !missing.includes(c.trim())));
       let out: Sideways = { moved: false, shifted: false, left: [], right: [] };
-      for (let k = 0; k < MAX_SIDEWAYS && missing.length; k++) {
+      for (let k = 0; k < (every ? MAX_SIDEWAYS_ALL : MAX_SIDEWAYS) && missing.length; k++) {
         out = await source.sideways(missing);
         if (!out.moved) break;
         const more = await rowsOf(source, id, from, to);

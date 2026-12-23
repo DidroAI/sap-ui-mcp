@@ -150,7 +150,7 @@ See [The screen view](../concepts/screen-view.md).
 | `diff` | boolean | no | only what changed since the view you got last |
 | `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
-| `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
+| `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`); `"*"`: every column (a Web GUI table control is scrolled sideways to each), each row once, cut at 30,000 characters with the call that reads on. Without `rows`: rows 0 to 49 |
 | `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a b"`: a line with both, else the lines with either; `"a\|b"`: either; quoted: one text), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view. With `id` of a grid, table control, tree or list: its rows that hold the text, among all its rows (read as `rows` reads them, 1,000 at most per call); `"BUKRS=1000"` (`<column>=<value>`) matches the rows whose cell in that column is the value; `"VKORG=1710&VTWEG=10"`: both (`&` binds before `\|`). With `rows`, those rows only (`"120"`: row 120). At most 200 rows are shown, without a grid's columns empty in all of them (named in its line); the answer names the call that shows the others, or that searches on, and on a maintenance view with a term on its first column, Position |
 
 Returns: text.
@@ -193,7 +193,7 @@ The action's fields go at the top level of the call:
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `do` | one of `set`, `press`, `click`, `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar`, `scroll`, `open`, `look` | the verb. Needed for one action; left out with `actions`. `look` is not an action: the answer is the screen |
+| `do` | one of `set`, `press`, `click`, `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar`, `scroll`, `open`, `look`, `readTable` | the verb. Needed for one action; left out with `actions`. `look` is not an action: the answer is the screen. `readTable` reads a table's rows in SE16N, in one call ([Actions reference](actions.md#readtable-rows-of-a-table-in-one-call)) |
 | `id` | string | the control, from the view |
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row` |
 | `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
