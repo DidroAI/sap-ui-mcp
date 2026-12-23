@@ -807,14 +807,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
   };
-  /**
-   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else its control's own
-   * (an amount with its unit).
-   */
-  const hiddenCellText = (x: C): string => {
-    const d: Element | null = x?.getDomRef?.() ?? null;
-    const drawn = d ? shownText(d, true) || cellText(x) : "";
-    if (drawn) return drawn;
+  /** A control's own text, title, value or number with its unit, read from the control (nothing need be drawn). */
+  const ownText = (x: C): string => {
     for (const k of ["getText", "getTitle", "getValue"]) {
       try {
         const v = x?.[k]?.();
@@ -830,6 +824,31 @@ export function ui5Look(opts: Ui5LookOptions): string {
       /* no number */
     }
     return "";
+  };
+  /**
+   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else its control's own
+   * (an amount with its unit), else that of the visible controls inside it: Manage Billing Documents' Net Value is an
+   * HBox of two Texts, amount and currency (live, 0.9.0 check).
+   */
+  const hiddenCellText = (x: C): string => {
+    const d: Element | null = x?.getDomRef?.() ?? null;
+    const drawn = d ? shownText(d, true) || cellText(x) : "";
+    if (drawn) return drawn;
+    const own = ownText(x);
+    if (own) return own;
+    let inner: C[] = [];
+    try {
+      inner = x?.findAggregatedObjects?.(true) ?? [];
+    } catch {
+      /* none */
+    }
+    return norm(
+      inner
+        .filter((c: C) => c?.getVisible?.() !== false)
+        .map(ownText)
+        .filter(Boolean)
+        .join(" "),
+    );
   };
   const rowLine = (c: C): string | null => {
     // A table row: its cells' shown text, in column order.

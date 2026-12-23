@@ -27,7 +27,7 @@ const ROWS = [
  * table's hiddenInPopin: UI5's isHidden() true, isPopin() false). Its cells are not drawn: an ObjectNumber each,
  * with no element. `rows` rows, each `rowAt(i)` px from the top of the page (900 px high).
  */
-function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i * 40) {
+function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i * 40, cell: "number" | "box" = "number") {
   const col = (id: string, title: string, how: "shown" | "hidden" = "shown") => ({
     getId: () => `${TABLE}-${id}`,
     getVisible: () => true,
@@ -49,7 +49,11 @@ function billing(n = ROWS.length, rowAt: (i: number) => number = (i) => 300 + i 
   for (let i = 0; i < n; i++) {
     const r = ROWS[i % ROWS.length] as string[];
     const cells: unknown[] = r.slice(0, 5).map((t, c) => ({ getDomRef: () => new FakeEl(`c${i}-${c}`), getText: () => (c === 0 ? String(90000600 + i) : t) }));
-    cells.push({ getDomRef: () => null, getNumber: () => r[5], getUnit: () => "USD" });
+    // Live (0.9.0 check, 2026-12-23): Manage Billing Documents draws Net Value as an HBox of two Texts, amount and
+    // currency, neither drawn while the column is hidden; the box itself has no text, number or value.
+    const text = (t: string, visible = true) => ({ getDomRef: () => null, getText: () => t, getVisible: () => visible });
+    if (cell === "box") cells.push({ getDomRef: () => null, getVisible: () => true, findAggregatedObjects: () => [text(`${r[5]}   `), text("hidden", false), text("USD"), { getDomRef: () => null }] });
+    else cells.push({ getDomRef: () => null, getNumber: () => r[5], getUnit: () => "USD" });
     const item = new FakeControl({ type: "sap.m.ColumnListItem", id: `__clone${19 + i}`, isA: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: table, methods: { getCells: () => cells, getType: () => "Navigation", getSelected: () => false } as never });
     const el = item.dom as FakeEl;
     el.parentElement = table.dom;
@@ -81,6 +85,16 @@ describe("a column hidden for width", () => {
     expect(read).toContain("Table #customerInvoicesTable columns: Billing Document | Billing Type | Sold-to Party | Billing Document Status | Billing Date | Net Value (3 rows, 3 loaded; rows 0-2 here)");
     expect(read).toContain("row 0 #__clone19: 90000600 | Invoice (F2) | Customer A (1000001) | Completed | 11/06/2018 | 380.00 USD");
     expect(read).toContain("row 1 #__clone20: 90000601 | Credit Memo (G2) | Customer A (1000001) | Completed | 10/31/2018 | 17.55 USD");
+  });
+
+  test("a cell that is a box of texts (amount, currency) reads as their texts, not as an empty cell", () => {
+    installPage(billing(ROWS.length, undefined, "box"));
+    const read = ui5Look({ compact: true, id: "customerInvoicesTable", rows: { from: 0, to: 2 } });
+    expect(read).toContain("row 0 #__clone19: 90000600 | Invoice (F2) | Customer A (1000001) | Completed | 11/06/2018 | 380.00 USD");
+    expect(read).toContain("row 2 #__clone21: 90000602 | Invoice Cancellation (S1) | Customer A (1000001) | Completed | 10/23/2018 | 0.00 USD");
+    const byCol = ui5Look({ compact: true, id: "customerInvoicesTable", cols: ["Billing Document", "Net Value"], rows: { from: 0, to: 2 } });
+    expect(byCol).toContain("row 1 #__clone20: 90000601 | 17.55 USD");
+    expect(read).not.toContain("hidden");
   });
 
   test("a read by column finds it; the note for a column the table does not have tells the two apart", () => {
