@@ -266,17 +266,30 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
   line below the title rows, which show as `title N`. The list's line
   gives the call that reads all its rows. A list that fits on the screen
   is read as it is shown.
+- On SAP GUI for Windows an action reaches a line of a classic list by
+  its cell on the screen: `row` in an action takes the rows on the
+  screen. For a row further down, scroll to it first
+  (`{"do":"scroll","id":"usr","to":<row>}`) and act on the row the view
+  shows then. A read of rows from below the page says so in its note. On
+  Web GUI an action on a row that is not on the screen scrolls to it.
 - A report's list of 60 rows or fewer comes whole in the answer of the
   action that led to it (F8 on a selection screen): the server reads it as
   `sap_look` with `rows` would, by scrolling, and puts the list back at its
-  top. The note after the rows says which rows were read and how they are
-  numbered. A list is read so once: when the same rows are on show again
-  (Back from a line's document), the answer shows the screen's rows and the
-  call. A longer list keeps the rows on the screen and the call that reads
-  the others. So does a list whose rows take more than 16,000 characters,
-  a list in or behind a popup, a list on a screen with an error or a
-  warning in the status bar, and a list that an action judged a write led
+  top. The list's line keeps its hints, and the note after the rows says
+  which rows were read and how they are numbered. A list is read so once:
+  when the same rows are on show again (Back from a line's document), the
+  answer shows the screen's rows and the call. A longer list keeps the rows
+  on the screen and the call that reads the others. So does a list whose
+  rows take more than 16,000 characters, a list in or behind a popup, a
+  list on a screen with an error or a warning in the status bar, a screen
+  SAP may still be working on (its `NOTE` line, or the action's note that
+  its step may not be over), and a list that an action judged a write led
   to: the server sends SAP nothing on its own after a write.
+- When that read does not finish (SAP GUI stops answering in the middle of
+  it), the list may stand where the read left it. The server then reads
+  the screen again and answers that screen, with a line above it that says
+  the read did not finish: the rows an answer names are the rows on the
+  screen.
 - A table control with rows above or below the ones on screen says so on
   the line after its rows, with the call that reads them. A maintenance
   view (SM30, OBA4) counts its entries itself (`Entry 1 of 260`), while

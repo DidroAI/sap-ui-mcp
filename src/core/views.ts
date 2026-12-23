@@ -132,6 +132,16 @@ export class Views {
   }
 
   /**
+   * The view given last did not go out: its answer is built again from a later read of the screen (server.ts
+   * reportRows, after a read of rows that left the list elsewhere). It is no basis for a diff, and the hints
+   * counted as given with it come whole in the next view. A field it marked as set by SAP is not marked again.
+   */
+  withdraw(session: string): void {
+    this.bySession.get(session)?.pop();
+    this.hints.delete(session);
+  }
+
+  /**
    * What to answer with for `view`: the changes since the agent's last view
    * of this screen when that is clearly shorter, else the view. Either way
    * the view is remembered as given.

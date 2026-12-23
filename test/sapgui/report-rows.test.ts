@@ -18,9 +18,13 @@ const AREA = "wnd[0]/usr";
 const PAGE = 6;
 const TITLES = 2;
 
-/** A report: its selection screen, and after F8 its list of `lines` lines, PAGE on the screen. */
-function world(lines: number) {
-  const s = { on: "selection" as "selection" | "list", pos: 0 };
+/**
+ * A report: its selection screen, and after F8 its list of `lines` lines, PAGE on the screen. A double-click on a
+ * line opens its document; Delete acts on the line the cursor is on. `failAtScroll`: SAP GUI moves the list at that
+ * scroll and the host's answer does not come (a timeout, a host another session's step killed).
+ */
+function world(lines: number, o: { failAtScroll?: number; write?: string } = {}) {
+  const s = { on: "selection" as "selection" | "list" | "document", pos: 0, scrolls: 0, cursor: "", opened: "", deleted: [] as string[] };
   const log: string[] = [];
   const selection = (): Screen => ({
     transaction: "ZSTK",
@@ -50,6 +54,7 @@ function world(lines: number) {
       ctl("wnd[0]", "GuiMainWindow", "Stock list"),
       ctl("wnd[0]/tbar[0]/okcd", "GuiOkCodeField", "", { changeable: true }),
       ctl("wnd[0]/tbar[0]/btn[3]", "GuiButton", "", { tip: "Back   (F3)" }),
+      ctl("wnd[0]/tbar[1]/btn[14]", "GuiButton", "", { tip: "Delete   (Shift+F2)" }),
       ctl(AREA, "GuiUserArea", "", { scroll: { position: s.pos, maximum: Math.max(0, lines - PAGE), pageSize: PAGE } }),
       ctl(`${AREA}/lbl[1,0]`, "GuiLabel", "Material"),
       ctl(`${AREA}/lbl[12,0]`, "GuiLabel", "Qty"),
@@ -58,10 +63,31 @@ function world(lines: number) {
       const n = s.pos + r;
       cs.push(ctl(`${AREA}/lbl[1,${TITLES + r}]`, "GuiLabel", `M-${String(n).padStart(3, "0")}`), ctl(`${AREA}/lbl[12,${TITLES + r}]`, "GuiLabel", String((n + 1) * 10)));
     }
-    cs.push(ctl("wnd[0]/sbar", "GuiStatusbar", `${lines} items displayed`, { messageType: "S" }));
+    cs.push(ctl("wnd[0]/sbar", "GuiStatusbar", s.deleted.length ? `${s.deleted.at(-1)} deleted` : `${lines} items displayed`, { messageType: "S" }));
     return { transaction: "ZSTK", program: "SAPMSSY0", screen: "0120", system: "XYZ", client: "100", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Stock list", controls: cs }] };
   };
-  const scr = () => (s.on === "selection" ? selection() : list());
+  const document = (): Screen => ({
+    transaction: "ZSTK",
+    program: "ZSTOCK",
+    screen: "0200",
+    system: "XYZ",
+    client: "100",
+    language: "EN",
+    activeWindow: "wnd[0]",
+    windows: [
+      {
+        id: "wnd[0]",
+        title: `Material ${s.opened}`,
+        controls: [ctl("wnd[0]", "GuiMainWindow", `Material ${s.opened}`), ctl("wnd[0]/tbar[0]/okcd", "GuiOkCodeField", "", { changeable: true }), ctl(AREA, "GuiUserArea"), ctl(`${AREA}/txtZMAT`, "GuiTextField", s.opened, { label: "Material" }), ctl("wnd[0]/sbar", "GuiStatusbar", "", { messageType: "" })],
+      },
+    ],
+  });
+  const scr = () => (s.on === "selection" ? selection() : s.on === "list" ? list() : document());
+  /** The line a cell of the list is on, by the cell's row on the screen. */
+  const lineAt = (id: unknown) => {
+    const m = /lbl\[1,(\d+)\]$/.exec(String(id));
+    return m ? `M-${String(s.pos + Number(m[1]) - TITLES).padStart(3, "0")}` : undefined;
+  };
   const host: Transport = {
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
       if (op === "act") {
@@ -69,10 +95,19 @@ function world(lines: number) {
         log.push(`act:${String(a.do)}${a.to !== undefined ? `(${String(a.to)})` : ""}`);
         if (a.do === "key") s.on = "list";
         if (a.do === "scroll" && typeof a.to === "number") {
+          s.scrolls++;
           const from = s.pos;
           s.pos = Math.max(0, Math.min(Math.max(0, lines - PAGE), a.to));
+          if (s.scrolls === o.failAtScroll) throw new HostError("TIMEOUT: SAP GUI did not answer in 30 s");
           return { done: true, from, first: s.pos, visible: PAGE, total: lines } as T;
         }
+        const line = s.on === "list" ? lineAt(a.id) : undefined;
+        if (line) s.cursor = line;
+        if (line && a.do === "dblclick") {
+          s.opened = line;
+          s.on = "document";
+        }
+        if (a.do === "press" && /btn\[14\]$/.test(String(a.id))) s.deleted.push(s.cursor);
         return { done: true } as T;
       }
       if (op === "screen") return scr() as T;
@@ -86,11 +121,11 @@ function world(lines: number) {
     },
     close() {},
   };
-  return { s, log, surface: sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host }) };
+  return { s, log, write: o.write ?? "off", surface: sapguiSurface({ SAP_WRITE: o.write ?? "off" }, { platform: "win32", transport: host, watchTransport: host }) };
 }
 
 async function serverOn(w: ReturnType<typeof world>) {
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [w.surface], code: false });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: w.write }), surfaces: [w.surface], code: false });
   const client = new Client({ name: "t", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -127,11 +162,91 @@ describe("SAP GUI scripting: F8 on a selection screen answers the report's list 
     expect(sent.slice(2).every((o) => o.startsWith("act:scroll("))).toBe(true);
     expect(sent.at(-1)).toBe("act:scroll(0)");
     expect(w.s.pos).toBe(0);
-    // A row past the screen is acted on as the note says: the next call is judged on the screen as it is, at its top.
+    // The next call is judged on the screen as it is, at its top.
     const again = await call("sap_look", {});
     expect(items(again.text).length).toBe(6);
     await close();
   });
+
+  test('the answer says which of its rows "row" in an action takes (those on the screen), and the way it names for the others works', async () => {
+    const w = world(20);
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    const r = await call("sap_act", { do: "key", key: "F8" });
+    const head = r.text.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    // The hint of the screen's view, with the action on a row; not "row" in actions for the 14 rows below the page.
+    expect(head).toStartWith("usr  list  20 lines below 2 title rows: rows 0 to 21 (visible 6)  (rows numbered as the screen shows them with the list at its top: ");
+    expect(head).toContain('"row" in actions and cell ids for the rows on the screen (the note after the rows says which), e.g. {"do":"dblclick","id":"usr","row":N}');
+    expect(r.text).toContain(
+      'the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 7. A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.)',
+    );
+    // A row on the screen is acted on by its number in the answer.
+    expect(items(r.text)[5]).toStartWith("  row 7: M-005 ");
+    const near = await call("sap_act", { do: "dblclick", id: "usr", row: 7 });
+    expect(near.error).toBe(false);
+    expect(w.s.opened).toBe("M-005");
+    // A row further down, as the note says: scroll to it, then the row the view shows.
+    w.s.on = "list";
+    expect(items(r.text)[13]).toStartWith("  row 15: M-013 ");
+    const moved = await call("sap_act", { do: "scroll", id: "usr", to: 15 });
+    expect(moved.error).toBe(false);
+    expect(moved.text).toContain("  row 2: M-013 | 140");
+    const far = await call("sap_act", { do: "dblclick", id: "usr", row: 2 });
+    expect(far.error).toBe(false);
+    expect(far.text).toContain('(row 2 of the list: "M-013")');
+    expect(w.s.opened).toBe("M-013");
+    await close();
+  });
+
+  test("the read's third scroll gets no answer after SAP GUI moved the list: the answer is the list where it stands, and \"row\" in the next action is the line it names", async () => {
+    const w = world(40, { failAtScroll: 3 });
+    const { call, close } = await serverOn(w);
+    await call("sap_look", {});
+    w.log.length = 0;
+    const r = await call("sap_act", { do: "key", key: "F8" });
+    // The F8 ran. What went to SAP GUI: it, and the read's scrolls up to the one that got no answer; nothing after it.
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("key 8");
+    expect(w.log.filter((o) => o.startsWith("act:"))).toEqual(["act:key", "act:scroll(1)", "act:scroll(7)", "act:scroll(13)"]);
+    expect(w.s.pos).toBe(13);
+    expect(r.text).toContain("(The server's read of all rows of the list usr did not finish: ");
+    expect(r.text).toContain("The screen below was read after it and is as it is now: act on the rows it shows.)");
+    // The screen as it is: the list 13 lines down, its rows under the numbers of the screen, the hint of a scrolled list whole.
+    expect(r.text).not.toContain("M-002");
+    const head = r.text.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    expect(head).toContain("(visible 6, first 13; all rows in one read: sap_look {");
+    expect(head).toContain('rows here are screen rows, as cell ids count them: usr/lbl[col,row]');
+    expect(head).toContain("The list is scrolled 13 lines down");
+    expect(items(r.text).map((l) => l.trim())).toEqual(["row 2: M-013 | 140", "row 3: M-014 | 150", "row 4: M-015 | 160", "row 5: M-016 | 170", "row 6: M-017 | 180", "row 7: M-018 | 190"]);
+    // The line the answer names row 4 is the line a double-click on row 4 opens.
+    const open = await call("sap_act", { do: "dblclick", id: "usr", row: 4 });
+    expect(open.error).toBe(false);
+    expect(w.s.opened).toBe("M-015");
+    await close();
+  });
+
+  for (const write of ["on", "off"])
+    test(`SAP_WRITE=${write}: after that read, [select row 4, Delete] acts on the line the answer named row 4`, async () => {
+      const w = world(40, { failAtScroll: 3, write });
+      const { call, close } = await serverOn(w);
+      await call("sap_look", {});
+      const r = await call("sap_act", { do: "key", key: "F8" });
+      const named = /^ {2}row 4: (M-\d+) /m.exec(r.text)?.[1];
+      expect(named).toBe("M-015");
+      const b = await call("sap_act", { actions: [{ do: "select", id: "usr", row: 4 }, { do: "press", id: "btn[14]" }] });
+      // The cursor is on the line the answer named, with writes on or off.
+      expect(w.s.cursor).toBe("M-015");
+      if (write === "on") {
+        expect(b.text.split("\n")[0]).toBe("Ran 2 actions.");
+        expect(w.s.deleted).toEqual(["M-015"]);
+      } else {
+        // The guard: Delete is refused and left to the user, on the line the agent was shown.
+        expect(b.text.split("\n")[0]).toStartWith("Ran 1 of 2 actions. Stopped: action 2 ");
+        expect(b.text.split("\n")[0]).toContain("was refused: this action may write to SAP");
+        expect(w.s.deleted).toEqual([]);
+      }
+      await close();
+    });
 
   test("a list of 61 lines is not read: the rows on the screen and the call that reads them all", async () => {
     const w = world(61);

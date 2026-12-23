@@ -5,8 +5,11 @@
 import { describe, expect, test } from "bun:test";
 import { compact } from "../../src/core/compact.js";
 import { listOnShow, REPORT_CHARS, REPORT_ROWS, reportRead, withReportRows } from "../../src/core/report-rows.js";
-import { readRows } from "../../src/core/rows.js";
-import { WHOLE_SCREEN } from "../../src/core/views.js";
+import { mayGoOn } from "../../src/core/reads.js";
+import { LEFT_SCROLLED, readRows } from "../../src/core/rows.js";
+import { Views, WHOLE_SCREEN } from "../../src/core/views.js";
+import { STILL_WORKING } from "../../src/webgui/index.js";
+import { lingeredNote, UNSETTLED_NOTE } from "../../src/webgui/reader.js";
 import { type ListFixture, listSource, listView, stock } from "../fixtures/lists.js";
 
 /** An action's answer for the screen: the whole view, with the status bar and a button after the list. */
@@ -54,6 +57,19 @@ describe("reportRead: the list of an answer that is read whole", () => {
   test("not on a screen that shows an error, a warning or a termination: a scroll is a request to SAP", () => {
     for (const type of ["E", "W", "A"]) expect(reportRead(answer(stock(30, true)).replace("status  S: ", `status  ${type}: `))).toBeUndefined();
   });
+  test("not on a screen with a NOTE: SAP still working on a step (the screen is from before it), its answer lost, a box over the session", () => {
+    const a = answer(stock(30, true));
+    expect(reportRead(a)).toBeDefined();
+    expect(reportRead(`${a}\n${STILL_WORKING}`)).toBeUndefined();
+    expect(reportRead(`${a}\n${STILL_WORKING} The step (key 8) was sent 31 s ago. Web GUI cannot cancel a running step.`)).toBeUndefined();
+    expect(reportRead(`${a}\nNOTE SAP's answer to the last step was lost on the connection: this is the last screen read.`)).toBeUndefined();
+    expect(reportRead(a.replace(`${WHOLE_SCREEN}\n`, `${WHOLE_SCREEN}\nNOTE SAP GUI shows a message over this session: "Connection reset". Actions wait until it is closed.\n`))).toBeUndefined();
+  });
+  test("the notes of an action whose step may not be over are told by their end (the caller reads nothing after them)", () => {
+    expect(mayGoOn(UNSETTLED_NOTE)).toBe(true);
+    expect(mayGoOn(`key 8\n${lingeredNote(400)}`)).toBe(true);
+    expect(mayGoOn('key 8 (SAP said "S: 30 items displayed")')).toBe(false);
+  });
 });
 
 describe("withReportRows: the answer with every row of the list", () => {
@@ -84,6 +100,53 @@ describe("withReportRows: the answer with every row of the list", () => {
       expect(lines.filter((l) => l.startsWith("TRANSACTION ")).length).toBe(1);
       expect(lines.filter((l) => l.startsWith("WINDOW ")).length).toBe(1);
     });
+  test("Web GUI: the list's line keeps the screen's hints (how rows are numbered, the action on a row), without the call", async () => {
+    const f = stock(30, true);
+    const a = answer(f);
+    const screen = a.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    const head = (withReportRows(a, "usr", await read(f, 0, 29)) ?? "").split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
+    // What the agent had from the action's answer before, less the call that the rows below it replace.
+    expect(head).toBe(screen.replace('; all of them in one read: sap_look {"id":"usr","rows":"0-29"}', ""));
+    expect(head).toContain('"rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}');
+    expect(head).toContain("row N is usr/lbl[col,N+3] now");
+    // A screen seen before on this visit has its hints in brief: kept as the view gave them.
+    const brief = a.replace(/\)  \(rows numbered in the whole list[^\n]*\)$/m, ")  (rows numbered in the whole list; row N is usr/lbl[col,N+3]; as explained before)");
+    expect((withReportRows(brief, "usr", await read(f, 0, 29)) ?? "").split("\n").find((l) => l.startsWith("usr  list  "))).toBe("usr  list  30 rows (visible 10, below 3 title rows)  (rows numbered in the whole list; row N is usr/lbl[col,N+3]; as explained before)");
+  });
+  test('SAP GUI: the line and the note say which rows "row" in actions takes: those on the screen, the others after a scroll', async () => {
+    const f = stock(30);
+    const a = answer(f);
+    const lines = (withReportRows(a, "usr", await read(f, 0, 41)) ?? "").split("\n");
+    const head = lines.find((l) => l.startsWith("usr  list  ")) ?? "";
+    // The read's counts (the title rows it measured, the rows it numbers), the screen's hints with the action's example.
+    expect(head).toStartWith("usr  list  30 lines below 3 title rows: rows 0 to 32 (visible 10)  (rows numbered as the screen shows them with the list at its top: ");
+    expect(head).toContain('e.g. {"do":"dblclick","id":"usr","row":N}');
+    // Not "row" in actions for every row below: SAP GUI acts on a line by its cell on the screen.
+    expect(head).toContain('"rows" takes these numbers, and so do "row" in actions and cell ids for the rows on the screen (the note after the rows says which)');
+    expect(head).not.toContain('"rows", "row" in actions and cell ids take these numbers');
+    const note = lines.find((l) => l.startsWith("  (rows 1 to 32 of 33;")) ?? "";
+    expect(note).toContain('the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 12.');
+    expect(note).toContain('A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.');
+    // The screen's own view shows rows on the screen only: its hint is as it was.
+    expect(a).toContain('"rows", "row" in actions and cell ids take these numbers, e.g. {"do":"dblclick","id":"usr","row":N}');
+  });
+  test("a read that left the list where it stopped is not put in: the rows on the screen are no longer the answer's", async () => {
+    const f = stock(30, true);
+    const a = answer(f);
+    const whole = await read(f, 0, 29);
+    expect(whole).toContain("the list is scrolled back to line 0, as it was.");
+    expect(withReportRows(a, "usr", whole)).toBeDefined();
+    expect(withReportRows(a, "usr", whole.replace("the list is scrolled back to line 0, as it was.", LEFT_SCROLLED))).toBeUndefined();
+    // Only the read's note counts, not a row that holds the words.
+    expect(withReportRows(a, "usr", whole.replace("Part 7", LEFT_SCROLLED))).toContain(`  row 7: M-007 | ${LEFT_SCROLLED} | 80 | PC`);
+  });
+  test('Web GUI: a read that counts other title rows than the screen\'s view is not put in ("row" in actions takes the view\'s numbers)', async () => {
+    const f = stock(30, true);
+    const a = answer(f);
+    const whole = await read(f, 0, 29);
+    expect(whole).toContain("30 rows (visible 10, below 3 title rows; scroll for the others)");
+    expect(withReportRows(a, "usr", whole.replace("below 3 title rows; scroll", "below 4 title rows; scroll"))).toBeUndefined();
+  });
   test("a read that stopped short says so in its own note: the answer keeps it, and claims no more", async () => {
     const f = stock(30, true);
     const a = answer(f);
@@ -131,5 +194,36 @@ describe("listOnShow: the same list on show again is told from another result", 
     const brief = a.replace(/\)  \(rows numbered in the whole list[^\n]*\)$/m, ")  (rows numbered in the whole list; as explained before)");
     expect(brief).not.toBe(a);
     expect(listOnShow(brief, "usr")).toBe(on.join("\n"));
+  });
+});
+
+describe("Views.withdraw: a view that was counted as given and did not go out", () => {
+  const f = stock(30, true);
+  const at = (first: number) => `${compact(listView(f, first))}\nsbar  status  S: 30 items displayed`;
+  test("is no basis for the next answer: the screen read after it comes whole, with its hints whole", () => {
+    const views = new Views();
+    views.acted("s", at(0));
+    views.withdraw("s");
+    const out = views.acted("s", at(13));
+    expect(out).toStartWith(`${WHOLE_SCREEN}\n`);
+    expect(out).toContain('rows numbered in the whole list below its 3 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}');
+    expect(out).toContain("  row 13: M-013 | Part 13 | 140 | PC");
+  });
+  test("the other way round: without it the answer counts from the view the agent never got, its hints \"as explained before\"", () => {
+    const views = new Views();
+    views.acted("s", at(0));
+    const out = views.acted("s", at(13));
+    expect(out).toContain("as explained before");
+    expect(out).not.toContain('e.g. {"do":"dblclick"');
+  });
+  test("the views given before it stay: a session with none is left alone", () => {
+    const views = new Views();
+    views.withdraw("s");
+    const before = views.acted("s", at(0));
+    views.acted("s", at(13));
+    views.withdraw("s");
+    expect(views.last("s")).toBeUndefined();
+    // Given again from the start: the whole view, as the first time.
+    expect(views.acted("s", at(0))).toBe(before);
   });
 });
