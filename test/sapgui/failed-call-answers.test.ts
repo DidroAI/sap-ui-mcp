@@ -105,23 +105,53 @@ describe("press or click on a grid, a tree, a radio button: the answer gives the
     expect(r.error).toContain('is a tree: {"do":"tree","id":"wnd[0]/usr/shell/shellcont[1]/shell[1]","how":"select","node":"<key or text>"}');
     expect(r.acts).toEqual([]);
   });
-  test("a radio button: select it", async () => {
-    const r = await serve(shells(), { do: "press", id: "radPVBOFF" });
-    expect(r.error).toBe('wnd[0]/usr/radPVBOFF is a radio button: select it, {"do":"select","id":"radPVBOFF"}.');
-    expect(r.acts).toEqual([]);
+});
+
+describe("press or click on a radio button, a menu entry or a field: run as what the control takes (select, focus)", () => {
+  test("a radio button is selected, judged as that select", async () => {
+    for (const verb of ["press", "click"]) {
+      const r = await serve(shells(), { do: verb, id: "radPVBOFF" });
+      expect(r.assessment?.risk).toBe("navigate");
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "select", id: "wnd[0]/usr/radPVBOFF" }]);
+    }
+  });
+  test("a field that takes input gets the cursor (focus), judged as that focus", async () => {
+    const s = () => screen([ctl("wnd[0]/usr/ctxtRF02D-KUNNR", "GuiCTextField", "", { changeable: true }), ctl("wnd[0]/usr/txtDM07I-MAKTX", "GuiTextField", "", { changeable: true })]);
+    for (const [verb, id, full] of [["press", "ctxtRF02D-KUNNR", "wnd[0]/usr/ctxtRF02D-KUNNR"], ["click", "txtDM07I-MAKTX", "wnd[0]/usr/txtDM07I-MAKTX"]] as const) {
+      const r = await serve(s, { do: verb, id });
+      expect(r.assessment?.risk).toBe("read");
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "focus", id: full }]);
+    }
+  });
+  test("a label or a read-only text keeps its refusal: a click there fires a hotspot", async () => {
+    const s = () => screen([ctl("wnd[0]/usr/txtKNA1-NAME1", "GuiTextField", "Example", { changeable: false }), ctl("wnd[0]/usr/lblKUNNR", "GuiLabel", "Customer")]);
+    for (const id of ["txtKNA1-NAME1", "lblKUNNR"]) {
+      const r = await serve(s, { do: "click", id });
+      expect(r.error).toContain("not a button");
+      expect(r.acts).toEqual([]);
+    }
   });
 });
 
-describe("press on a menu entry: the answer gives the select that works, by the entry's whole id", () => {
-  const menus = { "wnd[0]/mbar/menu[1]": "Goto", "wnd[0]/mbar/menu[1]/menu[3]": "Overview" };
-  test("press says select with the whole id; that select runs with writes off", async () => {
-    const r = await serve(shells(), { do: "press", id: "wnd[0]/mbar/menu[1]/menu[3]" }, menus);
-    expect(r.error).toBe('wnd[0]/mbar/menu[1]/menu[3] is a menu: select it, {"do":"select","id":"wnd[0]/mbar/menu[1]/menu[3]"}.');
-    expect(r.acts).toEqual([]);
-    const s = await serve(shells(), { do: "select", id: "wnd[0]/mbar/menu[1]/menu[3]" }, menus);
-    expect(s.error).toBeUndefined();
-    expect(s.verdict?.run).toBe(true);
-    expect(s.acts).toEqual([{ do: "select", id: "wnd[0]/mbar/menu[1]/menu[3]" }]);
+describe("press on a menu entry: run as its select, still judged by the entry (assessMenu)", () => {
+  const menus = { "wnd[0]/mbar/menu[1]": "Goto", "wnd[0]/mbar/menu[1]/menu[3]": "Overview", "wnd[0]/mbar/menu[0]": "Document", "wnd[0]/mbar/menu[0]/menu[5]": "Save" };
+  test("press and click run as the select of the entry, with writes off", async () => {
+    for (const verb of ["press", "click", "select"]) {
+      const r = await serve(shells(), { do: verb, id: "wnd[0]/mbar/menu[1]/menu[3]" }, menus);
+      expect(r.error).toBeUndefined();
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "select", id: "wnd[0]/mbar/menu[1]/menu[3]" }]);
+    }
+  });
+  test("an entry that saves stays refused with writes off, pressed or selected: nothing is sent", async () => {
+    for (const verb of ["press", "click", "select"]) {
+      const r = await serve(shells(), { do: verb, id: "wnd[0]/mbar/menu[0]/menu[5]" }, menus);
+      expect(r.assessment?.risk).toBe("commit");
+      expect(r.verdict?.run).toBe(false);
+      expect(r.acts).toEqual([]);
+    }
   });
 });
 
@@ -150,10 +180,41 @@ describe('"check" on a table\'s text cell, or on the table', () => {
     expect(r.error).toBe('wnd[0]/usr/tblSAPLMR1MTC_MR1M/txtDRSEG-WRBTR[0,1] is a GuiTextField, not a checkbox: {"do":"check","id":"chkDRSEG-EREKZ[1,1]"} (Final Invoice).');
     expect(r.acts).toEqual([]);
   });
-  test("the table with row and col: the answer names that cell's own id", async () => {
-    const r = await serve(items(), { do: "check", id: "tblSAPLMR1MTC_MR1M", row: 0, col: "1", value: true });
-    expect(r.error).toBe('wnd[0]/usr/tblSAPLMR1MTC_MR1M is a GuiTableControl, not a checkbox: tick the cell by its own id, {"do":"check","id":"chkDRSEG-EREKZ[1,0]"}.');
+  test("the table with row and col: that cell's checkbox is ticked (P2P-04), judged as the check it is", async () => {
+    for (const col of ["1", "DRSEG-EREKZ", "Final Invoice"]) {
+      const r = await serve(items(), { do: "check", id: "tblSAPLMR1MTC_MR1M", row: 0, col, value: true });
+      expect(r.error).toBeUndefined();
+      expect(r.assessment?.risk).toBe("navigate");
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "check", id: "wnd[0]/usr/tblSAPLMR1MTC_MR1M/chkDRSEG-EREKZ[1,0]", value: true }]);
+    }
+  });
+  test("the checkbox column's id with a row: that row's box is ticked (P2P-04 S/4)", async () => {
+    const r = await serve(items(), { do: "check", id: "chkDRSEG-EREKZ", row: 1 });
+    expect(r.error).toBeUndefined();
+    expect(r.verdict?.run).toBe(true);
+    expect(r.acts).toEqual([{ do: "check", id: "wnd[0]/usr/tblSAPLMR1MTC_MR1M/chkDRSEG-EREKZ[1,1]", value: true }]);
+  });
+  test("the table with row and a text column: the answer still names the row's checkbox, nothing is sent", async () => {
+    const r = await serve(items(), { do: "check", id: "tblSAPLMR1MTC_MR1M", row: 0, col: "0", value: true });
+    expect(r.error).toBe('wnd[0]/usr/tblSAPLMR1MTC_MR1M/txtDRSEG-WRBTR[0,0] is a GuiTextField, not a checkbox: {"do":"check","id":"chkDRSEG-EREKZ[1,0]"} (Final Invoice).');
     expect(r.acts).toEqual([]);
+  });
+  test("Select View(s): click, press and select on a view's text select its row, judged as that row select", async () => {
+    for (const verb of ["click", "press", "select"]) {
+      const r = await serve(views(), { do: verb, id: "tblSAPLMGMMTC_VIEW[0,2]" });
+      expect(r.error).toBeUndefined();
+      expect(r.assessment?.risk).toBe("navigate");
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "selectrow", id: "wnd[1]/usr/tblSAPLMGMMTC_VIEW", row: 2, value: true }]);
+    }
+  });
+  test("Select View(s) scrolled down: the row is counted from the table's first row", async () => {
+    const s = views();
+    const t = s.windows[1]?.controls.find((c) => c.type === "GuiTableControl");
+    if (t) Object.assign(t, { firstRow: 4, rowCount: 8 });
+    const r = await serve(s, { do: "click", id: "txtMSICHTAUSW-DYTXT[0,1]" });
+    expect(r.acts).toEqual([{ do: "selectrow", id: "wnd[1]/usr/tblSAPLMGMMTC_VIEW", row: 5, value: true }]);
   });
   test("a text cell of a table without a row selector or checkbox says so", async () => {
     const r = await serve(views(0), { do: "check", id: "tblSAPLMGMMTC_VIEW[0,1]", value: true });
@@ -237,5 +298,84 @@ describe('"button" for "id" is judged as the press it is', () => {
     const r = await serve(toolbar(), { do: "press", button: "btn[19]" });
     expect(r.verdict?.run).toBe(true);
     expect(r.acts).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }]);
+  });
+});
+
+const ON = policyFromEnv({ SAP_WRITE: "on" });
+
+/** VL02N-like toolbar: Post Goods Issue on Shift+F8 (vkey 20), Display Log on F5. */
+function goodsIssue(): Screen {
+  return screen([
+    ctl("wnd[0]/tbar[1]/btn[20]", "GuiButton", "Post Goods Issue", { tip: "Post Goods Issue   (Shift+F8)" }),
+    ctl("wnd[0]/tbar[1]/btn[5]", "GuiButton", "Display Log", { tip: "Display Log   (F5)" }),
+    ctl("wnd[0]/tbar[1]/btn[6]", "GuiButton", "Pick Items", { tip: "Pick Items   (F6)" }),
+    ctl("wnd[0]/tbar[1]/btn[7]", "GuiButton", "Pick Items", { tip: "Pick Items   (F7)" }),
+  ]);
+}
+
+describe("keys by the names an agent writes: F13 to F24, and a button's text", () => {
+  test("F20 is vkey 20 (Shift+F8), judged as the button on it", async () => {
+    const off = await serve(goodsIssue(), { do: "key", key: "F20" });
+    expect(off.assessment?.risk).toBe("commit");
+    expect(off.acts).toEqual([]);
+    const { d, acts } = await on(goodsIssue());
+    const a = normalizeAction({ do: "key", key: "F20" });
+    const verdict = decide(ON, a, await d.assess(a), false, false, "window");
+    expect(verdict.run).toBe(true);
+    await d.act(asJudged(a, await d.assess(a)));
+    expect(acts).toEqual([{ do: "key", key: 20 }]);
+  });
+  test("F13 is vkey 13 and F24 vkey 24", async () => {
+    const { vkeyNumber } = await import("../../src/sapgui/keys.js");
+    expect([vkeyNumber("F13"), vkeyNumber("f24"), vkeyNumber("F25")]).toEqual([13, 24, undefined]);
+  });
+  test("a key that is a button's text presses that button, judged as that press", async () => {
+    const off = await serve(goodsIssue(), { do: "key", key: "Post Goods Issue" });
+    expect(off.assessment?.risk).toBe("commit");
+    expect(off.assessment?.reason).toContain("Post Goods Issue");
+    expect(off.acts).toEqual([]);
+    const { d, acts } = await on(goodsIssue());
+    const a = normalizeAction({ do: "key", key: "Post Goods Issue" });
+    const judged = await d.assess(a);
+    expect(decide(ON, a, judged, false, false, "window").run).toBe(true);
+    await d.act(asJudged(a, judged));
+    expect(acts).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[20]" }]);
+    const safe = await serve(goodsIssue(), { do: "key", key: "display log" });
+    expect(safe.verdict?.run).toBe(true);
+    expect(safe.acts).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[5]" }]);
+  });
+  test("a text two buttons have, or none, is still no key: nothing is sent", async () => {
+    for (const key of ["Pick Items", "Release Order"]) {
+      const r = await serve(goodsIssue(), { do: "key", key });
+      expect(r.error).toContain("is not a key of SAP GUI");
+      expect(r.acts).toEqual([]);
+    }
+  });
+});
+
+describe("a tree's item by \"how\" item, click or cell with \"col\"; a wrong \"how\" gives the call", () => {
+  const tree = () => screen([ctl("wnd[0]/usr/cntlTREE_CONTAINER/shellcont/shell", "GuiShell", "", { sub: "Tree" })]);
+  test("how item, click or cell with col runs as the item click it is without how", async () => {
+    for (const how of ["item", "click", "cell"]) {
+      const r = await serve(tree, { do: "tree", id: "cntlTREE_CONTAINER/shellcont/shell", node: "N1", col: "2", how });
+      expect(r.error).toBeUndefined();
+      expect(r.verdict?.run).toBe(true);
+      expect(r.acts).toEqual([{ do: "tree", id: "wnd[0]/usr/cntlTREE_CONTAINER/shellcont/shell", node: "N1", how: "double", col: "2" }]);
+      expect(r.answer).toContain("tree item 2 of node N1");
+    }
+  });
+  test("another how: the answer gives the item call, with no how", async () => {
+    const r = await serve(tree, { do: "tree", id: "cntlTREE_CONTAINER/shellcont/shell", node: "N1", how: "open" });
+    expect(r.error).toContain('{"do":"tree","id":"wnd[0]/usr/cntlTREE_CONTAINER/shellcont/shell","node":"N1","col":"2"}');
+    expect(r.acts).toEqual([]);
+  });
+});
+
+describe("COM's 'disconnected' error: said as what it is, not as a refusal", () => {
+  test("the control went away with the screen: look, then send it again", async () => {
+    const r = await serve(goodsIssue(), { do: "press", id: "btn[5]" }, {}, () => {
+      throw new HostError("The object invoked has disconnected from its clients.");
+    });
+    expect(r.error).toBe("SAP GUI lost the control after the screen changed: look, then send it again.");
   });
 });

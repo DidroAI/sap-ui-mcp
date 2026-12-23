@@ -1076,7 +1076,8 @@ export function extractLook(limits: {
           const said = items.map((it) => `${it.name}=${it.title}`).join(", ");
           nodes[i] = (nodes[i] ?? "").replace(/ {2}\{node ([^}]*)\}$/, ` [items ${said}]  {node $1}`);
         });
-        const itemsNote = itemsOf.some((x) => x.length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item` : "";
+        // A path walks down to the node and clicks its item in one call (Opus, SPRO: one expand per turn, never "path").
+        const itemsNote = itemsOf.some((x) => x.length) ? `; "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call` : "";
         out(
           modal,
           `${sid}  tree  ${nodes.length} nodes shown${(() => {

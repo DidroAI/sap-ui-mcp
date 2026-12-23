@@ -175,7 +175,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
     const lines = (await full()).split("\n");
     const tree = lines.find((l) => l.includes("  tree  ")) ?? "";
     expect(tree).not.toContain("Column for row selection");
-    expect(tree).toContain(`"tree" with "node" and "col":"<item>" clicks a node's item`);
+    expect(tree).toContain(`"tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call`);
     expect(lines).toContain("    Activate Business Functions [items 1=IMG activity documentation, 2=IMG - Activity]  {node 02 1 3}");
     await act({ do: "tree", id: S, node: "02 1 3", col: "2" });
     expect(await logged()).toEqual(["item 2"]);

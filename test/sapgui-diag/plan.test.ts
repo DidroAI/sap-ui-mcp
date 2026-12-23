@@ -216,6 +216,9 @@ describe("trees: the keyboard from the first line", () => {
     const away: Geometry = { ...geo, controls: [{ cls: "SAPTreeList", rect: [900, 700, 300, 150] }] };
     expect(() => planTree(screen(), { do: "tree", id: "TREE_CONT", node: "C" }, away)).toThrow("was not found on the screen");
   });
+  test("a \"how\" the tree has not: the answer gives the call that works here (no item clicks over DIAG)", () => {
+    expect(() => plan({ do: "tree", id: "TREE_CONT", node: "C", how: "item" })).toThrow('tree "how" is double, select, expand or collapse: {"do":"tree","id":"TREE_CONT","node":"C"} double-clicks the node');
+  });
   test("already open, not a folder, unknown key", () => {
     expect(plan({ do: "tree", id: "TREE_CONT", node: "R", how: "expand" }).steps).toEqual([]);
     expect(() => plan({ do: "tree", id: "TREE_CONT", node: "C", how: "collapse" })).toThrow("not a folder");

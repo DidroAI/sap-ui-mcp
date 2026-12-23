@@ -305,7 +305,9 @@ function treeFocus(n: Named & { kind: "tree" }, g: Geometry, line: number): Step
 export function planTree(s: DiagScreen, action: Action, g: Geometry, local?: ReadonlyMap<string, boolean>): Plan {
   const n = need(s, action, ["tree"], "tree") as Named & { kind: "tree" };
   const how = String(action.how ?? "double").toLowerCase();
-  if (!["double", "select", "expand", "collapse"].includes(how)) throw new ActionError('tree "how" is double, select, expand or collapse');
+  // This reader clicks no item of a node: the call it gives is the node's own.
+  if (!["double", "select", "expand", "collapse"].includes(how))
+    throw new ActionError(`tree "how" is double, select, expand or collapse: {"do":"tree","id":"${String(action.id ?? "").trim()}","node":"${clean(action.node) || "<key>"}"} double-clicks the node.`);
   const key = clean(action.node);
   if (!key) throw new ActionError('tree needs "node": the key shown as {key} after the node in the view');
   return planNode(n, key, how as "double" | "select" | "expand" | "collapse", g, local);
