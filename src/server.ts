@@ -443,6 +443,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (was !== undefined && was !== logon) {
       sessionState.forget(id);
       views.forget(id);
+      stuck.forget(id);
     }
     logons.set(id, logon);
     factsOf.set(id, hit.info);
