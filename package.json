@@ -60,6 +60,7 @@
     "dist",
     "!dist/**/*.map",
     "skills",
+    "agents",
     "docs/**/*.md",
     "!docs/node_modules/**",
     "!docs/.vitepress/**",

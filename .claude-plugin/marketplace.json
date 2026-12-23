@@ -8,7 +8,7 @@
     {
       "name": "sap-ui-automation",
       "source": "./",
-      "description": "See and drive SAP screens you have open (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro): the sap-ui-automation MCP server and skills for MCP screen work, terminal work, connection setup and TypeScript workflow authoring"
+      "description": "See and drive SAP screens you have open (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro): the sap-ui-automation MCP server and skills for MCP screen work, terminal work, connection setup and TypeScript workflow authoring, and test agents (planner, generator, healer)"
     }
   ]
 }

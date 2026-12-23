@@ -1,6 +1,6 @@
 {
   "name": "sap-ui-automation",
-  "description": "See and drive SAP screens you have open (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro) from your agent: an MCP server with a compact, complete screen view, an optional read-only mode, and skills for setup, screen work and reusable TypeScript workflows",
+  "description": "See and drive SAP screens you have open (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro) from your agent: an MCP server with a compact, complete screen view, an optional read-only mode, skills for setup, screen work and reusable TypeScript workflows, and test agents that plan, record and fix tests",
   "version": "0.8.4",
   "author": { "name": "Didro" },
   "homepage": "https://docs.didro.ai/sap-ui-automation/",

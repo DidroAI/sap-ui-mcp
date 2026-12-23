@@ -108,7 +108,7 @@ export function readIfThere(path: string, encoding?: "utf8"): Buffer | string | 
   }
 }
 
-function put(path: string, content: string | Buffer, dryRun: boolean, overwrite: boolean): FileState {
+export function put(path: string, content: string | Buffer, dryRun: boolean, overwrite: boolean): FileState {
   const old = readIfThere(path);
   if (old?.equals(Buffer.from(content))) return "unchanged";
   if (old !== undefined && !overwrite) return "kept";

@@ -96,7 +96,8 @@ agent's folder: `.claude/skills` (Claude), `.agents/skills` (Codex) or
 `.cursor/rules/<name>.mdc` (Cursor), chosen with
 `--target claude|codex|cursor|all` (default `claude`); `--global` uses `~/.claude/skills` and
 `~/.agents/skills` instead. `setup` installs them for the user as well. `sap-ui-automation init` does this as part of setting a project
-up. The skill tells the agent
+up. `--agents` adds the [test agents](test-agents.md) as Claude Code
+subagents in `.claude/agents`. The skill tells the agent
 how SAP screens behave: fields take effect on Enter, popups come first,
 value help instead of guessed codes, and never work around the write
 setting.

@@ -4,9 +4,10 @@
 claude mcp add sap-ui-automation --scope user -- npx -y sap-ui-automation
 ```
 
-Or the plugin, which adds all four bundled skills (`sap-ui-automation`,
-`sap-ui-automation-cli`, `sap-ui-automation-setup` and
-`sap-ui-workflow-authoring`) as well:
+Or the plugin, which adds the bundled skills (`sap-ui-automation`,
+`sap-ui-automation-cli`, `sap-ui-automation-setup`,
+`sap-ui-workflow-authoring`) and the three test agents
+([planner, generator, healer](../../docs/guides/test-agents.md)) as well:
 
 ```text
 /plugin marketplace add DidroAI/sap-ui-mcp

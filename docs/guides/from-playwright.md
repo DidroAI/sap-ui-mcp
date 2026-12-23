@@ -35,6 +35,7 @@ screenshots.
 | `npm install --save-dev @playwright/test` | `npm install --save-dev sap-ui-automation` |
 | `npx playwright install` (downloads browsers) | nothing to download: it uses your Google Chrome (or Edge), or SAP GUI for Windows |
 | `npm init playwright` | `npx sap-ui-automation init`: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients |
+| `npx playwright init-agents` (planner, generator, healer) | `npx sap-ui-automation install --skills --agents`, or `setup`: the [test agents](test-agents.md) |
 
 ```sh
 npm install --save-dev sap-ui-automation
