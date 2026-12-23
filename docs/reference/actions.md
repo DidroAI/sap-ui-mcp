@@ -440,6 +440,14 @@ A row that is not on screen is scrolled to first. A row the grid does not
 have is an error that says how many rows it has. Support differs: see the
 table below.
 
+A column selected in SAP GUI for Windows is added to the columns already
+selected, and the grid's Total, Sort and Filter take all of them. From the
+second column on, the answer lists them (`selected now: KWMENG, NETWR`) with
+the call that clears the selection: `select` with `row` and `value: false`,
+which clears the grid's rows and columns. In Web GUI the click on a header
+selects that column alone, and the grid's line shows it
+(`selected columns: NETWR`).
+
 ### toolbar
 
 Presses a button of a control's own toolbar (an ALV grid's, for example).
@@ -564,7 +572,7 @@ part of the app's address after `#`, with parameters if needed.
 | `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
 | `tree` | yes | yes | yes | a UI5 tree's node: expand, collapse; in a Web GUI app inside the launchpad, all | by `row`: expand, collapse, select |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `grid` | `double`, `select`, `cell` with `row` and `col`; `select` with `col` alone selects the column | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
 | `open` | transaction code rewritten to `okcode /n<tcode>`; other apps no | transaction code rewritten to `okcode /n<tcode>`; other apps no | Web Dynpro app in a new tab; transaction code rewritten to `okcode /n<tcode>` | yes (intents, titles, transactions, Web Dynpro via `#Shell-startWDA`) | yes, by application name or `/sap/bc/webdynpro/...` address |
