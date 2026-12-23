@@ -419,7 +419,7 @@ function mayUse(use: UseOptions, held: Held): boolean {
 }
 
 /** The reason of a test not run because a PREPARED test before it left its screen for the person. */
-export const heldReason = (title: string): string => `not run: "${title}" is PREPARED and its screen is left for the person`;
+const heldReason = (title: string): string => `not run: "${title}" is PREPARED and its screen is left for the person`;
 
 /** One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. `seen`: told the session it connected to. */
 async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void): Promise<Attempt> {
