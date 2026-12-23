@@ -135,6 +135,7 @@ function control(node, ses, index) {
     };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
+    o.SelectColumn = function (c) { say("SelectColumn " + c + " in"); };
   }
   if (t) {
     var by = {}, keys = [];

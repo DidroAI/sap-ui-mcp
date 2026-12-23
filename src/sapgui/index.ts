@@ -83,7 +83,7 @@ const sideStuck = (e: unknown): boolean => e instanceof HostTimeout && e.notice;
 export const SCRIPTING_OFF = "SAP GUI is running but scripting is off (in SAP GUI options, or sapgui/user_scripting on the server)";
 
 /** The action an internal step is (run's "do"), as the agent wrote it: for the answer that refuses it. */
-const SENT_AS: Record<string, string> = { cell: "set", editor: "set", selectrow: "select" };
+const SENT_AS: Record<string, string> = { cell: "set", editor: "set", selectrow: "select", gridcol: "grid" };
 
 /**
  * How long one action may take: 180 s, or the action's own "timeout" in
@@ -1281,7 +1281,12 @@ class SapguiDriver implements Driver {
           throw new ActionError(`${id} is a ${target.type}${target.sub ? ` (${target.sub})` : ""}, not an ALV grid or a table control: "grid" works only on those. Use "dblclick" to open it, "focus" to put the cursor on it.`);
         const first = !action.col && isRow(action.row) ? target.grid?.cols[0] : undefined;
         if (first) return this.acting({ ...action, col: first });
-        if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN")');
+        // A column with no row: the column is selected, as "grid" with "col" alone clicks its header on Web GUI. The
+        // grid's Total, Sort and Filter work on the selected columns (0.9.0 check: 5 failed calls on the report
+        // tasks; REP-07 then added its totals up by hand). Judged as any grid action is (assess: a selection).
+        if (action.row === undefined && typeof action.col === "string" && action.col.trim() && (action.how === undefined || action.how === "select"))
+          return this.run({ do: "gridcol", id, col: gridColumn(target, action.col) }, `selected column ${action.col.trim()} of ${id}`, timeoutMs);
+        if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN"); "col" alone with "how":"select" selects the column');
         const how = action.how ?? "double";
         // "cell": the cursor on the cell, nothing opened or selected (as on a table control).
         if (!["double", "select", "cell"].includes(how)) throw new ActionError('grid "how" is double, select or cell');

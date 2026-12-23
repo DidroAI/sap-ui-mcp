@@ -1689,6 +1689,11 @@ function Op-Act($req) {
     elseif ($how -eq 'cell') { }
     else { M $o 'DoubleClickCurrentCell' $null }
   }
+  elseif ($do -eq 'gridcol') {
+    # A column of an ALV grid, selected as a click on its header selects it (SAP GUI records it as selectColumn):
+    # what the grid's Total, Sort and Filter then work on. `col` is the column's id, one of ColumnOrder.
+    M $o 'SelectColumn' @([string]$a['col'])
+  }
   elseif ($do -eq 'cell') {
     # A cell of an ALV grid that takes input, as SAP GUI records a typed cell:
     # modifyCell row, "COL", "value"; then triggerModified (the grid's data_changed event).

@@ -223,6 +223,9 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   }
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
+  // A column with no row is selected (for the grid's Total, Sort and Filter): the shipped host calls SelectColumn.
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "NETWR", how: "select" }, "VA05");
+  check("grid column selected", !r.error && r.text.includes("selected column NETWR") && r.text.includes("fake: SelectColumn NETWR in"), r.text.split("\n").slice(0, 3).join(" / "));
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer
   // starts with the scroll's note (rows 30 to 49), not with the NUMBERS line.
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
