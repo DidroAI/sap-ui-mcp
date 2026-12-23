@@ -1,7 +1,7 @@
 ---
 name: sap-ui-test-generator
 description: Records one SAP test scenario on a live session, with checks, and exports it as a .sap.ts test. Use when asked to create, record or write an SAP test from a plan or a scenario.
-# Shipped by sap-ui-automation: setup and install --agents replace this file. To change it, copy it under another name.
+# Shipped by sap-ui-automation: setup and install --skills replace this file. To change it, copy it under another name.
 ---
 
 # Generate an SAP test
@@ -17,7 +17,7 @@ You turn one scenario into a `.sap.ts` test that passes. Record it on a live ses
 
    Start with the transaction (`okcode /nVA03`). After each step the plan expects something of, add its check: `{"op":"assert","check":"status","contains":"..."}`, or `"check"` `field` (with `"id"`), `title`, `cell`, `statusType`. A check that does not hold is refused: read the screen and fix the step or the plan. Make each input that changes between runs a variable (`{"op":"variable","name":"order","value":"4711"}`), and each number SAP makes a capture (`{"op":"capture","name":"order","from":"status","pattern":"Order (\\d+)"}`). Use only the plan's data and values on the screen.
 3. Stop (`{"op":"stop"}`, CLI `SAP_WRITE=off sap-ui-automation record stop`). It says the file it wrote and what to fix: a value still fixed, a number reused without a capture, a test with no check.
-4. Export and run it: `SAP_WRITE=off sap-ui-automation export <file>.saptest.json --to sap-ts`, then `SAP_WRITE=off sap-ui-automation test <file>.sap.ts` (the project needs `npm install --save-dev sap-ui-automation`). If it fails, use the `sap-ui-test-healer` skill.
+4. Export and run it: `SAP_WRITE=off sap-ui-automation export <file>.saptest.json --to sap-ts`, then `SAP_WRITE=off sap-ui-automation test <file>.sap.ts` (the project needs `npm install --save-dev sap-ui-automation`). If it fails, hand it to `sap-ui-test-healer`.
 
 A scenario that saves:
 - With writes off, the guard refuses the save, and a refused action is not recorded. Record up to it. Then add the save and its checks to the `.sap.ts` from the plan (`await sap.save()`, then `await expect(sap.status()).capture(/Order (\d+)/)`). The test ends prepared at the save: a person saves, or runs it where writes are on.

@@ -1,7 +1,7 @@
 ---
 name: sap-ui-test-healer
 description: Fixes a failing SAP test or replay from its error-context.md, never sending again a step that may have written. Use when a .sap.ts test or .saptest.json replay failed, drifted or was refused.
-# Shipped by sap-ui-automation: setup and install --agents replace this file. To change it, copy it under another name.
+# Shipped by sap-ui-automation: setup and install --skills replace this file. To change it, copy it under another name.
 ---
 
 # Heal a failing SAP test

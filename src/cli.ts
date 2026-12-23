@@ -4,7 +4,7 @@
  *   sap-ui-automation serve --http   the MCP server over HTTP on 127.0.0.1, for clients that take a URL (src/http.ts)
  *   sap-ui-automation setup      sets up the coding agents found here: the MCP server and the skills (src/cli/agents.ts)
  *   sap-ui-automation init       sets a project up: sap.config.ts, an example test, skills, MCP clients
- *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global); --agents: the Claude Code subagents
+ *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global); for Claude Code, the test agents as subagents
  *   sap-ui-automation doctor     checks what the server can reach on this machine
  *   sap-ui-automation sessions   lists the SAP sessions it finds, then exits
  *   sap-ui-automation browser    opens the SAP window (the Chrome the server starts for Web GUI and Fiori)
@@ -72,10 +72,10 @@ ${wrap(AGENT_IDS.join(", "), 32, 118)}
   sap-ui-automation init [--yes] [--force] [--dry-run]
                                 set this project up: sap.config.ts, sap-tests/example.sap.ts, agent skills,
                                 MCP clients, .gitignore (asks a few questions; --yes takes the defaults)
-  sap-ui-automation install --skills [--target claude|codex|cursor|all] [--agents] [--global] [--dry-run]
+  sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]
                                 copy the bundled agent skills to .claude/skills, .agents/skills, .cursor/rules
-                                (--global: ~/.claude/skills, ~/.agents/skills); --agents: the test agents as Claude
-                                Code subagents to .claude/agents (--global: ~/.claude/agents), with or without --skills
+                                (--global: ~/.claude/skills, ~/.agents/skills); for Claude Code the test agents go
+                                to .claude/agents as subagents instead (--global: ~/.claude/agents)
   sap-ui-automation doctor [--extension]
                                 check SAP GUI scripting and Chrome access on this machine, then read the SAP screen
                                 once: the route is installed, waiting for sign-in, attached or has read a first
@@ -269,20 +269,19 @@ async function initCommand(args: string[]): Promise<number> {
 }
 
 function installCommand(args: string[]): number {
-  const skills = args.includes("--skills");
-  const agents = args.includes("--agents");
-  if (!skills && !agents) {
-    console.error("Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--agents] [--global] [--dry-run]\n       sap-ui-automation install --agents [--global] [--dry-run]   the test agents as Claude Code subagents");
+  if (!args.includes("--skills")) {
+    console.error("Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]");
     return 2;
   }
-  const targets = skills ? skillTargetsOf(args) : [];
+  const targets = skillTargetsOf(args);
   if ("error" in targets) {
     console.error(targets.error);
     return 2;
   }
   const global = args.includes("--global");
   const dryRun = args.includes("--dry-run");
-  const lines = [...(skills ? installSkills({ targets, global, dryRun }).lines : []), ...(agents ? installAgents({ global, dryRun }).lines : [])];
+  // Claude Code: the test agents as subagents, not skills (SAP-45).
+  const lines = [...installSkills({ targets, global, dryRun }).lines, ...(targets.includes("claude") ? installAgents({ global, dryRun }).lines : [])];
   console.log(lines.join("\n"));
   return lines.some((l) => l.startsWith("✗")) ? 1 : 0;
 }

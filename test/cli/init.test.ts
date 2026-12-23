@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AGENTS, type Ctx, detectAgents } from "../../src/cli/agents.js";
 import { configFile, exampleTest, init } from "../../src/cli/init.js";
 import { codexTable, detectClients, setup } from "../../src/cli/setup.js";
-import { cursorRule, installSkills, packageRoot, readIfThere, shippedSkills } from "../../src/cli/skills.js";
+import { cursorRule, installSkills, packageRoot, readIfThere, shippedAgents, shippedSkills } from "../../src/cli/skills.js";
 import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder, and sees no command on PATH:
@@ -193,7 +193,8 @@ describe("install --skills", () => {
 
   test("dry run reports without writing", () => {
     const r = installSkills({ targets: ["claude", "codex", "cursor"], dryRun: true, cwd, home, env: {} });
-    expect(r.lines.length).toBe(3 * shippedSkills().length);
+    // Claude Code: the skills; Codex and Cursor: the test agents' skills too (Claude Code gets those as subagents).
+    expect(r.lines.length).toBe(3 * shippedSkills().length + 2 * shippedAgents().length);
     expect(r.lines.every((l) => l.includes("would be created"))).toBe(true);
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
   });

@@ -16,20 +16,24 @@ passing tests, as Playwright's test agents do for web apps:
 
 ## Install
 
-Each agent is a skill, `skills/<name>/SKILL.md`, and for Claude Code also a
-subagent, `agents/<name>.md`: the same text, the planner's with a tool list.
+Each agent is one file, `agents/<name>.md`. Claude Code gets it as a
+subagent only, so each agent is listed once; the other agents get it as a
+skill made from the same file (its name, description and text, without the
+planner's tool list).
 
-- `npx -y sap-ui-automation setup` installs the skills for every agent it
-  sets up and, for Claude Code, the subagents in `~/.claude/agents`
-  ([setup](../reference/cli.md#setup)).
-- The Claude Code plugin has the skills and the subagents.
+- `npx -y sap-ui-automation setup` installs them for every agent it sets
+  up: for Claude Code as subagents in `~/.claude/agents`, for the others as
+  skills ([setup](../reference/cli.md#setup)).
+- The Claude Code plugin has them as subagents. With both the plugin and
+  setup, Claude Code lists each twice (once as
+  `sap-ui-automation:<name>`): keep one.
 - In a project, to commit them with the tests:
-  `npx sap-ui-automation install --skills --agents` writes
-  `.claude/skills/` and `.claude/agents/`; `--target codex|cursor|all`
-  puts the skills where other agents read them.
-- Any other agent: the skills are plain Markdown. Give it the text of
-  `skills/<name>/SKILL.md`, from the npm package or
-  [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/skills).
+  `npx sap-ui-automation install --skills` writes the subagents to
+  `.claude/agents/`; `--target codex|cursor|all` puts the skills where
+  other agents read them.
+- Any other agent: the files are plain Markdown. Give it the text of
+  `agents/<name>.md`, from the npm package or
+  [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents).
 
 The planner's tool list names the server's tools as setup adds the server
 (`sap-ui-automation`) and as the plugin does. If you added it under another
@@ -47,9 +51,9 @@ Generate the test for scenario 1 of sap-tests/plans/va03-display-order.md.
 The test sap-tests/va03-display-order.sap.ts fails: heal it.
 ```
 
-Claude Code uses the skill or hands the task to the subagent; to choose
-the subagent, name it: `Use the sap-ui-test-planner agent to ...`. Other
-agents pick the skill by its description.
+Claude Code hands the task to the subagent; to be sure, name it:
+`Use the sap-ui-test-planner agent to ...`. Other agents pick the skill by
+its description.
 
 - The planner writes only what the description or the screen gives, and
   lists the rest under Open questions. A scenario says which step writes.
@@ -67,9 +71,8 @@ agents pick the skill by its description.
   SAP tools are `sap_sessions` and `sap_look`, which the server marks
   read-only. It has no `sap_act`, no `sap_use` (which would move the
   session of the agent that called it) and no shell, which could run the
-  CLI's `act`. Claude Code may also use it as a skill, in the main
-  conversation with every tool: there the rule is in its text only. Name
-  the subagent to have its tool list.
+  CLI's `act`. In other agents it is a skill, run with every tool of the
+  conversation: there the rule is in its text only.
 - **The CLI and `sap-ui-automation test` do not follow the MCP server's
   settings.** `setup --read-only` sets `SAP_WRITE=off` in the server's
   entry only. The CLI's `act`, `record`, `replay` and `test` take
@@ -101,7 +104,9 @@ no new write, no invented value.
 
 Tests check the files: the names, the planner's tool list against the
 server's tools, the commands, flags and tools they name against the CLI and
-tool references, and where setup and `install --agents` put them. On a fake
+tool references, and where setup and `install --skills` put them: Claude
+Code gets each agent once, as a subagent, and the other agents get the
+skills. On a fake
 SAP, the generator's commands as written, with no `SAP_WRITE` in the shell
 and no `sap.config.ts`, end prepared at a save. The agents have not yet
 been run live from a plan to a passing test.

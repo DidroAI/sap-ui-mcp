@@ -1,12 +1,13 @@
 /**
- * SAP-45: the test agents (planner, generator, healer). Each is a skill (skills/<name>/SKILL.md, for every agent
- * setup knows) and a Claude Code subagent (agents/<name>.md: the same text with a tool list), which the plugin reads
- * from agents/, `install --agents` copies into a project and setup into ~/.claude/agents. No model runs here: the
- * files are checked, their names, tools and commands against the server and the CLI, and where they are installed.
+ * SAP-45: the test agents (planner, generator, healer). Each is one file, agents/<name>.md. Claude Code gets it as a
+ * subagent only, so each is listed once: the plugin reads agents/, `install --skills` copies it into a project's
+ * .claude/agents and setup into ~/.claude/agents. Every other agent gets a skill made from the same file. No model
+ * runs here: the files are checked, their names, tools and commands against the server and the CLI, and where they
+ * are installed.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
 import { startDaemon } from "../../src/cli/daemon.js";
 import { setup } from "../../src/cli/setup.js";
-import { packageRoot, shippedSkills } from "../../src/cli/skills.js";
+import { agentSkills, packageRoot, shippedSkills, skillOfAgent } from "../../src/cli/skills.js";
 import { AGENT_MARKER, installAgents, shippedAgents } from "../../src/cli/subagents.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
@@ -48,8 +49,9 @@ function parse(text: string): { front: Record<string, string>; comments: string[
   }
   return { front, comments, body: text.slice(m[0].length) };
 }
-const skill = (name: string) => parse(read(join(ROOT, "skills", name, "SKILL.md")));
 const agent = (name: string) => parse(read(join(ROOT, "agents", `${name}.md`)));
+/** The skill the other agents get: made from the subagent's file. */
+const skill = (name: string) => parse(skillOfAgent(read(join(ROOT, "agents", `${name}.md`))));
 const tools = (name: string) => (agent(name).front.tools ?? "").split(",").map((t) => t.trim()).filter(Boolean);
 
 /** The server's tools, every one registered, with whether it is marked read-only. */
@@ -71,9 +73,12 @@ async function serverTools(): Promise<Map<string, boolean>> {
 }
 
 describe("the files", () => {
-  test("three skills and three subagents of the same names; each subagent is its skill, the planner's with a tool list", () => {
-    expect(shippedSkills().map((s) => s.name)).toEqual(expect.arrayContaining(NAMES));
+  test("three subagents, and for the other agents three skills made from them: the subagent's name, description and text, without its tool list", () => {
     expect(shippedAgents().map((a) => a.name)).toEqual(NAMES);
+    expect(agentSkills().map((s) => s.name)).toEqual(NAMES);
+    // Not in skills/, which the Claude Code plugin reads: there each would be listed twice.
+    expect(shippedSkills().map((s) => s.name).filter((n) => NAMES.includes(n))).toEqual([]);
+    for (const made of agentSkills()) expect(made.text).toBe(skillOfAgent(read(join(ROOT, "agents", `${made.name}.md`))));
     for (const name of NAMES) {
       const s = skill(name);
       const a = agent(name);
@@ -144,17 +149,23 @@ describe("the files", () => {
       for (const [flag] of body.matchAll(/--[a-z][a-z-]+/g)) expect([name, flag, docs.includes(flag)]).toEqual([name, flag, true]);
       for (const [tool] of body.matchAll(/\bsap_[a-z_]+/g)) expect([name, tool, known.has(tool)]).toEqual([name, tool, true]);
       for (const [, op] of body.matchAll(/"op":"([a-z]+)"/g)) expect([name, op, recordHelp.includes(`{"op":"${op}"`)]).toEqual([name, op, true]);
-      for (const [, other] of body.matchAll(/`(sap-ui-[a-z-]+)` skill/g)) expect(shippedSkills().map((s) => s.name)).toContain(other as string);
+      for (const [, other] of body.matchAll(/`(sap-ui-[a-z-]+)`/g)) expect([...shippedSkills(), ...agentSkills()].map((s) => s.name)).toContain(other as string);
     }
   });
 
-  test("the plugin reads agents/ and skills/ at its root, and the npm package ships agents/", () => {
-    const market = JSON.parse(read(join(ROOT, ".claude-plugin", "marketplace.json"))) as { plugins: { source: string }[] };
+  test("the plugin gives Claude Code each test agent once: a subagent from agents/, no skill from skills/; the npm package ships agents/", () => {
+    const market = JSON.parse(read(join(ROOT, ".claude-plugin", "marketplace.json"))) as { plugins: Record<string, unknown>[] };
+    const plugin = JSON.parse(read(join(ROOT, ".claude-plugin", "plugin.json"))) as Record<string, unknown>;
     expect(market.plugins[0]?.source).toBe("./");
+    // No component path in either manifest: Claude Code scans its default folders, skills/ and agents/ (with subfolders).
+    for (const key of ["skills", "agents", "commands"]) expect([key, key in plugin, key in (market.plugins[0] ?? {})]).toEqual([key, false, false]);
+    const skillsHere = readdirSync(join(ROOT, "skills")).filter((n) => existsSync(join(ROOT, "skills", n, "SKILL.md")));
+    const agentsHere = readdirSync(join(ROOT, "agents"), { recursive: true }).map(String);
     for (const name of NAMES) {
-      expect(existsSync(join(ROOT, "agents", `${name}.md`))).toBe(true);
-      expect(existsSync(join(ROOT, "skills", name, "SKILL.md"))).toBe(true);
+      const entries = [skillsHere.includes(name) ? "skill" : "", agentsHere.includes(`${name}.md`) ? "subagent" : ""].filter(Boolean);
+      expect([name, entries]).toEqual([name, ["subagent"]]);
     }
+    expect(agentsHere.sort()).toEqual(NAMES.map((n) => `${n}.md`));
     const pkg = JSON.parse(read(join(ROOT, "package.json"))) as { files: string[] };
     expect(pkg.files).toContain("agents");
     expect(pkg.files).toContain("skills");
@@ -324,7 +335,7 @@ describe("writes: the CLI and the runner follow the shell, not the MCP server", 
 });
 
 
-describe("install --agents", () => {
+describe("install --skills: Claude Code's subagents", () => {
   test("the project's .claude/agents, or ~/.claude/agents with --global ($CLAUDE_CONFIG_DIR); a rerun leaves them", () => {
     const first = installAgents({ cwd, home, env: {} });
     for (const name of NAMES) expect(read(join(cwd, ".claude", "agents", `${name}.md`))).toBe(shipped(name));
@@ -354,21 +365,32 @@ describe("install --agents", () => {
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
   });
 
-  test("the command: install --agents (alone or with --skills); without either, the usage names both and exits 2", () => {
+  test("the command: Claude Code gets each test agent once, as a subagent; Codex and Cursor get their skills; without --skills, the usage and exit 2", () => {
     const cli = join(ROOT, "src", "cli.ts");
     const run = (...args: string[]) => spawnSync(process.execPath, [cli, "install", ...args], { cwd, env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: "" }, encoding: "utf8", timeout: 30_000 });
-    const agents = run("--agents", "--dry-run");
-    expect(agents.status).toBe(0);
-    expect(agents.stdout).toContain("Claude Code subagent sap-ui-test-planner: would be created");
-    expect(agents.stdout).not.toContain("Claude Code skill ");
-    const both = run("--skills", "--agents");
-    expect(both.status).toBe(0);
-    expect(existsSync(join(cwd, ".claude", "agents", "sap-ui-test-healer.md"))).toBe(true);
-    expect(existsSync(join(cwd, ".claude", "skills", "sap-ui-test-healer", "SKILL.md"))).toBe(true);
+    const dry = run("--skills", "--dry-run");
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toContain("Claude Code subagent sap-ui-test-planner: would be created");
+    expect(dry.stdout).toContain("Claude Code skill sap-ui-automation: would be created");
+    expect(dry.stdout).not.toContain("Claude Code skill sap-ui-test-");
+    expect(existsSync(join(cwd, ".claude"))).toBe(false);
+    // Codex alone: its skills, the test agents' among them; no subagent.
+    expect(run("--skills", "--target", "codex").status).toBe(0);
+    expect(existsSync(join(cwd, ".claude"))).toBe(false);
+    for (const name of NAMES) expect(read(join(cwd, ".agents", "skills", name, "SKILL.md"))).toBe(skillOfAgent(shipped(name)));
+    const all = run("--skills", "--target", "all");
+    expect(all.status).toBe(0);
+    for (const name of NAMES) {
+      // Claude Code: the subagent, no skill of that name.
+      expect(read(join(cwd, ".claude", "agents", `${name}.md`))).toBe(shipped(name));
+      expect(existsSync(join(cwd, ".claude", "skills", name))).toBe(false);
+      expect(read(join(cwd, ".cursor", "rules", `${name}.mdc`))).toContain(agent(name).body);
+    }
+    expect(readdirSync(join(cwd, ".claude", "skills")).sort()).toEqual(shippedSkills().map((x) => x.name));
     const usage = run();
     expect(usage.status).toBe(2);
     expect(usage.stderr).toContain("install --skills");
-    expect(usage.stderr).toContain("--agents");
+    expect(usage.stderr).not.toContain("--agents");
   }, 60_000);
 });
 
@@ -389,6 +411,43 @@ describe("setup", () => {
     expect(again.lines.some((l) => l.includes("Restart"))).toBe(false);
     setup({ dryRun: false, cwd, onPath: on, claude }, { CLAUDE_CONFIG_DIR: join(home, "cc") }, "linux", home);
     expect(existsSync(join(home, "cc", "agents", "sap-ui-test-planner.md"))).toBe(true);
+  });
+
+  test("Claude Code gets each test agent exactly once (a subagent, no skill); Codex and Cursor get the skills; a rerun leaves them", () => {
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    const r = setup({ verbose: true, dryRun: false, only: ["claude-code", "codex", "cursor"], cwd, onPath: on, claude }, {}, "linux", home);
+    const claudeSkills = join(home, ".claude", "skills");
+    const shared = join(home, ".agents", "skills");
+    for (const name of NAMES) {
+      const entries = [existsSync(join(claudeSkills, name)) ? "skill" : "", existsSync(join(dir(), `${name}.md`)) ? "subagent" : ""].filter(Boolean);
+      expect([name, entries]).toEqual([name, ["subagent"]]);
+      // Codex and Cursor read ~/.agents/skills: the skill made from the subagent's file, a copy of ours.
+      expect(read(join(shared, name, "SKILL.md"))).toBe(skillOfAgent(shipped(name)));
+      expect(existsSync(join(shared, name, ".sap-ui-automation"))).toBe(true);
+    }
+    expect(readdirSync(claudeSkills).sort()).toEqual(shippedSkills().map((x) => x.name));
+    expect(r.lines.find((l) => l.startsWith("✓ Claude Code:"))).toEndWith(`skills linked in ${join("~", ".claude", "skills")} → ${join("~", ".agents", "skills")}; subagents installed in ${join("~", ".claude", "agents")}.`);
+    expect(r.lines.find((l) => l.startsWith("✓ Codex:"))).toEndWith(`skills installed in ${join("~", ".agents", "skills")}.`);
+    const again = setup({ verbose: true, dryRun: false, only: ["claude-code", "codex", "cursor"], cwd, onPath: on, claude }, {}, "linux", home);
+    expect(again.lines.find((l) => l.startsWith("✓ Codex:"))).toEndWith(`skills up to date in ${join("~", ".agents", "skills")}.`);
+    expect(again.lines.some((l) => l.includes("Restart"))).toBe(false);
+    // An older copy of a made skill is updated; one of the user's is left.
+    writeFileSync(join(shared, "sap-ui-test-healer", "SKILL.md"), "older");
+    rmSync(join(shared, "sap-ui-test-planner"), { recursive: true });
+    mkdirSync(join(shared, "sap-ui-test-planner"));
+    writeFileSync(join(shared, "sap-ui-test-planner", "SKILL.md"), "---\nname: sap-ui-test-planner\n---\nmine\n");
+    const update = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
+    expect(read(join(shared, "sap-ui-test-healer", "SKILL.md"))).toBe(skillOfAgent(shipped("sap-ui-test-healer")));
+    expect(read(join(shared, "sap-ui-test-planner", "SKILL.md"))).toBe("---\nname: sap-ui-test-planner\n---\nmine\n");
+    expect(update.lines.find((l) => l.startsWith("✓ Codex:"))).toContain(`skill sap-ui-test-healer updated in ${join("~", ".agents", "skills")}`);
+  });
+
+  test("Claude Code alone: no test agent's skill is written anywhere, the subagents are", () => {
+    setup({ dryRun: false, cwd, onPath: on, claude }, {}, "linux", home);
+    expect(existsSync(join(dir(), "sap-ui-test-planner.md"))).toBe(true);
+    expect(readdirSync(join(home, ".agents", "skills")).filter((n) => NAMES.includes(n))).toEqual([]);
+    expect(readdirSync(join(home, ".claude", "skills")).filter((n) => NAMES.includes(n))).toEqual([]);
   });
 
   test("an older copy of ours (its marker in another wording) is updated; a file of the user's, or a link, of the same name is left and named", () => {
@@ -418,7 +477,7 @@ describe("setup", () => {
     expect(r.lines[at]).toBe(`✗ Claude Code's subagents could not be written in ${join("~", ".claude", "agents")}: check that it is a folder you can write to, then run setup again.`);
     expect(r.lines[at + 1]).toStartWith("    sap-ui-test-generator.md: ");
     // The skills still went in.
-    expect(existsSync(join(home, ".agents", "skills", "sap-ui-test-planner", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".claude", "skills", "sap-ui-automation", "SKILL.md"))).toBe(true);
     const i = installAgents({ global: true, cwd, home, env: {} });
     expect(i.lines.length).toBe(NAMES.length);
     expect(i.lines.every((l) => l.startsWith("✗ Claude Code subagent ") && l.includes("could not be written"))).toBe(true);

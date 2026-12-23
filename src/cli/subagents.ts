@@ -1,37 +1,22 @@
 /**
- * The Claude Code subagents shipped in `agents/<name>.md` (SAP-45): the test planner, generator and healer. Each
- * is the skill of the same name (`skills/<name>/SKILL.md`, which every agent reads); the planner's adds a tool list
- * with no tool that sends SAP an action. The generator and the healer have none: they get every tool. The Claude Code plugin reads `agents/` itself; `install --agents` copies
- * them into the project's `.claude/agents/` (`--global`: the user's), and setup into the user's for Claude Code.
+ * The Claude Code subagents shipped in `agents/<name>.md` (SAP-45): the test planner, generator and healer. Claude
+ * Code gets them as subagents only, so each is listed once; every other agent gets each as a skill made from the same
+ * file (`agentSkills` in skills.ts). The planner's file has a tool list with no tool that sends SAP an action; the
+ * generator and the healer have none: they get every tool. The Claude Code plugin reads `agents/` itself;
+ * `install --skills` (target claude) copies them into the project's `.claude/agents/` (`--global`: the user's), and
+ * setup into the user's for Claude Code.
  */
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { type FileState, packageRoot, put, readIfThere } from "./skills.js";
+import { type FileState, packageRoot, put, readIfThere, shippedAgents } from "./skills.js";
+
+export { type ShippedAgent, shippedAgents } from "./skills.js";
 
 /** A line in the frontmatter of each shipped file: setup replaces a file that has it, and leaves one that has not. */
-export const AGENT_MARKER = "# Shipped by sap-ui-automation: setup and install --agents replace this file. To change it, copy it under another name.";
+export const AGENT_MARKER = "# Shipped by sap-ui-automation: setup and install --skills replace this file. To change it, copy it under another name.";
 /** What makes a line the marker, in this version's wording or another's. */
 const MARKER_START = "# Shipped by sap-ui-automation";
-
-export interface ShippedAgent {
-  name: string;
-  path: string;
-}
-
-/** Every `agents/<name>.md` of the package, by name. */
-export function shippedAgents(root: string = packageRoot()): ShippedAgent[] {
-  let files: string[];
-  try {
-    files = readdirSync(join(root, "agents"));
-  } catch {
-    return [];
-  }
-  return files
-    .filter((f) => f.endsWith(".md"))
-    .sort()
-    .map((f) => ({ name: f.slice(0, -3), path: join(root, "agents", f) }));
-}
 
 /** Where Claude Code reads subagents: the project's `.claude/agents`, or the user's (`$CLAUDE_CONFIG_DIR`, else `~/.claude`). */
 export function agentsDir(global: boolean, cwd: string, home: string, env: Record<string, string | undefined>): string {

@@ -173,7 +173,7 @@ the toolbar's Save button for it).
 Never work around the setting, for example with a save code in the command
 field. The `SAP_*` settings are the user's decision: never set, export or
 change them yourself (no `SAP_WRITE=on` or `SAP_WRITE_SYSTEMS=` in front of a command), not even to
-repeat what is already set; only the test agents' skills put `SAP_WRITE=off` in front, which can only
+repeat what is already set; only the test agents (`sap-ui-test-*`) put `SAP_WRITE=off` in front, which can only
 lower it. Report a refused write to the user, who decides.
 
 The CLI keeps a background daemon per directory, started on the first call

@@ -95,8 +95,8 @@ in `surfacesFromEnv`.
 | `src/server.ts`, `src/stdio.ts`, `src/http.ts`, `src/surfaces.ts`, `src/ledger.ts` | the MCP tools, stdio and local Streamable HTTP transports, which surfaces run on this machine, and the action ledger |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
-| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`, and the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`) |
-| `agents/` | the test agents as Claude Code subagents: each is its skill's text, the planner's with a tool list (`test/cli/test-agents.test.ts` keeps them equal) |
+| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
+| `agents/` | the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`: Claude Code subagents (the planner's with a tool list); setup makes each a skill for the other agents |
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 

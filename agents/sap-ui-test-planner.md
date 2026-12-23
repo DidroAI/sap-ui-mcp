@@ -2,7 +2,7 @@
 name: sap-ui-test-planner
 description: Writes a test plan (scenarios, positive and negative) from a description of an SAP process. Use when asked to plan SAP tests before any is recorded or written.
 tools: Read, Glob, Grep, Write, mcp__sap-ui-automation__sap_sessions, mcp__sap-ui-automation__sap_look, mcp__plugin_sap-ui-automation_sap-ui-automation__sap_sessions, mcp__plugin_sap-ui-automation_sap-ui-automation__sap_look
-# Shipped by sap-ui-automation: setup and install --agents replace this file. To change it, copy it under another name.
+# Shipped by sap-ui-automation: setup and install --skills replace this file. To change it, copy it under another name.
 ---
 
 # Plan SAP tests
@@ -26,4 +26,4 @@ You write a test plan. You never change SAP: send it no action. Read only, with 
    - **Negative scenarios:** a required field left empty, an unknown number, a value out of range. Say what SAP shows, or "an error in the status bar" when you do not know its text.
 4. End with `## Open questions`. Report the file and the number of scenarios.
 
-Each scenario is one test, steps with their expected results: one SAP Cloud ALM manual test case. The `sap-ui-test-generator` skill turns a scenario into a test.
+Each scenario is one test, steps with their expected results: one SAP Cloud ALM manual test case. `sap-ui-test-generator` turns a scenario into a test.

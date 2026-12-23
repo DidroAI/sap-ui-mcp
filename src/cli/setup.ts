@@ -721,9 +721,11 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       if (!a.skills || mcp.get(a.id)?.status === "failed") continue;
       skillDir.set(a.id, a.skills(ctx));
     }
-  const folders = skillDir.size ? setupSharedSkills([...new Set(skillDir.values())], { canonical, dryRun: dry, platform, root: opts.skillsRoot, link: opts.link }) : [];
-  // With Claude Code's skills, the test agents as its subagents (SAP-45); a file of the same name that is not ours stays.
-  const subagents = skillDir.has("claude-code") ? installAgents({ global: true, dryRun: dry, cwd: ctx.cwd, home, env, root: opts.skillsRoot, overwrite: "ours" }) : undefined;
+  // Claude Code gets the test agents as subagents only (SAP-45): not in its skills folder, so each is listed once.
+  const claudeSkills = skillDir.get("claude-code");
+  const folders = skillDir.size ? setupSharedSkills([...new Set(skillDir.values())], { canonical, dryRun: dry, platform, root: opts.skillsRoot, link: opts.link, subagents: claudeSkills ? [claudeSkills] : [] }) : [];
+  // A file of the same name that is not ours stays.
+  const subagents = claudeSkills ? installAgents({ global: true, dryRun: dry, cwd: ctx.cwd, home, env, root: opts.skillsRoot, overwrite: "ours" }) : undefined;
   const subagentsChanged = Object.values(subagents?.states ?? {}).some((st) => st === "created" || st === "updated");
 
   const rows: Row[] = agents.map((a) => {

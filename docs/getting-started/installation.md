@@ -30,7 +30,7 @@ Desktop, Cursor, Windsurf, VS Code, GitHub Copilot CLI, Gemini CLI, OpenCode,
 Kiro, Zed, Goose, Amp and [more](../reference/cli.md#the-agents)), asks
 which to set up (the ones found are ticked), and gives each one the server
 and the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring` and the
-three [test agents](../guides/test-agents.md) (Claude Code also gets them as subagents). It never
+three [test agents](../guides/test-agents.md) (Claude Code as subagents, not skills). It never
 replaces an existing `sap-ui-automation` entry (with `--extension` it only
 adds `SAP_BROWSER=extension` to it).
 
@@ -119,8 +119,8 @@ to the current project only. Check it with `claude mcp get sap-ui-automation`, o
 in a session. Claude Code asks before each `sap_act` call unless your
 permission settings allow it.
 
-The **plugin** includes the server and seven skills. Use `sap-ui-automation` for MCP screen work,
-`sap-ui-automation-cli` for terminal work, `sap-ui-automation-setup` for installation and connection diagnostics, and `sap-ui-workflow-authoring` to write or repair reusable scripts. The [test agents](../guides/test-agents.md) `sap-ui-test-planner`, `sap-ui-test-generator` and `sap-ui-test-healer` plan, record and fix tests, as skills and as subagents. From your shell, the same is
+The **plugin** includes the server, four skills and three subagents. Use `sap-ui-automation` for MCP screen work,
+`sap-ui-automation-cli` for terminal work, `sap-ui-automation-setup` for installation and connection diagnostics, and `sap-ui-workflow-authoring` to write or repair reusable scripts. The [test agents](../guides/test-agents.md) `sap-ui-test-planner`, `sap-ui-test-generator` and `sap-ui-test-healer` plan, record and fix tests, as subagents. From your shell, the same is
 `claude plugin marketplace add DidroAI/sap-ui-mcp` then
 `claude plugin install sap-ui-automation@sap-ui-automation`. The plugin starts the
 server with `SAP_WRITE` from your environment (default `on`). Its files:
@@ -130,8 +130,7 @@ server with `SAP_WRITE` from your environment (default `on`). Its files:
 [`skills/sap-ui-automation-cli`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-cli/SKILL.md),
 [`skills/sap-ui-automation-setup`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-setup/SKILL.md),
 [`skills/sap-ui-workflow-authoring`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-workflow-authoring/SKILL.md),
-[`skills/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/skills) and
-[`agents/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents) for the test agents.
+and [`agents/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents) for the test agents.
 
 ## Claude Desktop
 
