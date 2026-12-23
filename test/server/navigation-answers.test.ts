@@ -289,9 +289,15 @@ describe("an open by words of an app's title that names several apps (fiori-gues
   test("in a batch: the batch stops there, and the answer is not an error either", async () => {
     const { surface, call } = await serve("fiori", { SAP_WRITE: "off" }, true);
     surface.add({ id: "f1", system: "S4H", client: "100", transaction: "Shell-home" }, { view: FIORI, assess: (a) => (a.do === "open" ? (() => { throw listed(); })() : { risk: "read", reason: a.do }) });
+    // The list with a look after it (hunt check 38, live 2026-12-23: the list came with no word that nothing ran): the
+    // same stop, so the answer says "Ran 0 of 2", why, and that the look did not run.
     const first = await call({ actions: [{ do: "open", app: "credit" }, { do: "look" }] });
     expect(first.isError).toBeFalsy();
-    expect(first.text).toContain('Apps with the words "credit"');
+    expect(first.text).toStartWith('Ran 0 of 2 actions. Stopped: action 1 ({"do":"open","app":"credit"}) ran nothing: Apps with the words "credit"');
+    expect(first.text).toContain("Action 2 did not run.");
+    expect(first.text).toContain('Tile #t1 "Manage Sales Orders"');
+    expect(first.structuredContent).toMatchObject({ ran: 0, total: 2, stopped: { why: "listed" } });
+    expect(surface.acts()).toEqual([]);
     // The first step of a batch with more after it: a stop, which says the others did not run (review of #325).
     const opened = await call({ actions: [{ do: "open", app: "credit" }, { do: "press", id: "t1" }] });
     expect(opened.isError).toBeFalsy();
