@@ -476,10 +476,12 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   },
   {
     // Whole labels only (WHOLE_LABEL): a button that switches how the same data is shown ("Text View" in SU53,
-    // "Chart View" in a Fiori list). Any other word beside "view" is judged by itself.
+    // "Chart View" in a Fiori list). Any other word beside "view" is judged by itself. MD04's "Switch to Individual
+    // Lines" is the way back from "Switch to Period Totals" (one button, BUTTON_EZ_PS; field test 2026-12-23, SAP-219):
+    // English only, as it was seen.
     means: "view switch",
     words: {
-      en: ["text view", "chart view", "table view", "list view", "tree view", "grid view", "graphic view", "graphical view", "card view", "hierarchy view"],
+      en: ["text view", "chart view", "table view", "list view", "tree view", "grid view", "graphic view", "graphical view", "card view", "hierarchy view", "switch to individual lines"],
       de: ["textansicht", "diagrammansicht", "tabellenansicht", "listenansicht", "baumansicht", "grafikansicht", "kartenansicht", "hierarchieansicht"],
       fr: ["vue texte", "vue graphique", "vue tableau", "vue liste", "vue arborescente", "vue hiérarchique"],
       es: ["vista de texto", "vista de gráfico", "vista de tabla", "vista de lista", "vista de árbol", "vista jerárquica"],
@@ -489,10 +491,12 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
     // Whole labels only (WHOLE_LABEL): a button that opens a list of records and names nothing else: "Worklist (F6)"
     // (STMS: the requests and proposals waiting for the user), "Saved Lists (Shift+F4)" (SQVI, SQ01: the lists saved
     // earlier, shown), "Own jobs (Shift+F2)" (SM36: the user's jobs in SM37's list; field test 2026-12-16). A noun alone
-    // opens what it names; "Generate Worklist", "Save List" are judged by their other word.
+    // opens what it names; "Generate Worklist", "Save List" are judged by their other word. "List of Users with All
+    // Roles" and "... Profiles" are the tooltips of "Roles" and "Profiles" in the list of SUIM's users report
+    // (RSUSR002; field test 2026-12-23, SAP-219): English only, as they were seen.
     means: "list of records",
     words: {
-      en: ["worklist", "work list", "saved lists", "saved list", "own jobs", "my jobs"],
+      en: ["worklist", "work list", "saved lists", "saved list", "own jobs", "my jobs", "list of users with all roles", "list of users with all profiles"],
       de: ["arbeitsvorrat", "arbeitsliste", "gesicherte listen", "gesicherte liste", "eigene jobs"],
       fr: ["liste de travail", "listes sauvegardées", "liste sauvegardée"],
       es: ["lista de trabajo", "listas grabadas", "lista grabada"],
@@ -1215,6 +1219,19 @@ export const OPEN_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([[
 export function opensObject(program: string | undefined, code: string | undefined, ...texts: (string | undefined)[]): boolean {
   const codes = OPEN_BUTTONS.get((program ?? "").trim().toUpperCase());
   return !!code && !!codes?.has(code.trim().toUpperCase()) && !commitWord(...texts) && !actWord(...texts);
+}
+
+/**
+ * Output fields of SAP's own popups that say what the object shown is, by program and SAP name: the status line of
+ * FB03's "Document Header" (SAPMF05L RF05L-ANZST), which reads "Posting Not in Leading Ledger" on a document of a
+ * non-leading ledger group (field tests 2026-12-22 and 2026-12-23, SAP-219). Its words name the document, not what
+ * the popup's Enter does: where a popup's texts are read for a question (each surface's displayPopupEnter), this
+ * field is left out. Every other text of the popup is still read.
+ */
+export const STATUS_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([["SAPMF05L", new Set(["RF05L-ANZST"])]]);
+/** Is this field (its program and SAP name) one of STATUS_FIELDS? */
+export function statusField(program: string | undefined, name: string): boolean {
+  return !!STATUS_FIELDS.get((program ?? "").trim().toUpperCase())?.has(name);
 }
 
 /**
