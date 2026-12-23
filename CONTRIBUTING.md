@@ -149,7 +149,7 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | What | How | Needs |
 | --- | --- | --- |
 | Unit tests: view, ids, diff, guard and the commit rule, registry, server, record and replay, DIAG decoder and router | `bun run test` | nothing |
-| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
+| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test`; `SAP_TEST_EDGE=/path/to/msedge` also runs the extension's store build in Edge | a Chrome or Chromium binary; skipped without it |
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
 | The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
