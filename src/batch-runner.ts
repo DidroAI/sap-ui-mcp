@@ -5,14 +5,14 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
+import { type BatchStep, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, mayGoOn, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { masker } from "./core/mask.js";
 import type { Attached } from "./core/registry.js";
-import { AppsListed, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
+import { AppsListed, type Assessment, type Driver, messageOf, type Recalled, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
 import { refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
@@ -26,7 +26,19 @@ import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.j
 export type Judged =
   | { driver: Driver; info: SessionInfo; refused: string; screen: string | undefined; unsettled?: undefined; assessment?: undefined; verdict?: undefined }
   | { driver: Driver; info: SessionInfo; unsettled: { why: "busy" | "lost"; screen: string }; refused?: undefined; screen?: undefined; assessment?: undefined; verdict?: undefined }
-  | { driver: Driver; info: SessionInfo; assessment: Assessment; verdict: Verdict; screen: string | undefined; refused?: undefined; unsettled?: undefined; /** What is sent for the action asked (homeOkcode): judged so. */ action: NormalizedAction };
+  | {
+      driver: Driver;
+      info: SessionInfo;
+      assessment: Assessment;
+      verdict: Verdict;
+      screen: string | undefined;
+      refused?: undefined;
+      unsettled?: undefined;
+      /** What is sent for the action asked (homeOkcode): judged so. */
+      action: NormalizedAction;
+      /** Judged on this read from before the call (server.ts judge `recall`): the guard lets it run, and `actAsJudged` takes the read with it. */
+      recalled?: Recalled;
+    };
 
 /** What the batch runner reads and calls of the server: its state and its steps, each as server.ts defines it. */
 export interface BatchContext {
@@ -36,7 +48,7 @@ export interface BatchContext {
   queue: SessionQueue;
   attach(ref: string | undefined): Promise<Attached>;
   part(driver: Driver, session: string, a: ReadArgs): Promise<{ text: string; screen?: string }>;
-  judge(ref: string | undefined, action: NormalizedAction, lookAhead?: boolean, expectedLogon?: SessionInfo, settle?: boolean): Promise<Judged>;
+  judge(ref: string | undefined, action: NormalizedAction, lookAhead?: boolean, expectedLogon?: SessionInfo, settle?: boolean, recall?: boolean): Promise<Judged>;
   failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult>;
   current(ref: string | undefined, head: string): Promise<CallToolResult>;
   laneOf(ref: string | undefined): Promise<string>;
@@ -44,7 +56,7 @@ export interface BatchContext {
   withLogon(message: string): string;
   tell(info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label?: string, risk?: string): void;
   runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>): Promise<{ note: string; entry: HistoryEntry }>;
-  actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string>;
+  actAsJudged(d: Driver, action: NormalizedAction, judged: string, recalled?: Recalled): Promise<string>;
   /**
    * The answer's screen for the view `v`, with every row of the report's list the last action led to; `view` is the
    * screen it is of, another one (with `note`) when a read of the rows left the list elsewhere (server.ts reportRows).
@@ -273,7 +285,15 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const seenTops = (v: string) => {
       for (const [t, top] of tableTops(v)) tops.set(t, top);
     };
-    for (const [i, s] of steps.entries()) {
+    /**
+     * The first action's judgement took the screen read before the call (judge `recall`), and that read is not the
+     * screen any more: the action is judged again, on a read of its own.
+     */
+    let noRecall = false;
+    /** The read right before that action failed (JudgeAgain `failed`): said as a failure of its judgement, with no new read. */
+    let unread: { error: unknown } | undefined;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i] as BatchStep;
       const n = s.n;
       // Past the first MAX_BATCH entries: the rest is the agent's next call (M5, 2026-12-22: a list of 24 was refused whole).
       if (n > MAX_BATCH) {
@@ -345,8 +365,10 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       try {
         // The session the first action ran on is the session of all of them. Each action is judged on the screen it
         // acts on: the first once SAP is done with a step sent before the batch (`settle`), the others on the screen
-        // read after the action before them (`settled` below).
-        j = await judge(id ?? at, s.action, false, undefined, !before);
+        // read after the action before them (`settled` below). The first may be judged on the read before the call
+        // (`recall`): it then runs only if the read right before it finds that very screen (actAsJudged).
+        if (unread) throw unread.error;
+        j = await judge(id ?? at, s.action, false, undefined, !before, !before && !noRecall);
       } catch (e) {
         // A list asked for (an open by words several apps' titles have) first, with steps after it: a stop, so the
         // answer says they did not run (review of #325), on the screen of the session. A look after it is such a step
@@ -392,6 +414,17 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
         break;
       }
+      const recalled = j.recalled;
+      /** Nothing is said or sent on a read from before the call that is not the screen: this action again, judged on a new read. */
+      const again = () => {
+        noRecall = true;
+        began.pop();
+        before = undefined;
+        start = undefined;
+        view = undefined;
+        tops.clear();
+        i--;
+      };
       // The first action: the screen it was judged on (judge reads it with `settle`) is the one the batch begins on.
       before ??= parseScreen(j.screen ?? (await settled(driver)));
       // The screen the agent saw when it sent the batch: the one it was last shown, else the one the batch began on.
@@ -407,6 +440,10 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
             (warned.length ? `it may write, and SAP warned in this batch (${warned.map((w) => `"${w}"`).join(", ")}; Enter accepted it). Read the screen below, then send it again` : undefined) ??
             (erred.length ? `it may write, and SAP showed an error in this batch (${erred.map((w) => `"E: ${w}"`).join(", ")}). Read the screen below, then send it again` : undefined))
           : undefined;
+      if (blind && recalled) {
+        again();
+        continue;
+      }
       if (blind) {
         end = { why: "unseen", text: `${what} did not run: ${blind}`, error: false, next: n };
         break;
@@ -415,13 +452,18 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       // An id written nearly right: the act goes to the control the guard judged (asJudged).
       let acting = asJudged(j.action, j.assessment);
       const label = labelOn(view ?? views.lastComplete(j.info.id), acting.id);
-      const actOnce = async (d: Driver, a: NormalizedAction, risk: string, judged: string, named?: boolean) => {
+      const actOnce = async (d: Driver, a: NormalizedAction, risk: string, judged: string, named?: boolean, read?: Recalled) => {
         const asSaid = asWritten(a, s.action.id, named);
-        return runWithHistory(d.info.id, asSaid, () => recorder.act(d, a, risk, () => actAsJudged(d, a, judged), asSaid.id));
+        return runWithHistory(d.info.id, asSaid, () => recorder.act(d, a, risk, () => actAsJudged(d, a, judged, read), asSaid.id));
       };
       try {
-        recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
+        recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named, recalled);
       } catch (e) {
+        if (e instanceof JudgeAgain && recalled) {
+          if (e.failed !== undefined) unread = { error: e.failed };
+          again();
+          continue;
+        }
         if (!(e instanceof NotRun)) {
           end = unseenScreenStop(messageOf(e), n, ran >= first, start, before, movedBy) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
           view = undefined;
