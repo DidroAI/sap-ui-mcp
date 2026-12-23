@@ -760,7 +760,7 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars), subagents }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
-  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
+  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0) + (Object.keys(subagents?.errors ?? {}).length ? 1 : 0);
   const writesOn = opts.readOnly && withMcp ? rows.filter((r) => r.m && r.m.status !== "failed" && !isOff(r.m.write)).length : 0;
   return { lines, changed, failed, writesOn };
 }
@@ -911,6 +911,8 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
   if (left.length) item(warn, "Skills of the same name not from this package, left as they are:", left);
   const mine = Object.entries(o.subagents?.states ?? {}).filter(([, x]) => x === "left").map(([k]) => `${k}.md`);
   if (o.subagents && mine.length) item(warn, "Subagents of the same name not from this package, left as they are:", [`${show(o.subagents.dir)}: ${mine.join(", ")}`]);
+  const broken = Object.entries(o.subagents?.errors ?? {}).map(([k, why]) => `${k}.md: ${why}`);
+  if (o.subagents && broken.length) item(s.red("✗"), `Claude Code's subagents could not be written in ${show(o.subagents.dir)}: check that it is a folder you can write to, then run setup again.`, broken);
   return out.length ? ["", s.bold("Needs your attention"), ...out] : [];
 }
 

@@ -233,9 +233,9 @@ describe("setup", () => {
     expect(existsSync(join(home, "cc", "agents", "sap-ui-test-planner.md"))).toBe(true);
   });
 
-  test("an older copy of ours is updated; a file of the user's, or a link, of the same name is left and named", () => {
+  test("an older copy of ours (its marker in another wording) is updated; a file of the user's, or a link, of the same name is left and named", () => {
     mkdirSync(dir(), { recursive: true });
-    writeFileSync(join(dir(), "sap-ui-test-planner.md"), `---\nname: sap-ui-test-planner\n${AGENT_MARKER}\n---\nolder\n`);
+    writeFileSync(join(dir(), "sap-ui-test-planner.md"), "---\nname: sap-ui-test-planner\n# Shipped by sap-ui-automation: an older sentence.\n---\nolder\n");
     writeFileSync(join(dir(), "sap-ui-test-healer.md"), "---\nname: sap-ui-test-healer\n---\nmy own healer\n");
     writeFileSync(join(tmp, "elsewhere.md"), `${AGENT_MARKER}\n`);
     symlinkSync(join(tmp, "elsewhere.md"), join(dir(), "sap-ui-test-generator.md"));
@@ -249,6 +249,27 @@ describe("setup", () => {
     const at = r.lines.indexOf("! Subagents of the same name not from this package, left as they are:");
     expect(at).toBeGreaterThan(0);
     expect(r.lines[at + 1]).toBe(`    ${join("~", ".claude", "agents")}: sap-ui-test-generator.md, sap-ui-test-healer.md`);
+  });
+
+  test("a folder that cannot hold them is said, with what to check, and counted as failed; nothing is thrown", () => {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(dir(), "a file where the folder should be");
+    const r = setup({ dryRun: false, cwd, onPath: on, claude }, {}, "linux", home);
+    expect(r.failed).toBe(1);
+    const at = r.lines.findIndex((l) => l.startsWith("✗ Claude Code's subagents could not be written in"));
+    expect(r.lines[at]).toBe(`✗ Claude Code's subagents could not be written in ${join("~", ".claude", "agents")}: check that it is a folder you can write to, then run setup again.`);
+    expect(r.lines[at + 1]).toStartWith("    sap-ui-test-generator.md: ");
+    // The skills still went in.
+    expect(existsSync(join(home, ".agents", "skills", "sap-ui-test-planner", "SKILL.md"))).toBe(true);
+    const i = installAgents({ global: true, cwd, home, env: {} });
+    expect(i.lines.length).toBe(NAMES.length);
+    expect(i.lines.every((l) => l.startsWith("✗ Claude Code subagent ") && l.includes("could not be written"))).toBe(true);
+  });
+
+  test("a package without agents/ says so, as install --skills does without skills", () => {
+    const r = installAgents({ cwd, home, env: {}, root: tmp });
+    expect(r.lines).toEqual([`✗ Claude Code subagents: none found in ${join(tmp, "agents")}.`]);
+    expect(r.states).toEqual({});
   });
 
   test("none without Claude Code, with --no-skills, or when its server could not be added; a dry run writes none", () => {

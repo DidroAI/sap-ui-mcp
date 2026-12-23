@@ -31,6 +31,11 @@ subagent, `agents/<name>.md`: the same text with its own tool list.
   `skills/<name>/SKILL.md`, from the npm package or
   [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/skills).
 
+The subagents' tool lists name the server's tools as setup adds the server
+(`sap-ui-automation`) and as the plugin does. If you added it under another
+name, a subagent gets no SAP tools: copy its file under another name and
+change its `tools` line.
+
 ## Use
 
 Open a session on a test system, then ask:
