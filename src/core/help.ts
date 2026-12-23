@@ -246,14 +246,32 @@ export function docButton(view: string): Step | undefined {
   return undefined;
 }
 
-/** The control `id` names in the full view (its whole id, a short one, or its end): whole id, kind and label. */
+/**
+ * The control `id` names in the full view (its whole id, or the end of one): whole id, kind and label. Undefined when it
+ * names none, or several (a short id in two windows): the driver decides which it acts on, not this.
+ */
 export function controlOf(view: string, id: string): { id: string; kind: string; label: string } | undefined {
+  const found: { id: string; kind: string; label: string }[] = [];
   for (const l of view.split("\n")) {
     const p = parts(l);
     if (!p || (p.id !== id && !p.id.endsWith(`/${id}`))) continue;
-    return { id: p.id, kind: p.kind, label: (p.kind === "field" ? fieldOf(p.rest)?.label : nameOf(p.rest.split("  (")[0] ?? "")) ?? "" };
+    const c = { id: p.id, kind: p.kind, label: (p.kind === "field" ? fieldOf(p.rest)?.label : nameOf(p.rest.split("  (")[0] ?? "")) ?? "" };
+    if (p.id === id) return c;
+    found.push(c);
   }
-  return undefined;
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** Controls whose F1 help is the same whatever the cursor: not a grid's, a table's or a tree's, which is the cell's. */
+const KEPT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "label", "button", "text-editor"]);
+
+/**
+ * The control a field's help may be kept for: one control of the main window, of a kind whose help is its own. Not a
+ * popup's: SAP's generic popups give different fields the same ids.
+ */
+export function keptControl(view: string, id: string): string | undefined {
+  const c = controlOf(view, id);
+  return c && c.id.startsWith("wnd[0]/") && KEPT_KINDS.has(c.kind) ? c.id : undefined;
 }
 
 /** The control a field help is about, as the view names it: `wnd[0]/usr/ctxtVBAK-AUART "Order Type"`. */
@@ -303,19 +321,20 @@ const gaveText = (t: { lines: string[]; unread: boolean }) => t.lines.length > 0
  */
 async function close(io: HelpSteps, w: HelpWindow): Promise<{ closed: true } | { closed: false; why: string }> {
   let why = "nothing closes it";
+  let last: Step | undefined;
   for (const s of closeSteps(w)) {
-    if (s.do === "key") {
-      const top = topOf(await io.full());
-      if (!top || top.n < w.n) return { closed: true };
-      if (top.n !== w.n || top.title !== w.title) return { closed: false, why: `${windowName(top)} is in front now` };
-    }
-    const stopped = await io.step(s);
+    // Each step only while `w` is the window in front: another one there (a popup SAP showed in its place, or above it)
+    // is not the help's to press buttons on.
     const top = topOf(await io.full());
     if (!top || top.n < w.n) return { closed: true };
-    if (top.n > w.n) return { closed: false, why: `${stepName(s)} opened ${windowName(top)}` };
+    if (top.n !== w.n || top.title !== w.title) return { closed: false, why: `${last ? `${stepName(last)} left` : "SAP shows"} ${windowName(top)} in front` };
+    const stopped = await io.step(s);
+    last = s;
     why = stopped?.why ?? `${stepName(s)} left it open`;
   }
-  return { closed: false, why };
+  const top = topOf(await io.full());
+  if (!top || top.n < w.n) return { closed: true };
+  return { closed: false, why: top.n !== w.n || top.title !== w.title ? `${last ? stepName(last) : "it"} left ${windowName(top)} in front` : why };
 }
 
 const notClosed = (w: HelpWindow, why: string) => `NOT CLOSED: ${windowName(w)} is still open (${why}). Close it before anything else.`;
@@ -327,13 +346,16 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
   const before = await io.full();
   const name = named(before, id);
   const focus = await io.step({ do: "focus", id });
-  if (focus) return { text: `No F1 help of ${name}: ${focus.why}`, closed: true, keep: false };
+  if (focus) return { text: `No F1 help of ${name}: ${focus.why}`, closed: !focus.sent, keep: false };
   const f1 = await io.step({ do: "key", key: "F1" });
   // A refused F1 sent nothing; one whose act failed may have reached SAP: what it opened is read and closed as usual.
   const help = f1 && !f1.sent ? undefined : await opened(io, before);
   if (!help) {
     if (f1) return f1.sent ? { text: mayOpen(`F1 on ${name}`, f1.why), closed: false, keep: false } : { text: `No F1 help of ${name}: ${f1.why}`, closed: true, keep: false };
-    return { text: `F1 on ${name} showed no help window in this session.${statusOf(await io.full())}`, closed: true, keep: false };
+    const now = await io.full();
+    // A field whose help is a screen of its own (its POH module calls one): not pressed away blindly, said with the screen.
+    if (headOf(now) !== headOf(before) || mainTitle(now) !== mainTitle(before)) return { text: `F1 on ${name} led to another screen, "${mainTitle(now)}". Look at it before anything else.`, closed: false, keep: false };
+    return { text: `F1 on ${name} showed no help window in this session.${statusOf(now)}`, closed: true, keep: false };
   }
   const doc = helpText(help.win);
   const out = [...doc.lines];

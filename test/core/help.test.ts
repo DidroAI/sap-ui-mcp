@@ -3,7 +3,7 @@
  * that open and close it. Synthetic views in the formats of SAP GUI scripting and Web GUI; no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { closeSteps, controlOf, docButton, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, type Stopped, techButton, techFields, windowsOf } from "../../src/core/help.js";
+import { closeSteps, controlOf, docButton, keptControl, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, type Stopped, techButton, techFields, windowsOf } from "../../src/core/help.js";
 
 const lines = (...l: string[]) => l.join("\n");
 
@@ -98,9 +98,20 @@ describe("help: reading the windows", () => {
     expect(helpText(newWindow(MAIN, long)!).lines).toEqual(["Order type", "Used to group documents"]);
   });
 
-  test("the control a help is about: its whole id from a short one, its kind and label", () => {
+  test("the control a help is about: its whole id from a short one, its kind and label; none when a short id names two", () => {
     expect(controlOf(MAIN, "ctxtVBAK-AUART")).toEqual({ id: "wnd[0]/usr/ctxtVBAK-AUART", kind: "field", label: "Order Type" });
     expect(controlOf(MAIN, "ctxtVBAK-NONE")).toBeUndefined();
+    const two = lines(MAIN, 'WINDOW wnd[1]  "Values"', 'wnd[1]/usr/ctxtVBAK-AUART  field  Order Type = ""  (edit)');
+    expect(controlOf(two, "ctxtVBAK-AUART")).toBeUndefined();
+    expect(controlOf(two, "wnd[1]/usr/ctxtVBAK-AUART")?.id).toBe("wnd[1]/usr/ctxtVBAK-AUART");
+  });
+
+  test("kept answers: for one control of the main window whose help is its own; not a popup's field, a grid, or a short id that names two", () => {
+    const view = lines(MAIN, "wnd[0]/usr/cntlGRID/shellcont/shell  grid  2 rows; columns: VBELN=Sales Document", 'WINDOW wnd[1]  "Values"', 'wnd[1]/usr/sub:SAPLSPO4:0300/txtSVALD-VALUE[0,21]  field  Value = ""  (edit)');
+    expect(keptControl(view, "ctxtVBAK-AUART")).toBe("wnd[0]/usr/ctxtVBAK-AUART");
+    expect(keptControl(view, "cntlGRID/shellcont/shell")).toBeUndefined();
+    expect(keptControl(view, "txtSVALD-VALUE[0,21]")).toBeUndefined();
+    expect(keptControl(lines(view, 'wnd[1]/usr/ctxtVBAK-AUART  field  Order Type = ""  (edit)'), "ctxtVBAK-AUART")).toBeUndefined();
   });
 
   test("a long text is cut, and says so", () => {
@@ -303,6 +314,24 @@ describe("help: a field's F1 help, start to end", () => {
     expect(s.sent.map((x) => x.id ?? x.key)).toEqual(["ctxtVBAK-AUART", "F1", "wnd[1]/tbar[0]/btn[9]", "wnd[1]/tbar[0]/btn[0]"]);
     expect(r.closed).toBe(true);
     expect(s.now()).toBe(MAIN);
+  });
+
+  test("closing stops at a window the help did not open: one SAP shows in the help window's place gets no press", async () => {
+    // F12 is refused; Continue closes the help, and SAP shows another wnd[1] at once.
+    const other = lines(MAIN, 'WINDOW wnd[1]  "Information"', "wnd[1]/tbar[0]/btn[0]  button  Continue   (Enter)");
+    const s = scripted(MAIN, (st, v) => (st.id === "wnd[1]/tbar[0]/btn[9]" ? new Error("no") : st.id === "wnd[1]/tbar[0]/btn[0]" && v === V1 ? other : sapguiHelp(st, v)));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r.closed).toBe(false);
+    expect(r.text).toContain('NOT CLOSED: wnd[1] "Performance Assistant" is still open (wnd[1]/tbar[0]/btn[0] left wnd[1] "Information" in front).');
+    expect(s.tried.filter((x) => x.id === "wnd[1]/tbar[0]/btn[0]")).toHaveLength(1);
+  });
+
+  test("F1 that leads to a screen of its own: not pressed away, said, with the screen", async () => {
+    const page = lines("TRANSACTION VA01  PROGRAM ZHELP  SCREEN 200  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Order Types Explained"');
+    const s = scripted(MAIN, (st) => (st.do === "key" ? page : undefined));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r).toEqual({ closed: false, keep: false, text: 'F1 on wnd[0]/usr/ctxtVBAK-AUART "Order Type" led to another screen, "Order Types Explained". Look at it before anything else.' });
+    expect(s.sent.map((x) => x.do)).toEqual(["focus", "key"]);
   });
 
   test("Web GUI: a viewer whose text comes after its window is read once it came", async () => {

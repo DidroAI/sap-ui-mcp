@@ -187,10 +187,12 @@ Returns: text.
   scripting cannot read the help text (it is HTML): the answer says so and
   gives the technical information. `"help"` presses the documentation button
   of a report's selection screen, reads the documentation and closes it (or
-  goes Back from it); a screen without one is said, and nothing is sent. A
-  whole answer is kept per system, logon, screen and control: asked again, it
-  comes back without a step (not for a grid, table or tree, whose help is the
-  cell's). Not in a step of `actions`.
+  goes Back from it); a screen without one is said, and nothing is sent. F1
+  that leads to another screen is said, with the screen, and not pressed away.
+  A whole answer about a control of the main window is kept per session and
+  screen: asked again, it comes back without a step (not for a grid, table or
+  tree, whose help is the cell's, nor a popup's field). Not in a step of
+  `actions`.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 

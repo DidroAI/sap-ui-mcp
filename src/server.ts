@@ -28,7 +28,7 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
-import { controlOf, fieldHelp, type HelpSteps, helpTarget, screenHelp } from "./core/help.js";
+import { fieldHelp, type HelpSteps, helpTarget, keptControl, screenHelp } from "./core/help.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -842,11 +842,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return { text: notes.length ? `${notes.join("\n")}\n${r.text}` : r.text, view };
   }
 
-  /** Help answers kept per system, logon, screen and control (SAP-24: SAP's documentation does not change under the agent). */
+  /** Help answers kept per session, screen and control (SAP-24: SAP's documentation does not change under the agent; a session keeps its logon language). */
   const helpKept = new Map<string, string>();
   const HELP_KEPT_MAX = 200;
-  /** Controls whose F1 help is the same whatever the cursor: not a grid's, a table's or a tree's, which is the cell's. */
-  const HELP_KEPT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "label", "button", "text-editor"]);
 
   /**
    * SAP's F1 help of `field`, or the transaction's documentation without one (core/help.ts), on SAP GUI by scripting and
@@ -860,12 +858,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const { driver, info } = await attach(at);
     if (info.surface !== "webgui" && !(info.surface === "sapgui" && info.method !== "diag"))
       return fail(`help works on SAP GUI (scripting) and Web GUI screens; this is a ${info.surface === "sapgui" ? "SAP GUI session read by the network reader (SAP_GUI_METHOD=diag)" : info.surface === "fiori" ? "Fiori" : "Web Dynpro"} session.`);
-    // Kept by the control's whole id on this screen (wnd[1]'s field is not wnd[0]'s), and only where its help is its own.
+    // Kept by the control's whole id on this screen of this session, and only where its help is its own (core/help.ts keptControl).
     const whole = await driver.look({ compact: false });
     const here = parseScreen(whole);
-    const control = field === undefined ? undefined : controlOf(whole, field);
-    const keepable = field === undefined || (control !== undefined && HELP_KEPT_KINDS.has(control.kind));
-    const key = [info.surface, info.system, info.client, info.user, here.transaction, here.program, here.screen, control?.id ?? ""].join("|").toUpperCase();
+    const control = field === undefined ? "" : keptControl(whole, field);
+    const keepable = control !== undefined;
+    const key = [info.id, info.system, info.client, info.user, here.transaction, here.program, here.screen, control ?? ""].join("|");
     const kept = keepable ? helpKept.get(key) : undefined;
     if (kept !== undefined) return text(`${kept}\n(kept from an earlier ask on this system: nothing sent)`);
     const steps: HelpSteps = {
@@ -875,6 +873,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       },
       step: async (raw) => {
         const why = (e: unknown) => messageOf(e).split("\n")[0] ?? "";
+        // Once the act ran, anything that fails after it failed with the step in SAP's hands.
+        let acted = false;
         try {
           const action = normalizeAction(raw);
           const j = await judge(at, action, false, undefined, true);
@@ -898,11 +898,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             // NotRun: the screen moved before the act, nothing was sent. Any other error of the act may have reached SAP.
             return { why: why(e), sent: !(e instanceof NotRun) };
           }
+          acted = true;
           tell(on, acting, "ran");
           if (stillWorking(await settled(d))) return { why: `SAP was still working on it after ${Math.round(busyWaitMs / 1000)} s`, sent: true };
           return undefined;
         } catch (e) {
-          return { why: why(e) };
+          return { why: why(e), ...(acted ? { sent: true } : {}) };
         }
       },
       wait: (ms) => new Promise((r) => setTimeout(r, ms)),
