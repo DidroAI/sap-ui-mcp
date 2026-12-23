@@ -19,7 +19,7 @@ import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { junit, replay, resultText } from "../../src/record/replay.js";
 import { configFor } from "../../src/runner/config.js";
 import { testCommand } from "../../src/runner/cli.js";
-import { junitReport } from "../../src/runner/reporters.js";
+import { jsonReport, junitReport, listLine, listSummary } from "../../src/runner/reporters.js";
 import { runTests } from "../../src/runner/run.js";
 import { connect, runVerified } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
@@ -432,6 +432,55 @@ describe("SDK and runner", () => {
     expect(out).toContain("writes are off");
     expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [fake], print: () => {} })).toBe(0);
     expect(fake.acts.some(SAVE)).toBe(false);
+  });
+
+  // Review of 0.9.0: the next test's reset (/n), or its own first okcode, dropped the input left for the person, and the
+  // PREPARED test's afterEach hooks could leave the screen too. The run stops on that session, as replayAll does.
+  test("after a PREPARED test nothing more is sent on its session: its afterEach is not run, the later tests are skipped with the reason (guard)", async () => {
+    const dir = await tmp("prepared-runner-");
+    await writeFile(
+      join(dir, "a.sap.ts"),
+      `import { test } from ${RUNNER};\n` +
+        `test.describe("orders", () => {\n` +
+        `  test.afterEach(async ({ sap }) => { await sap.okcode("/n"); });\n` +
+        `  test("creates", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\n` +
+        `  test("reads", async ({ sap }) => { await sap.okcode("/nZA03"); });\n` +
+        `});\n` +
+        `test("no session", async () => {});\n`,
+    );
+    const config = await configFor(dir);
+    const fake = new FakeSap();
+    const r = await runTests({ config, surfaces: [fake], untilWrite: true });
+    const reason = 'not run: "creates" is PREPARED and its screen is left for the person';
+    expect(r.tests.map((t) => [t.title, t.status, t.reason])).toEqual([
+      ["orders › creates", "prepared", "afterEach not run: the screen is left for the person"],
+      ["orders › reads", "skipped", reason],
+      // A test that takes no sap never touches the session: it runs.
+      ["no session", "passed", undefined],
+    ]);
+    expect(r.ok).toBe(true);
+    // Nothing after the refused save: no /n of a reset or of the afterEach, no /nZA03. The input is still there.
+    const sent = fake.acts.map((a) => (a.do === "okcode" ? String(a.value) : a.do === "key" ? `key ${String(a.key)}` : a.do));
+    expect(sent).toEqual(["/nZA01", "set", "key 0"]);
+    expect([fake.transaction, fake.screen, fake.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+    // The list, its summary, JUnit and results.json say so; nothing tells anyone to leave without saving.
+    const lines = r.tests.map(listLine);
+    const said = [...lines, listSummary(r)].join("\n");
+    expect(lines[0]).toContain('PREPARED: stopped before a write (writes off); left to the person: press "Save');
+    expect(lines[0]).toContain("(afterEach not run: the screen is left for the person)");
+    expect(lines[1]).toContain(`orders › reads (${reason})`);
+    expect(said).toContain("Not run after a PREPARED test, its screen left for the person: a.sap.ts › orders › reads");
+    expect(said).not.toMatch(/leave without saving|"\/n"/);
+    const xml = junitReport(r);
+    expect(xml).toContain(`<skipped message="${reason.replace(/"/g, "&quot;")}"/>`);
+    expect(xml).not.toMatch(/leave without saving|&quot;\/n&quot;/);
+    expect(JSON.parse(jsonReport(r)).tests[1]).toMatchObject({ title: "orders › reads", status: "skipped", reason });
+    // The command: exit code 0 with --until-write, the skipped test named.
+    const printed: string[] = [];
+    const again = new FakeSap();
+    expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [again], print: (l) => printed.push(l) })).toBe(0);
+    expect(printed.join("\n")).toContain("Not run after a PREPARED test, its screen left for the person: a.sap.ts › orders › reads");
+    expect(again.transaction).toBe("ZA01");
   });
 
   test("the run: PREPARED is its own status, not ok, not retried; JUnit says failure unless the run asked to stop at the write", async () => {

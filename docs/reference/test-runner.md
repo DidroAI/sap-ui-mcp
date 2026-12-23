@@ -61,7 +61,7 @@ in file order. Calling `test()` outside the runner throws: run the file with
 | `test.describe.skip(title, body)` | a group whose tests are skipped |
 | `test.describe.serial(title, body)` | a [chain](#chains): its tests pass values on, and the rest does not run after a failure |
 | `test.beforeEach(fn)` | runs before each test of this file or describe, with the test's fixtures. Outer ones first |
-| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout. An error in it fails a test that passed |
+| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout, and not after a `prepared` test, whose screen is left for the person. An error in it fails a test that passed |
 | `test.use(options)` | [`use` options](#use) for the tests of this file or describe, over the config's and the project's |
 | `test.setTimeout(ms)` | inside a test: its timeout, counted from its start. Elsewhere: the timeout of this file's or describe's tests |
 | `test.info()` | the running test's [`info`](#fixtures). Throws outside a test |
@@ -233,8 +233,10 @@ session is dropped.**
   writes on too, as it would run outside the test. A replay's clean start follows the same rule
   ([recording](../concepts/recording.md)); it also confirms a plain information popup, but only a Continue the guard
   rates no write.
-- It also drops what a `prepared` test left on the screen for the person to save: run such a
-  test alone.
+- After a `prepared` test the run sends nothing more on its session: no reset, no later test
+  that may use that session (another surface, system or client does not), no afterEach hook.
+  Those tests are `skipped`, with the reason `not run: "<title>" is PREPARED and its screen is left
+  for the person`, in the list, its summary, JUnit and `results.json`.
 - It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in
   the trace or the lock. That holds for a reset cut off by the test's timeout too.
 - SAP GUI and Web GUI only. Fiori and Web Dynpro have no `/n`: a test starts on the page that is open.
@@ -270,7 +272,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
-| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)) |
+| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). The later tests that may use its session are skipped ([Reset](#reset)), and the summary names them |
 
 A flag's value may also follow `=`: `--grep=order`. An unknown flag is an error that prints
 the usage; a flag without its value, or a `--var` without `=`, is an error that says so.

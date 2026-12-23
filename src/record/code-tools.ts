@@ -45,7 +45,7 @@ import { ledgerOf } from "../ledger.js";
 import { commitWord } from "../core/words.js";
 import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
 import { resolveConfig } from "../runner/config.js";
-import { driftLines } from "../runner/reporters.js";
+import { driftLines, preparedText } from "../runner/reporters.js";
 import { runIsolatedWorkflow } from "../runner/isolated-workflow.js";
 import { lockPathFor, readLock } from "../sdk/lock.js";
 import { lockTargetMismatch } from "../sdk/verify.js";
@@ -494,8 +494,9 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               const head = `${t.status === "passed" ? "PASS" : t.status.toUpperCase()}  ${t.title.replace(/^loading .*/, `loading ${path}`)}  (${(t.ms / 1000).toFixed(1)} s)`;
               lines.push(t.reason ? `${head}  ${t.reason}` : head);
               if (t.error) {
-                const msg = t.error.message.split(copy).join(path);
-                lines.push(`  error: ${msg}`);
+                // PREPARED: the screen stays for the user, so not the guard's hand-over (which says how to leave it).
+                if (t.status === "prepared") lines.push(`  ${preparedText(t)}`);
+                else lines.push(`  error: ${t.error.message.split(copy).join(path)}`);
                 const at = new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+)`).exec(t.error.stack ?? "");
                 if (at) lines.push(`  line ${at[1]}: ${(srcLines[Number(at[1]) - 1] ?? "").trim()}`);
                 const step = /\(in step "(.*)"\)/.exec(t.error.message)?.[1];
