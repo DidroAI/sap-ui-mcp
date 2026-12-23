@@ -42,7 +42,7 @@ import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debug
 import { masker } from "../core/mask.js";
 import { policyFromEnv, unlistedWriteSystem } from "../core/guard.js";
 import { watchSapGui } from "./person.js";
-import { boxSapGui, maskAsk, type SapGuiMask } from "./mask.js";
+import { boxSapGui, maskAsk, type SapGuiMask, screenKey, SHOT_MOVING_REFUSAL } from "./mask.js";
 
 const PREFIX = "sapgui:";
 /** How soon after an action returned a read that finds the classic debugger takes the stop as that action's. */
@@ -1499,11 +1499,28 @@ class SapguiDriver implements Driver {
   async screenshot(): Promise<Buffer> {
     // Password fields boxed always, listed fields with SAP_MASK_FIELDS (sapgui/mask.ts).
     const m = masker();
-    // The screen first, for the values it holds: read on the side, so that the next look and action find it as it was.
-    const screen = m.on ? listsOnly(await this.ask<Screen>("screen", Object.keys(this.treeFrom).length ? { treeFrom: this.treeFrom } : {})) : undefined;
-    if (screen) m.learnView(fullView(screen));
-    const r = await this.ask<{ png: string; mask?: SapGuiMask }>("screenshot", { mask: maskAsk(m) });
-    return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, screen);
+    const shot = () => this.ask<{ png: string; mask?: SapGuiMask }>("screenshot", { mask: maskAsk(m) });
+    if (!m.on) {
+      const r = await shot();
+      return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m);
+    }
+    // The screen, for the values it holds and what its grids and trees show: read on the side, so that the next look
+    // and action find it as it was. Read before and after the picture, as the browser's is (browser/mask.ts
+    // maskedShot): a person who scrolls a grid between the read and the picture shows rows the read does not have,
+    // and a grid judged safe from the rows before would stay unboxed. A screen that changed is taken once more.
+    const read = async () => {
+      const screen = listsOnly(await this.ask<Screen>("screen", Object.keys(this.treeFrom).length ? { treeFrom: this.treeFrom } : {}));
+      m.learnView(fullView(screen));
+      return { screen, as: screenKey(screen) };
+    };
+    let before = await read();
+    for (let i = 0; i < 2; i++) {
+      const r = await shot();
+      const after = await read();
+      if (after.as === before.as) return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, after.screen);
+      before = after;
+    }
+    throw new ActionError(SHOT_MOVING_REFUSAL);
   }
 
   /**

@@ -161,7 +161,8 @@ servers. A Goose entry gets it when its `envs` is empty (`envs: {}`, as
 setup writes it). A variable the entry sets to another value is not changed
 and is named under "Needs your attention"; the other variables still go in
 (with `--extension --read-only`, an entry with `SAP_BROWSER=launch` still
-gets `SAP_WRITE=off`). A Goose entry with other variables and an entry in a
+gets `SAP_WRITE=off`: the summary then says "set to read-only" for it, and
+"Needs your attention" names it as without `SAP_BROWSER=extension` only). A Goose entry with other variables and an entry in a
 form setup does not read are left as they are and named, with what to add.
 
 Claude Code's entry is read with `claude mcp get sap-ui-automation`.

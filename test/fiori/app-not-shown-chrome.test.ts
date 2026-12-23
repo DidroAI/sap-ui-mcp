@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
-import { blankPageNote, FioriDriver, notOpened } from "../../src/fiori/driver.js";
+import { blankPageNote, FioriDriver, FRAME_NOT_LOADED, framePointers, notOpened } from "../../src/fiori/driver.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 
 const NOTE = "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
@@ -30,6 +30,39 @@ describe("blankPageNote", () => {
     expect(blankPageNote(["PAGE  ()"])).toBeUndefined();
     expect(blankPageNote(["[SAPUI5 is not running in this tab: a logon page, or the app is still loading]"])).toBeUndefined();
     expect(blankPageNote([])).toBeUndefined();
+  });
+});
+
+// M5 open-ended set (Opus OE-wda-tm-fo): "FRAME Web Dynpro app FRE_ORDER: see WEBDYNPRO FRAME below" with no frame
+// below, three answers in a row, then sap_sessions and a second open.
+describe("framePointers: a Web Dynpro app's line points below only when its frame is read there", () => {
+  const SHELL = 'PAGE /SCMTMS/FRE_ORDER (#Shell-startWDA)\nSHELL #shellAppTitle "/SCMTMS/FRE_ORDER"\nButton #backBtn tooltip="Back"';
+  const POINTER = "FRAME Web Dynpro app FRE_ORDER: see WEBDYNPRO FRAME below";
+  const FRAME = 'WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO /SCMTMS/FRE_ORDER  SYSTEM S4H (300)\nWINDOW main  "Display Road Freight Order"';
+  test("the frame is read: the line as it is", () => {
+    const parts = ["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`, FRAME];
+    expect(framePointers(parts)).toEqual(parts);
+  });
+  test("no frame below: the line says the frame has not loaded, and what to do", () => {
+    const said = FRAME_NOT_LOADED("FRE_ORDER");
+    expect(said).toBe("FRAME Web Dynpro app FRE_ORDER: its frame has not loaded yet, so nothing of the app can be read. Look again in a few seconds; if it stays so, open the app again.");
+    expect(framePointers(["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`])).toEqual(["FIORI  Shell-startWDA", `${SHELL}\n${said}`]);
+    expect(framePointers(["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`]).join("\n")).not.toContain("below");
+  });
+  // 0.9.0 check and M5 (OE-wda-tm-fo): after a Back that did nothing, "open #Shell-home" answered the home page with
+  // a line that names no app and the frame of the app below it. The frame was read, so the view is as it was read.
+  test("the home page over the frame of an app the launchpad did not close: as read, the line and the frame's view", () => {
+    const home = 'PAGE Home (#Shell-home)\nIconTabFilter #__header0-0 "My Home" (selected)\nFRAME Web Dynpro app: see WEBDYNPRO FRAME below\nTitle #forMeToday-title "To-Dos"';
+    const parts = ["FIORI  Shell-home", home, `${FRAME}\nfgl2_1  field  Freight Order = "4711"  (edit, required, f4)`];
+    expect(framePointers(parts)).toEqual(parts);
+  });
+  test("a line that names no app and has no frame below (seen in no answer) is left as it is", () => {
+    const parts = ["FIORI  Shell-home", 'PAGE Home (#Shell-home)\nFRAME Web Dynpro app: see WEBDYNPRO FRAME below\nTitle #forMeToday-title "To-Dos"'];
+    expect(framePointers(parts)).toEqual(parts);
+  });
+  test("a Web GUI frame below is not the Web Dynpro app's", () => {
+    const parts = ["FIORI  Shell-startWDA", `${SHELL}\n${POINTER}`, "WEBGUI FRAME (SAP GUI for HTML inside the launchpad)\nTRANSACTION VA03"];
+    expect(framePointers(parts)[1]).toBe(`${SHELL}\n${FRAME_NOT_LOADED("FRE_ORDER")}`);
   });
 });
 

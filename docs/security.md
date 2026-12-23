@@ -284,6 +284,9 @@ The boxes come from where the page's elements or SAP GUI's controls are.
 An SAP GUI field scrolled out of the window's user area is not drawn and
 gets no box, if the area scrolls and its place fits the window's menu bar,
 toolbars and status bar; otherwise each field is boxed where SAP GUI says.
+With a list, the screen is read before and after the picture (in SAP GUI for
+Windows: its fields, grid rows and tree nodes): when it changed meanwhile, as
+when you scroll a grid, the picture is taken once more.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;
