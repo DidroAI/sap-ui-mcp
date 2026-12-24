@@ -508,7 +508,7 @@ What each operation answers:
 | Operation | Answer |
 | --- | --- |
 | `start` | that recording started; it needs `name`, and says so with an example |
-| `watch` | that a person recording started on the Web GUI or SAP GUI (scripting) session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). In SAP GUI the steps are read at `stop`. Without `name`, `person <time>`. On Fiori: not yet |
+| `watch` | that a person recording started on the Web GUI, Fiori or SAP GUI (scripting) session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). In SAP GUI the steps are read at `stop`. Without `name`, `person <time>` |
 | `assert` | the check as stored. Tried on the screen as it is now and refused if it does not hold. A field check without `equals`, `contains` or `matches` takes the field's value now. With `accept`: the proposed checks added, and those still proposed |
 | `capture` | the value read; refused if `pattern` finds nothing. Needs `name` and `from` |
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |

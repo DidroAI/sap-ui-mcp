@@ -379,6 +379,8 @@ export interface ObservedStep {
   password?: boolean;
   /** The surface cannot say the field's label (SAP GUI's script has none): with SAP_MASK_FIELDS set, which can list a label, a typed value is not kept. */
   unlabelled?: boolean;
+  /** Fiori: what the page said of the control as it was acted on, for a step whose screens do not show it (a fast click). */
+  control?: { ui5: string; label?: string; popup?: string };
 }
 
 /**
@@ -444,6 +446,21 @@ export function messageOf(e: unknown): string {
 /** An action that could not run: the message is meant for the model. */
 export class ActionError extends Error {
   override name = "ActionError";
+}
+
+/**
+ * An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`), or a person recorded in the tab
+ * acted there meanwhile (fiori/driver.ts). `view`: the screen read then.
+ * @experimental
+ */
+export class NotRun extends ActionError {
+  constructor(
+    readonly why: string,
+    message: string,
+    readonly view: string,
+  ) {
+    super(message);
+  }
 }
 
 /**

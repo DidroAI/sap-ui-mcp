@@ -23,7 +23,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -33,6 +33,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
@@ -81,6 +82,9 @@ const OPS: Record<string, ControlRequest["op"]> = {
   focus: "focus",
   scroll: "scroll",
 };
+
+/** An action of the server's not sent: during a person recording, the person acted in the tab after it was judged. */
+const PERSON_ACTED = "the user acted in the tab after it was judged (recorded as their step). Read the screen below; send it again only if it is still what you want here";
 
 /**
  * {"do":"select","id":<table>,"col":"Net Due Date, Days in Arrears"} with no "row": the titles of the columns to show
@@ -1189,8 +1193,6 @@ export class FioriDriver implements Driver {
   private rrMisses = 0;
   /** When the last idle wait ended. */
   private idleAt = 0;
-  /** Frames that did not answer within 5 s the last time the frames were listed (a busy app frame). */
-  private silentFrames = 0;
   /** The last act went to a Web GUI frame and sent SAP nothing (`stayedInPage`). */
   private inPage = false;
   /** Where the time went (SAP-6): `timing`. */
@@ -1240,6 +1242,8 @@ export class FioriDriver implements Driver {
   private columnsJudged = new Map<string, ColumnSettings["keeps"]>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
+  /** While a person recording watches the tab: runs an action of the server's, the page told it is the server's (person.ts). */
+  private personAround: (<T>(run: () => Promise<T>) => Promise<T>) | undefined;
   /**
    * The launchpad's dirty flag was clear when the session first put input in the Web Dynpro app (wdaInput): a flag on
    * since then is the session's input alone, which leaving may discard.
@@ -1494,11 +1498,11 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
-  private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+  private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
     return this.phases.time("frames", () => this.framesNow());
   }
 
-  private async framesNow(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
+  private async framesNow(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
     /** Drawn frames of a Web Dynpro app in the launchpad: read and judged by the Web Dynpro driver. */
@@ -1536,8 +1540,7 @@ export class FioriDriver implements Driver {
       // Neither UI5, Web GUI nor Web Dynpro, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
       else if (!top && (kind === "" || kind === "silent") && (await frameShown(f))) unread.push(f);
     }
-    this.silentFrames = silent;
-    return { ui5, webgui: webguiFrames, webdynpro, unread };
+    return { ui5, webgui: webguiFrames, webdynpro, unread, silent };
   }
 
   // ---- idle
@@ -2228,7 +2231,9 @@ export class FioriDriver implements Driver {
       }
       return judged(assessAction(action, undefined), app);
     }
-    const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
+    // `silent`: the frames that did not answer this read, as it counted them; another read meanwhile (a person
+    // recording's watch, SAP-234) does not change it.
+    const { ui5, webgui: wf, webdynpro: wd, unread, silent } = await this.frames();
     // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules. A key its
     // reader does not place on a control it read is judged as in a frame this server does not read (`unreadFloor`).
     const wdf = await this.toWebdynpro(action, wd);
@@ -2267,7 +2272,7 @@ export class FioriDriver implements Driver {
     const [focused, ...alsoFocused] = here.flatMap((r) => (r.facts ? [r.facts] : []));
     const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
     const unreadFocus = action.do === "key" && (await focusIn(unread));
-    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, unreadFocus, language: here.find((r) => r.language)?.language };
+    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + silent, unreadFocus, language: here.find((r) => r.language)?.language };
     // A page of UI5 alone, with no Web GUI, Web Dynpro or unread frame: whether a draft is open decides what a refusal
     // says. Not read where no refusal can follow (writes on), nor where a frame missed focusFacts: it would not answer.
     const editing = async (a: Assessment): Promise<Assessment> =>
@@ -2481,7 +2486,8 @@ export class FioriDriver implements Driver {
     this.acting = { label: actionLabel(action), given: false, sent: 0 };
     return this.phases
       .time("act", async () => {
-        const said = await this.actNow(action);
+        // A person recording's listeners are told: this input is the server's (person.ts).
+        const said = this.personAround ? await this.personAround(() => this.actNow(action)) : await this.actNow(action);
         // An answer read from a tab that stopped answering meanwhile is not what SAP did (SAP-235).
         notFrozen(this.page);
         return said;
@@ -3345,6 +3351,90 @@ export class FioriDriver implements Driver {
 
   screenshot(): Promise<Buffer> {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
+  }
+
+  /**
+   * What a person does in this tab (person.ts): listeners in its UI5 frames note each click, pick and value, and the
+   * watch reads the screen after each. They send SAP nothing. A Web GUI or Web Dynpro app in the launchpad is not seen.
+   */
+  async watchPerson(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+    let skipped = false;
+    // Per frame, the document and the last note handed on: the page drops only those (a take that ran out of time loses none).
+    const acks = new WeakMap<Frame, { doc: string; n: number }>();
+    const none: PageNotes = { doc: "", events: [] };
+    const ask = (f: Frame, o: Parameters<typeof ui5PersonEvents>[0], ms = 5000) => this.quick(() => f.evaluate(ui5PersonEvents, o), ms, none).catch(() => none);
+    // Each frame is asked: the listeners go only where UI5 runs (ui5PersonEvents answers nothing elsewhere).
+    const frames = async () => {
+      const out: Frame[] = [];
+      for (const f of this.liveFrames()) {
+        if (f !== this.page.mainFrame() && (isWebguiUrl(f.url()) || isWebdynproUrl(f.url()))) {
+          if (!skipped && (await frameShown(f).catch(() => false))) skipped = true;
+        } else out.push(f);
+      }
+      return out;
+    };
+    // Actions of the server's running on the tab now (personAround).
+    let serving = 0;
+    // The frames are asked at once: one that does not answer holds the others up for its time-out only.
+    const take = async (op: "take" | "drain" | "stop"): Promise<PageEvent[]> => {
+      const all = await frames();
+      const got = await Promise.all(
+        all.map((f) => {
+          const ack = acks.get(f);
+          return ask(f, { op: op === "drain" ? "take" : op, ...(op === "drain" ? { commit: true as const } : {}), ...(ack ? { ack } : {}), ...(serving ? {} : { server: false as const }) });
+        }),
+      );
+      const out: PageEvent[] = [];
+      all.forEach((f, i) => {
+        const g = got[i];
+        if (!g?.doc) return;
+        const was = acks.get(f);
+        acks.set(f, { doc: g.doc, n: g.events.at(-1)?.n ?? (was?.doc === g.doc ? was.n : 0) });
+        out.push(...g.events);
+      });
+      return out;
+    };
+    // The server's own input to the tab, while the watch runs: the page is told, and notes none of it.
+    const mark = async (on: boolean) => {
+      await Promise.all((await frames()).map((f) => ask(f, { op: "server", on }, 2000)));
+    };
+    let watch: FioriPersonWatch | undefined;
+    this.personAround = async <T>(run: () => Promise<T>): Promise<T> => {
+      // What the person did before this action is handed on first, on its own screens. Any such step: the action was
+      // judged on the screen before it, and is not sent. (The wait for that step here let an Enter judged in a field
+      // press the Delete of the dialog the person opened meanwhile.)
+      if (await watch?.drain()) throw new NotRun("screen", PERSON_ACTED, await this.look({ compact: true }).catch(() => ""));
+      serving++;
+      try {
+        await mark(true);
+        return await run();
+      } finally {
+        await mark(false).catch(() => {});
+        serving--;
+        watch?.served();
+      }
+    };
+    watch = new FioriPersonWatch(
+      {
+        take,
+        end: () => {
+          this.personAround = undefined;
+        },
+        look: () => this.look({ compact: false }),
+        settle: () => this.idle().then(() => undefined),
+        rate: (action, facts, language) => assessAction(action, facts, language ? { language } : {}),
+        framesSkipped: () => skipped,
+      },
+      busy,
+      on,
+    );
+    try {
+      await watch.start();
+    } catch (e) {
+      this.personAround = undefined;
+      throw e;
+    }
+    return watch;
   }
 
   /** Nothing to release: the tab and the browser are the user's. */

@@ -25,11 +25,13 @@ function subject(
   vars: Record<string, string> = {},
 ): { name: string; actual?: string; relocated?: string; unknown?: string; missing?: string } {
   const what = c.check ?? c.from;
-  if (what === "status") return { name: "the status bar", actual: screen.status?.text ?? "" };
+  // Fiori has no status bar: what it says comes in a toast.
+  const bar = screen.surface === "fiori" ? "the toast" : "the status bar";
+  if (what === "status") return { name: bar, actual: screen.status?.text ?? "" };
   if (what === "title") return { name: "the window title", actual: screen.title ?? "" };
   if (what === "transaction") return { name: "the transaction", actual: screen.transaction ?? "" };
   if (what === "text") return { name: "the screen", actual: screen.text };
-  if (what === "statusType") return { name: "the status bar's message type", actual: screen.status?.type ?? "" };
+  if (what === "statusType") return { name: `${bar}'s message type`, actual: screen.status?.type ?? "" };
   const id = c.id ?? "";
   const name = `${c.label ? `"${c.label}" ` : ""}(${id})`;
   // Fiori, an id UI5 numbers anew on each load: the control of the recorded class and label, never another one the number names now.

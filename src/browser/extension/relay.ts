@@ -118,8 +118,11 @@ export interface RecordingState {
   session?: string;
 }
 
-/** The requests from the extension this relay answers, said in `hello`: an extension asks an older relay for none. */
-const PANEL_REQUESTS = ["record"];
+/**
+ * The requests from the extension this relay answers, said in `hello`: an extension asks an older relay for none.
+ * "record-fiori": its "record" starts in a Fiori tab too.
+ */
+const PANEL_REQUESTS = ["record", "record-fiori"];
 
 /** A logon waits for SAP's logon page, then for SAP's answer. */
 const LOGON_TIMEOUT_MS = 150_000;
