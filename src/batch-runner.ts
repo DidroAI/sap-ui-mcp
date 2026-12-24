@@ -17,7 +17,7 @@ import type { Views } from "./core/views.js";
 import { refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
 import type { Recorder } from "./record/recorder.js";
-import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import { newMessage, type ParsedScreen, parseScreen, savedMessage, statusText, stillWorking } from "./record/screen.js";
 import { codeOf } from "./sdk/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
@@ -581,7 +581,18 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         }
       }
       const after = parseScreen(view);
-      led = j.assessment.risk !== "commit" && submits(acting, driver.stayedInPage?.() === true) && !mayGoOn(recorded.note) && !samePlace(before, after);
+      // SAP's own message after a step rated no write: on its line when more steps follow, so that no later message hides
+      // it; one that says SAP saved stops the batch as a write does. SAP-256 (0.9.0 final check, FIN-01 SAP GUI): the
+      // Enter that acknowledged a Save's warning posted, the next step's "E: Enter valid date" replaced "S: Document … was
+      // posted", and the agent posted again.
+      const own = j.assessment.risk !== "commit" ? newMessage(before.status, after.status) : undefined;
+      const saved = own && savedMessage(before.status, own);
+      if (own && steps[i + 1] && !lines[lines.length - 1]?.includes(own.text)) lines[lines.length - 1] += ` (SAP said "${statusText(own)}")`;
+      if (saved && steps[i + 1]) {
+        end = { why: "write", text: `after action ${n}: SAP says it saved ("${statusText(saved)}"), and a batch stops after a write. Read SAP's message and the screen first; send the write again only if SAP says nothing was saved`, error: false, next: n + 1 };
+        break;
+      }
+      led = !saved && j.assessment.risk !== "commit" && submits(acting, driver.stayedInPage?.() === true) && !mayGoOn(recorded.note) && !samePlace(before, after);
       // A table this action moved and the agent did not (SAP's Position, an Enter): where it begins now, on the step's
       // line, as later steps that name its rows are checked against it (movedRow).
       for (const [t, top] of tableTops(view)) {

@@ -21,9 +21,10 @@ const TITLES = 2;
 /**
  * A report: its selection screen, and after F8 its list of `lines` lines, PAGE on the screen. A double-click on a
  * line opens its document; Delete acts on the line the cursor is on. `failAtScroll`: SAP GUI moves the list at that
- * scroll and the host's answer does not come (a timeout, a host another session's step killed).
+ * scroll and the host's answer does not come (a timeout, a host another session's step killed). `status`: the list's
+ * message in place of "N items displayed".
  */
-function world(lines: number, o: { failAtScroll?: number; write?: string } = {}) {
+function world(lines: number, o: { failAtScroll?: number; write?: string; status?: string } = {}) {
   const s = { on: "selection" as "selection" | "list" | "document", pos: 0, scrolls: 0, cursor: "", opened: "", deleted: [] as string[] };
   const log: string[] = [];
   const selection = (): Screen => ({
@@ -63,7 +64,7 @@ function world(lines: number, o: { failAtScroll?: number; write?: string } = {})
       const n = s.pos + r;
       cs.push(ctl(`${AREA}/lbl[1,${TITLES + r}]`, "GuiLabel", `M-${String(n).padStart(3, "0")}`), ctl(`${AREA}/lbl[12,${TITLES + r}]`, "GuiLabel", String((n + 1) * 10)));
     }
-    cs.push(ctl("wnd[0]/sbar", "GuiStatusbar", s.deleted.length ? `${s.deleted.at(-1)} deleted` : `${lines} items displayed`, { messageType: "S" }));
+    cs.push(ctl("wnd[0]/sbar", "GuiStatusbar", s.deleted.length ? `${s.deleted.at(-1)} deleted` : (o.status ?? `${lines} items displayed`), { messageType: "S" }));
     return { transaction: "ZSTK", program: "SAPMSSY0", screen: "0120", system: "XYZ", client: "100", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Stock list", controls: cs }] };
   };
   const document = (): Screen => ({
@@ -166,6 +167,21 @@ describe("SAP GUI scripting: F8 on a selection screen answers the report's list 
     const again = await call("sap_look", {});
     expect(items(again.text).length).toBe(6);
     await close();
+  });
+
+  test("SAP-256: a list whose message says SAP saved (a report that posts) is not read: its scrolls could hide that message", async () => {
+    for (const batch of [false, true]) {
+      const w = world(20, { status: "Material document 4900000123 posted" });
+      const { call, close } = await serverOn(w);
+      await call("sap_look", {});
+      w.log.length = 0;
+      const r = await call("sap_act", batch ? { actions: [{ do: "set", id: "ctxtZPLANT", value: "1000" }, { do: "key", key: "F8" }] } : { do: "key", key: "F8" });
+      expect(r.error).toBe(false);
+      expect(w.log.filter((o) => o.startsWith("act:"))).toEqual(batch ? ["act:set", "act:key"] : ["act:key"]);
+      expect(items(r.text)).toHaveLength(6);
+      expect(r.text).toContain("sbar  status  S: Material document 4900000123 posted");
+      await close();
+    }
   });
 
   test('the answer says which of its rows "row" in an action takes (those on the screen), and the way it names for the others works', async () => {

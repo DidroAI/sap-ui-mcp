@@ -56,7 +56,7 @@ through `okcode`; logging off only with `SAP_ALLOW_LOGOFF=on`; never saving
 and logging off in one step; the ABAP Debugger rules
 ([below](#rules-by-surface)); and a write goes only to the screen the agent
 saw ([below](#a-write-goes-only-to-the-screen-the-agent-saw)). A batch stops
-after a write and at SAP's error messages, and a write after its first one
+after a write, after a step SAP says saved, and at SAP's error messages, and a write after its first one
 does not run on a screen the agent has not seen in the batch
 ([Several actions in one call](../reference/tools.md#several-actions-in-one-call)).
 
@@ -657,9 +657,11 @@ Discard, is also marked "may write": the server keeps the draft change at
 once, even where the guard lets it run with writes off (a draft you opened
 when the agent handed Edit over to you). So is a change or Cancel on a
 Fiori object page open for edit that shows no draft (an app that names the
-object by its number): the server may keep it there too. The test runner
-and replay count all of these as "may have written". Refusals are left out:
-they never reached SAP.
+object by its number): the server may keep it there too. An action the
+guard rated no write that SAP answered with a message that says it saved
+(the Enter that accepts a Save's warning posts the document) is marked
+`(SAP says saved)`. The test runner and replay count all of these as "may
+have written". Refusals are left out: they never reached SAP.
 
 It is one file per day (`2026-12-05.jsonl`) in your local state folder
 (`ledger --path` prints it), never sent anywhere. It holds the values that

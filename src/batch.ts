@@ -24,6 +24,9 @@
  *   after it, and no later step runs, so no later message can hide that a write happened (batch-runner.ts `runBatch`).
  *   Not a step that is a write only because nothing says it is safe (core/guard.ts `merelyUnknown`) when SAP
  *   showed no message and no new popup after it (`shownAfter`), and it stayed on its screen.
+ * - SAP's message after a step says it saved (record/screen.ts `savedMessage`), whatever the guard rated the step:
+ *   as after a write (the Enter that accepts a Save's warning posts, SAP-256). Any other new success or
+ *   information message is kept on the step's line, and the batch goes on.
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
