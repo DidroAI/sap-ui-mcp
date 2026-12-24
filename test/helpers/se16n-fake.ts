@@ -3,6 +3,11 @@
  * control of 8 rows on the screen, one row per field of the table), and its result (Number of hits and a grid with every
  * column). The views follow the Web GUI reader's format; the guard's rating is the real one of Web GUI (webgui/assess.ts)
  * on the view, unless a test gives its own. Tables and values are synthetic.
+ *
+ * As SE16N does live (0.9.0 final check, 2026-12-24): a search with no hit stays on the selection screen with
+ * E "No values found"; a From value with a To value is a range; a date field takes a date in the user's format only (no
+ * pattern, no operator) and F8 answers anything else with E "Invalid date format; enter the date in the format ...".
+ * After an E message every field of the screen is closed for input, until SE16N starts again (/nSE16N).
  */
 import { compact, controlBlock } from "../../src/core/compact.js";
 import { readRows } from "../../src/core/rows.js";
@@ -17,7 +22,40 @@ export interface FakeTable {
   /** Technical names, the client first. */
   fields: string[];
   texts: string[];
+  /** Rows by field; a date field's value as SAP keeps it, YYYYMMDD. */
   rows: Record<string, string>[];
+  /** The fields that hold dates (DATS): typed and shown in the user's format. */
+  dates?: string[];
+}
+
+/** A synthetic delivery table: `n` rows, one a day from 2024-05-20, sold-to parties CUST01 to CUST03. */
+export function deliveries(n: number): FakeTable {
+  const day = (i: number) => new Date(Date.UTC(2024, 4, 20 + i)).toISOString().slice(0, 10).replace(/-/g, "");
+  return {
+    fields: ["MANDT", "VBELN", "ERDAT", "KUNAG", "LFART", "LIFSK", "GLTRP"],
+    texts: ["Client", "Delivery", "Created On", "Sold-To Party", "Delivery Type", "Delivery Block", "Finish Date"],
+    // GLTRP holds a date though its name does not say so.
+    dates: ["ERDAT", "GLTRP"],
+    rows: Array.from({ length: n }, (_, i) => ({ MANDT: "100", VBELN: String(80000100 + i), ERDAT: day(i), KUNAG: `CUST0${(i % 3) + 1}`, LFART: "LF", LIFSK: i % 7 === 3 ? "01" : "", GLTRP: day(i) })),
+  };
+}
+
+/** A date YYYYMMDD in `format` ("MM/DD/YYYY", "DD.MM.YYYY", "YYYY-MM-DD"). */
+export function inFormat(ymd: string, format: string): string {
+  return format.replace("YYYY", ymd.slice(0, 4)).replace("MM", ymd.slice(4, 6)).replace("DD", ymd.slice(6, 8));
+}
+
+/** A date typed in `format`, as YYYYMMDD; undefined when it is none (a pattern, an operator, another format). */
+function fromFormat(typed: string, format: string): string | undefined {
+  // Every character of the format literal but its three parts, each a group.
+  const parts: Record<string, string> = { YYYY: "(?<y>\\d{4})", MM: "(?<m>\\d{2})", DD: "(?<d>\\d{2})" };
+  const re = new RegExp(`^${format.split(/(YYYY|MM|DD)/).map((p) => parts[p] ?? p.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("")}$`);
+  const g = re.exec(typed.trim())?.groups;
+  if (!g) return undefined;
+  const ymd = `${g.y}${g.m}${g.d}`;
+  const t = new Date(0);
+  t.setUTCFullYear(Number(g.y), Number(g.m) - 1, Number(g.d));
+  return t.getUTCFullYear() === Number(g.y) && t.getUTCMonth() === Number(g.m) - 1 && t.getUTCDate() === Number(g.d) ? ymd : undefined;
 }
 
 /** A synthetic company-code table: `n` rows, every fifth in country US. */
@@ -41,7 +79,16 @@ export class FakeSe16n implements Surface {
   tab = "";
   loaded = false;
   low = new Map<string, string>();
+  high = new Map<string, string>();
   max = "500";
+  /** The user's date format (SU3), in which date fields are typed and shown. */
+  dateFormat = "MM/DD/YYYY";
+  /** What F8 says when nothing matches: live SAP says E "No values found". */
+  noHit = "E: No values found";
+  /** An E message closed every field (as SAP does after an E outside a field check). */
+  closed = false;
+  /** Each F8's filters as typed: field, From and To. */
+  f8s: [string, string, string][][] = [];
   status = "";
   /** The field list's first row on the screen, and the rows it shows. */
   first = 0;
@@ -92,7 +139,7 @@ export class FakeSe16n implements Surface {
           out.push(
             `${LIST}/txtGS_SELFIELDS-SCRTEXT_M[0,${r}]  field  Fld name = "${d.texts[this.first + r]}"  (read-only)`,
             `${LIST}/ctxtGS_SELFIELDS-LOW[2,${r}]  field  Fr.Value = "${this.low.get(f) ?? ""}"  (edit)`,
-            `${LIST}/ctxtGS_SELFIELDS-HIGH[3,${r}]  field  To value = ""  (edit)`,
+            `${LIST}/ctxtGS_SELFIELDS-HIGH[3,${r}]  field  To value = "${this.high.get(f) ?? ""}"  (edit)`,
             `${LIST}/txtGS_SELFIELDS-FIELDNAME[6,${r}]  field  Technical name = "${f}"  (read-only)`,
           );
         }
@@ -106,7 +153,7 @@ export class FakeSe16n implements Surface {
         `wnd[0]/usr/txtGD-TAB  field  Search in Table = "${this.tab}"  (read-only)`,
         `wnd[0]/usr/txtGD-NUMBER  field  Number of hits = "${this.hits.length}"  (read-only)`,
         `${GRID}  grid  ${this.hits.length} rows; rows can be selected; columns: ${d.fields.map((f, i) => `${f}=${d.texts[i]}`).join(" | ")}`,
-        ...this.hits.map((r, i) => `  row ${i}: ${d.fields.map((f) => r[f] ?? "").join(" | ")}`),
+        ...this.hits.map((r, i) => `  row ${i}: ${d.fields.map((f) => (d.dates?.includes(f) && r[f] ? inFormat(r[f] as string, this.dateFormat) : (r[f] ?? ""))).join(" | ")}`),
       );
     }
     if (this.status) out.push(`wnd[0]/sbar  status  ${this.status}`);
@@ -139,11 +186,13 @@ export class FakeSe16n implements Surface {
     if (a.do === "okcode") {
       const t = /^\/n(\S*)$/i.exec(String(a.value))?.[1]?.toUpperCase() ?? "";
       this.status = "";
+      this.closed = false;
       if (t === "SE16N") {
         this.screen = "sel";
         this.transaction = "SE16N";
         this.loaded = false;
         this.low.clear();
+        this.high.clear();
         this.max = "500";
         this.first = 0;
       } else {
@@ -152,6 +201,7 @@ export class FakeSe16n implements Surface {
       }
       return `okcode ${a.value}`;
     }
+    if (this.screen === "sel" && a.do === "set" && this.closed) throw new ActionError(`${String(a.id)} is read-only`);
     if (this.screen === "sel" && a.do === "set" && /GD-TAB$/.test(String(a.id))) {
       this.tab = String(a.value ?? "");
       return "set table";
@@ -160,15 +210,16 @@ export class FakeSe16n implements Surface {
       this.max = String(a.value ?? "");
       return "set max";
     }
-    if (this.screen === "sel" && a.do === "set" && /SE16NSELFIELDS_TC$/.test(String(a.id)) && typeof a.row === "number" && String(a.col).toUpperCase() === "LOW") {
+    if (this.screen === "sel" && a.do === "set" && /SE16NSELFIELDS_TC$/.test(String(a.id)) && typeof a.row === "number" && ["LOW", "HIGH"].includes(String(a.col).toUpperCase())) {
       const f = this.def()?.fields[a.row];
       if (!f) throw new ActionError(`row ${a.row}: no such row`);
-      this.low.set(f, String(a.value ?? ""));
+      (String(a.col).toUpperCase() === "LOW" ? this.low : this.high).set(f, String(a.value ?? ""));
       return `set row ${a.row}`;
     }
     if (this.screen === "sel" && (key === "0" || key === "Enter")) {
       this.loaded = !!this.def();
       this.status = this.loaded ? "" : `E: Table ${this.tab} is not in the ABAP Dictionary`;
+      this.closed = !this.loaded;
       return "key Enter";
     }
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded && this.busyAfterF8) {
@@ -177,11 +228,31 @@ export class FakeSe16n implements Surface {
     }
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded) {
       const d = this.def() as FakeTable;
+      const fields = [...new Set([...this.low.keys(), ...this.high.keys()])].filter((f) => this.low.get(f) || this.high.get(f));
+      this.f8s.push(fields.map((f) => [f, this.low.get(f) ?? "", this.high.get(f) ?? ""]));
+      // A date field takes a date in the user's format, and nothing else (no "*", no ">=").
+      for (const f of fields.filter((x) => d.dates?.includes(x)))
+        for (const typed of [this.low.get(f), this.high.get(f)])
+          if (typed && !fromFormat(typed, this.dateFormat)) {
+            this.status = `E: Invalid date format; enter the date in the format ${this.dateFormat}`;
+            this.closed = true;
+            return "key F8";
+          }
+      const internal = (f: string, typed: string) => (d.dates?.includes(f) ? (fromFormat(typed, this.dateFormat) as string) : typed);
       const match = (v: string, want: string) => (want.includes("*") ? new RegExp(`^${want.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(v) : v === want);
-      const all = d.rows.filter((r) => [...this.low].every(([f, want]) => !want || match(r[f] ?? "", want)));
+      const all = d.rows.filter((r) =>
+        fields.every((f) => {
+          const low = this.low.get(f) ?? "";
+          const high = this.high.get(f) ?? "";
+          const v = r[f] ?? "";
+          if (high) return v >= internal(f, low) && v <= internal(f, high);
+          return match(v, internal(f, low));
+        }),
+      );
       this.hits = all.slice(0, Number(this.max) || 500);
       if (!this.hits.length) {
-        this.status = "S: No values found";
+        this.status = this.noHit;
+        this.closed = this.noHit.startsWith("E:");
         return "key F8";
       }
       this.screen = "result";

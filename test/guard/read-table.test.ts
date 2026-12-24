@@ -55,9 +55,11 @@ const WEB = [
   `${LIST}  table  rows 2 (visible 8) "Selection Criteria"; columns: Fld name | Option | Fr.Value | To value | More | Output | Technical name`,
   `${LIST}/txtGS_SELFIELDS-SCRTEXT_M[0,0]  field  Fld name = "Company Code"  (read-only)`,
   `${LIST}/ctxtGS_SELFIELDS-LOW[2,0]  field  Fr.Value = ""  (edit)`,
+  `${LIST}/ctxtGS_SELFIELDS-HIGH[3,0]  field  To value = ""  (edit)`,
   `${LIST}/txtGS_SELFIELDS-FIELDNAME[6,0]  field  Technical name = "BUKRS"  (read-only)`,
   `${LIST}/txtGS_SELFIELDS-SCRTEXT_M[0,1]  field  Fld name = "Country"  (read-only)`,
   `${LIST}/ctxtGS_SELFIELDS-LOW[2,1]  field  Fr.Value = ""  (edit)`,
+  `${LIST}/ctxtGS_SELFIELDS-HIGH[3,1]  field  To value = ""  (edit)`,
   `${LIST}/txtGS_SELFIELDS-FIELDNAME[6,1]  field  Technical name = "LAND1"  (read-only)`,
 ];
 
@@ -65,12 +67,13 @@ const WEB = [
 const GUI_HOME = mainScreen("SMEN", "SAP Easy Access", [{ id: "wnd[0]/tbar[0]/okcd", type: "GuiOkCodeField", name: "okcd" } as Control, tipButton("wnd[0]/tbar[0]/btn[3]", "Back   (F3)")], { program: "SAPLSMTR_NAVIGATION" });
 const WEB_HOME = ["TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 100  SYSTEM XYZ (100)  USER U", 'WINDOW wnd[0]  "SAP Easy Access"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back (F3)"];
 
-/** The steps of a readTable of T001 where LAND1 = US, in order. */
+/** The steps of a readTable of T001 where LAND1 = US (or LAND1 = "US..ZZ", a range), in order. */
 const STEPS: [string, Action][] = [
   ["the table's name", { do: "set", id: "wnd[0]/usr/ctxtGD-TAB", value: "T001" }],
   ["Enter, which loads the field list", { do: "key", key: "Enter" }],
   ["the maximum of hits", { do: "set", id: "wnd[0]/usr/txtGD-MAX_LINES", value: "201" }],
   ["a filter in its field's row", { do: "set", id: LIST, row: 1, col: "LOW", value: "US" }],
+  ["a range's To value in the same row (SAP-255: dates and From..To)", { do: "set", id: LIST, row: 1, col: "HIGH", value: "ZZ" }],
   ["F8 (Online)", { do: "key", key: "F8" }],
 ];
 

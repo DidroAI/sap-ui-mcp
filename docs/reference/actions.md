@@ -92,8 +92,13 @@ the screen after the step before it, and the guard does not judge it.
 
 `{"do":"readTable"}` is not one of the verbs either: the server runs the
 steps a person runs in SE16N, each as an action of its own, and answers
-with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
-(scripting) and Web GUI only.
+with the rows. It is sent alone: alone in `actions` it runs the same, and
+beside `newSession` it reads in the new session. Up to 5 readTables in
+`actions` run one after another in the one call, each answer whole; one
+that stops, or whose rows go on (its call that reads on reads the screen it
+left), ends the call, and the others are given as the calls to send next.
+One among other steps is refused with the exact calls to send. SAP GUI for
+Windows (scripting) and Web GUI only.
 
 ```json
 {"do": "readTable", "table": "T001", "where": {"LAND1": "US"}, "cols": "BUKRS,BUTXT"}
@@ -101,8 +106,8 @@ with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
 
 | Field | Meaning |
 | --- | --- |
-| `table` | the table's name in the ABAP Dictionary |
-| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too. An empty value is refused: SE16N reads it as no filter. So is a value under 3 characters, or a unit, of a field `SAP_MASK_FIELDS` lists: SE16N's field list would show it |
+| `table` | the table's name in the ABAP Dictionary; `value` or `id` is taken for it |
+| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too, and `key` for `where`. `"A..B"` is a range (From and To). On a date, `">=2024-06-01"`, `">"`, `"<="`, `"<"` are ranges to the last or first day and `"*2024"` is the year; dates are typed in the user's date format. SE16N takes no other operator, and none on a field that holds no date: refused, as no bound can be made up for it (send both ends, `"From..To"`). An empty value is refused: SE16N reads it as no filter. So is a value under 3 characters, or a unit, of a field `SAP_MASK_FIELDS` lists: SE16N's field list would show it |
 | `cols` | optional: the columns to read, as `sap_look` takes them; `columns` and a list are taken too. Default `"*"`, every column |
 
 The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits
@@ -115,13 +120,21 @@ guard rates as a possible write is not run, whatever `SAP_WRITE` says, and
 the run stops there. Your own SAP authorizations apply, as in SE16N by hand.
 
 The answer's first line says how many rows matched (SE16N's Number of
-hits): `readTable T001 (SE16N, where LAND1): 3 rows match.`, or
-`more than 200 rows match; rows 0 to 199 are read`. Every column of 200
-rows is cut at 30,000 characters, with the call that reads on. A field
-SE16N does not list, a table it does not take, SAP still working after
-the wait, or a step that did not run stops the run: the answer says why
-and shows the screen. The session stays
-on SE16N's list.
+hits) and the filters as typed: `readTable T001 (SE16N, where LAND1=US): 3 rows match.`,
+`0 rows match.` when SE16N found none ("No values found" is an answer,
+not an error), or `more than 200 rows match; rows 0 to 199 are read`. Every
+column of 200 rows is cut at 30,000 characters, with the call that reads
+on. Dates are typed in the user's date format: the one SAP took before in
+this logon, else the one the agent wrote, else ISO; when SAP answers that a
+date is typed wrong it names its format, and the run starts once more with
+the dates in it (each step judged again). A value written as a date
+(`"2024-06-01"`) is then typed as one in any field; a bare number
+(`"20240601"`, a year `"2024"` in a field named as a date) only when it is
+the only value that can be one, as `"1000"` or `"80000112"` may be a plant or
+a document. A date SAP still does not take,
+a field SE16N does not list, a table it does not take, SAP still working
+after the wait, or a step that did not run stops the run: the answer says
+why and shows the screen. The session stays on SE16N's list.
 
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
