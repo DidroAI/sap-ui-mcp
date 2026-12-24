@@ -250,6 +250,7 @@ export interface LookOptions {
 /**
  * A whole read of the screen a driver took before, given to the judge of an action with no new read (Driver.recall).
  * `view`: its compact view. Whose read it is, and the read itself, are the driver's.
+ * @experimental
  */
 export interface Recalled {
   readonly view: string;
@@ -446,6 +447,7 @@ export class ActionError extends Error {
 /**
  * The screen is not the read an action was judged on (Driver.recall), or that read is not the last one any more.
  * Nothing was sent. The server judges the action again on a new read; the message is for a caller that does not.
+ * @experimental
  */
 export class NotAsRecalled extends ActionError {
   override name = "NotAsRecalled";
