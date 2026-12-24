@@ -24,7 +24,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ODataAnswer, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, NotRun, ObjectNotShown, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ODataAnswer, type ObservedStep, type PersonWatcher, type Risk, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -32,7 +32,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputNotPerformed, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
-import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
+import { type AddressObject, addressObject, type DeepLink, otherObject, ui5DeepLink, ui5FilterList, ui5Landed, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
@@ -878,6 +878,33 @@ const withoutKey = (action: Action): Action => {
 const wdaKeyNote = (action: Action): string =>
   action.key === undefined ? "" : ` (key ${keyText(action.key as string | Record<string, string>)} not used: a Web Dynpro app opens at its first screen; enter the key in its field)`;
 
+/** What the page shows after an open of an object's address (deeplink.ts ui5Landed). */
+type Landed = ReturnType<typeof ui5Landed>;
+
+/**
+ * After an open of an object's address (`asked`), what the answer says when the page does not show that object:
+ * SAP's message page (ObjectNotShown: "The requested data was not found.", which an address without the keys the app
+ * needs also gets), or another object (ActionError); undefined when it shows that object, or a page of another kind.
+ * The agent is not to read SAP's message as a fact about the object (SAP-256), unless the app's service said it
+ * (`link`, ui5DeepLink: none of that key). An open judged navigation changes nothing, and the answer says so; one judged
+ * a write (`mayWrite`, writes on) does not, and the object's own draft is where it lands. `byKey`: open with "key" is
+ * offered, unless the app was asked for the object's route (`link`) or that open was the key's.
+ */
+function missedAnswer(said: string, seen: Landed, asked: AddressObject, o: { mayWrite: boolean; link?: DeepLink; byKey?: boolean }): ActionError | undefined {
+  const unchanged = o.mayWrite ? "" : "; nothing was changed";
+  if (seen.message !== undefined) {
+    const head = `${said}: SAP shows "${seen.message.slice(0, 120)}" instead of the object, so it is not open${unchanged}.`;
+    const why = o.link && "why" in o.link ? o.link : undefined;
+    const upper = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+    if (why?.sure) return new ObjectNotShown(`${head} ${upper(why.why)}${/^there is no /.test(why.why) ? "." : "; open it from the app's list."}`);
+    if (o.link) return new ObjectNotShown(`${head} That does not mean the object is missing.`);
+    const keyed = o.byKey !== false && asked.objects === 1 && asked.key !== undefined && intentOf(asked.intent) ? `by its key, ${JSON.stringify({ do: "open", app: asked.intent, key: asked.key })}, or ` : "";
+    return new ObjectNotShown(`${head} That does not mean the object is missing: open it ${keyed}from the app's list.`);
+  }
+  const other = seen.path ? otherObject(asked, seen.path, o.mayWrite) : undefined;
+  return other ? new ActionError(`${said}: the page shows ${other.shown}, not ${other.asked}, so the object asked for is not open${unchanged}.`) : undefined;
+}
+
 /**
  * The answer to Back (or the launchpad's back or home button) on an app with unsaved input: nothing was left, and the
  * user decides. `dialogs`: the launchpad's question, which came and was answered Cancel.
@@ -1241,6 +1268,8 @@ export class FioriDriver implements Driver {
    * the act presses the OK of a table that saves its settings at once only when the guard was told so (showColumns).
    */
   private columnsJudged = new Map<string, ColumnSettings["keeps"]>();
+  /** The risk each open was judged at (assessNow), by its app as written and as judged; read once by its act (openMayWrite). */
+  private openJudged = new Map<string, Risk>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
   /** While a person recording watches the tab: runs an action of the server's, the page told it is the server's (person.ts). */
@@ -2119,6 +2148,11 @@ export class FioriDriver implements Driver {
     await this.refuseLogon();
     const a = await this.assessHere(action, options);
     const judged = action.do === "open" ? a : await this.refuseUnsureStart(a);
+    if (action.do === "open") {
+      // A batch judges its later steps too before it acts: a few are kept, the oldest dropped.
+      for (const app of [action.app, judged.app]) if (typeof app === "string") this.openJudged.set(app, judged.risk);
+      for (const old of [...this.openJudged.keys()].slice(0, Math.max(0, this.openJudged.size - 16))) this.openJudged.delete(old);
+    }
     // A tab that stopped answering while it was read: nothing is judged on what could not be read there (SAP-235).
     notFrozen(this.page);
     return judged;
@@ -3085,11 +3119,18 @@ export class FioriDriver implements Driver {
   /** Opens a launchpad app by its intent: the launchpad's own hash, on the page the tab is on. */
   private async open(action: Action): Promise<string> {
     const wda = await this.startWda(action);
-    const app = wda ?? intentOf(action.app);
+    const asked = wda ?? intentOf(action.app);
     // "config" opens a Web Dynpro app's configuration: here only in the Shell-startWDA intent judged with it (asJudged).
     const conf = typeof action.config === "string" ? `&sap-ui2-wd-conf-id=${action.config.trim().toUpperCase()}` : undefined;
-    if (!wda && conf !== undefined && !(app && /^#?Shell-startWDA\?/i.test(app) && app.toUpperCase().endsWith(conf.toUpperCase()))) throw new ActionError(CONFIG_HELP);
-    if (!app) throw new ActionError(OPEN_HELP);
+    if (!wda && conf !== undefined && !(asked && /^#?Shell-startWDA\?/i.test(asked) && asked.toUpperCase().endsWith(conf.toUpperCase()))) throw new ActionError(CONFIG_HELP);
+    if (!asked) throw new ActionError(OPEN_HELP);
+    const app = asked;
+    const key = action.key;
+    // The open may write (judged so: edit mode, a function code, a target mapping that starts the app writing; it runs
+    // with writes on only): its answer never says that nothing was changed, and the object's draft is where it lands.
+    const mayWrite = this.openMayWrite(action, asked);
+    // The object an address names, if any: where the open lands is checked (openedAddress).
+    const object = !wda && key === undefined ? addressObject(asked) : undefined;
     // A browser dialog the open raised blocks the page, and every read of it, until it is answered: "Invalid
     // transaction code" for a word Shell-startGUI took for a transaction (0.7.2 release check: two runs hung 900 s).
     // Dismissed (OK of an alert, Cancel of a question: nothing is left or confirmed) and said.
@@ -3113,7 +3154,18 @@ export class FioriDriver implements Driver {
         const said = await this.openFresh(app, dialogs, dialogSeen, late);
         if (said === undefined) return await this.afterDialog(action, app, dialogs.filter(Boolean));
         const wdaApp = /^#?Shell-startWDA\?/i.test(app);
-        return action.key !== undefined && !wdaApp ? await this.openObject(app, action.key as string | Record<string, string>) : `${said}${wdaApp ? wdaKeyNote(action) : ""}`;
+        if (key !== undefined && !wdaApp) return await this.openObject(app, key as string | Record<string, string>, mayWrite);
+        const reopened = object && !wdaApp ? await this.openedAddress(asked, object, mayWrite) : undefined;
+        return reopened ?? `${said}${wdaApp ? wdaKeyNote(action) : ""}`;
+      }
+      // The PAGE line's address of an object (no draft keys, SAP-256), its app on screen: the object's route read from
+      // the app first, and opened alone when the app needs the draft keys the address leaves out.
+      if (object && this.reopens(object, mayWrite)) {
+        const link = await this.quick(() => this.page.mainFrame().evaluate(ui5DeepLink, { intent: object.intent, key: object.key as string | Record<string, string>, set: object.set }), 20_000, { wait: true } as DeepLink);
+        if ("route" in link && /\bIsActiveEntity=/.test(link.route)) {
+          const r = await this.openRoute(object.intent, link, mayWrite);
+          if ("said" in r) return r.said;
+        }
       }
       const before = await this.quick(() => this.page.mainFrame().evaluate(ui5CurrentApp).catch((): CurrentApp | undefined => undefined), 3000, undefined);
       // The launchpad's own open, within the action's wait: one that does not answer may still run (TabFrozen says so).
@@ -3179,7 +3231,11 @@ export class FioriDriver implements Driver {
       if (r === "OK" || again || reloaded !== undefined) this.wdaInput = this.wdaOwnOnly = false;
       // A Web Dynpro app opens at its first screen: a key the agent gave with its name is said as not used (SAP-176).
       const at = /^#?Shell-startWDA\?/i.test(app) ? `${app}${wdaKeyNote(action)}` : app;
-      if (action.key !== undefined && at === app) return await this.openObject(app, action.key as string | Record<string, string>);
+      if (key !== undefined && at === app) return await this.openObject(app, key as string | Record<string, string>, mayWrite);
+      // An object's address: the page shows that object, else the answer says what it shows instead (thrown: a batch
+      // stops here, before an action meant for that object acts on another).
+      const reopened = object && (r !== "SAME" || reloaded !== undefined) && !again ? await this.openedAddress(at, object, mayWrite) : undefined;
+      if (reopened !== undefined) return reopened;
       if (reloaded !== undefined) return `open ${at}: the launchpad did not open it and stayed where it was (it opens no app after a failed start), so the tab was reloaded at its address; ${reloaded}`;
       if (again) return `open ${at}: the app was already on screen, so it was started again at its first screen (by way of the launchpad home); ${note}`;
       if (kept !== undefined && r === "SAME") return `open ${at}: this app is already on screen, and was not started again: ${kept}; ${note}`;
@@ -3245,34 +3301,18 @@ export class FioriDriver implements Driver {
   /**
    * After open with a key: the object's page, its route read from the app (ui5DeepLink), in display mode; else
    * the app's list filtered by the key (ui5FilterList). The address opened is judged again first: only navigation
-   * runs, never one that carries a function code or opens edit mode.
+   * runs, never one that carries a function code or opens edit mode. `mayWrite`: the open was judged a write (a target
+   * mapping that starts the app in edit mode): the answer does not say "display", nor that nothing was changed.
    */
-  private async openObject(app: string, key: string | Record<string, string>): Promise<string> {
+  private async openObject(app: string, key: string | Record<string, string>, mayWrite = false): Promise<string> {
     const top = this.page.mainFrame();
-    const until = Date.now() + this.keyWaitMs.start;
-    let link: DeepLink = { wait: true };
-    while ("wait" in link && Date.now() < until) {
-      link = await this.quick(() => top.evaluate(ui5DeepLink, { intent: app, key }), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
-      if ("wait" in link) await this.page.waitForTimeout(500);
-    }
+    const link = await this.deepLink({ intent: app, key });
     const given = keyText(key);
     let why = "wait" in link ? "the app did not start within 20 s" : "why" in link ? link.why : "";
     if ("route" in link) {
-      const hash = `${app}&/${link.route}`;
-      const judged = intentOf(hash) ? assessAction({ do: "open", app: hash }, undefined) : undefined;
-      if (judged?.risk === "navigate") {
-        // Within the action's wait: an open that does not answer may still run (TabFrozen says so).
-        const r = await this.give(top, () => top.evaluate(ui5Open, hash)).catch(unlessFrozen("NOANSWER" as const));
-        if (r === "OK" || r === "SAME") {
-          // The page is idle before its object has come (OData V4 loads it after): waited for, up to 10 s.
-          const by = Date.now() + 10_000;
-          let note = await this.idle();
-          while (Date.now() < by && !(await this.quick(() => top.evaluate(ui5ObjectShown, link.set), 3000, true))) await this.page.waitForTimeout(300);
-          if (Date.now() < by) note = await this.idle();
-          return `open ${app}, ${link.set} ${link.keys} (display); ${note}`;
-        }
-        why = "the launchpad could not take the open";
-      } else why = `its address was not opened (${judged?.reason ?? "no intent"})`;
+      const r = await this.openRoute(app, link, mayWrite);
+      if ("said" in r) return r.said;
+      why = r.why;
     }
     // An app in a frame of its own (a transaction, Web Dynpro): no list here to filter.
     if ("framed" in link) return `open ${app}; key ${given} not used (${why}); ${await this.idle()}`;
@@ -3290,6 +3330,92 @@ export class FioriDriver implements Driver {
     if ("done" in f) return `open ${app}; no page for key ${given} (${why}): ${f.done}; ${await this.idle()}`;
     const fail = "why" in f ? f.why : "the app shows no filter bar";
     return `open ${app}; key ${given} not used (${why}; ${fail}): filter the list yourself; ${await this.idle()}`;
+  }
+
+  /** The object page route of a key in the app of `req.intent` (ui5DeepLink), once the app has started (at most keyWaitMs.start). */
+  private async deepLink(req: { intent: string; key: string | Record<string, string>; set?: string }): Promise<DeepLink> {
+    const top = this.page.mainFrame();
+    const until = Date.now() + this.keyWaitMs.start;
+    let link: DeepLink = { wait: true };
+    while ("wait" in link && Date.now() < until) {
+      link = await this.quick(() => top.evaluate(ui5DeepLink, req), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
+      if ("wait" in link) await this.page.waitForTimeout(500);
+    }
+    return link;
+  }
+
+  /**
+   * The object page route ui5DeepLink read (`link`), opened in the app of `app` when that address is judged
+   * navigation: the answer, once the page shows that object; `why` when it was not opened. Throws when the page shows
+   * something else (missedAnswer).
+   */
+  private async openRoute(app: string, link: { route: string; set: string; keys: string }, mayWrite: boolean): Promise<{ said: string } | { why: string }> {
+    const top = this.page.mainFrame();
+    const hash = `${app}&/${link.route}`;
+    const judged = intentOf(hash) ? assessAction({ do: "open", app: hash }, undefined) : undefined;
+    if (judged?.risk !== "navigate") return { why: `its address was not opened (${judged?.reason ?? "no intent"})` };
+    // Within the action's wait: an open that does not answer may still run (TabFrozen says so).
+    const r = await this.give(top, () => top.evaluate(ui5Open, hash)).catch(unlessFrozen("NOANSWER" as const));
+    if (r !== "OK" && r !== "SAME") return { why: "the launchpad could not take the open" };
+    // The page is idle before its object has come (OData V4 loads it after): waited for, up to 10 s.
+    const by = Date.now() + 10_000;
+    let note = await this.idle();
+    while (Date.now() < by && !(await this.quick(() => top.evaluate(ui5ObjectShown, link.set), 3000, true))) await this.page.waitForTimeout(300);
+    if (Date.now() < by) note = await this.idle();
+    const said = `open ${app}, ${link.set} ${link.keys}${mayWrite ? "" : " (display)"}`;
+    const built = addressObject(hash);
+    const missed = built ? missedAnswer(said, await this.landed(), built, { mayWrite, byKey: false }) : undefined;
+    if (missed) throw missed;
+    return { said: `${said}; ${note}` };
+  }
+
+  /**
+   * After an open of an object's address (`asked`): undefined when the page shows that object, or a page of another
+   * kind (nothing is said of it); else throws what it shows instead (missedAnswer). An address of one object without
+   * the draft keys its app needs (the PAGE line's, SAP-256: "The requested data was not found.") is opened again by
+   * the object's route, read from the app with them: that open's answer.
+   */
+  private async openedAddress(asked: string, object: AddressObject, mayWrite: boolean): Promise<string | undefined> {
+    const seen = await this.landed();
+    let link: DeepLink | undefined;
+    if ((seen.message !== undefined || seen.loading) && this.reopens(object, mayWrite)) {
+      link = await this.deepLink({ intent: object.intent, key: object.key as string | Record<string, string>, set: object.set });
+      if ("route" in link && /\bIsActiveEntity=/.test(link.route)) {
+        const r = await this.openRoute(object.intent, link, mayWrite);
+        if ("said" in r) return r.said;
+        link = { why: r.why };
+      }
+    }
+    const missed = missedAnswer(`open ${asked}`, seen, object, { mayWrite, ...(link ? { link } : {}) });
+    if (missed) throw missed;
+    return undefined;
+  }
+
+  /** The address names one object alone, with no draft key, and its open was judged navigation: its route may be read from the app and opened. */
+  private reopens(object: AddressObject, mayWrite: boolean): boolean {
+    return object.alone && !mayWrite && !!intentOf(object.intent);
+  }
+
+  /** What the page shows after an open of an object's address (ui5Landed), once its object page has its object (at most 10 s). */
+  private async landed(): Promise<Landed> {
+    const top = this.page.mainFrame();
+    const by = Date.now() + 10_000;
+    for (;;) {
+      const seen = await this.quick(() => top.evaluate(ui5Landed), 3000, {} as Landed);
+      if (!seen.loading || Date.now() >= by) return seen;
+      await this.page.waitForTimeout(300);
+    }
+  }
+
+  /**
+   * Whether an open may write: judged a write when the guard asked (assessNow: edit mode, a function code, a target
+   * mapping that starts the app writing), or its address says so. Read once, by the open it was judged for.
+   */
+  private openMayWrite(action: Action, asked: string): boolean {
+    const app = typeof action.app === "string" ? action.app : undefined;
+    const judged = app === undefined ? undefined : this.openJudged.get(app);
+    if (app !== undefined) this.openJudged.delete(app);
+    return judged === "commit" || assessAction({ do: "open", app: asked }, undefined).risk === "commit";
   }
 
   /** Back, the launchpad's way: its back button; without one, history, but never out of the launchpad. */

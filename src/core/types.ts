@@ -508,3 +508,13 @@ export class NotAsRecalled extends ActionError {
 export class AppsListed extends ActionError {
   override name = "AppsListed";
 }
+
+/**
+ * An open of an object's address that shows SAP's message page in place of the object (fiori/driver.ts, SAP-256); the
+ * message says what the page shows. Nothing follows it in the call: the answer is no error (server.ts failedOn,
+ * batch-runner.ts), as the open's answer was before. A step after it does not run, as after any failure.
+ * @experimental
+ */
+export class ObjectNotShown extends ActionError {
+  override name = "ObjectNotShown";
+}

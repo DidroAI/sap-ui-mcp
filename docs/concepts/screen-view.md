@@ -151,8 +151,12 @@ compact view leaves out.
   is answered with a diff too when most lines are shared. Its header says
   `(same app, the page changed; ...)` and its `~ PAGE` line shows the new
   page. The PAGE line's route leaves out the launchpad's `sap-*`
-  parameters and an active entity's null `DraftUUID`; a draft's guid keeps
-  its last group (`guid'…c67bb740e000'`).
+  parameters and an active entity's null `DraftUUID` and
+  `IsActiveEntity=true`; a draft's guid keeps its last group
+  (`guid'…c67bb740e000'`). An object's address so written still opens
+  it (open reads the draft keys from the app); where a part is left out
+  of an item's route, or a long address is cut, `…` marks it, and open
+  refuses such an address.
 - Each action's `n. <note>` line leaves out a wait that ended in under 5 s
   (`; idle (waitForUI5, 1012 ms)`). On Fiori it leaves out the type and id
   of the control when the id is the one the agent wrote: `1. press`.

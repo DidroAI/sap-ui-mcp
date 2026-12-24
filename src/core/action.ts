@@ -474,6 +474,15 @@ export function normalizeAction(input: unknown): NormalizedAction {
     if (typeof out.app !== "string" || !out.app.trim())
       throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
     out.app = oneSlashName(out.app);
+    // A Fiori page's address as the answer wrote it with a part left out ("…": draft keys of an item, a draft's short
+    // guid, a cut end; fiori/ui5.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
+    // found", read by the agent as "no such object").
+    // An app's title or a name with "…" is no address (no "#", no "&/"): the title search answers it (review of #346).
+    const written = (out.app as string).trim();
+    const intent = /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(written)?.[1];
+    if (intent && written.includes("…") && (written.startsWith("#") || written.includes("&/"))) {
+      throw new ActionError(`open: this address has "…" where the answer left part of it out, so it opens nothing. Open the object by its key ({"do":"open","app":"#${intent}","key":"..."}) or from the app's list.`);
+    }
     if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))
       throw new ActionError('open\'s "config" is the name of a Web Dynpro application configuration, e.g. "/ZNS/ZAPP_CFG".');
     if (typeof out.config === "string") out.config = out.config.trim();
