@@ -55,7 +55,10 @@ export function screenLabel(r: { transaction?: string | undefined; program?: str
   return [r.transaction, ps].filter(Boolean).join(" ");
 }
 
-/** One perf line per step. */
+/**
+ * One perf line per step.
+ * @experimental
+ */
 export function timings(test: SapTest): StepTiming[] {
   return test.steps.map((s, i) => {
     const screen = screenLabel(s.after);
@@ -72,6 +75,7 @@ function wall(test: SapTest): number | undefined {
   return Number.isFinite(a) && Number.isFinite(b) && b >= a ? b - a : undefined;
 }
 
+/** @experimental */
 export function traceSummary(test: SapTest): TraceSummary {
   const t = timings(test);
   const timed = t.filter((x) => x.ms !== null);

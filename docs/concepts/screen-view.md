@@ -74,7 +74,7 @@ See [Web Dynpro](../guides/web-dynpro.md#the-view).
 | greyed out, takes no click | the buttons of a window share a line, `greyed out (SAP does not offer these now): Text {id}, ...` (full view: a line each); in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
-| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | columns UI5 hides for width: `(hidden for width: <titles>; sap_look {"id":...,"rows":"0-9"} reads their cells)`; a read of rows gives them as columns |
 | dropdown entries | `N options: K:Text, ...` (network reader: the current key only; SAP does not send the texts) | `sap_look` with its id | |
 
 The network reader marks fewer fields: only those SAP's screen data flags
@@ -111,7 +111,11 @@ On a Fiori page a `query` searches the whole page, also the part scrolled out
 of view: a line drawn off screen ends with `(off screen: below)` (or `above`),
 and the answer names the scroll that brings it into view. When nothing
 matches and some sections have not loaded their tables yet, the answer names
-them.
+them. The rows of a table the last view showed stay in the compact view when
+a scroll or taller rows take them out of the viewport, marked the same way,
+while their table is on screen; a diff does not count the mark as a change.
+The bar read alone (`sap_look` with a filter bar's id) lists the filters that
+are not in it one per line, so a `query` keeps only the ones it names.
 
 ## What an answer holds
 
@@ -240,10 +244,17 @@ drawn, and says how many there are:
 
 ```
 cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date | ...
+  (each row: Sales Document | Doc. Date | ...)
   row 0: 4711 | 02.01.2024 | ...
   ... 68 more rows (shown: 0 to 24): sap_look {"id":"cntlGRID1/shell","rows":"25-92"} reads them
 ```
 
+- An ALV grid's line names each column as `id=Title`; the id is what `col`
+  takes. With four columns or more, the titles alone stand under that line,
+  one per cell of a row (`each row: ...`), so that a cell is read under its
+  own title. Two columns with one title keep their ids there
+  (`MENGE=Quantity | LAGMG=Quantity`). The line comes with the columns: an
+  answer that says them `as listed before` does not repeat it.
 - `{"do":"scroll","id":"cntlGRID1/shell","to":60}` moves the list to a row
   (counted from 0), or by a page with `"next"` and `"prev"`, or to
   `"first"` and `"last"`. The answer says which rows are shown, and lists
@@ -262,6 +273,30 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
   line below the title rows, which show as `title N`. The list's line
   gives the call that reads all its rows. A list that fits on the screen
   is read as it is shown.
+- On SAP GUI for Windows an action reaches a line of a classic list by
+  its cell on the screen: `row` in an action takes the rows on the
+  screen. For a row further down, scroll to it first
+  (`{"do":"scroll","id":"usr","to":<row>}`) and act on the row the view
+  shows then. A read of rows from below the page says so in its note. On
+  Web GUI an action on a row that is not on the screen scrolls to it.
+- A report's list of 60 rows or fewer comes whole in the answer of the
+  action that led to it (F8 on a selection screen): the server reads it as
+  `sap_look` with `rows` would, by scrolling, and puts the list back at its
+  top. The list's line keeps its hints, and the note after the rows says
+  which rows were read and how they are numbered. A list is read so once:
+  when the same rows are on show again (Back from a line's document), the
+  answer shows the screen's rows and the call. A longer list keeps the rows
+  on the screen and the call that reads the others. So does a list whose
+  rows take more than 16,000 characters, a list in or behind a popup, a
+  list on a screen with an error or a warning in the status bar, a screen
+  SAP may still be working on (its `NOTE` line, or the action's note that
+  its step may not be over), and a list that an action judged a write led
+  to: the server sends SAP nothing on its own after a write.
+- When that read does not finish (SAP GUI stops answering in the middle of
+  it), the list may stand where the read left it. The server then reads
+  the screen again and answers that screen, with a line above it that says
+  the read did not finish: the rows an answer names are the rows on the
+  screen.
 - A table control with rows above or below the ones on screen says so on
   the line after its rows, with the call that reads them. A maintenance
   view (SM30, OBA4) counts its entries itself (`Entry 1 of 260`), while
@@ -296,7 +331,7 @@ Limits of long lists:
 - Web GUI draws only the tree nodes in view; a node further down is reached
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
-  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 - On Fiori, a table whose rows have not come yet does not read as empty:
   one still loading says `(loading: its rows are not read yet; look again)`,
   and one an object page's lazy section has not bound yet says `(rows not

@@ -195,3 +195,18 @@ export function listSource(f: ListFixture): RowSource & { scrolls: number[] } {
     },
   };
 }
+
+/**
+ * A made-up stock list of `n` lines under a heading line, 10 on the screen: a report's result (the list processor's
+ * program and screen). `webgui`: the reader says its title rows, as Web GUI does.
+ */
+export const stock = (n: number, webgui = false): ListFixture => ({
+  header: "TRANSACTION ZSTK  PROGRAM SAPMSSY0  SCREEN 120",
+  title: "Stock list",
+  titleRows: 3,
+  shown: 10,
+  reported: () => 10,
+  titles: () => new Map([[1, "Material {1} | Text {12} | Qty {40} | Unit {50}"]]),
+  lines: Array.from({ length: n }, (_, i) => `M-${String(i).padStart(3, "0")} {1} | Part ${i} {12} | ${(i + 1) * 10} {40} | PC {50}`),
+  ...(webgui ? { webgui: true } : {}),
+});

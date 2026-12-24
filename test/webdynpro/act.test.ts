@@ -13,7 +13,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { sinceJudged } from "../../src/batch.js";
 import { stillWorking } from "../../src/record/screen.js";
 import { ActionError } from "../../src/core/types.js";
-import { afterFirst, clickFailed, tokensGone } from "../../src/webdynpro/act.js";
+import { afterFirst, clickFailed, inputFailed, tokensGone } from "../../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";
 import { wdaInFlight, wdaWait, watchWda } from "../../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
@@ -49,6 +49,8 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/token-behind": wdaTokenPage({ behind: true }),
     "/sap/bc/webdynpro/ztest/token-two": wdaTokenPage({ tokens: ["*", "4500*"] }),
     "/sap/bc/webdynpro/ztest/token-loses": wdaTokenPage({ losesInput: true }),
+    "/sap/bc/webdynpro/ztest/token-covered": wdaTokenPage({ coveredAfter: true }),
+    "/sap/bc/webdynpro/ztest/token-locked": wdaTokenPage({ lockedOnClick: true }),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -192,6 +194,23 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
       expect(await rejected(act({ do: "f4", id: "fgl2_8d3d2f11" }))).toThrow("has no value help");
     });
+
+    test("f4, and select with an entry, on a dropdown run as its combo, as the judge rated them (MDG inbox field test)", async () => {
+      expect(await act({ do: "f4", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
+      const a = await assess({ do: "select", id: "ddlb_priority", value: "Low" });
+      expect([a.risk, decide(off, normalizeAction({ do: "select", id: "ddlb_priority", value: "Low" }), a).run]).toEqual(["navigate", true]);
+      expect(await act({ do: "select", id: a.resolved ?? "ddlb_priority", value: "Low" })).toBe('combo "Priority" = "Low"; idle');
+      expect(await pg().locator("#WD1E").inputValue()).toBe("Low");
+    });
+
+    test("a field a frame covers: the set fails in words, not with Playwright's call log (OE-wda-tm-fo-compare)", async () => {
+      // As live: an empty frame of Lightspeed's lies over the app and takes the click.
+      await pg().evaluate(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="id1797-frame" src="about:blank" style="position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;border:0"></iframe>'));
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const said = await act({ do: "set", id: "fgl2_20ac4711.1", value: "CARRIER1" }).then(() => "", (e: Error) => e.message);
+      expect(said).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
+      expect(said).not.toContain("Call log");
+    }, 30_000);
 
     test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {
       expect(await act({ do: "combo", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
@@ -422,6 +441,30 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(e?.message).not.toContain("nothing was sent");
     });
 
+    test("an input Playwright cannot give after a token went (the field covered) says the token went, in one line", async () => {
+      // Review of #325: the token's round trip went, then a frame over the app made the typing click time out; the
+      // answer said "so nothing was sent", without the token.
+      await open("/sap/bc/webdynpro/ztest/token-covered");
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const e = await act({ do: "set", id: "tk_attr_10", value: "45*" }).then(
+        () => undefined,
+        (x: Error) => x,
+      );
+      expect(e?.message).toBe('its token "*" removed, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.');
+      expect((await posts()).posts).toBeGreaterThan(0);
+    });
+
+    test("typing that times out after the action's click made a round trip does not say nothing was sent", async () => {
+      await open("/sap/bc/webdynpro/ztest/token-locked");
+      wdaWait.pages.set(pg(), { clickMs: 1500 });
+      const e = await act({ do: "set", id: "tk_attr_3", value: "ACME*" }).then(
+        () => undefined,
+        (x: Error) => x,
+      );
+      expect((await posts()).posts).toBeGreaterThan(0);
+      expect(e?.message).toBe("The control did not take the typing in time; a request of this action had gone to SAP before. Look again.");
+    });
+
     test("an error page over the app is in the view, and an action on the app is refused at once, not after a click timed out", async () => {
       // Field test 2026-12-16 (Opus, wda-epm-po): a 500 after Go answered "CHANGED 0 of 31 lines"; the next f4 waited
       // 8 s on "<iframe id="--ls-errorFrame"> intercepts pointer events"; a screenshot showed the error.
@@ -520,6 +563,18 @@ describe("a click Playwright cannot make", () => {
     expect(clickFailed(new Error(log))).toBe("The click did not reach the control: Web Dynpro shows a server error page over the app (sap_look shows its text), so nothing was sent. Start the app again.");
   });
 
+  test("any input of an action (a set's click and typing too) is said in words; other errors stay as they are", () => {
+    const words = (m: string) => (inputFailed(new Error(m)) as Error).message;
+    expect(words('click: Timeout 8000ms exceeded.\nCall log:\n  - <iframe id="id1797-frame"></iframe> intercepts pointer events')).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
+    expect(words("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator")).toBe("The control did not take the typing in time, so nothing was sent. Look again.");
+    expect(words("locator.press: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).toBe("The control did not take the key in time, so nothing was sent. Look again.");
+    expect(inputFailed(new Error("locator.click: Timeout 8000ms exceeded."))).toBeInstanceOf(ActionError);
+    const own = new ActionError("ddlb_x is read-only.");
+    expect(inputFailed(own)).toBe(own);
+    const other = new TypeError("x is not a function");
+    expect(inputFailed(other)).toBe(other);
+  });
+
   test("is said in one line, with what to do, not as Playwright's call log", () => {
     // Live, S/4 2026-12-06: a press behind a modal popup timed out with the whole call log in the answer.
     const covered = new Error('locator.click: Timeout 8000ms exceeded.\nCall log:\n  - <div id="urPopupWindowBlockLayer"></div> intercepts pointer events\n  - retrying click action');
@@ -527,6 +582,24 @@ describe("a click Playwright cannot make", () => {
     expect(clickFailed(new Error("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator"))).toBe("The control did not take the click in time, so nothing was sent. Look again.");
     expect(clickFailed(new Error("Target page, context or browser has been closed\nmore"))).toBe("Target page, context or browser has been closed");
   });
+  test("a raw input error after a first step went is said in one line, with that step, not as \"nothing was sent\"", async () => {
+    // Review of #325: afterFirst passed Playwright's errors through, and wdaActing then said "so nothing was sent".
+    const raw = (m: string) => () => Promise.reject(new Error(m));
+    const covered = 'locator.click: Timeout 8000ms exceeded.\nCall log:\n  - <div id="urPopupWindowBlockLayer"></div> intercepts pointer events';
+    await expect(afterFirst('its token "*" removed', raw(covered))).rejects.toThrow('its token "*" removed, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.');
+    await expect(afterFirst('its token "*" removed', raw("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting"))).rejects.toThrow('its token "*" removed, but then: The control did not take the typing in time. Look again.');
+    // Not an input's error: as it is.
+    const other = new TypeError("x is not a function");
+    await expect(afterFirst("done", () => Promise.reject(other))).rejects.toBe(other);
+  });
+
+  test("a raw input error after a request of the action went does not say nothing was sent", () => {
+    const said = (m: string) => (inputFailed(new Error(m), true) as Error).message;
+    expect(said("locator.fill: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).toBe("The control did not take the typing in time; a request of this action had gone to SAP before. Look again.");
+    expect(said('click: Timeout 8000ms exceeded.\nCall log:\n  - <iframe id="id1797-frame"></iframe> intercepts pointer events')).toBe("The click did not reach the control: a popup or a menu covers it; a request of this action had gone to SAP before. Look again, and close what is on top first.");
+    expect(said("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting")).not.toContain("nothing was sent");
+  });
+
   test("after a first click was sent (a menu opened), a failure says so, not that nothing was sent", async () => {
     const fail = () => Promise.reject(new ActionError(clickFailed(new Error("locator.click: Timeout 8000ms exceeded."))));
     await expect(afterFirst("The menu of btn_x was opened", fail)).rejects.toThrow("The menu of btn_x was opened, but then: The control did not take the click in time. Look again.");

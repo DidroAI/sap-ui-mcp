@@ -231,20 +231,27 @@ const setsSearch = (p: WdaPress) => {
 
 /**
  * A control of the select options themselves (SELECT_OPTIONS_SID) that only changes the search's conditions (field test
- * 2026-12-16, S_EPM_FPM_PO, SAP-152): the link "Delete Condition" takes a condition out, and "Clear" and "Reset" of the
- * Adapt Filters popup empty the conditions or set them back. Nothing runs until Go; saving or deleting a saved search
- * has buttons of its own, which are not the select options'. Whole labels only: any other word ("Delete Condition and
- * Release", "Delete Pricing Condition", "Clear Draft") is judged by the rules below.
+ * 2026-12-16, S_EPM_FPM_PO, SAP-152): the link "Delete Condition" takes a condition out, "Insert New Condition" puts
+ * one in (ADDS_CONDITION), and "Clear" and "Reset" of the Adapt Filters popup empty the conditions or set them back.
+ * Nothing runs until Go; saving or deleting a saved search has buttons of its own, which are not the select options'.
+ * Whole labels only: any other word ("Delete Condition and Release", "Delete Pricing Condition", "Clear Draft") is
+ * judged by the rules below.
  */
 const REMOVES_CONDITION = new RegExp(
   `^(?:(?:delete|remove)(?: all)? (?:conditions?|criteri(?:on|a))|(?:bedingung(?:en)?|kriteri(?:um|en)) (?:löschen|entfernen)|(?:supprimer|retirer) (?:la |les |)(?:conditions?|critères?)|(?:eliminar|borrar) (?:la |las |)(?:condici(?:ón|ones)|criterios?))$`,
   "iu",
 );
 const CLEARS = /^(?:clear|clear all|reset|leeren|alle leeren|zurücksetzen|réinitialiser|restablecer)$/iu;
+/**
+ * "Insert New Condition", the link beside "Delete Condition": it puts another condition row into the search (release
+ * check 0.9.0, S_EPM_FPM_PO's "Define Conditions" popup, SAP-219; in SAP TM's planning search the two links stand on
+ * each row). The whole label, as SAP writes it in English: no other language was seen.
+ */
+const ADDS_CONDITION = /^insert new condition$/iu;
 const changesConditions = (p: WdaPress) => {
   if (p.entry || !SELECT_OPTIONS_SID.test(p.c.sid) || (p.c.kind !== "button" && p.c.kind !== "link")) return false;
   const t = plain(p.text).replace(/[\s.…:]+$/u, "");
-  return (removesViewCriterion(p.ctx.language, t) && REMOVES_CONDITION.test(t)) || (languageCovered(p.ctx.language) && CLEARS.test(t));
+  return (removesViewCriterion(p.ctx.language, t) && REMOVES_CONDITION.test(t)) || (languageCovered(p.ctx.language) && (CLEARS.test(t) || ADDS_CONDITION.test(t)));
 };
 
 /**

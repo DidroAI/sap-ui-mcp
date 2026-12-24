@@ -969,8 +969,9 @@ const upTo = (s: string, p: RegExp): string => {
 function columnParts(spec: string, fiori: boolean): string[] {
   let s = spec;
   if (fiori) {
-    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D.
-    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen)/);
+    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D. "(hidden for width: E)" names
+    // columns drawn on no row's line, and comes with no row count when the binding has no length (review of #325).
+    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen|hidden for width: )/);
     const at = s.indexOf("; under each row: ");
     if (at >= 0) return [...(at ? s.slice(0, at).split(" | ") : []), ...s.slice(at + "; under each row: ".length).split(" | ")];
     return s.split(" | ");

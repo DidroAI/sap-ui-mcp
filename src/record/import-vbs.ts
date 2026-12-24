@@ -251,8 +251,11 @@ const isPasswordId = (id: string): boolean => PASSWORD_ID.test(id) || /^pwd/i.te
 interface Pending {
   /** A command typed into the command field, waiting for Enter. */
   okcode?: { id: string; value: string; line: number } | undefined;
-  /** The cursor on a grid cell (setCurrentCell), waiting for a select or a double-click. */
-  cell?: { id: string; row?: number; col?: string; line: number } | undefined;
+  /**
+   * The cursor on a grid cell (setCurrentCell), waiting for a select or a double-click. A row below 0 is a column's
+   * header (a click on it: setCurrentCell -1, "COL", then selectColumn "COL"); `header`: the line that put it there.
+   */
+  cell?: { id: string; row?: number; col?: string; line: number; header?: { line: number; code: string } | undefined } | undefined;
   /** A toolbar button's menu opened, waiting for its entry. */
   menu?: { id: string; button: string; line: number } | undefined;
   /** The row selectedRows just selected, which a doubleClickCurrentCell after it turns into a double-click. */
@@ -369,6 +372,14 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     if (p.cell) {
       const c = p.cell;
       p.cell = undefined;
+      // The cursor on a column's header that no selectColumn took: no action puts it there. Its row alone, the
+      // column not said, is dropped from a file as before.
+      if (c.row !== undefined && c.row < 0) {
+        if (live) unmapped(`the cursor on a column header of ${c.id}`);
+        else if (c.col !== undefined && c.header)
+          fail(c.header.line, c.header.code, "the cursor on a column's header, with no selectColumn after it, has no action in a recorded test", `Remove the line, or put selectColumn "${c.col}" after it (that selects the column), and import again.`);
+        return;
+      }
       const col = c.col ?? (live && c.row !== undefined ? columns.get(c.id) : undefined);
       if (c.row !== undefined && col !== undefined) push({ do: "grid", id: c.id, row: c.row, col, how: "cell" });
       else if (live) unmapped(`the cursor on ${c.id}, its ${c.row === undefined ? "row" : "column"} not said`);
@@ -484,7 +495,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     }
   }
   // The cursor moved, and nothing was done there.
-  if (live && (p.cell?.row === undefined || p.cell.col === undefined)) p.cell = undefined;
+  if (live && (p.cell?.row === undefined || p.cell.col === undefined || p.cell.row < 0)) p.cell = undefined;
   flush();
   const lastStep = steps[steps.length - 1];
   if (passwords.length && lastStep) lastStep.note = [lastStep.note, passwordNote("after")].filter(Boolean).join(" ");
@@ -569,7 +580,10 @@ export function importVbs(source: string, opts: { name: string; at: string; file
           flush();
           p.cell = { id, line };
         }
-        if (p.cell && member === "currentcellrow") p.cell.row = num(v, line, code);
+        if (p.cell && member === "currentcellrow") {
+          p.cell.row = num(v, line, code);
+          p.cell.header = p.cell.row < 0 ? { line, code } : undefined;
+        }
         if (p.cell && member === "currentcellcolumn") {
           p.cell.col = text(v);
           columns.set(id, p.cell.col);
@@ -622,11 +636,19 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "setcurrentcell": {
         flush();
         const row = num(args[0], line, code);
-        if (row < 0) fail(line, code, "a click on a column header has no action in a recorded test");
-        p.cell = { id, row, col: text(args[1]), line };
+        // A row below 0 is the column's header: a click on it, with the selectColumn that follows (below).
+        p.cell = { id, row, col: text(args[1]), line, ...(row < 0 ? { header: { line, code } } : {}) };
         columns.set(id, text(args[1]));
         p.focus = undefined;
         return;
+      }
+      case "selectcolumn": {
+        // A click on a column's header, as the recorder writes it: the cursor on the header (setCurrentCell -1, "COL";
+        // its row or its column alone when the other did not change), then selectColumn "COL". One step, the column
+        // selected ("grid" with "col" and no "row"); export/vbs.ts writes the selectColumn alone.
+        if (p.cell?.id === id && (p.cell.row === undefined || p.cell.row < 0)) p.cell = undefined;
+        flush();
+        return push({ do: "grid", id, col: text(one()), how: "select" });
       }
       case "selectedrows": {
         const rows = text(st.assign);
@@ -650,6 +672,10 @@ export function importVbs(source: string, opts: { name: string; at: string; file
           return;
         }
         const c = p.cell?.id === id ? p.cell : undefined;
+        if (c?.row !== undefined && c.row < 0) {
+          p.cell = undefined;
+          return fail(line, code, "a double-click on a column's header has no action in a recorded test");
+        }
         if (c?.row === undefined || c.col === undefined) return fail(line, code, "a double-click on a cell that no line before names", "Put setCurrentCell <row>, \"<column>\" before it.");
         p.cell = undefined;
         flush();

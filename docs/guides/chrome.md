@@ -284,7 +284,14 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
   available" message over the screen, the view says so under its header
   (`NOTE Web GUI shows ...`), and every action is refused at once with
   nothing sent: reload the tab (input not saved is lost). A session that
-  timed out shows as a `WINDOW browser` with a note.
+  timed out shows as a `WINDOW browser` with a note. When a session's
+  answers have said three times in a row, over 15 seconds or more, that
+  SAP is still working, that the tab does not answer or that the page
+  shows nothing, each time on the same screen, the next answers start
+  with a line that says so. The agent then waits once for as long as the
+  step may take and looks again, or stops and tells you: you wait for
+  the step, or reload the tab. An answer that reads the screen without
+  such a state ends the count.
 
 ## Fiori
 

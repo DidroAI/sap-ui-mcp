@@ -69,6 +69,9 @@ interface Given {
 
 export class Views {
   private bySession = new Map<string, Given[]>();
+  /** Screens read for an answer so far, over all sessions, and each session's last one with its count (`readSince`). */
+  private count = 0;
+  private readAt = new Map<string, { n: number; view: string }>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
   /** Per session: the fields' values as the agent saw them, to mark what SAP changed by itself (setbysap.ts). */
@@ -90,8 +93,31 @@ export class Views {
     this.bySap.ran(session, action, this.lastComplete(session));
   }
 
+  /** How many screens were read for an answer so far, over all sessions: taken before a call, it tells `readSince` what the call read. */
+  get mark(): number {
+    return this.count;
+  }
+
+  /**
+   * The screen of the session that a call read for its answer after `mark`, as the driver read it: the view it gave,
+   * or the one it answered a control or a query from. Undefined when no call read one since.
+   */
+  readSince(session: string, mark: number): string | undefined {
+    const r = this.readAt.get(session);
+    return r && r.n > mark ? r.view : undefined;
+  }
+
+  /**
+   * A call read the session's screen and answered from it without giving it (one control, the lines of a query):
+   * what the agent holds of the screen stays as it is.
+   */
+  read(session: string, view: string): void {
+    this.readAt.set(session, { n: ++this.count, view: this.decorate(view, session) });
+  }
+
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
+    this.readAt.set(session, { n: ++this.count, view: complete });
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
     this.bySession.set(session, kept.slice(-KEPT));
@@ -129,6 +155,17 @@ export class Views {
     this.bySession.delete(session);
     this.hints.delete(session);
     this.bySap.forget(session);
+    this.readAt.delete(session);
+  }
+
+  /**
+   * The view given last did not go out: its answer is built again from a later read of the screen (server.ts
+   * reportRows, after a read of rows that left the list elsewhere). It is no basis for a diff, and the hints
+   * counted as given with it come whole in the next view. A field it marked as set by SAP is not marked again.
+   */
+  withdraw(session: string): void {
+    this.bySession.get(session)?.pop();
+    this.hints.delete(session);
   }
 
   /**

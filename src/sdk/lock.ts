@@ -104,15 +104,23 @@ export const lockSchema = z.object({
   tests: z.record(z.string(), lockTest),
 });
 
+/** @experimental */
 export type LockRef = z.infer<typeof ref>;
+/** @experimental */
 export type LockAction = z.infer<typeof lockAction>;
+/** @experimental */
 export type LockRepair = z.infer<typeof lockRepair>;
+/** @experimental */
 export type LockStep = z.infer<typeof lockStep>;
+/** @experimental */
 export type LockTest = z.infer<typeof lockTest>;
+/** @experimental */
 export type Lock = z.infer<typeof lockSchema>;
 
+/** @experimental */
 export const emptyLock = (): Lock => ({ format: LOCK_FORMAT, tests: {} });
 
+/** @experimental */
 export function parseLock(json: string, file = "lock"): Lock {
   let raw: unknown;
   try {
@@ -128,7 +136,10 @@ export function parseLock(json: string, file = "lock"): Lock {
   return r.data;
 }
 
-/** The lock at `file`, or undefined when there is none. */
+/**
+ * The lock at `file`, or undefined when there is none.
+ * @experimental
+ */
 export async function readLock(file: string): Promise<Lock | undefined> {
   const text = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
     if (e.code === "ENOENT") return undefined;
@@ -137,6 +148,7 @@ export async function readLock(file: string): Promise<Lock | undefined> {
   return text === undefined ? undefined : parseLock(text, file);
 }
 
+/** @experimental */
 export const serializeLock = (l: Lock): string => `${JSON.stringify(l, null, 2)}\n`;
 
 /** Two writers can independently confirm the same screens at different times. */
@@ -193,7 +205,10 @@ export async function writeLockEntry(file: string, key: string, given: LockTest,
   }, undefined, signal);
 }
 
-/** `orders.sap.ts` -> `orders.sap.lock.json`; any other file `x.ts` -> `x.lock.json`. */
+/**
+ * `orders.sap.ts` -> `orders.sap.lock.json`; any other file `x.ts` -> `x.lock.json`.
+ * @experimental
+ */
 export function lockPathFor(file: string): string {
   if (/\.sap\.[mc]?[jt]s$/.test(file)) return file.replace(/\.sap\.[mc]?[jt]s$/, ".sap.lock.json");
   if (/\.[mc]?[jt]s$/.test(file)) return file.replace(/\.[mc]?[jt]s$/, ".lock.json");
@@ -204,6 +219,7 @@ export function lockPathFor(file: string): string {
  * What makes two actions the same action of a step: the verb and the
  * control, the key, the row; for an okcode the command. Not a typed value:
  * data may differ from run to run, the screen it leads to may not.
+ * @experimental
  */
 export function identity(given: NormalizedAction | Record<string, unknown>): string {
   // A key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (core/mask.ts): by the list only, not by the

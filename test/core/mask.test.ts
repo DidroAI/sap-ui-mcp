@@ -385,6 +385,32 @@ describe("Fiori columns under each row (defect B)", () => {
     const v = "PAGE Orders\nTable #ItemsFacet::t columns: Order | Net Order Value (2 rows, 2 loaded; rows 0-1 here)\n  row 0 #ItemsFacet::t-rows-row0: 4500 | 7\n  row 1 #ItemsFacet::t-rows-row1 (open, level 1): 4501 | 8\n  total #ItemsFacet::t-rows-row2:  | 15";
     expect(m("Net Order Value").text(v)).not.toMatch(/\| (?:7|8|15)/);
   });
+
+  test("columns hidden for width are no columns of the row's line; a row kept out of the viewport is masked as the others", () => {
+    const v = [
+      "FIORI  BillingDocument-manage  system XYZ/100",
+      'Table #t "Billing Documents (2)": columns: Document | Customer | Date (2 rows) (hidden for width: Net Value; sap_look {"id":"t","rows":"0-1"} reads their cells)',
+      "  ColumnListItem #r0 row: [ ] 9000 | Alpha Ltd | 03/15/2026",
+      "  ColumnListItem #r1 row: [ ] 9001 | Beta Ltd | 03/16/2026 (off screen: below)",
+    ].join("\n");
+    const out = m("Customer").text(v);
+    expect(out).toContain(`row: [ ] 9000 | ${MASKED} | 03/15/2026`);
+    expect(out).toContain(`row: [ ] 9001 | ${MASKED} | 03/16/2026`);
+    expect(m("Date").text(v)).not.toMatch(/03\/1[56]\/2026/);
+  });
+
+  test("a table line with columns hidden for width and no row count (static items): the last column is still masked", () => {
+    // Review of #325: "(hidden for width: ...)" was read as part of the last column's title, and its cells leaked.
+    const v = [
+      "FIORI  BusinessPartner-manage  system XYZ/100",
+      'Table #table columns: Business Partner | City; under each row: Street (hidden for width: Role; sap_look {"id":"table","rows":"0-0"} reads their cells)',
+      "  ColumnListItem #r0 row: 1000 | Berlin | Main St 1",
+    ].join("\n");
+    expect(m("Street").text(v)).toContain(`row: 1000 | Berlin | ${MASKED}`);
+    expect(m("City").text(v)).toContain(`row: 1000 | ${MASKED} | Main St 1`);
+    const flat = 'Table #table columns: Business Partner | City (hidden for width: Role)\n  ColumnListItem #r0 row: 1000 | Berlin';
+    expect(m("City").text(`FIORI  BusinessPartner-manage  system XYZ/100\n${flat}`)).toContain(`row: 1000 | ${MASKED}`);
+  });
 });
 
 describe("captions are no values (defect D)", () => {
