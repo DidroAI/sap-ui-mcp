@@ -107,7 +107,8 @@ for skills, but with both parts:
   instead of skills, so each is listed once.
 
 Run again after an update, it replaces the copies it installed with this
-version's (`doctor` says when they differ).
+version's, the test agents' too (`doctor` says when a copy of the four
+skills differs).
 
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
