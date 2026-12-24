@@ -570,6 +570,14 @@ part of the app's address after `#`, with parameters if needed.
   a key finds the one object that has it. When there is no such page or
   object, or the object has a draft, the app's list is filtered by the
   key instead, and the answer says why.
+- An address of one object as the PAGE line writes it, without its
+  draft keys (`#Customer-manage&/C_BusinessPartnerCustomer(BusinessPartner='17100013')/`),
+  opens as `key` does: the draft keys are read again from the app. An
+  address with `…` (a part the answer left out) is refused.
+- After an open of an object's address, the page must show that object.
+  When it shows SAP's message page instead ("The requested data was not
+  found."), or another object, the answer is an error that says so and
+  that nothing was changed; a batch stops there.
 - `app` may also be an app's title or a business object (`"Customer"`):
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its

@@ -303,9 +303,9 @@ describe("ui5DeepLink reads the route from the running app", () => {
   });
   test("V2: not found, a draft, an unknown property, a draft key: no route; the values for the list's filter", async () => {
     v2App();
-    expect(await ui5DeepLink({ intent: "#Customer-manage", key: "NOPE" })).toEqual({ why: "there is no C_BusinessPartnerCustomer BusinessPartner=NOPE", values: { BusinessPartner: "NOPE" } });
+    expect(await ui5DeepLink({ intent: "#Customer-manage", key: "NOPE" })).toEqual({ why: "there is no C_BusinessPartnerCustomer BusinessPartner=NOPE", values: { BusinessPartner: "NOPE" }, sure: true });
     v2App({ rows: { D1: { BusinessPartner: "D1", HasDraftEntity: true } } });
-    expect(await ui5DeepLink({ intent: "#Customer-manage", key: "D1" })).toEqual({ why: "C_BusinessPartnerCustomer BusinessPartner=D1 has a draft: its page would open the draft, in edit mode", values: { BusinessPartner: "D1" } });
+    expect(await ui5DeepLink({ intent: "#Customer-manage", key: "D1" })).toEqual({ why: "C_BusinessPartnerCustomer BusinessPartner=D1 has a draft: its page would open the draft, in edit mode", values: { BusinessPartner: "D1" }, sure: true });
     v2App();
     expect(await ui5DeepLink({ intent: "#Customer-manage", key: { Kunde: "1" } })).toMatchObject({ why: "C_BusinessPartnerCustomer has no property Kunde (its keys: BusinessPartner)" });
     expect(await ui5DeepLink({ intent: "#Customer-manage", key: { IsActiveEntity: "false", BusinessPartner: "1" } })).toMatchObject({ why: "IsActiveEntity is not given: the object opens as saved, never as a draft" });
@@ -342,7 +342,7 @@ describe("ui5DeepLink reads the route from the running app", () => {
     expect(await ui5DeepLink({ intent: "#SalesOrder-manageV2", key: { PurchaseOrderByCustomer: "PO-1" } })).toMatchObject({ route: "SalesOrderManage('5636')" });
     expect(more[0]).toBe(`list /SalesOrderManage {"$filter":"PurchaseOrderByCustomer eq 'PO-1'","$select":"SalesOrder"}`);
     v4App(undefined);
-    expect(await ui5DeepLink({ intent: "#SalesOrder-manageV2", key: "1" })).toEqual({ why: "there is no SalesOrderManage SalesOrder=1", values: { SalesOrder: "1" } });
+    expect(await ui5DeepLink({ intent: "#SalesOrder-manageV2", key: "1" })).toEqual({ why: "there is no SalesOrderManage SalesOrder=1", values: { SalesOrder: "1" }, sure: true });
   });
 });
 

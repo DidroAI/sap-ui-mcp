@@ -1374,7 +1374,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (opts.compact && (isA(c, "sap.m.Link") || isA(c, "sap.m.ObjectIdentifier"))) {
         const href = isA(c, "sap.m.Link") ? String(c.getHref?.() ?? "") : "";
         const pop = c.getAriaHasPopup?.();
-        if (href && href !== "#") bits.push(`(goes to ${href.slice(0, 80)})`);
+        if (href && href !== "#") bits.push(`(goes to ${href.length > 80 ? `${href.slice(0, 79)}…` : href})`);
         else if (pop && pop !== "None") bits.push("(opens a popup)");
       }
       // A split menu button: its press runs the default action, its arrow (said here, it has no line) opens the menu.
@@ -1715,24 +1715,38 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const hash = location.hash.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
   // The route as the PAGE line shows it (bench 2026-12-08: ~1.5k tokens a run of OData keys): the launchpad's own
   // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and in the compact view a
-  // draft's guid keeps its last group (the part that tells two drafts apart; an address with "guid'…" still reads as a
-  // draft, risk.ts). An object's own key is kept whole, a UUID too (a RAP app's ID=…): the agent may need it.
+  // draft's guid keeps its last group (the part that tells two drafts apart). An object's own key is kept whole, a UUID
+  // too (a RAP app's ID=…): the agent may need it. The address stays one to open (SAP-256: an open of an address that
+  // left the draft keys out showed "The requested data was not found."): an object alone, open reads its draft keys
+  // again from the app; anything else that lost a part, a draft's short guid and a cut address show "…" there, and an
+  // open of an address with "…" is refused (core/action.ts).
   const route = ((): string => {
     // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
     const at = hash.indexOf("&/");
     const [head, inner] = at < 0 ? [hash, ""] : [hash.slice(0, at), hash.slice(at)];
     const q = head.indexOf("?");
     const params = q < 0 ? [] : head.slice(q + 1).split("&").filter((p) => p && !/^sap-/.test(p));
+    // One object and nothing after it ("&/C_X(K='1')/"), each key a string, guid, number or boolean: the route open
+    // builds again (fiori/deeplink.ts addressObject, the same literals).
+    const alone = /^&\/[A-Za-z_][\w.]*\([^()]*\)\/?$/.test(inner);
+    const literal = /^(?:[A-Za-z_]\w*=)?(?:'(?:[^']|'')*'|guid'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'|-?\d{1,31}(?:\.\d{1,31})?[lm]?|true|false|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
     return `${q < 0 ? head : head.slice(0, q)}${params.length ? `?${params.join("&")}` : ""}${inner}`
-      .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
-      .replace(/,?IsActiveEntity=true/gi, "")
-      .replace(/\(,/g, "(")
+      .replace(/\(([^()]*)\)/g, (whole: string, keys: string) => {
+        const kept = keys
+          .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
+          .replace(/,?IsActiveEntity=true/gi, "")
+          .replace(/^,/, "");
+        if (kept === keys) return whole;
+        // Commas inside quotes stay in their value.
+        const rebuilt = alone && !!kept && kept.split(/,(?=(?:[^']*'[^']*')*[^']*$)/).every((k) => literal.test(k));
+        return `(${kept}${rebuilt ? "" : kept ? ",…" : "…"})`;
+      })
       .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, (g: string, last: string, at: number, all: string) => {
         // A draft's: DraftUUID=…, or one in the route's path (/isSharedDraft=false/…). A key's value (ID=…,
         // Obj(guid'…')) stays whole, and every guid in the full view.
         const before = all.slice(0, at);
-        const key = /(\w+)=(?:guid')?$/.exec(before)?.[1];
-        const draft = key ? /^DraftUUID$/i.test(key) : !/(?:guid'|\()$/.test(before);
+        const key = /(\w+)=(?:guid)?'?$/.exec(before)?.[1];
+        const draft = key ? /^DraftUUID$/i.test(key) : !/(?:guid'|\('?)$/.test(before);
         return opts.compact && draft ? `…${last}` : g;
       });
   })();
@@ -1826,7 +1840,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
   }
   // The App Finder, a spaces page and a work page are the launchpad's own pages, which the shell reports as its home
   // (live 2026-12-11, 2026-12-18): they have opened.
-  const where = home && hash && !/^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
+  // A long address is cut, and says so: "…" (an open of it is refused, core/action.ts).
+  const shortRoute = route.length > 120 ? `${route.slice(0, 119)}…` : route;
+  const where = home && hash && !/^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i.test(hash) ? `#Shell-home, the launchpad home: ${shortRoute} was asked for and has not opened` : shortRoute;
   return `PAGE ${title} (${where})\n${tour}${draft}${filters}${more}${lines.join("\n")}`;
 }
 
