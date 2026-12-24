@@ -366,8 +366,23 @@ function keyValue(lit: string): string | undefined {
   return /^(?:true|false)$/.test(lit) ? lit : undefined;
 }
 
-/** One object of a route: "Set(K='1',N=2)" or "Set('1')". */
-const SEGMENT = /([A-Za-z_][\w.]*)\(((?:[^()']|'(?:[^']|'')*')*)\)/y;
+/**
+ * One object of a route at `pos`: "Set(K='1',N=2)" or "Set('1')", its name, what its parentheses hold and where it
+ * ends. Read character by character (no regex that backtracks on "''''"): a parenthesis inside quotes is the value's.
+ */
+function segmentAt(s: string, pos: number): { set: string; body: string; end: number } | undefined {
+  const set = /^[A-Za-z_][\w.]*/.exec(s.slice(pos))?.[0];
+  if (!set || s[pos + set.length] !== "(") return undefined;
+  const from = pos + set.length + 1;
+  let quoted = false;
+  for (let i = from; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "'") quoted = !quoted;
+    else if (!quoted && ch === "(") return undefined;
+    else if (!quoted && ch === ")") return { set, body: s.slice(from, i), end: i + 1 };
+  }
+  return undefined;
+}
 
 /** The keys of one object's parentheses, by name ("" for one unnamed): commas inside quotes stay in the value. */
 function literalsOf(body: string): Record<string, string> | undefined {
@@ -406,13 +421,12 @@ export function addressObject(app: string): AddressObject | undefined {
   const segments: { set: string; literals: Record<string, string> }[] = [];
   let pos = 0;
   for (;;) {
-    SEGMENT.lastIndex = pos;
-    const m = SEGMENT.exec(inner);
+    const m = segmentAt(inner, pos);
     if (!m) break;
-    const literals = literalsOf(m[2] ?? "");
+    const literals = literalsOf(m.body);
     if (!literals) return undefined;
-    segments.push({ set: m[1] as string, literals });
-    pos = SEGMENT.lastIndex;
+    segments.push({ set: m.set, literals });
+    pos = m.end;
     if (inner[pos] !== "/" || !/^\/[A-Za-z_]/.test(inner.slice(pos))) break;
     pos++;
   }

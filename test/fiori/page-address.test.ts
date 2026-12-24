@@ -136,6 +136,12 @@ describe("addressObject: the object an address names", () => {
     expect(addressObject("#X-manage&/A(K='1')?tab=2")).toMatchObject({ set: "A", alone: false });
     expect(addressObject("#X-manage&/A(D=datetime'2019-01-01T00%3A00%3A00')")).toMatchObject({ set: "A", alone: false });
   });
+  test("a long run of quotes is read at once (no backtracking): an unclosed value names no object", () => {
+    const t0 = Date.now();
+    expect(addressObject(`#X-manage&/A('${"''".repeat(5000)}`)).toBeUndefined();
+    expect(addressObject(`#X-manage&/A('${"''".repeat(5000)}')`)).toMatchObject({ key: "'".repeat(5000), alone: true });
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
   test("no object: an app, its list, another route", () => {
     for (const app of ["#Customer-manage", "#Customer-manage&/", "#SupplierInvoice-display?FiscalYear=2019&/display", "#X-y&/create/isSharedDraft=false/abc"]) expect(addressObject(app)).toBeUndefined();
   });
