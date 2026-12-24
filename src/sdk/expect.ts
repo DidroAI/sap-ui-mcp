@@ -14,7 +14,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { masker } from "../core/mask.js";
 import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState } from "./locators.js";
-import { Sap } from "./session.js";
+import { DEBUG_HOOK, Sap } from "./session.js";
 
 export class ExpectError extends Error {
   override name = "ExpectError";
@@ -44,8 +44,17 @@ function defined(v: unknown): unknown {
 }
 const show = (v: unknown) => (typeof v === "string" ? JSON.stringify(v.length > 300 ? `${v.slice(0, 300)}...` : v) : String(v));
 
-/** Polls `read` until `test` holds (or, negated, stops holding), then passes; else throws with the last reading. */
-async function poll<T>(subject: string, name: string, negate: boolean, timeout: number, read: () => Promise<T>, test: (v: T) => boolean, describe: (v: T) => string): Promise<void> {
+/**
+ * Polls `read` until `test` holds (or, negated, stops holding), then passes; else throws with the last reading. In
+ * `test --debug` a check that fails pauses there (runner/debug.ts): `on` is the session it reads.
+ */
+function poll<T>(on: Sap, subject: string, name: string, negate: boolean, timeout: number, read: () => Promise<T>, test: (v: T) => boolean, describe: (v: T) => string): Promise<void> {
+  const once = () => pollOnce(subject, name, negate, timeout, read, test, describe);
+  const debug = on[DEBUG_HOOK];
+  return debug ? debug.check(on, once) : once();
+}
+
+async function pollOnce<T>(subject: string, name: string, negate: boolean, timeout: number, read: () => Promise<T>, test: (v: T) => boolean, describe: (v: T) => string): Promise<void> {
   const until = Date.now() + timeout;
   let last: T | undefined;
   let error: unknown;
@@ -90,6 +99,7 @@ class ControlAssertions {
       return s;
     };
     return poll(
+      this.l.sap,
       `${this.l}`,
       name,
       this.negate,
@@ -135,7 +145,7 @@ class StatusAssertions {
     return new StatusAssertions(this.l, !this.negate, this.timeout);
   }
   private check(name: string, test: (s: StatusState) => boolean, o?: ExpectOptions) {
-    return poll("status bar", name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), test, (s) => `the status bar is ${s.type ? `${s.type}: ` : ""}${show(s.text)}`);
+    return poll(this.l.sap, "status bar", name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), test, (s) => `the status bar is ${s.type ? `${s.type}: ` : ""}${show(s.text)}`);
   }
   toHaveText(v: Text, o?: ExpectOptions) {
     return this.check(`toHaveText(${show(v)})`, (s) => fits(s.text, v, true), o);
@@ -193,6 +203,7 @@ class GridAssertions {
   private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }, known = false) {
     const unknown = (s: GridState) => !known && s.found && s.loaded === false;
     return poll(
+      this.l.sap,
       `${this.l}`,
       name,
       this.negate,
@@ -232,7 +243,7 @@ class SessionAssertions {
     return new SessionAssertions(this.sap, !this.negate, this.timeout);
   }
   private check(name: string, test: (s: Awaited<ReturnType<Sap["screen"]>>) => boolean, describe: (s: Awaited<ReturnType<Sap["screen"]>>) => string, o?: ExpectOptions) {
-    return poll("sap", name, this.negate, o?.timeout ?? this.timeout, () => this.sap.screen(), test, describe);
+    return poll(this.sap, "sap", name, this.negate, o?.timeout ?? this.timeout, () => this.sap.screen(), test, describe);
   }
   toHaveTransaction(t: string, o?: ExpectOptions) {
     return this.check(`toHaveTransaction(${show(t)})`, (s) => (s.transaction ?? "").toUpperCase() === t.toUpperCase(), (s) => `the transaction is ${show(s.transaction)}`, o);

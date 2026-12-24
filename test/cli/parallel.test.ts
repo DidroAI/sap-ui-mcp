@@ -262,6 +262,31 @@ describe("the guard holds for calls at the same time", () => {
   });
 });
 
+describe("pick while calls run", () => {
+  test("a pick takes its turn after an action on its session and reads the screen after it; a pick on another session does not wait", async () => {
+    const { web, call } = setup();
+    const field = (n: number, v: string) => `TRANSACTION ZT0${n}  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)\nctxtZHDR-REF  field  Reference = "${v}"  (edit)\nsbar  status  S: Ready`;
+    const after = (_a: Action, s: { view?: string; fullView?: string }) => void (s.view = s.fullView = field(1, "after"));
+    web.add({ id: "chrome:1", system: "XYZ" }, { view: field(1, "before"), fullView: field(1, "before"), focus: "ctxtZHDR-REF", actMs: 400, onAct: after });
+    web.add({ id: "chrome:2", system: "XYZ" }, { view: field(2, "two"), fullView: field(2, "two"), focus: "ctxtZHDR-REF" });
+    await call(["sessions"]);
+    let acted = false;
+    const act = call(["act", "key", "0", "--session", "chrome:1"]).then((r) => ((acted = true), r));
+    await sleep(80);
+    // Session 2: answered while the action on session 1 still runs.
+    const other = await call(["pick", "--session", "chrome:2"]);
+    expect(other.code).toBe(0);
+    expect(other.out).toContain('"two"');
+    expect(acted).toBe(false);
+    // Session 1: after the action, on the screen it left.
+    const mine = await call(["pick", "--session", "chrome:1"]);
+    expect(acted).toBe(true);
+    expect(mine.code).toBe(0);
+    expect(mine.out).toContain('"after"');
+    expect((await act).code).toBe(0);
+  });
+});
+
 describe("masking", () => {
   test("SAP_MASK_FIELDS: a refusal the daemon gives before the call reaches the server shows no listed value", async () => {
     const { web, call } = setup({ env: { SAP_MASK_FIELDS: "ZHDR-CUST" } });
@@ -278,5 +303,10 @@ describe("masking", () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('"Order of" fits 2 sessions');
     expect(r.err).not.toContain("987654");
+    // pick's refusal too.
+    const p = await call(["pick", "--session", "Order of"]);
+    expect(p.code).toBe(1);
+    expect(p.err).toContain('"Order of" fits 2 sessions');
+    expect(p.err).not.toContain("987654");
   });
 });

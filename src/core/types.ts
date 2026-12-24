@@ -318,6 +318,8 @@ export interface Driver {
   notation?(): Promise<{ sign?: "," | "."; spaced?: boolean; date?: string } | undefined>;
   /** PNG of the session's window or tab. */
   screenshot(): Promise<Buffer>;
+  /** The id of the control with the keyboard focus, as the full view writes it; undefined when none (`pick`). A read. */
+  focused?(): Promise<string | undefined>;
   /**
    * Web GUI and Fiori: one OData read from inside the tab (browser/odata.ts), with its logon; its method is fixed, the
    * only header is the Accept of `as`. Only the SDK's `sap.odata` calls it, after the guard (guard.ts decideOData).

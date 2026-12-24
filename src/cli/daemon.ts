@@ -37,9 +37,9 @@ import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
 import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../ledger.js";
-import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
+import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "./local.js";
 
-export { DaemonUnreachable, type Env, underLock };
+export { DaemonUnreachable, type Env, isSecret, SETTINGS, settingsDiff, settingsOf, underLock } from "./local.js";
 
 /** Where a daemon listens, and the files that go with it. */
 export interface DaemonAddress {
@@ -53,88 +53,9 @@ export interface DaemonAddress {
   stateDir: string;
 }
 
-/**
- * The SAP_* variables the server reads. Others are not the daemon's settings:
- * the CLI's own (SAP_CLI_*) only say where files go and which daemon to use,
- * and SAP_USER, SAP_PASSWORD or SAP_VAR_* are for exported scripts.
- * test/cli/agent.test.ts checks this list against the sources.
- */
-export const SETTINGS = [
-  "SAP_ALLOW_LOGOFF",
-  "SAP_ALLOW_ORIGINS",
-  "SAP_ALLOW_SYSTEMS",
-  "SAP_ALLOW_TCODES",
-  "SAP_BLOCK_TCODES",
-  "SAP_BROWSER",
-  "SAP_CHROME_ARGS",
-  "SAP_CHROME_CDP",
-  "SAP_CHROME_HEADLESS",
-  "SAP_CHROME_INSPECT",
-  "SAP_CHROME_PATH",
-  "SAP_CHROME_PROFILE",
-  "SAP_CODE",
-  "SAP_CODE_TOOLS",
-  "SAP_DIAG_CAPTURE",
-  "SAP_DIAG_CELL",
-  "SAP_DIAG_COMBO",
-  "SAP_DIAG_IDLE",
-  "SAP_DIAG_MAXIMIZE",
-  "SAP_DIAG_PORT",
-  "SAP_DIAG_QUIET_MS",
-  "SAP_DIAG_REQUEST_MS",
-  "SAP_DIAG_ROUTER",
-  "SAP_DOWNLOAD_DIR",
-  "SAP_EXTENSION_CODE",
-  "SAP_EXTENSION_PORT",
-  "SAP_EXTENSION_START_CHROME",
-  "SAP_EXTENSION_WAIT",
-  "SAP_FIORI_URL",
-  "SAP_FIORI_WAIT",
-  "SAP_GUI_METHOD",
-  "SAP_LEDGER",
-  "SAP_LEDGER_DIR",
-  "SAP_MASK_FIELDS",
-  "SAP_RECORD",
-  "SAP_RECORD_DIR",
-  "SAP_RECORD_TOOLS",
-  "SAP_START_URL",
-  "SAP_STRUCTURED",
-  "SAP_SURFACES",
-  "SAP_TIMINGS",
-  "SAP_VIEW",
-  "SAP_WEBGUI_URL",
-  "SAP_WRITE",
-  "SAP_WRITE_SYSTEMS",
-] as const;
-const SETTING_NAMES = new Set<string>(SETTINGS);
-
-/** A setting whose value is never printed. */
-export const isSecret = (name: string) => /PASSWORD|CODE$|TOKEN|SECRET|KEY/.test(name) && name !== "SAP_CODE";
-
-/**
- * The settings a daemon runs under: the SAP_* variables the server reads.
- * Names are upper-cased: Windows does not tell SAP_WRITE from sap_write.
- */
-export function settingsOf(env: Env): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    const name = k.toUpperCase();
-    if (v === undefined || !SETTING_NAMES.has(name)) continue;
-    out[name] = v;
-  }
-  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
-}
-
 /** The settings with secret values hidden, to show. */
 export function shownSettings(settings: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, isSecret(k) ? "(hidden)" : v]));
-}
-
-/** The settings that differ, said for a person: empty when there is none. A secret's value is not said. */
-export function settingsDiff(daemon: Record<string, string>, call: Record<string, string>): string[] {
-  const names = [...new Set([...Object.keys(daemon), ...Object.keys(call)])].sort();
-  const said = (n: string, v: string | undefined) => (v === undefined ? "unset" : isSecret(n) ? "set (hidden)" : `"${v}"`);
-  return names.filter((n) => daemon[n] !== call[n]).map((n) => `${n}: daemon ${said(n, daemon[n])}, this call ${said(n, call[n])}`);
 }
 
 /**
@@ -156,14 +77,17 @@ export function daemonAddress(env: Env, cwd: string, platform: NodeJS.Platform =
 export type Request =
   | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown> }
   | { token: string; op: "status" }
-  | { token: string; op: "stop" };
+  | { token: string; op: "stop" }
+  /** `pick`: the full view, masked, and the id of the control with the cursor (Driver `focused`). A read. */
+  | { token: string; op: "pick"; settings: Record<string, string>; session?: string };
 
 /** What the daemon answers: one line of JSON. */
 export type Response =
   | { ok: true; result: CallToolResult }
   | { ok: true; status: DaemonStatus }
   | { ok: true; stopped: true }
-  | { ok: false; code: "token" | "settings" | "bad-request"; error: string };
+  | { ok: true; pick: { view: string; focus?: string } }
+  | { ok: false; code: "token" | "settings" | "bad-request" | "failed"; error: string };
 
 export interface DaemonStatus {
   pid: number;
@@ -294,7 +218,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
 
   /** One lane per browser session, one for every SAP GUI session: the calls in a lane take turns, in the order they came. */
   const lanes = new Map<string, { tail: Promise<unknown>; session: string }>();
-  function inLane(info: SessionInfo | undefined, f: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  /** `said`: puts the line on how long the call waited for its turn into its answer (a pick's lines go without it). */
+  function inLane<T>(info: SessionInfo | undefined, f: () => Promise<T>, said: (r: T, line: string) => T = (r) => r): Promise<T> {
     if (!info) return f();
     const key = info.surface === "sapgui" ? DESKTOP : `${info.surface}|${info.id}`;
     const before = lanes.get(key);
@@ -306,8 +231,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       const line = before.session !== info.id
         ? `(This call waited ${(waited / 1000).toFixed(1)} s for a call on another SAP GUI session: SAP GUI sessions share one keyboard and mouse, so their calls take turns.)`
         : waitedLine({ waited, after: undefined });
-      const first = r.content[0];
-      return first?.type === "text" ? { ...r, content: [{ ...first, text: `${line}\n${first.text}` }, ...r.content.slice(1)] } : r;
+      return said(r, line);
     });
     const lane = { tail: mine.catch(() => {}), session: info.id };
     lanes.set(key, lane);
@@ -355,7 +279,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       const info = await sessionOf(tool, args);
       // The session as found now: it does not move while the call waits for its turn.
       if (info && inSession(tool, args)) args.session = info.id;
-      return { result: inLane(info, () => client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS }) as Promise<CallToolResult>) };
+      return { result: inLane(info, () => client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS }) as Promise<CallToolResult>, withLine) };
     });
     placing = placed.catch(() => {});
     try {
@@ -367,6 +291,38 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     }
   }
 
+  /** The line on a call's wait, before its answer's first text. */
+  function withLine(r: CallToolResult, line: string): CallToolResult {
+    const first = r.content[0];
+    return first?.type === "text" ? { ...r, content: [{ ...first, text: `${line}\n${first.text}` }, ...r.content.slice(1)] } : r;
+  }
+
+  /**
+   * `pick`: the session's full view, masked, and the id of the control with the cursor (Driver `focused`). A read, placed
+   * as a look is: its session found in the order the calls came, then its turn in that session's lane.
+   */
+  async function pickIn(ref: string | undefined, before: Promise<unknown>[]): Promise<Response> {
+    const placed = placing.then(async () => {
+      if (!pinned(ref === undefined ? {} : { session: ref })) await Promise.allSettled(before);
+      const info = await registry.target(ref);
+      const read = inLane(info, async () => {
+        const { driver } = await registry.session(info.id);
+        const view = await driver.look({ compact: false });
+        const focus = await driver.focused?.().catch(() => undefined);
+        return { view: masked.text(view), ...(focus ? { focus } : {}) };
+      });
+      return { read };
+    });
+    placing = placed.catch(() => {});
+    try {
+      const { read } = await placed;
+      return { ok: true, pick: await read };
+    } catch (e) {
+      // No session found, several fit, or the read failed: masked, as the server masks its answers.
+      return { ok: false, code: "failed", error: masked.text(messageOf(e)) };
+    }
+  }
+
   async function handle(req: Request): Promise<Response> {
     if (!req || typeof req !== "object" || typeof (req as { token?: unknown }).token !== "string") return { ok: false, code: "bad-request", error: "Not a request." };
     if (req.token !== token) return { ok: false, code: "token", error: "Wrong daemon token." };
@@ -375,7 +331,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       setImmediate(() => void close());
       return { ok: true, stopped: true };
     }
-    if (req.op !== "call" || typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
+    if (req.op !== "call" && req.op !== "pick") return { ok: false, code: "bad-request", error: "Unknown request." };
+    if (req.op === "call" && typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
     // The settings a call was made under must be the daemon's, exactly.
     //
     // The daemon's guard (SAP_WRITE, the system and transaction lists, the
@@ -398,6 +355,16 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       };
     calls++;
     lastCallAt = new Date();
+    if (req.op === "pick") {
+      const job = pickIn(req.session, [...inFlight]);
+      inFlight.add(job);
+      try {
+        return await job;
+      } finally {
+        inFlight.delete(job);
+        lastCallAt = new Date();
+      }
+    }
     const job = callIn(req.tool, req.args ?? {}, [...inFlight]);
     inFlight.add(job);
     try {

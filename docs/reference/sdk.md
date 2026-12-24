@@ -578,7 +578,7 @@ its declaration says `@experimental`, which your editor shows. A test pins the s
 | Part | Stable | Experimental |
 | --- | --- | --- |
 | Connecting | `connect`, `ConnectOptions` | the `verify`, `env` and `surfaces` options |
-| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata` |
+| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
 | Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest` |
 | Assertions | `expect` with every matcher on this page, `ExpectOptions` | `ExpectError.parts` |
 | Errors | `Refused`, `ActionError`, `ExpectError`: their class and `name` | `Refused.prepared`, `Drift`, `AppsListed` (a Fiori `open` by words that lists apps), `NotAsRecalled` (the screen is not the read an action was judged on; nothing was sent), `NotRun` (SAP moved, or a person recorded in the tab acted, after the action was judged; nothing was sent) |

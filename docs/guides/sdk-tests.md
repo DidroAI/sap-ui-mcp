@@ -332,6 +332,21 @@ npx sap-ui-automation test --list                # what would run
   re-runs itself with `--experimental-strip-types`, and below that it
   says to use 22.18.
 
+To see a test step by step, `npx sap-ui-automation test --debug <file>`: it pauses
+before each action and at a failure, with the screen and what the guard would
+decide; an agent takes one step per call with `test --step <id>`
+([Debugging a test](../reference/test-runner.md#debugging-a-test)). To write a
+line for a control, put the cursor in it in SAP and run `npx sap-ui-automation pick`:
+
+```text
+field "Customer" = "2200" (wnd[0]/usr/ctxtZORD-KUNNR)
+sap.field("ctxtZORD-KUNNR")
+await sap.set("ctxtZORD-KUNNR", "2200");
+await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue("2200");
+```
+
+`pick Customer` names it by its label or id instead.
+
 A failed test's trace goes to `sap-results/<test>/` (`use: { trace: "always" }` keeps every test's); open it with the
 [trace viewer](trace-viewer.md). Two things to know about the output in
 this version:

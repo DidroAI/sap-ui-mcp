@@ -11,7 +11,7 @@ import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiFocusInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
 import { extractFacts, extractLook, extractMenus, focusedControl, markControl, normalizeLsdata } from "../../src/webgui/page.js";
 import { vkeyNumber } from "../../src/webgui/keys.js";
 import { vkey } from "../../src/webgui/reader.js";
@@ -359,6 +359,15 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     }, before);
     expect(await webguiActInFrame(f, { do: "click", id: "tabpT\\02" })).toBe(selected);
     expect(await tabs()).toEqual(after);
+  });
+
+  test("the control with the cursor, by the id the full view writes (sap-ui-automation pick)", async () => {
+    const f = page.mainFrame();
+    await page.locator("#F1").focus();
+    expect(await webguiFocusInFrame(f)).toBe("wnd[0]/usr/ctxtZHDR-TYPE");
+    expect(await webguiLookInFrame(f, false)).toContain("wnd[0]/usr/ctxtZHDR-TYPE  ");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await webguiFocusInFrame(f)).toBeUndefined();
   });
 
   test("Enter and Space are assessed against the control that has the focus", async () => {

@@ -78,10 +78,12 @@ sap-ui-automation new-session VA03 [--session <source-id>]   open another SAP se
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
 sap-ui-automation record start [--person] "<name>" | assert | capture | variable | note | undo | status | stop | list | export   a repeatable test
 sap-ui-automation replay <file>                  run a recorded test again, no model
+sap-ui-automation pick [<label|id>]              the control with the cursor (or named): its locator and SDK lines
+sap-ui-automation test --debug <file>            a *.sap.ts test step by step; then test --step <id> [next|skip|go|stop|retry]
 sap-ui-automation daemon status | stop
 ```
 
-`look`, `act`, `okcode`, `open`, `new-session`, `screenshot` and `record` take
+`look`, `act`, `okcode`, `open`, `new-session`, `screenshot`, `pick` and `record` take
 `--session <ref>`. Exit codes: 0 done, 1 error or refused (the message is
 on stderr), 2 usage.
 
