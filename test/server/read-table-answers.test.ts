@@ -157,15 +157,32 @@ describe("dates as the agents wrote them, typed in the user's format", () => {
     expect(r.text).not.toContain("0 rows");
   });
 
-  test('an operator on a field that holds no date (VBELN ">=" a number, LIFSK ">00"): refused before anything runs, with the call that reads a range', async () => {
-    for (const [field, value, range] of [
-      ["VBELN", ">=80000120", "80000120..99999999"],
-      ["LIFSK", ">00", "01..99"],
+  test('an operator on a field that holds no date (VBELN ">=" a number, LIFSK ">00"): refused before anything runs, with what to send', async () => {
+    for (const [field, value] of [
+      ["VBELN", ">=80000120"],
+      ["LIFSK", ">00"],
     ] as const) {
       const { sap, call } = await setup();
       const r = await call({ do: "readTable", table: "LIKP", where: { [field]: value }, cols: "VBELN" });
       expect([field, r.error]).toEqual([field, true]);
-      expect(r.text).toBe(`SE16N takes no "${value.replace(/[\d]+$/, "")}" in ${field}'s value: send a range From..To, e.g. {"do":"readTable","table":"LIKP","where":{"${field}":"${range}"},"cols":"VBELN"}. Nothing ran.`);
+      expect(r.text).toBe(`SE16N takes no "${value.replace(/[\d]+$/, "")}" in ${field}'s value: send a range "From..To" with both ends, or leave ${field} out and pick the rows from the answer. Nothing ran.`);
+      expect(sap.acts).toEqual([]);
+    }
+  });
+
+  test('review of #347: an operator on an amount or a quantity (NETWR ">1000", KWMENG "<10", NETWR ">=1000.50", "1000.."): no made-up bound in the answer', async () => {
+    for (const [field, value, wrong] of [
+      ["NETWR", ">1000", /1001|9999/],
+      ["KWMENG", "<10", /\b09\b|"00/],
+      ["NETWR", ">=1000.50", /ZZZ/],
+      ["NETWR", "1000..", /9999|ZZZ/],
+      ["NETWR", "..1000", /"0\.\./],
+    ] as const) {
+      const { sap, call } = await setup();
+      const r = await call({ do: "readTable", table: "VBAP", where: { VBELN: "0000004711", [field]: value } });
+      expect([value, r.error, wrong.test(r.text)]).toEqual([value, true, false]);
+      expect(r.text).toContain(`leave ${field} out and pick the rows from the answer`);
+      expect(r.text).not.toContain("e.g.");
       expect(sap.acts).toEqual([]);
     }
   });
@@ -220,7 +237,8 @@ describe("dates as the agents wrote them, typed in the user's format", () => {
     ] as const) {
       const r = await call({ do: "readTable", table: "LIKP", where });
       expect([value, r.error, r.text.includes(value) && value !== ">="]).toEqual([value, true, false]);
-      expect(r.text).toContain("[masked]");
+      // An operator on VBELN quotes no value at all (no range is made up); the dates are quoted masked.
+      if (value !== "80000120") expect(r.text).toContain("[masked]");
     }
     const several = await call({ actions: [{ do: "readTable", table: "LIKP", where: { VBELN: "80000120" } }, { do: "readTable", table: "LIKP", where: { VBELN: "80000121" }, row: 1 }] });
     expect(several.text).not.toContain("8000012");
@@ -292,19 +310,14 @@ describe("call shapes the agents sent", () => {
     expect(sap.acts).toEqual([]);
   });
 
-  test('several readTables in "actions" (MARC, MBEW, ...; 12 calls): each as a call of its own, exactly; nothing ran', async () => {
+  test('several readTables in "actions" (MARC, MBEW, ...; 12 calls): run in order in the one call, each answer whole', async () => {
     const { sap, call } = await setup();
-    const r = await call({ do: "readTable", value: "T001", actions: [READ, { do: "readTable", value: "LIKP", key: { KUNAG: "CUST01" } }] });
-    expect(r.error).toBe(true);
-    expect(r.text).toBe(
-      [
-        "readTable reads one table a call: send each as a call of its own:",
-        '{"do":"readTable","table":"T001","where":{"LAND1":"US"},"cols":"BUKRS,BUTXT"}',
-        '{"do":"readTable","table":"LIKP","where":{"KUNAG":"CUST01"}}',
-        "Nothing ran.",
-      ].join("\n"),
-    );
-    expect(sap.acts).toEqual([]);
+    const r = await call({ do: "readTable", value: "T001", actions: [READ, { do: "readTable", value: "LIKP", key: { KUNAG: "CUST01" }, cols: "VBELN" }] });
+    expect(r.error).toBe(false);
+    const heads = r.text.split("\n").filter((l) => l.startsWith("readTable "));
+    expect(heads).toEqual([ANSWER, "readTable LIKP (SE16N, where KUNAG=CUST01): 14 rows match."]);
+    expect(steps(sap).filter((s) => s === "key F8")).toHaveLength(2);
+    expect(sap.assessed).toHaveLength(sap.acts.length);
   });
 
   test("a readTable among other steps: the call to send alone; nothing ran", async () => {
@@ -408,5 +421,179 @@ describe("the shapes that now run, and the guard both ways", () => {
     expect(s.error).toBe(true);
     expect(s.text).toContain("readTable T001 stopped at okcode /nSE16N: Refused:");
     expect(steps(other.child)).toEqual(["okcode /nVA03"]);
+  });
+});
+
+/** A synthetic table of `rows`, with the fields that hold dates (DATS) named in `dates`. */
+function table(fields: string[], rows: Record<string, string>[], dates: string[] = []) {
+  return { fields: ["MANDT", ...fields], texts: ["Client", ...fields.map((f) => `Text of ${f}`)], dates, rows: rows.map((r) => ({ MANDT: "100", ...r })) };
+}
+/** Orders of four plants, all finishing on 2024-06-01; GLTRP holds a date though its name does not say so. */
+const orders = () => table(["AUFNR", "WERKS", "GLTRP"], ["1000", "1010", "1100", "2000"].map((w, i) => ({ AUFNR: `00000${i + 1}`, WERKS: w, GLTRP: "20240601" })), ["GLTRP"]);
+
+describe("review of #347: the run again after SAP named its date format changes only what is a date", () => {
+  test('LIKP where VBELN "80000112" (8 digits, a real day as YYYYMMDD) and GLTRP "2024-06-01": VBELN typed as sent both times, 1 row', async () => {
+    const { sap, call } = await setup();
+    const r = await call({ do: "readTable", table: "LIKP", where: { VBELN: "80000112", GLTRP: "2024-06-01" }, cols: "VBELN" });
+    expect([r.error, first(r.text)]).toEqual([false, "readTable LIKP (SE16N, where VBELN=80000112, GLTRP=06/01/2024): 1 row match."]);
+    expect(sap.f8s.at(-1)).toEqual([
+      ["VBELN", "80000112", ""],
+      ["GLTRP", "06/01/2024", ""],
+    ]);
+  });
+
+  test('WERKS "1000" beside GLTRP "2024-06-01" or "20240601": WERKS stays 1000 (never a year), the one plant read', async () => {
+    for (const gltrp of ["2024-06-01", "20240601"]) {
+      const { sap, call } = await setup();
+      sap.tables.AFKO = orders();
+      const r = await call({ do: "readTable", table: "AFKO", where: { WERKS: "1000", GLTRP: gltrp }, cols: "AUFNR,WERKS" });
+      expect([gltrp, r.error, first(r.text)]).toEqual([gltrp, false, "readTable AFKO (SE16N, where WERKS=1000, GLTRP=06/01/2024): 1 row match."]);
+      expect(sap.f8s.map((f) => f[0])).toEqual([
+        ["WERKS", "1000", ""],
+        ["WERKS", "1000", ""],
+      ]);
+    }
+  });
+
+  test('VBELN "80000112" and GLTRP "20240601": either could be the date, so neither is guessed; the answer names both and the format', async () => {
+    const { sap, call } = await setup();
+    const r = await call({ do: "readTable", table: "LIKP", where: { VBELN: "80000112", GLTRP: "20240601" }, cols: "VBELN" });
+    expect(r.error).toBe(true);
+    expect(first(r.text)).toBe('readTable LIKP stopped: SAP took no date in VBELN "80000112" or GLTRP "20240601": it wants MM/DD/YYYY, one date or a range "MM/DD/YYYY..MM/DD/YYYY".');
+    expect(sap.f8s).toHaveLength(1);
+    expect(r.text).not.toContain("0 rows");
+  });
+
+  test("a date typed by its field's name (ERDAT) beside an 8-digit VBELN: only ERDAT typed again", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ do: "readTable", table: "LIKP", where: { VBELN: "80000112", ERDAT: ">=20240601" }, cols: "VBELN" });
+    expect([r.error, first(r.text)]).toEqual([false, "readTable LIKP (SE16N, where VBELN=80000112, ERDAT=06/01/2024..12/31/9999): 1 row match."]);
+    expect(sap.f8s.at(-1)?.[0]).toEqual(["VBELN", "80000112", ""]);
+  });
+
+  test('BDATJ "2024" (a posting year, NUMC 4, "DAT" in its name): typed as sent, never a range of days', async () => {
+    const { sap, call } = await setup();
+    sap.tables.CKMLPP = table(["KALNR", "BDATJ", "POPER"], ["2024", "2024", "2023", "2024"].map((y, i) => ({ KALNR: `00000${i + 1}`, BDATJ: y, POPER: "006" })));
+    const r = await call({ do: "readTable", table: "CKMLPP", where: { BDATJ: "2024" }, cols: "KALNR" });
+    expect([r.error, first(r.text)]).toEqual([false, "readTable CKMLPP (SE16N, where BDATJ=2024): 3 rows match."]);
+    expect(sap.f8s).toEqual([[["BDATJ", "2024", ""]]]);
+  });
+
+  test('BDATJ "2024" beside a date SAP did not take (GLTRP "2024-06-01"): BDATJ stays 2024 in the run again', async () => {
+    const { sap, call } = await setup();
+    sap.tables.CKMLPP = table(["KALNR", "BDATJ", "GLTRP"], ["2024", "2024", "2023"].map((y, i) => ({ KALNR: `00000${i + 1}`, BDATJ: y, GLTRP: "20240601" })), ["GLTRP"]);
+    const r = await call({ do: "readTable", table: "CKMLPP", where: { BDATJ: "2024", GLTRP: "2024-06-01" }, cols: "KALNR" });
+    expect([r.error, first(r.text)]).toEqual([false, "readTable CKMLPP (SE16N, where BDATJ=2024, GLTRP=06/01/2024): 2 rows match."]);
+    expect(sap.f8s.map((f) => f[0])).toEqual([
+      ["BDATJ", "2024", ""],
+      ["BDATJ", "2024", ""],
+    ]);
+  });
+
+  test('a year "2024" in a field named as a date (ERDAT) that SAP did not take: the year\'s days in the run again', async () => {
+    const { sap, call } = await setup();
+    const r = await call({ do: "readTable", table: "LIKP", where: { ERDAT: "2024" }, cols: "VBELN" });
+    expect([r.error, first(r.text)]).toEqual([false, "readTable LIKP (SE16N, where ERDAT=01/01/2024..12/31/2024): 40 rows match."]);
+    expect(sap.f8s.map((f) => f[0])).toEqual([
+      ["ERDAT", "2024", ""],
+      ["ERDAT", "01/01/2024", "12/31/2024"],
+    ]);
+  });
+});
+
+describe("review of #347: several readTables in one call run in order, in the session's one turn", () => {
+  const T001 = { do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" };
+  const LIKP = { do: "readTable", table: "LIKP", where: { KUNAG: "CUST02" }, cols: "VBELN" };
+
+  test('five (C002 to T682I, Fable): all read; a {"do":"look"} beside them adds nothing', async () => {
+    const { sap, call } = await setup();
+    const r = await call({ actions: [T001, LIKP, { ...T001, where: { LAND1: "DE" } }, { ...LIKP, where: { KUNAG: "CUST03" } }, { ...T001, where: { LAND1: "XX" } }, { do: "look" }] });
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n").filter((l) => l.startsWith("readTable "))).toEqual([
+      "readTable T001 (SE16N, where LAND1=US): 3 rows match.",
+      "readTable LIKP (SE16N, where KUNAG=CUST02): 13 rows match.",
+      "readTable T001 (SE16N, where LAND1=DE): 9 rows match.",
+      "readTable LIKP (SE16N, where KUNAG=CUST03): 13 rows match.",
+      "readTable T001 (SE16N, where LAND1=XX): 0 rows match.",
+    ]);
+    expect(sap.f8s).toHaveLength(5);
+  });
+
+  test("more than five: refused with the reason, nothing ran", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ actions: Array.from({ length: 6 }, () => T001) });
+    expect(r.error).toBe(true);
+    expect(r.text).toBe("readTable reads 5 tables a call at most: send the others in a call after it. Nothing ran.");
+    expect(sap.acts).toEqual([]);
+  });
+
+  test("one that is wrong (an unknown key): refused before any runs, naming which, with its call", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ actions: [T001, { ...LIKP, row: 1 }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toBe('Action 2 of 2: readTable takes "table", "where" and "cols", not "row": send {"do":"readTable","table":"LIKP","where":{"KUNAG":"CUST02"},"cols":"VBELN"}. Nothing ran.');
+    expect(sap.acts).toEqual([]);
+  });
+
+  test("one that stops (a table SE16N does not take): the reads before it answered, the ones after it not run and given as calls", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ actions: [T001, { do: "readTable", table: "ZNOPE" }, LIKP] });
+    expect(r.error).toBe(true);
+    expect(first(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    expect(r.text).toContain("readTable ZNOPE stopped: SE16N did not take table ZNOPE");
+    expect(r.text).toContain(`Not run, as the one above stopped; send it next:\n${JSON.stringify(LIKP)}`);
+    expect(steps(sap)).not.toContain("set ctxtGD-TAB=LIKP");
+  });
+
+  test('one whose rows are cut ("reads on" reads the screen it left): the ones after it wait, given as calls', async () => {
+    const { sap, call } = await setup();
+    sap.tables.T001 = (await import("../helpers/se16n-fake.js")).companies(200);
+    const r = await call({ actions: [{ do: "readTable", table: "T001" }, LIKP] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("reads on");
+    expect(r.text).toContain(`Not run, as the rows above go on from this screen; send it next:\n${JSON.stringify(LIKP)}`);
+    expect(steps(sap)).not.toContain("set ctxtGD-TAB=LIKP");
+  });
+
+  test("beside newSession: all read in the new session", async () => {
+    const { source, child, surface } = twoTabs();
+    child.tables.LIKP = deliveries(40);
+    const { call } = await setup({}, [surface]);
+    const r = await call({ session: "webgui:1", do: "readTable", newSession: "se16n", actions: [T001, LIKP] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    expect(r.text).toContain("readTable LIKP (SE16N, where KUNAG=CUST02): 13 rows match.");
+    expect(source.acts).toEqual([]);
+    expect(child.f8s).toHaveLength(2);
+  });
+
+  test("the guard both ways: a later F8 rated a write is not run, even with SAP_WRITE=on, and the reads after it neither", async () => {
+    const { sap, call } = await setup({ SAP_WRITE: "on" });
+    let f8 = 0;
+    sap.rate = (a) => (a.do === "key" && ["8", "F8"].includes(String(a.key)) && ++f8 === 2 ? { risk: "commit", reason: 'button "Post (F8)"' } : undefined);
+    const r = await call({ actions: [T001, LIKP, T001] });
+    expect(r.error).toBe(true);
+    expect(first(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    expect(r.text).toContain('readTable LIKP stopped at key F8: Not run: readTable only reads, and this step may write (button "Post (F8)")');
+    expect(r.text).toContain(`Not run, as the one above stopped; send it next:\n${JSON.stringify(T001)}`);
+    expect(steps(sap).filter((s) => s === "key F8")).toHaveLength(1);
+    expect(sap.assessed).toHaveLength(sap.acts.length + 1);
+  });
+
+  test("the guard both ways: SE16N not allowed (SAP_BLOCK_TCODES), the first refused and nothing reaches SAP", async () => {
+    const { sap, call } = await setup({ SAP_BLOCK_TCODES: "SE16N" });
+    const r = await call({ actions: [T001, LIKP] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("readTable T001 stopped at okcode /nSE16N: Refused:");
+    expect(r.text).toContain(`send it next:\n${JSON.stringify(LIKP)}`);
+    expect(sap.acts).toEqual([]);
+  });
+
+  test("a readTable among other steps stays refused, nothing ran", async () => {
+    const { sap, call } = await setup();
+    const r = await call({ actions: [T001, { do: "key", key: "Enter" }, LIKP] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("not among other steps");
+    expect(sap.acts).toEqual([]);
   });
 });

@@ -20,7 +20,7 @@ import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
-import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable } from "./read-table.js";
+import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
@@ -1151,17 +1151,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * After a new session opened: the actions sent with newSession, run in it as a batch (judged and guarded as any).
    * The answer says which session it is, then what the batch answers.
    */
-  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[] | ReadTable, whole: boolean, call?: CallContext): Promise<CallToolResult> {
+  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[] | { tables: ReadTable[] }, whole: boolean, call?: CallContext): Promise<CallToolResult> {
     // A readTable beside newSession (0.9.0 final check: 6 calls refused) reads in the new session, the agent's screen kept.
     const read = !Array.isArray(steps);
-    const b = read ? await serial(child, "readTable", (at) => runReadTable(batch, at, steps)) : await runBatch(child, steps, whole, call);
+    const b = read ? await serial(child, "readTable", (at) => runReadTables(batch, at, steps.tables)) : await runBatch(child, steps, whole, call);
     const head = `New session "${child}" opened at ${transaction}; the one before is "${source}". Pass the id on each call. ${read ? "readTable ran" : "The actions ran"} in the new session:`;
     const body = b.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
     const sessionOpen = (opened.structuredContent as { sessionOpen?: unknown } | undefined)?.sessionOpen;
     return { ...b, content: [{ type: "text", text: `${head}\n${body}` }], ...(b.structuredContent || sessionOpen ? { structuredContent: { ...b.structuredContent, ...(sessionOpen ? { sessionOpen } : {}) } } : {}) };
   }
 
-  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[] | ReadTable, whole = false, call?: CallContext): Promise<CallToolResult> {
+  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[] | { tables: ReadTable[] }, whole = false, call?: CallContext): Promise<CallToolResult> {
     const source = await targetOf(ref);
     // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
     // another app, twice). What works in this tab, said plainly.
@@ -1592,16 +1592,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (input.newSession !== undefined) {
           // A readTable beside it, at the top level or alone in "actions": read in the new session (read-table.ts).
           const top = Object.fromEntries(Object.entries(input).filter(([k, v]) => !["newSession", "session", "full", "actions"].includes(k) && v !== undefined));
-          const rt = isReadTable(top) && actions === undefined ? { one: top } : readTableCall(top, actions);
+          const rt = isReadTable(top) && actions === undefined ? { reads: [top] } : readTableCall(top, actions);
           if (rt && "refuse" in rt) return fail(rt.refuse);
           if (rt) {
-            let args: ReadTable;
-            try {
-              args = readTableArgs(rt.one);
-            } catch (e) {
-              return fail(`${messageOf(e)} Nothing ran.`);
-            }
-            return openRequestedSession(raw, input.newSession.toUpperCase(), args, full === true, extra);
+            const list = tablesOf(rt.reads);
+            if (typeof list === "string") return fail(list);
+            return openRequestedSession(raw, input.newSession.toUpperCase(), { tables: list }, full === true, extra);
           }
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
           if (others.length || (actions !== undefined && !Array.isArray(actions)))
@@ -1692,11 +1688,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
     // A readTable in "actions" (0.9.0 final check: 34 calls refused): alone, it runs as one sent at the top level, with
-    // what the top level adds; several, or one among other steps, say the exact calls to send (read-table.ts).
+    // what the top level adds; several run one after another; one among other steps says the exact calls (read-table.ts).
     const rt = action === undefined ? readTableCall(flat, actions) : undefined;
     if (rt && "refuse" in rt) return fail(rt.refuse);
+    if (rt && rt.reads.length > 1) {
+      const list = tablesOf(rt.reads);
+      if (typeof list === "string") return fail(list);
+      return withAnyData(await serial(ref, "readTable", (at) => runReadTables(batch, at, list)));
+    }
     if (rt) {
-      flat = rt.one;
+      flat = rt.reads[0] as Record<string, unknown>;
       actions = undefined;
     }
     // "/S_EPM_FPM_PO": the application's name, as open reads it (SAP-160).
