@@ -47,7 +47,9 @@ export function inFormat(ymd: string, format: string): string {
 
 /** A date typed in `format`, as YYYYMMDD; undefined when it is none (a pattern, an operator, another format). */
 function fromFormat(typed: string, format: string): string | undefined {
-  const re = new RegExp(`^${format.replace(/[./-]/g, "\\$&").replace("YYYY", "(?<y>\\d{4})").replace("MM", "(?<m>\\d{2})").replace("DD", "(?<d>\\d{2})")}$`);
+  // Every character of the format literal but its three parts, each a group.
+  const parts: Record<string, string> = { YYYY: "(?<y>\\d{4})", MM: "(?<m>\\d{2})", DD: "(?<d>\\d{2})" };
+  const re = new RegExp(`^${format.split(/(YYYY|MM|DD)/).map((p) => parts[p] ?? p.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("")}$`);
   const g = re.exec(typed.trim())?.groups;
   if (!g) return undefined;
   const ymd = `${g.y}${g.m}${g.d}`;
