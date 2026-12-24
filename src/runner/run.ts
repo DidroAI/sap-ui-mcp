@@ -39,6 +39,7 @@ import { beginFile, chainOf, endFile, isSkip, registry, type Suite, suitesOf, ty
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
 import { withTestRegistry } from "./turn.js";
 
+/** @experimental */
 export type Status = "passed" | "failed" | "skipped" | "flaky" | "prepared";
 
 export interface RunError {
@@ -49,6 +50,7 @@ export interface RunError {
   parts?: { expected: string; actual: string };
 }
 
+/** @experimental */
 export interface Attempt {
   /** Named workflow results from a passing attempt. */
   outputs?: Record<string, string>;
@@ -73,7 +75,10 @@ export interface Attempt {
   afterEachNotRun?: true;
 }
 
-/** The lock's part of a test result. */
+/**
+ * The lock's part of a test result.
+ * @experimental
+ */
 export interface LockReport {
   file: string;
   key: string;
@@ -86,6 +91,7 @@ export interface LockReport {
   notes: string[];
 }
 
+/** @experimental */
 export interface TestResult {
   /** Named workflow results from the successful final attempt; in a chain, the values it gave the tests after it. */
   outputs?: Record<string, string>;
@@ -117,6 +123,7 @@ export interface TestResult {
   lock?: LockReport;
 }
 
+/** @experimental */
 export interface RunResult {
   config: ResolvedConfig;
   tests: TestResult[];
@@ -129,6 +136,7 @@ export interface RunResult {
   ok: boolean;
 }
 
+/** @experimental */
 export interface RunOptions {
   config: ResolvedConfig;
   /** Test files to run; default every file under testDir that testMatch takes. */
@@ -186,7 +194,10 @@ export interface Planned {
 
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
 
-/** Every file under `dir` that one of `match` takes (on its path relative to `dir`, with /). */
+/**
+ * Every file under `dir` that one of `match` takes (on its path relative to `dir`, with /).
+ * @experimental
+ */
 export function findTestFiles(dir: string, match: RegExp[], skipDirs: string[] = []): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
@@ -378,7 +389,10 @@ const NO_SAP = new Proxy({} as Sap, {
 const driftOf = (e: unknown): DriftInfo | undefined =>
   e instanceof Error && e.name === "Drift" && typeof (e as { toJSON?: unknown }).toJSON === "function" ? ((e as unknown as { toJSON(): DriftInfo }).toJSON()) : undefined;
 
-/** The test's entry in its lock: its title path, after its project. */
+/**
+ * The test's entry in its lock: its title path, after its project.
+ * @experimental
+ */
 export const lockKey = (p: Pick<Planned, "title" | "project">): string => (p.project ? `[${p.project.name}] ${p.title}` : p.title);
 
 interface Locking {
@@ -649,7 +663,10 @@ export function selectFiles(config: ResolvedConfig, filters: string[] = [], file
   });
 }
 
-/** Finds, plans and runs the tests. */
+/**
+ * Finds, plans and runs the tests.
+ * @experimental
+ */
 export function runTests(o: RunOptions): Promise<RunResult> {
   return withTestRegistry("run tests", () => run(o));
 }

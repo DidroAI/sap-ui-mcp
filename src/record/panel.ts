@@ -57,11 +57,12 @@ export function panelRecorder(registry: Pick<Registry, "target">, recorder: Reco
       return { state: recorder.recording ? "on" : "off", name: t.name, steps: t.steps.length, message: message.split("\n")[0] ?? message };
     }
     const info = await registry.target(req.session);
-    if (info.surface !== "webgui") throw new Error(`Not yet: recording works in Web GUI only. This tab is ${SURFACE_NAME[info.surface] ?? info.surface}.`);
+    if (info.surface !== "webgui" && info.surface !== "fiori") throw new Error(`Not yet: recording works in Web GUI and Fiori tabs only. This tab is ${SURFACE_NAME[info.surface] ?? info.surface}.`);
     const r = await controls.watch(req.session, req.name);
     if (r.isError) throw new Error(said(r));
     const t = recorder.current;
-    return { state: "on", name: t?.name ?? req.name ?? "", steps: t?.steps.length ?? 0, message: "Recording. Do the transaction in this tab, starting with /n and the transaction code. Press Stop when you are done." };
+    const how = info.surface === "fiori" ? "Work in this tab as usual: open the app from the launchpad, or start in it." : "Do the transaction in this tab, starting with /n and the transaction code.";
+    return { state: "on", name: t?.name ?? req.name ?? "", steps: t?.steps.length ?? 0, message: `Recording. ${how} Press Stop when you are done.` };
   };
   // SAP_MASK_FIELDS: the panel shows what the answers show (core/mask.ts); the library's link stays.
   return async (req) => {

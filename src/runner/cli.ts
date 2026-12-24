@@ -138,6 +138,7 @@ export interface TestCommandOptions {
   env?: Env;
 }
 
+/** @experimental */
 export async function testCommand(argv: string[], o: TestCommandOptions = {}): Promise<number> {
   const args = parseTestArgs(argv);
   const print = o.print ?? ((l: string) => console.log(l));

@@ -35,6 +35,7 @@ import { applyCapture, type Phase, type Proposal, propose, type Repair, type Rep
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
 
+/** @experimental */
 export interface ReplayOptions {
   /** Values for the test's variables; the file's defaults fill the rest. */
   variables?: Record<string, string>;
@@ -67,6 +68,7 @@ export interface ReplayOptions {
   pollMs?: number;
 }
 
+/** @experimental */
 export interface StepResult {
   n: number;
   /** prepared: the step is a write and writes are off, so it was not sent: the run stopped before it (ReplayResult.prepared). */
@@ -99,6 +101,7 @@ export interface StepResult {
   prepared?: string;
 }
 
+/** @experimental */
 export interface ReplayResult {
   name: string;
   /** Every step passed. Never true for a PREPARED run. */
@@ -228,6 +231,9 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
     .join("");
   return new RegExp(`^${shape}$`).test(screen.status.text ?? "");
 }
+
+/** A verify run on Fiori after the save's toast went (UI5 shows it some seconds). */
+const TOAST_GONE = "--verify cannot see a save on Fiori once its toast is gone (it shows for some seconds): check the object in the app, or replay with writes on";
 
 /**
  * Can the step's own checks show that it saved (a verify run)? A check of the status bar, or a capture from it (the new
@@ -517,6 +523,7 @@ const damagedText = (r: StepResult) =>
 /** At most this many unrecorded windows are answered after one step (VA02 shows two Information popups in a row). */
 const MAX_DETOURS = 5;
 
+/** @experimental */
 export async function replay(driver: Driver, policy: Policy, recorded: SapTest, options: ReplayOptions = {}): Promise<ReplayResult> {
   const t0 = Date.now();
   // The replay's own copy: a capture added by a repair changes the steps after it.
@@ -899,8 +906,9 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // bar, or the success message the recording had, is.
         if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen)) {
           const was = judged.after?.status;
+          const fiori = screen.surface === "fiori";
           r.failures.push(
-            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the status bar that would. Save it and verify again, or replay with writes on`,
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the ${fiori ? "toast" : "status bar"} that would. ${fiori && !screen.status?.text ? TOAST_GONE : "Save it and verify again, or replay with writes on"}`,
           );
         }
         // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.
@@ -943,6 +951,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);
       }
+      // Fiori shows a save's toast for some seconds only, and nothing else on the page tells a save from a cancel.
+      if (byHand && r.failures.length && screen.surface === "fiori" && !screen.status?.text && savedProof(step)) r.failures.push(TOAST_GONE);
     } catch (e) {
       if (e instanceof GuardRefusal && !r.repair) phase = "refused";
       // A write with writes off: the run is PREPARED here, not failed. The rest is the person's (and a verify run's).
@@ -997,7 +1007,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   return finish();
 }
 
-/** Runs several tests in order on one session; what one captures, the next can use. Stops at the first that fails. */
+/**
+ * Runs several tests in order on one session; what one captures, the next can use. Stops at the first that fails.
+ * @experimental
+ */
 export async function replayAll(driver: Driver, policy: Policy, tests: SapTest[], options: ReplayOptions = {}): Promise<ReplayResult[]> {
   const out: ReplayResult[] = [];
   let carried: Record<string, string> = { ...(options.variables ?? {}) };
@@ -1044,6 +1057,7 @@ export function hideSecrets<T>(x: T, secrets: string[]): T {
   return walk(x) as T;
 }
 
+/** @experimental */
 export function resultText(r: ReplayResult): string {
   // What the replay did that the recording does not have (a popup it confirmed, a control it found elsewhere)
   // is said in the first line too: a PASS with notes is not the recorded run.
@@ -1086,6 +1100,7 @@ export const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 /**
  * JUnit XML, the format CI servers read: one suite per test, one case per step. A PREPARED step is a failure, so CI
  * never reads it as a pass; with `untilWrite` (the run asked to stop at the write) it is skipped, with the reason.
+ * @experimental
  */
 export function junit(results: ReplayResult[], options: { untilWrite?: boolean } = {}): string {
   const suites = results.map((r) => {

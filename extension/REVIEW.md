@@ -172,3 +172,14 @@ security reviewer asks of it, and the answers:
 | A5 | Can IT turn it off? | **Yes:** the managed policy `recordingDisabled`. The panel says so; the extension tells the server, which then refuses a person recording in the extension's tabs, whoever asks (the user's Start or the agent's `sap_record watch`), and stops one already running. |
 | A6 | Does it let anything write to SAP? | **No.** Recording only reads. A replay of the file decides every step live with the guard, as before: under `SAP_WRITE=off` a step that may write is refused. |
 | A7 | Store listing | `STORE.md` declares **User activity** in the data use form, and `PRIVACY.md` lists it. |
+
+## Next version: recording in Fiori tabs
+
+The side panel's Start recording works in a Fiori tab too, with a server
+whose hello lists `record-fiori`. A Fiori app sends SAP OData, which names
+no control, so A1 changes for Fiori tabs:
+
+| # | Question | Answer |
+|---|---|---|
+| F1 | Is it a keylogger? | **No.** The extension still adds no listener. While a recording runs in a Fiori tab, the local server puts listeners in the page, through the `debugger` session it already has on shared tabs. They note the control clicked, an entry picked, a field's value when the user leaves it, and the keys Enter, Space, Escape, F4 and Ctrl+S; no other key, and never a password field's value. They send nothing; Stop takes them off, and they take themselves off when the server has not read them for 2 minutes. |
+| F2 | Anything else? | A2 to A7 stand as they are. The data use form's **User activity** already names the fields filled in and the buttons and keys pressed. |

@@ -23,6 +23,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, wri
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
+import { helpTarget } from "../core/help.js";
 import { listHint } from "../core/views.js";
 import { pickLines } from "./pick.js";
 import { surfacesFromEnv } from "../surfaces.js";
@@ -55,7 +56,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation screenshot                       a PNG of the session's window or tab
   sap-ui-automation pick [<label or id>]             the control with the cursor (or named): its locator and SDK lines
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
-  sap-ui-automation record start --person [name]    record what you do by hand in the Web GUI tab or SAP GUI window, until record stop
+  sap-ui-automation record start --person [name]    record what you do by hand in a Web GUI or Fiori tab or the SAP GUI window, until record stop
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
   look, act, okcode, open, new-session, screenshot, pick and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
@@ -216,8 +217,8 @@ function callOf(cmd: string, p: Parsed): Call {
       for (const k of ["id", "rows", "cols", "query"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
       if (p.flags.get("full")) args.full = true;
       if (p.flags.get("diff")) args.diff = true;
-      // A query's answer is the few lines it found: printed, as grep prints them.
-      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query"), tag: cmd };
+      // A query's answer is the few lines it found: printed, as grep prints them. So is SAP's help (--id help:<id>): it is no screen.
+      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query") || !!helpTarget(String(p.flags.get("id") ?? "")), tag: cmd };
     }
     case "act": {
       only(p, ["session", "full", "print"], cmd);
@@ -242,7 +243,7 @@ function callOf(cmd: string, p: Parsed): Call {
       if (extra.length) throw new Usage(`record ${op} takes one more argument at most: JSON, or a name.`);
       const person = p.flags.get("person") === true;
       if (person && op !== "start") throw new Usage("--person goes with record start: record start --person [name].");
-      // A person recording: what the user does by hand in the Web GUI tab or SAP GUI window (sap_record watch).
+      // A person recording: what the user does by hand in a Web GUI or Fiori tab or the SAP GUI window (sap_record watch).
       let args: Record<string, unknown> = { op: person ? "watch" : op };
       if (more !== undefined) {
         if (more.trimStart().startsWith("{")) args = { ...json(more, `record ${op}'s argument`), op: args.op };

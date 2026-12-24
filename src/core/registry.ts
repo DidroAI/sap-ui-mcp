@@ -82,6 +82,7 @@ export interface Attached {
   info: SessionInfo;
 }
 
+/** @experimental */
 export class Registry {
   private drivers = new Map<string, Driver>();
   /**

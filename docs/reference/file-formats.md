@@ -19,6 +19,10 @@ files. Each is JSON or text you can read, diff and edit.
 Recordings, traces and evidence hold typed values and what the screens
 showed: treat them like the system's data.
 
+The fields of recordings, traces and lock files are stable from 1.0; the
+workflow header and `.workflows/` are experimental
+([What 1.0 keeps stable](sdk.md#what-1-0-keeps-stable)).
+
 ## Recordings (.saptest.json)
 
 One JSON object per run, format id `sap-gui-test/1`. The recorder writes the

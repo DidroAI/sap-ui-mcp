@@ -4,7 +4,8 @@
 //
 //   node scripts/install-smoke.mjs [--spec sap-ui-automation@latest | ./sap-ui-automation-x.y.z.tgz]
 //                                  [--runner npx|bunx|pnpm] [--version x.y.z] [--chrome <path>]
-//                                  [--steps version,doctor,setup,mcp,browser]
+//                                  [--steps version,doctor,setup,mcp,http,browser]
+//                                  [--mcpb <file.mcpb>] [--docker <image>] [--plugin <folder>]
 //
 // Every step runs in a new temporary home folder (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_*),
 // with its own npm cache, so nothing of this machine's own setup is used.
@@ -18,13 +19,25 @@
 // 4. mcp:     the server over stdio, as a client starts it, with SAP_WRITE=off: initialize names the
 //    version, tools/list gives the tools the package's docs/reference/tools.md lists as "always", and
 //    sap_sessions with no SAP answers in text that says what to do.
-// 5. browser: with --chrome, `browser` opens a local page served here in that browser, headless, and
+// 5. http:    `serve --http`, as a user starts it, with SAP_WRITE=off on a free --port: it prints the URL
+//    and a token; a request without the token is refused (401); initialize names the version and
+//    tools/list gives the five tools.
+// 6. browser: with --chrome, `browser` opens a local page served here in that browser, headless, and
 //    doctor then sees it. On a Linux that blocks Chromium's sandbox the error must say so, and the
 //    check runs again with SAP_CHROME_ARGS=--no-sandbox, the step that error gives for a CI machine.
-// Uses only Node.
+// Then, each when its option names it (--steps none: these only, without the package):
+// 7. mcpb:    the Claude Desktop bundle, unpacked by the mcpb CLI (MCPB_CLI) and started as its manifest
+//    says (node, ${__dirname}, every setting at its default but SAP_WRITE=off): initialize names the
+//    bundle's version, tools/list gives the five tools and only tools the manifest lists.
+// 8. docker:  the image, as a client starts it (docker run -i --rm --init -e SAP_WRITE=off): initialize
+//    names the version, tools/list gives the five tools.
+// 9. plugin:  the Claude Code plugin's folder (.claude-plugin/, .mcp.json, skills/): `claude plugin
+//    validate` passes, and .mcp.json starts the server as setup does (npx -y --prefer-offline).
+// Uses only Node (and the docker, claude and npx commands for 7 to 9).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -38,7 +51,14 @@ let spec = opt("spec", "sap-ui-automation@latest");
 if (/\.tgz$/.test(spec)) spec = resolve(spec);
 const wantVersion = opt("version", "");
 const chromePath = opt("chrome", "");
-const steps = new Set(opt("steps", "version,doctor,setup,mcp,browser").split(","));
+const steps = new Set(opt("steps", "version,doctor,setup,mcp,http,browser").split(","));
+const mcpbFile = opt("mcpb", "");
+const dockerImage = opt("docker", "");
+const pluginDir = opt("plugin", "");
+/** The mcpb CLI that unpacks the bundle: the workflow pins it to the version scripts/build-mcpb.mjs packs with. */
+const MCPB_CLI = process.env.MCPB_CLI || "@anthropic-ai/mcpb@2.1.2";
+/** The tools every server lists, whatever its settings. */
+const CORE_TOOLS = ["sap_act", "sap_look", "sap_screenshot", "sap_sessions", "sap_use"];
 const win = process.platform === "win32";
 const NAME = "sap-ui-automation";
 
@@ -80,9 +100,22 @@ function command(args) {
 /** Windows runs .cmd files only through cmd.exe: quote what it would split. */
 const q = (s) => (win && /[\s&|<>^"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 /** Runs in the home folder's parent: never in a project (this repository is one) that npx or claude would read. */
-function spawnIt(file, args, env, stdio = ["ignore", "pipe", "pipe"]) {
+function spawnIt(file, args, env, stdio = ["ignore", "pipe", "pipe"], detached = false) {
   const cwd = env.HOME ? resolve(env.HOME, "..") : tmpdir();
-  return win ? spawn([file, ...args].map(q).join(" "), { env, cwd, stdio, shell: true, windowsHide: true }) : spawn(file, args, { env, cwd, stdio });
+  return win ? spawn([file, ...args].map(q).join(" "), { env, cwd, stdio, shell: true, windowsHide: true }) : spawn(file, args, { env, cwd, stdio, detached });
+}
+
+/** Ends a process and what it started (npx starts the server as a child). */
+function killTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (win) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      child.kill();
+    }
+  }
 }
 
 /** Runs the package with these arguments; resolves with its exit code and output. */
@@ -120,6 +153,8 @@ let version = wantVersion;
 /** Fixes that the published versions before this one lack: checked only from it on. */
 const NEW_IN = "0.8.3";
 const hasNew = () => /\.tgz$/.test(spec) || (!!version && atLeast(version, NEW_IN));
+/** serve --http is in the package from this version on. */
+const HTTP_IN = "0.8.4";
 
 async function stepVersion() {
   const { env } = freshHome();
@@ -150,6 +185,14 @@ async function stepDoctor() {
   check("doctor shows the write mode", /Writes\s*\n\s*• this shell\s+on/.test(r.all), r.all);
 }
 
+/** Whether a command is on PATH. */
+const onPath = (cmd, env) =>
+  new Promise((done) => {
+    const c = spawnIt(win ? "where" : "which", [cmd], env);
+    c.on("close", (code) => done(code === 0));
+    c.on("error", () => done(false));
+  });
+
 // freshHome puts APPDATA at home\AppData\Roaming.
 const CLAUDE_DESKTOP = (home) =>
   process.platform === "darwin" ? join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json") : win ? join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json") : undefined;
@@ -174,11 +217,7 @@ function snapshot(dir) {
 
 async function stepSetup() {
   const { home, env } = freshHome();
-  const claude = await new Promise((done) => {
-    const c = spawnIt(win ? "where" : "which", ["claude"], env);
-    c.on("close", (code) => done(code === 0));
-    c.on("error", () => done(false));
-  });
+  const claude = await onPath("claude", env);
   const desktop = CLAUDE_DESKTOP(home);
   const agents = ["cursor", ...(claude ? ["claude-code"] : []), ...(desktop ? ["claude-desktop"] : [])];
   console.log(`     agents: ${agents.join(", ")}${claude ? "" : " (no claude command on PATH: Claude Code not checked)"}`);
@@ -223,9 +262,8 @@ async function stepSetup() {
   check("setup run again changes no file", changed.length === 0, changed.join("\n"));
 }
 
-/** An MCP client over the server's stdio: one JSON-RPC message per line. */
-function mcpServer(env) {
-  const [file, rest] = command([]);
+/** An MCP client over the server's stdio: one JSON-RPC message per line. Default: the package, as a client starts it. */
+function mcpServer(env, [file, rest] = command([])) {
   const child = spawnIt(file, rest, env, ["pipe", "pipe", "pipe"]);
   let buf = "";
   let stderr = "";
@@ -317,6 +355,153 @@ async function stepMcp() {
   }
 }
 
+/** initialize, then tools/list: the server names `want` (when given) and lists the five tools. Returns the names listed. */
+async function handshake(label, server, want, initTimeoutMs = 120_000) {
+  const t = Date.now();
+  const init = await server.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "install-smoke", version: "1" } }, initTimeoutMs);
+  check(`${label}: initialize answers (${((Date.now() - t) / 1000).toFixed(1)} s)`, !!init.result?.serverInfo, JSON.stringify(init).slice(0, 800) + (server.stderr?.() ?? "").slice(-800));
+  if (!init.result) return undefined;
+  if (want) check(`${label}: serverInfo.version is ${want}`, init.result.serverInfo?.version === want, JSON.stringify(init.result.serverInfo));
+  await server.notify("notifications/initialized");
+  const list = await server.request("tools/list", {});
+  const names = (list.result?.tools ?? []).map((t) => t.name).sort();
+  check(`${label}: tools/list has the five tools (${names.join(", ")})`, CORE_TOOLS.every((n) => names.includes(n)), JSON.stringify(list).slice(0, 800));
+  return names;
+}
+
+/** A port nothing listens on now, on 127.0.0.1. */
+function freePort() {
+  return new Promise((done, fail) => {
+    const s = createNetServer();
+    s.once("error", fail);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => done(port));
+    });
+  });
+}
+
+/** An MCP client over Streamable HTTP: a JSON-RPC message per POST, answered as JSON or as server-sent events. */
+function httpClient(url, token) {
+  let session;
+  let id = 0;
+  const post = async (body, auth = true) => {
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    if (auth) headers.authorization = `Bearer ${token}`;
+    if (session) headers["mcp-session-id"] = session;
+    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+    session = r.headers.get("mcp-session-id") ?? session;
+    const text = await r.text();
+    const json = /text\/event-stream/.test(r.headers.get("content-type") ?? "")
+      ? text.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((m) => m.id === body.id)
+      : text
+        ? JSON.parse(text)
+        : undefined;
+    return { status: r.status, json, text };
+  };
+  return {
+    post,
+    request: async (method, params) => (await post({ jsonrpc: "2.0", id: ++id, method, params })).json ?? { error: { message: `${method}: no answer` } },
+    notify: (method) => post({ jsonrpc: "2.0", method }).catch(() => {}),
+  };
+}
+
+async function stepHttp() {
+  if (version && !/\.tgz$/.test(spec) && !atLeast(version, HTTP_IN)) return console.log(`     http: skipped (serve --http is in ${HTTP_IN} and later)`);
+  const { root, env } = freshHome();
+  const port = await freePort();
+  const [file, rest] = command(["serve", "--http", "--port", String(port)]);
+  const child = spawnIt(file, rest, { ...env, SAP_WRITE: "off", SAP_CHROME_PATH: join(root, "no-browser", win ? "chrome.exe" : "chrome") }, ["ignore", "pipe", "pipe"], true);
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  child.stderr.on("data", (d) => (said += d));
+  let ended = false;
+  child.on("close", () => (ended = true));
+  try {
+    const t = Date.now();
+    // The first start downloads the package.
+    while (!/Token:\s*\S+/.test(said) && !ended && Date.now() - t < 240_000) await new Promise((r) => setTimeout(r, 250));
+    const url = /URL:\s*(\S+)/.exec(said)?.[1];
+    const token = /Token:\s*(\S+)/.exec(said)?.[1];
+    check(`serve --http prints its URL and a token (${((Date.now() - t) / 1000).toFixed(1)} s, with the download)`, url === `http://127.0.0.1:${port}/mcp` && !!token, said.slice(-1500));
+    if (!url || !token) return;
+    const client = httpClient(url, token);
+    const bare = await client.post({ jsonrpc: "2.0", id: 0, method: "initialize", params: {} }, false);
+    check("serve --http refuses a request without the token (401)", bare.status === 401, `${bare.status} ${bare.text.slice(0, 300)}`);
+    await handshake("serve --http", client, version);
+  } catch (e) {
+    check("the HTTP exchange finished", false, `${e.message}\n${said.slice(-1500)}`);
+  } finally {
+    killTree(child);
+  }
+}
+
+/** The bundle's folder: the .mcpb unpacked by the mcpb CLI, as Claude Desktop installs it; a folder is taken as it is. */
+async function unpackMcpb(file, env) {
+  if (statSync(file).isDirectory()) return file;
+  const dir = join(resolve(env.HOME, ".."), "mcpb");
+  const r = await new Promise((done) => {
+    const c = spawnIt(win ? "npx.cmd" : "npx", ["-y", MCPB_CLI, "unpack", resolve(file), dir], env);
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.stderr.on("data", (d) => (out += d));
+    c.on("close", (code) => done({ code, out }));
+  });
+  check(`the mcpb CLI unpacks the bundle (${MCPB_CLI})`, r.code === 0 && existsSync(join(dir, "manifest.json")), r.out.slice(-1500));
+  return r.code === 0 ? dir : undefined;
+}
+
+async function stepMcpb() {
+  const { root, env } = freshHome();
+  const dir = await unpackMcpb(mcpbFile, env);
+  if (!dir) return;
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  const cfg = manifest.server.mcp_config;
+  // As Claude Desktop fills it in: ${__dirname} is the bundle's folder, each ${user_config.X} the user's value or its default.
+  const settings = { SAP_WRITE: "off" };
+  const fill = (v) => v.replaceAll("${__dirname}", dir).replace(/\$\{user_config\.([A-Za-z_]+)\}/g, (_, k) => settings[k] ?? String(manifest.user_config?.[k]?.default ?? ""));
+  const vars = Object.fromEntries(Object.entries(cfg.env ?? {}).map(([k, v]) => [k, fill(v)]));
+  check("the bundle's settings reach the server as set (SAP_WRITE=off)", vars.SAP_WRITE === "off", JSON.stringify(vars));
+  const server = mcpServer({ ...env, ...vars, SAP_CHROME_PATH: join(root, "no-browser", win ? "chrome.exe" : "chrome") }, [cfg.command, cfg.args.map(fill)]);
+  try {
+    const names = await handshake(`.mcpb ${manifest.version}`, server, version || manifest.version);
+    if (names) {
+      const listed = new Set((manifest.tools ?? []).map((t) => t.name));
+      check("the .mcpb lists only tools its manifest names", names.every((n) => listed.has(n)), names.filter((n) => !listed.has(n)).join(", "));
+    }
+  } catch (e) {
+    check("the .mcpb exchange finished", false, `${e.message}\n${server.stderr().slice(-1500)}`);
+  } finally {
+    await server.close();
+  }
+}
+
+async function stepDocker() {
+  const server = mcpServer(process.env, ["docker", ["run", "-i", "--rm", "--init", "-e", "SAP_WRITE=off", dockerImage]]);
+  try {
+    await handshake(`docker ${dockerImage}`, server, version, 240_000);
+  } catch (e) {
+    check("the Docker exchange finished", false, `${e.message}\n${server.stderr().slice(-1500)}`);
+  } finally {
+    await server.close();
+  }
+}
+
+async function stepPlugin() {
+  const { env } = freshHome();
+  if (!(await onPath("claude", env))) return console.log("     plugin: skipped (no claude command on PATH)");
+  const r = await new Promise((done) => {
+    const c = spawnIt(win ? "claude.cmd" : "claude", ["plugin", "validate", resolve(pluginDir)], env);
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.stderr.on("data", (d) => (out += d));
+    c.on("close", (code) => done({ code, out }));
+  });
+  check("claude plugin validate passes on the plugin's folder", r.code === 0, r.out.slice(-1500));
+  const entry = JSON.parse(readFileSync(join(pluginDir, ".mcp.json"), "utf8")).mcpServers?.[NAME];
+  check("the plugin starts the server as setup does (npx -y --prefer-offline)", JSON.stringify([entry?.command, ...(entry?.args ?? [])]) === JSON.stringify(["npx", "-y", "--prefer-offline", NAME]), JSON.stringify(entry));
+}
+
 /** A local page for the browser to open. */
 function servePage() {
   const html = "<!doctype html><title>install-smoke page</title><h1>install-smoke</h1><p>No SAP here.</p>";
@@ -388,13 +573,18 @@ async function stepBrowser() {
 }
 
 try {
-  console.log(`install-smoke: ${runner} ${spec} on ${process.platform}, Node ${process.versions.node}`);
+  const what = [!steps.has("none") && `${runner} ${spec}`, mcpbFile && `.mcpb ${mcpbFile}`, dockerImage && `docker ${dockerImage}`, pluginDir && `plugin ${pluginDir}`].filter(Boolean);
+  console.log(`install-smoke: ${what.join("; ")} on ${process.platform}, Node ${process.versions.node}`);
   if (steps.has("version")) await stepVersion();
   if (failures) throw new Error("the package does not run: the other steps are left out");
   if (steps.has("doctor")) await stepDoctor();
   if (steps.has("setup")) await stepSetup();
   if (steps.has("mcp")) await stepMcp();
+  if (steps.has("http")) await stepHttp();
   if (steps.has("browser")) await stepBrowser();
+  if (mcpbFile) await stepMcpb();
+  if (dockerImage) await stepDocker();
+  if (pluginDir) await stepPlugin();
 } catch (e) {
   check("install-smoke ran to the end", false, e.stack);
 } finally {

@@ -10,7 +10,7 @@
  * Best effort, not a sandbox. Refused:
  *   - names that leave a test (`process`, `require`, `eval`, `Function`, `globalThis`, `fetch`, `Bun`...)
  *     and the ways around them (`constructor`, `Reflect`, `Object`, a session's `registry`, `policy`,
- *     `driver`); a name spelled with `\u` escapes;
+ *     `driver`); a name spelled with `\u` escapes; `odata`, the SDK's OData reads (never an MCP tool's);
  *   - `import()`, `import.meta`, and imports other than `expect`, `test` (and types) from the SDK;
  *   - a name built at run time: `x[k]` (only a number in brackets) and every computed key `{ [k]: v }`;
  *   - a string as a name that is one of those names (`const { "recorder": r } = sap`), and any string
@@ -31,6 +31,8 @@ export const FORBIDDEN = [
   "prepareStackTrace", "captureStackTrace",
   // A session's insides: its driver acts without the guard, its policy is the guard's.
   "registry", "policy", "driver", "recorder", "options", "surfaces",
+  // OData reads are for SDK scripts only, never an MCP tool (SAP-49): a workflow the server runs has none.
+  "odata",
 ];
 const FORBIDDEN_NAMES = new Set(FORBIDDEN);
 

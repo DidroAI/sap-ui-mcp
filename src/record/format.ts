@@ -172,12 +172,17 @@ export const testSchema = z.object({
 });
 
 export type ScreenRefT = z.infer<typeof screenRef>;
+/** @experimental */
 export type Check = z.infer<typeof check>;
+/** @experimental */
 export type Capture = z.infer<typeof capture>;
+/** @experimental */
 export type Step = z.infer<typeof step>;
 export type Proposal = z.infer<typeof proposal>;
+/** @experimental */
 export type SapTest = z.infer<typeof testSchema>;
 
+/** @experimental */
 export function parseTest(json: string): SapTest {
   let raw: unknown;
   try {
@@ -257,7 +262,10 @@ export const byTitle = (target: { id: string; label?: string | undefined }, writ
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-/** The file's text, without the values of fields in SAP_MASK_FIELDS (maskTest). */
+/**
+ * The file's text, without the values of fields in SAP_MASK_FIELDS (maskTest).
+ * @experimental
+ */
 export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(t), null, 2)}\n`;
 
 /**

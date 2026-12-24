@@ -88,6 +88,20 @@ never to set `SAP_*` itself, but an agent with a shell could put
 `SAP_WRITE=on` (or an empty `SAP_WRITE_SYSTEMS=`) in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
 
+### Commands at the same time
+
+Commands sent at once to one daemon (two terminals, or an agent's parallel
+calls) overlap when they work in different Web GUI, Fiori or Web Dynpro
+sessions. Commands on one session run one after the other, in the order
+they came. Commands on SAP GUI sessions take turns, by scripting and by
+DIAG alike: they share one keyboard and mouse.
+
+A command that names its session by id or list number (`--session chrome:2`)
+starts at once. One that names none waits for the commands before it,
+because a `use` or `new-session` among them moves the active session. Two
+agents in one directory share one active session: give each its sessions
+with `--session` on every command.
+
 ## Teaching the agent
 
 `sap-ui-automation install --skills` copies the bundled skills, among them

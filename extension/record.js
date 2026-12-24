@@ -65,8 +65,8 @@ function recordBox(s, said, proposed) {
   const title = "Record what you do";
   if (s.recordingDisabled) return { hidden: false, on: false, title, detail: RECORDING_OFF, button: null };
   const start = (disabled) => ({ label: "Start recording", action: "start", disabled });
-  if (tab.kind === "fiori") return { hidden: false, on: false, title, detail: "Not yet: recording works in Web GUI only.", button: start(true) };
+  const fiori = tab.kind === "fiori";
   if (!connected) return { hidden: false, on: false, title, detail: "Start your agent app first: it saves the recording.", button: start(true) };
-  if (s.serverRecords !== true) return { hidden: false, on: false, title, detail: SERVER_TOO_OLD, button: start(true) };
-  return { hidden: false, on: false, title, detail: said || "Do a transaction by hand. It becomes a test you can replay. Passwords are never recorded.", button: start(false) };
+  if (s.serverRecords !== true || (fiori && s.serverRecordsFiori !== true)) return { hidden: false, on: false, title, detail: SERVER_TOO_OLD, button: start(true) };
+  return { hidden: false, on: false, title, detail: said || `${fiori ? "Work through an app by hand." : "Do a transaction by hand."} It becomes a test you can replay. Passwords are never recorded.`, button: start(false) };
 }

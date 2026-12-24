@@ -16,9 +16,12 @@ export const TARGETS = {
   gherkin: { suffix: ".feature", what: "Gherkin feature (Given / When / Then step list)", run: exportGherkin, lang: "gherkin" },
 } as const satisfies Record<string, { suffix: string; what: string; run: (t: SapTest) => string; lang: CodeLang }>;
 
+/** @experimental */
 export type Target = keyof typeof TARGETS;
+/** @experimental */
 export const TARGET_NAMES = Object.keys(TARGETS) as Target[];
 
+/** @experimental */
 export function exportTest(test: SapTest, to: string): { text: string; suffix: string; lang: CodeLang } {
   const target = TARGETS[to as Target];
   if (!target) throw new Error(`Unknown export target "${to}". Use one of: ${TARGET_NAMES.join(", ")}.`);

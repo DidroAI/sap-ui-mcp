@@ -269,6 +269,14 @@ export class Ledger {
     this.write({ outcome: "ran", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(status?.text ? { status: { ...(status.type ? { type: status.type } : {}), text: status.text } } : {}), ...(ms !== undefined ? { ms } : {}) }, false, "person", undefined, info);
   }
 
+  /**
+   * An OData request of an SDK script on this session's tab (sdk/odata.ts): one SAP answered or that got no answer,
+   * rated a read, or one the guard refused, with the method it asked. `url`: its path and query, masked (mask.ts odataPath).
+   */
+  odata(info: SessionInfo, method: string, url: string, outcome: "ran" | "failed" | "refused", note: string, ms?: number): void {
+    this.write({ outcome, ...where(info), action: { do: "odata", method, url }, ...(outcome === "refused" ? {} : { risk: "read" }), note, ...(ms !== undefined ? { ms } : {}) }, false, undefined, undefined, info);
+  }
+
   /** An action the guard refused on this session. Without `risk` the driver never rated it: its target is not known, and a typed value is "***" (`blind`). */
   refused(info: SessionInfo, action: Action, reason: string, risk?: string): void {
     this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: reason }, !risk, undefined, undefined, info);
@@ -409,12 +417,15 @@ export function ledgerLine(e: LedgerEntry): string {
   const a = e.action;
   // A table cell is its column (or id) and row: "set ctxtRV45A-MABNR row 0", not the whole column.
   const cell = [a.row !== undefined ? `row ${String(a.row)}` : undefined, a.col !== undefined ? `col ${String(a.col)}` : undefined].filter(Boolean).join(" ");
-  const what = [a.do, a.id, cell, a.key, a.value !== undefined ? JSON.stringify(a.value) : undefined, a.app]
+  // An OData read (sdk/odata.ts): "odata GET /sap/opu/odata/...".
+  const odata = a.do === "odata" ? [a.method, a.url] : [];
+  const what = [a.do, ...odata, a.id, cell, a.key, a.value !== undefined ? JSON.stringify(a.value) : undefined, a.app]
     .filter((x) => x !== undefined && x !== "")
     .map(String)
     .join(" ");
   const where = [e.system ? `${e.system}${e.client ? `/${e.client}` : ""}` : e.origin, e.transaction].filter(Boolean).join(" ");
-  const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : "") : `→ ${e.note ?? ""}`;
+  // An OData read has no status bar: SAP's answer is its note ("200 OK").
+  const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : a.do === "odata" && e.note ? `→ ${e.note}` : "") : `→ ${e.note ?? ""}`;
   const rating = e.risk === "commit" || e.draft === true ? " (may write)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
   return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${rating}`, tail, `· ${e.agent ?? e.via}${e.write ? `, writes ${e.write}` : ""}`].filter(Boolean).join("  ");
 }

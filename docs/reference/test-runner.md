@@ -40,6 +40,8 @@ test.describe("display order", () => {
 `sap-ui-automation/test` also exports `ExpectError`, the types below, and the runner as a
 library (`runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`,
 `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers).
+`test`, its fixtures and `sap.config.ts` are stable from 1.0; the runner as a library is
+experimental ([What 1.0 keeps stable](sdk.md#what-1-0-keeps-stable)).
 
 Source: [`src/runner/`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/runner/index.ts).
 

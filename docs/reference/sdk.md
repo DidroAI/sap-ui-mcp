@@ -12,7 +12,8 @@ with assertions that wait. For a walk-through, read
 [Test runner reference](test-runner.md).
 
 Source: [`src/sdk/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/sdk/index.ts)
-and the files it exports from.
+and the files it exports from. What stays stable from 1.0, and what is experimental:
+[What 1.0 keeps stable](#what-1-0-keeps-stable).
 
 ## connect(options)
 
@@ -128,6 +129,12 @@ other than `okcode`. In a transaction the lists refuse, only leaving it runs; an
 leads into one is left with `/n`, then throws. It throws `ActionError` when it cannot run on
 this screen (the message says what to do instead), and `Drift` in verified mode where SAP
 answers otherwise than the lock says.
+
+### OData reads (experimental)
+
+| Member | Returns | Does |
+| --- | --- | --- |
+| `odata(service)` | `OData` | reads from an OData service in this session's Web GUI or Fiori tab, with its logon: `sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV")`. GET only, see [OData](#odata) |
 
 ### Steps, code and lifetime
 
@@ -261,6 +268,57 @@ either one in any case: in the popup in front first, then anywhere.
 | `exists()` | `Promise<boolean>` | is exactly one such button found? Asks as `sap.asks` does. When none is and a button's label has not loaded, reads again up to `sap.timeout`, then throws |
 | `press()` | `Promise<string>` | finds the button on the screen now and presses it, through the guard like any action |
 
+## OData
+
+What `sap.odata(service)` returns. Experimental. It reads OData from the session's Web GUI or
+Fiori tab, so the user's logon, client and SAP authorisations apply and no password is needed.
+Use it for test setup and checks, for example to see that a document exists after a UI flow. It is
+for SDK scripts only: no MCP tool offers it, and a workflow the server runs may not call it.
+
+| Member | Returns | Does |
+| --- | --- | --- |
+| `service` | string | the service root, as given |
+| `get(resource, query?)` | `Promise<any>` | one GET below the service. `resource` is an entity set (`"A_SalesOrder"`, gives an array), an entity (`"A_SalesOrder('4711')"`, gives an object), its navigation or a property, `".../$count"` (a number), `".../$value"` (a text) or `"$metadata"` (its XML). `query` holds the read options: `$filter`, `$select`, `$expand`, `$orderby`, `$top`, `$skip`, `$search`, `$apply`, `$format` (JSON only), `sap-language`, `search`. `$inlinecount`, `$count` and `$skiptoken` are refused, as `get` gives the data alone: read `".../$count"`. Throws `Refused` when the guard says no, and an `Error` with SAP's message when SAP answers with an error (a 404 for an entity that does not exist) or a logon page |
+
+```ts
+import { expect, type Sap } from "sap-ui-automation";
+declare const sap: Sap;
+
+const orders = sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV");
+const order = await orders.get("A_SalesOrder('4711')");
+expect(order.SoldToParty).toBe("17100001");
+const open = await orders.get("A_SalesOrder", { $filter: "OverallSDProcessStatus eq 'A'", $top: 5 });
+console.log(open.length, await orders.get("A_SalesOrder/$count"));
+```
+
+The guard ([Safety model](../concepts/safety.md#odata-reads)) lets a request run only when it
+reads, with `write: "on"` or `"off"`:
+
+- the method is GET. A request that asks for another method, a header or a body is refused;
+- the service is a SAP Gateway root, the service alone: `/sap/opu/odata/<namespace>/<service>` or
+  `/sap/opu/odata4/<namespace>/<group>/<repository>/<namespace>/<service>/<version>`, at the tab's own
+  origin, in the session's client (`sap-client` is added when you give none). A system alias (`;o=`)
+  is refused, and so is a tab that shows SAP's logon page;
+- it starts with an entity set or singleton that the service's `$metadata` names. The first read
+  of an `OData` object reads `$metadata` once. Function and action imports are refused, also those
+  SAP calls with GET, and so are bound operations, `$batch` and query options not listed above;
+- `allowSystems` applies to the session as for actions. `allowTcodes` and `blockTcodes` do not: a
+  service is no transaction.
+
+Each request, the `$metadata` read and each refusal is one line in the ledger (`odata GET ...`,
+rated a read). With `SAP_MASK_FIELDS`, a listed property reads `[masked]` in the answer. In the
+ledger and in error messages its value is hidden where the address names it (`$filter`, a key, an
+option), and every key is hidden when one of the service's key properties is listed. A `$apply` or
+`$compute` that names a listed property is refused: it could give the value under another name. A
+property counts as a column: `NetAmount` is listed by `Net Amount`, `Netwr` by `VBAK-NETWR`.
+
+Limits: one page of results, as SAP sends it for one request (`$top` and `$skip` page through);
+`$value` reads text, not media; requests are not in the trace; Web Dynpro and SAP GUI sessions
+cannot read OData. A logon that expired gives SAP's 401 as an `Error`; through the extension
+(`SAP_BROWSER=extension`), Chrome may show its password prompt in the tab instead. A GET runs whatever the service's own code does on a read: SAP's services only
+read there, a custom one is not checked. On a hub (front-end) system the service may read from the
+back-end system its alias names; `allowSystems` is checked against the session's system.
+
 ## expect
 
 `expect(subject, options?)` picks its matchers by the subject. On a locator or on `sap`, a
@@ -357,7 +415,8 @@ Any other subject gets matchers that check at once, take no options, and return 
 ## runVerified
 
 Runs a recording, or code, with no model: it calls `fallback` only where SAP drifts from
-what is known to work. It has two forms.
+what is known to work. It has two forms. Verified mode is experimental: it may change in a
+minor version.
 
 ### A recording
 
@@ -463,7 +522,7 @@ await sap.close();
 
 | Error | Thrown by | Means | What to do |
 | --- | --- | --- | --- |
-| `Refused` | actions | the guard said no: the action did not run. The message gives the reason | do not look for another way. Let a person do it, or change `write` or the lists when the system is meant to be changed |
+| `Refused` | actions, `odata().get` | the guard said no: the action or request did not run. The message gives the reason | do not look for another way. Let a person do it, or change `write` or the lists when the system is meant to be changed |
 | `ExpectError` | `expect` matchers | the assertion did not hold: `expect(control ctxtKUAGV-KUNNR).toHaveValue("100001"): the value is "100002" (waited 5000 ms)` | check the screen in the trace; raise `timeout` only when SAP is slow |
 | `Drift` | actions, reads, `expect` and `sap.lock.finish` in verified mode | SAP answered otherwise than the lock says. Every later action and read throws the same `Drift` | if the new screen is expected (other data, a branch the lock has not seen), run with `--update-locks`, or `mode: "write"`, to add it |
 
@@ -486,6 +545,8 @@ A `Drift` names where and what:
 
 ## Other exports
 
+All experimental, except `LOCK_FORMAT`.
+
 | Export | Does |
 | --- | --- |
 | `isAt(screen, place)` | `sap.at` on a parsed screen: `true` when every part `place` gives matches; `false` when it gives none |
@@ -505,3 +566,24 @@ A `Drift` names where and what:
 | `serializeLock(lock)` | a lock as the text the SDK writes |
 | `lockPathFor(file)` | where a file's lock is: `orders.sap.ts` → `orders.sap.lock.json`, `x.ts` → `x.lock.json` |
 | `identity(action)` | what makes two actions the same action of a step (verb, control, key, row; for `okcode` the command; not a typed value): `"key:0"` |
+
+## What 1.0 keeps stable
+
+From 1.0, the parts in the Stable column change only in a major version. A minor version may
+add to them (an option, a member, a matcher, a file field) but removes or changes nothing.
+The rest of what the package exports is experimental: it may change in a minor version, and
+its declaration says `@experimental`, which your editor shows. A test pins the stable parts:
+[`test/sdk/contract.txt`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sdk/contract.txt).
+
+| Part | Stable | Experimental |
+| --- | --- | --- |
+| Connecting | `connect`, `ConnectOptions` | the `verify`, `env` and `surfaces` options |
+| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
+| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest` |
+| Assertions | `expect` with every matcher on this page, `ExpectOptions` | `ExpectError.parts` |
+| Errors | `Refused`, `ActionError`, `ExpectError`: their class and `name` | `Refused.prepared`, `Drift`, `AppsListed` (a Fiori `open` by words that lists apps), `NotAsRecalled` (the screen is not the read an action was judged on; nothing was sent), `NotRun` (SAP moved, or a person recorded in the tab acted, after the action was judged; nothing was sent) |
+| Tests | `test` with `only`, `skip`, `describe` (`only`, `skip`, `serial`), `beforeEach`, `afterEach`, `use`, `setTimeout`, `info`; `Fixtures`, `TestInfo`, `TestDetails`, `TestFn`, `HookFn` | the runner as a library: `runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`, `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers |
+| `sap.config.ts` | `defineConfig`, `SapConfig`, `UseOptions`, `ProjectConfig`, `ReporterName`, `ReporterOptions`, `ReporterSpec`; the config's file names and defaults | |
+| Files | recordings and traces (`.saptest.json`, `FORMAT`: `sap-gui-test/1`) and lock files (`.sap.lock.json`, `LOCK_FORMAT`: `sap-gui-lock/1`), every field [File formats](file-formats.md) names | reading and writing them from code: `parseTest`, `serializeTest`, `parseLock`, `readLock`, `serializeLock`, `emptyLock`, `lockPathFor`, `identity`, the `SapTest` and `Lock` types |
+| Types the above use | `SurfaceName`, `WriteMode` | |
+| Everything else | | verified mode (`runVerified`, `Verifier`, `VerifyOptions`, `Drift`), `codeOf`, `callOf`, `draftTest`, `isAt`, `policyOf`, `findButton`, `parseGrid`, `bareLabel`, `SDK_VERSION`; OData reads (`OData`, `ODataAnswer`); the server's parts (`createServer`, `Registry`, `Recorder`, `replay`, `exportTest`, `decide`, the surface types); the `test` command's flags and reports; the `@sap-workflow` header |

@@ -1,6 +1,6 @@
 ---
-title: "Record a person doing a transaction in Web GUI or SAP GUI"
-description: "Do a transaction by hand in Web GUI or SAP GUI for Windows while sap-ui-automation records it, then replay the file as a test with no model."
+title: "Record a person doing a transaction in Web GUI, Fiori or SAP GUI"
+description: "Do a transaction by hand in Web GUI, a Fiori app or SAP GUI for Windows while sap-ui-automation records it, then replay the file as a test with no model."
 ---
 
 # Record a person
@@ -10,10 +10,10 @@ step you take and writes the same `.saptest.json` file an agent's
 recording gives. You then replay it, export it or tidy it as any
 [recording](record-replay.md).
 
-A person can be recorded in Web GUI (SAP GUI for HTML) and in
-[SAP GUI for Windows](#in-sap-gui-for-windows) through scripting. Fiori is in
-progress for 1.0; Fiori, Web Dynpro and the network reader say "not yet"
-today. Status on 2026-12-21, by surface and mode, with dates:
+A person can be recorded in Web GUI (SAP GUI for HTML), in a
+[Fiori app](#in-fiori), and in
+[SAP GUI for Windows](#in-sap-gui-for-windows) through scripting. Web Dynpro
+and the network reader say "not yet". Status by surface and mode, with dates:
 [Capabilities](../reference/capabilities.md#recording-and-replay).
 
 ## Start and stop
@@ -42,7 +42,7 @@ another).
 ### From the Chrome extension
 
 With the [Chrome extension](chrome.md) (`SAP_BROWSER=extension`), open
-the side panel in the Web GUI tab, give the recording a name if you like,
+the side panel in the Web GUI or Fiori tab, give the recording a name if you like,
 and press **Start recording**. Do the transaction in that tab, then press
 **Stop recording**. The panel shows the number of steps while it records,
 and the toolbar icon shows **REC**. Stop says where the file was saved,
@@ -51,7 +51,10 @@ and **Open the library** shows it in the [library page](#see-all-your-recordings
 The button needs your agent app running: its server holds the recording
 and writes the file. The panel says so when no agent is connected, and
 says to update sap-ui-automation when the agent's version is too old for
-the button. A Fiori tab says "not yet". When the agent recorded on its own
+the button (in a Fiori tab: too old to record there). Start in a Fiori tab
+needs an extension newer than 0.6.0, not in the store yet: 0.6.0 says "Not
+yet" there. Until then, start with `sap-ui-automation record start --person`
+or `sap_record` `watch`, which work in extension mode too. When the agent recorded on its own
 (`sap_record` `start`), the panel shows that and leaves Stop to the agent.
 An agent can also start a person recording (`watch`) without you asking:
 the panel and **REC** show it, and you can stop it from the panel at any
@@ -77,6 +80,82 @@ The CLI's background process holds the recording. It does not stop on
 idle while a recording runs. If the server ends while the recording is on
 (the MCP client quits, the daemon is stopped), the file is closed and
 marked `"incomplete": true`. The steps until then are all in it.
+
+## In Fiori
+
+The same commands record a person in a Fiori tab of the launchpad:
+
+```sh
+sap-ui-automation record start --person "change an order"
+# now work in the Fiori tab: the app's tile, the filter, Go, a row, Save ...
+sap-ui-automation record stop
+```
+
+A Fiori app sends SAP OData, which names no control. So while the recording
+runs, the server puts listeners in the page (in each UI5 frame). They note
+what you click, pick and type, and the control's UI5 class and text. They
+send SAP nothing and change nothing on the page. Stop takes them off, and
+they take themselves off when the server has not read them for 2 minutes.
+What the server itself does in the tab meanwhile is not noted as yours. An
+agent's action that comes while you act in the tab is not sent: it was judged
+on the screen before your step. It says so, and the agent reads the screen
+again. The screen after each step is read as for an agent's step.
+
+| What you do | Step |
+| --- | --- |
+| a tile on the launchpad that opens an app | `open` of that app, which a replay starts clean with |
+| a value typed into a field, then leaving it | `set`; with Enter, or a search field's magnifier, `set` with `"enter": true` |
+| an entry picked in a dropdown or combo box, also with the arrow keys | `combo`, by its text |
+| a suggestion or a date picked for a field | `set` of the value the field takes; in a filter's field of tokens, the token's text with `"enter": true` |
+| a checkbox, switch or radio button, by click or Space; a row's selection box | `check` |
+| a button, a link, a row of a list or table (also Enter on a row) | `press` |
+| a tab of a tab bar, a row of a grid table (or its row selector) | `select` |
+| a field's value-help icon, or F4 in a field that has a value help | `f4` |
+| Enter (no value changed), Escape, Ctrl+S | `key`; the launchpad's Back button is `key` `Back` |
+
+A click on a text, on empty space (a toolbar's), into a field, or on a
+control that is disabled, is no step. Each step keeps what a
+replay finds its control by, as an agent's Fiori step does: the end of its
+id that the app set (`btnGo`), else, for an id UI5 numbers on each load
+(`__button12`), its UI5 class, label and the title of the popup it was in.
+A row is kept [by its cells](../concepts/recording.md#rows-of-a-grid-or-table).
+A Save is rated a write, and a toast that comes after it is its evidence
+(`"wrote": "observed"`); a toast already on screen before the step is not. Stop proposes checks from the last screen: the
+document number in the toast as a capture, the toast, the title, the app
+and the page's fields.
+
+What differs from Web GUI:
+
+- **Start in the app, or on the launchpad.** A recording that starts with a
+  tile begins with that app's `open`; one that starts inside an app replays
+  from that app's first page.
+- **A click faster than the screen's read** (a dialog opened and closed
+  within a fraction of a second) keeps what the page said of the control:
+  its class, its label for a button, checkbox or tile, and its popup. A
+  field acted on that way has no label: stop names its step, and with
+  `SAP_MASK_FIELDS` set its value is kept back.
+- **Not recorded:** a Web GUI or Web Dynpro app inside the launchpad (stop
+  says so: record it in its own tab), the browser's own Back button, a
+  token removed from a filter, a link or tile opened with Enter, and a drag.
+- **Passwords:** the listeners never take a password field's value. The
+  step types `${password}`, which the replay asks for.
+- **The extension's Start** in a Fiori tab needs an extension newer than
+  0.6.0 ([above](#from-the-chrome-extension)). The commands work in every
+  browser mode.
+
+The replay is the same as for any recording: with `SAP_WRITE=off` it stops at
+your Save as [PREPARED](record-replay.md), for you to save. `--verify` after
+your save is not supported on Fiori yet: it reads the save from its toast,
+which UI5 shows for a few seconds only, and once the toast is gone it says it
+cannot see the save. Check the object in the app, or replay with writes on.
+
+Tested on synthetic UI5 pages and on real OpenUI5 controls in Chromium:
+a value help whose field and OK have ids UI5 generates, a dropdown, a
+checkbox, a table row and a Save that shows a toast; a suggestion picked
+into a field of tokens, a search field's magnifier, Space on a checkbox
+and a grid table's row selector. Each was recorded by hand, then replayed
+in the page loaded again, where UI5 numbers its ids anew: writes off
+(PREPARED at the Save) and on (saved once). Not yet run on a SAP system.
 
 ## In SAP GUI for Windows
 

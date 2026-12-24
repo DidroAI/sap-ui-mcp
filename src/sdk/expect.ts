@@ -19,7 +19,11 @@ import { DEBUG_HOOK, Sap } from "./session.js";
 export class ExpectError extends Error {
   override name = "ExpectError";
   /** `parts`: what was expected and what was there, apart: the message joins them, and SAP text may hold ": " too. */
-  constructor(message: string, readonly parts?: { expected: string; actual: string }) {
+  constructor(
+    message: string,
+    /** @experimental */
+    readonly parts?: { expected: string; actual: string },
+  ) {
     super(message);
   }
 }
