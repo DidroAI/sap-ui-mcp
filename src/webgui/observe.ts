@@ -348,6 +348,11 @@ function checkedIn(view: string, id: string): boolean | undefined {
 export class PersonWatch {
   private last = "";
   private chain: Promise<void> = Promise.resolve();
+  /**
+   * A read of the screen after the server's step is the last thing waiting in `chain`: the server's next requests
+   * need no read of their own (a look that pages a grid sends one per page, up to 60: 0.9.0 hunt, 60 reads in a row).
+   */
+  private refreshWaits = false;
   /** Entries sent ahead of a step (a radio button, a value on leaving a field): they go with the next step. */
   private pending: Post[] = [];
   /** The screen in `last` is a transaction's first, right after an okcode. */
@@ -414,7 +419,10 @@ export class PersonWatch {
       this.pending = [];
       this.first = false;
       this.serverValues.clear();
-      this.chain = this.chain.then(() => this.refresh()).catch(() => {});
+      if (!this.refreshWaits) {
+        this.refreshWaits = true;
+        this.chain = this.chain.then(() => this.refresh()).catch(() => {});
+      }
       return;
     }
     const posts = sent.filter((p) => !this.fromServer(p));
@@ -430,12 +438,16 @@ export class PersonWatch {
     this.serverValues.clear();
     const all = [...this.pending, ...posts];
     this.pending = [];
+    // A step of the server after this one is read after it, in order.
+    this.refreshWaits = false;
     this.chain = this.chain.then(() => this.round(all, at, typedIds)).catch(() => {});
   }
 
   private async refresh(): Promise<void> {
     // The server's turn ends before its screen is read: what is read then is where it left the session.
     for (let i = 0; i < 12_000 && this.busy(); i++) await new Promise((r) => setTimeout(r, 50));
+    // From here a request of the server is a new step of it, after this read.
+    this.refreshWaits = false;
     await this.source.settle();
     this.last = await this.read().catch(() => this.last);
   }

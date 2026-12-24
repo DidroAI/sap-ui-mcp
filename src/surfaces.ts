@@ -15,7 +15,10 @@ export const GUI_METHODS = ["auto", "scripting", "diag"] as const;
 
 export { diagNotStarted } from "./sapgui-diag/remote-session.js";
 
-/** The surfaces to serve. */
+/**
+ * The surfaces to serve.
+ * @experimental
+ */
 export function surfacesFromEnv(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Surface[] {
   const all: SurfaceName[] = platform === "win32" ? ["sapgui", "webgui", "webdynpro", "fiori"] : ["webgui", "webdynpro", "fiori"];
   // Any case, spaces and empty entries ignored, each once: "WebGUI, fiori," is webgui and fiori.

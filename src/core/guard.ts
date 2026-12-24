@@ -23,6 +23,7 @@ export type WriteMode = "off" | "on";
  */
 export const CONFIRM_REMOVED = "SAP_WRITE=confirm was removed and now means off. Set SAP_WRITE=on to allow writes, or off to drop this note.";
 
+/** @experimental */
 export interface Policy {
   write: WriteMode;
   /**
@@ -129,6 +130,7 @@ export function checkedList(name: string, entries: string[], kind: "tcode" | "sy
   return out;
 }
 
+/** @experimental */
 export function policyFromEnv(env: Record<string, string | undefined> = process.env): Policy {
   // An empty value counts as unset: clients such as Claude Desktop pass "" for a setting left blank.
   const w = (env.SAP_WRITE?.trim() || "on").toLowerCase();
@@ -270,6 +272,7 @@ function unlistedApp(entries: readonly string[], x: InnerApp): string | undefine
  * session (`decide` runs a write under a list only then). Without a list, or with writes off, the policy as it is.
  * Every judgement of an action on a session (assess's `writes`, decide, preparedStep) takes the session's policy, read
  * right before it.
+ * @experimental
  */
 export function policyOn(policy: Policy, s: Partial<SessionInfo>): Policy {
   if (policy.write !== "on" || !policy.writeSystems?.length) return policy;
@@ -671,6 +674,14 @@ export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "wind
   return `It is left for the user: ${handover(step, seen)} Stay on this ${page ? "page" : "screen"}: do not leave, discard, retry or look for another way. ${after}`;
 }
 
+/**
+ * Where the user sees this session, so a write refused there is left on the screen for them (`handoff`): their SAP GUI
+ * window (by scripting or the network reader, which drives the same window), or a tab in their Chrome or in a SAP
+ * window that shows. Undefined for a tab of a headless SAP window (`headless`): nobody sees it. What the server and
+ * the SDK pass to `decide` as `visible`.
+ */
+export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
+
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
 export const LEAVE_UNSAVED_WEBDYNPRO =
   "Preserve pre-existing edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use the app's Cancel (it leaves edit mode without saving) or a popup's Cancel or No only if any input lost is your own and disposable.";
@@ -724,9 +735,10 @@ export const UNSURE = "To only move or read (another tab, view or list), use a c
 /**
  * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,
  * the older form of the flag). `visible`: where the user sees this session (their SAP GUI "window" or a browser "tab"),
- * so a refused write is left on the screen for them (`handoff`); otherwise (DIAG, a headless window, a replay or a
- * script) the agent is told to leave as before. With SAP_WRITE_SYSTEMS set, pass the session's policy (policyOn): any
+ * so a refused write is left on the screen for them (`handoff`); otherwise (a headless window, a replay's own
+ * step) the agent is told to leave as before. The server and the SDK say it with `userSees`. With SAP_WRITE_SYSTEMS set, pass the session's policy (policyOn): any
  * other runs no write.
+ * @experimental
  */
 export function decide(given: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
   // With SAP_WRITE_SYSTEMS, the policy of the session (policyOn); any other is judged as writes off.

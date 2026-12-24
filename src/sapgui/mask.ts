@@ -146,6 +146,25 @@ function drawn(r: Rect, id: string, u: UserArea | undefined): Rect | undefined {
 const EDGE = 2;
 const OUTSIDE_REFUSAL = "No screenshot: a password or listed field is outside the picture SAP GUI took, so it could not be boxed. Read the screen with sap_look.";
 
+/**
+ * The screen read before a picture and the one read after it differ, twice: what the picture shows of its grids and
+ * trees is not known, so a listed value in them could not be boxed (SapguiDriver.screenshot).
+ */
+export const SHOT_MOVING_REFUSAL = "No screenshot: the screen changed while the picture was taken, twice, so a listed value on it could show unboxed. Call sap_screenshot again once the screen is still, or read it with sap_look.";
+
+/**
+ * A screen read as one text, to tell whether two reads are the same screen: every fact of it, whatever order the host
+ * wrote an object's keys in (two hosts may differ).
+ */
+export function screenKey(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(screenKey).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${screenKey(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
 /** The picture with its boxes; refused when the host said nothing of where the fields are, or a field to box is not in it. */
 export function boxSapGui(png: Buffer, mask: SapGuiMask | undefined, m: Masker, screen?: Screen): Buffer {
   if (!mask) throw new ActionError("No screenshot: SAP GUI did not say where its fields are, so its password and listed fields could not be boxed. Read the screen with sap_look.");

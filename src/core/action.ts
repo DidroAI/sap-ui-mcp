@@ -152,7 +152,9 @@ export function opensWdaInWebgui(action: { do: string; app?: unknown }): boolean
   return action.do === "open" && typeof action.app === "string" && (writtenWdaNameOf(action.app) !== undefined || wdaOfAddress(action.app) !== undefined);
 }
 
+/** @experimental */
 export const VERBS = ["set", "press", "click", "key", "select", "check", "combo", "okcode", "f4", "focus", "dblclick", "tree", "grid", "toolbar", "scroll", "open"] as const;
+/** @experimental */
 export type Verb = (typeof VERBS)[number];
 
 /**
@@ -234,7 +236,10 @@ export function homeOkcode<A extends Action>(a: A, info: { surface: string; tran
   return home;
 }
 
-/** An action after `normalizeAction`. */
+/**
+ * An action after `normalizeAction`.
+ * @experimental
+ */
 export interface NormalizedAction extends Action {
   do: Verb;
 }
@@ -357,6 +362,7 @@ const scalar = (v: unknown) => v === undefined || v === null || typeof v === "st
 /**
  * The action in its one shape, or an ActionError that says what is wrong.
  * The result is a new, frozen object: nothing downstream can change what was assessed.
+ * @experimental
  */
 export function normalizeAction(input: unknown): NormalizedAction {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ActionError('An action is an object, e.g. {"do":"press","id":"btn[8]"}.');

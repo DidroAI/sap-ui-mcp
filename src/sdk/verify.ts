@@ -37,11 +37,14 @@ import { identity, type LockAction, type LockRef, type LockRepair, type LockStep
  * verify  compare each action with the lock; a passing run adds what the lock does not have yet (default);
  * write   compare nothing; a passing run adds its paths to the lock (`--update-locks`);
  * off     no lock.
+ * @experimental
  */
 export type LockMode = "verify" | "write" | "off";
 
+/** @experimental */
 export type DriftPhase = "act" | "landing" | "check";
 
+/** @experimental */
 export interface VerifyOptions {
   /** The lock file. */
   lock: string;
@@ -65,7 +68,10 @@ export function lockTargetMismatch(verified: LockTest["verified"], info: Session
   return undefined;
 }
 
-/** What drifted, in a form that survives JSON (reporters, sap_workflow_run). */
+/**
+ * What drifted, in a form that survives JSON (reporters, sap_workflow_run).
+ * @experimental
+ */
 export interface DriftInfo {
   step: string;
   ordinal: number;
@@ -90,7 +96,10 @@ export interface DriftInfo {
 
 const stepName = (s: string) => (s ? `"${s}"` : "(outside any sap.step)");
 
-/** The screen drifted from the lock. Thrown by the action that drifted; also what `fallback` is given. */
+/**
+ * The screen drifted from the lock. Thrown by the action that drifted; also what `fallback` is given.
+ * @experimental
+ */
 export class Drift extends Error implements DriftInfo {
   override name = "Drift";
   step!: string;
@@ -149,7 +158,10 @@ export interface Performed {
   after?: ParsedScreen | undefined;
 }
 
-/** A repair applied in this run. */
+/**
+ * A repair applied in this run.
+ * @experimental
+ */
 export interface AppliedRepair {
   step: string;
   ordinal: number;
@@ -161,6 +173,7 @@ export interface AppliedRepair {
   did: string[];
 }
 
+/** @experimental */
 export interface VerifySummary {
   lock: string;
   key: string;
@@ -232,6 +245,7 @@ const popupRef = (s: ParsedScreen): LockRef => {
   return { ...refOf(s), ...(p ? { popup: p.id } : {}) };
 };
 
+/** @experimental */
 export class Verifier {
   readonly key: string;
   readonly mode: LockMode;
