@@ -12,14 +12,19 @@
  * and kept in the history, the ledger and a recording that is on, as the agent's own step would be. readTable only
  * reads: a step the guard rates as a possible write is not run, whatever SAP_WRITE allows. The steps run in the
  * session's turn (server.ts serial), one call.
+ *
+ * The answers to what agents send (0.9.0 final check, SAP-255): a search with no hit is "0 rows match", not an error;
+ * a range "A..B" and, on a date, ">=", ">", "<=", "<" and a year go into SE16N's From and To, dates in the user's
+ * format; "value" or "id" is taken for "table", "key" for "where", and readTable alone in "actions" or beside
+ * newSession runs (server.ts). What cannot be read so is refused with the exact call to send.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { fail, text } from "./answers.js";
 import type { BatchContext } from "./batch-runner.js";
-import { lostAnswer, NotRun } from "./batch.js";
+import { isLook, lostAnswer, NotRun } from "./batch.js";
 import { normalizeAction, READ_TABLE } from "./core/action.js";
 import { asJudged, sessionRefusal } from "./core/guard.js";
-import { masker, refusePlaceholder } from "./core/mask.js";
+import { MASKED, masker, refusePlaceholder } from "./core/mask.js";
 import { ALL_COLUMNS, allColumns, capRows, MAX_READ_ROWS, readCols, rowControls } from "./core/reads.js";
 import { ActionError, type Driver, messageOf } from "./core/types.js";
 import { refusedOn } from "./ledger.js";
@@ -32,52 +37,324 @@ export const isReadTable = (raw: unknown): boolean =>
 /** The rows one readTable reads at most: as many as one read of rows. More that match are said, not read. */
 export const TABLE_ROWS = MAX_READ_ROWS;
 
-/** A readTable as sent: the table, its filters (field, value) and the columns to read ("*": all). */
+/** A day of the calendar, as a date filter types it in the user's date format. */
+export interface Day {
+  y: number;
+  m: number;
+  d: number;
+}
+
+/** What one cell of SE16N's field list gets: a text as sent, or a day the server types in the user's date format. */
+export type Cell = string | Day;
+
+/** A filter: the field, the value as sent, and what goes into its From (LOW) and, for a range, its To (HIGH) value. */
+export interface Filter {
+  field: string;
+  sent: string;
+  low: Cell;
+  high?: Cell;
+}
+
+/** A readTable as sent: the table, its filters and the columns to read ("*": all). */
 export interface ReadTable {
   table: string;
-  where: [string, string][];
+  where: Filter[];
   cols: string;
   /** Seconds each step may take (a large table's F8), as an action's "timeout". */
   timeout?: number;
+  /** The filters as sent, field and value: what the exact call in an answer repeats. */
+  sent: [string, string][];
 }
 
 /** A table's or a field's name in the ABAP Dictionary: letters, digits, "_" and a /namespace/. */
 const DDIC = /^(?:\/[A-Z0-9_]{1,10}\/)?[A-Z0-9_]{1,30}$/;
 const HOW = 'e.g. {"do":"readTable","table":"T001","where":{"LAND1":"US"},"cols":"BUKRS,BUTXT"}';
 
+// ---- dates -----------------------------------------------------------------------------------------------------------
+
+/** The day, if it is one of the calendar (0001-01-01 to 9999-12-31). */
+function dayOf(y: number, m: number, d: number): Day | undefined {
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
+  return y >= 1 && y <= 9999 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? { y, m, d } : undefined;
+}
+/** The day `n` days after (before, when negative). */
+function shifted(day: Day, n: number): Day | undefined {
+  const t = new Date(0);
+  t.setUTCFullYear(day.y, day.m - 1, day.d + n);
+  return dayOf(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+/** The first and the last day a date field holds: the open end of ">=" and "<=". */
+const FIRST: Day = { y: 1, m: 1, d: 1 };
+const LAST: Day = { y: 9999, m: 12, d: 31 };
+const isDay = (c: unknown): c is Day => !!c && typeof c === "object";
+/** Typed before the user's format is known: no standard SAP format reads it as another day (they give it an error). */
+const ISO = "YYYY-MM-DD";
+
+/** A day in a date format ("MM/DD/YYYY", "DD.MM.YYYY", "YYYY-MM-DD"). */
+export function dayIn(format: string, day: Day): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return format.replace("YYYY", String(day.y).padStart(4, "0")).replace("MM", two(day.m)).replace("DD", two(day.d));
+}
+
+/**
+ * A field whose name says it holds a date (ERDAT, BUDAT, DATAB, CPUDT, BEGDA): there a value written as a date
+ * ("20240601", "2024-06-01", "*2024") is one. Elsewhere only after SAP said a date was typed wrong (runReadTable).
+ */
+const DATE_FIELD = /DAT|DT$|DA$/;
+
+/**
+ * SAP's standard date formats, by separator and where the year is: "06/01/2024" can only be MM/DD/YYYY, "01.06.2024"
+ * DD.MM.YYYY, "2024-06-01" YYYY-MM-DD (SU3's date formats 1 to 6).
+ */
+const YEAR_LAST: Record<string, string> = { "/": "MM/DD/YYYY", ".": "DD.MM.YYYY", "-": "MM-DD-YYYY" };
+
+/** A date as written ("2024-06-01", "06/01/2024", "01.06.2024", and "20240601" in a date field), if one: its day, or "no day". */
+function dateOf(x: string, asDate: boolean): Day | undefined | "no day" {
+  let m = /^(\d{4})([./-])(\d{1,2})\2(\d{1,2})$/.exec(x);
+  if (m) return dayOf(Number(m[1]), Number(m[3]), Number(m[4])) ?? "no day";
+  m = /^(\d{1,2})([./-])(\d{1,2})\2(\d{4})$/.exec(x);
+  if (m) {
+    const [a, b, y] = [Number(m[1]), Number(m[3]), Number(m[4])];
+    return ((YEAR_LAST[m[2] as string] as string).startsWith("DD") ? dayOf(y, b, a) : dayOf(y, a, b)) ?? "no day";
+  }
+  m = asDate ? /^(\d{4})(\d{2})(\d{2})$/.exec(x) : null;
+  return m ? dayOf(Number(m[1]), Number(m[2]), Number(m[3])) : undefined;
+}
+
+/** The user's date format as SAP names it in its message ("enter the date in the format MM/DD/YYYY"; German TT.MM.JJJJ). */
+export function formatIn(message: string): string | undefined {
+  const m = /(?<![A-Za-z])((?:YYYY|JJJJ|MM|DD|TT)([./-])(?:YYYY|JJJJ|MM|DD|TT)\2(?:YYYY|JJJJ|MM|DD|TT))(?![A-Za-z])/.exec(message);
+  const f = m?.[1]?.replace("JJJJ", "YYYY").replace("TT", "DD");
+  return f && ["YYYY", "MM", "DD"].every((t) => f.split(t).length === 2) ? f : undefined;
+}
+
+/** A day written in `format`, by its separators and order; undefined when it is none. */
+function dayFrom(format: string, text: string): Day | undefined {
+  const order: string[] = [];
+  const re = new RegExp(`^${format.replace(/YYYY|MM|DD|[./-]/g, (t) => (t.length === 1 ? `\\${t}` : (order.push(t), t === "YYYY" ? "(\\d{4})" : "(\\d{1,2})")))}$`);
+  const m = re.exec(text.trim());
+  if (!m) return undefined;
+  const v = Object.fromEntries(order.map((t, i) => [t, Number(m[i + 1])])) as Record<string, number>;
+  return dayOf(v.YYYY as number, v.MM as number, v.DD as number);
+}
+
+// ---- a filter's value ------------------------------------------------------------------------------------------------
+
+/** A value SE16N cannot take as sent, with what to send instead (readTableArgs adds the exact call). */
+class NoFilter extends Error {
+  constructor(
+    message: string,
+    readonly range?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The range From..To that reads what an operator on a field that holds no date means: a hint, the agent's data decides. */
+function rangeFor(op: string, x: string): string {
+  const digits = /^\d+$/.test(x);
+  const top = digits ? "9".repeat(x.length) : "Z".repeat(Math.max(x.length, 10));
+  const bottom = digits ? "0".repeat(x.length) : "0";
+  const step = (n: number) => (digits ? String(Math.max(0, Number(x) + n)).padStart(x.length, "0") : x);
+  if (op === ">=") return `${x}..${top}`;
+  if (op === ">") return `${step(1)}..${top}`;
+  if (op === "<=") return `${bottom}..${x}`;
+  return `${bottom}..${step(-1)}`;
+}
+
+/**
+ * A filter's value as SE16N takes it. SE16N's From value takes one value or a pattern (`*`), From and To a range; an
+ * operator is text to it ("No values found" for ">00", "Invalid date format" for ">=06/01/2024", live 2026-12-24). So:
+ * "A..B" is a range; on a date ">=", ">", "<=", "<" are ranges to the first or last day, and a year ("*2024") the year's
+ * days; "=A" is A; a date in a date field is typed in the user's format. Any other operator, and "!=", are refused with
+ * what to send (NoFilter). `asDate`: the field holds dates (by its name, or SAP said so); `hide`: the field is listed in
+ * SAP_MASK_FIELDS, so no answer quotes its value.
+ */
+export function filterOf(field: string, sent: string, asDate = DATE_FIELD.test(field), hide = false): Filter {
+  const v = sent.trim();
+  const q = (x: string) => (hide ? MASKED : x);
+  const ne = /^(?:!=|<>|!)/.exec(v);
+  if (ne) throw new NoFilter(`SE16N takes no "${ne[0]}" in ${field}'s value: leave ${field} out and pick the rows from the answer, or send one value, a pattern with * or a range From..To.`);
+  // In a range or after an operator a date written as one is a date in any field: SE16N compares no other way.
+  const date = (x: string) => {
+    const d = dateOf(x, asDate);
+    if (d === "no day") throw new NoFilter(`"${q(x)}" in ${field} is no day of the calendar.`);
+    return d;
+  };
+  const range = /^(.*?)\s*\.\.\s*(.*)$/.exec(v);
+  if (range) {
+    const [a, b] = [range[1] as string, range[2] as string];
+    if (!a && !b) throw new NoFilter(`"${q(v)}" in ${field} gives no end: a range is From..To.`);
+    const [da, db] = [a ? date(a) : undefined, b ? date(b) : undefined];
+    if (!a || !b) {
+      if (da || db) return { field, sent, low: da ?? FIRST, high: db ?? LAST };
+      throw new NoFilter(`SE16N takes no open range in ${field}'s value: send both ends, From..To.`, a ? rangeFor(">=", a) : rangeFor("<=", b));
+    }
+    return { field, sent, low: da ?? a, high: db ?? b };
+  }
+  const op = /^(>=|=>|<=|=<|>|<|=)\s*(.*)$/.exec(v);
+  if (op) {
+    const sign = (op[1] as string).replace("=>", ">=").replace("=<", "<=");
+    const x = (op[2] as string).trim();
+    if (!x) throw new NoFilter(`"${q(v)}" in ${field} gives no value after "${sign}".`);
+    if (sign === "=") return filterOf(field, x, asDate, hide);
+    const d = date(x);
+    if (!d) throw new NoFilter(`SE16N takes no "${sign}" in ${field}'s value: send a range From..To.`, rangeFor(sign, x));
+    if (sign === ">=") return { field, sent, low: d, high: LAST };
+    if (sign === "<=") return { field, sent, low: FIRST, high: d };
+    const next = shifted(d, sign === ">" ? 1 : -1);
+    if (!next) throw new NoFilter(`"${q(v)}" in ${field}: no day is ${sign === ">" ? "after" : "before"} it.`);
+    return sign === ">" ? { field, sent, low: next, high: LAST } : { field, sent, low: FIRST, high: next };
+  }
+  if (!asDate) return { field, sent, low: v };
+  // A year in a date field ("*2024", "2024*", "2024"): its days. One date: typed in the user's format.
+  const year = /^\*?(\d{4})\*?$/.exec(v);
+  if (year) return { field, sent, low: { y: Number(year[1]), m: 1, d: 1 }, high: { y: Number(year[1]), m: 12, d: 31 } };
+  const d = dateOf(v, true);
+  return { field, sent, low: d && d !== "no day" ? d : v };
+}
+
+/**
+ * The format an agent wrote its dates in, from a range, an operator or a date field (only SAP's year-last forms: an
+ * agent writes ISO of its own), if one: it copied it from SAP's screens, most likely.
+ */
+export function writtenFormat(where: [string, string][]): string | undefined {
+  for (const [field, value] of where) {
+    const op = /^(?:>=|=>|<=|=<|>|<|=)\s*/.exec(value);
+    if (!op && !value.includes("..") && !DATE_FIELD.test(field)) continue;
+    for (const part of value.slice(op?.[0].length ?? 0).split("..").map((x) => x.trim()))
+      for (const m of [/^\d{1,2}([./-])\d{1,2}\1\d{4}$/.exec(part)]) if (m && isDay(dateOf(part, true))) return YEAR_LAST[m[1] as string];
+  }
+  return undefined;
+}
+
+/** What a cell gets typed as: its text, or its day in `format`. */
+export const cellText = (c: Cell, format: string): string => (isDay(c) ? dayIn(format, c) : c);
+
+// ---- the call --------------------------------------------------------------------------------------------------------
+
+/** The names an agent gave the table in: "table", and "value" and "id" as sap_act's schema has them (live: 12 calls). */
+const TABLE_KEYS = ["table", "id", "value"] as const;
+
 /**
  * A readTable's arguments, checked, or an ActionError that says what is wrong and what to send. "where" is an object
- * of field and value, or "A=1&B=2" as a row search writes it; "columns" is taken for "cols", a list for a text.
+ * of field and value, or "A=1&B=2" as a row search writes it; "key" is taken for it, "value" and "id" for "table" (the
+ * schema's fields, which agents fill: 0.9.0 final check), "columns" for "cols", a list for a text.
  */
 export function readTableArgs(raw: Record<string, unknown>): ReadTable {
-  const known = new Set(["do", "table", "where", "cols", "columns", "timeout"]);
+  const known = new Set(["do", "table", "where", "cols", "columns", "timeout", "value", "id", "key"]);
+  // In the order sent; "table" first of them, then "id", then "value".
+  const names = Object.keys(raw)
+    .filter((k): k is (typeof TABLE_KEYS)[number] => (TABLE_KEYS as readonly string[]).includes(k) && typeof raw[k] === "string" && !!(raw[k] as string).trim())
+    .map((k) => [k, (raw[k] as string).trim().toUpperCase()] as const);
+  const table = TABLE_KEYS.map((k) => names.find(([n]) => n === k)?.[1]).find(Boolean) ?? "";
+  const given = filtersOf(raw.where);
+  const byKey = filtersOf(raw.key);
+  const pairs = (x: ReturnType<typeof filtersOf>) => (Array.isArray(x) ? x : []);
+  const sent: [string, string][] = [...pairs(given), ...pairs(byKey)].map(([k, v]) => [k, v ?? ""]);
+  const values = [...pairs(given), ...pairs(byKey)];
+  const c = raw.cols ?? raw.columns;
+  const cols = Array.isArray(c) ? c.map(String).join(",") : typeof c === "string" ? c : c === undefined || c === null ? ALL_COLUMNS : undefined;
+  const timeout = typeof raw.timeout === "number" && raw.timeout > 0 ? raw.timeout : undefined;
+  const call = (tab: string, where = sent) => callText({ table: tab, sent: where, cols: cols ?? ALL_COLUMNS, ...(timeout ? { timeout } : {}) });
   const other = Object.keys(raw).filter((k) => !known.has(k));
-  if (other.length) throw new ActionError(`readTable takes "table", "where" and "cols", not ${other.map((k) => `"${k}"`).join(", ")}: ${HOW}.`);
-  const table = typeof raw.table === "string" ? raw.table.trim().toUpperCase() : "";
+  if (other.length) throw new ActionError(`readTable takes "table", "where" and "cols", not ${other.map((k) => `"${k}"`).join(", ")}: ${DDIC.test(table) && given !== "bad" && byKey !== "bad" ? `send ${call(table)}` : HOW}.`);
+  const first = names[0];
+  const two = first && names.find(([, n]) => n !== first[1]);
+  if (first && two) throw new ActionError(`"${first[0]}" (${first[1]}) and "${two[0]}" (${two[1]}) name two tables: send the one to read as "table", e.g. ${call(table, given === "bad" || byKey === "bad" ? [] : sent)}.`);
   if (!DDIC.test(table)) throw new ActionError(`readTable needs "table", the table's name in the ABAP Dictionary: ${HOW}.`);
-  const where: [string, string][] = [];
-  const given = typeof raw.where === "string" ? Object.fromEntries(raw.where.split("&").filter((p) => p.trim()).map((p) => [p.slice(0, Math.max(0, p.indexOf("="))), p.slice(p.indexOf("=") + 1)])) : raw.where;
-  if (given !== undefined && given !== null) {
-    if (typeof given !== "object" || Array.isArray(given)) throw new ActionError(`readTable's "where" is an object of field and value: ${HOW}.`);
-    for (const [k, v] of Object.entries(given as Record<string, unknown>)) {
-      const field = k.trim().toUpperCase();
-      if (!DDIC.test(field)) throw new ActionError(`"${k.slice(0, 40)}" in "where" is no field name: name each field by its technical name, ${HOW}.`);
-      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") throw new ActionError(`"where" gives ${field} one value, a text or a number: ${HOW}.`);
-      const value = String(v).trim();
-      if (/[\r\n]/.test(value)) throw new ActionError(`The value of ${field} in "where" is one line.`);
-      // SE16N reads an empty From value as no filter: every row would come back under "where".
-      if (!value) throw new ActionError(`"where" gives ${field} no value, and SE16N reads an empty value as no filter: leave ${field} out, or read the rows and look for its blank cells.`);
-      refusePlaceholder({ value });
-      if (where.some(([f]) => f === field)) throw new ActionError(`${field} is twice in "where".`);
-      where.push([field, value]);
+  if (given === "bad" || byKey === "bad") throw new ActionError(`readTable's "where" is an object of field and value: ${HOW}.`);
+  if (given && byKey) throw new ActionError(`readTable takes its filters in "where", not also in "key": e.g. ${call(table)}.`);
+  const where: Filter[] = [];
+  for (const [k, v] of values) {
+    const field = k.trim().toUpperCase();
+    if (!DDIC.test(field)) throw new ActionError(`"${k.slice(0, 40)}" in "where" is no field name: name each field by its technical name, ${HOW}.`);
+    if (v === undefined) throw new ActionError(`"where" gives ${field} one value, a text or a number: ${HOW}.`);
+    const value = v.trim();
+    if (/[\r\n]/.test(value)) throw new ActionError(`The value of ${field} in "where" is one line.`);
+    // SE16N reads an empty From value as no filter: every row would come back under "where".
+    if (!value) throw new ActionError(`"where" gives ${field} no value, and SE16N reads an empty value as no filter: leave ${field} out, or read the rows and look for its blank cells.`);
+    refusePlaceholder({ value });
+    if (where.some((f) => f.field === field)) throw new ActionError(`${field} is twice in "where".`);
+    try {
+      where.push(filterOf(field, value, undefined, masker().listedColumn(field, field) || masker().listedLabel(field)));
+    } catch (e) {
+      if (!(e instanceof NoFilter)) throw e;
+      const range = e.range;
+      throw new ActionError(range === undefined ? e.message : `${e.message.replace(/\.$/, "")}, e.g. ${call(table, sent.map(([f, x]): [string, string] => [f, f.trim().toUpperCase() === field ? range : x]))}.`);
     }
   }
   if (where.length > 20) throw new ActionError('readTable takes 20 fields in "where" at most.');
-  const c = raw.cols ?? raw.columns;
-  const cols = Array.isArray(c) ? c.map(String).join(",") : typeof c === "string" ? c : c === undefined || c === null ? ALL_COLUMNS : undefined;
   if (cols === undefined || !readCols(cols).length) throw new ActionError(`readTable's "cols" names the columns to read, e.g. "BUKRS,BUTXT", or "*" for all.`);
-  const timeout = typeof raw.timeout === "number" && raw.timeout > 0 ? raw.timeout : undefined;
-  return { table, where, cols, ...(timeout ? { timeout } : {}) };
+  return { table, where, cols, ...(timeout ? { timeout } : {}), sent: sent.map(([f, x]): [string, string] => [f.trim().toUpperCase(), x.trim()]) };
+}
+
+/**
+ * "where" (or "key") as field and value pairs: an object, or "A=1&B=2"; undefined when not given, "bad" when it is
+ * neither. A value that is no text or number is kept as undefined (readTableArgs says so).
+ */
+function filtersOf(w: unknown): [string, string | undefined][] | undefined | "bad" {
+  if (w === undefined || w === null) return undefined;
+  const o = typeof w === "string" ? Object.fromEntries(w.split("&").filter((p) => p.trim()).map((p) => [p.slice(0, Math.max(0, p.indexOf("="))), p.slice(p.indexOf("=") + 1)])) : w;
+  if (typeof o !== "object" || Array.isArray(o)) return "bad";
+  return Object.entries(o as Record<string, unknown>).map(([k, v]) => [k, typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined]);
+}
+
+/**
+ * The call that reads this, as JSON an agent can send: "table", "where" as sent, "cols" unless every column, "timeout".
+ * The value of a field SAP_MASK_FIELDS lists is written as it is hidden everywhere else.
+ */
+export function callText(r: Pick<ReadTable, "table" | "sent" | "cols" | "timeout">): string {
+  const m = masker();
+  const where = Object.fromEntries(r.sent.map(([f, v]) => [f, m.listedColumn(f, f) || m.listedLabel(f) ? MASKED : v]));
+  return JSON.stringify({ do: READ_TABLE, table: r.table, ...(r.sent.length ? { where } : {}), ...(r.cols !== ALL_COLUMNS ? { cols: r.cols } : {}), ...(r.timeout ? { timeout: r.timeout } : {}) });
+}
+
+/** A step of "actions" without what a batch adds to it ("show", "expect"): the readTable it asks for. */
+function stepOf(s: Record<string, unknown>): Record<string, unknown> {
+  const { show: _show, expect: _expect, ...rest } = s;
+  return rest;
+}
+
+/**
+ * A readTable step as its exact call, or as sent when it is not one yet (readTableArgs says what is wrong when it is
+ * sent), a listed field's value in "where" or "key" hidden.
+ */
+function stepCall(s: Record<string, unknown>): string {
+  try {
+    return callText(readTableArgs(stepOf(s)));
+  } catch {
+    const m = masker();
+    const hide = (w: unknown) => (w && typeof w === "object" && !Array.isArray(w) ? Object.fromEntries(Object.entries(w).map(([f, v]) => [f, m.listedColumn(f, f) || m.listedLabel(f) ? MASKED : v])) : w);
+    const step = stepOf(s);
+    return JSON.stringify({ ...step, ...("where" in step ? { where: hide(step.where) } : {}), ...("key" in step ? { key: hide(step.key) } : {}) });
+  }
+}
+
+/**
+ * sap_act's input when "actions" holds a readTable (0.9.0 final check: 34 calls refused): the one readTable to run, or
+ * why not with the exact calls to send; undefined when no step is a readTable. A readTable alone in "actions" runs as
+ * sent at the top level, with what the top level adds to it ("do":"readTable", "value" naming its table, "timeout"); a
+ * bare {"do":"look"} beside it adds nothing. Several readTables, or one among other steps, are refused: each reads in
+ * a call of its own, and its answer's "reads on" read is the screen it left.
+ */
+export function readTableCall(top: Record<string, unknown>, actions: unknown): { one: Record<string, unknown> } | { refuse: string } | undefined {
+  if (!Array.isArray(actions)) return undefined;
+  const reads = actions.filter(isReadTable) as Record<string, unknown>[];
+  if (!reads.length) return undefined;
+  const bareLook = (s: unknown) => isLook(s) && Object.keys(s as object).every((k) => k === "do" || k === "show");
+  const others = actions.filter((s) => !isReadTable(s) && !bareLook(s));
+  const calls = reads.map(stepCall);
+  if (others.length) return { refuse: `readTable runs as a call of its own, not among other steps: send ${calls.length === 1 ? calls[0] : `each of ${calls.join(" and ")}`} alone, and the other steps in a call before or after it. Nothing ran.` };
+  if (reads.length > 1) return { refuse: ["readTable reads one table a call: send each as a call of its own:", ...calls, "Nothing ran."].join("\n") };
+  const { do: d, show: _show, expect: _expect, ...fields } = top;
+  // Another action beside them ({"do":"set",...,"actions":[readTable]}) is said as before (act: "not both").
+  if (d !== undefined && !isReadTable({ do: d }) && !isLook({ do: d })) return undefined;
+  const step = stepOf(reads[0] as Record<string, unknown>);
+  const clash = Object.keys(fields).find((k) => k in step && JSON.stringify(fields[k]) !== JSON.stringify(step[k]) && !(typeof fields[k] === "string" && typeof step[k] === "string" && (fields[k] as string).trim().toUpperCase() === (step[k] as string).trim().toUpperCase()));
+  if (clash) return { refuse: `Send one action ("do" and its fields) or "actions", not both: "${clash}" differs between them. To read the table: ${calls[0]}. Nothing ran.` };
+  return { one: { ...fields, ...step, do: READ_TABLE } };
 }
 
 // ---- SE16N's screens, as the compact views write them ----------------------------------------------------------------
@@ -143,22 +420,39 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
+/** SE16N's answer to a search with no hit ("No values found", E live; S on some releases; German). */
+const NO_HIT = /\b(?:no (?:values|entries|data|records) (?:were )?found|keine (?:werte|einträge|daten) gefunden)\b/i;
+
+/** The user's date format by logon (system, client, user), once SAP took a date typed in it or named it; one map a server. */
+const known = new WeakMap<BatchContext, Map<string, string>>();
+const formatsOf = (ctx: BatchContext): Map<string, string> => known.get(ctx) ?? (known.set(ctx, new Map()).get(ctx) as Map<string, string>);
+const logonOf = (info: { id: string; system?: string; client?: string; user?: string }) => (info.system && info.user ? `${info.system}/${info.client ?? ""}/${info.user}`.toUpperCase() : info.id);
+
 /**
  * Runs a readTable on the session `at`, in its turn: every step judged by the guard, none that may write. The answer is
- * the rows read, after a line that says how many matched and whether the read was cut off; or why it stopped, with the
- * screen it stopped on.
+ * the rows read, after a line that says how many matched (0 too, SE16N's "No values found") with the filters as typed,
+ * and whether the read was cut off; or why it stopped, with the screen it stopped on.
+ *
+ * Dates are typed in the user's date format: known from an earlier readTable of this logon, else the one the agent
+ * wrote its dates in, else ISO (which no standard format reads as another day). When F8 answers that a date is typed
+ * wrong, SAP names the format; SE16N then keeps every field closed (an E message), so the run starts again from
+ * /nSE16N with the dates in that format, once, each step judged again.
  */
 export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable): Promise<CallToolResult> {
   const { driver, info } = await ctx.attach(at);
   if ((info.surface !== "sapgui" && info.surface !== "webgui") || info.method === "diag")
     return fail(`readTable runs in an SAP GUI or Web GUI session (SE16N); this one is ${info.method === "diag" ? "SAP GUI read by DIAG" : info.surface}. Nothing ran.`);
   // A filter's value of a listed field (SAP_MASK_FIELDS) is hidden wherever it shows, as a value typed into that field is;
-  // one too short to hide so is refused (tooShort).
+  // one too short to hide so is refused (tooShort). A date is typed later, in the user's format: learned as it is typed.
   const m = masker();
-  const unhidden = (listed: (field: string) => boolean) => args.where.find(([field, value]) => listed(field) && !m.learn(value))?.[0];
-  const short = unhidden((field) => m.listedColumn(field, field) || m.listedLabel(field));
+  const pieces = (f: Filter) => [f.sent, ...[f.low, f.high].filter((c): c is string => typeof c === "string")];
+  const unhidden = (listed: (field: string) => boolean) => args.where.find((f) => listed(f.field) && pieces(f).some((p) => !m.learn(p)))?.field;
+  const byName = (field: string) => m.listedColumn(field, field) || m.listedLabel(field);
+  const short = unhidden(byName);
   if (short) return fail(`${tooShort(short)} Nothing ran.`);
   const name = `readTable ${args.table}`;
+  const logon = logonOf(info);
+  const formats = formatsOf(ctx);
   let at_ = "";
   const step = async (raw: Record<string, unknown>, field?: string) => {
     const why = await guarded(ctx, at, args.timeout ? { ...raw, timeout: args.timeout } : raw);
@@ -173,7 +467,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     if (stillWorking(v) || lostAnswer(v)) throw new Stopped(`SAP is still working, or its answer was lost (waited 15 s): look again in a moment (sap_look) before anything else`);
     return v;
   };
-  try {
+  let rows: Map<string, { row: number; label: string }> | undefined;
+  const listed = (f: Filter) => byName(f.field) || m.listedLabel(rows?.get(f.field)?.label);
+  /** Each filter's From and To as typed in `format`. */
+  const typedIn = (where: Filter[], format: string) => where.map((f) => [f.low, ...(f.high === undefined ? [] : [f.high])].map((c) => cellText(c, format)));
+  /** SE16N from the start: the table, its field list, the maximum of hits, the filters as typed, F8; the screen after. */
+  const run = async (where: Filter[], typed: string[][]) => {
     await step({ do: "okcode", value: "/nSE16N" });
     let v = await look();
     const tab = fieldId(v, "GD-TAB");
@@ -188,46 +487,105 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     // One hit more than is read: more than TABLE_ROWS that match are told apart from exactly TABLE_ROWS.
     const max = fieldId(v, "GD-MAX_LINES");
     if (max) await step({ do: "set", id: max, value: String(TABLE_ROWS + 1) });
-    if (args.where.length) {
-      const rows = await rowsOfFields(driver, v, list, args.where.map(([f]) => f));
-      // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
-      const byLabel = unhidden((field) => m.listedLabel(rows.get(field)?.label));
-      if (byLabel) throw new Stopped(`${tooShort(byLabel)} Nothing was selected.`);
-      const missing = args.where.map(([f]) => f).filter((f) => !rows.has(f));
-      if (missing.length) {
-        const known = [...rows.keys()];
-        throw new Stopped(`${args.table} has no field ${missing.join(", ")} in SE16N's field list; ${known.length ? `its fields: ${known.slice(0, 40).join(", ")}${known.length > 40 ? ", ..." : ""}` : "it lists none"}. Nothing was selected.`);
+    if (where.length) {
+      if (!rows) {
+        rows = await rowsOfFields(driver, v, list, where.map((f) => f.field));
+        // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
+        const byLabel = unhidden((field) => m.listedLabel(rows?.get(field)?.label));
+        if (byLabel) throw new Stopped(`${tooShort(byLabel)} Nothing was selected.`);
+        const missing = where.map((f) => f.field).filter((f) => !rows?.has(f));
+        if (missing.length) {
+          const known = [...rows.keys()];
+          throw new Stopped(`${args.table} has no field ${missing.join(", ")} in SE16N's field list; ${known.length ? `its fields: ${known.slice(0, 40).join(", ")}${known.length > 40 ? ", ..." : ""}` : "it lists none"}. Nothing was selected.`);
+        }
       }
-      for (const [field, value] of args.where) await step({ do: "set", id: list, row: rows.get(field)?.row, col: "LOW", value }, field);
+      for (const [i, f] of where.entries()) {
+        const [low, high] = typed[i] as string[];
+        const row = rows.get(f.field)?.row;
+        // A listed field's date, as typed in the user's format, is hidden before its step is kept anywhere. A bound
+        // (the first or the last day) is no value of SAP's: not learned.
+        if (listed(f)) for (const [c, t] of [[f.low, low], [f.high, high]] as const) if (isDay(c) && c !== FIRST && c !== LAST) m.learn(t);
+        await step({ do: "set", id: list, row, col: "LOW", value: low }, f.field);
+        if (high !== undefined) await step({ do: "set", id: list, row, col: "HIGH", value: high }, f.field);
+      }
     }
     await step({ do: "key", key: "F8" });
-    v = await look();
-    const grid = resultGrid(v);
-    const where = args.where.length ? `, where ${args.where.map(([f]) => f).join(", ")}` : "";
+    return look();
+  };
+  try {
+    let where = args.where;
+    let format = formats.get(logon) ?? writtenFormat(args.sent) ?? ISO;
+    let typed = typedIn(where, format);
+    let v = await run(where, typed);
+    let grid = resultGrid(v);
+    // A date SAP did not take: it names the user's format. The dates in it once more from the start; when none was
+    // typed as a date, a value written as one in any field (SAP said a date field got it). The same values again would
+    // only fail again: said instead.
+    const asked = () => (grid ? undefined : statusOf(v)?.type === "E" ? formatIn(statusOf(v)?.text ?? "") : undefined);
+    const days = (w: Filter[]) => w.some((f) => isDay(f.low) || isDay(f.high));
+    let wanted = asked();
+    if (wanted) {
+      const again = days(where)
+        ? where
+        : where.map((f) => {
+            try {
+              return filterOf(f.field, f.sent, true);
+            } catch {
+              return f;
+            }
+          });
+      const retyped = typedIn(again, wanted);
+      if (JSON.stringify(retyped) === JSON.stringify(typed)) throw new Stopped(noDate(where, typed, wanted));
+      formats.set(logon, wanted);
+      [where, format, typed] = [again, wanted, retyped];
+      v = await run(where, typed);
+      grid = resultGrid(v);
+      wanted = asked();
+      if (wanted) throw new Stopped(noDate(where, typed, wanted));
+    }
+    const filters = where.map((f, i) => `${f.field}=${(typed[i] as string[]).join("..")}`).join(", ");
+    const head = `${name} (SE16N${filters ? `, where ${filters}` : ""})`;
+    // SAP took the dates as typed (it listed rows, or found none): that is the user's format when nothing else could
+    // read them, ISO or a day past 12 (the bound 12/31/9999 of ">=" is one). "06/01/2024" proves nothing: a DD.MM.YYYY
+    // logon may read it as 6 January.
+    const proven = format === ISO || where.some((f) => [f.low, f.high].some((c) => isDay(c) && c.d > 12));
+    const took = () => days(where) && proven && formats.set(logon, format);
     if (!grid) {
       const st = statusOf(v);
-      if (popupIn(v) || st?.type === "E" || st?.type === "A") throw new Stopped(`SE16N did not list ${args.table}${said(v)}`);
-      return text(`${name} (SE16N${where}): no row matches${st ? ` (SAP: "${st.text}")` : ""}. The session is on SE16N's selection screen.`);
+      if (popupIn(v) || ((st?.type === "E" || st?.type === "A") && !NO_HIT.test(st.text))) throw new Stopped(`SE16N did not list ${args.table}${said(v)}`);
+      took();
+      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}.`);
     }
+    took();
     const hits = hitsOf(v, grid);
-    if (hits === 0) return text(`${name} (SE16N${where}): no row matches. The session is on SE16N's list.`);
+    if (hits === 0) return text(`${head}: 0 rows match.`);
     const n = Math.min(hits ?? TABLE_ROWS, TABLE_ROWS);
     const read = await ctx.part(driver, info.id, { id: grid, rows: `0-${n - 1}`, cols: args.cols });
     const cut = hits !== undefined && hits > TABLE_ROWS;
-    const head = cut
+    const said_ = cut
       ? `more than ${TABLE_ROWS} rows match; rows 0 to ${TABLE_ROWS - 1} are read (narrow "where" for the others)`
       : hits === undefined
         ? "SE16N did not say how many rows match; these are read"
         : `${hits} row${hits === 1 ? "" : "s"} match`;
     // Named columns of many rows are cut as every column is (part cuts a read of "*").
     const body = allColumns(readCols(args.cols)) ? read.text : capRows(read.text, grid, undefined, args.cols);
-    return text(`${name} (SE16N${where}): ${head}.\n${body}`);
+    return text(`${head}: ${said_}.\n${body}`);
   } catch (e) {
     const why = e instanceof Stopped ? e.message : messageOf(e);
     const now = await driver.look({ compact: true }).catch(() => undefined);
     const screen = now === undefined ? "" : `\n\n${ctx.views.present(info.id, now, true)}`;
     return fail(`${name} stopped${at_}: ${why}${screen}`);
   }
+}
+
+/**
+ * Why no date SAP takes could be typed: the filters whose values are no date in `format` (a field named as a date, or a
+ * value written like one), as sent, and the format SAP wants.
+ */
+function noDate(where: Filter[], typed: string[][], format: string): string {
+  const bad = where.filter((f, i) => (typed[i] as string[]).some((t) => !dayFrom(format, t)) && (DATE_FIELD.test(f.field) || /\d[./-]|\*/.test(f.sent)));
+  const which = bad.length ? ` in ${bad.map((f) => `${f.field} "${f.sent}"`).join(", ")}` : " as typed";
+  return `SAP took no date${which}: it wants ${format}, one date or a range "${format}..${format}"${bad.some((f) => f.sent.includes("*")) ? ' (a date takes no "*")' : ""}.`;
 }
 
 /**

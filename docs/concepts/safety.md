@@ -378,10 +378,11 @@ the test screen and are judged as before.
 
 `readTable` (the rows of a table in one call, through SE16N) is judged step
 by step: the okcode, the table's name, Enter, the filters and F8 (Online)
-each go through the guard as the agent's own actions would. It runs no
-step the guard rates as a possible write, also with `SAP_WRITE=on`, and
-sends none of SE16N's own write functions (Maintain entries, Delete All
-Entries).
+each go through the guard as the agent's own actions would (also when the
+run starts again because SAP named its date format, and when it reads in a
+new session). It runs no step the guard rates as a possible write, also
+with `SAP_WRITE=on`, and sends none of SE16N's own write functions
+(Maintain entries, Delete All Entries).
 
 ### Display and change mode (SAP GUI, Web GUI, DIAG)
 

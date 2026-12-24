@@ -47,7 +47,7 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     expect(steps(sap)).toEqual(["okcode /nSE16N", "set ctxtGD-TAB=T001", "key Enter", "set txtGD-MAX_LINES=201", "set 4=US", "key F8"]);
     // Every step was judged before it ran: one rating per act, the act's own action.
     expect(sap.assessed).toHaveLength(sap.acts.length);
-    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where LAND1): 3 rows match.");
+    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
     const rows = rowLines(r.text);
     expect(rows).toHaveLength(3);
     expect(rows[0]).toContain("1000");
@@ -99,11 +99,11 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     expect(r.text).not.toContain("no row matches");
   });
 
-  test("no row matches: said, with SAP's message; F8 ran and nothing else after it", async () => {
+  test("no row matches (SAP's E \"No values found\"): 0 rows, with the filter; F8 ran and nothing else after it", async () => {
     const { sap, call } = await setup();
     const r = await call("sap_act", { do: "readTable", table: "T001", where: { LAND1: "XX" } });
     expect(r.error).toBe(false);
-    expect(r.text).toBe('readTable T001 (SE16N, where LAND1): no row matches (SAP: "No values found"). The session is on SE16N\'s selection screen.');
+    expect(r.text).toBe("readTable T001 (SE16N, where LAND1=XX): 0 rows match.");
     expect(steps(sap).at(-1)).toBe("key F8");
   });
 
@@ -124,7 +124,7 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     const r = await call("sap_act", { do: "readTable", table: "T001", where: { ZZ130: "A" }, cols: "BUKRS" });
     expect(r.error).toBe(false);
     expect(steps(sap)).toContain("set 130=A");
-    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ130): 2 rows match.");
+    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ130=A): 2 rows match.");
   });
 
   test('a field list whose size the reader cannot tell ("rows ?"): read on to a field past row 200, and to the end for one it lacks', async () => {
@@ -139,7 +139,7 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     const found = await setup({}, [wide()]);
     const r = await found.call("sap_act", { do: "readTable", table: "T001", where: { ZZ230: "B" }, cols: "BUKRS" });
     expect(r.error).toBe(false);
-    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ230): 1 row match.");
+    expect(r.text.split("\n")[0]).toBe("readTable T001 (SE16N, where ZZ230=B): 1 row match.");
     const lacking = wide();
     const none = await setup({}, [lacking]);
     const n = await none.call("sap_act", { do: "readTable", table: "T001", where: { ZZ999: "B" } });
@@ -185,11 +185,11 @@ describe("readTable and the guard, both ways", () => {
     expect(sap.acts).toEqual([]);
   });
 
-  test("inside actions it is refused with how to send it alone; nothing runs", async () => {
+  test("among other steps of actions it is refused with the call to send alone; nothing runs", async () => {
     const { sap, call } = await setup();
     const r = await call("sap_act", { actions: [{ do: "okcode", value: "/nSMEN" }, { do: "readTable", table: "T001" }] });
     expect(r.error).toBe(true);
-    expect(r.text).toContain("readTable runs alone");
+    expect(r.text).toContain('readTable runs as a call of its own, not among other steps: send {"do":"readTable","table":"T001"} alone');
     expect(sap.acts).toEqual([]);
   });
 
@@ -202,7 +202,7 @@ describe("readTable and the guard, both ways", () => {
       [{ do: "readTable", table: "T001", where: { LAND1: "US\n/nSE38" } }, "is one line"],
       // SE16N reads an empty From value as no filter: every row would come back under "where LOEVM".
       [{ do: "readTable", table: "T001", where: { LAND1: "" } }, "SE16N reads an empty value as no filter"],
-      [{ do: "readTable", table: "T001", id: "x" }, 'readTable takes "table", "where" and "cols", not "id"'],
+      [{ do: "readTable", table: "T001", row: 1 }, 'readTable takes "table", "where" and "cols", not "row"'],
     ] as [Record<string, unknown>, string][]) {
       const { sap, call } = await setup();
       const r = await call("sap_act", args);
