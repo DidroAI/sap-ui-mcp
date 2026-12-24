@@ -148,7 +148,10 @@ function promptOf(title: string, f: TraceFailure): string {
   return `The SAP test "${title}" failed. ${what} Fix the test (or tell me what changed in SAP). Before you run it again, make sure the failed run saved nothing in SAP: a second run could save it twice. Never work around a refusal of the guard.`;
 }
 
-/** The page for one test, with its screenshots read from `baseDir`. */
+/**
+ * The page for one test, with its screenshots read from `baseDir`.
+ * @experimental
+ */
 export async function renderTraceHtml(given: SapTest, opts: TraceHtmlOptions): Promise<string> {
   // SAP_MASK_FIELDS: a trace written before the list, or by another setup, still shows no listed value (core/mask.ts).
   const test = maskTest(given);

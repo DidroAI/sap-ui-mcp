@@ -23,7 +23,10 @@ export interface ControlState {
    * in an object page section the page has not loaded): `value` and `editable` are then missing, not "" or false.
    */
   loaded?: false;
-  /** The whole line of the full view, after the id and type. */
+  /**
+   * The whole line of the full view, after the id and type.
+   * @experimental
+   */
   rest?: string;
 }
 
@@ -69,7 +72,10 @@ export class ControlLocator {
     return `control ${this.id}`;
   }
 
-  /** The control on a parsed screen; the same lookup a replay uses (exact id, else the same field elsewhere). */
+  /**
+   * The control on a parsed screen; the same lookup a replay uses (exact id, else the same field elsewhere).
+   * @experimental
+   */
   on(screen: ParsedScreen): ControlState {
     return stateOf(locate(screen, this.id)?.control, this.id);
   }
@@ -254,6 +260,7 @@ function legendCells(body: string, handles: string[][]): string[] {
  * cell in brackets) under "r8  table TC \"Items\"  3 rows (...), 2 columns: Item VBAP-POSNR | Material VBAP-MATNR".
  * A Fiori table writes "row 0 #items-row-0: 10 | M-01" under "Table #items columns: Item | Material (3 rows, ...)",
  * and its rows only when a range is asked for.
+ * @experimental
  */
 export function parseGrid(text: string, id: string): GridState {
   const lines = text.split("\n");
@@ -642,6 +649,7 @@ export class StatusLocator {
     return "status bar";
   }
 
+  /** @experimental */
   on(screen: ParsedScreen): StatusState {
     return { ...(screen.status?.type ? { type: screen.status.type } : {}), text: screen.status?.text ?? "" };
   }
@@ -659,7 +667,10 @@ export class StatusLocator {
   }
 }
 
-/** "Continue (Enter)" -> "Continue": a button's label without the key SAP shows after it. */
+/**
+ * "Continue (Enter)" -> "Continue": a button's label without the key SAP shows after it.
+ * @experimental
+ */
 export const bareLabel = (label: string): string => label.trimEnd().replace(/\([^()]*\)$/, "").trim();
 
 /**
@@ -670,6 +681,7 @@ export const bareLabel = (label: string): string => label.trimEnd().replace(/\([
  * any: `several`, never a guess. None, while buttons on the screen have not
  * loaded their label (Fiori: a label bound to data that has not come):
  * `unloaded`, those buttons; whether it is there is not known yet.
+ * @experimental
  */
 export function findButton(screen: ParsedScreen, label: string): { control?: Control; several?: Control[]; unloaded?: Control[] } {
   const want = label.trim();
@@ -711,7 +723,10 @@ export class ButtonLocator {
     return `button "${this.label}"`;
   }
 
-  /** The button on this screen; throws when no button or several have this label, or when none has it and a button's label has not loaded. */
+  /**
+   * The button on this screen; throws when no button or several have this label, or when none has it and a button's label has not loaded.
+   * @experimental
+   */
   find(screen: ParsedScreen): Control {
     const r = findButton(screen, this.label);
     if (r.several) throw new Error(`${this} names ${r.several.length} buttons on this screen (${r.several.map((c) => `${c.id} "${c.label}"`).join(", ")}): use sap.press with one of these ids.`);

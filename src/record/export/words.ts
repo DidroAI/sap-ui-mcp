@@ -120,6 +120,9 @@ function doingAt(s: Step): string {
     case "click":
       return `Press the button ${what}`;
     case "select":
+      // A column and no row: a Web GUI table's column selected by its header; a Fiori table's columns selected in its
+      // settings, which shows them (fiori/driver.ts showColumns).
+      if (a.row === undefined && typeof a.col === "string" && a.col.trim() && !s.target?.type?.startsWith("tab")) return `Select the column "${a.col.trim()}" of ${what}`;
       if (s.target?.type === "tabs" && typeof a.value === "string") return `Open the tab "${a.value}"`;
       return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${a.row !== undefined ? `row ${Number(a.row) + 1} of ` : ""}${what}`;
     case "check":
@@ -135,6 +138,8 @@ function doingAt(s: Step): string {
     case "tree":
       return `${a.how === "expand" ? "Expand" : a.how === "select" ? "Select" : "Double-click"} the tree node ${typeof a.path === "string" && a.path ? `at ${a.path}` : String(a.node ?? "")} in ${what}`;
     case "grid":
+      // A column with no row: the column itself is selected.
+      if (a.row === undefined && a.col && (a.how === undefined || a.how === "select")) return `Select column ${a.col} of the list ${what}`;
       return `${a.how === "select" ? "Select" : a.how === "context" ? "Right-click" : "Double-click"} row ${Number(a.row ?? 0) + 1}${a.col ? `, column ${a.col}` : ""} of the list ${what}`;
     case "toolbar":
       return `Press the toolbar button ${String(a.button ?? "")} of ${what}`;

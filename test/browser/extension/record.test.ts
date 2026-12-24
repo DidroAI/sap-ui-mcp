@@ -74,7 +74,7 @@ describe("the extension asks, the server answers", () => {
   test("the relay's hello says which requests it answers", async () => {
     const relay = await startRelay();
     const fake = await FakeExtension.connect(relay, [WEBGUI]);
-    expect(fake.hello.requests).toEqual(["record"]);
+    expect(fake.hello.requests).toEqual(["record", "record-fiori"]);
   });
 
   test("the extension asks only what the server's hello says it answers: an older server fails at once", async () => {
@@ -115,6 +115,7 @@ describe("the extension asks, the server answers", () => {
     expect(fn("teardown")).toContain("await dropConnection(conn);");
     expect(fn("dropForReconnect")).toContain("await dropConnection(c);");
     expect(fn("panelState")).toContain('serverRecords: [...conns.values()].some((c) => c.requests.includes("record")),');
+    expect(fn("panelState")).toContain('serverRecordsFiori: [...conns.values()].some((c) => c.requests.includes("record-fiori")),');
   });
 
   test("start names the tab; the server records on its session and replies", async () => {
@@ -147,7 +148,7 @@ describe("the extension asks, the server answers", () => {
 
   test("what the server cannot do comes back as an error that says what to do", async () => {
     const { ask } = await panelSetup(async () => {
-      throw new Error("Not yet: recording works in Web GUI only. This tab is Fiori.");
+      throw new Error("Not yet: recording works in Web GUI and Fiori tabs only. This tab is Web Dynpro.");
     });
     expect((await ask({ op: "record", action: "start", tabId: 5 })).error.message).toContain("Not yet");
     expect((await ask({ op: "record", action: "start", tabId: 9 })).error.message).toContain("not shared with the agent");
@@ -385,10 +386,13 @@ describe("Start and Stop on the server", () => {
     expect(files.length).toBe(2);
   });
 
-  test("a Fiori tab: not yet", async () => {
+  test("a Fiori tab: Start records the person there and says how (SAP-234)", async () => {
     const { panelRecord, recorder } = await serverWith("fiori");
-    await expect(panelRecord({ action: "start", session: "chrome:T5" })).rejects.toThrow("Not yet: recording works in Web GUI only. This tab is Fiori.");
-    expect(recorder.recording).toBe(false);
+    const on = await panelRecord({ action: "start", session: "chrome:T5", name: "app by hand" });
+    expect(on).toMatchObject({ state: "on", name: "app by hand" });
+    expect(on.message).toContain("open the app from the launchpad, or start in it");
+    expect(recorder.watching).toBe(true);
+    expect(await panelRecord({ action: "stop" })).toMatchObject({ state: "off", name: "app by hand" });
   });
 
   test("Stop leaves the agent's own recording to the agent; with none on, says so", async () => {
@@ -522,8 +526,10 @@ describe("the side panel", () => {
     expect(record.recordView({ ...base, currentTab: { ...tab, system: null } }).hidden).toBe(true);
   });
 
-  test("Fiori, no agent, or the policy: no Start, and the panel says why", () => {
-    expect(record.recordView({ ...base, currentTab: { ...tab, kind: "fiori" } })).toMatchObject({ detail: "Not yet: recording works in Web GUI only.", button: { disabled: true } });
+  test("Fiori: Start where the server records there, else update it; no agent, or the policy: no Start, and the panel says why", () => {
+    const fiori = { ...tab, kind: "fiori" };
+    expect(record.recordView({ ...base, currentTab: fiori, serverRecordsFiori: true })).toMatchObject({ detail: "Work through an app by hand. It becomes a test you can replay. Passwords are never recorded.", button: { action: "start", disabled: false } });
+    expect(record.recordView({ ...base, currentTab: fiori })).toMatchObject({ detail: record.SERVER_TOO_OLD, button: { disabled: true } });
     expect(record.recordView({ ...base, status: "disconnected" })).toMatchObject({ detail: "Start your agent app first: it saves the recording.", button: { disabled: true } });
     expect(record.recordView({ ...base, recordingDisabled: true })).toMatchObject({ detail: record.RECORDING_OFF, button: null });
   });

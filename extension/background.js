@@ -2601,8 +2601,9 @@ async function panelState(tabId) {
     currentTab,
     recording,
     recordingDisabled: cfg.recordingDisabled,
-    // The server can start and stop a recording from the panel (an older one cannot).
+    // The server can start and stop a recording from the panel (an older one cannot), in a Fiori tab too.
     serverRecords: [...conns.values()].some((c) => c.requests.includes("record")),
+    serverRecordsFiori: [...conns.values()].some((c) => c.requests.includes("record-fiori")),
     version: EXT_VERSION,
   };
 }

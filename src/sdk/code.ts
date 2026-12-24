@@ -37,7 +37,10 @@ function opts(a: Action, used: string[]): string {
   return Object.keys(r).length ? `, ${q(r)}` : "";
 }
 
-/** The expression (without `await` and `;`) on `sap` that runs this action. */
+/**
+ * The expression (without `await` and `;`) on `sap` that runs this action.
+ * @experimental
+ */
 export function callOf(a: Action, on = "sap"): string {
   const id = typeof a.id === "string" ? a.id : undefined;
   const generic = () => `${on}.act(${q(a)})`;
@@ -83,7 +86,10 @@ export function callOf(a: Action, on = "sap"): string {
   }
 }
 
-/** One statement: `await sap.okcode("/nVA03");`. */
+/**
+ * One statement: `await sap.okcode("/nVA03");`.
+ * @experimental
+ */
 export function codeOf(a: Action, on = "sap"): string {
   return `await ${callOf(a, on)};`;
 }
@@ -91,6 +97,7 @@ export function codeOf(a: Action, on = "sap"): string {
 /** A quoted string for a test's name. */
 const title = (s: string) => q(s);
 
+/** @experimental */
 export interface DraftOptions {
   /** The test's name. */
   name: string;
@@ -100,7 +107,10 @@ export interface DraftOptions {
   from?: string;
 }
 
-/** A whole `*.sap.ts` file with one test made of these lines. */
+/**
+ * A whole `*.sap.ts` file with one test made of these lines.
+ * @experimental
+ */
 export function draftTest({ name, lines, from = "sap-ui-automation/test" }: DraftOptions): string {
   const body = lines.map((l) => (l ? `  ${l}` : "")).join("\n");
   return `import { expect, test } from ${q(from)};\n\ntest(${title(name)}, async ({ sap }) => {\n${body}\n});\n`;

@@ -548,7 +548,8 @@ function smartGrid(n = 3, shown = 3, sorters: { sPath: string; bDescending: bool
     data: (k: string) => (k === "p13nData" ? { columnKey: key, leadingProperty: key } : undefined),
   });
   const columns = [col("Supplier", "Supplier"), col("AccountingDocument", "Journal Entry"), col("PaymentBlockingReason", "Item Payment Block", false), col("AmountInCompanyCodeCurrency", "Amount (CoCode Crcy)")];
-  const smart = new FakeControl({ type: "sap.ui.comp.smarttable.SmartTable", id: SMART, isA: ["sap.ui.comp.smarttable.SmartTable"], methods: { getTable: () => table } as never });
+  // The live app keeps the table's settings in the page's view (variant management), which the user saves.
+  const smart = new FakeControl({ type: "sap.ui.comp.smarttable.SmartTable", id: SMART, isA: ["sap.ui.comp.smarttable.SmartTable"], methods: { getTable: () => table, getUseVariantManagement: () => true, getPersistencyKey: () => "lineitems" } as never });
   const settings = new FakeControl({ type: "sap.m.OverflowToolbarButton", id: `${SMART}-btnPersonalisation`, isA: ["sap.m.Button"], props: { text: "Settings" }, parent: smart });
   const cell = (id: string, text: string) => ({ getDomRef: () => new FakeEl(id), getText: () => text });
   const rowsAt = (): FakeControl[] =>
@@ -579,7 +580,7 @@ describe("SAP-173: cols naming a column the table hides", () => {
     const g = smartGrid();
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Supplier", "Journal Entry", "Item Payment Block", "PaymentBlockingReason"] });
-    expect(out).toContain('NOTE not displayed: "Item Payment Block": columns the table hides, so their cells are not read; show them in the table\'s settings ({"do":"press","id":"btnPersonalisation"}: tick them under Columns, then OK), then read again.');
+    expect(out).toContain('NOTE not displayed: "Item Payment Block": columns the table hides, so their cells are not read; {"do":"select","id":"TableItems","col":"Item Payment Block"} shows them, then read again.');
     expect(out).not.toContain("NOTE no column");
     expect(out).toContain("AnalyticalTable #TableItems columns: Supplier | Journal Entry (3 rows");
     expect(out).toContain("-rows-row0: 17300001 | 5100000100");
@@ -588,7 +589,7 @@ describe("SAP-173: cols naming a column the table hides", () => {
     const g = smartGrid();
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Supplier", "Dunning Level"] });
-    expect(out).toContain('NOTE no column "dunning level"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
+    expect(out).toContain('NOTE no column "dunning level"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); its settings may have them: {"do":"select","id":"TableItems","col":"Dunning Level"} shows columns by title.');
     expect(out).not.toContain("not displayed");
   });
   test("review of #228: some hidden columns built, not the one asked for: the settings are still named", () => {
@@ -598,7 +599,7 @@ describe("SAP-173: cols naming a column the table hides", () => {
     (g.table as unknown as { getColumns: () => unknown[] }).getColumns = () => [all[0], all[1], other, all[3]];
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Supplier", "Item Payment Block"] });
-    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
+    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); its settings may have them: {"do":"select","id":"TableItems","col":"Item Payment Block"} shows columns by title.');
   });
   test("a table with no settings button: 'no column' with the columns there are, nothing more", () => {
     const g = smartGrid();
@@ -612,7 +613,7 @@ describe("SAP-173: cols naming a column the table hides", () => {
     (g.table as unknown as { getColumns: () => unknown[] }).getColumns = () => shown;
     installPage([g.smart, g.settings, g.table]);
     const out = ui5Look({ compact: true, id: "TableItems", cols: ["Item Payment Block"] });
-    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); other columns it can show are in its settings ({"do":"press","id":"btnPersonalisation"}).');
+    expect(out).toContain('NOTE no column "item payment block"; the columns are: Supplier | Journal Entry | Amount (CoCode Crcy); its settings may have them: {"do":"select","id":"TableItems","col":"Item Payment Block"} shows columns by title.');
   });
   test("the driver: rows past the drawn ones are scrolled to and read, and the note on the hidden column stays", async () => {
     const o = await openFiori(ORDER_EN, "display");

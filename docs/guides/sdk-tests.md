@@ -198,7 +198,8 @@ which another agent finds and runs again through MCP, see
 known to work, with no model. Only at a step where the screen is not what
 the recording expects does it call `fallback` (a model, a person, any
 function) for a repair; repairs run under the replay's rules and, with
-`save`, go into a new version of the recording.
+`save`, go into a new version of the recording. `runVerified` is
+experimental ([What 1.0 keeps stable](../reference/sdk.md#what-1-0-keeps-stable)).
 
 `runVerified` also runs test code against its [lock file](#lock-files):
 

@@ -26,7 +26,7 @@
  * ids do (SAP-143).
  */
 import { compact, inHeadingColumns } from "./compact.js";
-import { type Column, legendColumns, pickColumns } from "./reads.js";
+import { allColumns, type Column, legendColumns, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
@@ -270,6 +270,15 @@ function inOrder(rows: Row[], cols: string[]): Row[] {
 
 /** The most sideways passes one read of a table control makes for columns out of view (one page each). */
 const MAX_SIDEWAYS = 4;
+/** The same for a read of every column ("*"): a page of columns each, as many as a scroll sideways goes (webgui/lists.ts). */
+const MAX_SIDEWAYS_ALL = 12;
+
+/** The columns a table control's line in the full view names ("...; columns: Item | Material | Qty"), by number. */
+function headColumns(block: string): string[] | undefined {
+  const line = block.split("\n").find((l) => / {2}table {2}/.test(l) && l.includes("; columns: "));
+  const titles = line ? line.slice(line.indexOf("; columns: ") + "; columns: ".length).split(" | ") : [];
+  return titles.length ? titles.map((_, i) => String(i)) : undefined;
+}
 
 /** Rows `from` to `to` of a control, page by page, as the screen shows them now (a sideways pass of readRows). */
 async function rowsOf(source: RowSource, id: string, from: number, to: number): Promise<{ rows: Row[]; page: ReadPage } | undefined> {
@@ -307,7 +316,7 @@ async function rowsOf(source: RowSource, id: string, from: number, to: number): 
  */
 export function onlyColumns(page: Page, cols: string[]): Page {
   const want = cols.map((c) => c.trim().toLowerCase()).filter(Boolean);
-  if (!want.length) return page;
+  if (!want.length || allColumns(cols)) return page;
   const near = (names: string[], asked = want) => nearColumns(names, asked);
   const split = (row: string) => {
     const m = /^( {2}row \d+(?: \(cell row \d+\))?(?: \((?:selected|total)\))*: )(.*)$/.exec(row);
@@ -621,6 +630,18 @@ export async function listTitleRows(source: RowSource): Promise<number | undefin
   return titleRowsOf(pages, one.titleRows ?? 0);
 }
 
+/**
+ * What a read's note says when it could not put the control back where the screen had it: the rows on the screen
+ * are others than before the read (core/report-rows.ts does not take such a read into an action's answer).
+ */
+export const LEFT_SCROLLED = "the control is now scrolled there.";
+
+/**
+ * In the note of a read of a SAP GUI list that holds rows from below the page: SAP GUI acts on a line by its cell
+ * on the screen, so "row" in an action reaches such a row only after a scroll to it.
+ */
+export const PAST_THE_SCREEN = "A row further down is not on the screen";
+
 /** Reads lines `from` to `to` of a classic list: see the head of this file. */
 async function readList(source: RowSource, id: string, from: number, to: number, start: ReadPage, cols: string[] | undefined, skipped: string, prior: ReadPage | undefined): Promise<string> {
   const pages: ReadPage[] = [start];
@@ -751,17 +772,24 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
   // one number for the view and the read (SAP-143: a read of "20-46" after a view up to row 20 skipped 4 lines).
   const titled = fixed ? `rows 0 to ${fixed - 1} are its title rows` : "it has no title rows";
+  // SAP GUI acts on a line by its cell on the screen: a row this read gives from further down takes a scroll first.
+  // Said so: the note named "row" in actions for every row, and an action on one past the page failed ("row 353 of
+  // the list wnd[1]/usr is not on the screen", field test 0.9.0; review of #342, where an action's answer holds them).
+  const lastOn = Math.max(-1, ...onScreen.values());
+  const past = !webgui && page.rows.some((r) => r.n > lastOn);
   const where = !firstOn
     ? ""
     : webgui
       ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
       : last.first === 0
-        ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
+        ? past
+          ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to ${lastOn}. ${PAST_THE_SCREEN}: scroll to it first ({"do":"scroll","id":"${last.head.split("  ")[0]}","to":<row>}); the view then shows it under another row number, the one to act on.`
+          : ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
         : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}${plain ? ` Rows without braces have their cells in columns ${plain.cols.join(",")}.` : ""}`;
   // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
   const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);
-  const scrolledTo = still ? "" : !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
+  const scrolledTo = still ? "" : !restored ? ` ${LEFT_SCROLLED}` : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
   // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
   // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).
@@ -804,8 +832,12 @@ function foldEmpty(rows: Row[]): string[] {
  * block of the full view): a table control is scrolled back there after the
  * read, and rows the range skips past are said.
  */
-export async function readRows(source: RowSource, id: string, from: number, to: number, cols?: string[], before?: { block: string; screen: string }): Promise<string> {
+export async function readRows(source: RowSource, id: string, from: number, to: number, asked?: string[], before?: { block: string; screen: string }): Promise<string> {
   const prior = before ? pageOf(before.block, before.screen) : undefined;
+  // "*": every column (GitHub #303). A grid, a list, a tree or an editor gives every column as read, so nothing is
+  // picked; a table control's columns are all of its head's, by number, so that Web GUI's are scrolled sideways to.
+  const every = allColumns(asked);
+  let cols = every ? undefined : asked;
   const skipped = skippedNote(prior, from);
   const got = new Map<number, Row>();
   let page: Page | undefined;
@@ -825,6 +857,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     page = read;
     lowest = Math.min(lowest, read.first);
     if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree, a list or an ABAP editor.`);
+    if (every && read.kind === "table" && !cols) cols = headColumns(now.block);
     // A classic list has title rows above the lines that scroll: read apart, see readList.
     if (read.kind === "list") return readList(source, id, from, to, read, cols, skipped, prior?.kind === "list" ? prior : undefined);
     let progress = false;
@@ -856,7 +889,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       const merged = new Merged();
       merged.add(page, [...got.values()], cols.filter((c) => c.trim() && !missing.includes(c.trim())));
       let out: Sideways = { moved: false, shifted: false, left: [], right: [] };
-      for (let k = 0; k < MAX_SIDEWAYS && missing.length; k++) {
+      for (let k = 0; k < (every ? MAX_SIDEWAYS_ALL : MAX_SIDEWAYS) && missing.length; k++) {
         out = await source.sideways(missing);
         if (!out.moved) break;
         const more = await rowsOf(source, id, from, to);

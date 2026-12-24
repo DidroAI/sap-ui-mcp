@@ -2,7 +2,7 @@
   "mcpServers": {
     "sap-ui-automation": {
       "command": "npx",
-      "args": ["-y", "sap-ui-automation"],
+      "args": ["-y", "--prefer-offline", "sap-ui-automation"],
       "env": { "SAP_WRITE": "${SAP_WRITE:-on}" }
     }
   }

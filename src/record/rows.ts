@@ -10,7 +10,7 @@ import { isTableCell, parentId } from "../core/ids.js";
 import type { LookOptions } from "../core/types.js";
 import { columnOf, type GridState, keyText, oneRow, parseGrid, type RowKey, rowsWhere } from "../sdk/locators.js";
 import { fill, type Step } from "./format.js";
-import type { ParsedScreen } from "./screen.js";
+import type { Control, ParsedScreen } from "./screen.js";
 
 /** The most cells the recorder looks for a key of, and the cells it keeps when the row has them. */
 const MAX_KEY = 3;
@@ -65,6 +65,34 @@ export function gridIn(view: string, id: string): GridState | undefined {
   const cells = block.some((l) => l.startsWith(`${id}/`));
   const g = parseGrid(cells ? compact(block.join("\n")) : block.join("\n"), id);
   return g.found ? g : undefined;
+}
+
+/**
+ * The rows of a Fiori table as the full view shows them (`row: 4711 | C1` under its line, the columns on it), read as
+ * the table's own read is (parseGrid): a person's step on a row is named by its cells, as an agent's is. Undefined
+ * when the table names no columns.
+ */
+export function fioriGrid(screen: ParsedScreen, table: Control): GridState | undefined {
+  const at = table.rest.indexOf("columns: ");
+  if (at < 0) return undefined;
+  const columns = table.rest
+    .slice(at)
+    .replace("; under each row: ", " | ")
+    .replace(/ \{\w+:[^{}]*\}$/, "");
+  const rows = screen.controls.filter((c) => c.type === "row" && c.table === table.id);
+  const lines = rows.map((r, i) => {
+    const m = /(?:^| )row(?: (\d+))?: (.*)$/.exec(r.rest);
+    // Without the full view's notes on it: a ticked box first, the binding and a hint on what a press does last.
+    // A last cell that is empty lost its space where the line was trimmed.
+    const cells = (m?.[2] ?? "")
+      .replace(/ \{\w+:[^{}]*\}$/, "")
+      .replace(/ {2}\([^()]*\)$/, "")
+      .replace(/^\[[x ]\] /, "")
+      .replace(/ \|$/, " | ");
+    return `  row ${m?.[1] ?? i} #${r.id}: ${cells}`;
+  });
+  const g = parseGrid([`Table #${table.id} ${columns}`, ...lines].join("\n"), table.id);
+  return g.found && g.titles.length ? g : undefined;
 }
 
 /** How keyOf chooses. */

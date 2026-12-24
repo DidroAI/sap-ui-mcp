@@ -46,7 +46,7 @@ UTF-8 bytes of the normalized code.
 
 Handshake (JSON text frames), mutual, the code itself never crosses the wire:
 
-1. Relay → ext: `{"type":"hello","v":1,"nonce":"<b64 16 bytes>","server":"sap-ui-automation","version":"0.1.0","requests":["record"]}`. `requests`: the requests from the extension this relay answers (see Requests from the extension); an older relay sends none
+1. Relay → ext: `{"type":"hello","v":1,"nonce":"<b64 16 bytes>","server":"sap-ui-automation","version":"0.1.0","requests":["record","record-fiori"]}`. `requests`: the requests from the extension this relay answers (see Requests from the extension), `record-fiori` when its `record` starts in a Fiori tab too; an older relay sends none
 2. Ext → relay: `{"type":"auth","nonce":"<b64 16 bytes>","mac":"<b64 HMAC-SHA256(key, 'sap-gui-ext|' + nS + '|' + nE)>","extensionVersion":"0.1.0","userAgent":"<navigator.userAgent>"}`
 3. Relay → ext, mac good: `{"type":"welcome","mac":"<b64 HMAC-SHA256(key, 'sap-gui-srv|' + nS + '|' + nE)>"}`.
    The extension checks this mac before it executes anything; a bad mac closes
@@ -207,8 +207,9 @@ sap-ui-automation. A request still without a reply after 90 s fails.
   or when the agent starts one (`sap_record watch`); both show the same
   `recording` note and **REC**, and Stop ends either at any time.
 - **Start** works on a tab the extension shares (the relay asks the
-  extension for its tabs when it does not know it), in Web GUI only. A
-  Fiori tab gets "Not yet: recording works in Web GUI only." A tab that
+  extension for its tabs when it does not know it), in Web GUI and, with a
+  relay whose hello lists `record-fiori`, in Fiori. With an older relay a
+  Fiori tab's Start is off and says to update sap-ui-automation. A tab that
   is not shared, a recording already on, or a session outside
   `SAP_ALLOW_SYSTEMS` gets an error that says what to do.
 - After **Stop**, the panel lists the proposed checks, each ticked, with
@@ -217,9 +218,11 @@ sap-ui-automation. A request still without a reply after 90 s fails.
   Add checks: it only changes the file.
 - **Stop** stops a person recording only. When the agent recorded on its
   own (`sap_record start`), Stop is refused: the agent stops it.
-- A recording only reads: the server watches the requests the tab sends
-  SAP. It never acts on SAP, and the guard decides every step of a later
-  replay as always.
+- A recording only reads: in Web GUI the server watches the requests the
+  tab sends SAP; in Fiori it puts listeners in the page that note clicks,
+  picks and a field's value when it is left (never a password field's), and
+  takes them off at Stop. It never acts on SAP, and the guard decides every
+  step of a later replay as always.
 - **`recordingDisabled`** (managed policy): the side panel refuses Start
   and says so; the extension sends `{"type":"settings","recordingDisabled":true}`,
   and the server then refuses every person recording in the extension's

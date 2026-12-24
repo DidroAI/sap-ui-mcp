@@ -383,11 +383,13 @@ describe("a person recording", () => {
     expect(r.steps[1]?.failures.join(" ")).toContain("cannot replay");
   });
 
-  test("not on Fiori yet", async () => {
+  test("a session whose driver cannot watch is refused and nothing is left on (Fiori watches: fiori-person.test.ts)", async () => {
     const { recorder } = await recorderIn();
     const sap = new FakeSap("fiori");
     await expect(recorder.watch(sap.driver(), sap.info, "x", { busy: () => false })).rejects.toThrow("this session is Fiori. Not yet supported there.");
     expect(recorder.recording).toBe(false);
+    const { FioriDriver } = await import("../../src/fiori/driver.js");
+    expect(typeof FioriDriver.prototype.watchPerson).toBe("function");
   });
 
   test("a server that ends mid-recording closes the file marked incomplete, with every step so far", async () => {

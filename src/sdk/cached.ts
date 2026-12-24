@@ -33,7 +33,10 @@ import { lockPathFor } from "./lock.js";
 import type { Sap } from "./session.js";
 import { Drift, type VerifySummary } from "./verify.js";
 
-/** What the fallback is told when a step of a recording drifts (for code, see verify.ts `Drift`). */
+/**
+ * What the fallback is told when a step of a recording drifts (for code, see verify.ts `Drift`).
+ * @experimental
+ */
 export interface ReplayDrift {
   /** The recording as it stands now (with earlier repairs of this run written in). */
   test: SapTest;
@@ -54,6 +57,7 @@ export interface ReplayDrift {
   variables: Record<string, string>;
 }
 
+/** @experimental */
 export interface RunVerifiedOptions {
   variables?: Record<string, string>;
   /** Called only on drift; returns a repair for that step, or undefined to give up. */
@@ -65,6 +69,7 @@ export interface RunVerifiedOptions {
   screens?: "strict" | "loose";
 }
 
+/** @experimental */
 export interface RunVerifiedResult {
   passed: boolean;
   /** PREPARED (SAP-224): the run stopped before a write with writes off, on that screen (ReplayResult.prepared). Not a pass. */
@@ -84,9 +89,13 @@ export interface RunVerifiedResult {
 
 const failedStep = (r: ReplayResult): StepResult | undefined => r.steps.find((s) => s.outcome === "fail");
 
-/** Code to run verified: a function, or a module's export (default "default"). Called as `fn(sap, params)`. */
+/**
+ * Code to run verified: a function, or a module's export (default "default"). Called as `fn(sap, params)`.
+ * @experimental
+ */
 export type VerifiedCode<P> = ((sap: Sap, params: P) => unknown) | { file: string; export?: string };
 
+/** @experimental */
 export interface RunVerifiedCodeOptions {
   /** The lock file. Default: next to `file` (`x.sap.ts` -> `x.sap.lock.json`); needed for a function. */
   lock?: string;
@@ -102,6 +111,7 @@ export interface RunVerifiedCodeOptions {
   mode?: "verify" | "write";
 }
 
+/** @experimental */
 export interface RunVerifiedCodeResult extends VerifySummary {
   passed: boolean;
   /** What the code returned. */
@@ -150,6 +160,7 @@ const isCode = (x: unknown): x is VerifiedCode<unknown> => typeof x === "functio
  * is then what the lock holds, the code goes on. A repair that worked is
  * saved in the lock (applied with no model next time) and proposed as a
  * patch of the source; the source is never changed.
+ * @experimental
  */
 export function runVerified(sap: Sap, recording: SapTest | string, options?: RunVerifiedOptions): Promise<RunVerifiedResult>;
 export function runVerified<P>(sap: Sap, code: VerifiedCode<P>, params: P, options?: RunVerifiedCodeOptions): Promise<RunVerifiedCodeResult>;
