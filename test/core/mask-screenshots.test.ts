@@ -23,7 +23,7 @@ import { PendingTab } from "../../src/fiori/pending.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask } from "../../src/sapgui/mask.js";
+import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask, screenKey } from "../../src/sapgui/mask.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { DIAG_MASK_REFUSAL, DiagDriver } from "../../src/sapgui-diag/index.js";
 import { createServer } from "../../src/server.js";
@@ -334,6 +334,107 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     expect(asked).toEqual([{ session: d.info.id.replace(/^sapgui:/, ""), mask: "all" }]);
     expect(pixel(out, 20, 35)).toEqual(BLACK);
     expect(pixel(out, 70, 35)).toEqual(WHITE);
+  });
+
+  // 0.9.0 hunt (review-surfaces F5): the grid's rows were read one request before the picture, with no check after it.
+  // A person who scrolled the grid in between could show a listed value in a grid judged safe from the rows before.
+  describe("the screen is read before and after the picture", () => {
+    const GRID = "wnd[0]/usr/cntlGRID/shellcont/shell";
+    const NAME = "wnd[0]/usr/txtKNA1-NAME1";
+    const SHOT: SapGuiMask = {
+      window: WIN,
+      controls: [ctl(NAME, "GuiTextField", 10, 30, { text: "Example Supplies 7" }), ctl(GRID, "GuiShell", 100, 70, { subType: "GridView", columns: ["X"], titles: ["X"], width: 80, height: 40 })],
+    };
+    /** A screen with the listed field and a grid of one unlisted column, whose only cell is `cell`. */
+    const screenOf = (cell: string) => ({
+      transaction: "XD03",
+      program: "SAPMF02D",
+      screen: "0110",
+      language: "EN",
+      activeWindow: "wnd[0]",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Display Customer",
+          controls: [
+            { id: NAME, type: "GuiTextField", name: "KNA1-NAME1", text: "Example Supplies 7", label: "Name", changeable: false },
+            { id: GRID, type: "GuiShell", name: "shell", sub: "GridView", grid: { cols: ["X"], titles: ["X"], rowCount: 1, rows: [[cell]] } },
+          ],
+        },
+      ],
+    });
+    /** A host whose n-th read of the screen shows `cells[n]` in the grid (the last one from then on). */
+    async function driverOn(cells: string[]) {
+      const asked: string[] = [];
+      let reads = 0;
+      const sessions = fixtureSessions();
+      const host: Transport = {
+        async request<T>(op: string): Promise<T> {
+          if (op === "sessions") return sessions as T;
+          asked.push(op);
+          if (op === "screen") return screenOf(cells[Math.min(reads++, cells.length - 1)]!) as T;
+          if (op === "screenshot") return { png: white(200, 120).toString("base64"), mask: SHOT } as T;
+          throw new Error(`UNKNOWN_OP: ${op}`);
+        },
+        close() {},
+      };
+      const s = sapguiSurface({}, { platform: "win32", transport: host });
+      const d = await s.open((await s.discover())[0]!);
+      asked.length = 0;
+      return { d, asked };
+    }
+    const gridPixel = (png: Buffer) => pixel(decodePng(png), 120, 80);
+
+    test("a still screen: one picture; the grid without a listed value stays readable", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Exampletown"]);
+      const out = await d.screenshot();
+      expect(asked).toEqual(["screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(WHITE);
+      // The listed field itself is boxed.
+      expect(pixel(decodePng(out), 20, 35)).toEqual(BLACK);
+    });
+
+    test("the grid scrolled to a listed value between the read and the picture: taken again, and boxed", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Exampletown", "Example Supplies 7"]);
+      const out = await d.screenshot();
+      // Read, picture, read (the grid changed), picture, read (the same): boxed from the rows the last picture shows.
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(BLACK);
+    });
+
+    test("the grid scrolled away from a listed value meanwhile: taken again, and readable", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Example Supplies 7", "Exampletown"]);
+      const out = await d.screenshot();
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(WHITE);
+    });
+
+    test("a screen that changes around both pictures: no picture, and why", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["a", "b", "Example Supplies 7", "d"]);
+      await expect(d.screenshot()).rejects.toThrow("No screenshot: the screen changed while the picture was taken, twice");
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+    });
+
+    test("two reads of one screen are the same whatever order the host wrote their keys in", () => {
+      const a = { transaction: "XD03", windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["1", "2"]], first: 0 } }] }] };
+      const b = { windows: [{ controls: [{ grid: { first: 0, rows: [["1", "2"]] }, text: "x", id: "a" }], id: "wnd[0]" }], transaction: "XD03" };
+      expect(screenKey(a)).toBe(screenKey(b));
+      // A row more, a cell moved, another first row: not the same.
+      expect(screenKey({ ...a, windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["2", "1"]], first: 0 } }] }] })).not.toBe(screenKey(a));
+      expect(screenKey({ ...a, windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["1", "2"]], first: 20 } }] }] })).not.toBe(screenKey(a));
+      expect(screenKey([undefined, null, 1, "a"])).toBe('[null,null,1,"a"]');
+    });
+
+    test("without a list nothing is read around the picture: one request, as before", async () => {
+      setMasker(by());
+      const { d, asked } = await driverOn(["a", "b"]);
+      await d.screenshot();
+      expect(asked).toEqual(["screenshot"]);
+    });
   });
 });
 

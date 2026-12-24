@@ -1,6 +1,7 @@
 /**
  * Buttons that only read, with writes off: a whole label that only shows or opens a list (SM36's "Own jobs", STMS's
- * "Worklist", SE16N's "Number of Entries", ST22's "Statistics"), and SAP's own buttons known by their program and SAP
+ * "Worklist", SE16N's "Number of Entries", ST22's "Statistics", MD04's "Switch to Individual Lines", SUIM's "List of
+ * Users with All Roles"), and SAP's own buttons known by their program and SAP
  * name (MIGO's Execute, ST22's Start, VL06O's selection types, XD02's data views, CJ20N's Open, SQVI's SAP Query, BP's
  * search). Each read is tested both ways: it runs, and the same words with another that writes or acts, another
  * program or another button stays refused. Synthetic screens, built like the ones in the runs' transcripts.
@@ -116,6 +117,12 @@ describe("buttons that load what is shown, labels that open a list (field test r
     });
     test("with any other word beside them, or a label that saves, they stay refused", () => {
       for (const text of ["Generate Worklist", "Process Worklist", "Worklist Release", "Delete Saved Lists", "Save List", "Saved Lists and Settle", "Send Worklist", "Arbeitsvorrat abarbeiten", "Worklist (Ctrl+S)"])
+        for (const [surface, r] of ON(text)) expect([text, surface, r.risk, runs(r)]).toEqual([text, surface, "commit", false]);
+    });
+    test("the whole labels of the 0.9.0 check (MD04's view switch, SUIM's lists) run on every surface, DIAG too; not with another word", () => {
+      for (const text of ["Switch to Individual Lines", "List of Users with All Roles", "List of Users with All Profiles"])
+        for (const [surface, r] of ON(text)) expect([text, surface, r.risk, runs(r)]).toEqual([text, surface, "navigate", true]);
+      for (const text of ["Switch to Individual Lines and Post", "Settle Individual Lines", "Lock List of Users with All Roles", "List of Users with All Roles to Delete", "List of Users to Unlock"])
         for (const [surface, r] of ON(text)) expect([text, surface, r.risk, runs(r)]).toEqual([text, surface, "commit", false]);
     });
     test("decided to stay refused: SM59's Connection Test, a plain Execute or Start button, SQVI's Execute", () => {
@@ -263,6 +270,91 @@ describe("SM66 All Work Processes, ST22 Statistics", () => {
     for (const text of ["Delete All Work Processes", "Cancel All Work Processes", "Restart All Work Processes", "All Work Processes and Debugging"]) expect([text, ...com(sm66(text), press("wnd[0]/tbar[1]/btn[13]"))]).toEqual([text, ...REFUSED]);
     for (const text of ["Reset Statistics", "Update Statistics", "Delete Statistics", "Statistics Collection Job"]) expect([text, ...com(st22(text), press("wnd[0]/tbar[1]/btn[6]"))]).toEqual([text, ...REFUSED]);
     for (const t of ["Process all work processes", "Update statistics"]) expect([t, actWord(t) !== undefined || commitWord(t) !== undefined]).toEqual([t, true]);
+  });
+});
+
+// Release check of 0.9.0, 2026-12-23 (SAP-219), field test: MD04's "Switch to Individual Lines" (the same button as
+// "Switch to Period Totals", pressed once: BUTTON_EZ_PS; "Period Totals" ran, the way back was refused) and the list of
+// SUIM's users report, whose buttons "Roles" and "Profiles" say in their tooltip what they open ("List of Users with All
+// Roles"). Whole labels.
+
+describe("MD04: Switch to Individual Lines switches the list back", () => {
+  const ID = "wnd[0]/usr/btnBUTTON_EZ_PS";
+  const md04 = (text: string): string[] => [
+    "TRANSACTION MD04  PROGRAM SAPMM61R  SCREEN 710  SYSTEM ABA (800)  USER U",
+    'WINDOW wnd[0]  "Stock/Requirements List: Period Totals as of 20:27 hrs"',
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    "wnd[0]/tbar[1]/btn[18]  button  Save Settings (Shift+F6)",
+    'wnd[0]/usr/ctxtRM61R-MATNR  field  Material = "M-08"  (edit)  (f4)',
+    `${ID}  button  ${text}`,
+    "wnd[0]/usr/btnICON_CHANGE  button  Change Element",
+  ];
+  const md04Com = (text: string): Screen =>
+    screen({
+      transaction: "MD04",
+      program: "SAPMM61R",
+      screen: "710",
+      windows: [win("wnd[0]", "Stock/Requirements List: Period Totals as of 20:27 hrs", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn("wnd[0]/tbar[1]/btn[18]", "", "Save Settings   (Shift+F6)"), btn(ID, text), btn("wnd[0]/usr/btnICON_CHANGE", "Change Element")])],
+    });
+  test("both labels of the button run, on Web GUI and SAP GUI", () => {
+    for (const text of ["Switch to Individual Lines", "Switch to Period Totals"]) {
+      expect([text, ...web(md04(text), press(ID))]).toEqual([text, ...RUNS]);
+      expect([text, ...com(md04Com(text), press(ID))]).toEqual([text, ...RUNS]);
+    }
+    expect(safeText("EN", "Switch to Individual Lines")).toBe(true);
+  });
+  test("still refused: its neighbours that change, and the label with another word", () => {
+    expect(web(md04("Switch to Individual Lines"), press("wnd[0]/usr/btnICON_CHANGE"))).toEqual(REFUSED);
+    expect(com(md04Com("Switch to Individual Lines"), press("wnd[0]/usr/btnICON_CHANGE"))).toEqual(REFUSED);
+    expect(web(md04("Switch to Individual Lines"), press("wnd[0]/tbar[1]/btn[18]"))).toEqual(REFUSED);
+    for (const text of ["Switch to Individual Lines and Post", "Switch to Individual Lines, Settle", "Settle Individual Lines", "Individual Lines", "Switch to Individual Postings", "Switch to Change Mode", "Convert to Individual Lines"]) {
+      expect([text, ...web(md04(text), press(ID))]).toEqual([text, ...REFUSED]);
+      expect([text, ...com(md04Com(text), press(ID))]).toEqual([text, ...REFUSED]);
+    }
+  });
+});
+
+describe("SUIM's list of users: Roles and Profiles open a list", () => {
+  const LISTS: [string, string, string, string][] = [
+    ["wnd[0]/tbar[1]/btn[47]", "Roles", "List of Users with All Roles", "Ctrl+Shift+F11"],
+    ["wnd[0]/tbar[1]/btn[48]", "Profiles", "List of Users with All Profiles", "Ctrl+Shift+F12"],
+  ];
+  /** The ALV list of RSUSR002 ("Users by Complex Selection Criteria"), as the run's view showed it. */
+  const suim = (id: string, label: string): string[] => [
+    "TRANSACTION S_BCE_68001394  PROGRAM SAPLSLVC_FULLSCREEN  SCREEN 500  SYSTEM ABA (800)  USER U",
+    'WINDOW wnd[0]  "Users by Complex Selection Criteria"',
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    "wnd[0]/tbar[1]/btn[2]  button  Display Details (F2)",
+    `${id}  button  ${label}`,
+    "wnd[0]/tbar[1]/btn[37]  button  Change documents (Ctrl+Shift+F1)",
+  ];
+  const suimCom = (id: string, text: string, tip: string): Screen =>
+    screen({
+      transaction: "S_BCE_68001394",
+      program: "SAPLSLVC_FULLSCREEN",
+      screen: "500",
+      windows: [win("wnd[0]", "Users by Complex Selection Criteria", [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"), btn(id, text, tip), btn("wnd[0]/tbar[1]/btn[37]", "Change documents", "Change documents   (Ctrl+Shift+F1)")])],
+    });
+  test("they run, by their button and by their key, on Web GUI and SAP GUI", () => {
+    for (const [id, text, tip, key] of LISTS) {
+      expect([text, ...web(suim(id, `${text}  (${tip} (${key}))`), press(id))]).toEqual([text, ...RUNS]);
+      expect([text, ...web(suim(id, `${text}  (${tip} (${key}))`), { do: "key", key })]).toEqual([text, ...RUNS]);
+      expect([text, ...com(suimCom(id, text, `${tip}   (${key})`), press(id))]).toEqual([text, ...RUNS]);
+      expect([tip, safeText("EN", tip)]).toEqual([tip, true]);
+    }
+  });
+  test("still refused: the label without its tooltip, the tooltip with another word, the list's other buttons", () => {
+    const [id] = LISTS[0] as [string, string, string, string];
+    expect(web(suim(id, "Roles (Ctrl+Shift+F11)"), press(id))).toEqual(REFUSED);
+    expect(com(suimCom(id, "Roles", "Roles   (Ctrl+Shift+F11)"), press(id))).toEqual(REFUSED);
+    for (const tip of ["List of Users with All Roles to Delete", "Lock List of Users with All Roles", "List of Users with All Roles and Unlock", "List of Users", "Assign List of Users with All Roles", "List of Users with All Roles: Send"]) {
+      expect([tip, ...web(suim(id, `Roles  (${tip} (Ctrl+Shift+F11))`), press(id))]).toEqual([tip, ...REFUSED]);
+      expect([tip, ...com(suimCom(id, "Roles", `${tip}   (Ctrl+Shift+F11)`), press(id))]).toEqual([tip, ...REFUSED]);
+    }
+    expect(web(suim(id, "Roles  (List of Users with All Roles (Ctrl+Shift+F11))"), press("wnd[0]/tbar[1]/btn[37]"))).toEqual(REFUSED);
+    // A label that writes with the tooltip of the list: the label still counts.
+    expect(web(suim(id, "Lock  (List of Users with All Roles (Ctrl+Shift+F11))"), press(id))).toEqual(REFUSED);
+    expect(com(suimCom(id, "Lock", "List of Users with All Roles   (Ctrl+Shift+F11)"), press(id))).toEqual(REFUSED);
   });
 });
 

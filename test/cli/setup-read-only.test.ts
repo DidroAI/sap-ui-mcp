@@ -121,6 +121,42 @@ describe("setup --read-only", () => {
     expect(r.lines).toContain(`    Codex: its entry sets SAP_BROWSER="launch"; set it to "extension" in ${join("~", ".codex", "config.toml")}`);
     expect(r.lines).toContain("  • Codex, Cursor  off (SAP_WRITE=off): read-only");
     expect(r.writesOn).toBe(0);
+    // The summary says what was set in each entry, not what the flags asked for (0.9.0 hunt: "switched to the
+    // extension" for an entry that only got SAP_WRITE=off, then listed as "without ... SAP_WRITE=off").
+    expect(r.lines).toContain("  Server set to read-only for Codex and Cursor");
+    expect(r.lines.join("\n")).not.toContain("switched to the extension");
+    expect(r.lines).toContain("! Entries without SAP_BROWSER=extension that setup does not change:");
+    expect(r.lines.join("\n")).not.toContain("Entries without SAP_BROWSER=extension and SAP_WRITE=off");
+  });
+
+  test("the summary names per entry what was set: one switched and read-only, one read-only only", () => {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx" } } }, null, 2));
+    writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.sap-ui-automation]\ncommand = "npx"\nenv = { SAP_BROWSER = "launch" }\n');
+    const opts = { only: ["cursor", "codex"], cwd, onPath: none, skills: false, readOnly: true, extension: true, installHelper: () => ({ hostDir: "/h", launcher: "/h/x", registered: ["x"] }) };
+    const dry = setup({ ...opts, dryRun: true }, {}, "linux", home);
+    expect(dry.lines).toContain("  Server would be set to read-only for Codex, would be switched to the extension and set to read-only for Cursor");
+    const r = setup({ ...opts, dryRun: false }, {}, "linux", home);
+    expect(r.lines).toContain("  Server set to read-only for Codex, switched to the extension and set to read-only for Cursor");
+    // Only the entry that keeps another value is named, with the one variable it lacks.
+    const at = r.lines.indexOf("! Entries without SAP_BROWSER=extension that setup does not change:");
+    expect(at).toBeGreaterThan(-1);
+    expect(r.lines[at + 1]).toBe(`    Codex: its entry sets SAP_BROWSER="launch"; set it to "extension" in ${join("~", ".codex", "config.toml")}`);
+    expect(r.lines[at + 2]?.startsWith("    ")).not.toBe(true);
+  });
+
+  test("entries that lack different variables are named apart, each with what it lacks", () => {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", env: { SAP_WRITE: "on" } } } }, null, 2));
+    writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.sap-ui-automation]\ncommand = "npx"\nenv = { SAP_BROWSER = "launch", SAP_WRITE = "on" }\n');
+    const r = setup({ dryRun: false, only: ["cursor", "codex"], cwd, onPath: none, skills: false, readOnly: true, extension: true, installHelper: () => ({ hostDir: "/h", launcher: "/h/x", registered: ["x"] }) }, {}, "linux", home);
+    expect(r.lines).toContain("  Server already there for 1, switched to the extension for Cursor");
+    const both = r.lines.indexOf("! Entries without SAP_BROWSER=extension and SAP_WRITE=off that setup does not change:");
+    const write = r.lines.indexOf("! Entries without SAP_WRITE=off that setup does not change:");
+    expect(r.lines[both + 1]).toStartWith("    Codex: its entry sets SAP_BROWSER=\"launch\"");
+    expect(r.lines[write + 1]).toStartWith("    Cursor: its entry sets SAP_WRITE=\"on\"");
   });
 
   test("--extension --read-only: SAP_WRITE=on blocks neither SAP_BROWSER nor the Writes block's truth", () => {

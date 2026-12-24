@@ -177,7 +177,7 @@ Returns: text.
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.
 - On Fiori, `id` reads one control whole, including the part of a table
-  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 
 ## sap_act
 
