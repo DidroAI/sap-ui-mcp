@@ -61,7 +61,7 @@ in file order. Calling `test()` outside the runner throws: run the file with
 | `test.describe.skip(title, body)` | a group whose tests are skipped |
 | `test.describe.serial(title, body)` | a [chain](#chains): its tests pass values on, and the rest does not run after a failure |
 | `test.beforeEach(fn)` | runs before each test of this file or describe, with the test's fixtures. Outer ones first |
-| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout. An error in it fails a test that passed |
+| `test.afterEach(fn)` | runs after each test of this file or describe, even a failed one; inner ones first. Not after a timeout, and not after a `prepared` test, whose screen is left for the person. An error in it fails a test that passed |
 | `test.use(options)` | [`use` options](#use) for the tests of this file or describe, over the config's and the project's |
 | `test.setTimeout(ms)` | inside a test: its timeout, counted from its start. Elsewhere: the timeout of this file's or describe's tests |
 | `test.info()` | the running test's [`info`](#fixtures). Throws outside a test |
@@ -99,7 +99,8 @@ test.describe.serial("order, then display", () => {
 - After a test that failed or is `prepared`, the rest of the chain is skipped, and the
   reports say after which test.
 - Once any test of the chain has sent an action that may write, no test of the chain is
-  retried, not even one that only reads. A changed Fiori draft counts too. Before that,
+  retried, not even one that only reads. A changed Fiori draft counts too, and so does a
+  change on a Fiori object page open for edit that shows no draft. Before that,
   `retries` runs only the failing test again, not the chain.
 - Values are strings, and stay in the chain and the project. `--var order=4711` gives one from
   outside, to run a later test alone with `--grep`.
@@ -220,16 +221,25 @@ come from the environment ([Configuration](configuration.md)).
 
 Before each test that takes `sap`, and before its hooks, the runner leaves what is open on the session, so
 that one broken test does not break the next: it cancels open popups (F12), then sends `/n`
-when the session is not on SAP Easy Access. **Unsaved input on that session is dropped.**
+when the session is not on SAP Easy Access or SAP's start screen ("SAP"). **Unsaved input on that
+session is dropped.**
 
 - It only cancels popups. It never confirms one, not even a plain information popup, as its Continue
-  can carry a save on. A popup still open after Cancel fails the test, with its title.
+  can carry a save on. Where F12 is off, as in the ALV Details popup, it presses the popup's Cancel,
+  Close or Close window toolbar button, but no button of a popup that asks a question. A popup still
+  open after that fails the test, with its title and buttons.
 - If `/n` does not leave the transaction, such as when SAP asks whether to drop the input, the test fails and does not run.
-- Its actions go through the guard, and one that may write is refused, with writes on too.
-- It also drops what a `prepared` test left on the screen for the person to save: run such a
-  test alone.
+- Its actions go through the guard, which rates each as with writes off: one that may write is never sent, with
+  writes on too, as it would run outside the test. A replay's clean start follows the same rule
+  ([recording](../concepts/recording.md)); it also confirms a plain information popup, but only a Continue the guard
+  rates no write.
+- After a `prepared` test the run sends nothing more on its session: no reset, no later test
+  that may use that session (another surface, system or client does not), no afterEach hook.
+  Those tests are `skipped`, with the reason `not run: "<title>" is PREPARED and its screen is left
+  for the person`, in the list, its summary, JUnit and `results.json`. Not with `--until-write`,
+  where nobody saves (CI): the later tests run, and the next reset drops the input.
 - It is not part of the test: its actions are in the [ledger](../concepts/safety.md), not in
-  the trace or the lock.
+  the trace or the lock. That holds for a reset cut off by the test's timeout too.
 - SAP GUI and Web GUI only. Fiori and Web Dynpro have no `/n`: a test starts on the page that is open.
 - `reset: false` starts the test on the screen as it is, such as a test of a chain that
   goes on where the one before ended.
@@ -263,7 +273,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
-| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)) |
+| `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Its session is not held for the person: the later tests run, and their reset drops its input (CI, where nobody saves). Without this flag they are skipped ([Reset](#reset)) |
 
 A flag's value may also follow `=`: `--grep=order`. An unknown flag is an error that prints
 the usage; a flag without its value, or a `--var` without `=`, is an error that says so.
@@ -373,8 +383,10 @@ sap-results/
 `error-context.md` is written for each failed test, next to the last run's trace. It
 holds the error, where it failed (check, drift, refused, timeout), the file and line,
 expected and actual, the screen and status bar at the failure, the last SDK lines,
-the `SAP_WRITE` mode, and the next command to try. It ends with a fixed line: never
-work around a refusal of the guard. When the run may have written to SAP, it says to
+the `SAP_WRITE` mode, and the next command to try. A value an SDK line typed that its
+field shows on the screen at the failure is given there only: the line reads `…` in its
+place. A value of a field in `SAP_MASK_FIELDS` reads `[masked]` in both. It
+ends with a fixed line: never work around a refusal of the guard. When the run may have written to SAP, it says to
 check there first instead of running the test again. The next run of the test removes
 the old file. It is built from the run's result and trace, after
 the run: it reads nothing from SAP.

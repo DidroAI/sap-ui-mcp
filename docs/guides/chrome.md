@@ -187,6 +187,18 @@ The agent then also has `sap_systems` (your registered systems) and
 `newSession: true` opens another session in a window of its own, on the
 same system or another.
 
+**Several agents, or several copies of one.** Each copy of the server
+listens on the next free port from 47823; an agent app may run more than
+one (the Claude desktop app runs one for the chat and one for its agent
+panel). The extension connects to every copy, and the side panel's
+**Settings** lists each one with its port. A tab belongs to one copy at a
+time: the first that takes it keeps it until that copy stops, and another
+copy's `sap_sessions` says which port holds it. A tab a copy opened with
+`sap_logon` is that copy's, so two chats work side by side in their own
+tabs. **Reconnect** (**Settings**, under **Use a fixed port**) connects to
+every copy again. Extension versions before 0.6.0 connect to one copy only:
+update it.
+
 The side panel shows what the agent does in SAP, step by step. While the
 server works in a tab, Chrome shows
 "SAP UI MCP started debugging this browser". Clicking **Cancel**
@@ -272,7 +284,14 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
   available" message over the screen, the view says so under its header
   (`NOTE Web GUI shows ...`), and every action is refused at once with
   nothing sent: reload the tab (input not saved is lost). A session that
-  timed out shows as a `WINDOW browser` with a note.
+  timed out shows as a `WINDOW browser` with a note. When a session's
+  answers have said three times in a row, over 15 seconds or more, that
+  SAP is still working, that the tab does not answer or that the page
+  shows nothing, each time on the same screen, the next answers start
+  with a line that says so. The agent then waits once for as long as the
+  step may take and looks again, or stops and tells you: you wait for
+  the step, or reload the tab. An answer that reads the screen without
+  such a state ends the count.
 
 ## Fiori
 
@@ -339,6 +358,14 @@ The server waits for Fiori to be idle after each action: busy indicators
 and UI5's own test support (RecordReplay). `SAP_FIORI_WAIT=busy` waits for
 busy indicators only, which is faster.
 
+A tab whose page stops answering (it waits for SAP's answer to a Save and
+holds everything meanwhile) does not hold the call. After the action's wait
+(30 seconds at least, or its `timeout`), the action says what was sent and
+that a Save, a Post or a draft change may have saved, so it must not be sent
+again. Nothing more is sent to that tab until it answers; the next call says
+so at once. The same holds for Web GUI and Web Dynpro, in a tab of their own
+or in the launchpad.
+
 ## What `doctor` checks
 
 - Chrome: in `launch` mode, where Chrome is and whether the SAP window
@@ -358,6 +385,9 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 
 - Chrome is supported. Microsoft Edge works in all three modes but is less
   tested; Chromium and Brave too. Firefox and Safari are not supported.
+- A new server process cannot connect to Chrome while one of its tabs does
+  not answer: the connection waits for every tab. In the SAP window and with
+  an http `SAP_CHROME_CDP`, the error names that tab.
 - Web GUI in a background tab is slower (see above).
 - Lists scroll down and up, not sideways: a grid wider than the screen
   shows the columns SAP has drawn.

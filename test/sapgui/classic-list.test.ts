@@ -227,14 +227,13 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect(text).toBe('wnd[0]/usr/lblZTEXT is a GuiLabel, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });
 
-  test('a click on an input field still says "set"; a read-only text gets the label\'s verbs', async () => {
+  test("a click on an input field puts the cursor in it (bench M5); a read-only text gets the label's verbs", async () => {
     const s = selection();
     s.windows[0]?.controls.push(ctl("wnd[0]/usr/txtZNAME", "GuiTextField", "", { changeable: true }), ctl("wnd[0]/usr/txtZSHOWN", "GuiTextField", "4711", { changeable: false }));
-    for (const raw of [{ do: "click", id: "ctxtZBUKRS" }, { do: "press", id: "txtZNAME" }]) {
+    for (const [raw, full] of [[{ do: "click", id: "ctxtZBUKRS" }, "wnd[0]/usr/ctxtZBUKRS"], [{ do: "press", id: "txtZNAME" }, "wnd[0]/usr/txtZNAME"]] as const) {
       const { text, acts } = await refusal(s, raw);
-      expect(text).toContain('"set" for a field');
-      expect(text).not.toContain("dblclick");
-      expect(acts).toEqual([]);
+      expect(text).toBe("acted");
+      expect(acts).toEqual([{ do: "focus", id: full }]);
     }
     expect((await refusal(s, { do: "click", id: "txtZSHOWN" })).text).toBe('wnd[0]/usr/txtZSHOWN is a GuiTextField, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });
@@ -383,6 +382,20 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     expect(read.split("\n").at(-1)).toStartWith("  (rows 1 to 50 of 52; the list is scrolled back to its top, as it was. Rows are numbered as the screen shows them with the list at its top (rows 0 to 4 are its title rows)");
     expect(read.split("\n").at(-1)).toContain("Row 50 is the list's last line with anything in it (SAP counts 47 lines below its 5 title rows, blank ones included).");
     expect(at()).toBe(0);
+  });
+
+  test('a read with rows from below the page says that "row" in actions takes the rows on the screen, and names the scroll for the others', async () => {
+    const { d } = await surface();
+    const read = await d.look({ id: "usr", rows: { from: 0, to: 66 }, compact: true });
+    // Before, "row" in actions was named for every row of the read, and an action on one below the page failed
+    // ("row 353 of the list wnd[1]/usr is not on the screen", field test 0.9.0).
+    expect(read.split("\n").at(-1)).toContain(
+      'Rows are numbered as the screen shows them with the list at its top (rows 0 to 4 are its title rows): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 20. A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.',
+    );
+    // A read of rows that are all on the screen keeps its one sentence.
+    const near = await d.look({ id: "usr", rows: { from: 5, to: 12 }, compact: true });
+    expect(near.split("\n").at(-1)).toContain('(rows 0 to 4 are its title rows): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.');
+    expect(near).not.toContain("A row further down");
   });
 
   test("a read that ends short of the list says which rows are left and the call that reads them", async () => {

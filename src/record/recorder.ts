@@ -15,17 +15,18 @@ import { basename, join } from "node:path";
 import { isTableCell, lastSegment } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
-import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
+import { type Action, type Driver, type ObservedStep, type PersonWatcher, RecordingLost, type SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
 import { gridIn, keyOf, rowTarget } from "./rows.js";
 import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
 import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, capturedIn, capturedKey, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
-import { detour } from "./replay.js";
+import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
+import { detour, openable } from "./replay.js";
+import { generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
 import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
-import { type Control, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
+import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
@@ -76,6 +77,10 @@ const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
 export { handleOn } from "./screen.js";
 
+const NOT_IN_VIEW = " On Fiori only the part of the page in view is read: scroll to the control first.";
+/** The id a check or capture keeps. Fiori: as the agent wrote it, as a step does: a whole id may hold parts generated on each load (`__xmlview3--`). */
+const checkedId = (screen: ParsedScreen, written: string, found: string | undefined): string => (screen.surface === "fiori" ? written.trim().replace(/^#/, "") : (found ?? written));
+
 /** The screen as it is, once the step before it is over: never one from before that step. */
 async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
   // Kept: the recorder's look must not use up what the agent's next look or action is to see (a lost DIAG answer).
@@ -123,14 +128,53 @@ export function rowLabel(screen: ParsedScreen, id: string): string | undefined {
 /**
  * The rows around the row an action names by number ("row") that the screen before does not show (a Fiori table
  * shows none in the full view; a grid scrolled elsewhere): read so the recorder can name the row by its cells. A read
- * of a range scrolls the control and back; never for a table control's cell named by its place on the screen.
+ * of a range scrolls the control and back; never for a table control's cell named by its place on the screen. It runs
+ * after the guard's judgement: a Fiori growing list is read as loaded (asIs), not asked for more rows, which would
+ * change the page and refuse the act ("the screen changed after it was judged", SAP-47 defect K).
  */
 async function rowsAround(driver: Driver, action: NormalizedAction, before: ParsedScreen): Promise<GridState | undefined> {
   const placed = typeof action.row === "number" ? rowTarget(action, locate(before, String(action.id ?? ""))?.control.id, before.text) : undefined;
   if (placed?.row === undefined || gridIn(before.text, placed.table)?.rows.some((r) => r.n === placed.row)) return undefined;
-  const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true }).catch(() => undefined);
+  const text = await driver.look({ compact: true, id: placed.table, rows: { from: Math.max(0, placed.row - 25), to: placed.row + 25 }, keep: true, asIs: true }).catch(() => undefined);
   const g = text === undefined ? undefined : parseGrid(text, placed.table);
   return g?.found ? g : undefined;
+}
+
+/** A step's target from the control on `screen`: on Fiori with its UI5 class and popup, which a replay finds it by again. */
+function targetOf(c: Control, screen: ParsedScreen, handle?: string): NonNullable<Step["target"]> {
+  const popup = popupTitle(screen, c);
+  return { id: c.id, type: c.type, ...(c.label ? { label: c.label } : {}), ...(handle ? { handle } : {}), ...(c.ui5 ? { ui5: c.ui5 } : {}), ...(popup !== undefined ? { popup } : {}) };
+}
+
+/** A Fiori row an action names by its own id (`__clone1198`, `rows-row0`): its table, by the handle the table's read gives, and its number there. */
+interface FioriRow {
+  table: Control;
+  handle: string;
+  n: number;
+  grid: GridState;
+}
+
+/**
+ * The table and number of the Fiori row an action names by the row's own id, read before the action (a press opens
+ * the row, and its list is gone): so the recorder names the row by its cells, not by an id UI5 numbers per load.
+ */
+async function fioriRowOf(driver: Driver, action: NormalizedAction, before: ParsedScreen): Promise<FioriRow | undefined> {
+  if (before.surface !== "fiori" || typeof action.row === "number" || !action.id || !/^(press|click|select|dblclick)$/.test(action.do)) return undefined;
+  const row = locate(before, String(action.id))?.control;
+  const table = row?.type === "row" && row.table ? before.controls.find((c) => c.id === row.table) : undefined;
+  if (!row || !table) return undefined;
+  // Where the row is: a grid table's row says its number, else its place among the rows on show.
+  const at = Number(/(?:^| )row (\d+): /.exec(row.rest)?.[1] ?? before.controls.filter((c) => c.table === table.id).indexOf(row));
+  // As loaded, as in rowsAround: this read runs between the guard's judgement and the act.
+  const text = await driver.look({ compact: true, id: table.id, rows: { from: Math.max(0, at - 25), to: at + 25 }, keep: true, asIs: true }).catch(() => undefined);
+  if (!text) return undefined;
+  const grid = parseGrid(text, table.id);
+  const n = text
+    .split("\n")
+    .map((l) => /^ {2}row (\d+) #(\S+?)(?=:? )/.exec(l))
+    .find((m) => m && sameControl(row.id, m[2] ?? ""))?.[1];
+  const handle = /^[\w.]+ #(\S+)/.exec(text)?.[1] ?? table.id;
+  return grid.found && n !== undefined ? { table, handle, n: Number(n), grid } : undefined;
 }
 
 /** The column of a grid or table a step types into, by its id. */
@@ -177,8 +221,21 @@ export function hints(t: SapTest): string[] {
   });
   if (t.steps.length && !t.steps.some((s) => s.expect?.length)) out.push("No check was marked: the replay will only verify that each action runs, lands on the same screen and raises no error.");
   const first = t.steps[0]?.action;
-  if (first && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
+  if (first && t.recorded.surface !== "fiori" && !(first.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && !t.start.transaction)
     out.push("The recording does not start with an okcode such as /nVA03, and the start screen has no transaction: the replay cannot make a clean start.");
+  // An id UI5 numbers per load, with nothing on screen to find its control by again (fiori-screen.ts fioriControl).
+  const generated = (s: SapTest["steps"][number]) => t.recorded.surface === "fiori" && typeof s.action?.id === "string" && generatedId(s.action.id) && !s.row;
+  const steps = (n: number[]) => `Step${n.length > 1 ? "s" : ""} ${n.join(", ")}`;
+  const lost = t.steps.flatMap((s, i) => (generated(s) && !s.target?.ui5 ? [i + 1] : []));
+  if (lost.length)
+    out.push(`${steps(lost)} act${lost.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control that was not in view when recorded: a replay refuses ${lost.length > 1 ? "them" : "it"} and sends nothing. Record ${lost.length > 1 ? "them" : "it"} again with the control in view.`);
+  const blind = t.steps.flatMap((s, i) => (generated(s) && s.target?.ui5 && !s.target.label ? [i + 1] : []));
+  if (blind.length)
+    out.push(`${steps(blind)} act${blind.length > 1 ? "" : "s"} on an id UI5 numbers anew on each load, on a control without a label: a replay acts only if one control of that kind is in that window. Record ${blind.length > 1 ? "them" : "it"} on a control with an id or a label of its own if you can.`);
+  if (t.recorded.surface === "fiori" && first && first.do !== "open")
+    out.push(
+      `The recording does not start with {"do":"open","app":"#<app intent>"}. ${openable(t.start.transaction) ? `The replay opens #${t.start.transaction} at its first page, without the parameters or the inner page it was recorded on; in a tab already inside that app it runs from the screen as it is.` : "The start screen names no app a replay can open: it runs from the screen as it is."}`,
+    );
   return out;
 }
 
@@ -202,8 +259,11 @@ export class Recorder {
   group: string | undefined;
   /** The screens read around the last action recorded: the SDK's verified mode (sdk/verify.ts) judges it on them instead of reading again. */
   last: { before?: ParsedScreen | undefined; after?: ParsedScreen | undefined } | undefined;
-  /** The secret variable each secret field's value went to, per recording. */
-  private readonly secretIds = new WeakMap<SapTest, Map<string, string>>();
+  /**
+   * The secret variable each value typed into a secret field went to, per recording, by field and value (in memory
+   * only): one variable per value, so that a replay types each where it was typed (SAP-43 R).
+   */
+  private readonly secretIds = new WeakMap<SapTest, Map<string, Map<string, string>>>();
   /** The secret values typed in each recording, kept in memory only: masked wherever SAP repeats them (a status bar, a screen). */
   private readonly secretValues = new WeakMap<SapTest, string[]>();
   /** The screen the last step of each person recording led to: what Stop proposes checks from (propose.ts). */
@@ -291,6 +351,13 @@ export class Recorder {
     return this.test;
   }
 
+  /** `need`, to mark or change its steps: not while SAP GUI records by itself, when none is known yet. */
+  private needSteps(): SapTest {
+    const test = this.need();
+    if (this.watcher?.atStop) throw new Error(`"${test.name}" records a person in SAP GUI, and its steps are read at stop: there is none to mark yet. Stop it first; stop proposes checks, and {"op":"assert","accept":"all"} adds them; if it proposes none, add checks by editing "expect" in the file, or with {"op":"code","tidy":true}.`);
+    return test;
+  }
+
   private vars(): Record<string, string> {
     return Object.fromEntries(Object.entries(this.test?.variables ?? {}).map(([k, v]) => [k, v.value]));
   }
@@ -319,7 +386,8 @@ export class Recorder {
         ...(info.client ? { client: info.client } : {}),
         actor: options.actor ?? "agent",
       },
-      start: refOf(screen),
+      // Fiori: the page's own title, not that of a popup a replay closes first.
+      start: { ...refOf(screen), ...(screen.surface === "fiori" && screen.windows[0]?.title ? { title: screen.windows[0].title } : {}) },
       variables: {},
       steps: [],
     };
@@ -334,10 +402,12 @@ export class Recorder {
     const clean =
       screen.surface === "webdynpro"
         ? `A replay opens ${t ?? "the app"} fresh before the first step ({"do":"open","app":"${t ?? "<app>"}"}), so record from its first screen.`
+        : info.surface === "fiori"
+          ? `Begin with {"do":"open","app":"#<app intent>"}${openable(t) && !/^Shell-/i.test(t) ? ` (now: "#${t}")` : ""}: a replay opens the app of that first step fresh, in the tab reloaded, so filters and input from before are gone.`
         : !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
     const popup = screen.windows.filter((w) => isPopupId(w.id)).at(-1);
-    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : ", then start the test with an okcode"}.` : "";
+    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : `, then start the test with ${info.surface === "fiori" ? "open" : "an okcode"}`}.` : "";
     return { test, text: `Recording "${name}" on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Every sap_act that works is now a step. ${clean}${open}` };
   }
 
@@ -362,6 +432,7 @@ export class Recorder {
       // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
       const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
       const rows = before ? await rowsAround(driver, action, before) : undefined;
+      const fioriRow = before ? await fioriRowOf(driver, action, before).catch(() => undefined) : undefined;
       const started = this.options.now?.() ?? new Date();
       const t0 = performance.now();
       const note = await run();
@@ -371,11 +442,13 @@ export class Recorder {
       const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
       this.last = { before, after };
       // Into the recording the action started in, even if it was stopped meanwhile.
-      const step = this.buildStep(test, action, before, after, risk, started, ms, false, rows);
+      const step = this.buildStep(test, action, before, after, risk, started, ms, false, rows, false, fioriRow);
       // A handle the agent wrote stays as written: generated parts of a whole id (`__xmlview3--`) change from load to load.
-      if (typeof written === "string" && written !== action.id && step.action) {
+      if (typeof written === "string" && written !== action.id && step.action && !(fioriRow && step.row)) {
         step.target ??= { id: String(action.id) };
         step.action.id = written;
+        // Named by its title ("Items", a section): the target says so, or the file would not load (format.ts parseTest).
+        if (!sameControl(step.target.id, written) && !byTitle(step.target, written)) step.target.label = written;
       }
       test.steps.push(step);
       if (this.options.trace?.screens) await this.traceStep(driver, test, step, test.steps.length, path).catch(() => {});
@@ -396,17 +469,17 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false, rows?: GridState): Step {
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date | undefined, ms: number | undefined, password = false, rows?: GridState, unlabelled = false, fioriRow?: FioriRow): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
     const wda = before?.surface === "webdynpro";
-    step.at = at.toISOString();
+    if (at) step.at = at.toISOString();
     if (ms !== undefined) step.ms = ms;
     const found = before && action.id ? locate(before, String(action.id)) : undefined;
     if (found && before) {
       const handle = handleOn(before, found.control.id);
-      step.target = { id: found.control.id, type: found.control.type, ...(found.control.label ? { label: found.control.label } : {}), ...(handle ? { handle } : {}) };
+      step.target = targetOf(found.control, before, handle);
       // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
       // replay finds the control by it first (replay.ts).
       if (wda && step.action) step.action.id = handle ?? found.control.id;
@@ -423,6 +496,14 @@ export class Recorder {
       if (named) step.row = { table: placed.table, key: named.key };
       if (named && !named.alone) this.unnamed.add(step);
     }
+    // A Fiori row by its own id: the action on the table's row, named by its cells (a replay finds it by them).
+    const fioriKey = fioriRow && step.action ? keyOf(fioriRow.grid, fioriRow.n, { hidden: this.hiddenCell(test) }) : undefined;
+    if (fioriRow && fioriKey && step.action && before) {
+      step.action = { ...step.action, id: fioriRow.handle, row: fioriRow.n };
+      step.target = targetOf(fioriRow.table, before);
+      step.row = { table: fioriRow.handle, key: fioriKey.key };
+      if (!fioriKey.alone) this.unnamed.add(step);
+    }
     if (this.group) step.group = this.group;
     if (risk) step.risk = risk;
     if (before) {
@@ -437,15 +518,18 @@ export class Recorder {
     }
     const near = found?.control && !found.control.label && before ? rowLabel(before, found.control.id) : undefined;
     const control = found?.control && near ? { ...found.control, label: near } : found?.control;
-    const secret = secretField(action, control, password);
+    const known = secretField(action, control, password);
+    // SAP_MASK_FIELDS may list the field by a label nobody can see here: kept back, and the variable says why.
+    const unsure = !known && unlabelled && masker().on && (action.do === "set" || action.do === "combo") && [action.value, action.key].some((v) => typeof v === "number" || (typeof v === "string" && !!v && !isVariable(v)));
+    const secret = known ?? (unsure ? "masked" : undefined);
     if (secret && step.action) {
-      const name = this.secretVariable(test, String(action.id), secret);
+      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
+      const name = this.secretVariable(test, String(action.id), secret, String(action[said] ?? ""), unsure);
       // As the ledger's mask: shorter than 3 characters, not looked for in other text.
       if (typeof action.value === "string" && action.value.length >= 3) {
         const known = this.secretValues.get(test) ?? [];
         if (!known.includes(action.value)) this.secretValues.set(test, [...known, action.value]);
       }
-      const said = action.do === "combo" && action.key !== undefined ? "key" : "value";
       if (action.do === "combo") for (const k of ["key", "value"]) if (k !== said) delete step.action[k];
       step.action[said] = `\${${name}}`;
     }
@@ -478,21 +562,32 @@ export class Recorder {
     return masker().hides(text);
   }
 
-  /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
+  /** The screen after a step as the file keeps it: where, and the status bar, with no secret in them. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
-    return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
+    const ref = refOf(after);
+    // A title is compared at replay: left out, not starred, when it repeats a secret.
+    if (ref.title && this.holdsSecret(test, ref.title)) delete ref.title;
+    return { ...ref, ...dialogOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
-  /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
-  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked"): string {
+  /**
+   * The variable a value typed into a secret field goes to, "password" (or "secret", "masked") first: one per field
+   * and value. The same value typed again there takes the same one; another value, its own (SAP-43 R: a filter and
+   * its exclusion in one field were one variable, so a replay typed the first value twice).
+   */
+  private secretVariable(test: SapTest, id: string, kind: "password" | "secret" | "masked", value: string, unsure = false): string {
     let ids = this.secretIds.get(test);
     if (!ids) this.secretIds.set(test, (ids = new Map()));
-    const known = ids.get(id);
+    let values = ids.get(id);
+    if (!values) ids.set(id, (values = new Map()));
+    const known = values.get(value);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
-    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${kind === "masked" ? ", a field in SAP_MASK_FIELDS" : ""}: never recorded. Give it at replay (--var ${name}=...).` };
-    ids.set(id, name);
+    // Which of the field's values it is, from the second on: the variables of one field are told apart.
+    const nth = values.size ? ` (value ${values.size + 1} typed there)` : "";
+    test.variables[name] = { value: "", secret: true, description: `typed into ${id}${nth}${kind === "masked" ? (unsure ? ", a field SAP_MASK_FIELDS may list by its label" : ", a field in SAP_MASK_FIELDS") : ""}: never recorded. Give it at replay (--var ${name}=...).` };
+    values.set(value, name);
     return name;
   }
 
@@ -508,13 +603,14 @@ export class Recorder {
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
-    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password);
+    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password, undefined, o.unlabelled);
     else {
-      step = { at: o.at.toISOString(), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `Web GUI sent ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
+      step = { ...(o.at ? { at: o.at.toISOString() } : {}), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `${info.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;
       if (before) step.on = refOf(before);
       if (after) step.after = this.afterOf(test, after);
     }
+    if (o.note) step.note = [step.note, o.note].filter(Boolean).join(". ");
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
     if (after) this.lastScreens.set(test, after);
@@ -528,12 +624,13 @@ export class Recorder {
 
   /**
    * Starts a person recording on a session: what the person does there is recorded, step by step, until `stop`.
-   * Web GUI only for now. `busy` says when this server acts on the session itself: those steps are recorded by `act`.
+   * Web GUI, and SAP GUI through scripting (its own recorder, read at `stop`: sapgui/person.ts). `busy` says when this
+   * server acts on the session itself: those steps are recorded by `act`.
    */
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {
     const refused = this.refusePerson?.(info);
     if (refused) throw new Error(refused);
-    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
+    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI and in SAP GUI for Windows through scripting: this session is ${info.surface === "sapgui" ? "SAP GUI read from its network traffic" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
     const { test } = await this.begin(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.pathOf(name);
     // Ending: the stop's outcome decides. A stop that fails leaves the recording on, and its watch is kept.
@@ -547,12 +644,7 @@ export class Recorder {
     const late = this.refusePerson?.(info);
     if (late) {
       if (this.test === test && !this.ending.has(test)) {
-        const session = this.sessionId;
-        this.test = undefined;
-        this.sessionId = undefined;
-        // Nothing was recorded: no empty file is left under that name.
-        if (path) await rm(path, { force: true }).catch(() => {});
-        this.notify(test, "off", session);
+        await this.drop(test, path);
       }
       throw new Error(late);
     }
@@ -560,7 +652,10 @@ export class Recorder {
     const starting = driver.watchPerson(options.busy, async (o) => {
       const step = await this.observe(info, o);
       // Where the step was done: the transaction then, not the one the recording started in.
-      const where = { ...info, ...(step?.on?.transaction ? { transaction: step.on.transaction } : {}) };
+      const { transaction: began, ...rest } = info;
+      // No screen before the step (SAP GUI's script): where it was done is not known, and not said.
+      const at = step?.on?.transaction ?? (o.before ? began : undefined);
+      const where = { ...rest, ...(at ? { transaction: at } : {}) };
       if (step?.action) ledger?.observed(where, step.action as Action, step.risk, step.after?.status, step.ms);
       // A step done by hand (what Web GUI sent maps to no action, or its content was kept back): in the ledger too.
       else if (step?.unmapped) ledger?.observed(where, { do: "by hand", value: step.unmapped } as unknown as Action, step.risk, step.after?.status, step.ms);
@@ -572,10 +667,7 @@ export class Recorder {
     } catch (e) {
       // No watch: no recording either.
       if (this.test === test && !this.ending.has(test)) {
-        const session = this.sessionId;
-        this.test = undefined;
-        this.sessionId = undefined;
-        this.notify(test, "off", session);
+        await this.drop(test, path);
       }
       throw e;
     } finally {
@@ -599,7 +691,16 @@ export class Recorder {
       }
       throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
     }
-    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${watcher.atStop ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then every server of this package refuses an agent's action in this session." : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded."} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+  }
+
+  /** Ends a recording that has nothing in it: no empty file is left under its name. */
+  private async drop(test: SapTest, path: string | undefined): Promise<void> {
+    const session = this.sessionId;
+    this.test = undefined;
+    this.sessionId = undefined;
+    if (path && !test.steps.length) await rm(path, { force: true }).catch(() => {});
+    this.notify(test, "off", session);
   }
 
   /** Is a person recording on? */
@@ -617,9 +718,10 @@ export class Recorder {
     await this.save().catch(() => {});
     const w = this.watcher;
     this.watcher = undefined;
-    await w?.stop().catch(() => {});
+    const lost = await w?.stop().then(() => false, (e: unknown) => e instanceof RecordingLost);
     const test = this.test;
     if (!test) return;
+    if (lost) return this.drop(test, this.path);
     await this.save().catch(() => {});
     const session = this.sessionId;
     this.test = undefined;
@@ -662,13 +764,13 @@ export class Recorder {
   /** The last step, or a new step without an action when nothing was recorded yet. */
   private lastStep(screen: ParsedScreen): { step: Step; index: number } {
     const test = this.need();
-    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
+    if (!test.steps.length) test.steps.push({ on: refOf(screen), after: { ...refOf(screen), ...dialogOf(screen), ...(screen.status ? { status: screen.status } : {}) } });
     const index = test.steps.length - 1;
     return { step: test.steps[index] as Step, index };
   }
 
   async assert(driver: Driver, input: AssertInput): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const screen = await screenOf(driver, this.options.pollMs);
     const given = (["equals", "contains", "matches"] as Op[]).filter((op) => input[op] !== undefined);
     if (given.length > 1) throw new Error("Give one of equals, contains or matches.");
@@ -682,14 +784,20 @@ export class Recorder {
       if (!input.id) throw new Error(`A ${input.check} check needs "id", the control's id from sap_look.`);
       const found = locate(screen, input.id);
       // "Not visible" is about a control that is not there: kept as written.
-      if (!found && !(input.check === "visible" && given.length && c.value === "false")) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.`);
-      c.id = found?.control.id ?? input.id;
+      if (!found && !(input.check === "visible" && given.length && c.value === "false")) throw new Error(`No control ${input.id} on this screen. Take the id from sap_look.${screen.surface === "fiori" ? NOT_IN_VIEW : ""}`);
+      c.id = checkedId(screen, input.id, found?.control.id);
       if (found) {
         c.type = found.control.type;
         // A grid's line holds its rows and columns, not a name.
         if (found.control.label && input.check !== "cell") c.label = found.control.label;
         const handle = handleOn(screen, c.id);
         if (handle) c.handle = handle;
+      }
+      // Fiori, an id UI5 numbers anew on each load: the control's class and popup, which a replay reads it by (SAP-51).
+      if (input.check !== "cell") {
+        const kept = keptByClass(screen, c.id, found?.control);
+        if ("refused" in kept) throw new Error(`Not recorded: ${kept.refused}. Check a control with an id or a label of its own.`);
+        Object.assign(c, kept);
       }
       if (input.check === "cell") {
         if (!input.col) throw new Error('A cell check needs "col", the column\'s id or title, and "row": its number now, or its cells ({"VBELN":"4711"}).');
@@ -732,18 +840,21 @@ export class Recorder {
   }
 
   async capture(driver: Driver, input: CaptureInput): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     if (!NAME.test(input.name)) throw new Error("A variable name is letters, digits and _, not starting with a digit.");
     const screen = await screenOf(driver, this.options.pollMs);
     const c: Capture = { var: input.name, from: input.from, ...(input.pattern ? { pattern: input.pattern } : {}) };
     if (input.from === "field") {
       if (!input.id) throw new Error('A capture from a field needs "id".');
       const found = locate(screen, input.id);
-      if (!found) throw new Error(`No control ${input.id} on this screen.`);
-      c.id = found.control.id;
+      if (!found) throw new Error(`No control ${input.id} on this screen.${screen.surface === "fiori" ? NOT_IN_VIEW : ""}`);
+      c.id = checkedId(screen, input.id, found.control.id);
       if (found.control.label) c.label = found.control.label;
       const handle = handleOn(screen, c.id);
       if (handle) c.handle = handle;
+      const kept = keptByClass(screen, c.id, found.control);
+      if ("refused" in kept) throw new Error(`Not recorded: ${kept.refused}. Capture from a control with an id or a label of its own.`);
+      Object.assign(c, kept);
     }
     const got = captureValue(screen, c);
     if ("error" in got) throw new Error(`Not recorded: ${got.error}.`);
@@ -758,7 +869,7 @@ export class Recorder {
   }
 
   async variable(name: string, value: string, description?: string): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     if (!NAME.test(name)) throw new Error("A variable name is letters, digits and _, not starting with a digit.");
     if (!value) throw new Error("A variable needs the value it has in this recording.");
     test.variables[name] = { value, ...(description ? { description } : {}) };
@@ -772,7 +883,7 @@ export class Recorder {
   }
 
   async note(text: string): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const step = test.steps.at(-1);
     if (!step) throw new Error("There is no step yet to put a note on.");
     step.note = text;
@@ -782,7 +893,7 @@ export class Recorder {
 
   /** Drops the last step from the recording. SAP is not touched: what the step did there stays done. */
   async undo(): Promise<string> {
-    const test = this.need();
+    const test = this.needSteps();
     const dropped = test.steps.pop();
     if (!dropped) throw new Error("There is no step to drop.");
     for (const c of dropped.capture ?? []) delete test.variables[c.var];
@@ -797,6 +908,7 @@ export class Recorder {
     const vars = Object.entries(t.variables).map(([k, v]) => `\${${k}} = "${v.value}"`);
     return [
       `Recording "${t.name}" (${t.steps.length} steps) to ${this.path}`,
+      ...(this.watcher?.atStop ? ["SAP GUI's own recorder writes the steps down: they are read at stop."] : []),
       ...(vars.length ? [`Variables: ${vars.join(", ")}`] : []),
       ...t.steps.map(stepLine),
       ...(this.skipped ? [`${this.skipped} action(s) on other sessions were not recorded.`] : []),
@@ -824,6 +936,7 @@ export class Recorder {
     const first = this.need();
     this.ending.add(first);
     let test = first;
+    let said: string | void = undefined;
     try {
       await this.settle();
       test = this.need();
@@ -831,7 +944,19 @@ export class Recorder {
       // A person recording: what was seen until now is recorded, then the watch ends.
       const w = this.watcher;
       this.watcher = undefined;
-      await w?.stop().catch(() => {});
+      try {
+        said = await w?.stop();
+      } catch (e) {
+        if (e instanceof RecordingLost) {
+          await this.drop(test, this.path);
+          throw new RecordingLost(`The recording "${test.name}" is lost: ${e.message} Start it again: sap_record {"op":"watch","name":"${test.name}"}, or: sap-ui-automation record start --person.`);
+        }
+        // SAP GUI still records: so does this recording, and stop can be asked again.
+        if (w?.atStop) {
+          this.watcher = w;
+          throw new Error(`Not stopped, the recording "${test.name}" is still on: ${(e as Error).message}`);
+        }
+      }
       // A person recording: checks proposed from what it saw, for the person to accept (propose.ts).
       if (test.recorded.actor === "person") {
         const proposed = propose(test, this.lastScreens.get(test), (text) => this.holdsSecret(test, text) || this.holdsMasked(text));
@@ -851,6 +976,7 @@ export class Recorder {
     this.sessionId = undefined;
     this.notify(test, "off", session);
     const h = hints(test);
+    if (said) h.unshift(said);
     const unnamed = test.steps.flatMap((s, i) => (this.unnamed.has(s) ? [i + 1] : []));
     if (unnamed.length) h.push(`step${unnamed.length > 1 ? "s" : ""} ${unnamed.join(", ")}: no cells the recording keeps name the row alone, so a replay stops there unless one row has them. Add a column to "row" in the file, or remove "row" to act on the row by its number.`);
     const proposed = test.proposed?.length ? ["", `Proposed checks, not added yet:\n${proposalList(test)}`, `Add them with sap_record {"op":"assert","accept":"all"} (or the numbers, "1,3"), or: sap-ui-automation checks ${path} --accept all`] : [];

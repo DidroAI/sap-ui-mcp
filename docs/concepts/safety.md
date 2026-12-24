@@ -27,6 +27,7 @@ you registered, with a password it keeps; the server never sees it.)
 | --- | --- |
 | `SAP_WRITE=on` (default) | actions that may write (Save, Post, Delete, Release, Approve, "Yes" on a save popup) run. Your MCP client's tool approval is the only question before them ([below](#approval-in-the-client)) |
 | `SAP_WRITE=off` | read-only: every such action is refused. Navigation, display transactions, reports, filling fields and value help still run |
+| `SAP_WRITE_SYSTEMS=SBX/100` | with `SAP_WRITE=on`, writes run only on these systems; on every other one they are refused as with `SAP_WRITE=off` ([below](#writes-on-some-systems-only)) |
 | `SAP_ALLOW_SYSTEMS=ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. A cloud launchpad that names no system: `origin:https://host[:port]`. Checked on every tool, each time: a session that moves to another system is refused from then on |
 | `SAP_ALLOW_ORIGINS=https://myhost:44300` | only browser tabs of these origins are looked at |
 | `SAP_ALLOW_TCODES=VA03,MM03` | the agent may open and work in only these transactions |
@@ -34,16 +35,18 @@ you registered, with a password it keeps; the server never sees it.)
 | `SAP_ALLOW_LOGOFF=on` | the agent may end SAP sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the Log Off popup). Off by default, also with `SAP_WRITE=on`: logging off drops the unsaved work of every session, and only you can log on again |
 
 Lists are separated by commas (or spaces) and are not case-sensitive. A
-value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know stops
-it at start. Every setting: [Configuration](../reference/configuration.md).
+value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know, or a
+malformed list entry, stops it at start. Every setting: [Configuration](../reference/configuration.md).
 
 Writes are on by default. The agent is told the setting in the server's
 instructions and on the first line of the server's first answer
-(`WRITES on (SAP_WRITE=on): ...` or `WRITES off (SAP_WRITE=off): ...`).
-You see it under `Writes` in `npx sap-ui-automation setup`, for each
-agent's MCP entry, which is what the agent's server runs with. `doctor`
-shows only the setting of the shell it runs in; a client such as Codex
-does not pass the shell's variables to its server.
+(`WRITES on (SAP_WRITE=on): ...`, `WRITES off (SAP_WRITE=off): ...` or
+`WRITES on only on SBX/100 (SAP_WRITE_SYSTEMS): ...`).
+You see `SAP_WRITE` under `Writes` in `npx sap-ui-automation setup`, for
+each agent's MCP entry, which is what the agent's server runs with (setup
+does not read an entry's `SAP_WRITE_SYSTEMS`). `doctor` shows only the
+setting of the shell it runs in, `SAP_WRITE_SYSTEMS` included; a client
+such as Codex does not pass the shell's variables to its server.
 
 ### What writes on protects, and what it does not
 
@@ -101,6 +104,78 @@ launchpad. A malformed entry stops the server at start.
 For browser tabs, `SAP_ALLOW_ORIGINS` narrows what is looked at before any
 of this: tabs of other origins are not read at all.
 
+## Writes on some systems only
+
+`SAP_WRITE_SYSTEMS` names the systems where writes run, for an agent that
+should post in a sandbox and only look things up elsewhere:
+
+```sh
+SAP_WRITE=on                 # the default
+SAP_WRITE_SYSTEMS=SBX/100    # writes run only in SBX, client 100
+```
+
+On every other system, a write is refused and handed to you exactly as
+with `SAP_WRITE=off` ([The agent prepares, you save](#the-agent-prepares-you-save)).
+The refusal says why:
+
+```
+Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off on PRD/100. It is left for the user: stop and ask the user to press "Save (Ctrl+S)" in their SAP window; ... SAP_WRITE_SYSTEMS allows writes only on SBX/100; only the user can change it.
+```
+
+Reads, navigation, filling fields and value help run on every system.
+
+- **It only narrows.** `SAP_WRITE=off` turns writes off on every system,
+  the list or not. Without the list, nothing changes.
+- **Entries as in `SAP_ALLOW_SYSTEMS`.** `SBX` is every client of SBX,
+  `SBX/100` only client 100. No wildcards. Write each system and client as
+  `sap_sessions` shows them: `SBX (100)` is `SBX/100`. SAP GUI also shows
+  them in its status bar and under System > Status.
+- **Fail closed.** A session whose system the server cannot read, or whose
+  client it cannot read for an entry with a client, is not listed: its
+  writes are refused. A launchpad whose page and address name no client
+  (no `sap-client=`) has none for the server: list its system without a
+  client (`SBX`), or open it with `?sap-client=100`.
+- **A launchpad that names no system** (a cloud launchpad) is listed only by
+  an origin entry of exactly its origin, `origin:https://flp.example.com`,
+  as in `SAP_ALLOW_SYSTEMS`. A tab that names its system is judged by its
+  system only. A Web GUI or Web Dynpro tab that names none (its logon page,
+  a page still loading) is not listed.
+- **Apps inside a launchpad.** Each app inside a Fiori launchpad tab is
+  judged by its own system, also when the launchpad names a listed system: a
+  Web GUI or Web Dynpro app by the system it names, a UI5 app or a page the
+  server does not read (a BSP app) of another origin by an origin entry of
+  that origin. An app the launchpad starts on a system alias
+  (`sap-system=PRD` in its address, or in the address its target mapping
+  resolves to) is not listed: no entry can name an alias. An `open` or a
+  link whose target the launchpad resolves to another origin, an alias, or
+  nothing is judged there.
+- **Hub launchpads.** A UI5 app of the launchpad's own origin is judged by
+  the launchpad's system. In a hub deployment (a front-end server whose apps
+  read and write a back end through a system alias that its addresses do
+  not show), list the launchpad's system only if writes may run on every
+  back end it reaches.
+- **One system at a time.** The list judges the system the session works
+  in. A write there that SAP passes on to other systems (an ALE message, a
+  transport import, a remote BAPI) is not judged again.
+- **Judged on the session as it is now.** Every action is judged on the
+  system its session shows at that moment, also each step of a batch: a
+  session that moves to another system writes only if that one is listed.
+- **Inside `SAP_ALLOW_SYSTEMS`.** When `SAP_ALLOW_SYSTEMS` is set, every
+  entry must lie inside it (`SBX/100` inside `SBX`, not `SBX` inside
+  `SBX/100`); otherwise the server does not start and says which entry.
+
+It holds for everything that acts: `sap_act` and its batches, the agent
+CLI (a daemon started with another list refuses the call), `sap_replay`
+and `replay` (a replay that reaches a write on a system the list leaves out
+ends PREPARED there), workflows, SDK scripts (`writeSystems`, inside
+`SAP_WRITE_SYSTEMS` when the process sets it) and `test`, chains of tests
+included. `sap_sessions` marks a session it leaves out with `writes off
+(not in SAP_WRITE_SYSTEMS)`; `doctor` shows the setting of its shell; the
+side panel shows the systems; the ledger writes `off` for an action on a
+system it leaves out. `setup --read-only` writes `SAP_WRITE=off`, which
+wins over the list; setup does not write `SAP_WRITE_SYSTEMS`: add it to the
+entry's `env` yourself.
+
 ## Transactions
 
 The transaction lists apply to commands (`/nSE38`, `/oSE38`, `/*SE38`, or
@@ -112,7 +187,9 @@ an action of `sap_act` lands in a transaction the lists refuse, the server
 says so and leaves it with `/n`. A replay judges each step by the same
 lists; when a replay fails, `sap_replay` stays on the failing screen so
 that the agent can look, and `sap-ui-automation replay` leaves the
-transaction with `/n` unless `--stay` (not on Fiori). If the session is already in one, only a command that
+transaction with `/n` unless `--stay`. On Fiori it closes the popups and
+opens the launchpad's home page instead; an app with unsaved input, and a
+page the replay's first `open` could not leave, stay open. If the session is already in one, only a command that
 leaves it is accepted. With `SAP_ALLOW_TCODES` set, a session may still sit
 on the start screens (`SESSION_MANAGER`, `SMEN`, `S000`, the launchpad
 home).
@@ -359,6 +436,21 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   a value help, a filter bar, and a sort, filter or settings dialog known
   by its class, by the button that opened it, or by a title over a text
   that says nothing else;
+- the OK of a table's settings dialog (columns, sort, filter, group)
+  changes the view only where the table keeps its settings in a view you
+  save (variant management) or on the page: there it runs, the view shows
+  as changed, and the view's own Save stays a write. A table that saves
+  its settings for your user as they change (a smart table with a
+  persistency key and no variant management; a V4 table whose persistence
+  provider is global, or automatic with no variant management) posts them
+  to the server on that OK: there the OK is a write, and so is `select`
+  with `col`, which shows columns through that dialog in one call. A
+  table that does not say where it keeps them is judged as one that saves.
+  The settings dialog of a chart in a V2 app (a smart chart) is judged by
+  the same rule; a chart in a V4 app is not: the OK of its settings runs
+  as any sort or filter dialog's. On SAPUI5 1.96 and 1.108 these dialogs
+  are plain dialogs: one that belongs to no table and no smart chart is
+  not known to be safe, and its OK is a write;
 - a link to a logoff address (`/logoff`, `sap-sessioncmd=logoff`,
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,
@@ -462,6 +554,14 @@ writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.
 
+In SAP GUI for Windows a read asks SAP GUI for every control, so the first
+action of a call is judged on the screen the server read last (the answer
+of the call before), when the server has sent nothing since. The read right
+before the action must then find that very screen, control for control,
+and the same control with the focus: Enter presses a button that has it.
+If anything differs, nothing is sent on that judgement, and the action is
+judged again on the screen as it is now.
+
 ## The agent prepares, you save
 
 With `SAP_WRITE=off`, the agent can do everything up to the step that
@@ -485,8 +585,12 @@ window the server started that shows. In a headless SAP window
 (`SAP_CHROME_HEADLESS=on`, or `--headless` in `SAP_CHROME_ARGS`) nobody
 sees the screen: the agent tells you the values it prepared, to enter
 in your own SAP and save there, and leaves without saving. A Chrome reached with `SAP_CHROME_CDP` counts as one you
-see: the server cannot tell whether it has a screen. Replays and SDK
-scripts also leave, since nobody waits at the screen.
+see: the server cannot tell whether it has a screen. A replay or a test
+that reaches its write ends
+[PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write) on
+that screen, and an SDK script's `Refused` says the same as the agent's
+refusal: the step is left in your window or tab when you can see it, and
+the values to enter yourself when you cannot.
 
 While the work waits for you, SAP keeps the document locked for everyone
 else. If you will not save it, tell the agent: it leaves with `/n` (Web GUI
@@ -502,8 +606,11 @@ Every action sent to SAP, and every action the guard refused, is one line
 in a local file: when, which agent (the MCP client's name) or `replay` or
 `sdk`, the system, client, user and transaction, the action as sent, the
 guard's rating, SAP's status bar after it ("Standard Order 12345 has
-been saved"), the `SAP_WRITE` setting it ran under and the version of
+been saved"), the `SAP_WRITE` setting it ran under on its system (`off`
+on a system `SAP_WRITE_SYSTEMS` leaves out) and the version of
 sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it.
+An action SAP had not answered when the process ended, such as one a test's timeout cut off,
+is written then as `sent`, with no answer and the time it was sent; `ledger` lists a day by time.
 Steps a person did while a [person recording](../guides/record-a-person.md)
 ran are written too, with `person` in place of the agent.
 
@@ -517,14 +624,19 @@ npx sap-ui-automation ledger --writes        # only the actions that may have wr
 npx sap-ui-automation ledger --day 2026-12-05 --json
 ```
 
-`--writes` keeps the actions that ran or failed and that the guard rated
+`--writes` keeps the actions that ran, failed or were sent with no answer and that the guard rated
 "may write", and those nobody rated (a step a person did while recording,
 a step the server sent itself): the ledger cannot tell those apart, so it
-shows them, marked `(not rated)`. A change to a Fiori draft, or its
+shows them, marked `(not rated)`. A step a person did while a recording
+ran is rated as an agent's would be and marked `person`: a Save done by
+hand is listed, a tree folder opened by hand is not. A change to a Fiori draft, or its
 Discard, is also marked "may write": the server keeps the draft change at
 once, even where the guard lets it run with writes off (a draft you opened
-when the agent handed Edit over to you). Refusals are left out: they never
-reached SAP.
+when the agent handed Edit over to you). So is a change or Cancel on a
+Fiori object page open for edit that shows no draft (an app that names the
+object by its number): the server may keep it there too. The test runner
+and replay count all of these as "may have written". Refusals are left out:
+they never reached SAP.
 
 It is one file per day (`2026-12-05.jsonl`) in your local state folder
 (`ledger --path` prints it), never sent anywhere. It holds the values that
@@ -566,7 +678,11 @@ Each is accepted for now, or open as named:
   button, or a field open for input bound to a draft entity
   (`IsActiveEntity` false). An app that keeps drafts in its own way,
   with none of these, is not known to be one, such as Create Supplier
-  Invoice (its draft is bound by a node key). In such an app, the
+  Invoice (its draft is bound by a node key), or an app that names the
+  object by its number and binds no `IsActiveEntity`, such as Manage
+  Sales Orders V2 on S/4HANA 2025 (seen on a new order). The ledger and
+  the test runner still count a change there as "may write" when its
+  object page is open for edit. In such an app, the
   session's own draft is known by its fields' binding paths and draft
   ids: an item page whose entity names no parent draft id, and whose
   items were not open on the page where the draft was opened, is not
@@ -601,6 +717,10 @@ does not change. Known cases:
 - The Fiori launchpad keeps the apps you opened, what you searched for
   and the state of its Web Assistant in your personalisation (table
   `/UI2/CONTAINER`).
+- A Fiori table that saves its settings for your user as they change
+  (above) also saves a sort or a grouping chosen from a column header's
+  menu. The guard refuses the OK of its settings dialog; a choice in a
+  column header's menu still runs, and SAPUI5 saves it as your setting.
 - Object value help (F4) in the ABAP Workbench (SE24, SE38, SE80) adds
   what you pick to its "Last Object Selected" list.
 - The Object Navigator (SE80) remembers the last object it showed.

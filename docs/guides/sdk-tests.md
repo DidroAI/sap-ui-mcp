@@ -86,11 +86,11 @@ An action the guard refuses throws `Refused`; it did not run. `look()`
 returns the compact screen as `sap_look` does, `screenshot()` a PNG.
 
 ::: warning Fiori: in progress for 1.0
-On native Fiori pages the actions work, but the SDK reads no fields,
-buttons or popups today: `sap.field`, `sap.button` and `sap.popup` find
-nothing there, so assertions on them fail. `look()`, `sap.status()` (the
-toasts), `toHaveTransaction` (the app) and `toContainText` work. A Web GUI
-app inside the launchpad reads as Web GUI.
+On native Fiori pages `sap.field`, `sap.button`, `sap.popup` and
+`sap.status` read the part of the page in view. This is a preview: it is
+unit-tested and not run live yet, and ids that UI5 generates
+(`__clone19`) change from one page load to the next. A Web GUI app inside
+the launchpad reads as Web GUI.
 :::
 
 ## Assert

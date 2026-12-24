@@ -5,7 +5,7 @@
  */
 import type { Frame, Page } from "playwright-core";
 import { ROW_CAP } from "../core/compact.js";
-import { idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds } from "../core/ids.js";
+import { closestIds, idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds, stripTabs } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
 import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
@@ -15,7 +15,7 @@ import { cssId, evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
 import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
-import { endedText, extractEnded, type WebGuiSession } from "./session.js";
+import { endedText, extractEnded, unlessFrozen, type WebGuiSession } from "./session.js";
 
 /** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
 const MAX_GRID_ROWS = ROW_CAP;
@@ -36,6 +36,7 @@ export const VIEWER_TEXT_WHOLE = 30000;
  * characters; a last line says how much is left out and how to get it).
  */
 export async function readViewer(
+  session: WebGuiSession,
   fr: Frame,
   maxText = VIEWER_TEXT,
 ): Promise<{
@@ -50,7 +51,7 @@ export async function readViewer(
   let left = maxText;
   let more = 0;
   const walk = async (x: Frame) => {
-    const r = await x.evaluate(extractViewer, { start: n, text: Math.max(0, left) }).catch(() => ({ lines: [] as string[], next: n, text: [] as string[], more: 0 }));
+    const r = await session.answer(x.evaluate(extractViewer, { start: n, text: Math.max(0, left) }), x).catch(() => ({ lines: [] as string[], next: n, text: [] as string[], more: 0 }));
     frames.push({ frame: x, from: n + 1, to: r.next });
     lines.push(...r.lines);
     for (const t of r.text) {
@@ -67,11 +68,10 @@ export async function readViewer(
 }
 
 /** The frame of each HTML viewer, by its scripting id. */
-async function framesOf(f: Frame, ids: { sid: string; dom: string }[]): Promise<{ sid: string; frame: Frame }[]> {
+async function framesOf(session: WebGuiSession, ids: { sid: string; dom: string }[]): Promise<{ sid: string; frame: Frame }[]> {
   const res: { sid: string; frame: Frame }[] = [];
   for (const { sid, dom } of ids) {
-    const handle = await f.$(cssId(dom, "iframe"));
-    const fr = await handle?.contentFrame();
+    const fr = await session.answer(session.frame.$(cssId(dom, "iframe")).then((handle) => handle?.contentFrame()));
     if (fr) res.push({ sid, frame: fr });
   }
   return res;
@@ -79,7 +79,7 @@ async function framesOf(f: Frame, ids: { sid: string; dom: string }[]): Promise<
 
 /** Frames of HTML viewers inside the Web GUI frame, with the viewer's scripting id. */
 export async function viewerFrames(session: WebGuiSession): Promise<{ sid: string; frame: Frame }[]> {
-  return framesOf(session.frame, await evalLs(session, extractViewerIds, undefined));
+  return framesOf(session, await evalLs(session, extractViewerIds, undefined));
 }
 
 /** Lines for Web GUI's own dialogs, with what the agent can do about them. */
@@ -118,9 +118,9 @@ const BEFORE_ACT = `(() => {
  * tab is not on the logoff page.
  */
 export async function checkBeforeAct(session: WebGuiSession): Promise<void> {
-  const before = await session.frame
+  const before = await session
     .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string; connection?: string }>(BEFORE_ACT)
-    .catch(() => ({ ended: "", logon: false, screen: false, program: "", title: "", connection: "" }));
+    .catch(unlessFrozen({ ended: "", logon: false, screen: false, program: "", title: "", connection: "" }));
   // A session that has ended takes nothing more: said at once, not after a wait.
   if (before.ended) throw new ActionError(endedText(before.ended));
   // The connection to SAP dropped: no click goes through until the tab is reloaded. Said at once, not after a 10 s timeout.
@@ -142,9 +142,9 @@ export async function loggedOff(session: WebGuiSession): Promise<boolean> {
   const page = session.page;
   if (page.isClosed()) return true;
   // A screen of Web GUI, in any frame (also one embedded in the Fiori launchpad without a command field), is not the logoff page.
-  for (const f of page.frames()) if ((await f.locator("#ToolbarOkCode, [lsdata], [data-ls]").count().catch(() => 0)) > 0) return false;
-  const title = await page.title().catch(() => "");
-  const body = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+  for (const f of page.frames()) if ((await session.answer(f.locator("#ToolbarOkCode, [lsdata], [data-ls]").count(), f).catch(() => 0)) > 0) return false;
+  const title = await session.answer(page.title(), page.mainFrame()).catch(() => "");
+  const body = await session.answer(page.evaluate(() => document.body?.innerText ?? ""), page.mainFrame()).catch(() => "");
   return /log\s*off|logged off|abgemeldet|déconnecté|desconectado/i.test(`${title} ${body}`);
 }
 
@@ -190,7 +190,7 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
   // The focus is inside an HTML viewer: ask that frame. What cannot be read counts as a button.
   const viewer = (await viewerFrames(session).catch(() => [])).find((v) => v.sid === fc.sid);
   const unread: ReturnType<typeof viewerFocus> = { pressable: true, text: "", inner: true };
-  const inner = viewer ? await viewer.frame.evaluate(viewerFocus).catch(() => unread) : unread;
+  const inner = viewer ? await session.answer(viewer.frame.evaluate(viewerFocus), viewer.frame).catch(() => unread) : unread;
   if (!inner) return { sid: fc.sid, type: "html", pressable: false, text: "" };
   return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text };
 }
@@ -216,6 +216,29 @@ export function idLabels(view: string): Map<string, string> {
     if (name) out.set(id, name.length > 40 ? `${name.slice(0, 40)}...` : name);
   }
   return out;
+}
+
+/**
+ * The ids of the view closest to `ident`, for the answer to an id that names nothing, as the compact view names them:
+ * of the window in front only, since a popup covers the windows behind it and a control there would be refused next
+ * (field test MM60: wnd[1]/tbar[0]/btn[12] got wnd[0]'s Cancel). A tab written as its strip and a tail that fits no
+ * tab (`tabsX\09`): the strip's tabs, with their titles.
+ */
+export function closestTo(view: string, ident: string, n = 3): string[] {
+  const ids = viewIds(view);
+  const short = shortIds(ids);
+  const labels = idLabels(view);
+  const named = (id: string) => short.get(id) ?? id;
+  const tabs = stripTabs(ids, ident);
+  if (tabs.length) return tabs.slice(0, 8).map((t) => `${named(t)}${labels.get(t) ? ` (${labels.get(t)})` : ""}`);
+  const wnd = (id: string) => Number(/^wnd\[(\d+)\]/.exec(id)?.[1] ?? 0);
+  const top = Math.max(0, ...ids.map(wnd));
+  const front = ids.filter((id) => wnd(id) === top);
+  const shown = (id: string) => `${named(id)}${labels.get(id) ? ` (${labels.get(id)})` : ""}`;
+  const close = closestIds(front.map(named), ident, n, true, new Map(front.flatMap((id) => (labels.has(id) ? [[named(id), labels.get(id) as string]] : []))), 0.5);
+  // A numbered button of a popup that has none (SAP GUI's wnd[1]/tbar[0]/btn[0] on a value help): the popup's buttons.
+  if (close.length || top === 0 || !/(^|\/)btn\[\d+\]$/.test(ident.trim())) return close;
+  return front.filter((id) => kindIn(view, id) === "button").slice(0, 6).map(shown);
 }
 
 /** What kind of control a line of the view says `sid` is ("grid", "table", "tree", "list", "field" ...), "" when the view has no such line. */
@@ -408,7 +431,7 @@ const GREYED_MENU = '(greyed): SAP does not offer it on this screen';
  * 200 lines.
  */
 export async function menuLines(session: WebGuiSession, under?: string): Promise<string> {
-  const menus = await session.frame.evaluate(extractMenus);
+  const menus = await session.evaluate(extractMenus);
   if (!menus.length) return "mbar  menubar  (this screen has no menu bar the server can read)";
   const path = (sid: string) => (sid.match(/menu\[(\d+)\]/g) ?? []).map((x) => Number(x.slice(5, -1)));
   const sorted = [...menus].sort((a, b) => {
@@ -544,7 +567,7 @@ async function systemFromCookie(f: Frame): Promise<string> {
 async function read(session: WebGuiSession, ended: boolean, gridRows?: number): Promise<ScreenRead> {
   const f = session.frame;
   const script = gridRows !== undefined && gridRows > MAX_GRID_ROWS ? snapshotScript(ended, gridRows) : ended ? SNAPSHOT_UNLESS_ENDED : SNAPSHOT;
-  const s = await f.evaluate<Snapshot>(script);
+  const s = await session.evaluate<Snapshot>(script);
   if (s.ended) return { text: "", ended: s.ended, facts: undefined, locked: undefined };
   const facts = s.facts;
   if (facts?.logon) {
@@ -563,7 +586,7 @@ async function read(session: WebGuiSession, ended: boolean, gridRows?: number): 
   out.push(...clientPopupLines(s.popups));
   // The viewers' frames are found only for a screen that has one.
   const hasViewer = r.windows.some((w) => w.lines.some((l) => l.endsWith("  html-viewer")));
-  const viewers = hasViewer ? await framesOf(f, s.viewers).catch(() => []) : [];
+  const viewers = hasViewer ? await framesOf(session, s.viewers).catch(() => []) : [];
   for (const w of r.windows) {
     out.push(`WINDOW ${w.id}  "${w.title}"`);
     // S/4HANA's button names carry screen-reader noise and "((Ctrl+F2))" (labels.ts); labels drawn apart from their field go into its line (field-labels.ts).
@@ -573,7 +596,7 @@ async function read(session: WebGuiSession, ended: boolean, gridRows?: number): 
         const v = viewers.find((x) => l.startsWith(`${x.sid}  `));
         if (v) {
           // The text the viewer shows, then its controls.
-          const r = await readViewer(v.frame);
+          const r = await readViewer(session, v.frame);
           out.push(...r.text);
           for (const x of r.lines) out.push(`${v.sid}/${x}`);
         }
@@ -600,6 +623,6 @@ const GUARD_FOCUS = guardScript(true);
 
 /** The menu entries, and the focused control when `focus`: what the guard reads besides the view. */
 export async function guardFacts(session: WebGuiSession, focus: boolean): Promise<{ menus: MenuEntry[]; focus: FocusFacts | undefined }> {
-  const r = await session.frame.evaluate<{ menus: MenuEntry[]; focus: FocusedControl | null }>(focus ? GUARD_FOCUS : GUARD);
+  const r = await session.evaluate<{ menus: MenuEntry[]; focus: FocusedControl | null }>(focus ? GUARD_FOCUS : GUARD);
   return { menus: r.menus, focus: focus ? await focusOf(session, r.focus) : undefined };
 }

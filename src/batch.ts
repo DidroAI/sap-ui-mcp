@@ -33,7 +33,7 @@
  *
  * This file is the part without a session: reading the batch, and the rules.
  */
-import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
+import { emptyOkcode, LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind, sameTransaction } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
@@ -50,7 +50,10 @@ export const MAX_WARNINGS = 3;
 /** An Enter: the key a warning is accepted with. */
 export const isEnter = (a: { do: string; key?: unknown }): boolean => a.do === "key" && (a.key === 0 || a.key === "Enter");
 
-/** The most actions one call runs. */
+/**
+ * The most actions one call runs. A longer list is read and checked whole (parseBatch, batch-runner.ts batchRefusal);
+ * its first MAX_BATCH entries run, and the answer names the rest to send next (batch-runner.ts runBatch).
+ */
 export const MAX_BATCH = 20;
 
 /** What a step says the screen is like after it. */
@@ -153,26 +156,32 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  * Any step that is not a valid action refuses the whole batch: nothing runs.
  * An empty list is no steps: the server answers with the screen.
  *
- * Two habits of agents are taken as meant rather than refused:
+ * Habits of agents taken as meant rather than refused:
  * - `{"do":"look"}` asks for the screen after the action before it (`show`);
  *   with "id", "rows", "cols" or "full" it is a read step (`read`): what
  *   sap_look with them answers (bench 2026-12-04: 360 such steps were sent,
  *   and each cost the agent a sap_look of its own);
+ * - an okcode with no command ({"do":"okcode","id":"","key":""}) and only looks after it sends nothing: the
+ *   looks answer (`emptyOkcodes` lists it);
  * - a bare Enter right after an okcode (read steps between do not count; "show" moves to the okcode)
  *   does not run: the okcode already submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
  *   document. The okcode's line says it was skipped.
+ *
+ * `first`: the number of the first entry. 0 when the server put a step of its own before the agent's list (a top-level
+ * "okcode" beside "actions"), so that the numbers of the answer are the agent's.
  */
-export function parseBatch(input: unknown): BatchStep[] {
+export function parseBatch(input: unknown, first = 1): BatchStep[] & { emptyOkcodes?: number[] } {
   if (!Array.isArray(input)) throw new ActionError('"actions" is a list of actions, e.g. [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}].');
-  if (input.length > MAX_BATCH) throw new ActionError(`"actions" takes ${MAX_BATCH} actions at most (got ${input.length}): send the actions of one screen, then go on from the answer.`);
-  const steps: BatchStep[] = [];
+  const steps: BatchStep[] & { emptyOkcodes?: number[] } = [];
+  /** The numbers of okcodes with no command that were not sent (emptyOkcode). */
+  const skipped: number[] = [];
   /** The last action (not a read): a bare look shows the screen after it. */
   let lastAct: BatchStep | undefined;
   /** An okcode with only read steps after it: a bare Enter now comes right after it. */
   let okcode: BatchStep | undefined;
   for (const [i, raw] of input.entries()) {
-    const n = i + 1;
+    const n = i + first;
     if (isLook(raw)) {
       const read = readArgsOf(raw);
       if (read) {
@@ -189,6 +198,11 @@ export function parseBatch(input: unknown): BatchStep[] {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) step = { n, action: normalizeAction(raw), show: false, unseen: false };
       else {
         const { expect, show, unseen, ...rest } = raw as Record<string, unknown>;
+        // An okcode with no command and only looks after it: nothing to send, the looks answer (emptyOkcode).
+        if (emptyOkcode(rest) && input.slice(i + 1).every(isLook)) {
+          skipped.push(n);
+          continue;
+        }
         // [focus X, f4]: value help on X, the field just focused (0.8.3 release check: 5 failed calls).
         const focused = lastAct?.action.do === "focus" && typeof lastAct.action.id === "string" ? lastAct.action.id : undefined;
         if (focused && typeof rest.do === "string" && rest.do.trim().toLowerCase() === "f4" && (typeof rest.id !== "string" || !rest.id.trim())) rest.id = focused;
@@ -199,7 +213,7 @@ export function parseBatch(input: unknown): BatchStep[] {
         step = { n, action, ...(e ? { expect: e } : {}), show: show === true, unseen: unseen === true };
       }
     } catch (e) {
-      if (e instanceof ActionError) throw new ActionError(`Action ${n} of ${input.length}: ${e.message}\nNothing ran.`);
+      if (e instanceof ActionError) throw new ActionError(`Action ${n} of ${input.length + first - 1}: ${e.message}\nNothing ran.`);
       throw e;
     }
     // Reads between change nothing: [okcode, look id, Enter] submits twice as [okcode, Enter] does (VF01).
@@ -213,6 +227,7 @@ export function parseBatch(input: unknown): BatchStep[] {
     lastAct = step;
     okcode = step.action.do === "okcode" ? step : undefined;
   }
+  if (skipped.length) steps.emptyOkcodes = skipped;
   return steps;
 }
 
@@ -233,8 +248,9 @@ export const lostAnswer = (view: string): boolean => /^NOTE SAP's answer to the 
 const popups = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id));
 const number = (s: string | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "");
 const same = (a: string | undefined, b: string | undefined) => (a ?? "").trim().toUpperCase() === (b ?? "").trim().toUpperCase();
-/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")". */
-export const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
+/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")"; in the launchpad's Web GUI frame, "ME22N in PurchaseOrder-display, ...". */
+export const where = (s: ParsedScreen) =>
+  [s.frameTransaction ? `${s.frameTransaction}${s.transaction ? ` in ${s.transaction}` : ""}` : s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
 
 /**
  * Actions that type or mark and send nothing to SAP on SAP GUI: the status
@@ -249,9 +265,14 @@ function statusMet(s: ParsedScreen, want: string): boolean {
   return s.status.text.toLowerCase().includes(want.toLowerCase());
 }
 
-/** Did the step lead to another screen? With a popup open the header names the popup's screen, so the main window's title is compared. */
+/**
+ * Did the step lead to another screen? With a popup open the header names the popup's screen, so the main window's title is compared.
+ * In the launchpad's Web GUI frame the intent stays while the frame's transaction changes, and a change and a display
+ * transaction share program and screen (ME22N and ME23N: SAPLMEGUI 0014): the frame's transaction is compared too.
+ */
 function moved(before: ParsedScreen, after: ParsedScreen): boolean {
   if ((before.transaction || after.transaction) && !same(before.transaction, after.transaction)) return true;
+  if ((before.frameTransaction || after.frameTransaction) && !same(before.frameTransaction, after.frameTransaction)) return true;
   const pb = popups(before).length;
   const pa = popups(after).length;
   if (pb === 0 && pa === 0) return !same(before.program, after.program) || number(before.screen) !== number(after.screen);
@@ -374,7 +395,10 @@ export function stopAfter(action: NormalizedAction, before: ParsedScreen, after:
   const unmet: string[] = [];
   if (expect.screen !== undefined && expect.screen !== ANY && number(expect.screen) !== number(after.screen)) unmet.push(`screen ${expect.screen} (it is ${after.screen ?? "unknown"})`);
   // SAP Easy Access is SMEN on one surface and SESSION_MANAGER on another (S/4): the home screens are one (sameTransaction).
-  if (expect.transaction !== undefined && expect.transaction !== ANY && !sameTransaction(expect.transaction, after.transaction)) unmet.push(`transaction ${expect.transaction} (it is ${after.transaction ?? "unknown"})`);
+  // In the launchpad's Web GUI frame, the frame's transaction too (FB03 typed in SalesOrder-display, M5 2026-12-22).
+  const inFrame = after.frameTransaction !== undefined && sameTransaction(expect.transaction ?? "", after.frameTransaction);
+  if (expect.transaction !== undefined && expect.transaction !== ANY && !sameTransaction(expect.transaction, after.transaction) && !inFrame)
+    unmet.push(`transaction ${expect.transaction} (it is ${after.frameTransaction ?? after.transaction ?? "unknown"})`);
   if (expect.title !== undefined && expect.title !== ANY && !(after.title ?? "").toLowerCase().includes(expect.title.toLowerCase())) unmet.push(`a title with "${expect.title}" (it is "${after.title ?? ""}")`);
   if (expect.status !== undefined && !statusMet(after, expect.status)) unmet.push(`status ${expect.status} (${st ? `it is ${st.type ? `${st.type}: ` : ""}${st.text}` : "the status bar is empty"})`);
   if (expect.popup === true && !opened) unmet.push("a popup (none opened)");
@@ -531,6 +555,19 @@ export class NotRun extends ActionError {
     readonly view: string,
   ) {
     super(message);
+  }
+}
+
+/**
+ * An action judged on a read taken before it (Driver.recall) that the read right before the act did not confirm.
+ * Nothing was sent and nothing is recorded. The screen is not that read any more: the action is judged again on a new
+ * read (server.ts run, batch-runner.ts). Or the screen could not be read (`failed`: why): that is the answer, as when
+ * the judge's own read fails, and SAP GUI is not waited for a second time. Never an answer itself.
+ */
+export class JudgeAgain extends Error {
+  override name = "JudgeAgain";
+  constructor(readonly failed?: unknown) {
+    super("the action is judged again");
   }
 }
 

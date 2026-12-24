@@ -3,7 +3,7 @@
  * replay; secrets masked; the write setting and version on each entry; `ledger` and `ledger --writes` to read it.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { asJudged, policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import type { Action, Assessment, Driver } from "../../src/core/types.js";
-import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, refusedOn } from "../../src/ledger.js";
+import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, NO_ANSWER, refusedOn } from "../../src/ledger.js";
 import { replayCommand } from "../../src/record/cli.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { configFor } from "../../src/runner/config.js";
@@ -126,6 +126,75 @@ describe("Ledger.watch", () => {
     await registry.closeAll();
     expect((await entries()).map((e) => e.action.value)).toEqual(["/nZA03", "/n"]);
   });
+
+  // SAP-46 T: `test` exits once its run is over; a reset cut off by the test's timeout was still sending.
+  // An entry written at the exit has the time the action was sent: in that day's file, listed in its place by `ledger`.
+  test("when the process exits, each entry not written yet is written: not answered as sent, at the time sent; not read after as ran; none twice", async () => {
+    const dir = await tmp("sap-ledger-exit-");
+    const src = (p: string) => JSON.stringify(join(import.meta.dir, "../..", p));
+    const script = join(dir, "exit.ts");
+    await writeFile(
+      script,
+      `import { Ledger } from ${src("src/ledger.ts")};
+import { Registry } from ${src("src/core/registry.ts")};
+import { policyFromEnv } from ${src("src/core/guard.ts")};
+import { FakeSap } from ${src("test/helpers/record-fakes.ts")};
+class Hangs extends FakeSap {
+  driver() {
+    const d = super.driver();
+    const act = d.act.bind(d);
+    d.act = async (a) => (a.do === "key" ? new Promise<string>(() => {}) : act(a));
+    return d;
+  }
+}
+let clock = Date.parse("2026-12-22T23:59:59.000Z");
+const ledger = new Ledger(${JSON.stringify(join(dir, "ledger"))}, "sdk", () => new Date(clock));
+const open = async (s: FakeSap) => (await new Registry([s], policyFromEnv({}), (d) => ledger.watch(d)).session()).driver;
+const read = await open(new FakeSap());
+await read.act({ do: "okcode", value: "/nZA03" });
+await read.look({ compact: true });
+const hangs = await open(new Hangs());
+clock = Date.parse("2026-12-22T23:59:59.200Z");
+void hangs.act({ do: "key", key: 0 });
+clock = Date.parse("2026-12-22T23:59:59.500Z");
+await read.act({ do: "okcode", value: "/nZA01" });
+await read.look({ compact: true });
+clock = Date.parse("2026-12-23T00:00:01.000Z");
+await read.act({ do: "okcode", value: "/nZA02" });
+await new Promise((r) => setTimeout(r, 20));
+process.exit(0);
+`,
+    );
+    const r = Bun.spawnSync([process.execPath, script], { cwd: dir, env: { ...process.env, SAP_PASSWORD: "", SAP_LEDGER: "on" }, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    expect(r.exitCode).toBe(0);
+    const read = async (day: string) =>
+      (await readFile(join(dir, "ledger", `${day}.jsonl`), "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as LedgerEntry);
+    expect((await readdir(join(dir, "ledger"))).sort()).toEqual(["2026-12-22.jsonl", "2026-12-23.jsonl"]);
+    const sentDay = await read("2026-12-22");
+    // Written in this order: the sent one last, at the exit.
+    expect(sentDay.map((x) => [x.outcome, x.action.value ?? x.action.key, x.at.slice(11)])).toEqual([
+      ["ran", "/nZA03", "23:59:59.000Z"],
+      ["ran", "/nZA01", "23:59:59.500Z"],
+      ["sent", 0, "23:59:59.200Z"],
+    ]);
+    expect((await read("2026-12-23")).map((x) => [x.outcome, x.action.value])).toEqual([["ran", "/nZA02"]]);
+    const sent = sentDay[2] as LedgerEntry;
+    expect(sent.note).toBe(NO_ANSWER);
+    expect(sent.ms).toBeUndefined();
+    // Not rated, and SAP may have run it: `ledger --writes` keeps it.
+    expect(mayHaveWritten(sent)).toBe(true);
+    expect(ledgerLine(sent)).toContain(`sent     ABA/800 SMEN  key 0 (not rated)  → ${NO_ANSWER}`);
+    // `ledger` lists the day by time, as sent.
+    for (const args of [[], ["--json"]]) {
+      const out: string[] = [];
+      await ledgerCommand(["--day", "2026-12-22", ...args], { SAP_LEDGER_DIR: join(dir, "ledger") }, (l) => out.push(l));
+      expect(out.map((l) => (args.length ? (JSON.parse(l) as LedgerEntry).at.slice(11, 23) : l.slice(11, 19)))).toEqual(args.length ? ["23:59:59.000", "23:59:59.200", "23:59:59.500"] : ["23:59:59", "23:59:59", "23:59:59"]);
+      expect(out.map((l) => /key"?:? ?0|nZA0\d/.exec(l)?.[0]?.replace(/\W+/, " "))).toEqual(["nZA03", "key 0", "nZA01"]);
+    }
+  }, 30_000);
 
   test("a driver is watched once, however often it is handed over", async () => {
     const { ledger, entries } = await ledgerIn();
@@ -655,6 +724,36 @@ describe("the write setting in the ledger", () => {
       const out: string[] = [];
       await ledgerCommand(["--day", DAY, "--writes"], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
       expect(out).toEqual([`No action that may have written on ${DAY}.`]);
+    });
+
+    test("a person's step that may have written is listed, marked person (a Save by hand); one rated read (a tree folder opened by hand) is not", async () => {
+      const tree = "wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell/shellcont[0]/shell";
+      const person = { via: "person" as const, write: "off" as const, version: "0.8.4", session: "s", surface: "webgui", system: "S4H", client: "300", transaction: "SMEN" };
+      const folder: LedgerEntry[] = [
+        { ...person, at: `${DAY}T10:00:06.000Z`, outcome: "ran", action: { do: "tree", id: tree, node: "0000000013", how: "expand" }, risk: "read" },
+        { ...person, at: `${DAY}T10:00:07.000Z`, outcome: "ran", action: { do: "tree", id: tree, node: "0000000013", how: "collapse" }, risk: "read" },
+      ];
+      const save: LedgerEntry = { ...person, at: `${DAY}T10:00:08.000Z`, transaction: "VA01", outcome: "ran", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Standard Order 12345 has been saved" } };
+      // A click the recorder could not map: it cannot tell what it did, so it may have written.
+      const unmapped: LedgerEntry = { ...person, at: `${DAY}T10:00:09.000Z`, outcome: "ran", action: { do: "by hand", value: `action/8/${tree}` }, risk: "commit" };
+      const run = async (lines: LedgerEntry[], ...args: string[]) => {
+        const dir = await tmp("sap-ledger-writes-");
+        await Bun.write(join(dir, `${DAY}.jsonl`), `${lines.map((e) => JSON.stringify(e)).join("\n")}\n`);
+        const out: string[] = [];
+        await ledgerCommand(["--day", DAY, "--writes", ...args], { SAP_LEDGER_DIR: dir }, (l) => out.push(l));
+        return out;
+      };
+      const writes = await run([...entries, ...folder, save, unmapped]);
+      expect(writes.map((l) => l.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05", "10:00:08", "10:00:09"]);
+      expect(writes[3]).toBe(`${DAY} 10:00:08  ran      S4H/300 VA01  key 11 (may write)  → S: Standard Order 12345 has been saved  · person, writes off`);
+      expect(writes[4]).toContain(`by hand "action/8/${tree}" (may write)`);
+      expect(writes.join("\n")).not.toContain("tree ");
+      const json = await run([...entries, ...folder, save, unmapped], "--json");
+      expect(json.map((l) => (JSON.parse(l) as LedgerEntry).at.slice(11, 19))).toEqual(["10:00:02", "10:00:03", "10:00:05", "10:00:08", "10:00:09"]);
+      // Two-way: a day with only the person's Save lists it, as text and as JSON; with only the folders, none.
+      expect(await run([...folder, save])).toEqual(writes.slice(3, 4));
+      expect((await run([...folder, save], "--json")).map((l) => JSON.parse(l) as LedgerEntry)).toEqual([save]);
+      expect(await run(folder)).toEqual([`No action that may have written on ${DAY}.`]);
     });
 
     test("writes off through the server: --writes lists no save, the refused one stays in the plain listing", async () => {

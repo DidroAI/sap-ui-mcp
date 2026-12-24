@@ -208,7 +208,7 @@ function watchOf(page: Page, dir: string): Watch {
 export async function watchFiles(session: WebGuiSession, env: Env = process.env): Promise<void> {
   const w = watchOf(session.page, downloadDir(env));
   if (w.seen) return;
-  const now = await session.frame.evaluate(listStoredFiles).catch(() => undefined);
+  const now = await session.evaluate(listStoredFiles).catch(() => undefined);
   if (now) w.seen = new Map(now.map((f) => [`${f.db}|${f.path}`, stamp(f)]));
 }
 
@@ -233,7 +233,7 @@ export async function collectFiles(session: WebGuiSession, env: Env = process.en
       else lines.push(saved.line);
     });
   }
-  const now = await session.frame.evaluate(listStoredFiles).catch(() => undefined);
+  const now = await session.evaluate(listStoredFiles).catch(() => undefined);
   if (now) {
     const before = w.seen;
     w.seen = new Map(now.map((f) => [`${f.db}|${f.path}`, stamp(f)]));
@@ -250,7 +250,7 @@ export async function collectFiles(session: WebGuiSession, env: Env = process.en
       }
       try {
         if (!resolve(join(dir, name)).startsWith(resolve(dir) + sep)) throw new Error("its name leads outside the download directory");
-        const got = await session.frame.evaluate(readStoredFile, { db: f.db, blobId: f.blobId, max: MAX_FILE_BYTES });
+        const got = await session.evaluate(readStoredFile, { db: f.db, blobId: f.blobId, max: MAX_FILE_BYTES });
         if ("error" in got) throw new Error(got.error);
         await mkdir(dir, { recursive: true });
         const target = freeTarget(dir, name);

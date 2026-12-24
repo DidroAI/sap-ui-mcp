@@ -92,7 +92,7 @@ export async function cellIntoView(session: WebGuiSession, id: string): Promise<
   for (let i = 0; i < 4; i++) {
     const found = await locate(session, id).catch(() => undefined);
     if (!found || !isTableCell(found.c.sid)) break;
-    const dx = await found.loc.evaluate(cellShift).catch(() => 0);
+    const dx = await session.answer(found.loc.evaluate(cellShift)).catch(() => 0);
     if (!dx) break;
     const r = await scrollTo(session, parentId(found.c.sid), dx < 0 ? "left" : "right", Math.abs(dx)).catch(() => "");
     if (typeof r === "string" || r.first === r.from) break;
@@ -112,8 +112,8 @@ export async function cellIntoView(session: WebGuiSession, id: string): Promise<
 export async function tableIntoView(session: WebGuiSession, sid: string, row = 0): Promise<boolean> {
   const found = await locate(session, sid).catch(() => undefined);
   if (found?.c.type !== "GuiTableControl") return false;
-  return found.loc
-    .evaluate((el, k) => {
+  return session
+    .answer(found.loc.evaluate((el, k) => {
       const cellRow = new RegExp(`\\[\\d+,${k}\\]'`);
       const cell = Array.from(el.querySelectorAll("[data-ls],[lsdata]")).find((c) => cellRow.test(c.getAttribute("data-ls") ?? c.getAttribute("lsdata") ?? ""));
       const target = cell?.closest("tr") ?? cell ?? el;
@@ -121,7 +121,7 @@ export async function tableIntoView(session: WebGuiSession, sid: string, row = 0
       if (before.top >= 0 && before.bottom <= innerHeight) return false;
       target.scrollIntoView({ block: "start", inline: "nearest" });
       return Math.abs(target.getBoundingClientRect().top - before.top) > 1;
-    }, Math.max(0, row))
+    }, Math.max(0, row)))
     .catch(() => false);
 }
 
@@ -263,16 +263,16 @@ export function othersSelected(view: string, sid: string, row: number): number[]
 }
 
 /** The visible entries of an open list, as key and text. */
-async function listed(items: Locator): Promise<{ key: string; text: string }[]> {
+async function listed(session: WebGuiSession, items: Locator): Promise<{ key: string; text: string }[]> {
   // One round trip for the whole list (two per entry before).
   // The key as comboEntries reads it: data-itemkey, else lsdata key 3 or 1.
-  const raw = await items.evaluateAll((els) =>
+  const raw = await session.answer(items.evaluateAll((els) =>
     els.map((e) => {
       const ls = e.getAttribute("data-ls") ?? e.getAttribute("lsdata") ?? "";
       const k = (n: number) => (new RegExp(`[{,]${n}:'((?:[^'\\\\]|\\\\.)*)'`).exec(ls)?.[1] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
       return { key: e.getAttribute("data-itemkey") ?? (k(3) || k(1)), text: (e as HTMLElement).innerText ?? "" };
     }),
-  );
+  ));
   return raw.map((e) => ({ key: e.key, text: clean(e.text) }));
 }
 
@@ -285,9 +285,9 @@ export async function entriesOf(session: WebGuiSession, sid: string): Promise<{ 
   await loc.click();
   // Not tuned: the time the list takes to open.
   await session.page.waitForTimeout(session.uiWait(400));
-  const out = await listed(session.frame.locator("[ct='LIB_I'],[role='option']").filter({ visible: true }));
+  const out = await listed(session, session.frame.locator("[ct='LIB_I'],[role='option']").filter({ visible: true }));
   // Escape closes the open list; with no list open it would be Cancel (F12), so it is sent only to a list.
-  if (out.length > 0) await session.page.keyboard.press("Escape");
+  if (out.length > 0) await session.pressKey("Escape");
   await session.page.waitForTimeout(session.uiWait(150));
   return out;
 }
@@ -299,15 +299,15 @@ async function comboShown(loc: Locator): Promise<string> {
 }
 
 /** The key of the entry a dropdown holds, as the server drew it (ECC: lsdata key 3; S/4HANA 2025: key 4, key 3 names the field): "" when it cannot be read. */
-async function comboKey(loc: Locator): Promise<string> {
-  return loc
-    .evaluate((e) => {
+async function comboKey(session: WebGuiSession, loc: Locator): Promise<string> {
+  return session
+    .answer(loc.evaluate((e) => {
       const ls = e.getAttribute("data-ls") ?? "";
       const k = (n: number) => (new RegExp(`[{,]${n}:'((?:[^'\\\\]|\\\\.)*)'`).exec(ls)?.[1] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
       const k3 = k(3);
       // S/4HANA: key 3 names the field (VBAK-LIFSKSAPMV45A) or the list box the input controls (PA_LANGURSICFTREE_ei).
       return /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && e.getAttribute("aria-controls") === k3) ? k(4) : k3;
-    })
+    }))
     .catch(() => "");
 }
 
@@ -338,15 +338,15 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
   const page = session.page;
   const f = session.frame;
   // This dropdown's own list box (ECC: lsdata key 2; S/4HANA 2025: aria-controls): other dropdowns' lists stay out.
-  const listId = await loc
-    .evaluate((e) => {
+  const listId = await session
+    .answer(loc.evaluate((e) => {
       const ls = e.getAttribute("data-ls") ?? "";
       const k3 = /[{,]3:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
       const controls = e.getAttribute("aria-controls");
       if ((/^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && controls === k3)) && controls) return controls;
       const k2 = /[{,]2:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
       return k2.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1") || e.getAttribute("aria-controls") || "";
-    })
+    }))
     .catch(() => "");
   const items = (listId ? f.locator(cssId(listId)).locator("[ct='LIB_I'],[role='option']") : f.locator("[ct='LIB_I'],[role='option']")).filter({ visible: true });
   const before = await comboShown(loc);
@@ -355,21 +355,21 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
   await page.waitForTimeout(session.uiWait(300));
   // Some lists open from the arrow next to the field (a field without an id has none to find: no click waited for).
   const own = await loc.getAttribute("id").catch(() => null);
-  if (own && !(await items.count())) {
+  if (own && !(await session.answer(items.count()))) {
     await f.locator(cssId(`${own}-btn`)).first().click({ timeout: 3000 }).catch(() => {});
     await page.waitForTimeout(session.uiWait(300));
   }
-  const entries = await listed(items);
+  const entries = await listed(session, items);
   const idx = entries.length ? entryIndex(c.sid, entries, wanted) : -1;
   if (typeof idx === "string" || idx < 0) {
     // Escape closes the open list; with no list open it would be Cancel (F12).
-    if (entries.length > 0) await page.keyboard.press("Escape");
+    if (entries.length > 0) await session.pressKey("Escape");
     throw new ActionError(typeof idx === "string" ? idx : `the list of ${c.sid} did not open, so nothing was chosen. Look at the screen.`);
   }
   const chosen = clean(await items.nth(idx).innerText());
   const key = entries[idx]?.key ?? "";
   // Entries may share a text (VF01 on S/4HANA: G2 and JGL are both "Credit Memo"): "already chosen" only for the same key.
-  const beforeKey = await comboKey(loc);
+  const beforeKey = await comboKey(session, loc);
   await session.roundtrip(() => items.nth(idx).click(), 800);
   // The answer says what the dropdown shows now, not what was asked for (the screen may have been drawn again).
   const again = await locate(session, c.sid).catch(() => undefined);
@@ -377,8 +377,8 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
   // The entry chosen, by its key, for the reader (page.ts) until SAP draws the dropdown again: its text alone may name two.
   const mark = async () => {
     if (again && after)
-      await again.loc
-        .evaluate(
+      await session
+        .answer(again.loc.evaluate(
           (e, a) => {
             e.setAttribute("data-sapui-chosen", a.key);
             e.setAttribute("data-sapui-text", a.after);
@@ -397,11 +397,11 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
             for (const [t, ev] of on) t.addEventListener(ev, drop, true);
           },
           { key, after },
-        )
+        ))
         .catch(() => {});
   };
   // SAP may show the chosen entry under another text (a role taken up shows as "Customer (New)"): the key says which entry it is.
-  if (after && after !== chosen && key && again && (await comboKey(again.loc)) === key) return `${c.sid} = ${key} ${after} (chosen as "${chosen}"; SAP shows it as "${after}")`;
+  if (after && after !== chosen && key && again && (await comboKey(session, again.loc)) === key) return `${c.sid} = ${key} ${after} (chosen as "${chosen}"; SAP shows it as "${after}")`;
   // The list may show an entry by its key alone ("F2") and the field by key and text ("F2 Invoice"), or the other
   // way round: the entry is in the field when one starts with the other at a word's end.
   const same = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);

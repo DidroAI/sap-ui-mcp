@@ -10,7 +10,8 @@
  *   select   a tab or roadmap step by "value", a radio button, a row of a table or tree by "row"
  *   set      a field: typed, then Tab, which is when Web Dynpro takes the value (no Enter)
  *   check    a checkbox, "value" true (default) or false
- *   combo    a dropdown entry by its text or key; without one, lists the entries
+ *   combo    a dropdown entry by its text or key; without one, lists the entries (f4, and select with an entry, on a
+ *            dropdown are its combo)
  *   f4       the value help of a field (F4 in it)
  *   tree     a tree's row by "row": "how" expand (default), collapse or select
  *   scroll   a table or tree, "to" a row (from 0), next, prev, first or last
@@ -21,9 +22,10 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
-import { hotkeyPress, menuEntry } from "./assess.js";
+import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
+import { dropdownAsCombo, hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
-import { wdaIdle, wdaMark, wdaPageWaits } from "./idle.js";
+import { wdaAnswer, wdaAnswerLeft, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
 import { wdaFind } from "./view.js";
 
@@ -46,13 +48,76 @@ export interface WdaTarget {
   id: string;
 }
 
+/**
+ * The action running on each frame, for its answer when the tab stops answering (SAP-235): its label, whether the page
+ * was given input yet, what the frame had sent SAP then (wdaSentMark), and whether an input that ran out of its own
+ * time had reached the page (inputReached).
+ */
+const acting = new WeakMap<Frame, { label: string; given: boolean; sent: number; at: number; reached?: boolean }>();
+
+/**
+ * An input to the frame (a click, keys, text, the wheel), within wdaAnswerMs; never to a tab known not to answer. A
+ * click (`pointer`) Playwright gave up before it performed it (a control covered, a page held before it) gave nothing.
+ */
+function input<T>(frame: Frame, run: () => Promise<T>, pointer = false): Promise<T> {
+  const a = acting.get(frame);
+  const before = a?.given;
+  if (a && !a.given && frozenAt(frame.page()) === undefined) Object.assign(a, { given: true, sent: wdaSentMark(frame), at: Date.now() });
+  return wdaAnswer(frame, () =>
+    run().catch((e: unknown) => {
+      if (a && inputReached(e)) a.reached = true;
+      else if (a && pointer && !before && /Timeout \d+ms exceeded/.test(e instanceof Error ? e.message : "")) a.given = false;
+      throw e;
+    }),
+  );
+}
+
+/**
+ * Runs an action on a Web Dynpro frame with its answer true when the tab stops answering or takes the input late
+ * (SAP-235): what was sent, and that a step that may have saved is not to be sent again. Nothing is given to a tab known
+ * not to answer.
+ */
+export async function wdaActing(frame: Frame, action: Action, run: () => Promise<string>): Promise<string> {
+  const a: { label: string; given: boolean; sent: number; at: number; reached?: boolean } = { label: actionLabel(action), given: false, sent: 0, at: 0 };
+  acting.set(frame, a);
+  try {
+    await tabAnswers(frame.page(), frame);
+    const said = await run();
+    // An answer read from a tab that stopped answering meanwhile is not what SAP did.
+    notFrozen(frame.page());
+    return said;
+  } catch (e) {
+    if (e instanceof SentAnswer) throw e;
+    const sent = a.given && wdaSentSince(frame, a.sent);
+    let since = e instanceof TabFrozen ? e.since : frozenAt(frame.page());
+    // An input that failed as if nothing was sent, after a round trip of it left or on its own time limit: the page
+    // took it late, or holds its script on it now. Asked once, within what is left of the action's wait since the input.
+    // After a step that went (afterFirst), an input's failure comes without "so nothing was sent": "did not take the
+    // click (the typing, a key) in time", "did not reach the control" (a raw Playwright error before, review of #325).
+    const nothing = !(e instanceof ActionError) || /nothing was sent|did not take the (?:click|typing|key) in time|did not reach the control/.test(e.message);
+    const late = e instanceof ActionError ? /in time/.test(e.message) : /Timeout/.test(e instanceof Error ? e.message : String(e));
+    if (since === undefined && a.given && nothing && (sent || late)) {
+      since = await wdaBusy(frame, wdaAnswerLeft(frame, a.at)).then(
+        () => undefined,
+        (x: unknown) => (x instanceof TabFrozen ? x.since : undefined),
+      );
+      if (since === undefined && a.reached) throw new SentAnswer(sent ? takenLateText(a.label, false) : reachedLateText(a.label));
+    }
+    if (since !== undefined) throw new SentAnswer(frozenText(a.label, since, a.given, sent, false));
+    throw inputFailed(e, sent);
+  } finally {
+    if (acting.get(frame) === a) acting.delete(frame);
+  }
+}
+
 const quote = (s: string) => `"${s}"`;
 
 /** Marks a part of the control and returns what the page said; an ActionError that names the control when it cannot. */
 async function markPart(frame: Frame, t: WdaTarget, part: MarkPart, extra: { name?: string; row?: number } = {}): Promise<Marked> {
-  const r = await frame
-    .evaluate(markWda, { dom: t.c.dom, sid: t.c.sid, kind: t.c.kind, label: t.c.label, part, attr: ACT_ATTR, ...extra })
-    .catch((e: Error) => `the page did not answer (${e.message.split("\n")[0]?.slice(0, 80)}): look again`);
+  const r = await wdaAnswer(frame, () => frame.evaluate(markWda, { dom: t.c.dom, sid: t.c.sid, kind: t.c.kind, label: t.c.label, part, attr: ACT_ATTR, ...extra })).catch((e: Error) => {
+    if (e instanceof TabFrozen) throw e;
+    return `the page did not answer (${e.message.split("\n")[0]?.slice(0, 80)}): look again`;
+  });
   if (typeof r === "string") throw new ActionError(`${t.id}: ${r}.`);
   return r;
 }
@@ -64,8 +129,9 @@ async function click(frame: Frame): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
   try {
-    await loc.click(clickOptions(frame));
+    await input(frame, () => loc.click(clickOptions(frame)), true);
   } catch (e) {
+    if (e instanceof TabFrozen) throw e;
     throw new ActionError(clickFailed(e as Error));
   }
   return wdaIdle(frame, mark);
@@ -92,13 +158,32 @@ export function clickFailed(e: Error): string {
 }
 
 /**
- * The second step of an action that has sent its first (a menu or list opened): its failure says what was sent, not
- * "nothing was sent".
+ * An input Playwright could not give (a click, typing, a key) said in one line, as clickFailed says a click: not
+ * Playwright's call log (OE-wda-tm-fo-compare: "locator.click: Timeout 8000ms exceeded. Call log: ..." on a set). Any
+ * other error is returned as it is. `sent`: a request of the action went to SAP before it (wdaActing), so the answer
+ * does not say "nothing was sent" (review of #325: a click into the field made a round trip, then the typing timed out).
+ */
+export function inputFailed(e: unknown, sent = false): unknown {
+  if (!(e instanceof Error) || e instanceof ActionError) return e;
+  const msg = e.message ?? "";
+  if (!/Call log:|Timeout \d+ms exceeded|intercepts pointer events/.test(msg)) return e;
+  const typing = /^(?:locator\.|elementHandle\.)?(fill|type|press)\b/.exec(msg)?.[1];
+  const said = typing && !/intercepts pointer events/.test(msg) ? `The control did not take the ${typing === "press" ? "key" : "typing"} in time, so nothing was sent. Look again.` : clickFailed(e);
+  if (!sent) return new ActionError(said);
+  const before = "a request of this action had gone to SAP before";
+  return new ActionError(said.includes(", so nothing was sent.") ? said.replace(", so nothing was sent.", `; ${before}.`) : `${said} (${before}: look again before you send it again)`);
+}
+
+/**
+ * The second step of an action that has sent its first (a menu or list opened, a token removed): its failure says what
+ * was sent, not "nothing was sent". A raw Playwright error of the step is said in one line first (inputFailed): it
+ * passed through, and wdaActing then answered "so nothing was sent" without the first step (review of #325).
  */
 export async function afterFirst<T>(done: string, step: () => Promise<T>): Promise<T> {
   try {
     return await step();
-  } catch (e) {
+  } catch (raw) {
+    const e = inputFailed(raw);
     if (!(e instanceof ActionError)) throw e;
     throw new ActionError(`${done}, but then: ${e.message.replace(/,? so nothing was sent/, "")}`);
   }
@@ -114,7 +199,7 @@ export function tokenTexts(dom: string): string[] {
     .filter(Boolean);
 }
 
-const tokensOf = (frame: Frame, t: WdaTarget): Promise<string[]> => frame.evaluate(tokenTexts, t.c.dom).catch(() => [] as string[]);
+const tokensOf = (frame: Frame, t: WdaTarget): Promise<string[]> => wdaAnswer(frame, () => frame.evaluate(tokenTexts, t.c.dom)).catch(unlessFrozen([] as string[]));
 
 /** The tokens of `before` that are not in `after`, counted as a multiset: two "*" and one left is one "*" gone. */
 export function tokensGone(before: string[], after: string[]): string[] {
@@ -145,10 +230,10 @@ async function dropTokens(frame: Frame, t: WdaTarget, tokens: string[]): Promise
       await markPart(frame, t, "input");
       const mark = wdaMark(frame);
       const loc = marked(frame);
-      await loc.click(clickOptions(frame));
-      await loc.fill("", { timeout: clickMs(frame) });
-      await frame.page().keyboard.press("Backspace");
-      await frame.page().keyboard.press("Backspace");
+      await input(frame, () => loc.click(clickOptions(frame)));
+      await input(frame, () => loc.fill("", { timeout: clickMs(frame) }));
+      await input(frame, () => frame.page().keyboard.press("Backspace"));
+      await input(frame, () => frame.page().keyboard.press("Backspace"));
       await wdaIdle(frame, mark);
       return tokensOf(frame, t);
     });
@@ -175,9 +260,11 @@ function rowOf(a: Action): number | undefined {
 const greyed = (c: WdaControl) => c.states.includes("greyed out");
 
 /** Runs one action on the control it names, on a screen just read; the answer's first words say what was done. */
-export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Promise<string> {
+export async function wdaActOn(frame: Frame, page: WdaPage, sent: Action): Promise<string> {
   // Lightspeed's error page covers the app: a click would wait for its whole timeout and fail (SAP-157).
   if (page.error !== undefined) throw new ActionError(errorPageRefusal(page.error));
+  // f4, and select with an entry, on a dropdown: its combo, as the judge rated it (assess.ts dropdownAsCombo).
+  const action = dropdownAsCombo(sent, page);
   const t = wdaFind(page, String(action.id ?? ""));
   const { c, id } = t;
   const what = `${c.kind} ${id}`;
@@ -221,14 +308,10 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       const m = await markPart(frame, t, "input");
       if (m.readOnly || c.states.includes("read-only")) throw new ActionError(`${what} is read-only: it cannot be typed into.`);
       // Nothing is typed into a password field: its value would reach the ledger and the agent's history.
-      const password = await marked(frame)
-        .evaluate((e) => e instanceof HTMLInputElement && e.type === "password")
-        .catch(() => false);
+      const password = await wdaAnswer(frame, () => marked(frame).evaluate((e) => e instanceof HTMLInputElement && e.type === "password")).catch(unlessFrozen(false));
       if (password) throw new ActionError(`${id} is a password field: this server never types a password. Type it yourself.`);
       const raw = action.value == null ? "" : String(action.value);
-      const lines = await marked(frame)
-        .evaluate((e) => e.tagName === "TEXTAREA")
-        .catch(() => false);
+      const lines = await wdaAnswer(frame, () => marked(frame).evaluate((e) => e.tagName === "TEXTAREA")).catch(unlessFrozen(false));
       const single = oneLine(raw);
       const text = lines ? raw : single.text;
       // A token field (a search criterion: "*" became a token with Enter) holds its tokens beside its input: set
@@ -243,18 +326,28 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
         );
       const typed = async () => {
         const mark = wdaMark(frame);
+        const sent = wdaSentMark(frame);
         const loc = marked(frame);
-        await loc.click(clickOptions(frame));
-        await loc.fill(text, { timeout: clickMs(frame) });
-        // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action.
-        await loc.press("Tab", { timeout: clickMs(frame) }).catch(async () => frame.page().keyboard.press("Tab"));
+        await input(frame, () => loc.click(clickOptions(frame)));
+        await input(frame, () => loc.fill(text, { timeout: clickMs(frame) }));
+        // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action. Not
+        // pressed again when the field's round trip left (the page took the first Tab, and holds its script on it).
+        await input(frame, () => loc.press("Tab", { timeout: clickMs(frame) })).catch(async (e: unknown) => {
+          if (e instanceof TabFrozen) throw e;
+          // Playwright pressed Tab on the field, and its answer did not come in time: not pressed again.
+          if (inputReached(e)) {
+            if (wdaSentSince(frame, sent)) throw e;
+            throw new ActionError(`${t.id}: ${quote(text)} was typed, but its Tab did not come back in time, so it was not pressed again. Look at the screen (sap_look) before you set it again.`);
+          }
+          await input(frame, () => frame.page().keyboard.press("Tab"));
+        });
         return wdaIdle(frame, mark);
       };
       const idle = removed ? await afterFirst(removed, typed) : await typed();
       const note = !lines && single.had ? ` (${ONE_LINE_NOTE})` : "";
       // Back into the field: a key after the set ("set", then Enter) lands in it, not on the control after it. Focus
       // sends nothing; not when the field is gone or a popup came up.
-      await frame.evaluate(refocus, { attr: ACT_ATTR, dom: t.c.dom }).catch(() => undefined);
+      await wdaAnswer(frame, () => frame.evaluate(refocus, { attr: ACT_ATTR, dom: t.c.dom })).catch(unlessFrozen(undefined));
       if (removed) return `set ${quote(c.label)} = ${quote(text)}${note} (${removed}); ${idle}`;
       return `set ${quote(c.label)} = ${quote(text)}${note}; ${idle}`;
     }
@@ -269,8 +362,8 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       if (!c.states.includes("f4")) throw new ActionError(`${what} has no value help.`);
       await markPart(frame, t, "input");
       const mark = wdaMark(frame);
-      await marked(frame).click(clickOptions(frame));
-      await frame.page().keyboard.press("F4");
+      await input(frame, () => marked(frame).click(clickOptions(frame)));
+      await input(frame, () => frame.page().keyboard.press("F4"));
       return `f4 on ${quote(c.label)}; ${await wdaIdle(frame, mark)}`;
     }
     case "tree": {
@@ -321,20 +414,20 @@ async function combo(frame: Frame, t: WdaTarget, wanted: string): Promise<string
   if (t.c.states.includes("read-only")) throw new ActionError(`dropdown ${t.id} is read-only.`);
   await markPart(frame, t, "input");
   const mark = wdaMark(frame);
-  await marked(frame).click(clickOptions(frame));
+  await input(frame, () => marked(frame).click(clickOptions(frame)));
   const opened = await wdaIdle(frame, mark);
   const m = await markPart(frame, t, "entry", { name: wanted }).catch(async (e: Error) => {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw e;
   });
   if (!m.text) {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw new ActionError(`No entry ${quote(wanted)} in dropdown ${t.id}. Entries: ${(m.names ?? options).join(" | ")}.`);
   }
   const text = m.text;
   // Still working after the list opened: the entry is not clicked into a step that has not ended.
   if (opened !== "idle") {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw new ActionError(`The list of dropdown ${t.id} was opened, but then: ${opened.replace(/: look again in a moment$/, "")}, so ${quote(text)} was not chosen. Look again in a moment, then choose it again.`);
   }
   return afterFirst(`The list of dropdown ${t.id} was opened`, async () => `combo ${quote(t.c.label)} = ${quote(text)}; ${await click(frame)}`);
@@ -346,17 +439,17 @@ async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<str
   await markPart(frame, t, t.c.states.includes("split") ? "opener" : "self");
   const opened = await click(frame);
   const m = await markPart(frame, t, "menu", { name: entry }).catch(async (e: Error) => {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw e;
   });
   if (!m.text) {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw new ActionError(`No entry ${quote(entry)} in the menu of ${t.id}. Entries: ${(m.names ?? []).join(" | ") || "(none)"}.`);
   }
   const text = m.text;
   // Still working after the menu opened: the entry is not clicked into a step that has not ended, and not said as pressed.
   if (opened !== "idle") {
-    await frame.page().keyboard.press("Escape");
+    await input(frame, () => frame.page().keyboard.press("Escape"));
     throw new ActionError(`The menu of ${t.id} was opened, but then: ${opened.replace(/: look again in a moment$/, "")}, so ${quote(text)} was not pressed. Look again in a moment, then press it again.`);
   }
   return afterFirst(`The menu of ${t.id} was opened`, async () => `press ${quote(t.c.label)} > ${quote(text)}; ${await click(frame)}`);
@@ -405,13 +498,13 @@ async function scroll(frame: Frame, t: WdaTarget, to: unknown): Promise<string> 
   let s = s0;
   let still = 0;
   for (let turn = 0; turn < SCROLL_TURNS && s.first !== want(s); turn++) {
-    const box = await marked(frame).boundingBox();
+    const box = await wdaAnswer(frame, () => marked(frame).boundingBox());
     if (!box) throw new ActionError(`${t.id} is not on show: look again.`);
     const mark = wdaMark(frame);
     const rows = want(s) - s.first;
-    await frame.page().mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
+    await input(frame, () => frame.page().mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200)));
     // A turn of the wheel moves a row, turns in a row up to two each: as many as the way is, the next turn corrects.
-    for (let i = 0; i < Math.max(1, Math.ceil(Math.abs(rows) / 2)); i++) await frame.page().mouse.wheel(0, Math.sign(rows) * 100);
+    for (let i = 0; i < Math.max(1, Math.ceil(Math.abs(rows) / 2)); i++) await input(frame, () => frame.page().mouse.wheel(0, Math.sign(rows) * 100));
     const idle = await wdaIdle(frame, mark, undefined, wdaPageWaits(frame).wheelLeadMs ?? WHEEL_LEAD_MS);
     if (idle !== "idle") return `scroll ${t.id}: ${idle}`;
     m = await markPart(frame, t, "table");
@@ -439,6 +532,6 @@ export async function wdaKey(frame: Frame, action: Action): Promise<string> {
     );
   await keepFocused(frame.page());
   const mark = wdaMark(frame);
-  await frame.page().keyboard.press(press);
+  await input(frame, () => frame.page().keyboard.press(press));
   return `key ${press}; ${await wdaIdle(frame, mark)}`;
 }

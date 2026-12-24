@@ -338,7 +338,7 @@ function world(top: number | undefined) {
 describe("sapgui: a tree longer than SAP GUI shows", () => {
   test("the tree's line says which nodes are on screen, by key", () => {
     const line = controlLines(img(10))[0];
-    expect(line).toBe(`${TREE}  tree  40 nodes shown; on screen: {node ${key(10)}} to {node ${key(21)}} (an action on any node scrolls to it); "tree" with "node" and "col":"<item>" clicks a node's item; columns: Structure`);
+    expect(line).toBe(`${TREE}  tree  40 nodes shown; on screen: {node ${key(10)}} to {node ${key(21)}} (an action on any node scrolls to it); "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call; columns: Structure`);
   });
 
   test("a tree that does not say where it is scrolled, or shows every node, says nothing of it", () => {

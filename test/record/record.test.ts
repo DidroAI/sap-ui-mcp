@@ -21,7 +21,7 @@ import { tidy } from "../../src/record/tidy.js";
 import { registerRecordTools } from "../../src/record/tools.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
-import { FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
+import { DETAILS, FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
 import { messyRun } from "../helpers/tidy-fixtures.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -750,6 +750,116 @@ describe("replay: windows the recording does not have", () => {
     expect(b.before?.[0]).toContain("cancelled it (key 12)");
   });
 
+  // SAP-47 O (live, ECC VA05, 2026-12-21): the ALV "Details" popup has F12 off, so SAP GUI refused the replay's key 12
+  // ("The virtual key is not enabled") and the run said "could not start" without the popup.
+  test("a replay started on a popup with F12 off (ALV Details) closes it with its Close window button", async () => {
+    const { test: t, sap, policy } = await recordDisplay();
+    sap.popups = [DETAILS];
+    sap.acts = [];
+    const r = await replay(sap.driver(), policy, t);
+    expect(r.aborted).toBeUndefined();
+    expect(r.passed).toBe(true);
+    expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }]);
+    expect(resultText(r)).toContain('Before step 1: popup "Details" was open: key 12 is off there: pressed Close window.');
+  });
+
+  for (const buttons of [{ 0: "Continue (Enter)", 71: "Find (Ctrl+F)" }, { 0: "Close Period (Enter)" }])
+    test(`F12 off and no button that only closes (${Object.values(buttons).join(", ")}): not run, the popup named with what to do; nothing confirms`, async () => {
+      const { test: t, sap, policy } = await recordDisplay();
+      sap.popups = [{ ...DETAILS, buttons }];
+      sap.acts = [];
+      const r = await replay(sap.driver(), policy, t);
+      expect(r.passed).toBe(false);
+      const names = Object.values(buttons).map((b) => b.replace(/ \(.*\)$/, "")).join(", ");
+      expect(r.aborted).toBe(`popup "Details" is open, and the replay could not close it: key 12 is off there, and it has no Cancel, Close or Close window button (its buttons: ${names}). Close it in SAP, then run the replay again`);
+      expect(sap.acts).toEqual([{ do: "key", key: 12 }]);
+      expect(sap.popups).toHaveLength(1);
+    });
+
+  // Review of #308: with writes on too, the replay start sends no action the guard rates a write with writes off. It would
+  // run before step 1, unrecorded (no mayHaveWritten). Two ways: rated a write, refused; rated navigate, pressed.
+  for (const writes of [true, false])
+    test(`writes on, a Close window the guard rates ${writes ? "a write (with writes off): refused, nothing pressed (guard)" : "navigate: pressed, the replay runs"}`, async () => {
+      const { test: t, sap } = await recordDisplay();
+      const d = sap.driver();
+      const assess = d.assess.bind(d);
+      const asked: string[] = [];
+      d.assess = async (a, o) => {
+        asked.push(o?.writes ?? "");
+        return writes && a.do === "press" && o?.writes === "off" ? { risk: "commit", reason: "closes the period" } : assess(a, o);
+      };
+      sap.popups = [DETAILS];
+      sap.acts = [];
+      const r = await replay(d, policyFromEnv({ SAP_WRITE: "on" }), t);
+      expect(asked).toContain("off");
+      if (writes) {
+        expect(r.passed).toBe(false);
+        expect(r.aborted).toBe('popup "Details" is open, and the replay could not close it: refused: {"do":"press","id":"wnd[1]/tbar[0]/btn[0]"}: it may write (closes the period), and the replay start never sends such an action. Close it in SAP, then run the replay again');
+        expect(sap.acts).toEqual([{ do: "key", key: 12 }]);
+        expect(sap.popups).toHaveLength(1);
+      } else {
+        expect(r.passed).toBe(true);
+        expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }]);
+      }
+    });
+
+  // Review of 0.9.0: the Information popup's Continue is the same rule. Its Enter over an edit screen can carry a save on.
+  for (const writes of [true, false])
+    test(`writes on, an Information popup's Continue the guard rates ${writes ? "a write (with writes off): refused, nothing sent before step 1 (guard)" : "navigate: pressed, the replay runs"}`, async () => {
+      const { test: t, sap } = await recordDisplay();
+      const d = sap.driver();
+      const assess = d.assess.bind(d);
+      const asked: string[] = [];
+      d.assess = async (a, o) => {
+        if (a.do === "press" && a.id === "wnd[1]/tbar[0]/btn[0]") asked.push(o?.writes ?? "");
+        return writes && a.do === "press" && o?.writes === "off" ? { risk: "commit", reason: "continues the save" } : assess(a, o);
+      };
+      sap.popups = [info];
+      sap.acts = [];
+      const r = await replay(d, policyFromEnv({ SAP_WRITE: "on" }), t);
+      expect(asked).toContain("off");
+      if (writes) {
+        expect(r.passed).toBe(false);
+        expect(r.aborted).toBe(
+          'popup "Information" (Consider the subsequent documents) is open, and the replay could not close it: refused: {"do":"press","id":"wnd[1]/tbar[0]/btn[0]"}: it may write (continues the save), and the replay start never sends such an action. Close it in SAP, then run the replay again',
+        );
+        expect(sap.acts).toEqual([]);
+        expect(sap.popups).toHaveLength(1);
+      } else {
+        expect(r.passed).toBe(true);
+        expect(sap.acts[0]).toEqual({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
+        expect(r.before).toEqual(['popup "Information" (Consider the subsequent documents) was open: pressed Continue (Enter)']);
+      }
+    });
+
+  // Review of #308: key 12 taken, and SAP shows a second popup with the same title: key 12 again, as before.
+  test("a replay start on two popups with the same title, key 12 taking one at a time: both cancelled, the replay runs", async () => {
+    const { test: t, sap, policy } = await recordDisplay();
+    const grid = { title: "Details", text: "", grid: true, buttons: { 0: "Continue (Enter)", 71: "Find (Ctrl+F)" } };
+    sap.cancelsOne = true;
+    sap.popups = [grid, { ...grid, text: "Second" }];
+    sap.acts = [];
+    const r = await replay(sap.driver(), policy, t);
+    expect(r.aborted).toBeUndefined();
+    expect(r.passed).toBe(true);
+    expect(r.before).toEqual(['popup "Details" was open: cancelled it (key 12)', 'popup "Details" (Second) was open: cancelled it (key 12)']);
+    expect(sap.acts.slice(0, 2)).toEqual([{ do: "key", key: 12 }, { do: "key", key: 12 }]);
+  });
+
+  test("a popup whose Cancel the guard refuses (writes off): not run, the popup named, nothing sent and no other button tried (guard)", async () => {
+    const { test: t, sap } = await recordDisplay();
+    const d = sap.driver();
+    const assess = d.assess.bind(d);
+    d.assess = async (a, o) => (a.do === "key" && a.key === 12 ? { risk: "commit", reason: "key 12: posts" } : assess(a, o));
+    sap.popups = [{ ...DETAILS, f12Off: false }];
+    sap.acts = [];
+    const r = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), t);
+    expect(r.passed).toBe(false);
+    expect(r.aborted).toStartWith('popup "Details" is open, and the replay could not close it: refused: ');
+    expect(r.aborted).toEndWith(". Close it in SAP, then run the replay again");
+    expect(sap.acts).toEqual([]);
+  });
+
   test("an error after Enter fails the step, also when the recording ended on another error", async () => {
     const { test: t, sap, policy } = await recordDisplay();
     const r = await replay(sap.driver(), policy, t, { variables: { order: "999" }, leaveOnFailure: false });
@@ -843,6 +953,13 @@ describe("exports", () => {
     expect(vbsString('say "hi" to ${a}!', new Set(["a"]))).toBe('"say ""hi"" to " & v_a & "!"');
     expect([vkeyNumber("Enter"), vkeyNumber("Shift+F3"), vkeyNumber("Control+s"), vkeyNumber("Tab")]).toEqual([0, 15, 11, undefined]);
     expect(() => exportTest({ ...t, recorded: { ...t.recorded, surface: "fiori" } }, "vbs")).toThrow("Fiori");
+  });
+
+  test("SAP GUI scripting: the export leaves the window as it is (SAP GUI keeps a maximized window so at later logons)", async () => {
+    const { test: t } = await recordCreateAndDisplay();
+    const v = exportTest(t, "vbs").text;
+    for (const state of ["maximize", "restore", "iconify", "resizeWorkingPane"]) expect(v).not.toMatch(new RegExp(`\\.${state}\\b`, "i"));
+    expect(v).toContain("Set session    = connection.Children(0)");
   });
 
   test("Playwright: controls by SAP id, variables from the environment, checks as expect", async () => {
@@ -961,7 +1078,7 @@ describe("exports", () => {
       expect(k).toContain("vars.class = /Order (\\d+)/.exec");
       expect(k).toContain("  const cust = await sap.field(\"ctxtZORD-KUNNR\").value();");
       expect(k).toContain("toHaveTitle(/Order \\d+|a\\/b/)");
-      expect(k).toContain("toHaveTitle(new RegExp(`Order ${vars.order}`))");
+      expect(k).toContain('expect((await sap.screen()).title ?? "").toContain(`Order ${vars.order}`);');
       expect(k).toContain("await expect(sap).toContainText(cust);");
       // Type-checked as the repository is, against the SDK's own types.
       // A test that checks nothing still imports expect: an unused import, which the repository's own code may not have.

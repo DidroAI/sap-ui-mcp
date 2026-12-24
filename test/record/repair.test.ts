@@ -8,7 +8,8 @@ import { parseTest, type SapTest, serializeTest } from "../../src/record/format.
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { confirms, writeInFlight } from "../../src/record/repair.js";
-import { replay, resultText } from "../../src/record/replay.js";
+import { replay, resultText, type StepResult } from "../../src/record/replay.js";
+import { nextText } from "../../src/record/tools.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { createServer } from "../../src/server.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -16,11 +17,11 @@ import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
 
-async function setup(env: Record<string, string> = { SAP_WRITE: "on" }, sap = new FakeSap()) {
-  const dir = await tmp("saprepair-");
+async function setup(env: Record<string, string> = { SAP_WRITE: "on" }, sap = new FakeSap(), at?: string, more: FakeSap[] = []) {
+  const dir = at ?? (await tmp("saprepair-"));
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   const policy = policyFromEnv(env);
-  const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [sap, ...more], record });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -398,6 +399,141 @@ describe("sap_replay with from, repair and format json", () => {
     // Nothing was written next to the recording.
     await writeFile(join(s.dir, "x"), "");
     expect((await s.file("display.saptest.json")).steps.length).toBe(4);
+  });
+
+  // Review of 0.9.0: "from" said "with that run's variables", and nothing kept them: a resume typed the recorded values.
+  test('a resume without "variables" runs with the last run\'s: "from":2 types 7777, not the recorded 5000; none kept: pass them again', async () => {
+    const s = await setup();
+    await s.rec("start", { name: "display order" });
+    await s.act({ do: "okcode", value: "/nZA03" });
+    await s.act({ do: "set", id: "ctxtZORD-VBELN", value: "5000" });
+    await s.act({ do: "key", key: 0 });
+    await s.rec("variable", { name: "order", value: "5000" });
+    await s.act({ do: "key", key: 3 });
+    await s.rec("stop");
+    // No run yet in this server: nothing is kept, so nothing runs.
+    s.sap.acts = [];
+    const none = await s.call("sap_replay", { name: "display order", from: 2 });
+    expect(none.error).toBe(true);
+    expect(none.text).toContain('Pass "variables" again, as the Variables line of that run lists them');
+    expect(s.sap.acts).toEqual([]);
+    const first = await s.call("sap_replay", { name: "display order", variables: { order: "7777" } });
+    expect(first.error).toBe(true);
+    expect(first.text).toContain('Variables: ${order} = "7777"');
+    expect(first.text).toContain("FAIL 3.");
+    s.sap.acts = [];
+    const again = await s.call("sap_replay", { name: "display order", from: 2 });
+    const typed = s.sap.acts.filter((a) => a.do === "set").map((a) => a.value);
+    expect(typed).toEqual(["7777"]);
+    expect(again.text).toContain('Variables: ${order} = "7777"');
+    // Given "variables" win over the kept ones.
+    s.sap.acts = [];
+    await s.call("sap_replay", { name: "display order", from: 2, variables: { order: "5000" } });
+    expect(s.sap.acts.filter((a) => a.do === "set").map((a) => a.value)).toEqual(["5000"]);
+  });
+
+  // Review of PR 320: the kept variables were the recording's last run on any session. A resume on one session went on
+  // with another's inputs (a write with them, a secret of another system typed).
+  test('a resume without "variables" goes on with the last run on its own session, never another session\'s (guard)', async () => {
+    const other = new FakeSap("sapgui");
+    other.info.id = "fake:2";
+    const s = await setup({ SAP_WRITE: "on" }, new FakeSap(), undefined, [other]);
+    const act = (action: Record<string, unknown>) => s.call("sap_act", { action, session: "fake:1" });
+    await s.rec("start", { name: "display order", session: "fake:1" });
+    await act({ do: "okcode", value: "/nZA03" });
+    await act({ do: "set", id: "ctxtZORD-VBELN", value: "5000" });
+    await act({ do: "key", key: 0 });
+    await s.rec("variable", { name: "order", value: "5000" });
+    await act({ do: "key", key: 3 });
+    await s.rec("stop");
+    expect((await s.call("sap_replay", { name: "display order", variables: { order: "7777" }, session: "fake:1" })).text).toContain("FAIL 3.");
+    expect((await s.call("sap_replay", { name: "display order", variables: { order: "8888" }, session: "fake:2" })).text).toContain("FAIL 3.");
+    s.sap.acts = [];
+    other.acts = [];
+    const one = await s.call("sap_replay", { name: "display order", from: 2, session: "fake:1" });
+    expect(s.sap.acts.filter((a) => a.do === "set").map((a) => a.value)).toEqual(["7777"]);
+    expect(one.text).toContain('Variables: ${order} = "7777"');
+    expect(one.text).not.toContain("8888");
+    expect(other.acts).toEqual([]);
+    const two = await s.call("sap_replay", { name: "display order", from: 2, session: "fake:2" });
+    expect(other.acts.filter((a) => a.do === "set").map((a) => a.value)).toEqual(["8888"]);
+    expect(two.text).toContain('Variables: ${order} = "8888"');
+    // Another system on the same session id (a new logon): nothing kept, nothing runs.
+    other.info.system = "QAS";
+    other.acts = [];
+    const moved = await s.call("sap_replay", { name: "display order", from: 2, session: "fake:2" });
+    expect(moved.error).toBe(true);
+    expect(moved.text).toContain('Pass "variables" again');
+    expect(other.acts).toEqual([]);
+  });
+
+  // Review of 0.9.0: every failure ended with "fix the screen, then sap_replay with "from":N": a save sent again, a
+  // refusal of the guard worked around, an unmapped step failed again. Review of PR 320: at a save that led where it was
+  // recorded to and failed its check (a new number), verify judged the same check again: a loop. The capture repair is the way on.
+  test('a save that failed its check: the capture repair, never "from":N alone nor a verify that judges the same check; it sends no save (writes on)', async () => {
+    const c = await recordCreate();
+    const orders = c.sap.orders.size;
+    const r = await c.call("sap_replay", { name: "create" });
+    expect(r.error).toBe(true);
+    expect(c.sap.orders.size).toBe(orders + 1);
+    expect(r.text).toContain("FAIL 5.");
+    expect(r.text).toContain("failed (check)");
+    expect(r.text).toContain('Step 5 may have written: it led where it was recorded to, and its checks failed. Do not send it again. For a number SAP made anew: sap_replay {"from":5,"repair":{"why":"...","capture":{"var":"order","from":"status","pattern":"Order (\\\\d+)"}}}');
+    expect(r.text).not.toContain('"verify"');
+    expect(r.text).not.toContain('"from":5 (the');
+    // As the answer says: one call, no second save, the rest runs.
+    const next = await c.call("sap_replay", { name: "create", from: 5, repair: { why: "a new number", capture: { var: "order", from: "status", pattern: "Order (\\d+)" } } });
+    expect(next.error).toBe(false);
+    expect(next.text).toContain("REPAIRED at step 5");
+    expect(c.sap.orders.size).toBe(orders + 1);
+  });
+
+  test("a step that may have written and did not land: verify, never \"from\":N alone", () => {
+    const failed = (more: Partial<StepResult>): StepResult => ({ n: 5, outcome: "fail", ms: 0, failures: ["x"], warnings: [], passed: [], mayHaveWritten: true, ...more });
+    expect(nextText(failed({ phase: "landing" }))).toBe('Step 5 may have written: check in SAP whether it saved. If it did, put the session on the screen step 5 led to and call sap_replay {"from":5,"verify":true}; never "from":5 alone.');
+    // A refusal in the same step after its own write (a detour refused after the save): the write comes first.
+    expect(nextText(failed({ phase: "refused" }))).toStartWith("Step 5 may have written: check in SAP whether it saved.");
+    // Its check failed, and the step is no recorded write (a detour wrote): no capture repair, which only a write takes.
+    const said = nextText(failed({ phase: "check" }), { action: { do: "key", key: 0 }, risk: "navigate" } as SapTest["steps"][number]);
+    expect(said).toBe("Step 5 may have written: it led where it was recorded to, and its checks failed. Do not send it again. Check in SAP whether it saved, and change the test.");
+  });
+
+  // Review of PR 320: a refusal after a step that saved said only "change the test": replayed from the start, the save ran twice.
+  test("a refusal after a step that may have written says so: never replay from the start before checking in SAP", async () => {
+    const c = await recordCreate();
+    const t: SapTest = structuredClone(c.test);
+    t.steps[4]!.expect = [{ check: "status", op: "contains", value: "has been saved" }];
+    await writeFile(join(c.dir, "create.saptest.json"), serializeTest(t));
+    const blocked = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "ZA03" }, c.sap, c.dir);
+    const orders = c.sap.orders.size;
+    const r = await blocked.call("sap_replay", { name: "create" });
+    expect(c.sap.orders.size).toBe(orders + 1);
+    expect(r.text).toContain("FAIL 6.");
+    expect(r.text).toContain("failed (refused)");
+    expect(r.text).toContain("The guard refused step 6: change the test or leave that step to the person. Step 5 may have written: never replay from the start before you have checked in SAP, it could save twice.");
+  });
+
+  test("a step the guard refused: no resume and no repair are offered", async () => {
+    const d = await recordDisplay();
+    const blocked = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "ZA03" }, d.sap, d.dir);
+    const r = await blocked.call("sap_replay", { name: "display" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("failed (refused)");
+    expect(r.text).toContain("The guard refused step 1: change the test or leave that step to the person.");
+    expect(r.text).not.toContain('"from"');
+    expect(r.text).not.toContain('"repair"');
+  });
+
+  test('an unmapped step: "from" the next step, once that part is done by hand', async () => {
+    const d = await recordDisplay();
+    const t: SapTest = structuredClone(d.test);
+    t.steps.splice(2, 0, { unmapped: "action/2/grid" } as SapTest["steps"][number]);
+    await writeFile(join(d.dir, "display.saptest.json"), serializeTest(t));
+    const r = await d.call("sap_replay", { name: "display" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("FAIL 3.");
+    expect(r.text).toContain('sap_replay with "from":4 once that part is done by hand');
+    expect(r.text).not.toContain('"from":3');
   });
 
   test("a repair without from is not run", async () => {

@@ -29,7 +29,7 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
-import { masker } from "../core/mask.js";
+import { MASKED, masker } from "../core/mask.js";
 import { mkdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
@@ -206,8 +206,9 @@ export function lockPathFor(file: string): string {
  * data may differ from run to run, the screen it leads to may not.
  */
 export function identity(given: NormalizedAction | Record<string, unknown>): string {
-  // As the lock keeps it: a key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (core/mask.ts).
-  const a: Record<string, unknown> = masker().json({ ...given });
+  // A key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (core/mask.ts): by the list only, not by the
+  // values learned so far, which grow during a run (sameIdentity for the lock's own placeholders).
+  const a: Record<string, unknown> = masker().action({ ...given });
   const parts: string[] = [String(a.do)];
   if (a.do === "okcode") parts.push(String(a.value ?? "").trim().toUpperCase());
   if (a.do === "open") parts.push(String(a.app ?? ""));
@@ -216,6 +217,29 @@ export function identity(given: NormalizedAction | Record<string, unknown>): str
   if (a.do === "combo") parts.push(String(a.key ?? ""));
   for (const k of ["row", "col", "node", "how"] as const) if (a[k] !== undefined) parts.push(`${k}=${String(a[k])}`);
   return parts.join(":");
+}
+
+/**
+ * Are these identities of one action? The lock keeps no value the masker learned (writeLockEntry): where its identity
+ * has the placeholder, any text of the other's fits.
+ */
+export function sameIdentity(a: string, b: string): boolean {
+  if (a === b) return true;
+  // The placeholder as a "*" of a glob: the parts between in order, each where it first fits.
+  const fits = (kept: string, s: string) => {
+    const parts = kept.split(MASKED);
+    const first = parts[0] as string;
+    const last = parts[parts.length - 1] as string;
+    if (parts.length < 2 || !s.startsWith(first) || !s.endsWith(last) || s.length < first.length + last.length) return false;
+    let at = first.length;
+    for (const p of parts.slice(1, -1)) {
+      const i = s.indexOf(p, at);
+      if (i < 0 || i + p.length > s.length - last.length) return false;
+      at = i + p.length;
+    }
+    return true;
+  };
+  return fits(a, b) || fits(b, a);
 }
 
 /** "ZA01 SAPMZA01/200 (popup wnd[1])" */
@@ -240,6 +264,6 @@ export function samePath(a: LockAction[], b: LockAction[]): boolean {
   return a.length === b.length && a.every((x, i) => {
     const y = b[i] as LockAction;
     const err = (t: string | undefined) => (t === "E" || t === "A" ? t : "");
-    return identity(x.action) === identity(y.action) && sameLanding(x.after, y.after) && sameLanding(y.after, x.after) && err(x.after.status?.type) === err(y.after.status?.type);
+    return sameIdentity(identity(x.action), identity(y.action)) && sameLanding(x.after, y.after) && sameLanding(y.after, x.after) && err(x.after.status?.type) === err(y.after.status?.type);
   });
 }

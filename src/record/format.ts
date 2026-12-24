@@ -9,6 +9,7 @@
 import { isVariable, MASKED, holdsPlaceholder, masker } from "../core/mask.js";
 import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
+import { sapName } from "../core/assess-helpers.js";
 import type { Action } from "../core/types.js";
 import { locate, type ParsedScreen } from "./screen.js";
 import { namesSid } from "../webdynpro/ids.js";
@@ -56,6 +57,12 @@ const check = z.object({
   value: z.string(),
   /** For field: the shortest id unique on the screen when recorded (see `target.handle`). */
   handle: z.string().optional(),
+  /**
+   * Fiori, a control whose id UI5 numbers anew on each load: its UI5 class, and the title of the popup it was in
+   * (absent: the page). A replay reads the one control of that class and label there (fiori-screen.ts checkedControl).
+   */
+  ui5: z.string().optional(),
+  popup: z.string().optional(),
 });
 
 /** A value read from the screen a step leads to, kept as a variable for the steps after it. */
@@ -68,6 +75,9 @@ const capture = z.object({
   pattern: z.string().optional(),
   /** For field: the shortest id unique on the screen when recorded (see `target.handle`). */
   handle: z.string().optional(),
+  /** Fiori, by an id UI5 generates: as a check's `ui5` and `popup`. */
+  ui5: z.string().optional(),
+  popup: z.string().optional(),
 });
 
 const step = z.object({
@@ -76,9 +86,11 @@ const step = z.object({
   /**
    * The control the action was done on: full SAP id, type and label when recorded. `handle`: the
    * shortest id that named this control alone on that screen (core/ids.ts `shortIds`), when it is a
-   * tail of the full id; never for a numbered control (btn[0], whose number a popup's buttons share).
+   * tail of the full id; never for a numbered control (btn[0], whose number a popup's buttons share). `ui5`, on
+   * Fiori: the control's UI5 class; a replay acts on the one control of that class and label (fiori-screen.ts fioriControl).
+   * `popup`, on Fiori: the title of the popup the control was in ("" for one without a title); absent, the page.
    */
-  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional() }).optional(),
+  target: z.object({ id: z.string(), type: z.string().optional(), label: z.string().optional(), handle: z.string().optional(), ui5: z.string().optional(), popup: z.string().optional() }).optional(),
   /** read, navigate or commit, as the surface classified the action when recorded. */
   risk: z.string().optional(),
   /** What this step is for, in the recorder's words. */
@@ -93,8 +105,8 @@ const step = z.object({
    * does not show it.
    */
   on: screenRef.extend({ popup: z.string().optional(), message: z.boolean().optional() }).optional(),
-  /** The screen and status bar the action led to. */
-  after: screenRef.extend({ status: statusMessage.optional() }).optional(),
+  /** The screen and status bar the action led to. `popup`, on Fiori only: the dialog in front then (popup1...), if one was that is no error. */
+  after: screenRef.extend({ popup: z.string().optional(), status: statusMessage.optional() }).optional(),
   expect: z.array(check).optional(),
   capture: z.array(capture).optional(),
   /** How long the action took, from sending it to SAP having answered (the driver's own wait included), in ms. */
@@ -126,7 +138,8 @@ const step = z.object({
 
 /**
  * A check or capture proposed when a person recording stopped (propose.ts), not yet accepted: a replay does
- * not run it. Accepting moves it into step `step` (1-based). `value`: for a capture, the value it read then.
+ * not run it. Accepting moves it into step `step` (1-based). `value`: for a capture, the value it read then; for a
+ * check of a date or time SAP sets by its shape (op "matches"), the text it had then.
  */
 const proposal = z.object({ step: z.number().int().min(1), expect: check.optional(), capture: capture.optional(), value: z.string().optional() });
 
@@ -190,7 +203,7 @@ export function parseTest(json: string): SapTest {
     if (s.target) {
       const id = s.action?.id;
       if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
-      if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
+      if (!sameControl(s.target.id, id) && !(r.data.recorded.surface === "fiori" && byTitle(s.target, id))) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
     if (s.row && !s.action) throw new Error(`step ${n + 1}: "row" names the row an action is on, and the step has no action. Remove row.`);
     s.expect?.forEach((c, k) => {
@@ -233,6 +246,14 @@ const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.s
 const fioriTail = (x: string, y: string): boolean => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
 export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a) || wdaPair(a, b) || fioriTail(a, b) || fioriTail(b, a);
 
+/** The id of an object page's section, as Fiori elements V2 ("ItemsFacet::Section") and V4 ("fe::FacetSection::Items") name them. */
+const SECTION = /::Section$|::(?:Facet|Custom)Section::/;
+/**
+ * A Fiori control an action names by its title (`{"do":"select","id":"Items"}`: a section), not by an id: the recorder
+ * keeps the title as the target's label. Recordings of 0.8.4 and before have the section's id alone.
+ */
+export const byTitle = (target: { id: string; label?: string | undefined }, written: string): boolean => (target.label === undefined ? SECTION.test(target.id) && !/[:]|--/.test(written) : target.label === written);
+
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
@@ -242,7 +263,8 @@ export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(
 /**
  * A copy of the test without the values of fields in SAP_MASK_FIELDS (core/mask.ts), one that can still be replayed:
  * a hidden value that is typed or checked becomes a secret variable, which a replay asks for, never "[masked]". So
- * does one that an earlier version wrote as "[masked]". Screens, titles and messages say [masked].
+ * does one that an earlier version wrote as "[masked]". An empty value typed (a field cleared) stays empty: it hides
+ * nothing. Screens, titles and messages say [masked].
  */
 export function maskTest(given: SapTest): SapTest {
   const m = masker();
@@ -250,16 +272,30 @@ export function maskTest(given: SapTest): SapTest {
   // Every typed value first: it is hidden wherever it stands.
   m.json(given);
   const t = structuredClone(given);
-  const hidden = (v: unknown) => typeof v === "string" && (v.includes(MASKED) || m.hides(v));
+  // A number typed (`"value": 61234`) too: an export writes it as a number, which maskCode leaves as it is.
+  const hidden = (v: unknown) => (typeof v === "string" && (v.includes(MASKED) || m.hides(v))) || (typeof v === "number" && m.hides(String(v)));
+  // A check proposed by a date's shape keeps the date it had (propose.ts): not one of a listed field, which is hidden
+  // wherever else it stands, as the value of its check would be; nor one hidden.
+  for (const p of t.proposed ?? []) {
+    const c = p.expect;
+    if (!c || p.value === undefined || (c.check !== "field" && c.check !== "cell")) continue;
+    const listed = c.check === "field" ? m.listed(c.id, c.label) : m.listedCell(c.id, c.col);
+    if (listed) m.learn(p.value);
+    if (listed || hidden(p.value)) delete p.value;
+  }
   const captured = new Set(t.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
-  const names = new Map<string, string>();
-  const variable = (where: string): string => {
-    const known = names.get(where);
+  // One variable per place and value (in memory only): another value typed or checked there has its own (SAP-43 R).
+  const names = new Map<string, Map<string, string>>();
+  const variable = (where: string, value: unknown = ""): string => {
+    let values = names.get(where);
+    if (!values) names.set(where, (values = new Map()));
+    const known = values.get(String(value));
     if (known) return known;
     let name = "masked";
     for (let n = 2; t.variables[name]; n++) name = `masked_${n}`;
-    t.variables[name] = { value: "", secret: true, description: `${where}, a value SAP_MASK_FIELDS hides: never recorded. Give it at replay (--var ${name}=...).` };
-    names.set(where, name);
+    const nth = values.size ? ` (value ${values.size + 1} there)` : "";
+    t.variables[name] = { value: "", secret: true, description: `${where}${nth}, a value SAP_MASK_FIELDS hides: never recorded. Give it at replay (--var ${name}=...).` };
+    values.set(String(value), name);
     return name;
   };
   // A variable that holds such a value, or is typed into such a field, keeps its name and loses its value.
@@ -279,35 +315,63 @@ export function maskTest(given: SapTest): SapTest {
         const v = a[k];
         if (typeof v === "string" && isVariable(v)) {
           if (listed && k !== "node") empty(v.slice(2, -1));
-        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && (typeof v === "string" || typeof v === "number"))) {
-          a[k] = `\${${variable(`typed into ${String(a.id ?? s.target?.id ?? "the command field")}`)}}`;
+        } else if (hidden(v) || (typeof v !== "object" && holdsPlaceholder((shown as Record<string, unknown>)[k])) || (listed && k !== "node" && a.do !== "key" && ((typeof v === "string" && v !== "") || typeof v === "number"))) {
+          a[k] = `\${${variable(`typed into ${String(a.id ?? s.target?.id ?? "the command field")}`, v)}}`;
           delete s.code;
         }
       }
       // open: the parameters of the app's address, and the key by its properties.
       if (typeof shown.app === "string" && hidden(shown.app)) {
-        a.app = m.text(shown.app).replaceAll(MASKED, (_all, at: number, app: string) => `\${${variable(`the ${/([\w.-]+)='?$/.exec(app.slice(0, at))?.[1] ?? "address"} of the app opened`)}}`);
+        const given = String(a.app);
+        const seen = new Map<string, number>();
+        a.app = m.text(shown.app).replaceAll(MASKED, (_all, at: number, app: string) => {
+          const param = /([\w.-]+)='?$/.exec(app.slice(0, at))?.[1];
+          // The parameter's value in the address as recorded (its nth, for a parameter given twice): a variable per value.
+          const nth = seen.get(param ?? "") ?? 0;
+          seen.set(param ?? "", nth + 1);
+          const value = param ? [...given.matchAll(new RegExp(`(?:^|[?&(,/])${reEscape(param)}='?([^'&,)]*)`, "g"))][nth]?.[1] : undefined;
+          return `\${${variable(`the ${param ?? "address"} of the app opened`, value ?? given)}}`;
+        });
         delete s.code;
       }
       if (a.key && typeof a.key === "object") {
         const key = { ...(a.key as Record<string, unknown>) };
         const said = shown.key as Record<string, unknown>;
-        for (const k of Object.keys(key)) if (said[k] === MASKED || hidden(key[k])) (key[k] = `\${${variable(`the ${k} of the app opened`)}}`), delete s.code;
+        for (const k of Object.keys(key)) if (said[k] === MASKED || hidden(key[k])) (key[k] = `\${${variable(`the ${k} of the app opened`, key[k])}}`), delete s.code;
         a.key = key;
       }
     }
-    // A row's cells: one that is hidden names no row (record/rows.ts HIDDEN_CELL).
-    const cells = (id: string | undefined, key: Record<string, string>) => Object.fromEntries(Object.entries(key).map(([k, v]) => [k, !isVariable(v) && (m.listedCell(id, k) || hidden(v)) ? MASKED : v]));
-    if (s.row) s.row.key = cells(s.row.table, s.row.key);
     if (!s.expect) continue;
     // A pattern has no place for a variable: that check goes.
     s.expect = s.expect.filter((c) => !(c.op === "matches" && hidden(c.value)));
     for (const c of s.expect) {
-      if (c.row) c.row = cells(c.id, c.row);
-      if (typeof c.value !== "string" || isVariable(c.value)) continue;
-      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${c.label || c.id || "the screen"}`)}}`;
+      // A pattern left is a date's shape, or holds nothing hidden: it stays (the masker hides one with a value).
+      if (typeof c.value !== "string" || isVariable(c.value) || c.op === "matches") continue;
+      // Two fields under one label (SAP lends a field the label left of it on its row): a variable each.
+      const on = c.check === "field" && c.label && c.id ? `${c.label} (${sapName(c.id) || c.id})` : c.label || c.id || "the screen";
+      if (hidden(c.value) || (c.check === "field" && m.listed(c.id, c.label)) || (c.check === "cell" && m.listedCell(c.id, c.col))) c.value = `\${${variable(`checked on ${on}`, c.value)}}`;
     }
   }
+  // A row's cells, once every variable is known: a hidden one is the variable that holds the same value (the order typed
+  // is the order in the key), else it names no row (record/rows.ts HIDDEN_CELL). A variable holds it by then if the
+  // replay asks for it (a secret above, an input) or a step before captured it; one captured later is still empty there.
+  const capturedBy = new Map<string, number>();
+  t.steps.forEach((s, i) => s.capture?.forEach((c) => capturedBy.has(c.var) || capturedBy.set(c.var, i)));
+  const holding = (v: string, known: (name: string) => boolean): string | undefined => {
+    for (const values of names.values()) if (values.has(v)) return values.get(v);
+    const name = Object.entries(given.variables).find(([k, x]) => v && x.value === v && t.variables[k] && known(k))?.[0];
+    // Its value is the hidden cell's: the file keeps it no more than the cell.
+    if (name) empty(name);
+    return name;
+  };
+  const cells = (id: string | undefined, key: Record<string, string>, known: (name: string) => boolean) =>
+    Object.fromEntries(Object.entries(key).map(([k, v]) => [k, isVariable(v) || !(m.listedCell(id, k) || hidden(v)) ? v : ((n) => (n ? `\${${n}}` : MASKED))(holding(v.trim(), known))]));
+  t.steps.forEach((s, i) => {
+    const at = (name: string) => capturedBy.get(name) ?? -1;
+    // The row is looked for before the step's captures; its checks are judged after them (replay.ts).
+    if (s.row) s.row.key = cells(s.row.table, s.row.key, (name) => !captured.has(name) || at(name) < i);
+    for (const c of s.expect ?? []) if (c.row) c.row = cells(c.id, c.row, (name) => !captured.has(name) || at(name) <= i);
+  });
   return m.json(t);
 }
 
@@ -386,11 +450,14 @@ export function parametriseStep(s: Step, name: string, value: string, opts: { ac
   for (const c of s.expect ?? []) {
     if (c.op !== "matches") c.value = sub(c.value);
     if (c.row && opts.captured) c.row = capturedKey(c.row, name, value);
+    if (c.popup && opts.actions) c.popup = sub(c.popup);
   }
+  for (const c of s.capture ?? []) if (c.popup && opts.actions) c.popup = sub(c.popup);
   if (s.row && opts.actions && opts.captured) s.row.key = capturedKey(s.row.key, name, value);
   if (s.after?.status) s.after.status.text = sub(s.after.status.text);
   if (s.after?.title) s.after.title = sub(s.after.title);
   if (s.on?.title && opts.actions) s.on.title = sub(s.on.title);
+  if (s.target?.popup && opts.actions) s.target.popup = sub(s.target.popup);
 }
 
 /** The variables a test needs from outside: used before any step captures them. */

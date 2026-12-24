@@ -34,6 +34,12 @@
           "choices": ["on", "off"]
         },
         {
+          "name": "SAP_WRITE_SYSTEMS",
+          "description": "With SAP_WRITE=on, the only systems writes run on, e.g. SBX or SBX/100, comma-separated; elsewhere they are refused. Empty: every system.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "SAP_ALLOW_SYSTEMS",
           "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated; a cloud launchpad without a system: origin:https://host. Empty: every system.",
           "format": "string",
@@ -95,6 +101,12 @@
           "isRequired": false,
           "default": "on",
           "choices": ["on", "off"]
+        },
+        {
+          "name": "SAP_WRITE_SYSTEMS",
+          "description": "With SAP_WRITE=on, the only systems writes run on, e.g. SBX or SBX/100, comma-separated; elsewhere they are refused. Empty: every system.",
+          "format": "string",
+          "isRequired": false
         },
         {
           "name": "SAP_ALLOW_SYSTEMS",

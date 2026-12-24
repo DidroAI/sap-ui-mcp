@@ -12,11 +12,28 @@
   Actions change the fake screen a little, so a test can see them: a set
   changes the field, and every other action is written to the status bar.
 
+  A window with "keysOff" refuses those virtual keys, as SAP GUI does where a
+  screen has the key off ("The virtual key is not enabled": the ALV Details
+  popup has no F12). A button with "closes" closes its window when pressed.
+  The text of an error the fake throws does not reach PowerShell, only an
+  HRESULT ("Exception from HRESULT: 0x800A139E"): a check on SAP GUI's own
+  words belongs in the bun tests (key-off-popup.test.ts).
+
   A session with "stopped": true answers no call, as one stopped in the ABAP
   Debugger: reaching it (its connection's ElementAt, the engine's FindById)
   waits 30 s. The host reads sessions on threads of their own with a time
   limit (fake-host.ps1 with SAPGUI_MCP_FAKE_THREADS=1); each thread binds its
   own fake, built from the same world file.
+
+  SAPGUI_MCP_FAKE_ENGINE stands for a SAP system that makes SAP GUI ask the
+  person on each GetScriptingEngine call (sapgui/user_scripting_force_notification):
+  "once" answers the first call and blocks every later one for 70 s, as a
+  notice nobody answers; "asks" shows a dialog box on every call, from a
+  wscript.exe of its own (for 60 s, or until it is answered), then answers; "restart" gives an engine whose
+  first check fails, as one of a SAP Logon that was closed and started again.
+
+  SAPGUI_MCP_FAKE_RECORDING=<file name> stands for SAP GUI's recorder, turned on in /app/con[0]/ses[0] by another
+  process (the CLI's record start --person, or the person with Alt+F12): its Record is on, into that file.
 -->
 <component>
 <public>
@@ -66,11 +83,15 @@ function control(node, ses, index) {
     if (o.Type == "GuiTabStrip") for (k = 0; k < kids.length; k++) if (kids[k].Children.Count) { o.SelectedTab = kids[k]; break; }
   }
   var say = function (what) { ses.say(what + " " + o.Id.substr(ses.Id.length + 1)); };
-  o.Press = function () { say("Press"); };
+  o.Press = function () {
+    say("Press");
+    if (o.closes) ses.closeWindow(o.Id);
+  };
   o.Select = function () { say("Select"); };
   o.SetFocus = function () { ses.focus = o.Id.substr(ses.Id.length + 1); };
   if (o.Type == "GuiMainWindow" || o.Type == "GuiModalWindow") {
     o.SendVKey = function (n) {
+      for (var v = 0; o.keysOff && v < o.keysOff.length; v++) if (o.keysOff[v] == n) throw new Error("The virtual key is not enabled.");
       var ok = ses.find("wnd[0]/tbar[0]/okcd"), code = ok ? ok.Text : "";
       if (ok) ok.Text = "";
       ses.say("SendVKey " + n + " on " + o.Name + (code ? " okcode " + code : "") + (ses.focus ? " focus " + ses.focus : ""));
@@ -114,6 +135,23 @@ function control(node, ses, index) {
     };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
+    // As SAP GUI: SelectColumn adds the column to those selected, ClearSelection empties rows and columns. The
+    // collection is made anew each time: a property read cannot run code here.
+    var picked = [];
+    o.SelectedColumns = coll(picked);
+    o.SelectColumn = function (c) {
+      var i, has = false;
+      for (i = 0; i < picked.length; i++) if (picked[i] == c) has = true;
+      if (!has) picked.push(c);
+      o.SelectedColumns = coll(picked);
+      say("SelectColumn " + c + " in");
+    };
+    o.ClearSelection = function () {
+      picked = [];
+      o.SelectedColumns = coll(picked);
+      o.SelectedRows = "";
+      say("ClearSelection at " + o.FirstVisibleRow + " in");
+    };
   }
   if (t) {
     var by = {}, keys = [];
@@ -196,7 +234,8 @@ function control(node, ses, index) {
 
 function session(spec) {
   var index = {}, wins = [], i;
-  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped };
+  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped,
+    Record: false, RecordFile: "" };
   ses.find = function (id) { return index[id.charAt(0) == "/" ? id : spec.Id + "/" + id] || null; };
   ses.say = function (text) {
     var bar = ses.find("wnd[0]/sbar");
@@ -204,6 +243,17 @@ function session(spec) {
   };
   for (i = 0; i < spec.windows.length; i++) wins.push(control(spec.windows[i], ses, index));
   ses.Children = coll(wins);
+  // The window of control `id` closes (a button with "closes" was pressed): gone with its controls, the one behind it active.
+  ses.closeWindow = function (id) {
+    var m = /^(.*\/wnd\[\d+\])/.exec(id), left = [], gone = [], k;
+    if (!m) return;
+    for (k = 0; k < wins.length; k++) if (wins[k].Id != m[1]) left.push(wins[k]);
+    wins = left;
+    ses.Children = coll(wins);
+    ses.ActiveWindow = wins[wins.length - 1];
+    for (k in index) if (k == m[1] || k.indexOf(m[1] + "/") == 0) gone.push(k);
+    for (k = 0; k < gone.length; k++) delete index[gone[k]];
+  };
   ses.ActiveWindow = ses.find(spec.active);
   ses.FindById = function (id, raise) {
     var o = ses.find(id);
@@ -242,6 +292,8 @@ function build() {
     kids.ElementAt = (function (list) { return function (i) { if (list[i] && list[i].stopped) hang(); return list[i]; }; })(sessions);
     cons.push({ Id: spec.Id, Type: "GuiConnection", Description: spec.Description, DisabledByServer: spec.DisabledByServer, Children: kids });
   }
+  var recording = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_RECORDING%");
+  if (recording && recording.charAt(0) != "%" && all["/app/con[0]/ses[0]"]) { all["/app/con[0]/ses[0]"].Record = true; all["/app/con[0]/ses[0]"].RecordFile = recording; }
   return {
     Type: "GuiApplication", Children: coll(cons), ActiveSession: all[world.active] || null,
     FindById: function (id, raise) {
@@ -252,8 +304,24 @@ function build() {
   };
 }
 
+var asks = 0;
 function get_GetScriptingEngine() {
+  var shell = new ActiveXObject("WScript.Shell");
+  var mode = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_ENGINE%");
+  asks++;
+  if (mode == "once" && asks > 1) shell.Run("ping -n 71 127.0.0.1", 0, true);
+  // The box is shown by a process of its own, as SAP GUI shows it in its own: it stays when the host is stopped.
+  if (mode == "asks") {
+    var file = shell.ExpandEnvironmentStrings("%TEMP%") + "\\sapgui-mcp-fake-notice.js";
+    var out = new ActiveXObject("Scripting.FileSystemObject").CreateTextFile(file, true);
+    out.WriteLine('new ActiveXObject("WScript.Shell").Popup("Allow scripting access to this connection? (fake)", 60, "SAP GUI Scripting (fake)", 1);');
+    out.Close();
+    shell.Run('wscript.exe //nologo "' + file + '"', 1, true);
+  }
   if (!engine) engine = build();
+  // The engine of a SAP Logon that is gone: the same objects, but the host's check (its Type) fails. (A JScript
+  // function member read with no arguments is the function itself, not its call: so a member that is missing.)
+  if (mode == "restart" && asks == 1) return { Children: engine.Children, ActiveSession: engine.ActiveSession, FindById: engine.FindById };
   return engine;
 }
 ]]>

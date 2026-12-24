@@ -23,7 +23,7 @@ import { PendingTab } from "../../src/fiori/pending.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask } from "../../src/sapgui/mask.js";
+import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask, screenKey } from "../../src/sapgui/mask.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { DIAG_MASK_REFUSAL, DiagDriver } from "../../src/sapgui-diag/index.js";
 import { createServer } from "../../src/server.js";
@@ -235,6 +235,80 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     expect(pixel(out, 70, 35)).toEqual(WHITE);
     expect(pixel(out, 120, 80)).toEqual(WHITE);
   });
+  // SAP-38 N: VA03's header fields, scrolled out of a small window, were boxed at its top edge, over the menu bar.
+  describe("fields scrolled out of the user area", () => {
+    // The user area from 30 px to 110 px of the window, scrolled down: menu bar and toolbars above it from 4 px (the
+    // title bar above them), the status bar below.
+    const USER = { id: "wnd[0]/usr", left: WIN.left, top: WIN.top + 30, width: WIN.width, height: 80, vertical: true };
+    const bar = (top: number, height: number) => ({ left: WIN.left, top: WIN.top + top, width: WIN.width, height });
+    const SCROLLED: SapGuiMask["window"] = { ...WIN, inner: WIN.top + 4, user: USER, bars: [bar(4, 10), bar(14, 8), bar(22, 8), bar(110, 10)] };
+    const field = (name: string, top: number, more: Partial<SapGuiMask["controls"][number]> = {}) => ctl(`wnd[0]/usr/txtVBAK-${name}`, "GuiTextField", 10, top, more);
+    const controls = [field("NETWR", -40), field("BSTNK", 5), field("KUNNR", 25), field("VKORG", 60), field("SPART", 105), ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 100, 10)];
+    const listed = by("VBAK-NETWR, VBAK-BSTNK, VBAK-KUNNR, VBAK-VKORG, VBAK-SPART");
+    test("not drawn: no box; in part: boxed where it shows; the menu bar, toolbar and status bar untouched", () => {
+      const out = decodePng(boxSapGui(white(200, 120), { window: SCROLLED, controls }, listed));
+      expect({ top: pixel(out, 20, 0), menu: pixel(out, 20, 10), toolbar: pixel(out, 20, 27), status: pixel(out, 20, 114), password: pixel(out, 110, 15) }).toEqual({ top: WHITE, menu: WHITE, toolbar: WHITE, status: WHITE, password: WHITE });
+      expect({ inPart: pixel(out, 20, 33), whole: pixel(out, 20, 65), atTheBottom: pixel(out, 20, 108) }).toEqual({ inPart: BLACK, whole: BLACK, atTheBottom: BLACK });
+    });
+    // Where SAP GUI puts the user area is not checked live on every SAP GUI: one in the wrong place would drop the box
+    // of a field on screen. So a box is dropped only when the area checks out; otherwise it stays, over the bars too.
+    test("a user area that does not check out: every field boxed where SAP GUI says", () => {
+      // VKORG on screen at the bottom of the area; BSTNK scrolled out, over the menu bar.
+      const shot = (window: SapGuiMask["window"]) => {
+        const out = decodePng(boxSapGui(white(200, 120), { window, controls: [field("BSTNK", 5), field("VKORG", 98)] }, listed));
+        return { onScreen: pixel(out, 20, 103), scrolledOut: pixel(out, 20, 10) };
+      };
+      const boxed = { onScreen: BLACK, scrolledOut: BLACK };
+      expect({
+        checksOut: shot(SCROLLED),
+        scrollsSideways: shot({ ...SCROLLED, user: { ...USER, vertical: false, horizontal: true } }),
+        noScrollbar: shot({ ...SCROLLED, user: { ...USER, vertical: false } }),
+        // A place SAP GUI did not give, read as 0.
+        atZero: shot({ ...SCROLLED, user: { ...USER, left: 0, top: 0 } }),
+        // The place of the scrolled content, not of the area on screen.
+        aboveTheWindow: shot({ ...SCROLLED, user: { ...USER, top: WIN.top - 10 } }),
+        overTheToolbars: shot({ ...SCROLLED, user: { ...USER, top: WIN.top + 20 } }),
+        overTheTitleBar: shot({ ...SCROLLED, bars: [], user: { ...USER, top: WIN.top + 2 } }),
+        overTheStatusBar: shot({ ...SCROLLED, user: { ...USER, height: 90 } }),
+        widerThanTheWindow: shot({ ...SCROLLED, user: { ...USER, width: WIN.width + 10 } }),
+        // A part of the window without a place: the area cannot be checked against it.
+        noBars: shot({ ...WIN, inner: WIN.top + 4, user: USER }),
+        noSize: shot({ ...SCROLLED, user: { ...USER, width: 0, height: 0 } }),
+      }).toEqual({
+        checksOut: { onScreen: BLACK, scrolledOut: WHITE },
+        scrollsSideways: boxed,
+        noScrollbar: boxed,
+        atZero: boxed,
+        aboveTheWindow: boxed,
+        overTheToolbars: boxed,
+        overTheTitleBar: boxed,
+        overTheStatusBar: boxed,
+        widerThanTheWindow: boxed,
+        noBars: boxed,
+        noSize: boxed,
+      });
+    });
+    test("an area that scrolls one way: a field is cut that way only", () => {
+      const sideways = { ...SCROLLED, user: { ...USER, vertical: false, horizontal: true, width: 100 } };
+      const out = decodePng(boxSapGui(white(200, 120), { window: sideways, controls: [field("VKORG", 60, { width: 120 }), field("BSTNK", 5)] }, listed));
+      // VKORG from 10 to 130 px, the area to 100 px: boxed to 100; BSTNK, over the menu bar, boxed.
+      expect({ cut: pixel(out, 99, 65), past: pixel(out, 110, 65), over: pixel(out, 20, 10) }).toEqual({ cut: BLACK, past: WHITE, over: BLACK });
+    });
+    test("drawn but where the picture is not: no picture, and why", () => {
+      // A picture smaller than the window and no frame can explain it: the fields are not where SAP GUI said.
+      expect(() => boxSapGui(white(120, 60), { window: SCROLLED, controls: [field("VKORG", 60)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(120, 60), { window: SCROLLED, controls: [field("NETWR", -40)] }, listed)).not.toThrow();
+      // A user area SAP GUI did not give, or one that does not check out: what lies outside the window cannot be told
+      // from a field scrolled out.
+      expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(200, 120), { window: { ...SCROLLED, user: { ...USER, vertical: false } }, controls: [field("NETWR", -40)] }, listed)).toThrow("outside the picture SAP GUI took");
+      expect(() => boxSapGui(white(200, 120), { window: { ...SCROLLED, user: { ...USER, width: 0, height: 0 } }, controls: [ctl("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField", 10, -40)] }, by())).toThrow("outside the picture SAP GUI took");
+      // A field SAP GUI gave no size: left where SAP GUI says, outside the picture.
+      expect(() => boxSapGui(white(200, 120), { window: SCROLLED, controls: [field("NETWR", -40, { width: 0, height: 0 })] }, listed)).toThrow("outside the picture SAP GUI took");
+      // Without a list, a password field only.
+      expect(() => boxSapGui(white(200, 120), { window: WIN, controls: [field("NETWR", -40)] }, by())).not.toThrow();
+    });
+  });
   test("a host that says nothing of where the fields are: no picture, and why", () => {
     expect(() => boxSapGui(white(10, 10), undefined, by())).toThrow("SAP GUI did not say where its fields are");
   });
@@ -260,6 +334,107 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     expect(asked).toEqual([{ session: d.info.id.replace(/^sapgui:/, ""), mask: "all" }]);
     expect(pixel(out, 20, 35)).toEqual(BLACK);
     expect(pixel(out, 70, 35)).toEqual(WHITE);
+  });
+
+  // 0.9.0 hunt (review-surfaces F5): the grid's rows were read one request before the picture, with no check after it.
+  // A person who scrolled the grid in between could show a listed value in a grid judged safe from the rows before.
+  describe("the screen is read before and after the picture", () => {
+    const GRID = "wnd[0]/usr/cntlGRID/shellcont/shell";
+    const NAME = "wnd[0]/usr/txtKNA1-NAME1";
+    const SHOT: SapGuiMask = {
+      window: WIN,
+      controls: [ctl(NAME, "GuiTextField", 10, 30, { text: "Example Supplies 7" }), ctl(GRID, "GuiShell", 100, 70, { subType: "GridView", columns: ["X"], titles: ["X"], width: 80, height: 40 })],
+    };
+    /** A screen with the listed field and a grid of one unlisted column, whose only cell is `cell`. */
+    const screenOf = (cell: string) => ({
+      transaction: "XD03",
+      program: "SAPMF02D",
+      screen: "0110",
+      language: "EN",
+      activeWindow: "wnd[0]",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Display Customer",
+          controls: [
+            { id: NAME, type: "GuiTextField", name: "KNA1-NAME1", text: "Example Supplies 7", label: "Name", changeable: false },
+            { id: GRID, type: "GuiShell", name: "shell", sub: "GridView", grid: { cols: ["X"], titles: ["X"], rowCount: 1, rows: [[cell]] } },
+          ],
+        },
+      ],
+    });
+    /** A host whose n-th read of the screen shows `cells[n]` in the grid (the last one from then on). */
+    async function driverOn(cells: string[]) {
+      const asked: string[] = [];
+      let reads = 0;
+      const sessions = fixtureSessions();
+      const host: Transport = {
+        async request<T>(op: string): Promise<T> {
+          if (op === "sessions") return sessions as T;
+          asked.push(op);
+          if (op === "screen") return screenOf(cells[Math.min(reads++, cells.length - 1)]!) as T;
+          if (op === "screenshot") return { png: white(200, 120).toString("base64"), mask: SHOT } as T;
+          throw new Error(`UNKNOWN_OP: ${op}`);
+        },
+        close() {},
+      };
+      const s = sapguiSurface({}, { platform: "win32", transport: host });
+      const d = await s.open((await s.discover())[0]!);
+      asked.length = 0;
+      return { d, asked };
+    }
+    const gridPixel = (png: Buffer) => pixel(decodePng(png), 120, 80);
+
+    test("a still screen: one picture; the grid without a listed value stays readable", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Exampletown"]);
+      const out = await d.screenshot();
+      expect(asked).toEqual(["screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(WHITE);
+      // The listed field itself is boxed.
+      expect(pixel(decodePng(out), 20, 35)).toEqual(BLACK);
+    });
+
+    test("the grid scrolled to a listed value between the read and the picture: taken again, and boxed", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Exampletown", "Example Supplies 7"]);
+      const out = await d.screenshot();
+      // Read, picture, read (the grid changed), picture, read (the same): boxed from the rows the last picture shows.
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(BLACK);
+    });
+
+    test("the grid scrolled away from a listed value meanwhile: taken again, and readable", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["Example Supplies 7", "Exampletown"]);
+      const out = await d.screenshot();
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(gridPixel(out)).toEqual(WHITE);
+    });
+
+    test("a screen that changes around both pictures: no picture, and why", async () => {
+      setMasker(by("KNA1-NAME1"));
+      const { d, asked } = await driverOn(["a", "b", "Example Supplies 7", "d"]);
+      await expect(d.screenshot()).rejects.toThrow("No screenshot: the screen changed while the picture was taken, twice");
+      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+    });
+
+    test("two reads of one screen are the same whatever order the host wrote their keys in", () => {
+      const a = { transaction: "XD03", windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["1", "2"]], first: 0 } }] }] };
+      const b = { windows: [{ controls: [{ grid: { first: 0, rows: [["1", "2"]] }, text: "x", id: "a" }], id: "wnd[0]" }], transaction: "XD03" };
+      expect(screenKey(a)).toBe(screenKey(b));
+      // A row more, a cell moved, another first row: not the same.
+      expect(screenKey({ ...a, windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["2", "1"]], first: 0 } }] }] })).not.toBe(screenKey(a));
+      expect(screenKey({ ...a, windows: [{ id: "wnd[0]", controls: [{ id: "a", text: "x", grid: { rows: [["1", "2"]], first: 20 } }] }] })).not.toBe(screenKey(a));
+      expect(screenKey([undefined, null, 1, "a"])).toBe('[null,null,1,"a"]');
+    });
+
+    test("without a list nothing is read around the picture: one request, as before", async () => {
+      setMasker(by());
+      const { d, asked } = await driverOn(["a", "b"]);
+      await d.screenshot();
+      expect(asked).toEqual(["screenshot"]);
+    });
   });
 });
 
@@ -381,6 +556,29 @@ describe("browser tabs: when boxing is not possible", () => {
     await expect(maskedShot(fakePage([boom]), async () => white(4, 4), by())).rejects.toThrow(FRAME_REFUSAL);
     expect(decodePng(await maskedShot(fakePage([boom], true), async () => white(4, 4), by())).width).toBe(4);
   });
+  test("a label entry of several words boxes a Fiori chart, field and column by the property written without blanks", async () => {
+    const m = by('"Purchase Order","Net Value"', 'VizFrame #chart1 "Spend": data: Supplier=ACME NetValue=71000');
+    const at = (x: number) => ({ labels: [], secret: false, x, y: 1, w: 2, h: 2 });
+    const page = fakePage([
+      () => ({
+        items: [
+          { ...at(1), ids: ["chart1"], column: false, chart: "ui5" },
+          { ...at(5), ids: ["fe::ObjectPage::FieldGroup::PurchaseOrder::Field"], column: false },
+          { ...at(9), ids: [], column: true, labels: ["NetValue"] },
+          { ...at(13), ids: ["Supplier"], column: false },
+        ],
+        texts: [],
+        groups: [],
+        canvas: 0,
+        vw: 20,
+        vh: 10,
+        dpr: 1,
+        pinched: false,
+      }),
+    ]);
+    expect((await maskBoxes(page, m)).boxes.map((b) => b.x + 1)).toEqual([1, 5, 9]);
+  });
+
   test("a canvas with a list: no picture; without a list the picture comes", async () => {
     const canvas = () => fakePage([() => ({ items: [], texts: [], groups: [], canvas: 1, vw: 4, vh: 4, dpr: 1, pinched: false })]);
     await expect(maskedShot(canvas(), async () => white(4, 4), by("IBAN"))).rejects.toThrow(CANVAS_REFUSAL);
@@ -683,6 +881,65 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: boxes from the DOM, in 
       await s.done();
     }
   }, 20_000);
+
+  test("a PDF in an iframe, an <embed> or an <object> (an output preview) with a list: refused; the page without it is boxed", async () => {
+    // A PDF of one line that prints the listed value: its viewer draws it where no element of the page holds it.
+    const pdf = (text: string): Buffer => {
+      const stream = `BT /F1 36 Tf 20 60 Td (${text}) Tj ET`;
+      const objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 150] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      ];
+      let out = "%PDF-1.4\n";
+      const offsets = objs.map((o, i) => {
+        const at = out.length;
+        out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+        return at;
+      });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      return Buffer.from(out, "latin1");
+    };
+    const field = `<p style="margin:0;padding:10px">Net Value: <input id="NetValue" aria-label="Net Value" value="4711.00" style="width:100px;height:20px;border:0;background:#0f0"></p>`;
+    const style = `style="width:400px;height:200px;border:0"`;
+    const pages: Record<string, string> = {
+      "/iframe": `${field}<iframe src="/doc.pdf" ${style}></iframe>`,
+      "/embed": `${field}<embed src="/doc.pdf" type="application/pdf" ${style}>`,
+      "/object": `${field}<object data="/doc.pdf" type="application/pdf" ${style}></object>`,
+      "/plain": `${field}<div ${style}></div>`,
+    };
+    const { createServer: http } = await import("node:http");
+    const server = http((req, res) => {
+      if (req.url === "/doc.pdf") return void res.writeHead(200, { "content-type": "application/pdf" }).end(pdf("4711.00"));
+      const html = pages[req.url ?? ""];
+      if (!html) return void res.writeHead(404).end();
+      res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body style="margin:0">${html}</body>`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const { context, page } = await openTestPage({ viewport: { width: 500, height: 300 } });
+    try {
+      const list = by("Net Value", 'Input #NetValue "Net Value": "4711.00"');
+      for (const path of ["/iframe", "/embed", "/object"]) {
+        await page.goto(`${base}${path}`);
+        // The viewer's frames come after the page's load.
+        await page.waitForTimeout(800);
+        expect(await maskedScreenshotTab(page, undefined, list).then(() => `${path}: a picture`, (e: Error) => e.message)).toBe(CANVAS_REFUSAL);
+        // Without a list: the picture.
+        expect(decodePng(await maskedScreenshotTab(page, undefined, by())).width).toBe(500);
+      }
+      await page.goto(`${base}/plain`);
+      const out = decodePng(await maskedScreenshotTab(page, undefined, list));
+      const box = await page.locator("#NetValue").boundingBox();
+      expect(pixel(out, Math.round(box!.x + box!.width / 2), Math.round(box!.y + box!.height / 2))).toEqual(BLACK);
+    } finally {
+      await context.close();
+      server.close();
+    }
+  }, 30_000);
 
   test("a dialog that a listed word names is not boxed whole", async () => {
     const s = await shot(`<div role="dialog" aria-label="Supplier" style="width:300px;height:100px"><span id="x">Pick one</span></div>`, "Supplier");

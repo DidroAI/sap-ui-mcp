@@ -6,7 +6,8 @@
  *
  * An entry names a field by its DDIC name (`PA0008-BETRG`, or the field alone, `BETRG`), its screen id or
  * handle (`txtQ0008-BET01`, a Fiori id or a part of it between `::`), its label (`Annual Salary`) or a table or
- * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count.
+ * grid column (its title or its id). `*` matches any characters (`Q0008-BET*`). Case and spaces do not count: the
+ * label "Net Value" names Fiori's property `NetValue` too; a blank beside `*` does ("Net *" is no "Network").
  *
  * Masking runs on what goes out, never on what the guard reads: a driver's `look` and `assess` are unchanged, so
  * every verdict is the same with and without the list (test/guard/mask.test.ts). The masker:
@@ -103,6 +104,12 @@ export function refusePlaceholder(action: object): void {
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * A check's pattern of digits by their count and the marks between them, no letter or digit of its own: a date's or a
+ * time's shape (`^\d{2}\.\d{2}\.\d{4}$`, record/propose.ts). It holds no value.
+ */
+const SHAPE = /^\^?(?:\\d(?:\{\d+\})?|\\[./: -]|[/: -])+\$?$/;
+
 /** SAP GUI's type prefixes of a field id: "txtQ0008-BET01" is the field Q0008-BET01. */
 const TYPE_PREFIX = /^(?:txt|ctxt|cmb|chk|rad|lbl|pwd|cntl|tbl|btn)(?=[A-Z0-9_/])/i;
 
@@ -149,6 +156,9 @@ const raw = (t: string): Part => ({ t, raw: true });
 export class Masker {
   private readonly exact = new Set<string>();
   private readonly globs: RegExp[] = [];
+  /** The entries without their blanks: a label "Net Value" names the property Fiori writes "NetValue". */
+  private readonly joined = new Set<string>();
+  private readonly joinedGlobs: RegExp[] = [];
   /** Entries that are DDIC names: their field part names a grid column too ("VBAK-NETWR" -> NETWR). */
   private readonly fields = new Set<string>();
   /** Ids seen on a line whose label is listed: an action on them types a listed value. */
@@ -164,9 +174,12 @@ export class Masker {
   private readonly rowTables = new Map<string, Table>();
 
   constructor(readonly entries: readonly string[]) {
+    const glob = (e: string) => new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i");
     for (const e of entries) {
-      if (e.includes("*")) this.globs.push(new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i"));
-      else this.exact.add(e);
+      // A blank goes only between two other characters: "* Value" stays a label that ends in " Value", not every "::Value".
+      const j = e.replace(/(?<=[^*\s]) +(?=[^*\s])/g, "");
+      if (e.includes("*")) (this.globs.push(glob(e)), j !== e && this.joinedGlobs.push(glob(j)));
+      else (this.exact.add(e), this.joined.add(j));
       const dash = e.lastIndexOf("-");
       if (dash > 0 && !e.includes(" ")) this.fields.add(e.slice(dash + 1));
     }
@@ -183,8 +196,13 @@ export class Masker {
   }
 
   private hit(name: string): boolean {
-    // "Amount*": a required field's label as some screens write it.
-    return [norm(name), norm(withoutEnd(name.trim(), " :*"))].some((n) => !!n && (this.exact.has(n) || this.globs.some((g) => g.test(n))));
+    // "Amount*": a required field's label as some screens write it. Blanks do not count: "Net Value" is "NetValue".
+    return [norm(name), norm(withoutEnd(name.trim(), " :*"))].some((n) => {
+      if (!n) return false;
+      if (this.exact.has(n) || this.globs.some((g) => g.test(n))) return true;
+      const j = n.replaceAll(" ", "");
+      return this.joined.has(j) || this.joinedGlobs.some((g) => g.test(j));
+    });
   }
 
   /** Does this id or handle name a listed field (by its names, or a label seen beside it)? */
@@ -282,16 +300,21 @@ export class Masker {
   /**
    * The text with every learned value hidden, as a whole word (not inside a longer number or word). In a caption only
    * values with a digit or of several words: a one-word value ("Complete") is also a word of field names ("Complete dlv.").
+   * `code`: a text of code, where "_" and "$" join a one-word value without a digit to the word beside it (CODE_WORD).
    */
-  private hideLearned(text: string, caption = false, spare = true): string {
+  private hideLearned(text: string, caption = false, spare = true, code = false): string {
     if (!this.learned.size || text.length < LEARN_MIN) return text;
     let out = "";
     let from = 0;
     let places: [number, number][] | undefined;
     for (let i = 0; i + LEARN_MIN <= text.length; i++) {
       const known = this.byStart.get(text.slice(i, i + LEARN_MIN));
-      if (!known || (i > 0 && WORD.test(charBefore(text, i)))) continue;
-      const v = known.find((x) => text.startsWith(x, i) && !WORD.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x)));
+      if (!known) continue;
+      const before = i > 0 ? charBefore(text, i) : "";
+      const v = known.find((x) => {
+        const word = code && !/[\d\s]/.test(x) ? CODE_WORD : WORD;
+        return !word.test(before) && text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x));
+      });
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
       places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
@@ -313,6 +336,27 @@ export class Masker {
     return this.lines(text)
       .map((parts) => parts.map((p) => (p.raw ? p.t : this.hideLearned(p.t, p.caption))).join(""))
       .join("\n");
+  }
+
+  /**
+   * Code (an exported test, a saved workflow, a code draft): learned values hidden only in its string literals,
+   * comments, regular expressions and numbers, and a value typed into a listed field by an SDK call
+   * (`sap.set(id, "...")`); its names and import paths stay, so it still reads as code. `generated`: code written from a
+   * recording that maskTest masked already, whose template has words and numbers of its own ("test", "Error", a
+   * timeout): its numbers stay, and a one-word value without a digit is not hidden there, as in a caption.
+   */
+  maskCode(src: string, lang: CodeLang = "ts", generated = false): string {
+    if (!this.on || !src) return src;
+    const code = src.split("\n").map((l) => this.typedCalls(l)).join("\n");
+    let out = "";
+    let from = 0;
+    // A number in code a person or the agent wrote may be a value (`toBe(61234)`); one in generated code is the
+    // template's (a timeout): maskTest made each value of the recording a variable.
+    for (const [a, b] of codeTexts(code, lang, !generated)) {
+      out += code.slice(from, a) + this.hideLearned(code.slice(a, b), generated, true, true);
+      from = b;
+    }
+    return out + code.slice(from);
   }
 
   /** Does this text hold a value that is hidden (for a sink that cannot replace it, such as a picture)? */
@@ -340,7 +384,7 @@ export class Masker {
 
   /**
    * An action with the value typed into a listed field hidden (and learned). A reference to a variable (`${name}`)
-   * stays: it is no value, and a replay asks for it.
+   * stays: it is no value, and a replay asks for it. So does an empty value: a field cleared holds nothing to hide.
    */
   action<A extends Action | Record<string, unknown>>(a: A): A {
     if (!this.on || !a || typeof a !== "object") return a;
@@ -348,13 +392,15 @@ export class Masker {
     let hid = false;
     const hide = (o: Record<string, unknown>, k: string) => {
       const v = o[k];
-      if (v === undefined || v === null || typeof v === "boolean" || typeof v === "object" || (typeof v === "string" && isVariable(v))) return;
+      if (v === undefined || v === null || v === "" || typeof v === "boolean" || typeof v === "object" || (typeof v === "string" && isVariable(v))) return;
       this.learn(String(v));
       o[k] = MASKED;
       hid = true;
     };
     const id = typeof a.id === "string" ? a.id : undefined;
-    if (this.listedId(id) || (typeof a.label === "string" && this.listedLabel(a.label)) || this.listedCell(id, a.col)) for (const k of ["value", "key"]) hide(out, k);
+    // A check of a listed field by a date's shape: no value to hide or learn (one learned would drop every such check).
+    const shape = a.op === "matches" && typeof a.value === "string" && SHAPE.test(a.value);
+    if (!shape && (this.listedId(id) || (typeof a.label === "string" && this.listedLabel(a.label)) || this.listedCell(id, a.col))) for (const k of ["value", "key"]) hide(out, k);
     // open's key by its properties: {"Employee":"1001"}.
     if (a.key && typeof a.key === "object" && !Array.isArray(a.key)) {
       const key = { ...(a.key as Record<string, unknown>) };
@@ -419,7 +465,9 @@ export class Masker {
       const masked = typeof o.do === "string" || ("id" in o && "value" in o) ? this.action(o) : o;
       const out: Record<string, unknown> = {};
       // Names a person chose (an output called "number") say nothing of what the value is.
-      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) ? "" : k);
+      // The label of a cell, a link or a text is the text it shows: a value.
+      const shown = typeof o.label === "string" && ((typeof o.id === "string" && CELL_END.test(o.id)) || VALUE_TYPE.test(String(o.type ?? "")));
+      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k);
       return out;
     };
     return walk(value) as T;
@@ -491,20 +539,21 @@ export class Masker {
     const f = FIORI_LINE.exec(line);
     if (f) return this.fioriLine(f, before);
     // The SDK line of an action and an action as JSON, in an error or a note: a short value too.
-    return [
-      val(
-        line
-          .replace(/(\.(?:set|combo)\()("(?:[^"\\]|\\.)*")(, )("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, call: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, upTo(line.slice(at + all.length), /\)/)) ? `${call}${id}${sep}"${MASKED}"` : all))
-          .replace(/("id":)("(?:[^"\\]|\\.)*")([^{}]*?"(?:value|key)":)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, k: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, sep + upTo(line.slice(at + all.length), /\}/)) ? `${k}${id}${sep}"${MASKED}"` : all)),
-      ),
-    ];
+    return [val(this.typedCalls(line))];
+  }
+
+  /** The SDK line of an action (`.set("id", "v")`) and an action as JSON, with the value typed into a listed field hidden. */
+  private typedCalls(line: string): string {
+    return line
+      .replace(/(\.(?:set|combo)\()("(?:[^"\\]|\\.)*")(, )("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, call: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, upTo(line.slice(at + all.length), /\)/)) ? `${call}${id}${sep}"${MASKED}"` : all))
+      .replace(/("id":)("(?:[^"\\]|\\.)*")([^{}]*?"(?:value|key)":)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, k: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, sep + upTo(line.slice(at + all.length), /\}/)) ? `${k}${id}${sep}"${MASKED}"` : all));
   }
 
   /** A value (as a JSON literal) typed into this id: is it hidden? It is learned then. `more`: the call's other arguments, which may name a column. */
   private typed(id: string, value: string, more: string): boolean {
     const v = unJson(value);
     const col = /"?\bcol"?: ?("(?:[^"\\]|\\.)*"|\d+)/.exec(more)?.[1];
-    if (!(this.listedId(unJson(id)) || this.listedCell(unJson(id), col && unJson(col))) || isVariable(v)) return false;
+    if (!v || !(this.listedId(unJson(id)) || this.listedCell(unJson(id), col && unJson(col))) || isVariable(v)) return false;
     this.learn(v);
     return true;
   }
@@ -544,7 +593,8 @@ export class Masker {
     const colon = type === "label" || type === "text" || type === "textview" || type === "value" ? rest.indexOf(": ") : -1;
     const label = colon > 0 ? rest.slice(0, colon) : "";
     const byLabel = this.listedLabel(label) || this.cellColumn(id);
-    if (!byLabel && !this.listedId(id)) return [place, type === "label" ? (colon > 0 ? val(rest) : cap(rest)) : val(rest)];
+    // A label drawn in a cell ("lbl[6,5]", a classic list's or a hit list's line) is a value; a field's own label names it.
+    if (!byLabel && !this.listedId(id)) return [place, type === "label" && colon < 0 && !CELL_END.test(id) ? cap(rest) : val(rest)];
     const v = colon > 0 ? rest.slice(colon + 2) : rest;
     // "lblVBAK-NETWR  label  Net value": the field's name, not its value (a text drawn in a table's cell is one).
     if (/^icon "/.test(v) || (type === "label" && colon < 0 && !byLabel && isCaption(id) && !this.hit(lastOf(id)))) return [place, cap(rest)];
@@ -900,8 +950,12 @@ const decoded = (s: string): string => {
 };
 
 const lastOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+/** An id of a cell: "lbl[6,5]", "txtX-Y[2,0]". */
+const CELL_END = /\[\d+,\d+\]$/;
 /** A label element of SAP GUI ("lblVBAK-NETWR"), not one drawn in a table's cell ("lblX[2,0]"). */
-const isCaption = (id: string): boolean => /^lbl/.test(lastOf(id)) && !/\[\d+,\d+\]$/.test(id);
+const isCaption = (id: string): boolean => /^lbl/.test(lastOf(id)) && !CELL_END.test(id);
+/** A control whose label is the text it shows: a link, a text (SAP GUI's line types, UI5's control types). */
+const VALUE_TYPE = /^(?:link|text|textview|value)$/i;
 /** A column title without what tells it from its twin: "Description [col 4]", "Description(VBAP-ARKTX)". */
 const bareTitle = (t: string): string => t.replace(/ \[col \d+\]$|\([A-Z0-9_/-]+\)$/, "");
 
@@ -915,8 +969,9 @@ const upTo = (s: string, p: RegExp): string => {
 function columnParts(spec: string, fiori: boolean): string[] {
   let s = spec;
   if (fiori) {
-    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D.
-    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen)/);
+    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D. "(hidden for width: E)" names
+    // columns drawn on no row's line, and comes with no row count when the binding has no length (review of #325).
+    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen|hidden for width: )/);
     const at = s.indexOf("; under each row: ");
     if (at >= 0) return [...(at ? s.slice(0, at).split(" | ") : []), ...s.slice(at + "; under each row: ".length).split(" | ")];
     return s.split(" | ");
@@ -986,6 +1041,133 @@ const PLACE_VALUE = /^[\w/.:*+-]{0,40}$/;
 /** An id of SAP GUI, Web GUI or DIAG: technical, whatever numbers it holds. */
 const GUI_ID = /^(?:wnd\[|[a-z]{3,8}[A-Z0-9_%*\\/[]|@\d|[A-Z0-9_/]+-[A-Z0-9_]+$)/;
 
+/** The languages maskCode reads: TypeScript, VBScript, JSON, Gherkin. */
+export type CodeLang = "ts" | "vbs" | "json" | "gherkin";
+/**
+ * A word of code: an identifier holds "_" ("calm_create_test_case"), so a one-word value without a digit is no word of
+ * its own beside one. A value with a digit or a blank ("4711" in "order_4711") still is, as in any text.
+ */
+const CODE_WORD = /[\p{L}\p{N}_$]/u;
+/** A number literal of code: 300, 61234.56, 1e3, 0x1F, 10n. */
+const CODE_NUMBER = /0[xXoObB][\da-fA-F_]+n?|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?n?/y;
+/** Before a regular expression literal (not a division): an operator, an opening bracket, a keyword. */
+const BEFORE_REGEX = /^(?:[(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|in|of|new|delete|void|throw|else|yield|await)?$/;
+
+/**
+ * Where a program's string literals, comments and regular expressions hold their text, as [start, end) spans; an
+ * import's path is none. `numbers`: its number literals too.
+ */
+function codeTexts(src: string, lang: CodeLang, numbers: boolean): [number, number][] {
+  const out: [number, number][] = [];
+  const n = src.length;
+  /** A number literal at `i` (not inside a name): where it ends, as a span if numbers count. */
+  const number = (i: number): number => {
+    CODE_NUMBER.lastIndex = i;
+    const end = CODE_NUMBER.exec(src) ? CODE_NUMBER.lastIndex : i + 1;
+    if (numbers) out.push([i, end]);
+    return end;
+  };
+  /** The end of a quoted text from `i` (after its quote): its closing quote, or the line's end. */
+  const quoted = (i: number, q: string, doubled: boolean, escapes: boolean): number => {
+    let j = i;
+    for (; j < n && src[j] !== "\n"; j++) {
+      if (escapes && src[j] === "\\") j++;
+      else if (src[j] === q) {
+        if (!doubled || src[j + 1] !== q) return j;
+        j++;
+      }
+    }
+    return j;
+  };
+  const eol = (i: number) => (src.indexOf("\n", i) < 0 ? n : src.indexOf("\n", i));
+  if (lang !== "ts") {
+    for (let i = 0; i < n; i++) {
+      const c = src[i];
+      const comment = (lang === "vbs" && c === "'") || (lang === "gherkin" && c === "#" && /^\s*$/.test(src.slice(src.lastIndexOf("\n", i - 1) + 1, i)));
+      if (comment) {
+        out.push([i + 1, eol(i)]);
+        i = eol(i);
+      } else if (c === '"') {
+        const end = quoted(i + 1, '"', lang === "vbs", lang === "json");
+        out.push([i + 1, end]);
+        i = end;
+      } else if (/\d/.test(c as string) && !CODE_WORD.test(src[i - 1] ?? "")) i = number(i) - 1;
+    }
+    return out;
+  }
+  // TypeScript: strings, template literals (their text, not what ${} holds), comments, regular expressions (their body:
+  // "[masked]" in one is a class, so it still compiles).
+  const braces: number[] = [];
+  let depth = 0;
+  let last = "";
+  /** A template's text from `i` up to its end or a `${`; returns where the code goes on, and whether it is in ${}. */
+  const template = (i: number): number => {
+    let j = i;
+    for (; j < n; j++) {
+      if (src[j] === "\\") j++;
+      else if (src[j] === "`") break;
+      else if (src[j] === "$" && src[j + 1] === "{") {
+        out.push([i, j]);
+        braces.push(depth);
+        depth = 0;
+        last = "{";
+        return j + 2;
+      }
+    }
+    out.push([i, Math.min(j, n)]);
+    last = "`";
+    return j + 1;
+  };
+  for (let i = 0; i < n; ) {
+    const c = src[i] as string;
+    if (c === "/" && src[i + 1] === "/") {
+      out.push([i + 2, eol(i)]);
+      i = eol(i);
+    } else if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      out.push([i + 2, end < 0 ? n : end]);
+      i = end < 0 ? n : end + 2;
+    } else if (c === '"' || c === "'") {
+      const end = quoted(i + 1, c, false, true);
+      if (!/(?:\bfrom|\bimport|\b(?:require|import)\s*\()\s*$/.test(src.slice(Math.max(0, i - 24), i))) out.push([i + 1, end]);
+      last = c;
+      i = end + 1;
+    } else if (c === "`") i = template(i + 1);
+    else if (c === "/" && BEFORE_REGEX.test(last)) {
+      // A regular expression literal: to its closing slash, outside a [class].
+      let j = i + 1;
+      for (let inClass = false; j < n && src[j] !== "\n"; j++) {
+        if (src[j] === "\\") j++;
+        else if (src[j] === "[") inClass = true;
+        else if (src[j] === "]") inClass = false;
+        else if (src[j] === "/" && !inClass) break;
+      }
+      out.push([i + 1, Math.min(j, n)]);
+      last = "/re";
+      i = j + 1;
+    } else if (/\d/.test(c)) {
+      const j = number(i);
+      last = src.slice(i, j);
+      i = j;
+    } else if (/[\p{L}\p{N}_$]/u.test(c)) {
+      let j = i;
+      while (j < n && /[\p{L}\p{N}_$]/u.test(src[j] as string)) j++;
+      last = src.slice(i, j);
+      i = j;
+    } else {
+      if (c === "{") depth++;
+      else if (c === "}" && depth === 0 && braces.length) {
+        depth = braces.pop() as number;
+        i = template(i + 1);
+        continue;
+      } else if (c === "}") depth--;
+      if (!/\s/.test(c)) last = c;
+      i++;
+    }
+  }
+  return out;
+}
+
 const WATCHED = Symbol("mask");
 
 let current: Masker | undefined;
@@ -1020,10 +1202,26 @@ export function setMasker(m: Masker): void {
 /** With a list, beside each screenshot: what its boxes may miss. */
 export const SHOT_LIMIT = "Listed fields and their values are boxed black. Outside its own field a value under 3 characters, or written another way, can still show.";
 
+const SOURCE = new WeakMap<object, { lang: CodeLang; generated: boolean }>();
+
+/**
+ * Marks a tool answer's text as source code (a saved workflow, a code draft, an export): maskResult masks it as code of
+ * that language (maskCode). `generated`: an export, which maskTest masked (see maskCode).
+ */
+export function asSource<C extends object>(content: C, lang: CodeLang = "ts", generated = false): C {
+  SOURCE.set(content, { lang, generated });
+  return content;
+}
+
 /** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
-  const content = Array.isArray(r.content) ? r.content.map((c: { type?: string; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? { ...c, text: m.text(c.text) } : c)) : r.content;
+  const one = (c: { type?: string; text?: unknown }) => {
+    if (c?.type !== "text" || typeof c.text !== "string") return c;
+    const code = SOURCE.get(c);
+    return { ...c, text: code ? m.maskCode(c.text, code.lang, code.generated) : m.text(c.text) };
+  };
+  const content = Array.isArray(r.content) ? r.content.map(one) : r.content;
   return { ...r, content, ...(r.structuredContent !== undefined ? { structuredContent: m.json(r.structuredContent) } : {}) };
 }
 

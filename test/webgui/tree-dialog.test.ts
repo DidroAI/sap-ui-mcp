@@ -175,7 +175,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
     const lines = (await full()).split("\n");
     const tree = lines.find((l) => l.includes("  tree  ")) ?? "";
     expect(tree).not.toContain("Column for row selection");
-    expect(tree).toContain(`"tree" with "node" and "col":"<item>" clicks a node's item`);
+    expect(tree).toContain(`"tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call`);
     expect(lines).toContain("    Activate Business Functions [items 1=IMG activity documentation, 2=IMG - Activity]  {node 02 1 3}");
     await act({ do: "tree", id: S, node: "02 1 3", col: "2" });
     expect(await logged()).toEqual(["item 2"]);
@@ -187,7 +187,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
   test("a path of node texts expands each node down to the last in one action", async () => {
     await load(IMG);
     const said = await act({ do: "tree", id: T, path: ["Sales and Distribution", "Sales", "Sales Documents"] });
-    expect(said).toContain("tree expand along Sales and Distribution > Sales > Sales Documents: node S.1");
+    expect(said).toStartWith("tree expand S.1 (path Sales and Distribution > Sales > Sales Documents)");
     expect((await logged()).filter((x) => x.startsWith("exp "))).toEqual(["exp SD", "exp S", "exp S.1"]);
     expect(await full()).toContain("Define Sales Document Types");
   });

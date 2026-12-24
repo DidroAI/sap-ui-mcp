@@ -36,6 +36,7 @@ export interface MaskFound {
   texts: MaskText[];
   /** Elements that hold several texts, each by the index of the one it stands in (-1 for none): always before it. */
   groups: number[];
+  /** Canvases and embedded documents shown (a PDF: an <embed>, an <object>, a frame whose document is not HTML). */
   canvas: number;
   /** The frame's size in its CSS pixels. */
   vw: number;
@@ -211,10 +212,14 @@ export function maskCandidates(all: boolean): MaskFound {
     if (chart === "ui5") for (let e = up(el); e && !inside; e = up(e)) inside = charts.get(e) === "ui5";
     if (!inside && shown(el)) items.push({ ids: [el.id], labels: [], secret: false, column: false, chart, ...placed(el) });
   }
-  const canvas = find("canvas").filter((c) => {
-    const r = c.getBoundingClientRect();
-    return r.width > 16 && r.height > 16 && shown(c);
-  }).length;
+  // A canvas, and an embedded document (a PDF in <embed>, <object> or a frame of its own, as an output preview shows
+  // it): drawn where no element holds its text.
+  const notHtml = !/^(?:text\/html|application\/xhtml\+xml)$/.test(document.contentType ?? "text/html");
+  const canvas =
+    find("canvas,embed,object").filter((c) => {
+      const r = c.getBoundingClientRect();
+      return (c.tagName.toLowerCase() !== "canvas" || (r.width > 16 && r.height > 16)) && shown(c);
+    }).length + (notHtml ? 1 : 0);
 
   const texts: MaskText[] = [];
   const groups: number[] = [];
@@ -278,7 +283,7 @@ export function heldTexts(m: Masker, found: Pick<MaskFound, "texts" | "groups">)
 }
 
 export const CANVAS_REFUSAL =
-  "No screenshot: SAP_MASK_FIELDS is set and this screen has a chart, or draws in a canvas, where a listed field cannot be found to be boxed. Read the screen with sap_look.";
+  "No screenshot: SAP_MASK_FIELDS is set and this screen has a chart, a canvas or an embedded document (a PDF), where a listed field cannot be found to be boxed. Read the screen with sap_look.";
 export const FRAME_REFUSAL = "No screenshot: the page or a frame of it could not be read or did not answer, so its password and listed fields could not be boxed. Read the screen with sap_look.";
 export const MOVING_REFUSAL = "No screenshot: the screen changed while the picture was taken, twice, so its boxes could be out of place. Call sap_screenshot again once the screen is still.";
 

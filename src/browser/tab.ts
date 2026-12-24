@@ -18,6 +18,9 @@ export function within<T>(p: Promise<T>, ms: number, otherwise: T): Promise<T> {
   return Promise.race([p.catch(() => otherwise), late]).finally(() => clearTimeout(timer));
 }
 
+/** How long a tab is given to turn focus emulation on: a tab whose page holds its script never answers. */
+const FOCUS_MS = 3000;
+
 /** Pages whose focus emulation was asked for, and how that went. */
 const focused = new WeakMap<Page, Promise<boolean>>();
 
@@ -35,7 +38,8 @@ const focused = new WeakMap<Page, Promise<boolean>>();
  * disconnects.
  *
  * One CDP session per page: calls that come together share the first one's
- * answer. A page that refused (it was closing, or the browser said no) is
+ * answer. A page that refused (it was closing, or the browser said no), or
+ * did not answer within FOCUS_MS (its page holds its script: SAP-235), is
  * asked again on the next call. True when focus emulation is on.
  */
 export function keepFocused(page: Page): Promise<boolean> {
@@ -45,11 +49,13 @@ export function keepFocused(page: Page): Promise<boolean> {
     let cdp: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>> | undefined;
     try {
       cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      const on = cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).then(() => true);
+      if (!(await within(on, FOCUS_MS, false))) throw new Error("no answer");
       return true;
     } catch {
-      // The session that refused is let go: the next call opens a new one.
-      await cdp?.detach().catch(() => {});
+      // The session that refused is let go: the next call opens a new one. Not awaited: a tab whose page holds its
+      // script never answers the detach either.
+      void cdp?.detach().catch(() => {});
       // The server works as before, in a tab that is in front.
       return false;
     }

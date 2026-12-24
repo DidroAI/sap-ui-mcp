@@ -46,7 +46,7 @@ const foundAt = (exe: string): string => {
 };
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
-import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
+import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWSER, rememberSapAddress, sapWindowHeadless, sapWindowStatus, startUrl, trimEndOf, usesSapWindow } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import { hostManifestDirs } from "./extension/native.js";
 import { pairingFile } from "./extension/pairing.js";
@@ -251,24 +251,8 @@ interface Connection {
   sapWindow?: { profileDir: string; launched: boolean; port: number };
 }
 
-/** Is the SAP window used: launch mode, and no endpoint named in SAP_CHROME_CDP? */
-const usesSapWindow = (env: Env): boolean => !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "launch";
-
-/**
- * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on, or --headless in SAP_CHROME_ARGS):
- * nobody can see its tabs, so a write refused there cannot be left on the screen for the user. False for the
- * user's own Chrome (extension), and for a Chrome reached with SAP_CHROME_CDP, whose window the server cannot
- * tell (docs/concepts/safety.md).
- */
-export function sapWindowHeadless(env: Env): boolean {
-  try {
-    // SAP_CHROME_ARGS comes after the server's own switches and wins (launch.ts chromeArgs).
-    return usesSapWindow(env) && (chromeHeadless(env) || /(^|\s)--headless(=\S*)?(\s|$)/.test(env.SAP_CHROME_ARGS ?? ""));
-  } catch {
-    // A wrong value is said by doctor and by the first answer that needs Chrome.
-    return false;
-  }
-}
+// Whether the SAP window is used, and whether it has a screen: launch.ts (the SDK asks too, without loading Chrome's driver).
+export { sapWindowHeadless };
 
 /** A call that must not start Chrome (doctor) says so. */
 interface OpenOptions {
@@ -306,8 +290,68 @@ class NoChromeError extends Error {
   }
 }
 
-/** The time the user has to answer Chrome's "Allow remote debugging?" prompt. */
-const CONNECT_TIMEOUT_MS = 45_000;
+/** The time the user has to answer Chrome's "Allow remote debugging?" prompt (`ms`); tests shorten it. */
+export const connectWait = { ms: 45_000 };
+
+/** How long each tab is given to answer when a connection to Chrome timed out (frozenTabs). */
+const TAB_PROBE_MS = 3000;
+
+/** Does a tab's page answer an evaluation within `ms`, on a DevTools socket of its own? A socket that fails cannot tell: yes. */
+function pageAnswers(socketUrl: string, ms: number): Promise<boolean> {
+  return new Promise((done) => {
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(socketUrl);
+    } catch {
+      return done(true);
+    }
+    const end = (answers: boolean) => {
+      clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {
+        /* closed already */
+      }
+      done(answers);
+    };
+    const timer = setTimeout(() => end(false), ms);
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "1" } }));
+    socket.onmessage = () => end(true);
+    socket.onerror = () => end(true);
+  });
+}
+
+/**
+ * Chrome's tabs whose page does not answer (SAP-235). Playwright's connection attaches to every tab and waits until
+ * each has answered, so one tab that holds its script (a Save waiting for SAP) keeps a new connection from coming up.
+ * Asked once a connection timed out, where Chrome lists its tabs (/json/list: the SAP window, an http endpoint; not a
+ * Chrome that allows debugging from chrome://inspect), with one evaluation each. Their titles and addresses, without
+ * the query; [] when none is known not to answer.
+ */
+export async function frozenTabs(endpointUrl: string, ms = TAB_PROBE_MS): Promise<{ title: string; url: string }[]> {
+  let base: string;
+  try {
+    const u = new URL(endpointUrl);
+    base = `${u.protocol === "https:" || u.protocol === "wss:" ? "https" : "http"}://${u.host}`;
+  } catch {
+    return [];
+  }
+  type Listed = { type?: unknown; title?: unknown; url?: unknown; webSocketDebuggerUrl?: unknown };
+  const listed: unknown = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(ms) }).then(
+    (r) => (r.ok ? r.json() : []),
+    () => [],
+  );
+  const pages = (Array.isArray(listed) ? (listed as Listed[]) : []).filter((t) => t.type === "page" && typeof t.webSocketDebuggerUrl === "string" && /^https?:/.test(String(t.url ?? "")));
+  const answers = await Promise.all(pages.map((t) => pageAnswers(String(t.webSocketDebuggerUrl), ms)));
+  return pages.filter((_, i) => !answers[i]).map((t) => ({ title: String(t.title ?? ""), url: String(t.url).replace(/[?#].*$/, "") }));
+}
+
+/** Why a connection to Chrome timed out, when tabs of it do not answer: they are named, and what to do. */
+export function frozenTabsText(tabs: { title: string; url: string }[]): string {
+  const named = tabs.map((t) => `"${t.title.slice(0, 80) || t.url}" (${t.url})`).join(", ");
+  const one = tabs.length === 1;
+  return `Chrome's tab${one ? "" : "s"} ${named} ${one ? "does" : "do"} not answer: ${one ? "its page is" : "their pages are"} held (waiting for SAP, or a browser dialog is open). The server connects to all of the browser's tabs at once, so it cannot connect while ${one ? "that tab holds" : "they hold"}. Wait for SAP and try again in a minute; if ${one ? "the tab stays" : "they stay"} frozen, ask the user to check ${one ? "it" : "them"}.`;
+}
 
 async function open(env: Env, key: string, options: OpenOptions = {}): Promise<Connection> {
   const tried: string[] = [];
@@ -326,7 +370,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
         const userAgent = ((await r.json().catch(() => ({}))) as { "User-Agent"?: unknown })["User-Agent"];
         if (!endpoint.browser && typeof userAgent === "string") endpoint = { ...endpoint, browser: browserName(userAgent) };
       }
-      const browser = await chromium.connectOverCDP(endpoint.url, { noDefaults: true, isLocal: true, timeout: CONNECT_TIMEOUT_MS });
+      const browser = await chromium.connectOverCDP(endpoint.url, { noDefaults: true, isLocal: true, timeout: connectWait.ms });
       keepDialogs(browser);
       const c: Connection = { browser, endpoint, key };
       browser.on("disconnected", () => {
@@ -334,6 +378,12 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
       });
       return c;
     } catch (e) {
+      // A connection that timed out: a tab that does not answer keeps it from coming up (SAP-235). That tab is named,
+      // and the answer says what to do (not "close the browser", which would lose what the tab holds).
+      if (endpoint.kind !== "extension" && /Timeout \d+ms exceeded/.test((e as Error).message ?? "")) {
+        const held = await frozenTabs(endpoint.url).catch(() => []);
+        if (held.length) throw new Error(frozenTabsText(held));
+      }
       // The extension relay's CDP path is its secret: Playwright's errors repeat the URL.
       const code = ((e as Error).cause as NodeJS.ErrnoException | undefined)?.code;
       errors.push(`${endpoint.from}: ${(e as Error).message.split("\n")[0]?.replace(/\/cdp\/[0-9a-f]+/g, "/cdp/…")}${code ? ` (${code})` : ""}`);
@@ -470,7 +520,8 @@ export async function targetOf(page: Page): Promise<TabTarget | undefined> {
       targets.set(page, target);
       return target;
     } finally {
-      await session.detach().catch(() => {});
+      // Not awaited: a tab whose page holds its script never answers the detach (SAP-235).
+      void session.detach().catch(() => {});
     }
   } catch {
     return undefined; // the tab closed meanwhile

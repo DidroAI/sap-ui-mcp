@@ -4,7 +4,8 @@ import { createInterface } from "node:readline";
 for await (const line of createInterface({ input: process.stdin })) {
   const req = JSON.parse(line);
   if (req.op === "die") process.exit(3);
-  if (req.op === "hang") continue;
+  // "hang", or any op with hang: true (an "act" that never answers).
+  if (req.op === "hang" || req.hang) continue;
   // Never answers and outlives its stdin, as a host stuck in a COM call would.
   if (req.op === "stuck") {
     setInterval(() => {}, 1000);

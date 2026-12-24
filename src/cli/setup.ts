@@ -249,6 +249,10 @@ interface McpOutcome {
   old: OldEntry[];
   /** The entry is there without SAP_BROWSER=extension and setup did not add it: what to do. */
   env?: string | undefined;
+  /** With `env`: the variables the entry still lacks (the summary names them, not every variable asked for). */
+  lacks?: Record<string, string> | undefined;
+  /** switched, would-switch: the variables added to the entry. */
+  set?: Record<string, string> | undefined;
   /** The SAP_WRITE of the entry: "" when it sets none (every entry setup writes), null when setup could not read it. */
   write?: string | null | undefined;
   /** The entry is setup's own from 0.7.1 or before, started by npx without --prefer-offline: what to do. */
@@ -487,14 +491,17 @@ function editEnv(edit: (vars: Record<string, string>) => EnvEdit | undefined, va
 /** What to change by hand in an entry that sets a variable setup adds to another value. */
 const conflictText = (conflicts: { key: string; value: string }[], vars: Record<string, string>, file: string) =>
   `${conflicts.map((c) => `its entry sets ${c.key}="${c.value}"; set it to "${vars[c.key]}"`).join("; ")} in ${file}`;
+/** The variables an entry keeps at another value, with the value setup would have set. */
+const keptOf = (conflicts: { key: string }[], vars: Record<string, string>): Record<string, string> | undefined =>
+  conflicts.length ? Object.fromEntries(conflicts.map((c) => [c.key, vars[c.key] ?? ""])) : undefined;
 
 /** Writes (or would write) the server into one agent's config. */
 function installMcp(target: McpTarget, command: string[], vars: Record<string, string>, opts: SetupOptions, show: (p: string) => string, platform: NodeJS.Platform, home: string): McpOutcome {
   let bom = "";
   const write = (file: string, text: string, set: Record<string, string>): McpOutcome => {
-    if (opts.dryRun) return { status: "would-switch", text: `would add ${varsText(set)} to its entry in ${show(file)}`, more: [], old: [] };
+    if (opts.dryRun) return { status: "would-switch", text: `would add ${varsText(set)} to its entry in ${show(file)}`, more: [], old: [], set };
     writeAtomic(file, bom + text);
-    return { status: "switched", text: `${varsText(set)} added to its entry in ${show(file)}`, more: [], old: [] };
+    return { status: "switched", text: `${varsText(set)} added to its entry in ${show(file)}`, more: [], old: [], set };
   };
 
   if (target.kind === "claude") {
@@ -512,15 +519,17 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
         // and an npx start that waits on the registry gets --prefer-offline.
         const own = slow ? (info.command === "cmd" ? ["cmd", "/c", ...NPX] : NPX) : [info.command, ...info.args];
         const again = ["mcp", "add", NAME, "--scope", "user", ...envArgs, "--", ...own];
-        if (opts.dryRun) return { status: "would-switch", text: `would remove its entry and add it again with ${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "" };
+        if (opts.dryRun) return { status: "would-switch", text: `would remove its entry and add it again with ${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "", set: vars };
         const rm = run(["mcp", "remove", NAME, "-s", "user"]);
         const firstLine = (x: { stdout?: string; stderr?: string }) => (x.stderr || x.stdout || "").trim().split("\n")[0];
-        if (rm.status !== 0) return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: claudeEnvFix(info, vars, platform), write: "", slow };
+        if (rm.status !== 0) return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: claudeEnvFix(info, vars, platform), lacks: vars, write: "", slow };
         const add = run(again);
-        if (add.status === 0) return { status: "switched", text: `${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} added to its entry (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "" };
+        if (add.status === 0) return { status: "switched", text: `${Object.keys(vars).map((k) => `${k}=${vars[k]}`).join(" ")} added to its entry (claude mcp)`, more: [], old, write: vars.SAP_WRITE ?? "", set: vars };
         return { status: "failed", text: `removed its entry, but claude mcp add failed (${firstLine(add)}); run: claude ${again.join(" ")}`, more: [], old };
       }
-      return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: lacks ? claudeEnvFix(info, vars, platform) : undefined, write: info ? (info.env.SAP_WRITE ?? "") : null, slow };
+      // What the entry lacks, as far as it could be read: an entry not read lacks, for all setup knows, every variable.
+      const missing = Object.fromEntries(Object.entries(vars).filter(([k, v]) => info?.env[k] !== v));
+      return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: lacks ? claudeEnvFix(info, vars, platform) : undefined, lacks: lacks ? missing : undefined, write: info ? (info.env.SAP_WRITE ?? "") : null, slow };
     }
     const args = ["mcp", "add", NAME, "--scope", "user", ...envArgs, "--", ...command];
     if (opts.dryRun) return { status: "would", text: `would run claude ${args.join(" ")}`, more: [], old, write: "" };
@@ -542,9 +551,9 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
       const slow = slowStart(codexCommand(text), `codex mcp remove ${NAME}`);
       const { e, set, conflicts } = Object.keys(vars).length ? editEnv((v) => codexSetEnv(text, v), vars) : { e: { kind: "same" } as EnvEdit, set: {} as Record<string, string>, conflicts: [] };
       const named = conflicts.length ? conflictText(conflicts, vars, show(file)) : undefined;
-      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, write: set.SAP_WRITE ?? has, slow };
+      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, lacks: keptOf(conflicts, vars), write: set.SAP_WRITE ?? has, slow };
       const env = e?.kind === "error" ? `${show(file)} ${e.reason}; add ${Object.entries(vars).map(([k, v]) => `${k} = "${v}"`).join(", ")} to its env by hand` : named;
-      return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, write: has, slow };
+      return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, lacks: env === undefined ? undefined : e?.kind === "error" ? vars : keptOf(conflicts, vars), write: has, slow };
     }
     if (present === "unsure") return { status: "failed", text: `${show(file)} names "${NAME}" in a form setup does not read; check it, or add this table by hand:`, more: table.trim().split("\n").map((l) => `    ${l}`), old };
     if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: table.trim().split("\n").map((l) => `    ${l}`), old, write: "" };
@@ -579,11 +588,13 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     const has = target.kind === "json" ? writeOf(setJsonEnv(text, target.key, { SAP_WRITE: PROBE }, target.comments, { envKey, opencode: target.shape === "opencode" })) : null;
     const slow = slowStart(target.kind === "json" ? jsonCommand(text, target.key, target.comments, target.shape === "opencode") : gooseCommand(text), `delete "${NAME}" under "${where}" in ${show(file)}`);
     let env: string | undefined;
+    let lacks: Record<string, string> | undefined;
     if (edit.missingEnv.length) {
       const wanted = Object.fromEntries(edit.missingEnv);
       const { e, set, conflicts } = editEnv((v) => (target.kind === "json" ? setJsonEnv(text, target.key, v, target.comments, { envKey, opencode: target.shape === "opencode" }) : setGooseEnv(text, v)), wanted);
       const named = conflicts.length ? conflictText(conflicts, wanted, show(file)) : undefined;
-      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, write: set.SAP_WRITE ?? has, slow };
+      if (e?.kind === "set") return { ...write(file, e.text, set), old, env: named, lacks: keptOf(conflicts, wanted), write: set.SAP_WRITE ?? has, slow };
+      lacks = e?.kind === "same" ? keptOf(conflicts, wanted) : wanted;
       const add = target.kind === "yaml" ? edit.missingEnv.map(([k, v]) => `${k}: ${v}`).join(", ") : edit.missingEnv.map(([k, v]) => `"${k}": "${v}"`).join(", ");
       env =
         e?.kind === "same"
@@ -592,7 +603,7 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
             ? `${show(file)} ${e.reason}; add ${add} to its "${envKey}" by hand`
             : `add ${add} under ${envKey} in ${show(file)}`;
     }
-    return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, write: has, slow };
+    return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, lacks: env === undefined ? undefined : lacks, write: has, slow };
   }
   if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: [], old, write: "" };
   writeAtomic(file, bom + edit.text);
@@ -824,11 +835,17 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
   const count = (st: McpOutcome["status"][]) => rows.filter((r) => r.m && st.includes(r.m.status));
   const added = count(["added", "would"]).length;
   const there = count(["present"]).length;
-  const switched = count(["switched", "would-switch"]).map(name);
+  // What was set in each entry, not what the flags asked for: an entry that keeps another SAP_BROWSER got SAP_WRITE=off only.
+  const switched = new Map<string, string[]>();
+  for (const r of count(["switched", "would-switch"])) {
+    const set = r.m?.set ?? { ...(o.extension ? { SAP_BROWSER: "extension" } : {}), ...(o.readOnly ? { SAP_WRITE: "off" } : {}) };
+    const what = [set.SAP_BROWSER ? "switched to the extension" : "", set.SAP_WRITE ? "set to read-only" : ""].filter(Boolean).join(" and ") || "changed";
+    switched.set(what, [...(switched.get(what) ?? []), name(r)]);
+  }
   const server = [
     added ? `${dry ? "would be added" : "added"} for ${plural(added, "agent")}` : "",
     there ? `already there for ${there}` : "",
-    switched.length ? `${dry ? "would be " : ""}${[o.extension ? "switched to the extension" : "", o.readOnly ? "set to read-only" : ""].filter(Boolean).join(" and ")} for ${andList(switched)}` : "",
+    ...[...switched].map(([what, names]) => `${dry ? "would be " : ""}${what} for ${andList(names)}`),
   ].filter(Boolean);
   if (server.length) lines.push(note(`Server ${server.join(", ")}`));
 
@@ -879,8 +896,13 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
     const have = rows.flatMap((r) => (r.m?.old ?? []).filter((e) => e.name === old).map((e) => `${name(r)}: ${e.how}`));
     if (have.length) item(warn, `"${old}", this server's name before 0.1.0, is still there: the agent gets its tools twice. Remove it:`, have);
   }
-  const env = rows.filter((r) => r.m?.env);
-  if (env.length) item(warn, `Entries without ${o.wanted} that setup does not change:`, env.map((r) => `${name(r)}: ${r.m?.env}`));
+  // Named by what each entry lacks: one that got SAP_WRITE=off and keeps its own SAP_BROWSER is without SAP_BROWSER=extension only.
+  const env = new Map<string, Row[]>();
+  for (const r of rows.filter((x) => x.m?.env)) {
+    const lacks = r.m?.lacks && Object.keys(r.m.lacks).length ? varsText(r.m.lacks) : o.wanted;
+    env.set(lacks, [...(env.get(lacks) ?? []), r]);
+  }
+  for (const [lacks, list] of env) item(warn, `Entries without ${lacks} that setup does not change:`, list.map((r) => `${name(r)}: ${r.m?.env}`));
   const slow = rows.filter((r) => r.m?.slow);
   if (slow.length) item(warn, "Entries started by npx without --prefer-offline: offline or behind a proxy, the client times out first. Replace them:", slow.map((r) => `${name(r)}: ${r.m?.slow}`));
 
@@ -911,7 +933,7 @@ function routeLines(routes: RouteState[] | undefined, rows: Row[], env: Env, s: 
     g.names.push(r.agent.short ?? r.agent.name);
     groups.set(mode.text, g);
   }
-  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE) }];
+  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE, env) }];
   return [...(ordered.length ? ["", ...routeBlock(ordered, { style: s })] : []), "", ...writesBlock(writes, s)];
 }
 

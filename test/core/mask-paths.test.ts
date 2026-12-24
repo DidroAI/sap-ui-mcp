@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { compact } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { MASKED, Masker, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
+import { MASKED, Masker, masker, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
 import type { Action, Assessment, Driver, ObservedStep, SurfaceName } from "../../src/core/types.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
 import { Ledger } from "../../src/ledger.js";
@@ -17,10 +17,11 @@ import { captureValue } from "../../src/record/checks.js";
 import { checksCommand } from "../../src/record/cli.js";
 import { exportTest } from "../../src/record/export/index.js";
 import { actionWith, FORMAT, inputsOf, maskTest, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { proposalText } from "../../src/record/propose.js";
 import { Recorder, recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { workflowEnv } from "../../src/runner/isolated-workflow.js";
-import { identity } from "../../src/sdk/lock.js";
+import { identity, sameIdentity } from "../../src/sdk/lock.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -185,6 +186,67 @@ describe("recordings", () => {
     expect(identity({ do: "combo", id: "cmbVBAK-NETWR", key: "Z030" })).not.toContain("Z030");
   });
 
+  test("the lock's identity of an action is the same before and after its value is learned; the lock's placeholder stands for it", () => {
+    const k = useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const open = { do: "open", app: "#SalesOrder-display?SalesOrder=4711" };
+    const before = identity(open);
+    k.learnView('wnd[0]/usr/ctxtVBAK-VBELN  field  Order = "4711"  (read-only)');
+    expect(identity(open)).toBe(before);
+    expect(identity({ do: "combo", id: "cmbX-Y", key: "4711" })).toBe(identity({ do: "combo", id: "cmbX-Y", key: "4711" }));
+    // The lock keeps no learned value: its entry, written at the end of the run, has the placeholder there.
+    const kept = identity(k.json(open));
+    expect(kept).toBe(`open:#SalesOrder-display?SalesOrder=${MASKED}`);
+    expect(sameIdentity(kept, before)).toBe(true);
+    expect(sameIdentity(kept, identity({ do: "open", app: "#PurchaseOrder-display?PurchaseOrder=4711" }))).toBe(false);
+    expect([sameIdentity(`open:#A?x=${MASKED}&y=${MASKED}`, "open:#A?x=1&y=2&y=3"), sameIdentity(`open:#A?x=${MASKED}&y=${MASKED}`, "open:#A?x=1&z=2")]).toEqual([true, false]);
+    // A listed parameter is hidden on both sides, whatever was learned.
+    useMasker({ SAP_MASK_FIELDS: "Sales Order" });
+    expect(identity(open)).toBe(`open:#SalesOrder-display?SalesOrder=${MASKED}`);
+  });
+
+  test("a check's pattern that is only a date's or a time's shape holds no value: kept and not learned; a pattern with a value is hidden", () => {
+    const k = useMasker({ SAP_MASK_FIELDS: "Req. deliv.date" });
+    const id = "wnd[0]/usr/ctxtZORD-KETDAT";
+    const shapes = ["^\\d{2}\\.\\d{2}\\.\\d{4}$", "^\\d{4}-\\d{2}-\\d{2}$", "^\\d{2}/\\d{2}/\\d{4}$", "^\\d{2}:\\d{2}:\\d{2}$", "^\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}$"];
+    for (const value of shapes) {
+      const c = { check: "field", id, label: "Req. deliv.date", op: "matches", value };
+      expect(k.json(c)).toEqual(c);
+      expect(k.hides(value)).toBe(false);
+    }
+    // A pattern with a part of the value: hidden and learned, as the value of an "equals" check.
+    expect(k.json({ check: "field", id, label: "Req. deliv.date", op: "matches", value: "^23\\.12\\.\\d{4}$" }).value).toBe(MASKED);
+    expect(k.hides("^23\\.12\\.\\d{4}$")).toBe(true);
+    expect(k.json({ check: "field", id, label: "Req. deliv.date", op: "equals", value: "23.12.2026" }).value).toBe(MASKED);
+    // In a file: a shape check stays, on the listed field and on another (it was dropped with the other); a value
+    // becomes a variable.
+    const t = maskTest(
+      recording({
+        steps: [
+          {
+            action: { do: "key", key: 0 },
+            expect: [
+              { check: "field", id, label: "Req. deliv.date", op: "matches", value: shapes[0] as string },
+              { check: "field", id: "wnd[0]/usr/ctxtZORD-AUDAT", label: "Doc. date", op: "matches", value: shapes[0] as string },
+              { check: "field", id, label: "Req. deliv.date", op: "equals", value: "24.12.2026" },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(t.steps[0]?.expect?.map((c) => [c.label, c.op, c.value])).toEqual([
+      ["Req. deliv.date", "matches", shapes[0]],
+      ["Doc. date", "matches", shapes[0]],
+      ["Req. deliv.date", "equals", "${masked}"],
+    ]);
+    expect(Object.keys(t.variables)).toEqual(["masked"]);
+    // A proposal of a file written before the list: the listed field's value is not said, and is hidden elsewhere.
+    const proposal = { step: 1, expect: { check: "field" as const, id, label: "Req. deliv.date", op: "equals" as const, value: "25.12.2026" } };
+    expect(proposalText(proposal)).toBe(`field "Req. deliv.date" (ZORD-KETDAT) is "${MASKED}" after step 1`);
+    expect(k.text("delivery on 25.12.2026")).toBe(`delivery on ${MASKED}`);
+    useMasker({});
+    expect(proposalText(proposal)).toBe('field "Req. deliv.date" (ZORD-KETDAT) is "25.12.2026" after step 1');
+  });
+
   test("no step screenshot when only the full view has the field (a popup in front)", async () => {
     const lines = Array.from({ length: 8 }, (_, i) => `wnd[0]/usr/txtA-F${i}  field  Field ${i} = "v${i}"  (read-only)`);
     const full = [HEAD, 'WINDOW wnd[0]  "Order"', ...lines, 'wnd[0]/usr/txtVBAK-NETWR  field  Net value = "2.880,00"  (read-only)', 'WINDOW wnd[1]  "Note"', "wnd[1]/tbar[0]/btn[0]  button  Continue"].join("\n");
@@ -219,6 +281,102 @@ describe("recordings", () => {
     expect([...s.said, JSON.stringify(t)].join("\n")).not.toContain("Miller");
   });
 
+  test("a row's key with a listed cell: the variable of the value typed before; a key left hidden is exported as the replay's error", async () => {
+    useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const grid = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const t = maskTest(
+      recording({
+        recorded: { at: "2026-12-01T00:00:00Z", surface: "sapgui", system: "DEM", client: "100" },
+        steps: [
+          { action: { do: "set", id: "wnd[0]/usr/ctxtVBAK-VBELN", value: "4711" }, target: { id: "wnd[0]/usr/ctxtVBAK-VBELN", type: "field", label: "Order" } },
+          {
+            action: { do: "key", key: 0 },
+            expect: [
+              { check: "cell", id: grid, row: { VBELN: "4711", POSNR: "10" }, col: "MATNR", op: "equals", value: "M-01" },
+              { check: "cell", id: grid, row: { VBELN: "4712", POSNR: "20" }, col: "MATNR", op: "equals", value: "M-02" },
+            ],
+          },
+          { action: { do: "grid", id: grid, row: 0, col: "MATNR", how: "double" }, row: { table: grid, key: { VBELN: "4711", POSNR: "10" } } },
+          { action: { do: "grid", id: grid, row: 1, col: "MATNR", how: "double" }, row: { table: grid, key: { VBELN: "4712", POSNR: "20" } } },
+        ],
+      }),
+    );
+    // The order typed and the order in the key are one value: one variable.
+    expect(t.steps[0]?.action?.value).toBe("${masked}");
+    expect(t.steps[1]?.expect?.[0]?.row).toEqual({ VBELN: "${masked}", POSNR: "10" });
+    expect(t.steps[2]?.row?.key).toEqual({ VBELN: "${masked}", POSNR: "10" });
+    // Another order, never typed: no variable holds it.
+    expect(t.steps[3]?.row?.key).toEqual({ VBELN: MASKED, POSNR: "20" });
+    const ts = exportTest(t, "sap-ts").text;
+    expect(ts).toContain(`sap.grid(${JSON.stringify(grid)}).row({"VBELN":vars.masked,"POSNR":"10"}).double("MATNR")`);
+    expect(ts).toContain('throw new Error("the recording does not keep VBELN (a masked or secret value)');
+    expect(ts).not.toContain('"VBELN":"[masked]"');
+    const { workflowTypeProblems } = await import("../../src/record/workflow-types.js");
+    expect(await workflowTypeProblems(ts)).toEqual([]);
+    const vbs = exportTest(t, "vbs").text;
+    expect(vbs).toContain('Array("VBELN", "POSNR"), Array(v_masked, "10")');
+    expect(vbs).toContain('Fail 4, "the recording does not keep VBELN (a masked or secret value)');
+    expect(vbs).not.toContain('"[masked]"');
+  }, 30_000);
+
+  test("a row's key takes a variable only if it holds the value by then: never one captured at that step or later", () => {
+    useMasker({ SAP_MASK_FIELDS: "VBAK-VBELN" });
+    const grid = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const double = (row: number, VBELN: string) => ({ action: { do: "grid", id: grid, row, col: "VBELN", how: "double" }, row: { table: grid, key: { VBELN, KUNNR: "C1" } } }) as SapTest["steps"][number];
+    const capture = (v: string) => [{ var: v, from: "field" as const, id: "wnd[0]/usr/ctxtVBAK-VBELN" }];
+    const t = maskTest(
+      recording({
+        recorded: { at: "2026-12-01T00:00:00Z", surface: "sapgui", system: "DEM", client: "100" },
+        // A recording made before the list: its variables still hold the values.
+        variables: { order: { value: "0001" }, first: { value: "0002" }, typed: { value: "0003" } },
+        steps: [
+          { action: { do: "key", key: 0 }, capture: capture("first") },
+          // Captured from the screen this double-click opens: not known when the row is looked for.
+          { ...double(0, "0001"), capture: capture("order") },
+          // Captured at step 1: known here.
+          double(1, "0002"),
+          // A variable no step captures: an input, which the replay asks for.
+          double(2, "0003"),
+          // The check of a step runs after its captures: it may use one.
+          { action: { do: "key", key: 0 }, capture: capture("order"), expect: [{ check: "cell", id: grid, row: { VBELN: "0001" }, col: "KUNNR", op: "equals", value: "C1" }] },
+        ],
+      }),
+    );
+    expect(t.steps[1]?.row?.key).toEqual({ VBELN: MASKED, KUNNR: "C1" });
+    expect(t.steps[2]?.row?.key).toEqual({ VBELN: "${first}", KUNNR: "C1" });
+    expect(t.steps[3]?.row?.key).toEqual({ VBELN: "${typed}", KUNNR: "C1" });
+    expect(t.steps[4]?.expect?.[0]?.row).toEqual({ VBELN: "${order}" });
+    // The input lost its value: a secret the replay asks for, not an empty text that finds an empty cell.
+    expect(t.variables.typed).toMatchObject({ value: "", secret: true });
+    expect(inputsOf(t)).toEqual(["typed"]);
+    const ts = exportTest(t, "sap-ts").text;
+    expect(ts).not.toContain('row({"VBELN":vars.order,"KUNNR":"C1"})');
+    expect(ts).toContain('row({"VBELN":vars.order}).cell("KUNNR")');
+  });
+
+  test("a title that contains a hidden text: exported as a text to contain, not a pattern", async () => {
+    useMasker({ SAP_MASK_FIELDS: "MAKT-MAKTX" });
+    masker().learnView('wnd[0]/usr/txtMAKT-MAKTX  field  Description = "Display Material 100-100 (Finished product)"  (read-only)');
+    const t = maskTest(recording({ steps: [{ action: { do: "key", key: 0 }, expect: [{ check: "title", op: "contains", value: "Display Material 100-100 (Finished product)" }, { check: "transaction", op: "contains", value: "MM0" }] }] }));
+    const code = exportTest(t, "sap-ts").text;
+    expect(code).toContain('expect((await sap.screen()).title ?? "").toContain(vars.masked);');
+    expect(code).toContain('expect((await sap.screen()).transaction ?? "").toContain("MM0");');
+    expect(code).not.toContain("new RegExp(vars.");
+    // It runs: the title it was recorded on passes.
+    const surface = new FakeSurface("sapgui");
+    const view = 'TRANSACTION MM03  PROGRAM SAPLMGMM  SCREEN 4004\nWINDOW wnd[0]  "Display Material 100-100 (Finished product)"';
+    surface.add({ id: "s1", system: "DEM", client: "100", transaction: "MM03" }, { view, fullView: view });
+    const sap = await connect({ surfaces: [surface], env: {} } as never);
+    try {
+      const vars = { masked: "Display Material 100-100 (Finished product)" };
+      const { expect: sdkExpect } = await import("../../src/sdk/index.js");
+      sdkExpect((await sap.screen()).title ?? "").toContain(vars.masked);
+      sdkExpect((await sap.screen()).transaction ?? "").toContain("MM0");
+    } finally {
+      await sap.close();
+    }
+  });
+
   test("open with the key in the address: ledger, recording, answers and exports; the replay asks for it", async () => {
     const page = 'PAGE Purchase Order (#PurchaseOrder-manage)\nTitle #t "Order"';
     const s = await serverOn("PurchaseOrder", page, { surface: "fiori" });
@@ -244,6 +402,25 @@ describe("recordings", () => {
     const k = m("PurchaseOrder");
     expect(k.action({ do: "open", app: "#PO-manage&/C_PO(PurchaseOrder='45%2F1',IsActiveEntity=true)" })).toEqual({ do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${MASKED}',IsActiveEntity=true)` });
     expect(k.text("order 45/1")).toBe(`order ${MASKED}`);
+  });
+
+  test("apps opened with different keys are a variable each; a key opened again keeps its own (SAP-43 R)", () => {
+    useMasker({ SAP_MASK_FIELDS: "PurchaseOrder" });
+    const route = (n: string) => ({ action: { do: "open", app: `#PO-manage&/C_PO(PurchaseOrder='${n}',IsActiveEntity=true)` } });
+    const t = maskTest(
+      recording({
+        steps: [route("4500000001"), route("4500000002"), route("4500000001"), { action: { do: "open", app: "#PO-manage", key: { PurchaseOrder: "4500000002" } } }, { action: { do: "open", app: "#PO-manage?PurchaseOrder=4500000003&PurchaseOrder=4500000001" } }],
+      }),
+    );
+    expect(t.steps.map((s) => s.action?.app)).toEqual([
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked_2}',IsActiveEntity=true)",
+      "#PO-manage&/C_PO(PurchaseOrder='${masked}',IsActiveEntity=true)",
+      "#PO-manage",
+      "#PO-manage?PurchaseOrder=${masked_3}&PurchaseOrder=${masked}",
+    ]);
+    expect(t.steps[3]?.action?.key).toEqual({ PurchaseOrder: "${masked_2}" });
+    expect(JSON.stringify(t)).not.toMatch(/450000000/);
   });
 });
 

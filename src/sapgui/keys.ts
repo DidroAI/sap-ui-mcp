@@ -36,6 +36,9 @@ export function vkeyNumber(key: unknown): number | undefined {
   if (/^\d{1,2}$/.test(s)) return Number(s);
   const named = Object.hasOwn(NAMED, s) ? NAMED[s] : undefined;
   if (named !== undefined) return named;
+  // F13 to F24, as a keyboard with 24 function keys names them: SAP's vkeys 13 to 24 (Shift+F1 to Shift+F12).
+  const high = /^f(1[3-9]|2[0-4])$/.exec(s);
+  if (high) return Number(high[1]);
   return functionKeyNumber(s);
 }
 

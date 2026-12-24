@@ -91,7 +91,7 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
     await show();
     await leave(10);
     const lines = (await full()).split("\n");
-    expect(lines).toContain(`${T}  tree  5 nodes shown of 30 (rows 10 to 14 on screen; scroll for the others; an action on any node scrolls to it); "tree" with "node" and "col":"<item>" clicks a node's item`);
+    expect(lines).toContain(`${T}  tree  5 nodes shown of 30 (rows 10 to 14 on screen; scroll for the others; an action on any node scrolls to it); "tree" with "node" and "col":"<item>" clicks a node's item; "path":["<text>","<text>"] walks down from the top, and with "col":"<item>" clicks that node's item, in one call`);
     // Each item by what SAP says it does: before, "[items 1=IMG activity documentation, 2]" left "2" to a legend.
     expect(lines).toContain("    Activity 11 [items 1=IMG activity documentation, 2=IMG - Activity]  {node K011}");
     expect(lines).toContain("  [+] Area 10  {node K010}");

@@ -322,6 +322,21 @@ describe("commit parity", () => {
     expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: key SAVE (Save)", "line 5: okcode SAVE (Save)"]);
   });
 
+  test("a key or a press named by a button's text is that button's press: a write when the text says one", async () => {
+    // SAP GUI and Web GUI press the one button with that text (core/action.ts buttonText, sapgui buttonOfKey, webgui meantAction).
+    const one = async (line: string) => commitCalls(wrap(`  await sap.okcode("/nVL02N");\n${line}`));
+    expect(await one('  await sap.key("Post Goods Issue");')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.act({ do: "key", key: "Post Goods Issue" });')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.press("Post Goods Issue");')).toEqual(['line 5: press "Post Goods Issue" (the button: post)']);
+    expect(await one('  await sap.click("Save");')).toEqual(['line 5: press "Save" (the button: save)']);
+    expect(await one('  await sap.act({ do: "press", id: "Post Goods Issue" });')).toEqual(['line 5: press "Post Goods Issue" (the button: post)']);
+    // A text that says no write, a key's name and an id are not.
+    expect(await one('  await sap.key("Display Log");')).toEqual([]);
+    expect(await one('  await sap.press("Display Log");')).toEqual([]);
+    expect(await one('  await sap.key("Shift F8");')).toEqual([]);
+    expect(await one('  await sap.press("wnd[0]/tbar[1]/btn[20]");')).toEqual([]);
+  });
+
   test("wrapped calls and a method passed on are read", async () => {
     for (const line of ["  await (sap.key)(11);", "  await sap.key!(11);"]) expect(await commitCalls(wrap(line))).toEqual(["line 4: key 11 (Save)"]);
     expect(await commitCalls(wrap('  await (sap.press)("wnd[0]/tbar[0]/btn[11]");'))).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);
@@ -815,9 +830,28 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     // Refused, so PREPARED (SAP-224): not a pass, no error, the save never sent.
     expect(r.error).toBe(false);
     expect(r.text).toStartWith("PREPARED  t");
-    expect(r.text).toContain("may write to SAP (key 11: Save) and writes are off");
+    expect(r.text).toContain('PREPARED: writes are off, so the write was not sent; the session stays on its screen. Left to the person: press "Save');
     expect(fake.orders.size).toBe(1);
   });
+
+  // Review of 0.9.0: as in the runner, the test after a PREPARED one is not run on the session: its first okcode would
+  // drop the input left for the user.
+  test("after a PREPARED test nothing more is sent: the next test is skipped with the reason, the input stays for the user (guard)", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    await writeFile(join(dir, "unmarked-create.saptest.json"), serializeTest(await unmarkedRun()));
+    const code = `${HEAD}\ntest("creates", async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.set("ctxtZORD-KUNNR", "2200");\n  await sap.key("Enter");\n  await sap.save();\n});\n\ntest("reads", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "unmarked create" });
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("PREPARED  creates");
+    expect(r.text).toContain('SKIPPED  reads  (0.0 s)  not run: "creates" is PREPARED and its screen is left for the person');
+    expect(r.text).toContain("Left to the user: press");
+    expect(r.text).not.toMatch(/leave without saving|"\/n"/);
+    const sent = fake.acts.map((a) => (a.do === "okcode" ? String(a.value) : a.do === "key" ? `key ${String(a.key)}` : a.do));
+    expect(sent).toEqual(["/nZA01", "set", "key Enter"]);
+    expect([fake.transaction, fake.screen, fake.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+  }, 30_000);
 
   test("a workflow dropped into the library that the old checks passed does not run: no marker, no action", async () => {
     const fake = new FakeSap();

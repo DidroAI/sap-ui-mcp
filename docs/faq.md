@@ -160,6 +160,25 @@ The [network reader](guides/network-reader.md) is for systems where scripting
 is not available; agree it with your SAP Basis and security teams first. If
 no system is logged on, log on in SAP Logon.
 
+### Reads on threads share SAP GUI's engine
+
+**Symptom.** `✗ Reads on threads share SAP GUI's engine: no (...): each
+asks SAP GUI again, and a SAP system that forces the scripting notice makes
+SAP GUI ask you each time`.
+
+**Cause.** The server asks SAP GUI for its scripting engine once and keeps
+it. It reads each session on a thread of its own, so that a session stopped
+in the ABAP Debugger cannot hold the server up, and those threads share the
+engine through COM's Global Interface Table. Here that did not work: most
+often PowerShell may not compile the small C# class it needs (`Add-Type`).
+The server then works as before, and each read thread asks SAP GUI again.
+That matters when SAP GUI asks you on each attach: with "Notify when a
+script attaches to SAP GUI" ticked (next entry), or on a system that forces
+that notice.
+
+**Fix.** Let Windows PowerShell compile C# (your IT team, if a policy
+stops it). For another reason, report the line.
+
 ### Notice "a script is attaching" is off / "a script opens a connection" is off
 
 **Symptom.** `✗ Notice "a script is attaching" is off: no, it is on (SAP
@@ -172,6 +191,15 @@ a connection. The server would wait on that dialog.
 **Fix.** In SAP Logon > Options > Accessibility & Scripting > Scripting,
 untick *Notify when a script attaches to SAP GUI* and *Notify when a script
 opens a connection*.
+
+A SAP system can force the first notice: with the profile parameter
+`sapgui/user_scripting_force_notification = TRUE`, the notice is always
+shown, whatever the options above say, and `doctor` cannot see that
+parameter. SAP GUI then asks whether to allow scripting when the agent
+first works in SAP GUI, and again whenever the server starts a PowerShell
+process ([SAP GUI for Windows](guides/sap-gui-windows.md) lists when).
+Answer it in SAP GUI. To stop it, ask your SAP basis team to set the
+parameter to `FALSE` (in RZ11, and in the default profile to keep it).
 
 ### SAP GUI for Windows: needs Windows
 
@@ -330,6 +358,41 @@ on Linux it does not.
 open Chrome or Edge, click the extension's icon and **Pair**, then run `doctor`
 again. If the side panel shows another port, set `SAP_EXTENSION_PORT` to
 it.
+
+### Chrome extension: connected to another copy of sap-ui-automation
+
+**Symptom.** `✗ Chrome extension: the SAP UI MCP extension is connected to
+another copy of sap-ui-automation (port 47823), not to this one (port
+47824)`, or the same from the agent.
+
+**Cause.** The agent app runs more than one copy of the server (the Claude
+desktop app runs one for the chat and one for its agent panel), each on its
+own port, and the extension is older than 0.6.0: it connects to one copy
+only, often not the one the chat uses.
+
+**Fix.** Update the extension to 0.6.0 or later: it connects to every copy.
+Chrome updates the store's copy by itself; for an unpacked copy, run
+`npx -y sap-ui-automation@latest extension install` and reload it in
+`chrome://extensions`. Until then, in the extension's side panel,
+**Settings** > **Use a fixed port** with the agent's copy's port (the second
+one in the agent's message) moves the extension to that copy, away from the
+other one. Clear that field after the update. From `doctor`, which runs a
+copy of its own for a few seconds, the message only means the extension is
+with your agent app: close the app first to check it with `doctor`.
+
+### Chrome extension: a tab is held by another copy
+
+**Symptom.** `sap_sessions` says `1 SAP tab is held by another copy of
+sap-ui-automation (port 47823)`.
+
+**Cause.** Another copy of the server (another chat, the agent panel, or
+another agent app) drives that tab: a tab belongs to one copy until that
+copy stops.
+
+**Fix.** Let the agent call `sap_logon`: it logs on in a tab of this chat's
+own (with `newSession: true`, a window of its own). Or click **Reconnect** in
+the extension's side panel (**Settings**, under **Use a fixed port**): every
+copy lets go of its tabs, and the next one to ask takes them.
 
 ### Chrome: no Chrome with remote debugging allowed
 
@@ -500,6 +563,22 @@ If the connection to SAP drops, the action says so and that nothing was
 sent; a Web GUI page then needs a reload, and SAP GUI a new logon (its
 message box is named in the view and in `sap_sessions`). A session that timed out shows as a `WINDOW
 browser` with a note.
+
+### SAP GUI did not answer within 60 s
+
+A read waits up to 60 seconds for SAP GUI, an action up to 180 (or its
+`timeout`, up to 600). When SAP GUI does not answer in that time, the
+server stops its PowerShell process, then reads the dialog boxes SAP GUI
+shows, with Windows' own calls, and names them in the answer. One of them
+may be what SAP GUI waits on: answer it in SAP GUI, then let the agent go
+on. After an action, look (`sap_look`) before sending it again: it may
+have reached SAP. When a box looks like SAP GUI's scripting notice, the
+next call attaches again and SAP GUI asks once more: answer that one in
+time (see [Notice "a script is
+attaching"](#notice-a-script-is-attaching-is-off-a-script-opens-a-connection-is-off)).
+With no dialog box open, a step may still be running: look again in a
+while. `sap_screenshot` does not help here: it goes through SAP GUI
+scripting too.
 
 ### A session is stopped in the ABAP Debugger
 

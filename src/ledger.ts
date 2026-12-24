@@ -11,7 +11,8 @@
  * Refusals never reach a driver: the guard's three places say them here
  * (`refusedOn`). The status bar after an action is taken from the next screen
  * read, which every caller makes right after acting: the ledger reads nothing
- * from SAP itself.
+ * from SAP itself. An entry not written when the process exits (an action SAP
+ * has not answered yet, one whose screen was not read yet) is written then.
  *
  * Steps a person did while a person recording ran (record/recorder.ts
  * `watch`) are written with via "person" (`observed`).
@@ -32,7 +33,7 @@ import { masker } from "./core/mask.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
-import { asJudged, isCommandField, originOf, type WriteMode } from "./core/guard.js";
+import { asJudged, isCommandField, originOf, type Policy, policyFromEnv, writesOn, type WriteMode } from "./core/guard.js";
 import { type Action, type Assessment, type AssessOptions, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
@@ -44,11 +45,12 @@ export interface LedgerEntry {
   via: LedgerVia;
   /** The MCP client that asked ("Claude Code"), when known. */
   agent?: string;
-  /** The write setting the action ran (or was refused) under: SAP_WRITE, or a script's write option. */
+  /** The write setting the action ran (or was refused) under on its session: SAP_WRITE, or a script's write option; off on a system SAP_WRITE_SYSTEMS does not name. */
   write?: WriteMode;
   /** The version of sap-ui-automation that sent it. */
   version?: string;
-  outcome: "ran" | "failed" | "refused";
+  /** "sent": SAP had the action, and the process ended before SAP answered (a test that timed out, a script that exited); `at` is when it was sent. */
+  outcome: "ran" | "failed" | "refused" | "sent";
   session: string;
   surface: string;
   system?: string;
@@ -167,11 +169,35 @@ export function defaultLedgerDir(env: Record<string, string | undefined> = proce
 const WATCHED = Symbol("ledger");
 type Watched = Driver & { [WATCHED]?: Ledger };
 
+/**
+ * The entries of every ledger not written yet: an action SAP has not answered, and one that waits for its status bar.
+ * They are written when the process exits, so that an action sent is in the ledger even when the process ends first:
+ * `test` exits once its run is over, while a reset or a step cut off by a timeout may still be on its way.
+ */
+const unwritten = new Set<() => void>();
+let exitHooked = false;
+function untilWritten(write: () => void): void {
+  unwritten.add(write);
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on("exit", () => {
+    for (const w of [...unwritten])
+      try {
+        w();
+      } catch {}
+  });
+}
+
+/** What a sent action's entry says when the process ended before SAP answered. */
+export const NO_ANSWER = "no answer from SAP before the process ended: SAP may have run it";
+
 export class Ledger {
   /** The MCP client's name, asked when an entry is written (it is known only after the client says it). */
   agent: (() => string) | undefined;
   /** The write setting written in each entry: the policy's, set by whoever builds the guard (server, SDK, replay). */
   writes: WriteMode | undefined;
+  /** SAP_WRITE_SYSTEMS of that policy: an entry of a session it does not name says writes off (guard.ts policyOn). */
+  writeSystems: string[] = [];
   /** The version written in each entry: the server's or the SDK's. */
   version: string | undefined;
   private warned = false;
@@ -207,19 +233,27 @@ export class Ledger {
     return String(mask({ action: { ...actionOf(action), value } }, this.env, this.secrets, { blind, learn }).action.value);
   }
 
-  /** The write setting and the version the actions run under, written in each entry from now on. */
-  runsUnder(write: WriteMode, version: string): void {
-    this.writes = write;
+  /** The write setting (a policy's: SAP_WRITE and SAP_WRITE_SYSTEMS) and the version the actions run under, written in each entry from now on. */
+  runsUnder(write: WriteMode | Pick<Policy, "write" | "writeSystems">, version: string): void {
+    this.writes = typeof write === "string" ? write : write.write;
+    if (typeof write !== "string") this.writeSystems = write.writeSystems ?? [];
     this.version = version;
   }
 
-  write(e: Omit<LedgerEntry, "at" | "via" | "agent" | "write" | "version">, blind = false, via: LedgerVia = this.via): void {
-    const at = this.now();
+  /** The write setting of an entry on this session (`info`): off where SAP_WRITE_SYSTEMS does not name it. */
+  private writesFor(info: SessionInfo | undefined): WriteMode | undefined {
+    if (!this.writes || !info) return this.writes;
+    return writesOn({ write: this.writes, writeSystems: this.writeSystems, allowSystems: [], allowTcodes: [], blockTcodes: [] }, info);
+  }
+
+  /** `info`: the session the entry is about, for its write setting (writesFor). */
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent" | "write" | "version">, blind = false, via: LedgerVia = this.via, at: Date = this.now(), info?: SessionInfo): void {
     // A person's step is no agent's.
     const agent = via === "person" ? undefined : this.agent?.();
     // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
     const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
-    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...(this.writes ? { write: this.writes } : {}), ...(this.version ? { version: this.version } : {}), ...cutEntry(masker().json(mask(e, this.env, this.secrets, { blind, learn }))) };
+    const write = this.writesFor(info);
+    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...(write ? { write } : {}), ...(this.version ? { version: this.version } : {}), ...cutEntry(masker().json(mask(e, this.env, this.secrets, { blind, learn }))) };
     try {
       // Owner only, as the other local state: it holds typed values, the SAP user and system.
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -232,12 +266,12 @@ export class Ledger {
 
   /** A step a person did in this session while a person recording ran: written with via "person". */
   observed(info: SessionInfo, action: Action, risk: string | undefined, status: { type?: string | undefined; text: string } | undefined, ms: number | undefined): void {
-    this.write({ outcome: "ran", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(status?.text ? { status: { ...(status.type ? { type: status.type } : {}), text: status.text } } : {}), ...(ms !== undefined ? { ms } : {}) }, false, "person");
+    this.write({ outcome: "ran", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(status?.text ? { status: { ...(status.type ? { type: status.type } : {}), text: status.text } } : {}), ...(ms !== undefined ? { ms } : {}) }, false, "person", undefined, info);
   }
 
   /** An action the guard refused on this session. Without `risk` the driver never rated it: its target is not known, and a typed value is "***" (`blind`). */
   refused(info: SessionInfo, action: Action, reason: string, risk?: string): void {
-    this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: reason }, !risk);
+    this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: reason }, !risk, undefined, undefined, info);
   }
 
   /**
@@ -256,13 +290,14 @@ export class Ledger {
     const inside = new AsyncLocalStorage<true>();
     // The rated action as sent and as the server acts on it (asJudged: a near id resolved, an app title's intent).
     let rated: { keys: string[]; risk: string; draft: boolean } | undefined;
-    let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; timer: ReturnType<typeof setTimeout> } | undefined;
+    let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; info: SessionInfo; timer: ReturnType<typeof setTimeout> } | undefined;
     const flush = (status?: LedgerEntry["status"]) => {
       if (!pending) return;
       clearTimeout(pending.timer);
-      const { entry } = pending;
+      unwritten.delete(flush);
+      const { entry, info } = pending;
       pending = undefined;
-      this.write(status ? { ...entry, status } : entry);
+      this.write(status ? { ...entry, status } : entry, false, this.via, this.now(), info);
     };
     // The options go on: the driver judges for the write setting the caller asked (none: as off).
     d.assess = async (action: Action, options?: AssessOptions): Promise<Assessment> => {
@@ -277,14 +312,26 @@ export class Ledger {
       const risk = judged?.risk;
       rated = undefined;
       const t0 = Date.now();
-      const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
+      // The session as the action found it: its system says the entry's write setting.
+      const info = { ...d.info };
+      const base = { ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
+      // From here SAP has it: written at the exit if the process ends before SAP answers, with the time it was sent.
+      const at = this.now();
+      const sent = () => {
+        unwritten.delete(sent);
+        this.write({ outcome: "sent", ...base, note: NO_ANSWER }, false, this.via, at, info);
+      };
+      untilWritten(sent);
       try {
         const note = await inside.run(true, () => act(action));
-        pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
+        unwritten.delete(sent);
+        pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, info, timer: setTimeout(() => flush(), 2000) };
         pending.timer.unref?.();
+        untilWritten(flush);
         return note;
       } catch (e) {
-        this.write({ outcome: "failed", ...base, note: messageOf(e), ms: Date.now() - t0 });
+        unwritten.delete(sent);
+        this.write({ outcome: "failed", ...base, note: messageOf(e), ms: Date.now() - t0 }, false, this.via, this.now(), info);
         throw e;
       }
     };
@@ -332,19 +379,26 @@ export function ledgerFromEnv(via: LedgerVia, env: Record<string, string | undef
   // As policyFromEnv reads it (confirm was removed and reads as off); a caller with a policy sets it again (runsUnder).
   const w = (env.SAP_WRITE?.trim() || "on").toLowerCase();
   if (w === "on" || w === "off" || w === "confirm") ledger.writes = w === "on" ? "on" : "off";
+  try {
+    ledger.writeSystems = policyFromEnv(env).writeSystems ?? [];
+  } catch {
+    // A setting the server does not start with: nothing runs, so no entry is written under it.
+  }
   return ledger;
 }
 
 export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]
                                 what was sent to SAP or refused, one line each (today by default): when, ran / failed /
-                                refused, system, transaction, the action, SAP's status bar after it, SAP_WRITE. --writes:
-                                only the actions that may have written; --json: the lines as written; --path: where the
-                                ledger is. SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it`;
+                                refused / sent (no answer before the process ended), system, transaction, the action,
+                                SAP's status bar after it, SAP_WRITE. --writes: only the actions that may have written;
+                                --json: the lines as written; --path: where the ledger is. SAP_LEDGER=off turns it off,
+                                SAP_LEDGER_DIR moves it`;
 
 /**
- * An action that may have written: it ran or failed (a failure may come after SAP saved) and the guard rated it
- * "commit", or it changed a draft on the server (`draft`), or nobody rated it (a step the server sent itself, a
- * person's step), so the ledger cannot tell.
+ * An action that may have written: it ran, failed (a failure may come after SAP saved) or got no answer before the
+ * process ended (sent), and the guard rated it "commit", or it changed a draft on the server (`draft`), or nobody
+ * rated it (a step the server sent itself, a person's step), so the ledger cannot tell. A person's step is rated as an
+ * agent's would be: a Save done by hand is kept, a tree folder opened by hand is not.
  */
 export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft">): boolean {
   return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.risk === undefined);
@@ -384,14 +438,24 @@ export async function ledgerCommand(argv: string[], env: Record<string, string |
     return 0;
   }
   const writes = argv.includes("--writes");
+  // By time: an action SAP had not answered when its process ended is written then, with the time it was sent. A line
+  // that cannot be read keeps its place after the entries before it.
+  let last = "";
+  const lines = text
+    .split("\n")
+    .filter((raw) => raw.trim())
+    .map((raw) => {
+      let e: LedgerEntry | undefined;
+      try {
+        const v = JSON.parse(raw) as LedgerEntry;
+        if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
+      } catch {}
+      if (e && e.at > last) last = e.at;
+      return { raw, e, at: e?.at ?? last };
+    })
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   let shown = 0;
-  for (const raw of text.split("\n")) {
-    if (!raw.trim()) continue;
-    let e: LedgerEntry | undefined;
-    try {
-      const v = JSON.parse(raw) as LedgerEntry;
-      if (v && typeof v === "object" && typeof v.at === "string" && typeof v.outcome === "string" && v.action && typeof v.action === "object") e = v;
-    } catch {}
+  for (const { raw, e } of lines) {
     // A line that cannot be read may be a write: --writes keeps it.
     if (writes && e && !mayHaveWritten(e)) continue;
     shown++;

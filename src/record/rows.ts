@@ -125,6 +125,13 @@ export function keyOf(g: GridState, n: number, options: KeyOptions = {}): { key:
 /** Reads a control's rows as sap_look does: the rows on the screen, or a range (the control is scrolled there and back). */
 export type RowLook = (options: LookOptions) => Promise<string>;
 
+/** The columns of a row's key whose cell the recording does not keep (HIDDEN_CELL). */
+export const hiddenCells = (key: RowKey): string[] => Object.entries(key).filter(([, v]) => v === HIDDEN_CELL).map(([k]) => k);
+
+/** Why such a row is not looked for: what a replay says, and what an exported test throws. */
+export const hiddenCellsError = (cols: string[]): string =>
+  `the recording does not keep ${cols.join(", ")} (a masked or secret value), and no other cells named the row alone. Put a column that may be kept in its "row", or a variable (\${name}) as the cell's text`;
+
 /** No row, several rows, or rows that could not all be read: nothing was sent. */
 export class RowNotFound extends Error {
   override name = "RowNotFound";
@@ -132,8 +139,8 @@ export class RowNotFound extends Error {
 
 /** The number of the one row whose cells are the key's (`at`: see RowsOptions). Throws when none, several, or too few rows were read to know. */
 export async function findRow(look: RowLook, table: string, key: RowKey, at?: (text: string) => number | undefined): Promise<number> {
-  const hidden = Object.entries(key).filter(([, v]) => v === HIDDEN_CELL).map(([k]) => k);
-  if (hidden.length) throw new Error(`the recording does not keep ${hidden.join(", ")} (a masked or secret value), and no other cells named the row alone. Put a column that may be kept in its "row", or a variable (\${name}) as the cell's text`);
+  const hidden = hiddenCells(key);
+  if (hidden.length) throw new Error(hiddenCellsError(hidden));
   // `keep`: a read for the server's own use, not the screen the agent last saw.
   return oneRow(await rowsWhere((rows) => look({ compact: true, id: table, keep: true, ...(rows ? { rows } : {}) }), table, key, at ? { at } : {}), table, key);
 }

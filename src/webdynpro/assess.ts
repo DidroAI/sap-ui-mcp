@@ -11,6 +11,7 @@
  *   select              a tab, a radio button, a row: navigate; a wizard's last step, a value help's row on an
  *                       initial screen not for display (SAP TM opens what it picks): commit
  *   tree, scroll, f4    read; a tree's select is a select
+ *   on a dropdown       f4, and select with an entry, are its combo (dropdownAsCombo)
  *
  * Keys: a key a button is bound to (its hotkey, "Ctrl+E") is a press of that
  * button. Tab, the arrows, the page keys and F4 read; Escape closes a popup
@@ -244,12 +245,34 @@ function pickOption(options: string[], name: string): number {
 }
 
 /**
+ * f4, and select with an entry ("value" or "key"), on a dropdown: its combo, with that entry (none for f4: the combo
+ * lists the entries). The judge and the act both take the action so (assessWda, act.ts wdaActOn): it is judged as the
+ * combo it runs as. Any other action is returned as it is. MDG inbox field test: f4 and select on the "Show" dropdown
+ * were refused as "what it does is unknown", and the set that followed with the same entry ran.
+ */
+export function dropdownAsCombo(action: Action, page: WdaPage | undefined): Action {
+  if ((action.do !== "f4" && action.do !== "select") || !page || typeof action.id !== "string" || !action.id.trim()) return action;
+  const entry = action.value ?? action.key;
+  if (action.do === "select" && (entry == null || String(entry).trim() === "")) return action;
+  let kind = "";
+  try {
+    kind = wdaFind(page, action.id).c.kind;
+  } catch {
+    return action;
+  }
+  if (kind !== "dropdown") return action;
+  const { value: _v, key: _k, ...rest } = action;
+  return { ...rest, do: "combo", ...(entry != null && String(entry).trim() !== "" ? { key: entry } : {}) };
+}
+
+/**
  * Classifies an action on a Web Dynpro screen just read (`page`; undefined when it could not be read). An action on
  * a control finds it first (an ActionError when the id names none or several, or the control is greyed out) and
  * gives its whole stable id, or its place id, as `resolved`.
  */
-export function assessWda(action: Action, page: WdaPage | undefined, ctx: WdaJudgeContext = {}): Assessment {
-  if (action.do === "key") return assessKey(action, page, ctx);
+export function assessWda(sent: Action, page: WdaPage | undefined, ctx: WdaJudgeContext = {}): Assessment {
+  if (sent.do === "key") return assessKey(sent, page, ctx);
+  const action = dropdownAsCombo(sent, page);
   const d = action.do === "click" ? "press" : action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
   if (d === "open") return assessOpen(action);
   if (ELSEWHERE.has(d)) return { risk: "read", reason: `"${d}" does not work in a Web Dynpro app` };

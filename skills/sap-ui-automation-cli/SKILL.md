@@ -164,13 +164,15 @@ user's `SAP_WRITE` setting decides what happens:
   is locked, there is no lock to release. Discard only your own disposable input or edits
   the user authorized you to discard. With a popup open, leave only after
   closing it (Cancel), not with `/n`.
+- **on with `SAP_WRITE_SYSTEMS`**: on only on those systems; on any other one,
+  as off (the refusal names the systems).
 
 Save with `sap-ui-automation act key 11` on every surface (in Web GUI the CLI presses
 the toolbar's Save button for it).
 
 Never work around the setting, for example with a save code in the command
 field. The `SAP_*` settings are the user's decision: never set, export or
-change them yourself (no `SAP_WRITE=on` in front of a command), not even to
+change them yourself (no `SAP_WRITE=on` or `SAP_WRITE_SYSTEMS=` in front of a command), not even to
 repeat what is already set. Report a refused write to the user, who decides.
 
 The CLI keeps a background daemon per directory, started on the first call

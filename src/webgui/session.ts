@@ -11,6 +11,7 @@ import { ActionError } from "../core/types.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { isWebguiUrl } from "../browser/classify.js";
 import { keepFocused, within } from "../browser/tab.js";
+import { answerWithin, frozenAt, MIN_ANSWER_MS, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { macKey, macPage } from "./keys.js";
 
 /**
@@ -209,10 +210,8 @@ export function endedText(said: string): string {
   return `The SAP session in this tab has ended: the page says "${said}". Nothing more can be done in it: the user has to log on again (this server never logs on), then call sap_sessions.`;
 }
 
-/** Is the page hidden from Chrome's point of view (a background tab, a minimised window)? */
-export async function hidden(frame: Frame): Promise<boolean> {
-  return frame.evaluate(() => document.visibilityState === "hidden").catch(() => false);
-}
+// The tab that does not answer (SAP-235) is the browser's, for every surface: browser/frozen.ts.
+export { FROZEN_NEXT, FROZEN_PROBE_MS, frozenAt, frozenFor, MIN_ANSWER_MS, markFrozen, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 
 /**
  * Where the time of one action went, in milliseconds. "sap" is the part
@@ -409,6 +408,8 @@ export class WebGuiSession {
   private readonly traffic: Traffic;
   /** How long the current action waits for Web GUI to be idle. */
   idleTimeoutMs = IDLE_TIMEOUT_MS;
+  /** The least time a read of the page is given (`answer`), however short the action's own timeout. */
+  minAnswerMs = MIN_ANSWER_MS;
   /**
    * Set when a wait ended while Web GUI still showed its "loading" sign with
    * no request under way: the step may not be over. The action's answer says so.
@@ -483,13 +484,59 @@ export class WebGuiSession {
   }
 
   /**
+   * A read of the page (or a key given to it), within the time a step may take (`idleTimeoutMs`, `minAnswerMs` at
+   * least). A page that does not answer in that time holds its script: TabFrozen, and the tab is known as frozen until
+   * a read of the frame that did not answer answers, a late one too. An error is no answer: Playwright's own timeouts
+   * end in one on a page that holds its script. On a tab known frozen it fails at once. `of`: the frame read.
+   */
+  answer<T>(p: Promise<T>, of: Frame = this.frame): Promise<T> {
+    return answerWithin(this.page, p, of, Math.max(this.idleTimeoutMs, this.minAnswerMs));
+  }
+
+  /**
+   * The frame's `evaluate`, within the time of `answer`. Not even sent to a tab known frozen: it would run when the
+   * tab answers again, and a page function may act in the page.
+   */
+  readonly evaluate = ((fn: never, arg?: never) => {
+    const since = frozenAt(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    return this.answer(this.frame.evaluate(fn, arg));
+  }) as Frame["evaluate"];
+
+  /** At the start of a call: TabFrozen when the tab is known frozen and still does not answer (`tabAnswers`). */
+  answering(): Promise<void> {
+    return tabAnswers(this.page, this.frame);
+  }
+
+  /**
+   * Keys (or text) given to the page, within the time of `answer`. Never to a tab known frozen: the browser would hold
+   * them and give them to the page when it answers again, a second Save or Post.
+   */
+  async keyboard(use: (k: Page["keyboard"]) => Promise<void>): Promise<void> {
+    const since = frozenAt(this.page);
+    if (since !== undefined) throw new TabFrozen(since);
+    await this.answer(use(this.page.keyboard));
+  }
+
+  /**
    * The loading sign, the lock and the event queue, in one round trip; none
    * of them when the page cannot be read. `watch` starts the watch of the
    * queue where there is none yet: only before an input, never after it (an
    * event already in the queue would be missed).
    */
-  private state(watch = false): Promise<PageState> {
-    return this.frame.evaluate(pageState, { busy: BUSY, watch, maxMs: QUEUE_MAX_MS }).catch(() => ({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  private state(watch = false, maxMs = QUEUE_MAX_MS): Promise<PageState> {
+    return this.evaluate(pageState, { busy: BUSY, watch, maxMs }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  }
+
+  /**
+   * Is a round trip of the page on its way: its loading sign or its lock, or an event waiting in Web GUI's queue (a
+   * click the page took late, whose request leaves on the queue's timer)? Asked after an input that timed out, before
+   * it is made again. TabFrozen when the page does not answer.
+   */
+  async roundtripPending(): Promise<boolean> {
+    // An event in the queue however long ago: a page that held its script has not run the queue's timer yet.
+    const st = await this.state(false, Number.MAX_SAFE_INTEGER);
+    return st.busy || st.locked === true || st.queue === "waiting";
   }
 
   /** Before an input: Web GUI's event queue is watched from here on (see `pageState`). */
@@ -688,22 +735,20 @@ export class WebGuiSession {
    * GUI does not say.
    */
   async locked(): Promise<boolean | undefined> {
-    return this.frame
-      .evaluate(() => {
-        const ls = (window as unknown as { oLS?: { bLocked?: () => unknown } }).oLS;
-        if (typeof ls?.bLocked !== "function") return undefined;
-        try {
-          return ls.bLocked() === true;
-        } catch {
-          return undefined;
-        }
-      })
-      .catch(() => undefined);
+    return this.evaluate(() => {
+      const ls = (window as unknown as { oLS?: { bLocked?: () => unknown } }).oLS;
+      if (typeof ls?.bLocked !== "function") return undefined;
+      try {
+        return ls.bLocked() === true;
+      } catch {
+        return undefined;
+      }
+    }).catch(unlessFrozen(undefined));
   }
 
   /** What the page says when the SAP session in it has ended; "" while it has not (or the page cannot be read). */
   async ended(): Promise<string> {
-    return this.frame.evaluate(extractEnded).catch(() => "");
+    return this.evaluate(extractEnded).catch(unlessFrozen(""));
   }
 
   /**
@@ -839,7 +884,7 @@ export class WebGuiSession {
       this.traffic.openedAt = 0;
       await this.page.bringToFront().catch(() => {});
       await this.pause(Math.max(this.frontMs - since, Math.min(300, this.frontMs)));
-    } else if (await hidden(this.frame)) await this.page.bringToFront().catch(() => {});
+    } else if (await this.evaluate(() => document.visibilityState === "hidden").catch(unlessFrozen(false))) await this.page.bringToFront().catch(() => {});
     this.slow = this.uiScale === 1 ? await this.framesSlow() : false;
     this.quietMs = this.slow ? QUIET_SLOW_MS : this.baseQuietMs;
     // The step before may still be running (it was given up on, or the user started one): input would be lost.
@@ -869,7 +914,7 @@ export class WebGuiSession {
   /** Types a command into the command field and sends it. */
   /** Does a popup block the windows behind it (Web GUI draws a layer over them)? */
   async blocked(): Promise<boolean> {
-    return (await this.frame.locator("#urPopupWindowBlockLayer, #sesTimeoutPopupWindow").filter({ visible: true }).count().catch(() => 0)) > 0;
+    return (await this.answer(this.frame.locator("#urPopupWindowBlockLayer, #sesTimeoutPopupWindow").filter({ visible: true }).count()).catch(unlessFrozen(0))) > 0;
   }
 
   async okCode(command: string): Promise<void> {
@@ -899,7 +944,7 @@ export class WebGuiSession {
       // its Enter sent through the page instead.
       if (await this.okCodeByPage(command)) return;
       // Emptied in the page: an empty fill is a Delete key, which such a tab does not take either.
-      await ok.evaluate((el) => ((el as HTMLInputElement).value = "")).catch(() => {});
+      await this.answer(ok.evaluate((el) => ((el as HTMLInputElement).value = ""))).catch(() => {});
       throw new ActionError(
         `The command field took "${typed}" instead of "${command}", so nothing was sent: the tab takes no keyboard input. Ask the user to reload it (no logon needed: SAP keeps the session), then send the command again.`,
       );
@@ -915,25 +960,20 @@ export class WebGuiSession {
    */
   async okCodeByPage(command: string): Promise<boolean> {
     const ok = this.frame.locator("#ToolbarOkCode");
-    await this.frame.evaluate(() => window.focus()).catch(() => {});
+    await this.evaluate(() => window.focus()).catch(unlessFrozen(undefined));
     await ok.fill(command).catch(() => {});
     const value = await ok.inputValue().catch(() => "");
     if (value.trim().toLowerCase() !== command.trim().toLowerCase()) return false;
-    await this.roundtrip(
-      () =>
-        ok
-          .evaluate((el) => {
-            (el as HTMLElement).focus();
-            for (const type of ["keydown", "keypress", "keyup"]) {
-              const e = new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13, charCode: type === "keypress" ? 13 : 0 } as KeyboardEventInit);
-              // Older handlers read keyCode / which, which some engines leave 0 on an event made in the page.
-              for (const k of ["keyCode", "which"]) if ((e as unknown as Record<string, number>)[k] !== 13) Object.defineProperty(e, k, { get: () => 13 });
-              el.dispatchEvent(e);
-            }
-          })
-          .catch(() => {}),
-      3000,
-    );
+    const enter = (el: Element) => {
+      (el as HTMLElement).focus();
+      for (const type of ["keydown", "keypress", "keyup"]) {
+        const e = new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13, charCode: type === "keypress" ? 13 : 0 } as KeyboardEventInit);
+        // Older handlers read keyCode / which, which some engines leave 0 on an event made in the page.
+        for (const k of ["keyCode", "which"]) if ((e as unknown as Record<string, number>)[k] !== 13) Object.defineProperty(e, k, { get: () => 13 });
+        el.dispatchEvent(e);
+      }
+    };
+    await this.roundtrip(() => this.answer(ok.evaluate(enter)).catch(() => {}), 3000);
     return this.started;
   }
 
@@ -945,19 +985,17 @@ export class WebGuiSession {
   async closeSuggestions(): Promise<void> {
     const list = this.frame.locator("[role='listbox'],.lsListbox,[ct='LIB']").filter({ visible: true });
     await closeTypeAhead({
-      shown: async () => (await list.count().catch(() => 0)) > 0,
-      focused: () => this.frame.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? "").catch(() => ""),
+      shown: async () => (await this.answer(list.count()).catch(unlessFrozen(0))) > 0,
+      focused: () => this.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? "").catch(unlessFrozen("")),
       tab: async () => {
-        await this.page.keyboard.press("Tab");
+        await this.keyboard((k) => k.press("Tab"));
         await this.pause(150);
       },
       focus: (id) =>
-        this.frame
-          .evaluate((id) => {
-            const e = document.getElementById(id);
-            if (e && document.activeElement !== e) e.focus();
-          }, id)
-          .catch(() => {}),
+        this.evaluate((id) => {
+          const e = document.getElementById(id);
+          if (e && document.activeElement !== e) e.focus();
+        }, id).catch(unlessFrozen(undefined)),
     });
   }
 
@@ -967,13 +1005,11 @@ export class WebGuiSession {
    */
   async pressKey(key: string): Promise<string> {
     if (this.frame !== this.page.mainFrame())
-      await this.frame
-        .evaluate(() => {
-          if (!document.hasFocus()) window.focus();
-        })
-        .catch(() => {});
-    const sent = /(^|\+)Control\+/.test(key) && (await this.frame.evaluate(macPage).catch(() => false)) ? macKey(key) : key;
-    await this.page.keyboard.press(sent);
+      await this.evaluate(() => {
+        if (!document.hasFocus()) window.focus();
+      }).catch(unlessFrozen(undefined));
+    const sent = /(^|\+)Control\+/.test(key) && (await this.evaluate(macPage).catch(unlessFrozen(false))) ? macKey(key) : key;
+    await this.keyboard((k) => k.press(sent));
     return sent;
   }
 }

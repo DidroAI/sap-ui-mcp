@@ -20,7 +20,7 @@ import { extractFacts, type PageFacts } from "./page.js";
 import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
-import { endedText, fromWebGui, WebGuiSession } from "./session.js";
+import { endedText, fromWebGui, frozenAt, tabAnswers, WebGuiSession } from "./session.js";
 import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
 
 type Env = Record<string, string | undefined>;
@@ -82,14 +82,25 @@ export async function webguiAssessInFrame(frame: Frame, action: Action): Promise
   return assess(sessionOf(frame), action);
 }
 
+/**
+ * The system and client of a Web GUI tab: what its page shows, else SAP's session cookie, else the address's
+ * sap-client. A cookie of another system's logon (the host's other tab) gives no client to a page that names its system.
+ */
+export function pageIdentity(f: Partial<Pick<PageFacts, "system" | "client">> | undefined, cookie: { system?: string; client?: string }, url: URL): { system?: string; client?: string } {
+  const system = f?.system || cookie.system;
+  const sameLogon = !f?.system || !cookie.system || cookie.system.toUpperCase() === f.system.toUpperCase();
+  const client = f?.client || (sameLogon ? cookie.client : undefined) || url.searchParams.get("sap-client") || undefined;
+  return { ...(system ? { system } : {}), ...(client ? { client } : {}) };
+}
+
 async function describe(page: Page, id: string, f: PageFacts | undefined): Promise<SessionInfo> {
   const url = new URL(page.url());
   // A logon page belongs to no session yet: a cookie names another tab's (sap_sessions called an ECC logon tab
   // "S4H (300)", live 2026-11-23).
   const cookie = (f?.system && f.client) || f?.logon ? {} : await cookieIdentity(page, page.url());
-  const system = f?.system || cookie.system;
-  const client = f?.client || cookie.client || url.searchParams.get("sap-client") || undefined;
-  const title = f?.title || (await page.title().catch(() => ""));
+  const { system, client } = pageIdentity(f, cookie, url);
+  // A tab whose page does not answer gives no title either (SAP-235).
+  const title = f?.title || (await within(page.title(), FACTS_TIMEOUT_MS, ""));
   return {
     id,
     surface: "webgui",
@@ -131,6 +142,8 @@ export function endedView(said: string): string {
  * step (one given up on after its timeout) says that it is from before it.
  */
 export async function webguiView(session: WebGuiSession, options: LookOptions): Promise<string> {
+  // A tab known not to answer is asked once, briefly: said at once while it still does not (SAP-235).
+  await session.answering();
   if (!options.id) {
     // The whole screen: the end of the session, the screen and the lock come from one read of the page.
     const r = await lookRead(session, true);
@@ -145,6 +158,25 @@ export async function webguiView(session: WebGuiSession, options: LookOptions): 
   return text;
 }
 
+/**
+ * Why no second tab is opened from a Web GUI tab (newSession): the fact of its logon its screen does not show, or shows
+ * otherwise than sap_sessions listed it, and what to do then; undefined when it shows the same system, client and user.
+ * Discovery can take a system and client from a cookie other tabs share: a new tab needs the ones on this screen. M5
+ * (2026-12-22): "Verify the source system and client" while SAP was still working, 5 calls in a loop.
+ */
+export function notFromHere(live: PageFacts | undefined, source: SessionInfo): string | undefined {
+  const again = "wait and look again (sap_look), or ask the user";
+  if (!live?.webgui) return `the tab shows no Web GUI screen now, so its system and client cannot be read: ${again}`;
+  if (live.logon) return "the tab shows SAP's logon page: the user logs on there first, then send newSession again";
+  const missing = [!live.system && "system", !live.client && "client"].filter(Boolean).join(" and ");
+  // No program in the header either: SAP has not drawn the screen yet.
+  if (missing) return !live.program ? `the tab is still waiting for SAP, so its ${missing} cannot be read: ${again}` : `the tab's screen does not show its ${missing}: ${again}`;
+  const listed = "as sap_sessions listed it: call sap_sessions and name the session to open it from";
+  if (live.system.toUpperCase() !== source.system?.toUpperCase() || live.client !== source.client) return `the tab shows ${live.system}/${live.client} now, not ${source.system ?? "?"}/${source.client ?? "?"} ${listed}`;
+  if (source.user && live.user.toUpperCase() !== source.user.toUpperCase()) return `the tab shows user ${live.user || "(none)"} now, not ${source.user} ${listed}`;
+  return undefined;
+}
+
 class WebGuiDriver implements Driver {
   constructor(
     public info: SessionInfo,
@@ -156,8 +188,12 @@ class WebGuiDriver implements Driver {
 
   readonly openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
 
-  /** The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). */
-  valid(): Promise<boolean> {
+  /**
+   * The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). A tab known not to
+   * answer stays this session's: its page cannot have moved, and look and act say it does not answer (SAP-235).
+   */
+  async valid(): Promise<boolean> {
+    if (!this.page.isClosed() && frozenAt(this.page) !== undefined) return true;
     return stillOwned(this.page, "webgui", this.env);
   }
 
@@ -168,6 +204,8 @@ class WebGuiDriver implements Driver {
 
   /** Reads the tab again: after an okcode the transaction differs, and the tab may have left Web GUI. */
   async refresh(): Promise<SessionInfo> {
+    // A tab known not to answer is asked once, briefly; while it does not, its last facts stand (look and act say so).
+    if (frozenAt(this.page) !== undefined && (await tabAnswers(this.page, this.frame).then(() => false, () => true))) return this.info;
     const f = await facts(this.frame);
     if (!isWebGuiTab(this.page.url(), f)) throw new Error(`${this.info.where} is no longer a Web GUI session. Call sap_sessions to list the open sessions.`);
     this.info = await describe(this.page, this.info.id, f);
@@ -185,9 +223,8 @@ class WebGuiDriver implements Driver {
     // Discovery can infer a system/client from a cookie shared with other tabs.
     // Opening another session needs the identity shown on this particular screen.
     const live = await facts(this.frame);
-    if (new URL(this.page.url()).origin !== address.origin || !live?.webgui || live.logon || !live.system || !live.client || live.system.toUpperCase() !== source.system?.toUpperCase() ||
-        live.client !== source.client || (source.user && live.user.toUpperCase() !== source.user.toUpperCase()))
-      throw new ActionError("Verify the source system and client on its SAP screen and list sap_sessions before opening another tab.");
+    const why = new URL(this.page.url()).origin !== address.origin ? "the tab moved to another address while it was read: look at it again (sap_look)" : notFromHere(live, source);
+    if (why || !live) throw new ActionError(`No second tab was opened: ${why ?? "the tab shows no Web GUI screen now"}.`);
     const start = new URL(address.origin);
     start.pathname = path;
     start.searchParams.set("sap-client", live.client);
@@ -225,6 +262,7 @@ class WebGuiDriver implements Driver {
   }
 
   async assess(action: Action): Promise<Assessment> {
+    await sessionOf(this.frame).answering();
     const gone = await sessionOf(this.frame).ended();
     if (gone) throw new ActionError(endedText(gone));
     if (action.do === "open") {

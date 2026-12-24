@@ -47,6 +47,19 @@ function members(file: string, name: string): string[] {
   return sorted(out);
 }
 
+/** The fields of the object type a function is declared to return (`{ control?: …; several?: … }`), in one source file. */
+function returnFields(file: string, name: string): string[] {
+  const source = ts.createSourceFile(file, readFileSync(resolve(SRC, file), "utf8"), ts.ScriptTarget.Latest, true);
+  let out: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name && node.type && ts.isTypeLiteralNode(node.type)) out = node.type.members.flatMap((m) => (m.name ? [m.name.getText(source)] : []));
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!out.length) throw new Error(`no return fields of ${name} in ${file}`);
+  return sorted(out);
+}
+
 /** Every name in backticks in a part of a page: in tables, headings and text. */
 const named = (text: string) => new Set([...names(text), ...[...text.matchAll(/`[^`]*?\b(\w+)\(/g)].map((m) => m[1] ?? "")]);
 const missingFrom = (text: string, wanted: string[]) => wanted.filter((w) => !named(text).has(w));
@@ -76,6 +89,13 @@ describe("docs/reference/sdk.md", () => {
   test("every value the SDK exports is named on the page", () => {
     const values = Object.keys(sdk).filter((k) => k !== "default");
     expect(values.filter((v) => !new RegExp(`\\b${v}\\b`).test(md))).toEqual([]);
+  });
+  test("findButton: its row names every answer it can give (`{ unloaded }` is not 'none')", () => {
+    const row = tables(s.get("Other exports") ?? "")
+      .flatMap((t) => t.rows)
+      .find((r) => names(r[0] ?? "").includes("findButton"));
+    const said = new Set([...(row?.[1] ?? "").matchAll(/`\{\s*(\w+)/g)].map((m) => m[1]));
+    expect(returnFields("sdk/locators.ts", "findButton").filter((f) => !said.has(f))).toEqual([]);
   });
 });
 
