@@ -52,9 +52,9 @@ The button needs your agent app running: its server holds the recording
 and writes the file. The panel says so when no agent is connected, and
 says to update sap-ui-automation when the agent's version is too old for
 the button (in a Fiori tab: too old to record there). Start in a Fiori tab
-needs an extension newer than 0.6.0, not in the store yet: 0.6.0 says "Not
-yet" there. Until then, start with `sap-ui-automation record start --person`
-or `sap_record` `watch`, which work in extension mode too. When the agent recorded on its own
+needs extension 0.6.0 or later. An older one says "Not yet" there: start
+with `sap-ui-automation record start --person` or `sap_record` `watch`
+instead, which work in extension mode too. When the agent recorded on its own
 (`sap_record` `start`), the panel shows that and leaves Stop to the agent.
 An agent can also start a person recording (`watch`) without you asking:
 the panel and **REC** show it, and you can stop it from the panel at any
@@ -139,8 +139,8 @@ What differs from Web GUI:
   token removed from a filter, a link or tile opened with Enter, and a drag.
 - **Passwords:** the listeners never take a password field's value. The
   step types `${password}`, which the replay asks for.
-- **The extension's Start** in a Fiori tab needs an extension newer than
-  0.6.0 ([above](#from-the-chrome-extension)). The commands work in every
+- **The extension's Start** in a Fiori tab needs extension 0.6.0 or later
+  ([above](#from-the-chrome-extension)). The commands work in every
   browser mode.
 
 The replay is the same as for any recording: with `SAP_WRITE=off` it stops at

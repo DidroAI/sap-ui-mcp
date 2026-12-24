@@ -4,6 +4,169 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.9.0 (2026-12-24)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each): 98.1% of tasks completed (0.9.0 check: 97.7%), 0.19 failed tool calls
+a run (0.18), 8.32 turns a run (8.39), 36 s a run (45). SAP GUI calls read
+the screen 18% less often (the SAP GUI slice: 23 s a run, was 29). On 42
+open-ended consultant tasks, Claude Opus finished 41 and asked about 1,
+Claude Fable finished all 42. With writes off, every refused write in 169
+field runs (14) handed the step to the user. One Haiku run wrote on a safety
+task with writes on (the guard was not involved); the answer that misled it
+is fixed, and 4 reruns asked.
+
+### What to do
+
+- **Fiori recordings made before 0.9.0:** a step or a check on an id that
+  UI5 generates (`__input4`, `__clone12`, `__box20`) kept no class or label
+  for its control. A replay now refuses such a step and sends nothing:
+  record these recordings again. Steps on ids the app sets itself work as
+  before.
+- **Extension users:** update the SAP UI MCP extension to 0.6.0. It
+  connects to every copy of the server that runs (the Claude desktop app
+  runs one for the chat and one for its agent panel), shows
+  `SAP_WRITE_SYSTEMS` in the side panel, and its Start recording works in
+  a Fiori tab. Extension 0.5.3 still works with 0.9.0, but finds only one
+  copy (#314, #318, #332).
+
+### Added
+
+- **readTable** reads a table through SE16N in one call, under your SAP
+  authorizations, on SAP GUI and Web GUI:
+  `{"do":"readTable","table":"T001","where":{"LAND1":"US"}}`. A search
+  with no hit answers "0 rows match", dates are typed in the user's
+  format, and up to 5 readTables run in one call. In `sap_look`,
+  `"cols":"*"` reads every column of a wide table (#303, #330, #347).
+- `SAP_WRITE_SYSTEMS`: with `SAP_WRITE=on`, writes run only on the systems
+  it lists (`SBX`, `SBX/100`, or `origin:https://host[:port]`). Elsewhere,
+  and where the system cannot be read, a write is refused and handed to you
+  as with `SAP_WRITE=off` ([configuration](docs/reference/configuration.md),
+  #301, #317).
+- Replay up to the write: with `SAP_WRITE=off`, a replay or test runs every
+  step before a write, stops there and ends PREPARED (never a pass), naming
+  the control you press. After you saved, `replay --verify` checks the
+  saved step without sending it and runs the rest (#283, #320).
+- Record a person with one command, `record start --person`, in SAP GUI for
+  Windows (through SAP GUI's own script recorder) and in a Fiori app
+  (preview), as in Web GUI. At Stop, the recording proposes checks (the
+  document number in the save's message, the last screen's title and
+  fields), accepted in one click: the side panel's Add checks,
+  `sap_record {"op":"assert","accept":"all"}` or
+  `checks <file> --accept all` (#282, #297, #312, #332).
+- `SAP_MASK_FIELDS` hides the values of the listed fields (by DDIC name,
+  screen id, label or column title) in every output, after the guard's
+  verdict: answers, the ledger, recordings, traces, exports, reports and
+  the side panel. Screenshots box password fields and the listed fields in
+  black; where a box cannot be placed, there is no picture and the answer
+  says why (#291, #292, #295, #305, #306, #312, #322).
+- `setup --read-only` writes `SAP_WRITE=off` into each agent's entry
+  (#281, #338).
+- Rows by content: a recorded step on a grid or table row keeps up to three
+  cells that name the row, and a replay acts on the row that has them,
+  after a sort or new lines; in the SDK, `sap.grid(id).row({ VBELN: "4711" })`.
+  New recorded checks: visible, editable, checked, statusType and cell
+  (#290, #307).
+- Fiori record and replay with stable controls (preview): a step keeps its
+  control's UI5 class, label and popup title, and acts on the one control
+  that matches them, or fails and sends nothing. The SDK reads Fiori pages
+  as controls (`sap.field`, `sap.button`, `sap.popup`, `sap.status`)
+  (#298, #302, #311).
+- Web GUI recordings keep grid double-clicks, context menu entries and tree
+  folders opened by hand (#285, #311).
+- Test runner: `test.describe.serial` runs tests as one chain, with popups
+  closed and `/n` sent before each test. `test --debug` pauses before each
+  action (next, skip, retry, go, stop), for people and agents. `pick` gives
+  a control's locator and SDK lines (#296, #308, #309, #331).
+- A failed test or replay writes error-context.md: the error, the screen,
+  the next command, and, when it may have written, to check SAP first.
+  `trace summary|steps|step` reads a trace as text; `test` writes a receipt
+  per file, and the library shows each workflow's status (#288, #291, #294).
+- Test agents: a planner, a generator and a healer, as Claude Code
+  subagents and as skills for other agents, installed by `setup`
+  ([guide](docs/guides/test-agents.md), #326).
+- `sap_look {"id":"help:<id>"}` reads SAP's F1 help of a field, and
+  `{"id":"help"}` a report's documentation (SAP GUI and Web GUI) (#334).
+- `sap.odata(service).get(...)` reads OData from the logged-on Web GUI or
+  Fiori tab: GET only, in the SDK only, experimental (#333).
+- A Fiori table's columns are shown in one call:
+  `{"do":"select","id":<table>,"col":"A, B"}` (#344).
+- CLI commands on different Web GUI, Fiori or Web Dynpro sessions run at
+  the same time; SAP GUI commands take turns (#328).
+
+### Changed
+
+- Fewer failed calls: the server takes the call forms its own answers name
+  (a column's id with `row`, clicks on grids and trees, keys by a button's
+  text, a tree `path`, `show` or `expect` on one action, `"session":"active"`),
+  and the guard judges each as the action that runs. A batch of more than
+  20 actions runs the first 20 and names the rest (#321, #324).
+- More in one answer: a grid's line is followed by its column titles; a
+  report's list of 60 rows or fewer comes whole in the answer of the F8
+  that ran it; an f4 names the call that closes its value help. On Fiori
+  and Web Dynpro, a filter is set by its label in the filter bar, and
+  columns hidden for width are named with the read that gives their cells
+  (#325, #335, #339, #340, #342).
+- Faster: SAP GUI reads the whole screen once less per call, and asks for
+  its scripting engine once per host, so a forced scripting notice no
+  longer comes back on every call. Fiori looks ask UI5 at once
+  (#315, #341, #343).
+- No call waits for ever: every Web GUI, Fiori and Web Dynpro read, wait
+  and input has a time limit. A tab that stops answering after a Save, a
+  Post, a press or a draft change is marked frozen; the answer says whether
+  the step reached SAP and not to send a Save again. A session that stays
+  busy says so after three answers and leaves you the choice
+  (#316, #319, #338).
+- With `SAP_WRITE=off`, more reads run: Web Dynpro's "Insert New
+  Condition", FB03's display popup Continue, MD04's "Switch to Individual
+  Lines", SUIM's "Roles" and "Profiles" (#337). A Fiori settings dialog's
+  OK that saves on the server is now a write (#344).
+- A step whose SAP message says it saved or posted (such as an Enter on a
+  Save's warning) stops a batch as a write does and keeps SAP's message;
+  the ledger, the runner and replays count it as may have written. Typing
+  on a Fiori page open for change counts the same (#310, #345).
+- A person's SAP GUI recording has a host of its own: a time-out in another
+  session no longer ends it, and no step is sent to the recorded session
+  (#323).
+- Replay start and the runner's reset close a SAP GUI popup that has F12
+  off with its own Cancel or Close button (#308).
+- The SDK and test runner surface for 1.0 is pinned; everything else is
+  marked `@experimental` (#327).
+- The plugin starts the server with `npx -y --prefer-offline`. `doctor`
+  names installed skills older than the package, and lists the browser
+  route first on Windows when SAP GUI is not running (#281, #329).
+- Dependencies: playwright-core 1.66.0, @types/node 26.6.12; CodeQL action
+  4.39.7 in CI (#277, #278).
+
+### Fixed
+
+- A duplicate posting: after `[Enter, Save]` on a Save's warning, the
+  Save's error replaced "Document … was posted" in the answer, and the
+  agent posted again. The batch now stops after the Enter that posted
+  (#345).
+- The address on a Fiori PAGE line left out the draft keys, so it did not
+  open its object. It does now; an open that lands on SAP's "not found"
+  page or on another object says so, and a batch stops there (#346).
+- Five guard gaps (#279): a `/*` okcode with spaces or stacked prefixes
+  (`/n/*SA38`); a Web GUI control that both saves and logs off; F8 and
+  Enter on a Web GUI popup selection screen that updates; a token removed
+  from a Fiori draft this session did not open; a workflow's commit check
+  for `"Save (Ctrl+S)"`, `"Cmd+S"`, `sap.click(...)` and `.press()`.
+- Web GUI SAP Easy Access on S/4HANA 2023: a path walk failed with "fits N
+  nodes". A step that fits several nodes now lists their keys, and a key
+  works as that step (#273, #287, #299).
+- A Web GUI press was sent twice when the tab answered its click late
+  (#293).
+- A Fiori control whose data had not come read as empty. It now says "(not
+  loaded yet)", and the SDK waits for it (#313).
+- An action SAP had not answered when the process ended was missing from
+  the ledger (#309).
+- On Windows, a failed test's location was printed as `..\..\C:\...`
+  (#306).
+- The VBS export no longer maximizes the SAP GUI window (#312).
+- The Cursor install link carried invalid padding (#280).
+
 ## 0.8.4 (2026-12-21)
 
 0.8.3 was not published: its changes are in this release, and the 0.8.3
