@@ -10,7 +10,8 @@
  *   select   a tab or roadmap step by "value", a radio button, a row of a table or tree by "row"
  *   set      a field: typed, then Tab, which is when Web Dynpro takes the value (no Enter)
  *   check    a checkbox, "value" true (default) or false
- *   combo    a dropdown entry by its text or key; without one, lists the entries
+ *   combo    a dropdown entry by its text or key; without one, lists the entries (f4, and select with an entry, on a
+ *            dropdown are its combo)
  *   f4       the value help of a field (F4 in it)
  *   tree     a tree's row by "row": "how" expand (default), collapse or select
  *   scroll   a table or tree, "to" a row (from 0), next, prev, first or last
@@ -22,7 +23,7 @@ import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
 import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
-import { hotkeyPress, menuEntry } from "./assess.js";
+import { dropdownAsCombo, hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaAnswer, wdaAnswerLeft, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
@@ -91,8 +92,9 @@ export async function wdaActing(frame: Frame, action: Action, run: () => Promise
     let since = e instanceof TabFrozen ? e.since : frozenAt(frame.page());
     // An input that failed as if nothing was sent, after a round trip of it left or on its own time limit: the page
     // took it late, or holds its script on it now. Asked once, within what is left of the action's wait since the input.
-    // "did not take the click in time" comes without "so nothing was sent" after a step that went (afterFirst).
-    const nothing = !(e instanceof ActionError) || /nothing was sent|did not take the click in time/.test(e.message);
+    // After a step that went (afterFirst), an input's failure comes without "so nothing was sent": "did not take the
+    // click (the typing, a key) in time", "did not reach the control" (a raw Playwright error before, review of #325).
+    const nothing = !(e instanceof ActionError) || /nothing was sent|did not take the (?:click|typing|key) in time|did not reach the control/.test(e.message);
     const late = e instanceof ActionError ? /in time/.test(e.message) : /Timeout/.test(e instanceof Error ? e.message : String(e));
     if (since === undefined && a.given && nothing && (sent || late)) {
       since = await wdaBusy(frame, wdaAnswerLeft(frame, a.at)).then(
@@ -102,7 +104,7 @@ export async function wdaActing(frame: Frame, action: Action, run: () => Promise
       if (since === undefined && a.reached) throw new SentAnswer(sent ? takenLateText(a.label, false) : reachedLateText(a.label));
     }
     if (since !== undefined) throw new SentAnswer(frozenText(a.label, since, a.given, sent, false));
-    throw e;
+    throw inputFailed(e, sent);
   } finally {
     if (acting.get(frame) === a) acting.delete(frame);
   }
@@ -156,13 +158,32 @@ export function clickFailed(e: Error): string {
 }
 
 /**
- * The second step of an action that has sent its first (a menu or list opened): its failure says what was sent, not
- * "nothing was sent".
+ * An input Playwright could not give (a click, typing, a key) said in one line, as clickFailed says a click: not
+ * Playwright's call log (OE-wda-tm-fo-compare: "locator.click: Timeout 8000ms exceeded. Call log: ..." on a set). Any
+ * other error is returned as it is. `sent`: a request of the action went to SAP before it (wdaActing), so the answer
+ * does not say "nothing was sent" (review of #325: a click into the field made a round trip, then the typing timed out).
+ */
+export function inputFailed(e: unknown, sent = false): unknown {
+  if (!(e instanceof Error) || e instanceof ActionError) return e;
+  const msg = e.message ?? "";
+  if (!/Call log:|Timeout \d+ms exceeded|intercepts pointer events/.test(msg)) return e;
+  const typing = /^(?:locator\.|elementHandle\.)?(fill|type|press)\b/.exec(msg)?.[1];
+  const said = typing && !/intercepts pointer events/.test(msg) ? `The control did not take the ${typing === "press" ? "key" : "typing"} in time, so nothing was sent. Look again.` : clickFailed(e);
+  if (!sent) return new ActionError(said);
+  const before = "a request of this action had gone to SAP before";
+  return new ActionError(said.includes(", so nothing was sent.") ? said.replace(", so nothing was sent.", `; ${before}.`) : `${said} (${before}: look again before you send it again)`);
+}
+
+/**
+ * The second step of an action that has sent its first (a menu or list opened, a token removed): its failure says what
+ * was sent, not "nothing was sent". A raw Playwright error of the step is said in one line first (inputFailed): it
+ * passed through, and wdaActing then answered "so nothing was sent" without the first step (review of #325).
  */
 export async function afterFirst<T>(done: string, step: () => Promise<T>): Promise<T> {
   try {
     return await step();
-  } catch (e) {
+  } catch (raw) {
+    const e = inputFailed(raw);
     if (!(e instanceof ActionError)) throw e;
     throw new ActionError(`${done}, but then: ${e.message.replace(/,? so nothing was sent/, "")}`);
   }
@@ -239,9 +260,11 @@ function rowOf(a: Action): number | undefined {
 const greyed = (c: WdaControl) => c.states.includes("greyed out");
 
 /** Runs one action on the control it names, on a screen just read; the answer's first words say what was done. */
-export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Promise<string> {
+export async function wdaActOn(frame: Frame, page: WdaPage, sent: Action): Promise<string> {
   // Lightspeed's error page covers the app: a click would wait for its whole timeout and fail (SAP-157).
   if (page.error !== undefined) throw new ActionError(errorPageRefusal(page.error));
+  // f4, and select with an entry, on a dropdown: its combo, as the judge rated it (assess.ts dropdownAsCombo).
+  const action = dropdownAsCombo(sent, page);
   const t = wdaFind(page, String(action.id ?? ""));
   const { c, id } = t;
   const what = `${c.kind} ${id}`;

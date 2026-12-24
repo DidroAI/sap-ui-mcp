@@ -396,7 +396,12 @@ const SEARCH = "wd_select_options_20.ztest_po.fpm_search_uibb_ztest_po_search_cf
  * the frame has the window's size but lies behind the app, covering nothing. With `losesInput`, a removed token takes
  * the field's input with it (a field re-rendered badly). `tokens`: Purchase Order ID's tokens (default "*").
  */
-export function wdaTokenPage(options: { stuck?: boolean; error?: boolean; behind?: boolean; losesInput?: boolean; tokens?: string[] } = {}): string {
+/**
+ * `coveredAfter`: once a token is removed, a frame of Lightspeed's lies over the whole app (review of #325: the typing
+ * click after it then times out, a raw Playwright error). `lockedOnClick`: a click into Supplier Name sends a round trip
+ * and makes the field read-only, so the typing after it times out.
+ */
+export function wdaTokenPage(options: { stuck?: boolean; error?: boolean; behind?: boolean; losesInput?: boolean; coveredAfter?: boolean; lockedOnClick?: boolean; tokens?: string[] } = {}): string {
   const token = (text: string) => `<div ct="TOKEN" role="listitem" tabindex="-1" class="lsTokenizer__token">${text}</div>`;
   const field = (n: number, sid: string, label: string, tokens: string[]) =>
     `<label id="WD${n}-l" ct="L" lsdata='{"1":"WD${n}","3":"${label}"}' for="WD${n}-input">${label}</label>
@@ -416,12 +421,13 @@ ${field(53, "tk_attr_3", "Supplier Name", [])}
 ${error}
 ${FAKE_LS}
 <script>
+${options.lockedOnClick ? `document.getElementById("WD53-input").addEventListener("click", (ev) => { if (ev.target.readOnly) return; ev.target.readOnly = true; roundTrip(); });` : ""}
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Backspace") return;
   const e = ev.target;
   const field = e.closest && e.closest("[ct=TOKENIZER]");
   if (!field) return;
-  if (e.matches("[ct=TOKEN]")) { ev.preventDefault(); if (field.hasAttribute("data-stuck")) return; e.remove(); if (field.hasAttribute("data-loses-input")) field.querySelector("input").remove(); else field.querySelector("input").focus(); roundTrip(); return; }
+  if (e.matches("[ct=TOKEN]")) { ev.preventDefault(); if (field.hasAttribute("data-stuck")) return; e.remove(); if (field.hasAttribute("data-loses-input")) field.querySelector("input").remove(); else field.querySelector("input").focus(); roundTrip();${options.coveredAfter ? ` setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="id1797-frame" src="about:blank" style="position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;border:0"></iframe>'), 0);` : ""} return; }
   if (e.matches("input") && !e.value) { const all = field.querySelectorAll("[ct=TOKEN]"); const last = all[all.length - 1]; if (last) { ev.preventDefault(); last.focus(); } }
 }, true);
 </script>

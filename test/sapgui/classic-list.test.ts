@@ -384,6 +384,20 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     expect(at()).toBe(0);
   });
 
+  test('a read with rows from below the page says that "row" in actions takes the rows on the screen, and names the scroll for the others', async () => {
+    const { d } = await surface();
+    const read = await d.look({ id: "usr", rows: { from: 0, to: 66 }, compact: true });
+    // Before, "row" in actions was named for every row of the read, and an action on one below the page failed
+    // ("row 353 of the list wnd[1]/usr is not on the screen", field test 0.9.0).
+    expect(read.split("\n").at(-1)).toContain(
+      'Rows are numbered as the screen shows them with the list at its top (rows 0 to 4 are its title rows): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 20. A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.',
+    );
+    // A read of rows that are all on the screen keeps its one sentence.
+    const near = await d.look({ id: "usr", rows: { from: 5, to: 12 }, compact: true });
+    expect(near.split("\n").at(-1)).toContain('(rows 0 to 4 are its title rows): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.');
+    expect(near).not.toContain("A row further down");
+  });
+
   test("a read that ends short of the list says which rows are left and the call that reads them", async () => {
     const out = await readRows(listSource(ME2L), "usr", 0, 30);
     expect(out.split("\n").at(-1)).toEndWith('Rows 31 to 51 are not in this read ("rows":"31-51" reads them).)');

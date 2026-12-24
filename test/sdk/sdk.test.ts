@@ -368,6 +368,16 @@ describe("table controls", () => {
     bunExpect(g.rows[0]?.cells).toEqual(["10", "PUMP-01", "Synthetic pump", "true", "Standard item"]);
   });
 
+  test("a Fiori table's columns hidden for width are no titles of its head, with a row count or without one", () => {
+    // Review of #325: "(hidden for width: ...)" was read as part of the last column's title when no count came before it.
+    const bare = parseGrid('Table #table columns: Business Partner | City (hidden for width: Role; sap_look {"id":"table","rows":"0-0"} reads their cells)\n  row 0 #r0: 1000 | Berlin', "table");
+    bunExpect(bare.titles).toEqual(["Business Partner", "City"]);
+    bunExpect(bare.rows[0]?.cells).toEqual(["1000", "Berlin"]);
+    const counted = parseGrid("Table #table columns: Business Partner | City (2 rows, 2 loaded) (hidden for width: Role (main))", "table");
+    bunExpect(counted.titles).toEqual(["Business Partner", "City"]);
+    bunExpect(counted.total).toBe(2);
+  });
+
   test("long adversarial lines are read in linear time", () => {
     const t0 = performance.now();
     parseGrid(`g  grid  ${"9".repeat(50_000)}; columns: ${"columns: a".repeat(20_000)}`, "g");

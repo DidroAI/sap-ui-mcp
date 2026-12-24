@@ -177,7 +177,7 @@ Returns: text.
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.
 - On Fiori, `id` reads one control whole, including the part of a table
-  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 
 ## sap_act
 
@@ -723,7 +723,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `limit` (more than 20 actions: the answer names the ones to send next), `read` (a read step failed before more
-actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view), `listed` (an open by words of a title several apps have: the answer lists them, and is no error). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

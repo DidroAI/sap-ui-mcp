@@ -8,7 +8,10 @@
 
 export type SurfaceName = "sapgui" | "webgui" | "webdynpro" | "fiori";
 
-/** An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo). */
+/**
+ * An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo).
+ * @experimental
+ */
 export interface InnerApp {
   system?: string;
   client?: string;
@@ -19,7 +22,10 @@ export interface InnerApp {
   unread?: true;
 }
 
-/** One SAP session the user has open, as discovery found it. */
+/**
+ * One SAP session the user has open, as discovery found it.
+ * @experimental
+ */
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
   id: string;
@@ -97,9 +103,11 @@ export interface Action {
  * - navigate: moves between screens or changes unsaved input (set, Enter, tabs, Back);
  * - commit: saves, posts, deletes, releases or otherwise writes to the database.
  * A surface returns "commit" whenever it cannot rule it out.
+ * @experimental
  */
 export type Risk = "read" | "navigate" | "commit";
 
+/** @experimental */
 export interface Assessment {
   risk: Risk;
   /** Why, in a few words a user can check: 'button "Save (Ctrl+S)"', "okcode /11". */
@@ -190,6 +198,7 @@ export interface Assessment {
   mac?: boolean;
 }
 
+/** @experimental */
 export interface LookOptions {
   /** Compact view (default) or the full view with every id and column. */
   compact: boolean;
@@ -230,6 +239,21 @@ export interface LookOptions {
    * A surface that reads anew on every look ignores it.
    */
   fresh?: boolean;
+  /**
+   * With `fresh`: the read the action was judged on, when the judge took it from before (Driver.recall). The screen
+   * read now must be that read, control for control, also in what the view does not say (the control that has the
+   * focus): else NotAsRecalled, and the action is judged again.
+   */
+  recalled?: Recalled;
+}
+
+/**
+ * A whole read of the screen a driver took before, given to the judge of an action with no new read (Driver.recall).
+ * `view`: its compact view. Whose read it is, and the read itself, are the driver's.
+ * @experimental
+ */
+export interface Recalled {
+  readonly view: string;
 }
 
 /** A live connection to one session. */
@@ -237,11 +261,15 @@ export interface LookOptions {
  * How an assessment is used. `writes: "on"`: no write is refused, so a surface may skip what only words a refusal
  * (Assessment.editing): Fiori reads every UI5 frame again for it. The verdict depends on it only where nothing is
  * refused anyway: Fiori judges whose draft is typed into (SAP-164) with writes off alone.
+ * @experimental
  */
 export interface AssessOptions {
   writes?: "on" | "off";
+  /** Judge on this read from before (Driver.recall), not on a new one. NotAsRecalled when it is not the driver's last read any more. */
+  recalled?: Recalled;
 }
 
+/** @experimental */
 export interface Driver {
   readonly info: SessionInfo;
   /** Open a fresh Web GUI entry tab and report whether its SAP identity matches the source. */
@@ -259,6 +287,13 @@ export interface Driver {
   look(options: LookOptions): Promise<string>;
   /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
   closed?(): string | undefined;
+  /**
+   * SAP GUI scripting, where a read walks every control over COM: the last whole read, for the judge of a call's first
+   * action (server.ts judge), when no step was sent since and the session's facts, taken just now (`refresh`), say the
+   * same screen; undefined otherwise. It asks SAP GUI nothing. An action judged on it runs only once the check right
+   * before the act (`look` with `fresh` and `recalled`) has read the screen whole and found it that very read.
+   */
+  recall?(): Recalled | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
   assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
@@ -292,7 +327,10 @@ export interface Driver {
   watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher>;
 }
 
-/** A watch of what a person does (Driver `watchPerson`). */
+/**
+ * A watch of what a person does (Driver `watchPerson`).
+ * @experimental
+ */
 export interface PersonWatcher {
   /**
    * Ends the watch, once every step is handed on. Answers what the person should know about it, if anything. Throws
@@ -305,12 +343,18 @@ export interface PersonWatcher {
   typed?(action: Action): void;
 }
 
-/** A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded. */
+/**
+ * A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded.
+ * @experimental
+ */
 export class RecordingLost extends Error {
   override name = "RecordingLost";
 }
 
-/** One step a person did, as a surface saw it: it had already happened when it was seen. */
+/**
+ * One step a person did, as a surface saw it: it had already happened when it was seen.
+ * @experimental
+ */
 export interface ObservedStep {
   /** The action, as `sap_act` takes it; absent when what was sent maps to none (`unmapped`). */
   action?: Action;
@@ -335,7 +379,10 @@ export interface ObservedStep {
   unlabelled?: boolean;
 }
 
-/** One setup check: a short name, what was found, and (when not ok) the one thing to do. */
+/**
+ * One setup check: a short name, what was found, and (when not ok) the one thing to do.
+ * @experimental
+ */
 export interface DoctorCheck {
   ok: boolean;
   check: string;
@@ -347,17 +394,22 @@ export interface DoctorCheck {
  * Thrown by `discover({ quiet: true })` when the surface would have to open something to find sessions
  * (the SAP window, a Chrome the server starts). The registry asks again, without `quiet`, only when no
  * surface found a session: a user who works in SAP GUI for Windows gets no Chrome window they did not ask for.
+ * @experimental
  */
 export class NotOpenYet extends Error {
   override name = "NotOpenYet";
 }
 
+/** @experimental */
 export interface DiscoverOptions {
   /** Open nothing: when the surface's browser window does not run, throw NotOpenYet. */
   quiet?: boolean;
 }
 
-/** A surface finds sessions and opens drivers on them. */
+/**
+ * A surface finds sessions and opens drivers on them.
+ * @experimental
+ */
 export interface Surface {
   readonly name: SurfaceName;
   /** A second way to read the same surface (SAP GUI: "diag"); its sessions carry the same `method`. */
@@ -373,7 +425,10 @@ export interface Surface {
   close?(): Promise<void>;
 }
 
-/** What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined". */
+/**
+ * What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined".
+ * @experimental
+ */
 export function messageOf(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "string") return e;
@@ -387,4 +442,26 @@ export function messageOf(e: unknown): string {
 /** An action that could not run: the message is meant for the model. */
 export class ActionError extends Error {
   override name = "ActionError";
+}
+
+/**
+ * The screen is not the read an action was judged on (Driver.recall), or that read is not the last one any more.
+ * Nothing was sent. The server judges the action again on a new read; the message is for a caller that does not.
+ * @experimental
+ */
+export class NotAsRecalled extends ActionError {
+  override name = "NotAsRecalled";
+  constructor() {
+    super("The screen is not the one this action was judged on, so nothing was sent. Look at the screen (sap_look), then send the action again.");
+  }
+}
+
+/**
+ * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
+ * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (server.ts failedOn,
+ * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.
+ * @experimental
+ */
+export class AppsListed extends ActionError {
+  override name = "AppsListed";
 }
