@@ -331,7 +331,7 @@ Limits of long lists:
 - Web GUI draws only the tree nodes in view; a node further down is reached
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
-  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 - On Fiori, a table whose rows have not come yet does not read as empty:
   one still loading says `(loading: its rows are not read yet; look again)`,
   and one an object page's lazy section has not bound yet says `(rows not

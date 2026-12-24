@@ -32,9 +32,9 @@ import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -81,6 +81,70 @@ const OPS: Record<string, ControlRequest["op"]> = {
   focus: "focus",
   scroll: "scroll",
 };
+
+/**
+ * {"do":"select","id":<table>,"col":"Net Due Date, Days in Arrears"} with no "row": the titles of the columns to show
+ * through the table's own settings (FioriDriver.showColumns). Titles are parted by "," or "|" (as a view's column
+ * list writes them). Undefined for any other action.
+ */
+export function columnsAsked(action: Action): string[] | undefined {
+  if (action.do !== "select" || action.row !== undefined || typeof action.col !== "string" || typeof action.id !== "string" || !action.id.trim()) return undefined;
+  const titles = action.col
+    .split(/[,|]/)
+    .map((t) => t.replace(/\s+/g, " ").trim().replace(/^"(.*)"$/, "$1").trim())
+    .filter(Boolean);
+  return titles.length ? titles : undefined;
+}
+
+/** How many columns one call shows: each is a tick in the dialog, held as an action (about 2 s a column on real SAPUI5). */
+const MAX_COLUMNS = 20;
+
+/** A row of a settings dialog's list of columns (ColumnSettings.dialog.rows). */
+type ColumnRow = { id: string; title: string; selected: boolean };
+
+/**
+ * The rows of a settings dialog's list of columns to tick for the titles asked: a row whose whole title is the name,
+ * in any case and spacing, else the one row whose title holds it. `already`: columns whose rows are ticked already.
+ * `missing`: names no one row answers to, each with the titles that come close (those that hold it; else those that
+ * share a word of it): nothing is guessed among several. `wholeOnly`: the list does not show every column (a search
+ * hides some), so a part of a title names no column: a hidden title may hold it too.
+ */
+export function pickColumns(rows: ColumnRow[], want: string[], wholeOnly = false): { tick: ColumnRow[]; already: string[]; missing: { name: string; near: string[] }[] } {
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+  const tick: ColumnRow[] = [];
+  const already: string[] = [];
+  const missing: { name: string; near: string[] }[] = [];
+  for (const name of want) {
+    const w = norm(name);
+    if (!w) continue;
+    const whole = rows.filter((r) => norm(r.title) === w);
+    const hits = whole.length || wholeOnly ? whole : rows.filter((r) => norm(r.title).includes(w));
+    const row = hits.length === 1 ? hits[0] : undefined;
+    if (row?.selected) {
+      if (!already.includes(row.title)) already.push(row.title);
+    } else if (row) {
+      if (!tick.includes(row)) tick.push(row);
+    } else {
+      const words = w.split(/[^\p{L}\p{N}]+/u).filter((x) => x.length >= 3);
+      const near = hits.length ? hits : rows.filter((r) => words.some((x) => norm(r.title).includes(x)));
+      missing.push({ name, near: [...new Set(near.map((r) => r.title))].slice(0, 8) });
+    }
+  }
+  return { tick, already, missing };
+}
+
+/** Why a select of columns cannot run on this table; undefined when it can. */
+function columnsRefusal(action: Action, s: ColumnSettings): string | undefined {
+  const v = action.value;
+  if (v === false || v === 0 || (typeof v === "string" && /^(false|0|off|no)$/i.test(v.trim()))) return `select with "col" only shows columns of a table; nothing was done. To hide one, untick it in the table's settings${s.button ? ` ({"do":"press","id":${JSON.stringify(s.button.split(/--|::/).pop())}})` : ""}.`;
+  if (!s.button && !s.dialog)
+    return `${s.what} has no column settings of its own (no smart table or V4 table with a Settings button), so "col" cannot show a column of it; nothing was done. A row of it is selected by its number: {"do":"select","id":${JSON.stringify(String(action.id))},"row":0}.`;
+  return undefined;
+}
+
+/** How long UI5 is given to build a table's settings dialog after its Settings button was pressed, and to close it after OK; and how often it is asked. */
+const SETTINGS_DIALOG_MS = 8000;
+const SETTINGS_POLL_MS = 150;
 
 const KEY_HELP = "Fiori keys: Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Back, Control+S, Control+Enter (or SAP GUI's 0, 3, 4, 11, 12).";
 const unknownKey = (action: Action) => new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")}. ${KEY_HELP}`);
@@ -1169,6 +1233,11 @@ export class FioriDriver implements Driver {
    * whole id, which act is given (core/guard.ts asJudged); kept until that press, whatever else is judged before it.
    */
   private holdDirect = new Map<string, boolean>();
+  /**
+   * Where each table kept its settings when a select of its columns was judged (assessHere), by the table's whole id:
+   * the act presses the OK of a table that saves its settings at once only when the guard was told so (showColumns).
+   */
+  private columnsJudged = new Map<string, ColumnSettings["keeps"]>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
   /**
@@ -1969,7 +2038,7 @@ export class FioriDriver implements Driver {
       // A request that acts (not a read of the control's facts) may change the page, a choice made through the
       // control's API: from here SAP may have the step.
       const before = this.acting?.given;
-      const ask = req.op === "facts" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
+      const ask = req.op === "facts" || req.op === "columns" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
       const result = await ask.catch((e: Error): ControlResult => {
         if (e instanceof TabFrozen) throw e;
         return { status: "NOUI5", note: e.message.split("\n")[0] ?? "" };
@@ -2168,6 +2237,18 @@ export class FioriDriver implements Driver {
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
+    // A table's id with "col" and no "row": its columns shown through its own settings (showColumns), judged by where
+    // the table keeps its settings and by its Settings button as a press of it is judged. Acted on by the whole id.
+    const cols = columnsAsked(action);
+    const table = cols ? await this.columnSettings(String(action.id), ui5) : undefined;
+    if (cols && table) {
+      const why = columnsRefusal(action, table.s);
+      if (why) throw new ActionError(why);
+      const press: Assessment = table.s.dialog || !table.s.button ? { risk: "read", reason: "" } : await this.assessHere({ do: "press", id: table.s.button }, options);
+      const judged = assessColumns(press, table.s, cols);
+      this.columnsJudged.set(table.id, table.s.keeps);
+      return table.id !== action.id ? { ...judged, resolved: table.id, named: true } : judged;
+    }
     // A table's id with "row": judged as the action on that row, as act runs it; acted on by the table's whole id.
     const onRow = await this.onRow(action, ui5);
     if (onRow) {
@@ -2567,6 +2648,10 @@ export class FioriDriver implements Driver {
       return `key ${k.press}; ${idle}${popupBefore ? "" : await this.closeScanner()}`;
     }
 
+    const cols = columnsAsked(action);
+    const shown = cols ? await this.showColumns(action, cols, ui5) : undefined;
+    if (shown !== undefined) return shown;
+
     const onRow = await this.onRow(action, ui5);
     if (onRow) return this.act1(onRow.action);
 
@@ -2745,7 +2830,21 @@ export class FioriDriver implements Driver {
       const to = back.held?.[0] ? appOf(back.held[0])?.replace(/\?.*$/, "") : undefined;
       if (to) said += ` (it would have gone straight to ${to}, its one app: its popover shows it instead; its link is judged when pressed)`;
     }
+    // A table's own Settings button opened its settings: their list shows a few of its columns, and one call ticks
+    // columns by title there and confirms (0.9.0 hunt: 5 of 9 runs that opened View Settings came by this button).
+    if (op === "click" && /.-(?:btnPersonalisation|settings)$/.test(id)) said += await this.columnsHint(id.replace(/-(?:btnPersonalisation|settings)$/, ""), ui5).catch(() => "");
     return `${action.do} ${r.note}${said}; ${idle}`;
+  }
+
+  /**
+   * After a press of a table's Settings button: the call that shows columns by title, when its settings are open on
+   * their list of columns. Not on a table that saves its settings at once: there the agent ticks, and OK is the user's.
+   */
+  private async columnsHint(table: string, ui5: Frame[]): Promise<string> {
+    const s = (await this.columnSettings(table, ui5))?.s;
+    const handle = s?.what.split(" #")[1];
+    if (!s?.dialog?.rows || !handle || (s.keeps !== "view" && s.keeps !== "page")) return "";
+    return ` (columns by title in one call: {"do":"select","id":${JSON.stringify(handle)},"col":"<title>, <title>"} ticks them here and presses OK)`;
   }
 
   /**
@@ -2806,6 +2905,127 @@ export class FioriDriver implements Driver {
       idle = await this.idle(5000);
     }
     return idle;
+  }
+
+  /** A table's own column settings (ui5Control "columns"), with the table's whole id: undefined when the id names no table here. */
+  private async columnSettings(id: string, ui5: Frame[]): Promise<{ id: string; s: ColumnSettings } | undefined> {
+    const hit = await this.control({ handle: id, op: "columns" }, ui5);
+    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? []);
+    return hit?.result.columns && hit.result.id ? { id: hit.result.id, s: hit.result.columns } : undefined;
+  }
+
+  /**
+   * select with a table's id and "col" (columnsAsked): the columns named are shown as a person shows them, in the
+   * table's own settings: its Settings button, a tick on each column's row, OK (0.9.0 hunt: agents walked that dialog
+   * one step a turn, 4 or 5 turns after a read by column). Each step is judged first by the rules that judge it when the agent
+   * sends it alone, and is not run when they say it may write: only the OK of a table that saves its settings at once
+   * may, as the whole call was judged a write for it (risk.ts assessColumns). No name fits: Cancel, and the error
+   * names the columns that come close. With the table's settings open already, it goes on in them, and they are the
+   * agent's work: a row ticked there is not taken for a column shown (OK confirms it), a search typed there hides
+   * rows (a name not listed is said to be hidden, and no part of a title is guessed), and they are never closed with
+   * Cancel (review of #344: a tick made by hand was answered "already shown" and lost). Undefined when the id names
+   * no table: the action is a select as before.
+   */
+  private async showColumns(action: Action, titles: string[], ui5: Frame[]): Promise<string | undefined> {
+    let table = await this.columnSettings(String(action.id), ui5);
+    if (!table) return undefined;
+    const why = columnsRefusal(action, table.s);
+    if (why) throw new ActionError(why);
+    const { what, keeps } = table.s;
+    // The guard judged this call a write (a table that saves its settings at once) and let it run: only then is that
+    // table's OK pressed. A call it judged a change of the view presses no OK that saves.
+    const judgedAs = this.columnsJudged.get(table.id);
+    this.columnsJudged.delete(table.id);
+    const mayWrite = (judgedAs === "server" || judgedAs === "unknown") && (keeps === "server" || keeps === "unknown");
+    const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
+    const step = async (a: Action, said: string): Promise<void> => {
+      const judged = await this.assessHere(a, { writes: "off" });
+      if (judged.risk === "commit" && !(mayWrite && (judged as { rule?: string }).rule === SAVES_SETTINGS_RULE)) throw new ActionError(`The columns of ${what} were not shown: ${said} was not pressed, as it may write (${judged.reason}).`);
+      await this.act1(a);
+    };
+    let opened = false;
+    if (!table.s.dialog) {
+      if (await this.popupOpen(ui5)) throw new ActionError(`The columns of ${what} were not shown: a popup is open, and it is not this table's settings. Answer or close it first.`);
+      await step({ do: "press", id: table.s.button as string }, "its Settings button").catch((e: unknown) => {
+        throw e instanceof ActionError && !e.message.startsWith("The columns of") ? new ActionError(`The columns of ${what} were not shown: its Settings button could not be pressed (${e.message})`) : e;
+      });
+      opened = true;
+      // UI5 builds the dialog after the press (its panels are loaded then): until its list of columns is drawn. A
+      // popup that is not this table's settings (an older UI5's, an app's own) ends the wait sooner.
+      for (let k = 0; k < SETTINGS_DIALOG_MS / SETTINGS_POLL_MS; k++) {
+        table = (await this.columnSettings(table.id, ui5)) ?? table;
+        if (table.s.dialog?.rows || (!table.s.dialog && k >= 10 && (await this.popupOpen(ui5)))) break;
+        await this.page.waitForTimeout(SETTINGS_POLL_MS);
+      }
+      if (!table.s.dialog)
+        throw new ActionError(
+          (await this.popupOpen(ui5))
+            ? `The Settings button of ${what} was pressed, and the popup it opened is no settings dialog this server knows; no column was shown. Tick the columns there and press OK yourself (sap_look shows it).`
+            : `The Settings button of ${what} was pressed, but its settings did not open within ${SETTINGS_DIALOG_MS / 1000} s; no column was shown. Look at the screen.`,
+        );
+    }
+    const d = table.s.dialog;
+    if (!d?.rows || !d.ok || !d.cancel) {
+      // Settings this call opened are closed again; settings the agent opened stay as it left them.
+      const closed = opened && d?.cancel ? await this.act1({ do: "press", id: d.cancel }).then(() => true, () => false) : false;
+      throw new ActionError(
+        closed
+          ? `The settings of ${what} did not open on their list of columns; no column was shown, and they were closed again. Press its Settings button, select the Columns tab there, tick the columns and press OK.`
+          : `The settings of ${what} are open, but not on their list of columns; no column was shown. Select the Columns tab there and send this again, or tick the columns and press OK yourself (sap_look shows the dialog).`,
+      );
+    }
+    // A list that does not show every column (a search typed there, "Show Selected"): only a whole title names one.
+    const { tick, already, missing } = pickColumns(d.rows, titles.slice(0, MAX_COLUMNS), !!d.hidden);
+    const listed = d.rows.length;
+    const close = (m: { name: string; near: string[] }) => `"${m.name}" (its settings have ${m.near.length ? m.near.join(" | ") : "no column of those words"})`;
+    const partly = d.more ? ` Its list has ${d.more} more columns it has not loaded: search in the table's settings for those.` : "";
+    if (!tick.length && (opened || !already.length)) {
+      // Settings this call opened are closed again; settings the agent opened stay as it left them, with its ticks.
+      if (opened) await step({ do: "press", id: d.cancel }, "Cancel");
+      if (!missing.length) return `select ${what} columns ${quoted(already)}: already shown; nothing was changed`;
+      const left = opened ? "nothing was changed (its settings were closed again)" : "nothing was changed, and its settings are still open as you left them";
+      if (d.hidden)
+        throw new ActionError(
+          `No column ${quoted(missing.map((m) => m.name))} among the ${listed} rows the settings of ${what} list now: a search or "Show Selected" there hides ${d.hidden} others; ${left}. ${opened ? "Send this again" : "Clear the search there (or press its Cancel) and send this again"}.`,
+        );
+      const lists = opened && table.s.button ? ` ({"do":"press","id":${JSON.stringify(table.s.button.split(/--|::/).pop())}} opens them)` : "";
+      throw new ActionError(`No column ${missing.map(close).join(", ")} in the settings of ${what}; ${left}. Name a column by its title in those settings${lists}.${partly}`);
+    }
+    const ticked: string[] = [];
+    try {
+      for (const r of tick) {
+        await step({ do: "check", id: r.id, value: true }, `the row "${r.title}"`);
+        ticked.push(r.title);
+      }
+      await step({ do: "press", id: d.ok }, "OK");
+    } catch (e) {
+      if (!(e instanceof ActionError)) throw e;
+      // Not half done: settings this call opened are closed again, so the table is as it was. Settings the agent
+      // opened hold its own ticks too: they stay open, and the error names the rows this call ticked.
+      const closed =
+        opened &&
+        (await this.act1({ do: "press", id: d.cancel }).then(
+          () => true,
+          () => false,
+        ));
+      const still = opened ? "The table's settings may still be open: look at the screen." : `The table's settings are still open as you left them${ticked.length ? `, with ${quoted(ticked)} ticked by this call` : ""}.`;
+      throw new ActionError(`${e.message} ${closed ? "The table's settings were closed again with Cancel; nothing was changed." : still}`);
+    }
+    // The dialog closes, and the table asks SAP for the new columns' cells: waited for when OK's own wait ended before it closed.
+    let idle = "";
+    for (let k = 0; k < SETTINGS_DIALOG_MS / SETTINGS_POLL_MS && (await this.columnSettings(table.id, ui5))?.s.dialog; k++) {
+      await this.page.waitForTimeout(SETTINGS_POLL_MS);
+      idle = "wait";
+    }
+    if (idle) idle = `; ${await this.idle()}`;
+    const kept = keeps === "view" ? "the view is changed, not saved" : keeps === "page" ? "kept on the page only, not saved" : "saved for the user on the server, as this table keeps its settings";
+    // The settings are closed now: a name a search hid there is sent again, and the next call lists every column.
+    const over = titles.length > MAX_COLUMNS ? `; not tried: ${quoted(titles.slice(MAX_COLUMNS))} (${MAX_COLUMNS} columns a call: send those again)` : "";
+    const not = `${!missing.length ? "" : d.hidden ? `; not shown: ${quoted(missing.map((m) => m.name))} (not among the ${listed} rows its settings listed: a search or "Show Selected" there hid ${d.hidden} others; send those again)` : `; not shown: ${missing.map(close).join(", ")}`}${over}`;
+    // In settings the agent opened, a ticked row is the agent's tick or a column shown before: OK confirmed it.
+    if (!tick.length) return `select ${what} columns ${quoted(already)}: ticked in its open settings already; OK pressed, which shows what is ticked there (${keeps === "view" ? "a change of the view is not saved" : kept})${not}${idle}`;
+    const rest = `${already.length ? `; ${opened ? "already shown" : "ticked there already"}: ${quoted(already)}` : ""}${not}`;
+    return `select ${what} columns ${quoted(tick.map((r) => r.title))}: shown (ticked in the table's settings, OK pressed; ${kept})${rest}${idle}`;
   }
 
   /**

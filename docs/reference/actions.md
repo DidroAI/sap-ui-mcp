@@ -33,7 +33,7 @@ level of the call, beside `session` and `full`:
 | `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts (or keys) from the top down to the node |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid or ABAP editor (line from 1), `dblclick`, `tree` on Fiori and Web Dynpro |
-| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
+| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text); `select` on a Fiori table (the titles of columns to show) |
 | `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
 | `config` | string | `open` on Web Dynpro (the application configuration) |
@@ -263,6 +263,20 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
   `SECTIONS` line). The page stays on it until what loads above it is
   drawn, and the view starts at the section, so a `look` or a `set` on
   it can follow in the same call.
+- On a Fiori table with settings of its own (a smart table, a V4 table),
+  `col` with no `row` shows columns the table does not display:
+  `{"do": "select", "id": "responsiveTable", "col": "Net Due Date, Days in Arrears"}`.
+  The server presses the table's Settings button, ticks each column by
+  its title and presses OK, as a person does; the answer shows the table
+  with the new columns. A title is taken in any case, or by a part of it
+  when one column alone has it; a name that fits none, or several, is not
+  guessed: the answer lists the columns that come close. A read by column
+  (`sap_look` with `cols`) that misses a column names this call. With the
+  table's settings open already, the call goes on in them: its OK also
+  confirms the rows you ticked there, and a column a search there hides
+  is named in the answer, to send again. It only shows columns; hide one
+  in the table's settings. Whether it is a write depends on the table:
+  see [Safety](../concepts/safety.md#fiori).
 
 ### check
 

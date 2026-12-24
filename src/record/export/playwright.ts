@@ -219,6 +219,8 @@ function fioriAction(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
   if (onRow(s)) return fixme(s, NO_ROW_ID);
+  // select with "col" and no row shows columns through the table's settings (fiori/driver.ts showColumns): several presses, not one.
+  if (a.do === "select" && typeof a.col === "string" && a.col.trim()) return fixme(s, "columns are shown in the table's settings: press its Settings button, tick the columns, then OK");
   const loc = `ui5(page, ${tsString(String(a.id ?? ""), known)})`;
   switch (a.do) {
     case "set":
