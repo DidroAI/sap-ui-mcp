@@ -13,32 +13,37 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
+import { isReadTable, type ReadTable, readTableArgs, runReadTable } from "./read-table.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, writesOn } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
 import { fieldHelp, type HelpSteps, helpTarget, keptControl, screenHelp } from "./core/help.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
+import { allColumns, capRows, cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
+import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
+import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
 import { MASKED, type Masker, maskResult, setMasker, SHOT_LIMIT, useMasker } from "./core/mask.js";
+import { withRowTitles } from "./core/row-titles.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { libraryWriter, panelRecorder } from "./record/panel.js";
@@ -51,7 +56,9 @@ import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, stru
 
 export { labelOn, statusTop, withStatus } from "./answers.js";
 
+/** @experimental */
 export const SERVER_NAME = "sap-ui-automation";
+/** @experimental */
 export const SERVER_VERSION = "0.8.4";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
@@ -125,12 +132,8 @@ function originOf(s: SessionInfo): string | undefined {
   }
 }
 
-/**
- * Where the user sees this session, so a write refused there is left on the screen for them (guard.ts handoff):
- * their SAP GUI window (by scripting or the network reader, which drives the same window), or a tab in their
- * Chrome or in a SAP window that shows. Undefined for a tab of a headless SAP window: nobody sees it.
- */
-export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
+// Where the user sees a session (their SAP GUI window, a tab that shows): the guard's, for the server and the SDK.
+export { userSees };
 
 /** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
@@ -178,7 +181,7 @@ export function withNextStep(message: string, surface?: string): string {
  */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
-  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help."),
+  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help, readTable reads a table in SE16N (table, where {FIELD:value}, cols)."),
   id: z.string().optional().describe("Control ID from the latest screen; a table cell: table ID, row, col."),
   value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command (/nVA03), sent at once. check: boolean. select: false deselects."),
   key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
@@ -266,6 +269,8 @@ export interface ServerOptions {
   pollMs?: number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
+  /** The least time a session's answers say it does not answer before one starts with the line of core/stuck.ts, in ms (tests). Default: 15 s. */
+  stuckMinMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
   /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
@@ -350,6 +355,8 @@ const MAX_HISTORY = 200;
 
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
+/** Readers that take "cols":"*" (core/rows.ts readRows): SAP GUI scripting and Web GUI. */
+const everyColumnReader = (info: SessionInfo): boolean => (info.surface === "sapgui" || info.surface === "webgui") && info.method !== "diag";
 
 /** SAP's status for a transaction code that is none ("Transaction X does not exist", "Transaktion X existiert nicht"). */
 const NO_SUCH_TRANSACTION = /does not exist|not valid|invalid|unknown|existiert nicht|ungültig|n'existe pas|non valide/i;
@@ -361,7 +368,8 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+/** @experimental */
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
   ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
@@ -385,14 +393,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     { instructions: instructions(policy, !!systems, logon, recordTools) });
   // Every answer goes through the masker once the tool is done: the guard decided on what SAP showed, the agent reads
   // the listed values as [masked] (SAP_MASK_FIELDS, core/mask.ts). Without a list this changes nothing.
-  if (masked.on) {
+  // Then, as the last step, each ALV grid gets its titles under its line (core/row-titles.ts): after the masker,
+  // which takes a grid's rows right under its line.
+  {
     const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
     (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
       register(name, config, async (...a: unknown[]) => {
         const r = (await cb(...a)) as CallToolResult;
+        if (!masked.on) return withRowTitles(r);
         // What the call typed into a listed field, refused or not, before its answer repeats it.
         masked.json(a[0]);
-        return maskResult(masked, r);
+        return withRowTitles(maskResult(masked, r));
       });
   }
   // The extension's side panel learns who the agent is once the client said its name.
@@ -427,7 +438,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   const codeLine = () => code ?? recorder.recording;
   /** What the server keeps per session (session-state.ts): forgotten together when the id is another logon (attach). */
   const sessionState = new SessionState();
-  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused } = sessionState;
+  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused, reportShown } = sessionState;
   /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
   async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
     if (!ledger) return;
@@ -445,6 +456,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (was !== undefined && was !== logon) {
       sessionState.forget(id);
       views.forget(id);
+      stuck.forget(id);
     }
     logons.set(id, logon);
     factsOf.set(id, hit.info);
@@ -467,6 +479,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     try {
       note = await perform();
     } catch (error) {
+      // Nothing was sent, and the action is judged again (batch.ts JudgeAgain): no step of the history.
+      if (error instanceof JudgeAgain) throw error;
       const message = error instanceof Error ? error.message : String(error);
       // What a failed action did is not known: the next diff does not say what SAP set by itself.
       views.ran(session, { do: "failed" });
@@ -516,6 +530,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
+    // The screen this answer was read from, also when it gives one control or a query's lines of it (watched).
+    views.read(session, view);
     await learn(d, session, view).catch(() => {});
     const n = notations.get(session);
     const whole = notationLine(n);
@@ -526,9 +542,38 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return out;
   }
 
+  /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
+  const stuck = new Stuck(Date.now, stuckMinMs);
+  /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
+  const callOn = new AsyncLocalStorage<{ session?: SessionInfo }>();
+  /**
+   * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
+   * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
+   * read for it when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done,
+   * and nothing here can fail it. Counted on the session the call ran on, not on what its reference names by now:
+   * a loose one (a system, a transaction) may fit several sessions once the call has ended.
+   */
+  async function watched(call: () => Promise<CallToolResult>): Promise<CallToolResult> {
+    const mark = views.mark;
+    const on: { session?: SessionInfo } = {};
+    const r = await callOn.run(on, call);
+    const first = r.content[0];
+    if (!on.session || first?.type !== "text") return r;
+    const text = stuck.said(on.session.id, first.text, views.readSince(on.session.id, mark), on.session.surface);
+    return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
+  }
+
+  /** The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`). */
+  async function targetOf(ref: string | undefined): Promise<SessionInfo> {
+    const info = await registry.target(ref);
+    const call = callOn.getStore();
+    if (call) call.session ??= info;
+    return info;
+  }
+
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
   async function laneOf(ref: string | undefined): Promise<string> {
-    return (await registry.target(ref)).id;
+    return (await targetOf(ref)).id;
   }
 
   /** The result, with a first line that says how long it waited for the call before it, when it did. */
@@ -686,14 +731,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     ({ session: raw }) =>
-      answer(() =>
-        serial(raw, "sap_use", async (at) => {
-          const { driver, info } = await attach(at);
-          registry.active = info.id;
-          actShown.delete(info.id);
-          const v = await driver.look({ compact: true });
-          return text(await said(driver, info.id, v, views.present(info.id, v, true)));
-        }, READS),
+      watched(() =>
+        answer(() =>
+          serial(raw, "sap_use", async (at) => {
+            const { driver, info } = await attach(at);
+            registry.active = info.id;
+            actShown.delete(info.id);
+            const v = await driver.look({ compact: true });
+            return text(await said(driver, info.id, v, views.present(info.id, v, true)));
+          }, READS),
+        ),
       ),
   );
 
@@ -708,7 +755,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         diff: z.boolean().optional().describe("only what changed since your last view"),
         id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus; help:<id>: SAP's F1 help of a field; help: a report's documentation"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
-        cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
+        cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"; "*": all'),
         query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -717,7 +764,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(settingNotice),
+      watched(() => answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS))).then(settingNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
@@ -801,7 +848,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const asked = a.rows !== undefined ? readRange(a.rows) : undefined;
     if (asked?.note) notes.push(asked.note);
     const range = asked ?? (a.cols !== undefined ? COLS_ONLY_ROWS : undefined);
-    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const named = a.cols !== undefined ? readCols(a.cols) : undefined;
+    // "*": every column. SAP GUI scripting and Web GUI read it (core/rows.ts); any other reader gives every column it has
+    // when asked for none.
+    const every = allColumns(named);
+    const cols = every && !everyColumnReader(driver.info) ? undefined : named;
     const options: LookOptions = { compact: !a.full, id, ...(range ? { rows: { from: range.from, to: range.to } } : {}), ...(cols?.length ? { cols } : {}) };
     const got = await driver.look(options).catch(async (e: unknown) => {
       // A window or the status bar by its id: agents read them so (bench 2026-12-05: "wnd[1]", "wnd[0]", "sbar" failed
@@ -813,8 +864,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (window) return v;
       return v.split("\n").find((l) => /^(?:wnd\[0\]\/)?sbar {2}status {2}/.test(l)) ?? "sbar  status  (empty: no message)";
     });
-    // One control searched: its line, and the rows that hold the query.
-    const shown = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
+    // One control searched: its line, and the rows that hold the query. Every column of many rows is cut to what an answer holds.
+    const searched = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
+    const shown = every && range ? capRows(searched, id) : searched;
     return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${shown}` : shown) };
   }
 
@@ -835,7 +887,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       to = m[2] === undefined ? from : Number(m[2]);
       if (to < from) [from, to] = [to, from];
     }
-    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const named = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const cols = allColumns(named) && !everyColumnReader(driver.info) ? undefined : named;
     // The screen's Position button, read only when rows are left and a term is on the key column (SAP-161).
     const position = async () => positionButton(await driver.look({ compact: false }));
     const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols, { position });
@@ -1107,7 +1160,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
-    const source = await registry.target(ref);
+    const source = await targetOf(ref);
     // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
     // another app, twice). What works in this tab, said plainly.
     if (source.surface === "fiori")
@@ -1178,28 +1231,87 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   };
 
   /**
+   * An action's answer for the screen `v`, with every row of the report's list the action led to
+   * (core/report-rows.ts): the read sap_look makes, made here, so that the agent does not spend its next turn on it.
+   * `present` writes the answer's screen from a view and counts that view as given (views.acted).
+   * `led`: the call's last action ran, sent the screen to SAP, led to another screen, was no write, and its step is
+   * over. After a write the server sends SAP nothing on its own, after input not yet sent no scroll (a request to
+   * SAP) is made, and a screen SAP may still be working on is left alone.
+   * A list is read into an answer once: the same lines on show again (Back from a line's document) stay as the
+   * screen has them.
+   *
+   * A read whose rows do not go into the answer (it failed, it holds no row, it is too long: REPORT_CHARS) may have
+   * left the list scrolled: it puts the list back only at its end. So the screen is read again, and when it is not
+   * `v` any more the answer is that screen (`view`), with `note` saying why: the rows an answer names are the rows
+   * "row" in the next action takes (SAP GUI counts them on the screen). Review of #342: a read that timed out at
+   * its third scroll left the answer naming rows of the list's top, and "row" 4 was the line 13 further down.
+   */
+  async function reportRows(d: Driver, v: string, led: boolean, present: (view: string) => string): Promise<{ shown: string; view: string; note?: string }> {
+    const shown = present(v);
+    const r = led ? reportRead(shown) : undefined;
+    if (!r) return { shown, view: v };
+    const session = d.info.id;
+    const onShow = listOnShow(shown, r.id);
+    if (reportShown.get(session) === onShow) return { shown, view: v };
+    // Read once, also when its rows do not go into the answer.
+    reportShown.set(session, onShow);
+    // What the line above the screen says when that screen is no longer `v`: the read failed, or its rows did not go in.
+    let unread = `(The server's read of all rows of the list ${r.id} is not in this answer.`;
+    try {
+      const merged = withReportRows(shown, r.id, await d.look({ compact: true, id: r.id, rows: { from: r.from, to: r.to } }));
+      if (merged) return { shown: merged, view: v };
+    } catch (e) {
+      unread = `(The server's read of all rows of the list ${r.id} did not finish: ${messageOf(e).split("\n")[0]?.replace(/[.\s]+$/, "") ?? ""}.`;
+    }
+    let now: string;
+    try {
+      now = await d.look({ compact: true, fresh: true });
+    } catch (e) {
+      // Nothing says where the list stands now: no row is named, and the agent looks before it acts.
+      views.withdraw(session);
+      return { shown: `(the screen could not be read: ${messageOf(e).split("\n")[0]})`, view: v, note: `${unread} The list may be scrolled now: look at the screen (sap_look) before you act on a row.)` };
+    }
+    if (now === v) return { shown, view: v };
+    views.withdraw(session);
+    return { shown: present(now), view: now, note: `${unread} The screen below was read after it and is as it is now: act on the rows it shows.)` };
+  }
+
+  /**
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
-  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string> {
+  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string, recalled?: Recalled): Promise<string> {
     // Read whole, never a read before it (LookOptions.fresh): a tick or a button changed since the judge's read refuses.
-    const now = await d.look({ compact: true, fresh: true });
-    const moved = sinceJudged(judged, now);
-    if (moved) throw new NotRun(moved.why, moved.text, now);
+    if (!recalled) {
+      const now = await d.look({ compact: true, fresh: true });
+      const moved = sinceJudged(judged, now);
+      if (moved) throw new NotRun(moved.why, moved.text, now);
+      return d.act(action);
+    }
+    // Judged on a read from before this call (Driver.recall): the screen read now must be that read, control for
+    // control (the driver compares the reads, also the focus, which no view says), and its view the one judged. A
+    // screen that is not sends nothing, and the action is judged again on a read of its own; one that cannot be read
+    // fails as the judge's own read would.
+    const now = await d.look({ compact: true, fresh: true, recalled }).catch((e: unknown) => {
+      throw new JudgeAgain(e instanceof NotAsRecalled ? undefined : e);
+    });
+    if (sinceJudged(judged, now)) throw new JudgeAgain();
     return d.act(action);
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
     const opens = action.do === "okcode" && typeof action.value === "string" && /^\/o\S/i.test(action.value) && (d.info.surface === "sapgui" || d.info.surface === "webgui");
+    // It is sent with no check of the screen right before it: never on a read from before the call.
+    if (opens && recalled) throw new JudgeAgain();
     if (opens) return openSession(d, action, risk);
     // While a recording is on, an action that works becomes a step of it.
     const execute = async () => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
-      return actAsJudged(d, action, judged);
+      return actAsJudged(d, action, judged, recalled);
     };
     // History and recording keep the handle the agent wrote; the act runs on the whole id the guard judged.
     const asSaid = asWritten(action, wrote, named);
@@ -1228,17 +1340,22 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    const v = await d.look({ compact: true });
+    const first = await d.look({ compact: true });
+    const sent = submits(action, d.stayedInPage?.() === true);
+    // A report's list the action led to, whole (reportRows): not after a write, nor when the screen is the one judged,
+    // nor when the action's own note says its step may not be over.
+    const led = sent && risk !== undefined && risk !== "commit" && judged !== "" && !mayGoOn(note) && !samePlace(parseScreen(judged), parseScreen(first));
+    // `v`: the screen the answer is of, which is another one when a read of the list's rows failed and left it scrolled.
+    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole), view, sent));
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.acted(session, v, whole), v, submits(action, d.stayedInPage?.() === true));
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
     // What the agent would look for next: the rows a scroll brought into view, the table cell a set wrote (core/reads.ts).
-    // A tab that did not open, what a popup an okcode raised says (core/reads.ts).
-    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v);
+    // A tab that did not open, what a popup an okcode raised says, how to close the value help an f4 left open (core/reads.ts).
+    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v) || valueHelpNote(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
-    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
+    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${unread ? `\n${unread}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
   /**
@@ -1249,13 +1366,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * the read it was judged on when nothing on the page changed since: FioriDriver.look).
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
+   * `recall` (with `settle`; SAP GUI scripting, where a read walks every control over COM): the action is judged first on
+   * the screen read before the call, with no new read (Driver.recall), and that judgement is the answer only when the
+   * guard lets the action run: `recalled` then names the read, and `actAsJudged` sends the action only once the screen,
+   * read whole right before it, is that very read. Every other outcome is judged on a new read, as without `recall`.
    */
-  async function judge(ref: string | undefined, asked: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false): Promise<Judged> {
+  async function judge(ref: string | undefined, asked: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false, recall = false): Promise<Judged> {
     let { driver, info } = await attach(ref);
     // What is sent for what the agent asked, on this session's screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
     let action = homeOkcode(asked, info);
     // What refuses the action on this session, whatever its screen.
-    const refusal = (facts: SessionInfo, assessed?: Assessment): string | undefined => {
+    const refusal = (action: NormalizedAction, facts: SessionInfo, assessed?: Assessment): string | undefined => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, facts)) return changedTab;
       // The transaction the session is in counts too, however it was opened. An open by title is judged on its intent once assessed.
       const here = stayRefusal(policy, facts, action, assessed);
@@ -1271,10 +1392,39 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
     };
-    let refused = refusal(info);
+    /**
+     * What the guard says about `action` on `screen` (the compact view it acts on; undefined: the driver reads). `quiet`:
+     * nothing is kept of a refusal. `recalled`: `screen` is a read from before the call, and the driver judges on that read.
+     */
+    const rate = async (action: NormalizedAction, screen: string | undefined, quiet: boolean, recalled?: Recalled): Promise<Judged> => {
+      if (screen !== undefined) action = homeOkcode(asked, info, screen);
+      // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
+      action = await namedTree(action, driver, screen);
+      // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
+      action = await namedToolbarButton(action, driver, info.surface, screen);
+      // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
+      const onSession = policyOn(policy, info);
+      const assessment = await driver.assess(action, { writes: onSession.write, ...(recalled ? { recalled } : {}) });
+      const stays = refusal(action, info, assessment);
+      if (stays) return { driver, info, refused: stays, screen };
+      const verdict = decide(onSession, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
+      // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
+      if (!quiet && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
+      return { driver, info, assessment, verdict, screen, action, ...(recalled ? { recalled } : {}) };
+    };
+    let refused = refusal(action, info);
     if (refused) return { driver, info, refused, screen: undefined };
     let screen: string | undefined;
     if (settle) {
+      // The screen read before this call, when no step was sent since and SAP GUI says that screen still (Driver.recall):
+      // judged with no new read. Only a verdict that lets the action run is taken from it, and the action is sent only
+      // if the read right before it finds that very screen (actAsJudged). A refusal, a failure, a screen SAP is still
+      // working on: judged below on a read of its own, as if nothing had been recalled.
+      const recalled = recall ? driver.recall?.() : undefined;
+      if (recalled && !stillWorking(recalled.view) && !lostAnswer(recalled.view)) {
+        const first = await rate(action, recalled.view, true, recalled).catch(() => undefined);
+        if (first?.verdict?.run) return first;
+      }
       screen = await driver.look({ compact: true });
       const waited = stillWorking(screen);
       if (waited) screen = await settled(driver, screen);
@@ -1284,24 +1434,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // That step may have led to another transaction or logon: the session's facts are read and checked again.
         ({ driver, info } = await attach(ref));
         action = homeOkcode(asked, info);
-        refused = refusal(info);
+        refused = refusal(action, info);
         if (refused) return { driver, info, refused, screen };
       }
     }
-    if (screen !== undefined) action = homeOkcode(asked, info, screen);
-    // A tree action without an id acts on the screen's only tree: named here, so the guard judges that tree.
-    action = await namedTree(action, driver, screen);
-    // A press on a control's toolbar with the button named in "button", "value" or "key": that button, judged and pressed.
-    action = await namedToolbarButton(action, driver, info.surface, screen);
-    // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
-    const onSession = policyOn(policy, info);
-    const assessment = await driver.assess(action, { writes: onSession.write });
-    const stays = refusal(info, assessment);
-    if (stays) return { driver, info, refused: stays, screen };
-    const verdict = decide(onSession, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
-    // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
-    if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
-    return { driver, info, assessment, verdict, screen, action };
+    return rate(action, screen, lookAhead);
   }
 
   /**
@@ -1311,6 +1448,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
     let message = withLogon(withNextStep(messageOf(e)));
+    // A list asked for (an open by words several apps' titles have): the answer, not a failure.
+    const answer = e instanceof AppsListed ? text : fail;
     try {
       const { driver, info } = await attach(ref);
       if (info.surface === "webdynpro") message = withLogon(withNextStep(messageOf(e), info.surface));
@@ -1321,10 +1460,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // Where the session is, in one line: the header and the window in front.
       const lines = now.split("\n");
       const here = [lines[0], lines.filter((l) => l.startsWith("WINDOW ")).at(-1)].filter(Boolean).join("  ");
-      if (same) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
-      return fail(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
+      if (same) return answer(`${message}\nThe screen is as you last saw it: ${here}`);
+      return answer(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
     } catch {
-      return fail(message);
+      return answer(message);
     }
   }
 
@@ -1352,39 +1491,51 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const at = await laneOf(ref);
     return queue.run(at, actionText(action), async (turn): Promise<CallToolResult> => {
       const q0 = Date.now();
-      let j: Awaited<ReturnType<typeof judge>>;
-      try {
-        // Judged once SAP is done with a step sent before it: on the screen it acts on (see judge).
-        j = await judge(at, action, false, expectedLogon, true);
-      } catch (e) {
-        return withTurn(await failedOn(at, e), turn);
-      }
-      if ("refused" in j) {
-        refusedOn(j.driver, action, String(j.refused));
-        return withTurn(fail(`Refused: ${j.refused}`), turn);
-      }
-      if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
-      const { driver, info, assessment, verdict, screen } = j;
-      // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
-      const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
-      if (seen !== undefined) {
-        const now = screen ?? (await settled(driver));
-        const stale = staleWrite(parseScreen(seen), parseScreen(now));
-        if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
-      }
-      if (verdict.run) {
-        // An id written nearly right: the act goes to the control the guard judged (asJudged).
-        const acting = asJudged(j.action, assessment);
-        const label = labelOn(views.lastComplete(info.id), acting.id);
-        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
-          e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
-        );
-        if (!r.isError) tell(info, acting, "ran", label);
-        return withTurn(r, turn);
-      }
-      tell(info, action, "refused", undefined, assessment.risk);
-      refusedOn(driver, action, verdict.refused, assessment.risk);
-      return withTurn(fail(`Refused: ${verdict.refused}`), turn);
+      /**
+       * The action, judged and run. `recall`: judged first on the screen read before this call (judge). Undefined only
+       * then: that read is not the screen any more, nothing was sent, and the action is judged on a read of its own.
+       */
+      const once = async (recall: boolean): Promise<CallToolResult | undefined> => {
+        let j: Awaited<ReturnType<typeof judge>>;
+        try {
+          // Judged once SAP is done with a step sent before it: on the screen it acts on (see judge).
+          j = await judge(at, action, false, expectedLogon, true, recall);
+        } catch (e) {
+          return withTurn(await failedOn(at, e), turn);
+        }
+        if ("refused" in j) {
+          refusedOn(j.driver, action, String(j.refused));
+          return withTurn(fail(`Refused: ${j.refused}`), turn);
+        }
+        if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
+        const { driver, info, assessment, verdict, screen, recalled } = j;
+        // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
+        const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
+        if (seen !== undefined) {
+          const now = screen ?? (await settled(driver));
+          const stale = staleWrite(parseScreen(seen), parseScreen(now));
+          // Said of the screen as it is, never of a read from before the call.
+          if (stale && recalled) return undefined;
+          if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
+        }
+        if (verdict.run) {
+          // An id written nearly right: the act goes to the control the guard judged (asJudged).
+          const acting = asJudged(j.action, assessment);
+          const label = labelOn(views.lastComplete(info.id), acting.id);
+          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled).catch((e: unknown) =>
+            // The read from before is not the screen: judged again. The screen could not be read: said as when the judge's read fails.
+            e instanceof JudgeAgain ? (e.failed === undefined ? undefined : failedOn(at, e.failed)) : e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
+          );
+          if (!r) return undefined;
+          if (!r.isError) tell(info, acting, "ran", label);
+          return withTurn(r, turn);
+        }
+        tell(info, action, "refused", undefined, assessment.risk);
+        refusedOn(driver, action, verdict.refused, assessment.risk);
+        return withTurn(fail(`Refused: ${verdict.refused}`), turn);
+      };
+      // Without `recall` there is always an answer.
+      return (await once(true)) ?? (await once(false)) ?? withTurn(fail("Not run: the screen could not be judged. Look at it (sap_look), then send the action again."), turn);
     });
   }
 
@@ -1405,7 +1556,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, reportRows, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 
@@ -1432,7 +1583,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     (input, extra) =>
-      answer(async () => {
+      watched(() => answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
@@ -1446,7 +1597,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
-      }).then(settingNotice),
+      })).then(settingNotice),
   );
 
   /**
@@ -1671,6 +1822,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const { show: _show, ...rest } = single as Record<string, unknown>;
       single = rest;
       if ("expect" in rest && !("unseen" in rest)) return said(withAnyData(await runBatch(ref, [rest], full === true, call), [rest]));
+    }
+    // {"do":"readTable",...}: SE16N's steps, each judged by the guard, and the rows read (src/read-table.ts).
+    if (isReadTable(single)) {
+      let args: ReadTable;
+      try {
+        args = readTableArgs(single as Record<string, unknown>);
+      } catch (e) {
+        return said(fail(`${messageOf(e)} Nothing ran.`));
+      }
+      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args))));
     }
     const r = await run(ref, single, full === true);
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));

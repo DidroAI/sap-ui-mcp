@@ -105,6 +105,14 @@ if (real) {
   check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
+  // The next call's action is judged on the read that ended this one (sapgui/index.ts recall), and the read right
+  // before it finds that very screen: one whole read before the action, not two (a focus stays in SAP GUI, so the
+  // answer reads nothing more). Through the shipped host: two reads of an unchanged screen are the same, fact for
+  // fact, as it writes them. The call comes a model's turn later, past the 300 ms a read may serve a look again
+  // (SAME_MS): a judge that reads the screen itself, or two reads that differ, show as two reads here.
+  await new Promise((done) => setTimeout(done, 400));
+  r = await act({ do: "focus", id: "ctxtVBAK-AUART", timing: true }, "sapgui:/app/con[0]/ses[0]");
+  check("an action judged on the read before it: one screen read before it", !r.error && /host: [^)]*\bscreen 1× /.test(r.text), /\(timing:[^)]*\)/.exec(r.text)?.[0] ?? r.text.split("\n")[0]);
   // SAP-24: a field's F1 help goes through the shipped host (SetFocus, then SendVKey 1). The fake opens no help window: said, with its trace.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[0]", id: "help:ctxtVBAK-AUART" });
   check("help: the cursor on the field, then F1, through the host", !r.error && r.text.includes("showed no help window in this session") && r.text.includes("SendVKey 1") && r.text.includes("focus wnd[0]/usr/ctxtVBAK-AUART"), r.text.split("\n")[0]);
@@ -226,6 +234,25 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   }
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
+  // A column with no row is selected (for the grid's Total, Sort and Filter): the shipped host calls SelectColumn.
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "NETWR", how: "select" }, "VA05");
+  check("grid column selected", !r.error && r.text.includes("selected column NETWR") && r.text.includes("fake: SelectColumn NETWR in"), r.text.split("\n").slice(0, 3).join(" / "));
+  check("one column selected: the answer does not list the selection", !r.text.includes("selected now:"), r.text.split("\n")[0]);
+  // SelectColumn adds to the columns selected: the host reads SelectedColumns back, and the answer lists them with
+  // the call that clears the selection.
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
+  check(
+    "a second column: the answer lists both, and the call that clears the selection",
+    !r.error && r.text.includes('selected column VBELN of cntlGRID1/shell (selected now: NETWR, VBELN; {"do":"select","id":"cntlGRID1/shell","row":0,"value":false} clears the selection)'),
+    r.text.split("\n").slice(0, 3).join(" / "),
+  );
+  // That call, with the grid scrolled away from row 0: ClearSelection, and the grid stays where it stands.
+  await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
+  r = await act({ do: "select", id: "cntlGRID1/shell", row: 0, value: false }, "VA05");
+  check("the grid's selection cleared, without a scroll", !r.error && r.text.includes("cleared the selection of") && r.text.includes("(all rows and columns)") && r.text.includes("fake: ClearSelection at 30 in"), r.text.split("\n").slice(0, 3).join(" / "));
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
+  check("after it, a column is selected alone", !r.error && r.text.includes("selected column VBELN") && !r.text.includes("selected now:"), r.text.split("\n").slice(0, 3).join(" / "));
+  await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer
   // starts with the scroll's note (rows 30 to 49), not with the NUMBERS line.
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");

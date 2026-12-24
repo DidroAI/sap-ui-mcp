@@ -2,14 +2,17 @@ name: install-smoke
 
 # A fresh-machine install, as docs/getting-started/installation.md tells a new user, on fresh
 # Linux, macOS and Windows runners: npx -y sap-ui-automation (and bunx, pnpm dlx), --version,
-# doctor, setup, an MCP stdio handshake and the browser start. No SAP system, no secret.
-# The checks are in scripts/install-smoke.mjs.
+# doctor, setup, an MCP stdio handshake, serve --http and the browser start. Then every other
+# package a release publishes, each with an MCP handshake: the Claude Desktop bundle (.mcpb) on
+# the three, the Docker image on Linux; and the Claude Code plugin by its manifest
+# (claude plugin validate). No SAP system, no secret. The checks are in scripts/install-smoke.mjs.
 #
 # - After each release (the Release workflow ended green): the version it published, from npm.
 # - Every Monday: the latest version on npm.
 # - By hand: a version from npm, or "checkout" for the package packed from the branch.
 # - On a pull request that changes this check or what it runs (the package, its build, setup,
-#   doctor, the browser start, the install page): the package packed from the branch, before merge.
+#   doctor, the browser start, serve --http, the .mcpb, the image, the plugin, the install page):
+#   the package, bundle and image built from the branch, before merge.
 on:
   workflow_run:
     workflows: [Release]
@@ -36,6 +39,14 @@ on:
       - src/browser/launch.ts
       - src/browser/chrome.ts
       - src/browser/extension/native.ts
+      - src/http.ts
+      - Dockerfile
+      - docker/**
+      - mcpb/**
+      - scripts/build-mcpb.mjs
+      - scripts/check-packed-workflow.mjs
+      - .claude-plugin/**
+      - .mcp.json
       - docs/getting-started/installation.md
 
 permissions:
@@ -50,6 +61,8 @@ env:
   PUPPETEER_BROWSERS: "@puppeteer/browsers@3.3.2"
   CLAUDE_CODE: "@anthropic-ai/claude-code@2.1.346"
   PNPM: "pnpm@10.34.10"
+  # Unpacks the .mcpb as Claude Desktop installs it: the version scripts/build-mcpb.mjs packs with.
+  MCPB_CLI: "@anthropic-ai/mcpb@2.1.2"
 
 jobs:
   package:
@@ -110,11 +123,17 @@ jobs:
           mkdir -p packed
           npm pack --pack-destination packed
           mv packed/sap-ui-automation-*.tgz packed/sap-ui-automation.tgz
+          # The Claude Desktop bundle, as the release builds it.
+          bun run build:mcpb
+          mv sap-ui-automation-*.mcpb packed/sap-ui-automation.mcpb
       - if: steps.what.outputs.packed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packed
-          path: packed/sap-ui-automation.tgz
+          path: |
+            packed/sap-ui-automation.tgz
+            packed/sap-ui-automation.mcpb
+          if-no-files-found: error
           retention-days: 3
 
   smoke:
@@ -131,11 +150,16 @@ jobs:
       run:
         shell: bash
     steps:
-      # The check script only: the package comes from npm, or packed from the branch.
+      # The check script and the Claude Code plugin's files (users install the plugin from main):
+      # the package comes from npm, or packed from the branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/install-smoke.mjs
+          sparse-checkout: |
+            /scripts/install-smoke.mjs
+            /.claude-plugin/
+            /.mcp.json
+            /skills/
           sparse-checkout-cone-mode: false
       # Node.js 22, the oldest the docs name.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -160,6 +184,20 @@ jobs:
           out="$(npx -y "$PUPPETEER_BROWSERS" install chrome@stable --path "$RUNNER_TEMP/browsers" | tail -n 1)"
           echo "$out"
           echo "CHROME=${out#* }" >> "$GITHUB_ENV"
+      # The Claude Desktop bundle: packed from the branch, or the one attached to the release.
+      - name: The Claude Desktop bundle (.mcpb)
+        if: matrix.runner == 'npx'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PACKED: ${{ needs.package.outputs.packed }}
+        run: |
+          if [ "$PACKED" = true ]; then
+            echo "MCPB=$RUNNER_TEMP/packed/sap-ui-automation.mcpb" >> "$GITHUB_ENV"
+          else
+            gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "sap-ui-automation-$VERSION.mcpb" --dir "$RUNNER_TEMP/mcpb"
+            echo "MCPB=$RUNNER_TEMP/mcpb/sap-ui-automation-$VERSION.mcpb" >> "$GITHUB_ENV"
+          fi
       - name: Install check
         env:
           SPEC: ${{ needs.package.outputs.spec }}
@@ -169,5 +207,48 @@ jobs:
         run: |
           args=(--runner "$SMOKE_RUNNER")
           if [ "$PACKED" = true ]; then args+=(--spec "$RUNNER_TEMP/packed/sap-ui-automation.tgz"); else args+=(--spec "$SPEC" --version "$VERSION"); fi
-          if [ "$SMOKE_RUNNER" = npx ]; then args+=(--chrome "$CHROME"); else args+=(--steps version,setup,mcp); fi
+          if [ "$SMOKE_RUNNER" = npx ]; then args+=(--chrome "$CHROME" --mcpb "$MCPB" --plugin "$GITHUB_WORKSPACE"); else args+=(--steps version,setup,mcp); fi
           node scripts/install-smoke.mjs "${args[@]}"
+
+  # The Docker image, as a client starts it (docker run -i): built from the branch, or the one the
+  # release pushed to GHCR. Linux only: macOS runners have no Docker, Windows runners run Windows containers.
+  docker:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: docker (ubuntu-latest)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: The image
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          PACKED: ${{ needs.package.outputs.packed }}
+        run: |
+          if [ "$PACKED" = true ]; then
+            docker build -t sap-ui-mcp:smoke .
+            echo "IMAGE=sap-ui-mcp:smoke" >> "$GITHUB_ENV"
+            echo "IMAGE_VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # GHCR has an image from 0.6.0 on.
+          if [ "$(printf '%s\n' 0.6.0 "$VERSION" | sort -V | head -n 1)" != 0.6.0 ]; then
+            echo "No image before 0.6.0: $VERSION is not checked here."
+            exit 0
+          fi
+          image="ghcr.io/didroai/sap-ui-mcp:$VERSION"
+          # Right after a release, the tag may not be served yet.
+          for i in $(seq 1 10); do
+            docker pull "$image" && break
+            echo "$image not pullable yet; waiting 30 s"; sleep 30
+          done
+          docker image inspect "$image" > /dev/null
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "IMAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Install check
+        if: env.IMAGE != ''
+        run: node scripts/install-smoke.mjs --steps none --docker "$IMAGE" --version "$IMAGE_VERSION"

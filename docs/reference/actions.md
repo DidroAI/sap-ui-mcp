@@ -5,8 +5,9 @@ description: "Every action sap_act takes, its fields, and which surface supports
 
 # Actions reference
 
-This page lists every action `sap_act` takes (16 verbs), its fields, and
-which surface supports it.
+This page lists every action `sap_act` takes (16 verbs, and
+[readTable](#readtable-rows-of-a-table-in-one-call)), its fields, and which
+surface supports it.
 For how an action is judged and run, see [Actions](../concepts/actions.md)
 and [Safety model](../concepts/safety.md).
 
@@ -33,7 +34,7 @@ level of the call, beside `session` and `full`:
 | `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts (or keys) from the top down to the node |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid or ABAP editor (line from 1), `dblclick`, `tree` on Fiori and Web Dynpro |
-| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
+| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text); `select` on a Fiori table (the titles of columns to show) |
 | `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
 | `config` | string | `open` on Web Dynpro (the application configuration) |
@@ -86,6 +87,41 @@ the transaction and fill its first screen.
 An entry `{"do":"look"}` (with `id`, `rows`, `cols` as `sap_look` takes
 them) is a read, not one of the verbs: it answers as `sap_look` does, on
 the screen after the step before it, and the guard does not judge it.
+
+## readTable: rows of a table in one call
+
+`{"do":"readTable"}` is not one of the verbs either: the server runs the
+steps a person runs in SE16N, each as an action of its own, and answers
+with the rows. It is sent alone, not in `actions`; SAP GUI for Windows
+(scripting) and Web GUI only.
+
+```json
+{"do": "readTable", "table": "T001", "where": {"LAND1": "US"}, "cols": "BUKRS,BUTXT"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `table` | the table's name in the ABAP Dictionary |
+| `where` | optional: the field's technical name and its value, as SE16N's From value takes it (`*` for any text: `"A*"`); several fields must all hold. `"LAND1=US&WAERS=USD"` is taken too. An empty value is refused: SE16N reads it as no filter. So is a value under 3 characters, or a unit, of a field `SAP_MASK_FIELDS` lists: SE16N's field list would show it |
+| `cols` | optional: the columns to read, as `sap_look` takes them; `columns` and a list are taken too. Default `"*"`, every column |
+
+The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits
+set to 201, each filter in the From value of its field's row (found by
+its technical name in SE16N's field list), F8, then a read of the rows as
+`sap_look` with the grid's `id`, `rows` and `cols` answers it. Each step is
+judged by the guard on the screen it acts on, and is kept in the history,
+the ledger and a recording that is on. readTable only reads: a step the
+guard rates as a possible write is not run, whatever `SAP_WRITE` says, and
+the run stops there. Your own SAP authorizations apply, as in SE16N by hand.
+
+The answer's first line says how many rows matched (SE16N's Number of
+hits): `readTable T001 (SE16N, where LAND1): 3 rows match.`, or
+`more than 200 rows match; rows 0 to 199 are read`. Every column of 200
+rows is cut at 30,000 characters, with the call that reads on. A field
+SE16N does not list, a table it does not take, SAP still working after
+the wait, or a step that did not run stops the run: the answer says why
+and shows the screen. The session stays
+on SE16N's list.
 
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
@@ -147,6 +183,10 @@ Types a value into a field.
   refused as read-only, and the answer says to press Edit first.
 - A Fiori row id the view showed stays good after Edit draws the table
   again: the action goes to the row of the same object.
+- On a Fiori list report, a filter of the filter bar by its label
+  (`"Journal Entry Date"`) when no control has that id and one filter of
+  the bar has that label, also one only in "Adapt Filters" (the set puts it
+  in the bar first). Several filters of that label: refused, with their ids.
 
 ### press, click
 
@@ -259,6 +299,20 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
   `SECTIONS` line). The page stays on it until what loads above it is
   drawn, and the view starts at the section, so a `look` or a `set` on
   it can follow in the same call.
+- On a Fiori table with settings of its own (a smart table, a V4 table),
+  `col` with no `row` shows columns the table does not display:
+  `{"do": "select", "id": "responsiveTable", "col": "Net Due Date, Days in Arrears"}`.
+  The server presses the table's Settings button, ticks each column by
+  its title and presses OK, as a person does; the answer shows the table
+  with the new columns. A title is taken in any case, or by a part of it
+  when one column alone has it; a name that fits none, or several, is not
+  guessed: the answer lists the columns that come close. A read by column
+  (`sap_look` with `cols`) that misses a column names this call. With the
+  table's settings open already, the call goes on in them: its OK also
+  confirms the rows you ticked there, and a column a search there hides
+  is named in the answer, to send again. It only shows columns; hide one
+  in the table's settings. Whether it is a write depends on the table:
+  see [Safety](../concepts/safety.md#fiori).
 
 ### check
 
@@ -321,6 +375,18 @@ Opens value help on a field.
 On Fiori, a field that has value help shows `(f4)`. On an input without
 one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
+
+The value help is a popup, and it stays open until a value is chosen or it
+is closed: nothing on the screen behind it runs until then. On SAP GUI and
+Web GUI, the answer to the `f4` names the call that closes it
+(`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
+says so when the value help only shows values and takes no row. On Fiori,
+the answer shows the dialog with its Cancel, and one line for the page
+behind it. The server does not close a value help by itself.
+
+On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
+the entries), and `select` with `value` or `key` is its `combo` with that
+entry: judged and run as `combo`.
 
 ### focus
 
@@ -424,6 +490,14 @@ A row that is not on screen is scrolled to first. A row the grid does not
 have is an error that says how many rows it has. Support differs: see the
 table below.
 
+A column selected in SAP GUI for Windows is added to the columns already
+selected, and the grid's Total, Sort and Filter take all of them. From the
+second column on, the answer lists them (`selected now: KWMENG, NETWR`) with
+the call that clears the selection: `select` with `row` and `value: false`,
+which clears the grid's rows and columns. In Web GUI the click on a header
+selects that column alone, and the grid's line shows it
+(`selected columns: NETWR`).
+
 ### toolbar
 
 Presses a button of a control's own toolbar (an ALV grid's, for example).
@@ -487,7 +561,12 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match. An intent the launchpad cannot open alone opens as its
+  apps that match, as an answer and not an error; nothing is opened. It
+  names the five closest, each once, and says how many there are when it
+  leaves some out: more words narrow the list. An intent the launchpad
+  does not have is answered with the apps that have its words; when none
+  of them is the app, search by words of its title rather than try
+  another intent. An intent the launchpad cannot open alone opens as its
   tile does, with the parameters the tile passes. Only apps the launchpad
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
@@ -543,7 +622,7 @@ part of the app's address after `#`, with parameters if needed.
 | `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
 | `tree` | yes | yes | yes | a UI5 tree's node: expand, collapse; in a Web GUI app inside the launchpad, all | by `row`: expand, collapse, select |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `grid` | `double`, `select`, `cell` with `row` and `col`; `select` with `col` alone selects the column | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
 | `open` | transaction code rewritten to `okcode /n<tcode>`; other apps no | transaction code rewritten to `okcode /n<tcode>`; other apps no | Web Dynpro app in a new tab; transaction code rewritten to `okcode /n<tcode>` | yes (intents, titles, transactions, Web Dynpro via `#Shell-startWDA`) | yes, by application name or `/sap/bc/webdynpro/...` address |

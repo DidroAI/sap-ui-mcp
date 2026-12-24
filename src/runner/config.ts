@@ -101,7 +101,10 @@ export function defineConfig(config: SapConfig): SapConfig {
   return config;
 }
 
-/** A config with every default filled in and its paths made absolute. */
+/**
+ * A config with every default filled in and its paths made absolute.
+ * @experimental
+ */
 export interface ResolvedConfig {
   /** The config file, when there is one. */
   file: string | undefined;
@@ -120,7 +123,10 @@ export interface ResolvedConfig {
 export const CONFIG_NAMES = ["sap.config.ts", "sap.config.mjs", "sap.config.js", "sap.config.json"];
 const REPORTERS: ReporterName[] = ["list", "junit", "json", "html"];
 
-/** The nearest config file at or above `from`. */
+/**
+ * The nearest config file at or above `from`.
+ * @experimental
+ */
 export function findConfig(from: string): string | undefined {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
     for (const n of CONFIG_NAMES) if (existsSync(join(dir, n))) return join(dir, n);
@@ -140,7 +146,10 @@ export function explainTypeScriptLoad(e: unknown, node: string = process.version
   return new Error(`${err.message}: Node ${node} cannot load TypeScript here. Use Node 22.18 or later, which loads it without a flag, or write the file as .js or .mjs.`, { cause: e });
 }
 
-/** Reads a config file: JSON, or a module whose default export is the config. */
+/**
+ * Reads a config file: JSON, or a module whose default export is the config.
+ * @experimental
+ */
 export async function loadConfig(file: string): Promise<SapConfig> {
   if (file.endsWith(".json")) return JSON.parse(await readFile(file, "utf8")) as SapConfig;
   loadTestFilesAsModules();
@@ -193,6 +202,7 @@ function globBody(glob: string): string {
 }
 const esc = (s: string) => s.replace(/[.+^$()|[\]\\]/g, "\\$&");
 
+/** @experimental */
 export function resolveConfig(config: SapConfig, rootDir: string, file?: string): ResolvedConfig {
   const at = (p: string) => (isAbsolute(p) ? p : join(rootDir, p));
   if (config.workers !== undefined && config.workers !== 1) throw new Error("workers must be 1: one SAP session cannot be driven by two tests at once.");
@@ -219,7 +229,10 @@ export function resolveConfig(config: SapConfig, rootDir: string, file?: string)
   };
 }
 
-/** The config named, else the nearest one, else the defaults in `cwd`. */
+/**
+ * The config named, else the nearest one, else the defaults in `cwd`.
+ * @experimental
+ */
 export async function configFor(cwd: string, file?: string): Promise<ResolvedConfig> {
   const path = file ? resolve(cwd, file) : findConfig(cwd);
   if (!path) return resolveConfig({}, resolve(cwd));

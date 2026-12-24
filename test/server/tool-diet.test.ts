@@ -105,7 +105,14 @@ describe("tool diet: the same inputs as 0.8.3", () => {
     const { tools } = await listed();
     for (const t of tools) expect([t.name, names(t.inputSchema).sort()]).toEqual([t.name, names((OLD as Record<string, Schema>)[t.name]).sort()]);
     const act = tools.find((t) => t.name === "sap_act")!.inputSchema.properties as Record<string, { enum?: string[] }>;
-    expect(act.do?.enum).toEqual((OLD.sap_act.properties.do as { enum: string[] }).enum);
+    // One verb more than 0.8.3: readTable (GitHub #303), with its fields in the call (the schema lets them pass).
+    expect(act.do?.enum).toEqual([...(OLD.sap_act.properties.do as { enum: string[] }).enum, "readTable"]);
+  });
+  test("readTable and its fields are a valid call", async () => {
+    const { tools } = await listed();
+    const act = tools.find((t) => t.name === "sap_act")!;
+    expect(valid(act.inputSchema as Schema, { do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS,BUTXT" })).toBe(true);
+    expect(valid(act.inputSchema as Schema, { do: "readTable", table: "T001", where: "LAND1=US", columns: ["BUKRS"] })).toBe(true);
   });
 });
 

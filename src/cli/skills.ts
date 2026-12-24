@@ -302,6 +302,45 @@ function sameSkill(skill: Skill, target: string): boolean {
   }
 }
 
+/** doctor: a folder where installed copies of this package's skills are not the shipped ones. */
+export interface SkillDrift {
+  /** The folder of `dirs` it was found in first: a link's target is not named (setup's links go to the first folder). */
+  dir: string;
+  names: string[];
+  /** setup installed them, and replaces them; false: setup leaves them (a folder or a link of someone else's). */
+  ours: boolean;
+}
+
+/**
+ * Where installed copies of the shipped skills differ from them (older or edited). A link is checked once, at its
+ * target, and named where it sits in `dirs`, never at its target (a checkout, say). Put the shared folder first:
+ * setup's links lead there.
+ */
+export function skillDrift(dirs: string[], root?: string): SkillDrift[] {
+  const out = new Map<string, SkillDrift>();
+  const seen = new Set<string>();
+  for (const skill of shippedSkills(root)) {
+    for (const dir of dirs) {
+      try {
+        const p = join(dir, skill.name);
+        if (!lstat(p)) continue;
+        const where = real(p);
+        if (seen.has(where)) continue;
+        seen.add(where);
+        if (!lstat(where)?.isDirectory() || sameSkill(skill, where)) continue;
+        const ours = ownSkill(where, skill);
+        const key = `${ours}|${dir}`;
+        const entry = out.get(key) ?? { dir, names: [], ours };
+        entry.names.push(skill.name);
+        out.set(key, entry);
+      } catch {
+        // A folder doctor cannot read is not reported.
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => Number(b.ours) - Number(a.ours));
+}
+
 function copySkill(skill: Skill, target: string): void {
   remove(target);
   mkdirSync(dirname(target), { recursive: true });

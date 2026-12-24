@@ -26,7 +26,7 @@ import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } 
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
-import { lookCall, scrollAnswer } from "../core/reads.js";
+import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
@@ -422,9 +422,12 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   }
 }
 
+/** What an action's answer says when Web GUI still showed its loading sign at the end of its wait (session.ts `unsettled`). */
+export const UNSETTLED_NOTE = `(Web GUI still showed its loading sign when the server stopped waiting: the step may not be over. If the screen below is ${MAY_GO_ON}`;
+
 /** What an action's answer says when its wait ended with a request of the page still open that was no step (session.ts `lingering`). */
 export const lingeredNote = (ms: number): string =>
-  `(A request of the page was still open when Web GUI took input again; the server stopped waiting for it after ${+(ms / 1000).toFixed(1)} s without traffic. The screen below is the page as it is now: if it is not what the step should lead to, look again in a moment.)`;
+  `(A request of the page was still open when Web GUI took input again; the server stopped waiting for it after ${+(ms / 1000).toFixed(1)} s without traffic. The screen below is the page as it is now: if it is ${MAY_GO_ON}`;
 
 /** A click did not go through in the server's own window, which was minimised and is restored now: `act` tries once more. */
 class WindowRestored extends Error {}
@@ -568,7 +571,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       if (after && terminationIn(after) === undefined)
         note = `${note}\nSAP ended transaction ${transactionOf(before)} after the termination message "${ended}": input that was not saved there is lost. The screen below is where SAP went; start the transaction again to retry.`;
     }
-    if (session.unsettled) note = `${note}\n(Web GUI still showed its loading sign when the server stopped waiting: the step may not be over. If the screen below is not what the step should lead to, look again in a moment.)`;
+    if (session.unsettled) note = `${note}\n${UNSETTLED_NOTE}`;
     else if (session.lingered !== undefined) note = `${note}\n${lingeredNote(session.lingered)}`;
     // A read after the step ran out of time (and was let go): the tab stopped answering after the step was sent.
     const since = frozenAt(session.page);

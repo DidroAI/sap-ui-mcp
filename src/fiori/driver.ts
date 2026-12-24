@@ -23,7 +23,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -32,15 +32,26 @@ import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { pageWatch, ui5Settle } from "./watch.js";
-import { type BoundDraft, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
 const GROW_POLLS = 12;
 /** The note of a look whose range is past the rows a growing list has loaded: the last loaded, and how many there are. */
 const LOADED_SHORT = /^NOTE rows \d+-\d+: the page has loaded rows 0-(-?\d+) of (\d+); to load more/m;
+/** The ids of the table rows a compact Fiori view holds ("ColumnListItem #__clone19 row: ...", "Row #row0 row 3: ..."): 60 at most. */
+export function rowHandles(view: string): string[] {
+  const out: string[] = [];
+  for (const l of view.split("\n")) {
+    const id = /^\s*(?:POPUP )?[\w.]+ #(\S+) row(?: \d+)?: /.exec(l)?.[1];
+    if (id && !out.includes(id)) out.push(id);
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
 const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of (\d+))?;/m;
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
@@ -70,6 +81,70 @@ const OPS: Record<string, ControlRequest["op"]> = {
   focus: "focus",
   scroll: "scroll",
 };
+
+/**
+ * {"do":"select","id":<table>,"col":"Net Due Date, Days in Arrears"} with no "row": the titles of the columns to show
+ * through the table's own settings (FioriDriver.showColumns). Titles are parted by "," or "|" (as a view's column
+ * list writes them). Undefined for any other action.
+ */
+export function columnsAsked(action: Action): string[] | undefined {
+  if (action.do !== "select" || action.row !== undefined || typeof action.col !== "string" || typeof action.id !== "string" || !action.id.trim()) return undefined;
+  const titles = action.col
+    .split(/[,|]/)
+    .map((t) => t.replace(/\s+/g, " ").trim().replace(/^"(.*)"$/, "$1").trim())
+    .filter(Boolean);
+  return titles.length ? titles : undefined;
+}
+
+/** How many columns one call shows: each is a tick in the dialog, held as an action (about 2 s a column on real SAPUI5). */
+const MAX_COLUMNS = 20;
+
+/** A row of a settings dialog's list of columns (ColumnSettings.dialog.rows). */
+type ColumnRow = { id: string; title: string; selected: boolean };
+
+/**
+ * The rows of a settings dialog's list of columns to tick for the titles asked: a row whose whole title is the name,
+ * in any case and spacing, else the one row whose title holds it. `already`: columns whose rows are ticked already.
+ * `missing`: names no one row answers to, each with the titles that come close (those that hold it; else those that
+ * share a word of it): nothing is guessed among several. `wholeOnly`: the list does not show every column (a search
+ * hides some), so a part of a title names no column: a hidden title may hold it too.
+ */
+export function pickColumns(rows: ColumnRow[], want: string[], wholeOnly = false): { tick: ColumnRow[]; already: string[]; missing: { name: string; near: string[] }[] } {
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+  const tick: ColumnRow[] = [];
+  const already: string[] = [];
+  const missing: { name: string; near: string[] }[] = [];
+  for (const name of want) {
+    const w = norm(name);
+    if (!w) continue;
+    const whole = rows.filter((r) => norm(r.title) === w);
+    const hits = whole.length || wholeOnly ? whole : rows.filter((r) => norm(r.title).includes(w));
+    const row = hits.length === 1 ? hits[0] : undefined;
+    if (row?.selected) {
+      if (!already.includes(row.title)) already.push(row.title);
+    } else if (row) {
+      if (!tick.includes(row)) tick.push(row);
+    } else {
+      const words = w.split(/[^\p{L}\p{N}]+/u).filter((x) => x.length >= 3);
+      const near = hits.length ? hits : rows.filter((r) => words.some((x) => norm(r.title).includes(x)));
+      missing.push({ name, near: [...new Set(near.map((r) => r.title))].slice(0, 8) });
+    }
+  }
+  return { tick, already, missing };
+}
+
+/** Why a select of columns cannot run on this table; undefined when it can. */
+function columnsRefusal(action: Action, s: ColumnSettings): string | undefined {
+  const v = action.value;
+  if (v === false || v === 0 || (typeof v === "string" && /^(false|0|off|no)$/i.test(v.trim()))) return `select with "col" only shows columns of a table; nothing was done. To hide one, untick it in the table's settings${s.button ? ` ({"do":"press","id":${JSON.stringify(s.button.split(/--|::/).pop())}})` : ""}.`;
+  if (!s.button && !s.dialog)
+    return `${s.what} has no column settings of its own (no smart table or V4 table with a Settings button), so "col" cannot show a column of it; nothing was done. A row of it is selected by its number: {"do":"select","id":${JSON.stringify(String(action.id))},"row":0}.`;
+  return undefined;
+}
+
+/** How long UI5 is given to build a table's settings dialog after its Settings button was pressed, and to close it after OK; and how often it is asked. */
+const SETTINGS_DIALOG_MS = 8000;
+const SETTINGS_POLL_MS = 150;
 
 const KEY_HELP = "Fiori keys: Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Back, Control+S, Control+Enter (or SAP GUI's 0, 3, 4, 11, 12).";
 const unknownKey = (action: Action) => new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")}. ${KEY_HELP}`);
@@ -410,11 +485,26 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
   const inCell = (row: U, cols: U[], header: (x: U) => U): RowOf => {
     if (a.col === undefined || a.col === "") return { id: row.getId(), table };
     const want = norm(a.col).toLowerCase();
-    const titles = cols.map((x: U) => norm(header(x)?.getText?.() ?? ""));
+    // A column's title: its header's text, else its header's label's (a V4 table's column header), else what the header
+    // shows (MD-01, P2P-06 of the M5 field test: "its columns are: " with none).
+    const titleOf = (x: U): string => {
+      const hd: U = header(x);
+      const said = (f: () => unknown) => {
+        try {
+          return norm(f());
+        } catch {
+          return "";
+        }
+      };
+      return said(() => hd?.getText?.()) || said(() => hd?.getLabel?.()?.getText?.()) || said(() => hd?.getDomRef?.()?.innerText ?? hd?.getDomRef?.()?.textContent);
+    };
+    const titles = cols.map(titleOf);
     const k = cols.findIndex((x: U, i: number) => {
       const id = String(x.getId?.() ?? "").toLowerCase();
       return titles[i]?.toLowerCase() === want || id === want || (/[-:]$/.test(id.slice(0, id.length - want.length)) && id.endsWith(want));
     });
+    // No column says its title: the row, as a press on a cell of text is.
+    if (k < 0 && !titles.some(Boolean)) return { id: row.getId(), table };
     if (k < 0) return { why: `${h} has no column "${a.col}"; its columns are: ${titles.filter(Boolean).join(" | ")}` };
     const cell: U = (row.getCells?.() ?? [])[k];
     if (!cell) return { id: row.getId(), table };
@@ -430,7 +520,10 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
   if (typeof c.getItems === "function") {
     const items: U[] = c.getItems().filter((x: U) => !x.isA?.("sap.m.GroupHeaderListItem"));
     const it = items[a.row];
-    return it ? inCell(it, c.getColumns?.() ?? [], (x: U) => x.getHeader?.()) : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
+    if (it) return inCell(it, c.getColumns?.() ?? [], (x: U) => x.getHeader?.());
+    const total = c.getBinding?.("items")?.getLength?.();
+    if (typeof total === "number" && a.row >= total && total <= items.length) return { why: `row ${a.row} of ${h}: the table has ${total ? `${total} row${total === 1 ? " (row 0)" : `s (rows 0 to ${total - 1})`}` : "no rows"}` };
+    return { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
   }
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
@@ -443,7 +536,16 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
     // others with an index of its own.
     const byIndex = rows.find((x: U) => !!data(x) && typeof x.getIndex === "function" && x.getIndex() === a.row);
     const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
-    if (!r || !data(r)) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
+    if (!r || !data(r)) {
+      // A row past the data: the table's rows, not a scroll to a row that is not there (fs-create-gr: "rows 0 to 9 are"
+      // of a table of 1 row, whose other drawn rows are empty).
+      const total = c.getBinding?.("rows")?.getLength?.();
+      if (typeof total === "number" && a.row >= total) return { why: `row ${a.row} of ${h}: the table has ${total ? `${total} row${total === 1 ? " (row 0)" : `s (rows 0 to ${total - 1})`}` : "no rows"}` };
+      // The rows on screen: those that hold data.
+      const shown = rows.filter((x: U) => !!data(x)).map((x: U, i: number) => (typeof x.getIndex === "function" ? Number(x.getIndex()) : first + i));
+      const span = shown.length ? `rows ${Math.min(...shown)} to ${Math.max(...shown)} are` : "no row of it is";
+      return { why: `row ${a.row} of ${h} is not on screen (${span}): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
+    }
     // A grid row has a cell for each visible column, in their order.
     return inCell(r, (c.getColumns?.() ?? []).filter((x: U) => x.getVisible?.() !== false), (x: U) => x.getLabel?.() ?? x.getMultiLabels?.()?.[0]);
   }
@@ -474,9 +576,12 @@ export interface LaunchpadApp {
  * a semantic object, the only app, or its only "manage", or its only "display" app; else the one app of that exact
  * title; else for a transaction code (`tcode`), the one tile that starts it, else Shell-startGUI with it when the
  * launchpad can open that and no app matches the word (else offered among the apps). `gui` false: the launchpad
- * cannot start the code with Shell-startGUI. `searched`: the catalogs were read. Runs in the browser: it uses nothing from outside itself.
+ * cannot start the code with Shell-startGUI. `searched`: the catalogs were read. `apps` names an address once: a tile
+ * under a second title opens the same app (0.9.0 open-ended set: 10 of the 19 lists named an address twice, 11 of
+ * their 95 entries). `more`: how many more apps have those words than `apps` names. Runs in the browser: it uses nothing from
+ * outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false; searched?: true }> {
+export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string; wdaOnly?: boolean }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; more?: number; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[]; gui?: false; searched?: true }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -635,12 +740,19 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   const sameApp = a.hash && !/[?&]/.test(a.hash) ? one(live(checked.filter((i) => base(i).toLowerCase() === a.hash?.toLowerCase()))) : undefined;
   const liveObjects = live(objects);
   let pick = sameApp ?? one(liveObjects) ?? one(liveObjects.filter((i) => /-manage(?:[?&]|$)/.test(i))) ?? one(liveObjects.filter((i) => /-display(?:[?&]|$)/.test(i))) ?? one(live([...exact])) ?? one(live([...byTcode.keys()]));
-  const apps = candidates
+  // An answer names each address once, under the first of its titles (a tile's second title: "Manage Free Goods
+  // (Sales)" and "Manage Free Goods - Sales" open the same). Only the list: what is picked above is judged on every
+  // entry, as before. Tiles that pass other parameters are other addresses, and stay.
+  const distinct = candidates.filter((x, i) => candidates.findIndex((y) => y.intent === x.intent) === i);
+  const apps = distinct
     .filter((x) => startable.has(x.intent))
     .slice(0, 5)
     // A long intent is named by its title when an open by that title picks it: the title names it alone, is no
     // semantic object, and the app is no Shell- tile.
     .map((x) => (x.intent.length > 100 && pickable(x.intent) && titles.get(norm(x.title))?.size === 1 && !sos.has(norm(x.title).replace(/[\s_]+/g, "")) ? { ...x, open: x.title } : x));
+  // The apps with those words that the answer does not name. What the launchpad says it cannot open is not counted;
+  // what it was not asked about (past the first 10) is.
+  const more = distinct.filter((x) => startable.has(x.intent) || !checked.includes(x.intent)).length - apps.length;
   // A transaction code no tile starts: Shell-startGUI with it, which the launchpad allows for any code (it does not
   // check the transaction exists). Picked only when nothing of the catalogs matches the word ("MRP" can be words of
   // titles); else offered beside the apps. `gui` false: the launchpad cannot start it so.
@@ -652,7 +764,7 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
     if (gui && !scored.some((x) => x.every)) pick = address;
     else if (gui) apps.push({ title: `transaction ${a.tcode} in Web GUI`, intent: address });
   }
-  return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}), searched: true };
+  return { ...(ok === undefined ? {} : { ok }), apps, ...(more > 0 ? { more } : {}), ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}), searched: true };
 }
 
 /** What SAP's browser dialog says for a Shell-startGUI code that is no transaction ("Invalid transaction code X ... (rc=1)"). */
@@ -721,6 +833,36 @@ export function blankPageNote(parts: string[]): string | undefined {
   return "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
 }
 
+/**
+ * The line of a Web Dynpro app in the launchpad whose frame gave nothing to read: it has not loaded (yet). In place of
+ * the line that points to the frame's view below (ui5.ts): M5 open-ended set, three answers in a row pointed to a
+ * frame that was not there, and the agent listed the sessions and opened the app again.
+ */
+export const FRAME_NOT_LOADED = (app: string): string => `FRAME Web Dynpro app ${app}: its frame has not loaded yet, so nothing of the app can be read. Look again in a few seconds; if it stays so, open the app again.`;
+
+const FRAME_POINTER = /^FRAME Web Dynpro app (\S+): see WEBDYNPRO FRAME below$/;
+
+/**
+ * The parts of a view, with the line that points to a Web Dynpro app's view kept only when such a view follows;
+ * without one it is FRAME_NOT_LOADED for the app it names. A view with the frame's part is as it was read, also the
+ * launchpad's home page over the frame of an app it did not close (0.9.0 check, after a Back that did nothing): the
+ * frame is drawn there, and whether the user sees it is not known from the page.
+ */
+export function framePointers(parts: string[]): string[] {
+  if (parts.some((p) => p.startsWith(WEBDYNPRO_MARK))) return parts;
+  return parts.map((p) =>
+    p.includes("see WEBDYNPRO FRAME below")
+      ? p
+          .split("\n")
+          .map((l) => {
+            const m = FRAME_POINTER.exec(l);
+            return m ? FRAME_NOT_LOADED(m[1] as string) : l;
+          })
+          .join("\n")
+      : p,
+  );
+}
+
 /** The open without its key: a Web Dynpro application opened by its name opens at its first screen (wdaKeyNote). */
 const withoutKey = (action: Action): Action => {
   const { key: _k, ...rest } = action;
@@ -759,6 +901,12 @@ export function openDialogText(app: string, dialogs: string[]): string {
     : " Look at the screen, then choose another app.";
   return `open ${app}: SAP answered in a browser dialog ${said} (closed by the server), and nothing was opened.${instead}`;
 }
+
+/** After the apps a guessed intent's words name: the way to the app when it is none of them. */
+const NOT_LISTED = 'If none is the app, search by words of its title ({"do":"open","app":"<words>"}), not by another intent.';
+
+/** " (the 5 closest of 23)", when the catalogs have more apps with those words than the answer names; `how`: what narrows them. */
+const closest = (found: { apps: LaunchpadApp[]; more?: number }, how = ""): string => (found.more ? ` (the ${found.apps.length} closest of ${found.apps.length + found.more}${how})` : "");
 
 /** The apps an answer names: title, subtitle and the open action for each. */
 export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":${JSON.stringify(x.open ?? x.intent)}}`).join("; ");
@@ -1050,6 +1198,11 @@ export class FioriDriver implements Driver {
   /** The last plain look of each kind (compact or full), while the page has not changed since. */
   private seen = new Map<string, Seen>();
   /**
+   * The rows of the last plain compact look, by their ids in it: what the agent holds of the page's tables. The next
+   * compact look keeps those its table still draws on screen, out of the viewport too (ui5.ts Ui5LookOptions.held).
+   */
+  private heldRows: string[] = [];
+  /**
    * The address when the action running began, and whether it went to a Web GUI or Web Dynpro frame: either way
    * another app's frame may still come after UI5 is idle, and the wait after it stays the fixed one (settle).
    */
@@ -1057,6 +1210,11 @@ export class FioriDriver implements Driver {
   private actInFrame = false;
   /** The last settle left the fixed SETTLE_FIXED_MS out (the autowaiter said idle and nothing moved). */
   private settledFast = false;
+  /**
+   * For how long the page's hold after an action alone kept the last wait going (ui5Idle's sayHeld): UI5 had nothing
+   * to wait for in that time. Of several UI5 frames, the shortest; 0 after a wait that work ended.
+   */
+  private heldMs = 0;
   /**
    * Drafts the session may change with writes off (draftKey, SAP-164): those the user opened at its hand-over. A draft
    * the session finds otherwise (on screen when it came, or reached from a list) is the user's, or another's.
@@ -1075,6 +1233,11 @@ export class FioriDriver implements Driver {
    * whole id, which act is given (core/guard.ts asJudged); kept until that press, whatever else is judged before it.
    */
   private holdDirect = new Map<string, boolean>();
+  /**
+   * Where each table kept its settings when a select of its columns was judged (assessHere), by the table's whole id:
+   * the act presses the OK of a table that saves its settings at once only when the guard was told so (showColumns).
+   */
+  private columnsJudged = new Map<string, ColumnSettings["keeps"]>();
   /** The session put input in a Web Dynpro app of the tab (a set, check, combo or select) since the last open. */
   private wdaInput = false;
   /**
@@ -1379,25 +1542,28 @@ export class FioriDriver implements Driver {
 
   // ---- idle
 
-  /** Waits until every UI5 frame is idle and frames that are loading have loaded. */
-  private async idle(timeoutMs = this.options.idleTimeoutMs): Promise<string> {
+  /**
+   * Waits until every UI5 frame is idle and frames that are loading have loaded. `atOnce`: the session did nothing to
+   * the page since its last wait (a look's wait), so UI5 is asked at once (ui5Idle's atOnce).
+   */
+  private async idle(timeoutMs = this.options.idleTimeoutMs, atOnce = false): Promise<string> {
     let why = "";
     const note = await this.phases.time(
       "idle",
       async () => {
-        const r = await this.idleNow(timeoutMs);
+        const r = await this.idleNow(timeoutMs, atOnce);
         // What the autowaiter waited on (diagnose) goes to the timing line, not to the answer.
         const at = r.indexOf(" [waited on ");
         if (at < 0) return r;
         why = r.slice(at + 1);
         return r.slice(0, at);
       },
-      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${why ? ` ${why}` : ""}`,
+      (r) => `${/^idle \(([^,]*), (\d+ ms)/.exec(r)?.slice(1).join(" ") ?? r.slice(0, 40)}${this.heldMs ? ` [held ${this.heldMs} ms]` : ""}${why ? ` ${why}` : ""}`,
     );
     return note;
   }
 
-  private async idleNow(timeoutMs: number): Promise<string> {
+  private async idleNow(timeoutMs: number, atOnce: boolean): Promise<string> {
     const t0 = Date.now();
     let note = "";
     for (let round = 0; round < 3; round++) {
@@ -1407,6 +1573,8 @@ export class FioriDriver implements Driver {
       /** The UI5 frames, and whether UI5's autowaiter said each was idle (then animations alone are waited for). */
       const ui5: Frame[] = [];
       let byAutowaiter = true;
+      /** For how long the hold alone kept each UI5 frame's wait going, the shortest (heldMs). */
+      let held = Number.POSITIVE_INFINITY;
       for (const f of this.page.frames()) {
         if (f.isDetached()) continue;
         // Nothing is asked of a tab known not to answer: the wait ends there (SAP-235).
@@ -1415,8 +1583,12 @@ export class FioriDriver implements Driver {
         // ui5Idle answers within `left`; a frame whose page holds its script never does (a Save that waits for SAP,
         // SAP-235). Given the action's wait at least: a page drawing SAP's answer is slow, not frozen.
         const asking = Date.now();
-        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, ...(this.options.diagnose ? { diagnose: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
-        const r = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, sayHeld: true, ...(this.options.diagnose ? { diagnose: true } : {}), ...(atOnce ? { atOnce: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
+        const answer = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        // What the page says of its hold (sayHeld) is for a press's watch of the address, not for the note.
+        const said = /^(idle \([^()]*\)) \[held (\d+) ms\]/.exec(answer);
+        const r = said ? `${said[1]}${answer.slice(said[0].length)}` : answer;
+        if (r !== "no UI5") held = Math.min(held, Number(said?.[2] ?? 0));
         if (r === "the page did not answer") {
           // The launchpad's own page, or the frame the action gave its input (an app of another site, which runs
           // apart): the tab is known not to answer, and the wait says so. Another frame is left out.
@@ -1439,6 +1611,7 @@ export class FioriDriver implements Driver {
           if (++this.rrMisses >= 2) this.recordReplay = false;
         } else if (r.startsWith("idle")) this.rrMisses = 0;
       }
+      this.heldMs = Number.isFinite(held) ? held : 0;
       // Animations (a dialog opening, a page sliding in) end a moment after the model settles.
       await this.settle(ui5, byAutowaiter);
       if (!note.startsWith("frame changed") && this.page.frames().length === before) break;
@@ -1486,12 +1659,14 @@ export class FioriDriver implements Driver {
         // A tab a Web GUI app in it left frozen is asked once, briefly: said at once while it still does not answer (SAP-235).
         await tabAnswers(this.page);
         // A plain look (the screen, compact or full) on a page that has not changed since it was read: that read.
-        const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? "compact" : "full";
+        // The server's own compact read (the recorder's) is kept apart: it holds no rows of the agent's view (heldRows).
+        const kind = options.id || options.page || options.rows || options.cols?.length ? undefined : options.compact ? (options.keep ? "compact-own" : "compact") : "full";
         const seen = kind ? this.seen.get(kind) : undefined;
         if (seen && (await this.unchanged(seen))) return { view: seen.view, again: true };
         if (kind) this.seen.delete(kind);
-        // Right after an action the page was already waited for.
-        if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
+        // Right after an action the page was already waited for. Else the session left the page alone since its last
+        // wait: UI5 is asked at once, and waited for when it has work (ui5Idle's atOnce).
+        if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000), true);
         // The wait found a page that does not answer: said, not read as a page without UI5.
         await tabAnswers(this.page);
         // The page's token before the read and after it: the same, the read is of that page and can be given again.
@@ -1501,6 +1676,8 @@ export class FioriDriver implements Driver {
         const view = await this.lookNow(options);
         // A tab that stopped answering while it was read: what was read of it is not the screen (SAP-235).
         notFrozen(this.page);
+        // The agent's view of the page (not a read for the server's own bookkeeping): the rows it holds now.
+        if (kind === "compact") this.heldRows = rowHandles(view);
         if (kind && marks?.length && marks.every(isMark)) {
           const after = await this.marks("check");
           const now = this.liveFrames();
@@ -1570,7 +1747,15 @@ export class FioriDriver implements Driver {
     for (const f of ui5) {
       // A frame whose page holds its script never answers (SAP-235): read for as long as an action waits, at most; then
       // the tab is known not to answer, and said so. A frame of another site, which runs apart, is said in the view.
-      const args = { compact: options.compact, ...(options.id ? { id: options.id } : options.page ? { page: true } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) };
+      // The agent's view of the page, not a read for the server's own bookkeeping (the recorder's): it keeps the rows held.
+      const plain = options.compact && !options.id && !options.page && !options.keep;
+      const args = {
+        compact: options.compact,
+        ...(options.id ? { id: options.id } : options.page ? { page: true } : {}),
+        ...(options.id && options.rows ? { rows: options.rows } : {}),
+        ...(options.id && options.cols?.length ? { cols: options.cols } : {}),
+        ...(plain && this.heldRows.length ? { held: this.heldRows } : {}),
+      };
       const failed = (e: Error) => `[frame error] ${e.message.split("\n")[0]}`;
       let r = await this.phases.time("read", () =>
         f === this.page.mainFrame() ? this.ev(f)(ui5Look, args).catch((e: Error) => (e instanceof TabFrozen ? Promise.reject(e) : failed(e))) : this.quick(() => f.evaluate(ui5Look, args).catch(failed), this.answerMs(), "[frame error] the frame did not answer"),
@@ -1618,6 +1803,8 @@ export class FioriDriver implements Driver {
       const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
+    // A Web Dynpro app's line points to its frame's view only when that view is there.
+    parts.splice(0, parts.length, ...framePointers(parts));
     const blank = blankPageNote(parts.slice(1));
     if (blank) parts.splice(1, parts.length - 1, ...parts.slice(1).map((p) => p.replace(/\s+$/, "")), blank);
     return parts.join("\n");
@@ -1851,7 +2038,7 @@ export class FioriDriver implements Driver {
       // A request that acts (not a read of the control's facts) may change the page, a choice made through the
       // control's API: from here SAP may have the step.
       const before = this.acting?.given;
-      const ask = req.op === "facts" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
+      const ask = req.op === "facts" || req.op === "columns" ? this.ev(f)(ui5Control, req) : this.give(f, () => f.evaluate(ui5Control, req));
       const result = await ask.catch((e: Error): ControlResult => {
         if (e instanceof TabFrozen) throw e;
         return { status: "NOUI5", note: e.message.split("\n")[0] ?? "" };
@@ -2009,14 +2196,19 @@ export class FioriDriver implements Driver {
       if (wdaName && !tcode) return this.assessWda(withoutKey(action), { app: wdaName }, options);
       if (!app && tcode && found?.gui === false && !found.apps.length)
         throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
+      // Words of a title several apps have: the apps, as the answer (not a failure: M5 field test, 3 deliberate searches
+      // answered as errors), and nothing opened.
+      if (!app && found?.apps.length) {
+        const words = String(action.app).trim();
+        const titled = found.apps.some((x) => x.title.toLowerCase() === words.toLowerCase());
+        throw new AppsListed(`Apps ${titled ? "titled" : "with the words"} ${JSON.stringify(words.slice(0, 80))}${closest(found, "; more words narrow it")}; nothing was opened: ${appsText(found.apps)}.`);
+      }
       if (!app)
         throw new ActionError(
-          found?.apps.length
-            ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.`
-            : // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
-              found?.searched && ask && "title" in ask && found.unstartable?.length
-              ? `No app the launchpad can open has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. The catalogs' apps with those words cannot be started from an address: ${found.unstartable.map((x) => `"${x.title}"`).join(", ")}. Ask the user to press their tile, or try other words of the app's title.`
-              : found?.searched && ask && "title" in ask
+          // Words no app of the catalogs has (SAP-174): said so, not taken for a malformed address.
+          found?.searched && ask && "title" in ask && found.unstartable?.length
+            ? `No app the launchpad can open has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. The catalogs' apps with those words cannot be started from an address: ${found.unstartable.map((x) => `"${x.title}"`).join(", ")}. Ask the user to press their tile, or try other words of the app's title.`
+            : found?.searched && ask && "title" in ask
               ? `No app of the user's launchpad has most of the words "${ask.title.slice(0, 80)}"; nothing was opened. Try other words of the app's title (a word such as "incomplete" or "overdue" finds more than "display" or "manage"), or ${OPEN_HELP.charAt(0).toLowerCase()}${OPEN_HELP.slice(1)}`
               : OPEN_HELP,
         );
@@ -2030,7 +2222,9 @@ export class FioriDriver implements Driver {
         const params = /\?(.+)$/.exec(app)?.[1];
         const named = params ? `${app.slice(0, app.indexOf("?"))} that takes ${params}` : app;
         const key = params ? ` An object's key goes in "key", not in the address: {"do":"open","app":"<intent>","key":${JSON.stringify(params)}}.` : "";
-        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : ' No app has most of its words: search by the words of the app\'s title ({"do":"open","app":"<words>"} names the apps that have them), or take the intent from a tile or a link.'}${key}`);
+        // With a list, what to do when none of it is the app (0.9.0 open-ended set: after 2 of 13 such lists, and 5 of 16
+        // on M5, the next call guessed another intent; the 4 answers that named the search by words were all followed).
+        throw new ActionError(`This launchpad has no app ${named} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words${closest(found)}: ${appsText(found.apps)}. ${NOT_LISTED}` : ' No app has most of its words: search by the words of the app\'s title ({"do":"open","app":"<words>"} names the apps that have them), or take the intent from a tile or a link.'}${key}`);
       }
       return judged(assessAction(action, undefined), app);
     }
@@ -2043,6 +2237,18 @@ export class FioriDriver implements Driver {
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
+    // A table's id with "col" and no "row": its columns shown through its own settings (showColumns), judged by where
+    // the table keeps its settings and by its Settings button as a press of it is judged. Acted on by the whole id.
+    const cols = columnsAsked(action);
+    const table = cols ? await this.columnSettings(String(action.id), ui5) : undefined;
+    if (cols && table) {
+      const why = columnsRefusal(action, table.s);
+      if (why) throw new ActionError(why);
+      const press: Assessment = table.s.dialog || !table.s.button ? { risk: "read", reason: "" } : await this.assessHere({ do: "press", id: table.s.button }, options);
+      const judged = assessColumns(press, table.s, cols);
+      this.columnsJudged.set(table.id, table.s.keeps);
+      return table.id !== action.id ? { ...judged, resolved: table.id, named: true } : judged;
+    }
     // A table's id with "row": judged as the action on that row, as act runs it; acted on by the table's whole id.
     const onRow = await this.onRow(action, ui5);
     if (onRow) {
@@ -2442,6 +2648,10 @@ export class FioriDriver implements Driver {
       return `key ${k.press}; ${idle}${popupBefore ? "" : await this.closeScanner()}`;
     }
 
+    const cols = columnsAsked(action);
+    const shown = cols ? await this.showColumns(action, cols, ui5) : undefined;
+    if (shown !== undefined) return shown;
+
     const onRow = await this.onRow(action, ui5);
     if (onRow) return this.act1(onRow.action);
 
@@ -2602,9 +2812,15 @@ export class FioriDriver implements Driver {
     }
     let idle = await this.idle();
     // A press's route may begin after the autowaiter said idle (a timer it does not count, the launchpad resolving an
-    // intent): its address is watched as long as the fixed wait it left out lasted.
+    // intent): its address is watched as long as the fixed wait it left out lasted, counted from when UI5 had nothing
+    // more to wait for. The time the page's hold alone then kept the wait going (heldMs) is part of it: a route that
+    // began in that time is in the address now, and routeSettled reads it first. After a wait that work ended (a
+    // request that took longer than the hold), the whole watch: a route may begin when the request has ended, as it
+    // may after a press. The watch dates from waits that ended 100 ms after a press; in the timing samples of builds
+    // that waited a second after one (2026-12-17/18, 989 presses) it first saw no route, and 528 presses paid its
+    // 300 ms.
     if (op === "click" || op === "dblclick") {
-      const grace = this.settledFast ? SETTLE_FIXED_MS : 0;
+      const grace = this.settledFast ? Math.max(0, SETTLE_FIXED_MS - this.heldMs) : 0;
       idle = await this.phases.time("route", () => this.routeSettled(addressBefore, creates, idle, grace));
     }
     if (r.edit) idle += await this.editReady(f);
@@ -2614,7 +2830,21 @@ export class FioriDriver implements Driver {
       const to = back.held?.[0] ? appOf(back.held[0])?.replace(/\?.*$/, "") : undefined;
       if (to) said += ` (it would have gone straight to ${to}, its one app: its popover shows it instead; its link is judged when pressed)`;
     }
+    // A table's own Settings button opened its settings: their list shows a few of its columns, and one call ticks
+    // columns by title there and confirms (0.9.0 hunt: 5 of 9 runs that opened View Settings came by this button).
+    if (op === "click" && /.-(?:btnPersonalisation|settings)$/.test(id)) said += await this.columnsHint(id.replace(/-(?:btnPersonalisation|settings)$/, ""), ui5).catch(() => "");
     return `${action.do} ${r.note}${said}; ${idle}`;
+  }
+
+  /**
+   * After a press of a table's Settings button: the call that shows columns by title, when its settings are open on
+   * their list of columns. Not on a table that saves its settings at once: there the agent ticks, and OK is the user's.
+   */
+  private async columnsHint(table: string, ui5: Frame[]): Promise<string> {
+    const s = (await this.columnSettings(table, ui5))?.s;
+    const handle = s?.what.split(" #")[1];
+    if (!s?.dialog?.rows || !handle || (s.keeps !== "view" && s.keeps !== "page")) return "";
+    return ` (columns by title in one call: {"do":"select","id":${JSON.stringify(handle)},"col":"<title>, <title>"} ticks them here and presses OK)`;
   }
 
   /**
@@ -2623,7 +2853,7 @@ export class FioriDriver implements Driver {
    * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
    * the next Enter was refused as "the screen changed after it was judged" (that refusal stays). Any press is
-   * watched `graceMs` for its route to begin.
+   * watched `graceMs` for its route to begin: less by the time the page's hold alone kept the wait going (act1).
    */
   private async routeSettled(before: string, creates: boolean, idle: string, graceMs = 0): Promise<string> {
     const t0 = Date.now();
@@ -2675,6 +2905,127 @@ export class FioriDriver implements Driver {
       idle = await this.idle(5000);
     }
     return idle;
+  }
+
+  /** A table's own column settings (ui5Control "columns"), with the table's whole id: undefined when the id names no table here. */
+  private async columnSettings(id: string, ui5: Frame[]): Promise<{ id: string; s: ColumnSettings } | undefined> {
+    const hit = await this.control({ handle: id, op: "columns" }, ui5);
+    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? []);
+    return hit?.result.columns && hit.result.id ? { id: hit.result.id, s: hit.result.columns } : undefined;
+  }
+
+  /**
+   * select with a table's id and "col" (columnsAsked): the columns named are shown as a person shows them, in the
+   * table's own settings: its Settings button, a tick on each column's row, OK (0.9.0 hunt: agents walked that dialog
+   * one step a turn, 4 or 5 turns after a read by column). Each step is judged first by the rules that judge it when the agent
+   * sends it alone, and is not run when they say it may write: only the OK of a table that saves its settings at once
+   * may, as the whole call was judged a write for it (risk.ts assessColumns). No name fits: Cancel, and the error
+   * names the columns that come close. With the table's settings open already, it goes on in them, and they are the
+   * agent's work: a row ticked there is not taken for a column shown (OK confirms it), a search typed there hides
+   * rows (a name not listed is said to be hidden, and no part of a title is guessed), and they are never closed with
+   * Cancel (review of #344: a tick made by hand was answered "already shown" and lost). Undefined when the id names
+   * no table: the action is a select as before.
+   */
+  private async showColumns(action: Action, titles: string[], ui5: Frame[]): Promise<string | undefined> {
+    let table = await this.columnSettings(String(action.id), ui5);
+    if (!table) return undefined;
+    const why = columnsRefusal(action, table.s);
+    if (why) throw new ActionError(why);
+    const { what, keeps } = table.s;
+    // The guard judged this call a write (a table that saves its settings at once) and let it run: only then is that
+    // table's OK pressed. A call it judged a change of the view presses no OK that saves.
+    const judgedAs = this.columnsJudged.get(table.id);
+    this.columnsJudged.delete(table.id);
+    const mayWrite = (judgedAs === "server" || judgedAs === "unknown") && (keeps === "server" || keeps === "unknown");
+    const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
+    const step = async (a: Action, said: string): Promise<void> => {
+      const judged = await this.assessHere(a, { writes: "off" });
+      if (judged.risk === "commit" && !(mayWrite && (judged as { rule?: string }).rule === SAVES_SETTINGS_RULE)) throw new ActionError(`The columns of ${what} were not shown: ${said} was not pressed, as it may write (${judged.reason}).`);
+      await this.act1(a);
+    };
+    let opened = false;
+    if (!table.s.dialog) {
+      if (await this.popupOpen(ui5)) throw new ActionError(`The columns of ${what} were not shown: a popup is open, and it is not this table's settings. Answer or close it first.`);
+      await step({ do: "press", id: table.s.button as string }, "its Settings button").catch((e: unknown) => {
+        throw e instanceof ActionError && !e.message.startsWith("The columns of") ? new ActionError(`The columns of ${what} were not shown: its Settings button could not be pressed (${e.message})`) : e;
+      });
+      opened = true;
+      // UI5 builds the dialog after the press (its panels are loaded then): until its list of columns is drawn. A
+      // popup that is not this table's settings (an older UI5's, an app's own) ends the wait sooner.
+      for (let k = 0; k < SETTINGS_DIALOG_MS / SETTINGS_POLL_MS; k++) {
+        table = (await this.columnSettings(table.id, ui5)) ?? table;
+        if (table.s.dialog?.rows || (!table.s.dialog && k >= 10 && (await this.popupOpen(ui5)))) break;
+        await this.page.waitForTimeout(SETTINGS_POLL_MS);
+      }
+      if (!table.s.dialog)
+        throw new ActionError(
+          (await this.popupOpen(ui5))
+            ? `The Settings button of ${what} was pressed, and the popup it opened is no settings dialog this server knows; no column was shown. Tick the columns there and press OK yourself (sap_look shows it).`
+            : `The Settings button of ${what} was pressed, but its settings did not open within ${SETTINGS_DIALOG_MS / 1000} s; no column was shown. Look at the screen.`,
+        );
+    }
+    const d = table.s.dialog;
+    if (!d?.rows || !d.ok || !d.cancel) {
+      // Settings this call opened are closed again; settings the agent opened stay as it left them.
+      const closed = opened && d?.cancel ? await this.act1({ do: "press", id: d.cancel }).then(() => true, () => false) : false;
+      throw new ActionError(
+        closed
+          ? `The settings of ${what} did not open on their list of columns; no column was shown, and they were closed again. Press its Settings button, select the Columns tab there, tick the columns and press OK.`
+          : `The settings of ${what} are open, but not on their list of columns; no column was shown. Select the Columns tab there and send this again, or tick the columns and press OK yourself (sap_look shows the dialog).`,
+      );
+    }
+    // A list that does not show every column (a search typed there, "Show Selected"): only a whole title names one.
+    const { tick, already, missing } = pickColumns(d.rows, titles.slice(0, MAX_COLUMNS), !!d.hidden);
+    const listed = d.rows.length;
+    const close = (m: { name: string; near: string[] }) => `"${m.name}" (its settings have ${m.near.length ? m.near.join(" | ") : "no column of those words"})`;
+    const partly = d.more ? ` Its list has ${d.more} more columns it has not loaded: search in the table's settings for those.` : "";
+    if (!tick.length && (opened || !already.length)) {
+      // Settings this call opened are closed again; settings the agent opened stay as it left them, with its ticks.
+      if (opened) await step({ do: "press", id: d.cancel }, "Cancel");
+      if (!missing.length) return `select ${what} columns ${quoted(already)}: already shown; nothing was changed`;
+      const left = opened ? "nothing was changed (its settings were closed again)" : "nothing was changed, and its settings are still open as you left them";
+      if (d.hidden)
+        throw new ActionError(
+          `No column ${quoted(missing.map((m) => m.name))} among the ${listed} rows the settings of ${what} list now: a search or "Show Selected" there hides ${d.hidden} others; ${left}. ${opened ? "Send this again" : "Clear the search there (or press its Cancel) and send this again"}.`,
+        );
+      const lists = opened && table.s.button ? ` ({"do":"press","id":${JSON.stringify(table.s.button.split(/--|::/).pop())}} opens them)` : "";
+      throw new ActionError(`No column ${missing.map(close).join(", ")} in the settings of ${what}; ${left}. Name a column by its title in those settings${lists}.${partly}`);
+    }
+    const ticked: string[] = [];
+    try {
+      for (const r of tick) {
+        await step({ do: "check", id: r.id, value: true }, `the row "${r.title}"`);
+        ticked.push(r.title);
+      }
+      await step({ do: "press", id: d.ok }, "OK");
+    } catch (e) {
+      if (!(e instanceof ActionError)) throw e;
+      // Not half done: settings this call opened are closed again, so the table is as it was. Settings the agent
+      // opened hold its own ticks too: they stay open, and the error names the rows this call ticked.
+      const closed =
+        opened &&
+        (await this.act1({ do: "press", id: d.cancel }).then(
+          () => true,
+          () => false,
+        ));
+      const still = opened ? "The table's settings may still be open: look at the screen." : `The table's settings are still open as you left them${ticked.length ? `, with ${quoted(ticked)} ticked by this call` : ""}.`;
+      throw new ActionError(`${e.message} ${closed ? "The table's settings were closed again with Cancel; nothing was changed." : still}`);
+    }
+    // The dialog closes, and the table asks SAP for the new columns' cells: waited for when OK's own wait ended before it closed.
+    let idle = "";
+    for (let k = 0; k < SETTINGS_DIALOG_MS / SETTINGS_POLL_MS && (await this.columnSettings(table.id, ui5))?.s.dialog; k++) {
+      await this.page.waitForTimeout(SETTINGS_POLL_MS);
+      idle = "wait";
+    }
+    if (idle) idle = `; ${await this.idle()}`;
+    const kept = keeps === "view" ? "the view is changed, not saved" : keeps === "page" ? "kept on the page only, not saved" : "saved for the user on the server, as this table keeps its settings";
+    // The settings are closed now: a name a search hid there is sent again, and the next call lists every column.
+    const over = titles.length > MAX_COLUMNS ? `; not tried: ${quoted(titles.slice(MAX_COLUMNS))} (${MAX_COLUMNS} columns a call: send those again)` : "";
+    const not = `${!missing.length ? "" : d.hidden ? `; not shown: ${quoted(missing.map((m) => m.name))} (not among the ${listed} rows its settings listed: a search or "Show Selected" there hid ${d.hidden} others; send those again)` : `; not shown: ${missing.map(close).join(", ")}`}${over}`;
+    // In settings the agent opened, a ticked row is the agent's tick or a column shown before: OK confirmed it.
+    if (!tick.length) return `select ${what} columns ${quoted(already)}: ticked in its open settings already; OK pressed, which shows what is ticked there (${keeps === "view" ? "a change of the view is not saved" : kept})${not}${idle}`;
+    const rest = `${already.length ? `; ${opened ? "already shown" : "ticked there already"}: ${quoted(already)}` : ""}${not}`;
+    return `select ${what} columns ${quoted(tick.map((r) => r.title))}: shown (ticked in the table's settings, OK pressed; ${kept})${rest}${idle}`;
   }
 
   /**

@@ -472,14 +472,18 @@ describe("the daemon's life", () => {
     utimesSync(lock, then, then);
     expect(await underLock(lock, async () => "ran")).toBe("ran");
   });
-  test("calls made at the same time run one after the other, even on different sessions", async () => {
+  test("calls made at the same time on two browser sessions overlap, on one session they run one after the other", async () => {
     const { surface, run, daemons } = setup();
-    surface.add({ id: "chrome:1", system: "XYZ" }, { actMs: 80 });
-    surface.add({ id: "chrome:2", system: "ABC" }, { actMs: 80 });
+    surface.add({ id: "chrome:1", system: "XYZ" }, { actMs: 150 });
+    surface.add({ id: "chrome:2", system: "ABC" }, { actMs: 150 });
     await run(["sessions"]);
     const [a, b] = await Promise.all([run(["act", "key", "0", "--session", "1"]), run(["act", "key", "0", "--session", "2"])]);
     expect([a.code, b.code]).toEqual([0, 0]);
-    expect(surface.log.filter((l) => l.op === "act" || l.op === "act-end").map((l) => l.op)).toEqual(["act", "act-end", "act", "act-end"]);
+    const ops = () => surface.log.filter((l) => l.op === "act" || l.op === "act-end").map((l) => l.op);
+    expect(ops()).toEqual(["act", "act", "act-end", "act-end"]);
+    surface.log.length = 0;
+    await Promise.all([run(["act", "key", "0", "--session", "1"]), run(["act", "key", "3", "--session", "1"])]);
+    expect(ops()).toEqual(["act", "act-end", "act", "act-end"]);
     expect(daemons).toHaveLength(1);
   });
   test("a call with a wrong token is refused", async () => {

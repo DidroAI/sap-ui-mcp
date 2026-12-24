@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv, unknownEffect } from "../../src/core/guard.js";
 import { ActionError, type Assessment } from "../../src/core/types.js";
-import { assessWda, hotkeyPress, type WdaJudgeContext } from "../../src/webdynpro/assess.js";
+import { assessWda, dropdownAsCombo, hotkeyPress, type WdaJudgeContext } from "../../src/webdynpro/assess.js";
 import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
 import { RULES, sidTail } from "../../src/webdynpro/risk.js";
 
@@ -497,6 +497,32 @@ describe("Web Dynpro guard: other actions", () => {
       expect([raw, judge(ovp, raw).risk as string]).toEqual([raw, risk]);
       expect([raw, runsOff(ovp, raw)]).toEqual([raw, true]);
     }
+  });
+  test("f4, and select with an entry, on a dropdown are its combo: judged as combo, acted on as combo (MDG inbox field test)", () => {
+    // Field test: f4 ddtask_sel and select ddtask_sel "Completed Work Items" were refused as unknown; set with that value ran.
+    for (const raw of [
+      { do: "f4", id: prio.sid },
+      { do: "select", id: prio.sid, value: "High" },
+      { do: "select", id: "ddlb_priority", key: "High" },
+    ]) {
+      const action = normalizeAction(raw);
+      const asCombo = dropdownAsCombo(action, ovp);
+      expect(asCombo.do).toBe("combo");
+      expect([raw, judge(ovp, raw)]).toEqual([raw, assessWda(asCombo, ovp, EN)]);
+      expect([raw, judge(ovp, raw).risk, runsOff(ovp, raw)]).toEqual([raw, "navigate", true]);
+    }
+    // The entry it names is the combo's: by its text or its key.
+    expect(dropdownAsCombo(normalizeAction({ do: "select", id: prio.sid, value: "High" }), ovp)).toMatchObject({ do: "combo", id: prio.sid, key: "High" });
+    expect(dropdownAsCombo(normalizeAction({ do: "f4", id: prio.sid }), ovp)).toMatchObject({ do: "combo", id: prio.sid });
+    // Only on a dropdown, and select only with an entry: the rest stays as it was, and is judged as before.
+    for (const raw of [{ do: "select", id: prio.sid }, { do: "f4", id: order.sid }, { do: "select", id: tabs.sid, value: "Items" }, { do: "press", id: save.sid }]) {
+      const action = normalizeAction(raw);
+      expect(dropdownAsCombo(action, ovp)).toBe(action);
+    }
+    // Writes stay refused with writes off.
+    expect(runsOff(ovp, { do: "select", id: prio.sid })).toBe(false);
+    expect(runsOff(ovp, { do: "press", id: save.sid })).toBe(false);
+    expect(runsOff(ovp, { do: "key", key: "Ctrl+S" })).toBe(false);
   });
   test("an action a control does not take is unknown: refused with writes off", () => {
     for (const raw of [
