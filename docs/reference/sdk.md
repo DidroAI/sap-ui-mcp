@@ -12,7 +12,8 @@ with assertions that wait. For a walk-through, read
 [Test runner reference](test-runner.md).
 
 Source: [`src/sdk/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/sdk/index.ts)
-and the files it exports from.
+and the files it exports from. What stays stable from 1.0, and what is experimental:
+[What 1.0 keeps stable](#what-1-0-keeps-stable).
 
 ## connect(options)
 
@@ -357,7 +358,8 @@ Any other subject gets matchers that check at once, take no options, and return 
 ## runVerified
 
 Runs a recording, or code, with no model: it calls `fallback` only where SAP drifts from
-what is known to work. It has two forms.
+what is known to work. It has two forms. Verified mode is experimental: it may change in a
+minor version.
 
 ### A recording
 
@@ -486,6 +488,8 @@ A `Drift` names where and what:
 
 ## Other exports
 
+All experimental, except `LOCK_FORMAT`.
+
 | Export | Does |
 | --- | --- |
 | `isAt(screen, place)` | `sap.at` on a parsed screen: `true` when every part `place` gives matches; `false` when it gives none |
@@ -505,3 +509,24 @@ A `Drift` names where and what:
 | `serializeLock(lock)` | a lock as the text the SDK writes |
 | `lockPathFor(file)` | where a file's lock is: `orders.sap.ts` → `orders.sap.lock.json`, `x.ts` → `x.lock.json` |
 | `identity(action)` | what makes two actions the same action of a step (verb, control, key, row; for `okcode` the command; not a typed value): `"key:0"` |
+
+## What 1.0 keeps stable
+
+From 1.0, the parts in the Stable column change only in a major version. A minor version may
+add to them (an option, a member, a matcher, a file field) but removes or changes nothing.
+The rest of what the package exports is experimental: it may change in a minor version, and
+its declaration says `@experimental`, which your editor shows. A test pins the stable parts:
+[`test/sdk/contract.txt`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sdk/contract.txt).
+
+| Part | Stable | Experimental |
+| --- | --- | --- |
+| Connecting | `connect`, `ConnectOptions` | the `verify`, `env` and `surfaces` options |
+| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach` |
+| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest` |
+| Assertions | `expect` with every matcher on this page, `ExpectOptions` | `ExpectError.parts` |
+| Errors | `Refused`, `ActionError`, `ExpectError`: their class and `name` | `Refused.prepared`, `Drift`, `AppsListed` (a Fiori `open` by words that lists apps), `NotAsRecalled` (the screen is not the read an action was judged on; nothing was sent) |
+| Tests | `test` with `only`, `skip`, `describe` (`only`, `skip`, `serial`), `beforeEach`, `afterEach`, `use`, `setTimeout`, `info`; `Fixtures`, `TestInfo`, `TestDetails`, `TestFn`, `HookFn` | the runner as a library: `runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`, `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers |
+| `sap.config.ts` | `defineConfig`, `SapConfig`, `UseOptions`, `ProjectConfig`, `ReporterName`, `ReporterOptions`, `ReporterSpec`; the config's file names and defaults | |
+| Files | recordings and traces (`.saptest.json`, `FORMAT`: `sap-gui-test/1`) and lock files (`.sap.lock.json`, `LOCK_FORMAT`: `sap-gui-lock/1`), every field [File formats](file-formats.md) names | reading and writing them from code: `parseTest`, `serializeTest`, `parseLock`, `readLock`, `serializeLock`, `emptyLock`, `lockPathFor`, `identity`, the `SapTest` and `Lock` types |
+| Types the above use | `SurfaceName`, `WriteMode` | |
+| Everything else | | verified mode (`runVerified`, `Verifier`, `VerifyOptions`, `Drift`), `codeOf`, `callOf`, `draftTest`, `isAt`, `policyOf`, `findButton`, `parseGrid`, `bareLabel`, `SDK_VERSION`; the server's parts (`createServer`, `Registry`, `Recorder`, `replay`, `exportTest`, `decide`, the surface types); the `test` command's flags and reports; the `@sap-workflow` header |

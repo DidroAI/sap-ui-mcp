@@ -44,7 +44,10 @@ export type Place = string | { program?: string; screen?: string; transaction?: 
 /** Dynpro numbers compare as numbers: "500" is "0500". */
 const sameNumber = (a: string, b: string) => a.replace(/^0+(?=\d)/, "") === b.replace(/^0+(?=\d)/, "");
 
-/** Does the screen stand where `place` says? Only the parts given are compared. */
+/**
+ * Does the screen stand where `place` says? Only the parts given are compared.
+ * @experimental
+ */
 export function isAt(screen: ParsedScreen, place: Place): boolean {
   const [program = "", dynpro = ""] = typeof place === "string" ? place.split("/") : [];
   const p: { program?: string | undefined; screen?: string | undefined; transaction?: string | undefined } = typeof place === "string" ? { program, screen: dynpro } : place;
@@ -57,6 +60,7 @@ export function isAt(screen: ParsedScreen, place: Place): boolean {
 /** Errors already named with their step: an error that leaves nested steps is named once, by the innermost. */
 const named = new WeakSet<object>();
 
+/** @experimental */
 export const SDK_VERSION = "0.8.4";
 
 /**
@@ -65,7 +69,11 @@ export const SDK_VERSION = "0.8.4";
  */
 export class Refused extends Error {
   override name = "Refused";
-  constructor(message: string, readonly prepared?: string) {
+  constructor(
+    message: string,
+    /** @experimental */
+    readonly prepared?: string,
+  ) {
     super(message);
   }
 }
@@ -102,11 +110,18 @@ export interface ConnectOptions {
    * Verified mode (sdk/verify.ts): each action is compared with the lock file
    * and throws `Drift` where SAP answers otherwise; a passing run (`sap.lock.finish(true)`,
    * which the runner calls) adds what the lock does not have yet.
+   * @experimental
    */
   verify?: VerifyOptions;
-  /** Environment to read defaults from; default process.env. */
+  /**
+   * Environment to read defaults from; default process.env.
+   * @experimental
+   */
   env?: Record<string, string | undefined>;
-  /** Surfaces to use instead of the real ones (tests). */
+  /**
+   * Surfaces to use instead of the real ones (tests).
+   * @experimental
+   */
   surfaces?: Surface[];
 }
 
@@ -162,7 +177,10 @@ export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number)
   return options;
 }
 
-/** One action the script ran: what it was, the line that repeats it, and how long it took. */
+/**
+ * One action the script ran: what it was, the line that repeats it, and how long it took.
+ * @experimental
+ */
 export interface Done {
   action: NormalizedAction;
   code: string;
@@ -250,6 +268,7 @@ function withinProcessEnv(p: Policy): Policy {
  * The policy of a script: the environment's, with what the options say on top; the process environment
  * stays a ceiling (withinProcessEnv). Confirm mode was removed: code that still asks for it
  * (write "confirm", onConfirm) is told so here, before anything runs.
+ * @experimental
  */
 export function policyOf(o: ConnectOptions): Policy {
   if ((o as { onConfirm?: unknown }).onConfirm !== undefined) throw new Error('onConfirm was removed with confirm mode: writes follow write, "on" (the default) or "off". Remove onConfirm; use write: "off" to refuse writes.');
@@ -313,15 +332,22 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
 }
 
 export class Sap {
-  /** Every action run so far, in order. */
+  /**
+   * Every action run so far, in order.
+   * @experimental
+   */
   readonly history: Done[] = [];
   /**
    * The first action this session sent to SAP that may write (the guard rated it a commit, or it changed a draft, and let it run), as
    * text; undefined while none was sent. The test runner does not retry an attempt that may have written: a
    * second run would save a second document (runner/run.ts).
+   * @experimental
    */
   mayHaveWritten: string | undefined;
-  /** The action sent to SAP and not answered yet, as text: a timeout cannot stop it, and SAP may still finish it. */
+  /**
+   * The action sent to SAP and not answered yet, as text: a timeout cannot stop it, and SAP may still finish it.
+   * @experimental
+   */
   inFlight: string | undefined;
   readonly timeout: number;
   private recorder: Recorder | undefined;
@@ -332,9 +358,11 @@ export class Sap {
   private readonly headless: boolean;
 
   constructor(
+    /** @experimental */
     readonly registry: Registry,
     /** The session id this object works on; it never moves to another one by itself. */
     readonly sessionId: string,
+    /** @experimental */
     readonly policy: Policy,
     private options: ConnectOptions = {},
     private ownsSurfaces = false,
@@ -344,7 +372,10 @@ export class Sap {
     this.headless = sapWindowHeadless({ ...process.env, ...(options.env ?? {}) });
   }
 
-  /** Opens the driver and, when asked, resets the session (withReset) and starts the trace. */
+  /**
+   * Opens the driver and, when asked, resets the session (withReset) and starts the trace.
+   * @experimental
+   */
   async attach(resetting?: (sap: Sap) => void): Promise<void> {
     const { driver, info } = await this.registry.session(this.sessionId);
     this.driverInfo = info;
@@ -401,7 +432,10 @@ export class Sap {
     this.history.length = 0;
   }
 
-  /** Turns verified mode on (or off with undefined) from the next action on; a Verifier puts back one that was on. */
+  /**
+   * Turns verified mode on (or off with undefined) from the next action on; a Verifier puts back one that was on.
+   * @experimental
+   */
   async useLock(options: VerifyOptions | Verifier | undefined): Promise<Verifier | undefined> {
     if (options instanceof Verifier) return (this.verifier = options);
     this.verifier = options && options.mode !== "off" ? await Verifier.open(options, this.info ?? (await this.registry.session(this.sessionId)).info, this.host) : undefined;
@@ -410,22 +444,34 @@ export class Sap {
     return this.verifier;
   }
 
-  /** The verifier of verified mode, when it is on: what was verified, repaired, and `finish(passed)`. */
+  /**
+   * The verifier of verified mode, when it is on: what was verified, repaired, and `finish(passed)`.
+   * @experimental
+   */
   get lock(): Verifier | undefined {
     return this.verifier;
   }
 
-  /** The session as it was last refreshed: system, client, transaction, title. */
+  /**
+   * The session as it was last refreshed: system, client, transaction, title.
+   * @experimental
+   */
   get info(): SessionInfo {
     return this.driverInfo as SessionInfo;
   }
 
-  /** The write setting on the session as it was last refreshed: write, off on a system writeSystems does not name. */
+  /**
+   * The write setting on the session as it was last refreshed: write, off on a system writeSystems does not name.
+   * @experimental
+   */
   get writes(): WriteMode {
     return writesOn(this.policy, this.driverInfo ?? {});
   }
 
-  /** The trace file, while one is being written. */
+  /**
+   * The trace file, while one is being written.
+   * @experimental
+   */
   get traceFile(): string | undefined {
     return this.recorder?.file;
   }
@@ -458,7 +504,10 @@ export class Sap {
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;
   }
 
-  /** The screen parsed: transaction, program, screen, title, status bar and every control (full view). */
+  /**
+   * The screen parsed: transaction, program, screen, title, status bar and every control (full view).
+   * @experimental
+   */
   async screen(): Promise<ParsedScreen> {
     await this.checkpoint();
     const d = await this.driver();
@@ -533,7 +582,10 @@ export class Sap {
     else await this.verifier.settle();
   }
 
-  /** Runs `f` as a question about the screen, which the code branches on (see `checkpoint`). */
+  /**
+   * Runs `f` as a question about the screen, which the code branches on (see `checkpoint`).
+   * @experimental
+   */
   async asks<T>(f: () => Promise<T>): Promise<T> {
     this.asking++;
     try {
@@ -696,7 +748,10 @@ export class Sap {
 
   private stepName: string | undefined;
 
-  /** The `sap.step` block that runs now (nested ones joined with " › "). */
+  /**
+   * The `sap.step` block that runs now (nested ones joined with " › ").
+   * @experimental
+   */
   get currentStep(): string | undefined {
     return this.stepName;
   }
@@ -864,7 +919,10 @@ export class Sap {
     return this.act({ ...more, do: "open", app });
   }
 
-  /** Waits until `f` holds on the parsed screen, re-reading it, up to `timeout` ms. */
+  /**
+   * Waits until `f` holds on the parsed screen, re-reading it, up to `timeout` ms.
+   * @experimental
+   */
   async waitFor(f: (screen: ParsedScreen) => boolean, timeout = this.timeout): Promise<ParsedScreen> {
     const until = Date.now() + timeout;
     for (;;) {
@@ -875,12 +933,18 @@ export class Sap {
     }
   }
 
-  /** The script so far, one SDK line per action. */
+  /**
+   * The script so far, one SDK line per action.
+   * @experimental
+   */
   code(): string[] {
     return this.history.map((h) => h.code);
   }
 
-  /** The actions so far as a whole `*.sap.ts` test. */
+  /**
+   * The actions so far as a whole `*.sap.ts` test.
+   * @experimental
+   */
   draft(name = "recorded"): string {
     return draftTest({ name, lines: this.code() });
   }
