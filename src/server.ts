@@ -37,7 +37,7 @@ import { hiddenLines, Registry } from "./core/registry.js";
 import { Stuck } from "./core/stuck.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, ObjectNotShown, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { parseScreen, savedMessage, stillWorking } from "./record/screen.js";
@@ -1452,8 +1452,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
     let message = withLogon(withNextStep(messageOf(e)));
-    // A list asked for (an open by words several apps' titles have): the answer, not a failure.
-    const answer = e instanceof AppsListed ? text : fail;
+    // A list asked for (an open by words several apps' titles have), or SAP's message page where an open's object was
+    // asked for (ObjectNotShown, nothing after it in this call): the answer, not a failure.
+    const answer = e instanceof AppsListed || e instanceof ObjectNotShown ? text : fail;
     try {
       const { driver, info } = await attach(ref);
       if (info.surface === "webdynpro") message = withLogon(withNextStep(messageOf(e), info.surface));

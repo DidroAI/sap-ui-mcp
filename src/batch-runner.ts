@@ -12,7 +12,7 @@ import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, mayGoOn, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { masker } from "./core/mask.js";
 import type { Attached } from "./core/registry.js";
-import { AppsListed, type Assessment, type Driver, messageOf, type Recalled, type SessionInfo } from "./core/types.js";
+import { AppsListed, type Assessment, type Driver, messageOf, ObjectNotShown, type Recalled, type SessionInfo } from "./core/types.js";
 import type { Views } from "./core/views.js";
 import { refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
@@ -463,6 +463,14 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           if (e.failed !== undefined) unread = { error: e.failed };
           again();
           continue;
+        }
+        // SAP's message page where an open's object was asked for, and nothing after it in the call: its line says so,
+        // with no error (server.ts failedOn: as for one action). With a step after it, a failure that stops the batch.
+        if (e instanceof ObjectNotShown && n === total) {
+          lines.push(`${n}. ${messageOf(e)}`);
+          ran = n;
+          view = undefined;
+          break;
         }
         if (!(e instanceof NotRun)) {
           end = unseenScreenStop(messageOf(e), n, ran >= first, start, before, movedBy) ?? { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };

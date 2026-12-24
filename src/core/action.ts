@@ -477,8 +477,10 @@ export function normalizeAction(input: unknown): NormalizedAction {
     // A Fiori page's address as the answer wrote it with a part left out ("…": draft keys of an item, a draft's short
     // guid, a cut end; fiori/ui5.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
     // found", read by the agent as "no such object").
-    if ((out.app as string).includes("…")) {
-      const intent = /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec((out.app as string).trim())?.[1] ?? "Customer-manage";
+    // An app's title or a name with "…" is no address (no "#", no "&/"): the title search answers it (review of #346).
+    const written = (out.app as string).trim();
+    const intent = /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(written)?.[1];
+    if (intent && written.includes("…") && (written.startsWith("#") || written.includes("&/"))) {
       throw new ActionError(`open: this address has "…" where the answer left part of it out, so it opens nothing. Open the object by its key ({"do":"open","app":"#${intent}","key":"..."}) or from the app's list.`);
     }
     if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))

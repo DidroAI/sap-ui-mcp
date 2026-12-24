@@ -14,9 +14,10 @@
  * When there is no such page or object (a freestyle app, a key that is not found), the list the app shows is
  * filtered by the key instead (`ui5FilterList`): the filter bar's own API, then its search, which only reads.
  *
- * An address of one object without its draft keys (the PAGE line leaves them out, SAP-256) is opened the same way:
- * `addressObject` reads its keys, and the route is read again from the app, with the draft keys. After an open of an
- * object's address, `ui5Landed` says what the page shows: that object, another, or SAP's message page.
+ * An address of one object without its draft keys (the PAGE line leaves them out, SAP-256) is opened as it was asked;
+ * when the app needs the draft keys (SAP's message page after it, or the app on screen says so before), `addressObject`
+ * reads its keys and the route is read again from the app, with them. After an open of an object's address,
+ * `ui5Landed` says what the page shows: that object, another, or SAP's message page.
  *
  * Both functions run in the browser (page.evaluate): they use nothing from outside themselves.
  */
@@ -452,9 +453,10 @@ const keysText = (literals: Record<string, string>) =>
 /**
  * The object page shows another object than the address asked for (its binding context's `path`): what each is, for
  * the answer; undefined when it shows that object, or one of another entity set (an item's page: not compared).
- * A draft where the saved object was asked for, or the other way round, is another object too.
+ * A draft where the saved object was asked for, or the other way round, is another object too; but not the object's
+ * draft after an open that `edits` (judged a write: edit mode makes a draft at once, risk.ts EDIT_MODE).
  */
-export function otherObject(asked: AddressObject, path: string): { shown: string; asked: string } | undefined {
+export function otherObject(asked: AddressObject, path: string, edits = false): { shown: string; asked: string } | undefined {
   const shown = addressObject(path);
   if (!shown || shown.set !== asked.set) return undefined;
   // A guid compared in either case: SAP writes it in lower case, an address may have it in upper case.
@@ -468,7 +470,7 @@ export function otherObject(asked: AddressObject, path: string): { shown: string
   const differs = unnamed ? b.length === 1 && value(b[0]?.[1] ?? "") !== value(a[0]?.[1] ?? "") : a.some(([k, v]) => shown.literals[k] !== undefined && value(shown.literals[k] as string) !== value(v));
   const active = asked.literals.IsActiveEntity;
   const now = shown.literals.IsActiveEntity;
-  const draft = active !== undefined && now !== undefined && active !== now;
+  const draft = active !== undefined && now !== undefined && active !== now && !(edits && now === "false");
   if (!differs && !draft) return undefined;
   const of = (o: AddressObject, l: Record<string, string>) => `${keysText(l)}${draft ? (o.literals.IsActiveEntity === "false" ? " (a draft)" : " (saved)") : ""}`;
   return { shown: `${shown.set} ${of(shown, shown.literals)}`, asked: of(asked, asked.literals) };
