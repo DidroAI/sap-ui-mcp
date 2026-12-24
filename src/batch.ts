@@ -549,6 +549,19 @@ export function sinceJudged(judged: string, now: string): { why: "busy" | "lost"
 
 export { NotRun } from "./core/types.js";
 
+/**
+ * An action judged on a read taken before it (Driver.recall) that the read right before the act did not confirm.
+ * Nothing was sent and nothing is recorded. The screen is not that read any more: the action is judged again on a new
+ * read (server.ts run, batch-runner.ts). Or the screen could not be read (`failed`: why): that is the answer, as when
+ * the judge's own read fails, and SAP GUI is not waited for a second time. Never an answer itself.
+ */
+export class JudgeAgain extends Error {
+  override name = "JudgeAgain";
+  constructor(readonly failed?: unknown) {
+    super("the action is judged again");
+  }
+}
+
 /** Where a table control of a view begins: the first row it shows (numbered in the whole table), how many it shows, that row's text. */
 export interface TableTop {
   first: number;

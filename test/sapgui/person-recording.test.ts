@@ -398,6 +398,24 @@ describe("a person recording in SAP GUI", () => {
     expect(actions(line("wnd[0]", "sendVKey 8"), line(G, "currentCellRow = 4"))).toEqual([{ do: "key", key: 8 }]);
   });
 
+  test("a click on a column's header, then Total: the column selected and the button, and no step a replay stops at", () => {
+    const G = "wnd[0]/usr/cntlG/shellcont/shell";
+    const actions = (...lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "", recorded: true }).test.steps.map((s) => s.unmapped ?? s.action);
+    const column = (col: string) => ({ do: "grid", id: G, col, how: "select" });
+    const TOTAL = line("wnd[0]/tbar[1]/btn[30]", "press");
+    const total = { do: "press", id: "wnd[0]/tbar[1]/btn[30]" };
+    expect(actions(line(G, 'setCurrentCell -1,"NETWR"'), line(G, 'selectColumn "NETWR"'), TOTAL)).toEqual([column("NETWR"), total]);
+    expect(actions(line(G, 'setCurrentCell 1,"NETWR"'), line(G, 'selectedRows = "1"'), line(G, "currentCellRow = -1"), line(G, 'selectColumn "NETWR"'), TOTAL)).toEqual([{ do: "grid", id: G, row: 1, col: "NETWR", how: "select" }, column("NETWR"), total]);
+    // Two headers, the second with Ctrl: SAP GUI's selectColumn adds, and so does the step at replay.
+    expect(actions(line(G, 'setCurrentCell -1,"KWMENG"'), line(G, 'selectColumn "KWMENG"'), line(G, 'currentCellColumn = "NETWR"'), line(G, 'selectColumn "NETWR"'), TOTAL)).toEqual([column("KWMENG"), column("NETWR"), total]);
+    // The cursor on a header and nothing selected there: no action puts it there, so a replay stops.
+    expect(actions(line(G, 'setCurrentCell -1,"NETWR"'), TOTAL)).toEqual([`the cursor on a column header of ${G}`, total]);
+    expect(actions(line(G, 'currentCellColumn = "NETWR"'), line(G, "currentCellRow = -1"), TOTAL)).toEqual([`the cursor on a column header of ${G}`, total]);
+    expect(actions(line(G, 'setCurrentCell -1,"NETWR"'), line(G, "doubleClickCurrentCell"), TOTAL)).toEqual([`doubleClickCurrentCell on ${G}`, total]);
+    // Moved to a header last, and nothing done there.
+    expect(actions(TOTAL, line(G, 'setCurrentCell -1,"NETWR"'))).toEqual([total]);
+  });
+
   test("a save by hand is known as one: tidy keeps its visit, and code may hold it", async () => {
     const w = world();
     const { recorder } = await recorderIn();

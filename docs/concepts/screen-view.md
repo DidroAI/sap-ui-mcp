@@ -92,6 +92,7 @@ for a value help. A field without `(f4)` there can still have one.
 | `id` | one control, whole: all the entries of a dropdown, all the rows read of a grid, table, tree or list; `id: "mbar"` lists every menu entry |
 | `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
+| `id` and `cols: "*"` | every column, each row once: SAP GUI's grids and table controls and Web GUI's grids hold them all; a Web GUI table control, which draws the columns in view only, is scrolled sideways to the others. An answer past 30,000 characters is cut after a whole row, with the call that reads on |
 | `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
 | `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view |
 | `id` and `query: "BUKRS=1000"` | the rows of a grid, table control, tree or list that hold the text, among all its rows: the server reads them as `rows` does (1,000 at most per call, some 30 s on a table control; the answer says which rows or columns it did not search, and names the call that searches on; on a maintenance view whose first column a term names, also SAP's Position, which goes to a key at once), and answers only those, with their numbers. A grid's columns empty in every row found are named in its line, not repeated as empty cells. Every column is searched, those of a Web GUI table control out of view too. `<column>=<value>` matches the rows whose cell in that column is the value (any case, `*` for any text; a checkbox is ticked by `x` or `yes`, not ticked by an empty value or `no`; a dropdown by the text it shows; an icon by its tooltip, or a grid's by its code `@08@`); the column by id, field name or title, as `cols` names it. `&` joins terms that must all hold (`VKORG=1710&VTWEG=10&SPART=00`, a composite key); `|` joins groups of which one must (`A=1&B=2|A=3`). A cell the search cannot compare (a word a checkbox cannot hold, a value that may be a dropdown's key, an icon shown by its code only, a blank cell asked for as `no`) is said not compared, never "no match". When no cell is the value, the cells that hold it as a word (`Accounting 1`) or with leading zeros (`0000000100` for `100`) are named, with the term that finds them (`View=Accounting*`). With `rows`, only those rows are searched |
@@ -244,10 +245,17 @@ drawn, and says how many there are:
 
 ```
 cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date | ...
+  (each row: Sales Document | Doc. Date | ...)
   row 0: 4711 | 02.01.2024 | ...
   ... 68 more rows (shown: 0 to 24): sap_look {"id":"cntlGRID1/shell","rows":"25-92"} reads them
 ```
 
+- An ALV grid's line names each column as `id=Title`; the id is what `col`
+  takes. With four columns or more, the titles alone stand under that line,
+  one per cell of a row (`each row: ...`), so that a cell is read under its
+  own title. Two columns with one title keep their ids there
+  (`MENGE=Quantity | LAGMG=Quantity`). The line comes with the columns: an
+  answer that says them `as listed before` does not repeat it.
 - `{"do":"scroll","id":"cntlGRID1/shell","to":60}` moves the list to a row
   (counted from 0), or by a page with `"next"` and `"prev"`, or to
   `"first"` and `"last"`. The answer says which rows are shown, and lists
@@ -266,6 +274,30 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
   line below the title rows, which show as `title N`. The list's line
   gives the call that reads all its rows. A list that fits on the screen
   is read as it is shown.
+- On SAP GUI for Windows an action reaches a line of a classic list by
+  its cell on the screen: `row` in an action takes the rows on the
+  screen. For a row further down, scroll to it first
+  (`{"do":"scroll","id":"usr","to":<row>}`) and act on the row the view
+  shows then. A read of rows from below the page says so in its note. On
+  Web GUI an action on a row that is not on the screen scrolls to it.
+- A report's list of 60 rows or fewer comes whole in the answer of the
+  action that led to it (F8 on a selection screen): the server reads it as
+  `sap_look` with `rows` would, by scrolling, and puts the list back at its
+  top. The list's line keeps its hints, and the note after the rows says
+  which rows were read and how they are numbered. A list is read so once:
+  when the same rows are on show again (Back from a line's document), the
+  answer shows the screen's rows and the call. A longer list keeps the rows
+  on the screen and the call that reads the others. So does a list whose
+  rows take more than 16,000 characters, a list in or behind a popup, a
+  list on a screen with an error or a warning in the status bar, a screen
+  SAP may still be working on (its `NOTE` line, or the action's note that
+  its step may not be over), and a list that an action judged a write led
+  to: the server sends SAP nothing on its own after a write.
+- When that read does not finish (SAP GUI stops answering in the middle of
+  it), the list may stand where the read left it. The server then reads
+  the screen again and answers that screen, with a line above it that says
+  the read did not finish: the rows an answer names are the rows on the
+  screen.
 - A table control with rows above or below the ones on screen says so on
   the line after its rows, with the call that reads them. A maintenance
   view (SM30, OBA4) counts its entries itself (`Entry 1 of 260`), while
@@ -300,7 +332,7 @@ Limits of long lists:
 - Web GUI draws only the tree nodes in view; a node further down is reached
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
-  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  part of a table below the fold); with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 - On Fiori, a table whose rows have not come yet does not read as empty:
   one still loading says `(loading: its rows are not read yet; look again)`,
   and one an object page's lazy section has not bound yet says `(rows not

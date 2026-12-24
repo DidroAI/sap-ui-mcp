@@ -95,9 +95,9 @@ async function serve(s: Screen | (() => Screen), raw: Record<string, unknown>, m
 }
 
 describe("press or click on a grid, a tree, a radio button: the answer gives the call", () => {
-  test("a grid: the grid call with row and col, and its toolbar", async () => {
+  test("a grid: the grid call with row and col, the one that selects a column, and its toolbar", async () => {
     const r = await serve(shells(), { do: "click", id: "cntlGRID1/shell", col: "VBAP_NETWR" });
-    expect(r.error).toBe('wnd[0]/usr/cntlGRID1/shellcont/shell is a grid: {"do":"grid","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, "double" opens it); a button of its toolbar: {"do":"toolbar","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","button":"<button id>"}.');
+    expect(r.error).toBe('wnd[0]/usr/cntlGRID1/shellcont/shell is a grid: {"do":"grid","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell ("how":"select" selects the row, or the column with no "row"; "double" opens it); a button of its toolbar: {"do":"toolbar","id":"wnd[0]/usr/cntlGRID1/shellcont/shell","button":"<button id>"}.');
     expect(r.acts).toEqual([]);
   });
   test("a tree without a node: the tree call", async () => {
@@ -350,6 +350,105 @@ describe("keys by the names an agent writes: F13 to F24, and a button's text", (
       expect(r.error).toContain("is not a key of SAP GUI");
       expect(r.acts).toEqual([]);
     }
+  });
+});
+
+// Campaign REP-01 on SAP GUI, in the 0.8.4, M5 and 0.9.0 checks (SAP-219): {"do":"toolbar","id":"cntlGRID1/shell",
+// "button":"Total"} on a full-screen list. Its grid has no toolbar: the list's functions are the screen's buttons, and
+// "Total" is btn[30]. The answer was a refusal ("not known to be safe, so it is treated as a write", ask the user to
+// press "Total" in the grid) for a button that is not there. Now the answer gives the press of the screen's button, and
+// that press is judged as any press: nothing new runs, with writes off or on.
+
+/** A full-screen list as REP-01's: a grid with no toolbar of its own (or `own`), under the screen's buttons. */
+function fullScreenList(own?: Control["buttons"], more: Control[] = []): Screen {
+  return screen([
+    ctl("wnd[0]/tbar[0]/btn[11]", "GuiButton", "", { tip: "Save   (Ctrl+S)" }),
+    ctl("wnd[0]/tbar[1]/btn[28]", "GuiButton", "Sort in Ascending...", { tip: "Sort in Ascending Order   (Ctrl+F4)" }),
+    ctl("wnd[0]/tbar[1]/btn[30]", "GuiButton", "Total", { tip: "Total   (Ctrl+F6)" }),
+    ...more,
+    ctl("wnd[0]/usr/cntlGRID1/shellcont/shell", "GuiShell", "", { sub: "GridView", ...(own ? { buttons: own } : {}) }),
+  ]);
+}
+
+describe("a button of the screen named as a button of a grid's toolbar: the answer gives its press, no write is refused", () => {
+  const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+  const total = (id: string) => `"Total" is a button of the screen, not of the toolbar of "${id}". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[30]"}.`;
+
+  test('REP-01: "Total" on the grid of a full-screen list gets the screen\'s button, and that press runs with writes off', async () => {
+    const r = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
+    expect(r.error).toBe(total("cntlGRID1/shell"));
+    expect(r.acts).toEqual([]);
+    const press = await serve(fullScreenList(), { do: "press", id: "wnd[0]/tbar[1]/btn[30]" });
+    expect(press.verdict?.run).toBe(true);
+    expect(press.acts).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[30]" }]);
+  });
+
+  test("by its text in any case, with its key, by its tooltip without \"...\", or by its id; the grid by its full id", async () => {
+    for (const button of ["total", "Total (Ctrl+F6)", "btn[30]", "wnd[0]/tbar[1]/btn[30]"]) {
+      const r = await serve(fullScreenList(), { do: "toolbar", id: GRID, button });
+      expect([button, r.error]).toEqual([button, total(GRID).replace('"Total" is', `"${button}" is`)]);
+      expect(r.acts).toEqual([]);
+    }
+    const sort = await serve(fullScreenList(), { do: "toolbar", id: GRID, button: "Sort in Ascending Order" });
+    expect(sort.error).toBe(`"Sort in Ascending Order" is a button of the screen, not of the toolbar of "${GRID}". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[28]"}.`);
+  });
+
+  test("a screen button that writes: the same answer with writes off and on, nothing is sent, and its press stays refused", async () => {
+    const r = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Save" });
+    expect(r.error).toBe('"Save" is a button of the screen, not of the toolbar of "cntlGRID1/shell". Press it: {"do":"press","id":"wnd[0]/tbar[0]/btn[11]"}.');
+    expect(r.acts).toEqual([]);
+    // The answer is given before the policy is asked: with writes on the call sends nothing either.
+    const { d, acts } = await on(fullScreenList());
+    await expect(d.assess(normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "Save" }))).rejects.toThrow('"Save" is a button of the screen');
+    expect(acts).toEqual([]);
+    const press = await serve(fullScreenList(), { do: "press", id: "wnd[0]/tbar[0]/btn[11]" });
+    expect(press.assessment?.risk).toBe("commit");
+    expect(press.verdict?.run).toBe(false);
+    expect(press.acts).toEqual([]);
+  });
+
+  test("the grid's own toolbar has a button of that text: judged and pressed as the grid's, as before", async () => {
+    const own = [{ id: "&MB_SUM", text: "Total", tip: "Total", type: "Button" }, { id: "ZPOST", text: "Post", tip: "Post", type: "Button" }];
+    const r = await serve(fullScreenList(own), { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
+    expect(r.error).toBeUndefined();
+    expect(r.verdict?.run).toBe(true);
+    expect(r.acts).toEqual([{ do: "toolbar", id: GRID, button: "&MB_SUM" }]);
+    // Its own button that writes stays a refused write, by its text and by its id.
+    for (const button of ["Post", "ZPOST"]) {
+      const post = await serve(fullScreenList(own), { do: "toolbar", id: "cntlGRID1/shell", button });
+      expect([button, post.assessment?.risk, post.verdict?.run, post.acts]).toEqual([button, "commit", false, []]);
+    }
+  });
+
+  test("two of the grid's own buttons have the text: not the screen's button, refused as before", async () => {
+    const twice = [{ id: "ZSUM1", text: "Total", tip: "", type: "Button" }, { id: "ZSUM2", text: "", tip: "Total", type: "Button" }];
+    const r = await serve(fullScreenList(twice), { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
+    expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
+  });
+
+  test("a text no button of the screen has, or two have: refused as before, nothing is sent", async () => {
+    const none = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Subtotals" });
+    expect([none.error, none.assessment?.risk, none.verdict?.run, none.acts]).toEqual([undefined, "commit", false, []]);
+    expect(none.assessment?.reason).toContain('toolbar button "Subtotals" {Subtotals} is not known to be safe');
+    const two = fullScreenList(undefined, [ctl("wnd[0]/usr/btnZTOTAL", "GuiButton", "Total")]);
+    const r = await serve(two, { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
+    expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
+  });
+
+  test("a name written as a function code is a toolbar's own, never a screen button's text: judged as before", async () => {
+    const refused = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "TOTAL" });
+    expect([refused.error, refused.assessment?.risk, refused.verdict?.run, refused.acts]).toEqual([undefined, "commit", false, []]);
+    // A code known to be safe is sent to the grid as it was (a recording's toolbar step names its button by its code).
+    const find = fullScreenList(undefined, [ctl("wnd[0]/tbar[1]/btn[71]", "GuiButton", "&FIND")]);
+    const r = await serve(find, { do: "toolbar", id: "cntlGRID1/shell", button: "&FIND" });
+    expect([r.error, r.verdict?.run, r.acts]).toEqual([undefined, true, [{ do: "toolbar", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", button: "&FIND" }]]);
+  });
+
+  test("a button of another window is not named: refused as before", async () => {
+    const s = screen([ctl(GRID, "GuiShell", "", { sub: "GridView" })], [ctl("wnd[1]/tbar[0]/btn[30]", "GuiButton", "Total")]);
+    s.activeWindow = "wnd[0]";
+    const r = await serve(s, { do: "toolbar", id: GRID, button: "Total" });
+    expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
   });
 });
 

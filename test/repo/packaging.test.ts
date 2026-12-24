@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -131,6 +131,37 @@ describe("Claude Desktop extension manifest", () => {
     expect(p.write).toBe("off");
     expect(p.allowSystems).toEqual(["ABA/800", "S4H"]);
     expect(p.blockTcodes).toEqual(["SE38"]);
+  });
+});
+
+// SAP-231, SAP-36: install-smoke runs `claude plugin validate` on these files; this checks what the validator does not.
+describe("the Claude Code plugin (.claude-plugin/, .mcp.json, skills/)", () => {
+  const plugin = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf8"));
+  const market = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8"));
+  const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
+
+  test("it starts the server as setup writes it: npx from the cache first (--prefer-offline), SAP_WRITE from the environment", async () => {
+    const { launchCommand } = await import("../../src/cli/setup.js");
+    const entry = mcp.mcpServers[pkg.name];
+    expect([entry.command, ...entry.args]).toEqual(launchCommand("/home/u/.npm/_npx/abc/node_modules/sap-ui-automation/dist/cli.js", "linux", false, "/usr/bin/node"));
+    expect(entry.args).toContain("--prefer-offline");
+    expect(entry.env).toEqual({ SAP_WRITE: "${SAP_WRITE:-on}" });
+    expect(Object.keys(mcp.mcpServers)).toEqual([pkg.name]);
+  });
+
+  test("the install page tells plugin users that it runs npx's cached copy, and how to update it (not /plugin update)", () => {
+    const page = readFileSync(join(root, "docs", "getting-started", "installation.md"), "utf8").replace(/\s+/g, " ");
+    const plugin = page.slice(page.indexOf("The **plugin** includes"), page.indexOf("## Claude Desktop"));
+    expect(plugin).toContain("npx -y --prefer-offline sap-ui-automation");
+    expect(plugin).toContain("It runs the copy npx keeps, and `/plugin update` does not change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it.");
+  });
+
+  test("the marketplace lists this folder as the plugin, under the package's name, with every shipped skill", () => {
+    expect(plugin.name).toBe(pkg.name);
+    expect(market.plugins).toEqual([expect.objectContaining({ name: pkg.name, source: "./" })]);
+    const skills = readdirSync(join(root, "skills")).filter((d) => existsSync(join(root, "skills", d, "SKILL.md")));
+    expect(skills.length).toBeGreaterThanOrEqual(4);
+    for (const s of skills) expect(readFileSync(join(root, "skills", s, "SKILL.md"), "utf8")).toMatch(new RegExp(`^---\\r?\\nname: ${s}\\r?\\n`));
   });
 });
 

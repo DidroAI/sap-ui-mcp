@@ -28,6 +28,7 @@ import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "./
 import { acceptProposals, acceptWhich, fioriSuccess, propose, proposalList } from "./propose.js";
 import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
+/** @experimental */
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
   dir: string;
@@ -48,6 +49,7 @@ export interface RecorderOptions {
 
 type Env = Record<string, string | undefined>;
 
+/** @experimental */
 export function recorderOptionsFromEnv(env: Env, by: string, cwd = process.cwd()): RecorderOptions {
   const mode = (env.SAP_RECORD ?? "off").toLowerCase();
   if (mode !== "off" && mode !== "on") throw new Error(`SAP_RECORD must be off or on (got "${env.SAP_RECORD}")`);
@@ -285,6 +287,7 @@ export interface RecordingNote {
   session?: string;
 }
 
+/** @experimental */
 export class Recorder {
   private test: SapTest | undefined;
   private sessionId: string | undefined;

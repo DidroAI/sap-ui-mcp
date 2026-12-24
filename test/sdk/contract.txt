@@ -1,0 +1,501 @@
+The SDK and test runner contract for 1.0 (SAP-232), written by test/sdk/contract.test.ts. Everything here is frozen;
+every other export, and every member tagged @experimental, is experimental.
+
+# sap-ui-automation
+
+interface Action
+  [k: string]: unknown
+  button?: string
+  col?: string
+  do: string
+  how?: string
+  id?: string
+  key?: unknown
+  node?: string
+  row?: number
+  to?: number | string
+  value?: unknown
+
+class ActionError extends Error
+  name: string
+
+class ButtonLocator
+  exists(): Promise<boolean>
+  readonly kind: "button"
+  readonly label: string
+  press(): Promise<string>
+  readonly sap: Sap
+  toString(): string
+
+interface ConnectOptions
+  allowLogoff?: boolean
+  allowSystems?: string[]
+  allowTcodes?: string[]
+  blockTcodes?: string[]
+  session?: string
+  signal?: AbortSignal
+  surface?: SurfaceName | SurfaceName[]
+  system?: string
+  timeout?: number
+  trace?: { dir: string; name: string; screenshots?: boolean; }
+  write?: WriteMode
+  writeSystems?: string[]
+
+class ControlLocator
+  check(value?: boolean): Promise<string>
+  editable(): Promise<boolean>
+  exists(): Promise<boolean>
+  f4(): Promise<string>
+  readonly id: string
+  readonly kind: "control"
+  press(): Promise<string>
+  readonly sap: Sap
+  select(): Promise<string>
+  set(value: boolean | number | string): Promise<string>
+  state(): Promise<ControlState>
+  toString(): string
+  value(): Promise<string>
+
+interface ControlState
+  editable?: boolean
+  found: boolean
+  id: string
+  label?: string
+  loaded?: false
+  type?: string
+  value?: string
+
+class ExpectError extends Error
+  name: string
+
+interface ExpectOptions
+  timeout?: number
+
+const FORMAT
+  FORMAT: "sap-gui-test/1"
+
+class GridLocator
+  cell(row: number, col: string): Promise<string>
+  double(row: number, col: string): Promise<string>
+  readonly id: string
+  readonly kind: "grid"
+  row(key: RowKey): RowLocator
+  rowCount(): Promise<number | undefined>
+  readonly sap: Sap
+  scroll(to: number | string): Promise<string>
+  selectRow(row: number): Promise<string>
+  setCell(row: number, col: string, value: string): Promise<string>
+  state(range?: { from: number; to: number; }): Promise<GridState>
+  toString(): string
+  where(key: RowKey): Promise<RowsFound>
+
+interface GridState
+  columns: string[]
+  found: boolean
+  id: string
+  loaded?: false
+  rows: { n: number; cells: string[]; text: string; }[]
+  text: string
+  titles: string[]
+  total?: number
+
+const LOCK_FORMAT
+  LOCK_FORMAT: "sap-gui-lock/1"
+
+type Place = string | { program?: string; screen?: string; transaction?: string; }
+
+class Refused extends Error
+  name: string
+
+type RowKey = { [k: string]: string; }
+
+class RowLocator
+  act(action: Action): Promise<string>
+  cell(col: string): Promise<string>
+  count(): Promise<number>
+  double(col: string): Promise<string>
+  readonly grid: GridLocator
+  index(): Promise<number>
+  readonly key: RowKey
+  readonly kind: "row"
+  select(): Promise<string>
+  setCell(col: string, value: string): Promise<string>
+  toString(): string
+
+class Sap
+  [Symbol.asyncDispose](): Promise<void>
+  act(input: Action): Promise<string>
+  at(place: Place): Promise<boolean>
+  button(label: string): ButtonLocator
+  check(id: string, value?: boolean, more?: Partial<Action>): Promise<string>
+  click(id: string, more?: Partial<Action>): Promise<string>
+  close(): Promise<{ trace?: string; }>
+  combo(id: string, key: string, more?: Partial<Action>): Promise<string>
+  control(id: string): ControlLocator
+  dblclick(id: string, more?: Partial<Action>): Promise<string>
+  dismissInfo(): Promise<boolean>
+  f4(id: string, more?: Partial<Action>): Promise<string>
+  field(id: string): ControlLocator
+  focus(id: string, more?: Partial<Action>): Promise<string>
+  grid(id: string): GridLocator
+  key(key: number | string): Promise<string>
+  look(options?: { full?: boolean; id?: string; rows?: { from: number; to: number; }; cols?: string[]; query?: string; }): Promise<string>
+  okcode(value: string): Promise<string>
+  open(app: string, more?: { config?: string; key?: Record<string, string> | string; }): Promise<string>
+  popup(): Promise<{ title: string; text: string; } | undefined>
+  press(id: string, more?: Partial<Action>): Promise<string>
+  save(options?: { acceptWarnings?: boolean; max?: number; }): Promise<StatusState>
+  screenshot(): Promise<Buffer<ArrayBufferLike>>
+  scroll(id: string, to: number | string, more?: Partial<Action>): Promise<string>
+  select(id: string, more?: Partial<Action>): Promise<string>
+  readonly sessionId: string
+  set(id: string, value: boolean | number | string, more?: Partial<Action>): Promise<string>
+  status(): StatusLocator
+  step<T>(name: string, fn: () => Promise<T> | T): Promise<T>
+  readonly timeout: number
+
+class StatusLocator
+  readonly kind: "status"
+  readonly sap: Sap
+  state(): Promise<StatusState>
+  text(): Promise<string>
+  toString(): string
+  type(): Promise<string | undefined>
+
+interface StatusState
+  text: string
+  type?: string
+
+type SurfaceName = "fiori" | "sapgui" | "webdynpro" | "webgui"
+
+type WriteMode = "off" | "on"
+
+function connect
+  connect(options?: ConnectOptions): Promise<Sap>
+
+function expect
+  expect(subject: ControlLocator, options?: ExpectOptions): ControlAssertions
+  expect(subject: StatusLocator, options?: ExpectOptions): StatusAssertions
+  expect(subject: GridLocator, options?: ExpectOptions): GridAssertions
+  expect(subject: Sap, options?: ExpectOptions): SessionAssertions
+  expect(subject: unknown): ValueAssertions
+
+# sap-ui-automation/test
+
+ExpectError: as in sap-ui-automation
+
+ExpectOptions: as in sap-ui-automation
+
+interface Fixtures
+  info: TestInfo
+  input(name: string): string
+  output(name: string, value: string): void
+  sap: Sap
+
+type HookFn = (fixtures: Fixtures) => unknown
+
+interface ProjectConfig
+  name: string
+  use?: UseOptions
+
+type ReporterName = "html" | "json" | "junit" | "list"
+
+interface ReporterOptions
+  outputFile?: string
+
+type ReporterSpec = ReporterName | [ReporterName, ReporterOptions] | [ReporterName]
+
+interface SapConfig
+  expectTimeout?: number
+  outputDir?: string
+  projects?: ProjectConfig[]
+  reporter?: ReporterName | ReporterSpec[]
+  retries?: number
+  testDir?: string
+  testMatch?: (RegExp | string)[] | RegExp | string
+  timeout?: number
+  use?: UseOptions
+  workers?: 1
+
+interface TestDetails
+  timeout?: number
+  use?: UseOptions
+
+type TestFn = (fixtures: Fixtures) => unknown
+
+interface TestInfo
+  file: string
+  outputDir: string
+  project: string | undefined
+  retry: number
+  timeout: number
+  title: string
+  titlePath: string[]
+
+interface UseOptions
+  allowTcodes?: string[]
+  blockTcodes?: string[]
+  lock?: "off" | "verify" | "write"
+  reset?: boolean
+  screenshots?: boolean
+  session?: string
+  surface?: SurfaceName | SurfaceName[]
+  system?: string
+  trace?: TraceMode
+  write?: WriteMode
+
+function defineConfig
+  defineConfig(config: SapConfig): SapConfig
+
+expect: as in sap-ui-automation
+
+const test
+  test(title: string, a: TestDetails | TestFn, b?: TestFn): void
+  test.afterEach(fn: TestFn): void
+  test.beforeEach(fn: TestFn): void
+  test.describe(title: string, body: () => void): void
+  test.describe.only(title: string, body: () => void): void
+  test.describe.serial(title: string, body: () => void): void
+  test.describe.skip(title: string, body: () => void): void
+  test.info(): TestInfo
+  test.only(title: string, a: TestDetails | TestFn, b?: TestFn): void
+  test.setTimeout(ms: number): void
+  test.skip(title: string, a: TestDetails | TestFn, b?: TestFn): void
+  test.skip(condition?: boolean, reason?: string): void
+  test.use(options: UseOptions): void
+
+# Types the frozen exports use
+
+class ControlAssertions  [src/sdk/expect.ts, not exported]
+  readonly not: ControlAssertions
+  toBeChecked(o?: ExpectOptions): Promise<void>
+  toBeEditable(o?: ExpectOptions): Promise<void>
+  toBeEmpty(o?: ExpectOptions): Promise<void>
+  toBeReadOnly(o?: ExpectOptions): Promise<void>
+  toBeVisible(o?: ExpectOptions): Promise<void>
+  toContainValue(v: string, o?: ExpectOptions): Promise<void>
+  toHaveLabel(v: Text, o?: ExpectOptions): Promise<void>
+  toHaveValue(v: Text, o?: ExpectOptions): Promise<void>
+
+class GridAssertions  [src/sdk/expect.ts, not exported]
+  readonly not: GridAssertions
+  toBeVisible(o?: ExpectOptions): Promise<void>
+  toContainText(v: Text, o?: ExpectOptions & { rows?: { from: number; to: number; }; }): Promise<void>
+  toHaveRowCount(n: number, o?: ExpectOptions): Promise<void>
+
+class SessionAssertions  [src/sdk/expect.ts, not exported]
+  readonly not: SessionAssertions
+  toBeOnScreen(want: { program?: string; screen?: string; }, o?: ExpectOptions): Promise<void>
+  toContainText(v: Text, o?: ExpectOptions): Promise<void>
+  toHaveTitle(v: Text, o?: ExpectOptions): Promise<void>
+  toHaveTransaction(t: string, o?: ExpectOptions): Promise<void>
+
+class StatusAssertions  [src/sdk/expect.ts, not exported]
+  capture(re: RegExp, o?: ExpectOptions): Promise<string>
+  readonly not: StatusAssertions
+  toBeEmpty(o?: ExpectOptions): Promise<void>
+  toBeError(o?: ExpectOptions): Promise<void>
+  toBeSuccess(o?: ExpectOptions): Promise<void>
+  toContainText(v: string, o?: ExpectOptions): Promise<void>
+  toHaveText(v: Text, o?: ExpectOptions): Promise<void>
+  toHaveType(t: "A" | "E" | "I" | "S" | "W", o?: ExpectOptions): Promise<void>
+
+class ValueAssertions  [src/sdk/expect.ts, not exported]
+  readonly not: ValueAssertions
+  toBe(want: unknown): void
+  toBeGreaterThan(n: number): void
+  toBeLessThan(n: number): void
+  toBeTruthy(): void
+  toContain(want: string): void
+  toEqual(want: unknown): void
+  toMatch(re: RegExp): void
+
+interface RowsFound  [src/sdk/locators.ts, not exported]
+  complete: boolean
+  found: boolean
+  loaded?: false
+  read: number
+  rows: number[]
+  total?: number
+
+type Text = RegExp | string  [src/sdk/expect.ts, not exported]
+
+type TraceMode = "always" | "off" | "on-failure"  [src/runner/config.ts, not exported]
+
+# .saptest.json (sap-gui-test/1)
+
+format: "sap-gui-test/1"
+name: string, not empty
+description?: string
+recorded: object
+recorded.at: string
+recorded.by?: string
+recorded.surface: string
+recorded.method?: string
+recorded.system?: string
+recorded.client?: string
+recorded.actor?: "person" | "agent"
+recorded.incomplete?: boolean
+start: object
+start.transaction?: string
+start.program?: string
+start.screen?: string
+start.title?: string
+variables: object of any keys matching ^[A-Za-z_][A-Za-z0-9_]*$
+variables.<key>: object
+variables.<key>.value: string
+variables.<key>.description?: string
+variables.<key>.secret?: boolean
+steps: array
+steps[]: object
+steps[].action?: object of any keys
+steps[].action?.<key>: any
+steps[].target?: object
+steps[].target?.id: string
+steps[].target?.type?: string
+steps[].target?.label?: string
+steps[].target?.handle?: string
+steps[].target?.ui5?: string
+steps[].target?.popup?: string
+steps[].risk?: string
+steps[].note?: string
+steps[].group?: string
+steps[].on?: object
+steps[].on?.transaction?: string
+steps[].on?.program?: string
+steps[].on?.screen?: string
+steps[].on?.title?: string
+steps[].on?.popup?: string
+steps[].on?.message?: boolean
+steps[].after?: object
+steps[].after?.transaction?: string
+steps[].after?.program?: string
+steps[].after?.screen?: string
+steps[].after?.title?: string
+steps[].after?.popup?: string
+steps[].after?.status?: object
+steps[].after?.status?.type?: string
+steps[].after?.status?.text: string
+steps[].expect?: array
+steps[].expect?[]: object
+steps[].expect?[].check: "status" | "field" | "title" | "transaction" | "text" | "visible" | "editable" | "checked" | "statusType" | "cell"
+steps[].expect?[].id?: string
+steps[].expect?[].row?: object of any keys
+steps[].expect?[].row?.<key>: string
+steps[].expect?[].col?: string
+steps[].expect?[].label?: string
+steps[].expect?[].type?: string
+steps[].expect?[].op: "equals" | "contains" | "matches"
+steps[].expect?[].value: string
+steps[].expect?[].handle?: string
+steps[].expect?[].ui5?: string
+steps[].expect?[].popup?: string
+steps[].capture?: array
+steps[].capture?[]: object
+steps[].capture?[].var: string, matching ^[A-Za-z_][A-Za-z0-9_]*$
+steps[].capture?[].from: "status" | "field" | "title"
+steps[].capture?[].id?: string
+steps[].capture?[].label?: string
+steps[].capture?[].pattern?: string
+steps[].capture?[].handle?: string
+steps[].capture?[].ui5?: string
+steps[].capture?[].popup?: string
+steps[].ms?: number, >= 0
+steps[].at?: string
+steps[].screen?: string
+steps[].shot?: string
+steps[].shotMask?: string
+steps[].code?: string
+steps[].observed?: boolean
+steps[].wrote?: "observed"
+steps[].prefilled?: boolean
+steps[].unmapped?: string
+steps[].row?: object
+steps[].row?.table: string, not empty
+steps[].row?.key: object of any keys
+steps[].row?.key.<key>: string
+proposed?: array
+proposed?[]: object
+proposed?[].step: integer, >= 1
+proposed?[].expect?: object
+proposed?[].expect?.check: "status" | "field" | "title" | "transaction" | "text" | "visible" | "editable" | "checked" | "statusType" | "cell"
+proposed?[].expect?.id?: string
+proposed?[].expect?.row?: object of any keys
+proposed?[].expect?.row?.<key>: string
+proposed?[].expect?.col?: string
+proposed?[].expect?.label?: string
+proposed?[].expect?.type?: string
+proposed?[].expect?.op: "equals" | "contains" | "matches"
+proposed?[].expect?.value: string
+proposed?[].expect?.handle?: string
+proposed?[].expect?.ui5?: string
+proposed?[].expect?.popup?: string
+proposed?[].capture?: object
+proposed?[].capture?.var: string, matching ^[A-Za-z_][A-Za-z0-9_]*$
+proposed?[].capture?.from: "status" | "field" | "title"
+proposed?[].capture?.id?: string
+proposed?[].capture?.label?: string
+proposed?[].capture?.pattern?: string
+proposed?[].capture?.handle?: string
+proposed?[].capture?.ui5?: string
+proposed?[].capture?.popup?: string
+proposed?[].value?: string
+
+# .sap.lock.json (sap-gui-lock/1)
+
+next to its test: orders.sap.ts -> orders.sap.lock.json
+format: "sap-gui-lock/1"
+tests: object of any keys
+tests.<key>: object
+tests.<key>.verified: object
+tests.<key>.verified.at: string
+tests.<key>.verified.system?: string
+tests.<key>.verified.client?: string
+tests.<key>.verified.surface: string
+tests.<key>.verified.runs: integer, >= 0
+tests.<key>.verified.lastPass: string
+tests.<key>.steps: array
+tests.<key>.steps[]: object
+tests.<key>.steps[].step: string
+tests.<key>.steps[].ordinal: integer, > 0
+tests.<key>.steps[].paths: array
+tests.<key>.steps[].paths[]: array
+tests.<key>.steps[].paths[][]: object
+tests.<key>.steps[].paths[][].action: object of any keys
+tests.<key>.steps[].paths[][].action.<key>: any
+tests.<key>.steps[].paths[][].target?: object
+tests.<key>.steps[].paths[][].target?.id: string
+tests.<key>.steps[].paths[][].target?.handle?: string
+tests.<key>.steps[].paths[][].target?.type?: string
+tests.<key>.steps[].paths[][].target?.label?: string
+tests.<key>.steps[].paths[][].risk?: string
+tests.<key>.steps[].paths[][].on?: object
+tests.<key>.steps[].paths[][].on?.transaction?: string
+tests.<key>.steps[].paths[][].on?.program?: string
+tests.<key>.steps[].paths[][].on?.screen?: string
+tests.<key>.steps[].paths[][].on?.title?: string
+tests.<key>.steps[].paths[][].on?.popup?: string
+tests.<key>.steps[].paths[][].after: object
+tests.<key>.steps[].paths[][].after.transaction?: string
+tests.<key>.steps[].paths[][].after.program?: string
+tests.<key>.steps[].paths[][].after.screen?: string
+tests.<key>.steps[].paths[][].after.title?: string
+tests.<key>.steps[].paths[][].after.popup?: string
+tests.<key>.steps[].paths[][].after.status?: object
+tests.<key>.steps[].paths[][].after.status?.type?: string
+tests.<key>.steps[].paths[][].after.status?.text: string
+tests.<key>.steps[].repairs?: array
+tests.<key>.steps[].repairs?[]: object
+tests.<key>.steps[].repairs?[].index: integer, >= 0
+tests.<key>.steps[].repairs?[].on: string
+tests.<key>.steps[].repairs?[].place: "before" | "instead" | "after"
+tests.<key>.steps[].repairs?[].actions: array, at least 1
+tests.<key>.steps[].repairs?[].actions[]: object of any keys
+tests.<key>.steps[].repairs?[].actions[].<key>: any
+tests.<key>.steps[].repairs?[].why: string
+tests.<key>.steps[].repairs?[].at: string
+
+# sap.config
+
+looked for at and above the working folder: sap.config.ts, sap.config.mjs, sap.config.js, sap.config.json
+defaults: testDir ., testMatch /^(?:.*\/)?[^/]*\.sap\.(?:ts|js|mjs)$/, timeout 60000, expectTimeout 5000, retries 0, reporter list, outputDir sap-results, use {}, projects []

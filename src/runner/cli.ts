@@ -113,6 +113,7 @@ export interface TestCommandOptions {
   state?: string;
 }
 
+/** @experimental */
 export async function testCommand(argv: string[], o: TestCommandOptions = {}): Promise<number> {
   const args = parseTestArgs(argv);
   if (!o.surfaces) {

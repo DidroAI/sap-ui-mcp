@@ -20,7 +20,10 @@ import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
 import type { RunResult, Status, TestResult } from "./run.js";
 
-/** Writes a trace's HTML page next to it and returns its path, or undefined when it cannot. `failure`: the test's error and drift, shown on the page. */
+/**
+ * Writes a trace's HTML page next to it and returns its path, or undefined when it cannot. `failure`: the test's error and drift, shown on the page.
+ * @experimental
+ */
 export type TraceHtml = (tracePath: string, failure?: TraceFailure) => Promise<string | undefined>;
 
 export interface ReportContext {
@@ -29,6 +32,7 @@ export interface ReportContext {
   traceHtml?: TraceHtml;
 }
 
+/** @experimental */
 export interface Reporter {
   onTestEnd?(r: TestResult): void;
   /** Returns the files it wrote. */
@@ -48,6 +52,7 @@ export const preparedText = (t: Pick<TestResult, "prepared">): string => `PREPAR
 /** Was the test not run because a PREPARED test before it left its screen for the person (its chain's, or its session's)? */
 const heldBack = (t: TestResult): boolean => t.status === "skipped" && / is PREPARED\b/.test(t.reason ?? "");
 
+/** @experimental */
 export function listLine(r: TestResult): string {
   return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${r.status === "prepared" ? ` PREPARED: stopped before a write (writes off); left to the person: ${r.prepared}` : ""}${r.reason ? ` (${r.reason})` : ""}${lockNote(r)}`;
 }
@@ -60,7 +65,10 @@ function lockNote(r: TestResult): string {
   return said.length ? ` [${said.join(", ")}]` : "";
 }
 
-/** The drift a test failed on, in two lines: where, and the lock. */
+/**
+ * The drift a test failed on, in two lines: where, and the lock.
+ * @experimental
+ */
 export function driftLines(r: TestResult): string[] {
   const d = r.drift;
   if (!d) return [];
@@ -129,7 +137,10 @@ function fromFileUrl(href: string, windows: boolean): string {
   }
 }
 
-/** The failures, numbered, then the counts. */
+/**
+ * The failures, numbered, then the counts.
+ * @experimental
+ */
 export function listSummary(run: RunResult): string {
   const out: string[] = [];
   // A PREPARED test is listed too: not a pass, and the person has a write to do on the screen it left.
@@ -154,6 +165,7 @@ export function listSummary(run: RunResult): string {
 /**
  * JUnit XML: one suite per file, one case per test (and project). A flaky test passes, with a note. A PREPARED test is
  * a failure, so CI never reads it as a pass; skipped, with the reason, when the run was asked to stop at the write.
+ * @experimental
  */
 export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.prepared > 0): string {
   const files = [...new Set(run.tests.map((t) => t.file))];
@@ -180,6 +192,7 @@ export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.pre
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="sap-ui-automation test" tests="${total}" failures="${run.stats.failed + (untilWrite ? 0 : run.stats.prepared)}" skipped="${run.stats.skipped + (untilWrite ? run.stats.prepared : 0)}" time="${(run.ms / 1000).toFixed(3)}">\n${suites.join("\n")}\n</testsuites>\n`;
 }
 
+/** @experimental */
 export function jsonReport(run: RunResult): string {
   const { config, ...rest } = run;
   return `${JSON.stringify({ rootDir: config.rootDir, config: config.file, outputDir: config.outputDir, ...rest }, null, 2)}\n`;
@@ -206,7 +219,10 @@ export function traceFailure(t: TestResult): TraceFailure | undefined {
   return { status: t.status, text: [t.status === "prepared" ? preparedText(t) : t.error.message, ...driftLines(t)].join("\n"), ...(t.errorContext ? { errorContext: t.errorContext } : {}) };
 }
 
-/** One page: counts, then a row per test with status, duration, error and trace link. `links` maps a trace to the page to link. */
+/**
+ * One page: counts, then a row per test with status, duration, error and trace link. `links` maps a trace to the page to link.
+ * @experimental
+ */
 export function htmlReport(run: RunResult, at: string, links: Map<string, string>): string {
   const href = (p: string) => relative(dirname(at), p).split(sep).map(encodeURIComponent).join("/");
   const rows = run.tests.map((t) => {
@@ -246,7 +262,10 @@ async function write(path: string, text: string): Promise<string> {
   return path;
 }
 
-/** The reporters a config names. */
+/**
+ * The reporters a config names.
+ * @experimental
+ */
 export function reporters(config: ResolvedConfig, ctx: ReportContext = {}): Reporter[] {
   const print = ctx.print ?? ((l: string) => console.log(l));
   // SAP_MASK_FIELDS: errors, captured outputs and screens quoted in a report hide the listed values (core/mask.ts).
