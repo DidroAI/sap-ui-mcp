@@ -12,19 +12,20 @@
  *   sap-ui-automation extension  unpacks and pairs the Chrome extension (src/cli/extension.ts)
  *   sap-ui-automation diag-router  the shared DIAG router: status, start, stop, run (src/cli/diag-router.ts)
  */
+import { homedir } from "node:os";
 import { disconnectChrome, extensionMode, noBrowser, openSapWindow, wantInspect } from "./browser/chrome.js";
 import { inspectStatus } from "./browser/inspect.js";
 import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { DIAG_ROUTER_HELP, diagRouterCommand } from "./cli/diag-router.js";
-import { doctorAndClose } from "./cli/doctor.js";
+import { doctorAndClose, setupSkillDirs } from "./cli/doctor.js";
 import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
 import { init } from "./cli/init.js";
 import { AGENT_IDS } from "./cli/agents.js";
-import { setupCommand } from "./cli/setup.js";
+import { onPath, setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
-import { installSkills, skillTargetsOf } from "./cli/skills.js";
+import { installSkills, skillDrift, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
@@ -183,7 +184,8 @@ async function main(argv: string[]): Promise<number> {
             ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorAndClose(surfaces, SERVER_VERSION, disconnectChrome, process.platform, { env });
+    const skills = skillDrift(setupSkillDirs(env, process.platform, homedir(), (c) => onPath(c, process.platform), process.cwd()));
+    const report = await doctorAndClose(surfaces, SERVER_VERSION, disconnectChrome, process.platform, { env, skills });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }

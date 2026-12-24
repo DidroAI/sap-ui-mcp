@@ -48,7 +48,8 @@ export function oldCodexEntries(text: string): string[] {
 }
 
 
-function onPath(cmd: string, platform: NodeJS.Platform): boolean {
+/** Whether a command is on PATH (where on Windows, which elsewhere). */
+export function onPath(cmd: string, platform: NodeJS.Platform): boolean {
   const r = spawnSync(platform === "win32" ? "where" : "which", [cmd], { encoding: "utf8" });
   return r.status === 0 && !!r.stdout.trim();
 }

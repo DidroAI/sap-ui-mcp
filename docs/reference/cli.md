@@ -100,7 +100,9 @@ for skills, but with both parts:
 
 - the MCP server, as `sap-ui-automation`, in each agent's MCP config;
 - the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`, in each
-  agent's skills folder, so the agent uses one when a task matches it.
+  agent's skills folder, so the agent uses one when a task matches it. Run
+  again after an update, it replaces the copies it installed with this
+  version's (`doctor` says when they differ).
 
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
@@ -256,7 +258,11 @@ sap-ui-automation doctor [--extension]
 
 Checks what the server can reach on this machine: one block per area, one
 line per check (`✓` passed, `✗` failed, `–` not checked), and under a failed
-check its fix after `→`. Then the `Route` block (the SAP window, your Chrome
+check its fix after `→`. When a copy of the skills in a folder `setup` writes
+is not this version's (an older version, or edited), a `Skills` block names
+it, with the step: `setup` replaces the copies it installed, and leaves a
+folder it did not install (delete it first). It never changes the exit code
+or the last line. Then the `Route` block (the SAP window, your Chrome
 over CDP, the extension, SAP GUI scripting): one read of the current SAP
 screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
