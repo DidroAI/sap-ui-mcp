@@ -379,7 +379,13 @@ other call runs in between. It ends before the next action when:
   does not end the batch when SAP shows no message and no new popup after
   it and stays on the same screen: its line says `(SAP showed no message, so the batch went on)`. Save,
   Post, Ctrl+S and other writes named by their words, id or handler always
-  end it.
+  end it;
+- SAP's message after a step says it saved (posted, saved, created,
+  changed...), whatever the guard rated the step: the Enter that accepts a
+  Save's warning posts. Its line keeps the message (`1. key 0 (SAP said
+  "S: Document 100000104 was posted ...")`), and no later step runs. Any
+  other new success or information message is kept on its step's line
+  too, and the batch goes on.
 
 `expect` lets the batch go on through what it names: `{"screen":"4001"}`,
 `{"popup":true}`, `{"status":"W"}`. None of these end the batch after its

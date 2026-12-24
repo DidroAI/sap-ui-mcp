@@ -32,7 +32,7 @@ import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
-import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
+import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled, savedMessage } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
 
 /** @experimental */
@@ -838,6 +838,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (byHand) r.warnings.push("done by hand before this run: not sent, judged where it led");
         if (runs) {
           const a0 = Date.now();
+          const prior = screen.status;
           await guarded(driver, policy, action, undefined, step, onWrite, fresh).catch((e) => {
             // Not opened (unsaved input, a refusal): the page is still the user's, and is not left either.
             if (fresh) stays = true;
@@ -846,6 +847,9 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
           screen = await readNow();
+          // Rated no write, and SAP's answer says it saved (the Enter that acknowledges a Save's warning posts): it may
+          // have written all the same (SAP-256).
+          if (savedMessage(prior, screen.status)) onWrite();
         }
         phase = "landing";
         if (fresh) ready(screen);
@@ -877,10 +881,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             );
             break;
           }
+          const prior = screen.status;
           await guarded(driver, policy, d.action, undefined, undefined, onWrite);
           typed = false;
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
           screen = await readNow();
+          if (savedMessage(prior, screen.status)) onWrite();
           const after = await undamaged(driver, screen, action.timeout, options.pollMs);
           if (!after) {
             r.failures.push(damagedText(r));

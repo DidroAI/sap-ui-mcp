@@ -1635,6 +1635,25 @@ export function dropsSave(text: string | undefined): boolean {
   return DROPS_SAVE_RE.test(clean(text));
 }
 
+/** Words of a message that says SAP saved: posted, saved, created, changed, deleted... (en, de, fr, es). */
+const SAVED_RE =
+  /(?<![\p{L}\p{N}])(?:posted|saved|created|changed|deleted|booked|parked|released|reversed|stored|changes\s+(?:have\s+been\s+|were\s+)?made|gebucht|gesichert|gespeichert|angelegt|geändert|gelöscht|vorerfasst|freigegeben|storniert|comptabilisée?s?|sauvegardée?s?|enregistrée?s?|créée?s?|modifiée?s?|supprimée?s?|contabilizad[oa]s?|grabad[oa]s?|guardad[oa]s?|cread[oa]s?|modificad[oa]s?|borrad[oa]s?|eliminad[oa]s?|registrad[oa]s?)(?![\p{L}\p{N}])/iu;
+/** ...and of one that says nothing was saved, or not yet ("No changes were made", "is being created", "can be posted"), or asks. */
+const NOT_SAVED_RE =
+  /(?<![\p{L}\p{N}])(?:not|no(?![.:]|\s*\d)|nothing|none|never|cannot|can't|unable|being|will|would|could|can|may|must|should|to\s+be|nicht|nichts|kein(?:e|en|er|es)?|wird|werden|würde|kann|können|soll|muss|pas|rien|aucun(?:e)?|jamais|sera|seront|serait|peut|doit|en\s+cours|ningún|ninguna|ninguno|nada|nunca|será|serán|sería|puede|debe)(?![\p{L}\p{N}])|\?/iu;
+
+/**
+ * Does SAP's message say it saved: a document posted, an order saved, a material created ("Document 100000105 was
+ * posted in company code 1000", "Beleg … wurde gebucht", "Pièce … comptabilisée")? A success, an information or a
+ * Fiori toast (no type), never an error or a warning; not when it says nothing was saved or not yet. SAP-256: an Enter
+ * that acknowledged a Save's warning posted, and the guard rates such an Enter no write.
+ */
+export function saysSaved(status: { type?: string | undefined; text: string } | undefined): boolean {
+  if (!status || (status.type && !/^[SI]$/i.test(status.type))) return false;
+  const t = clean(status.text);
+  return SAVED_RE.test(t) && !NOT_SAVED_RE.test(t);
+}
+
 /**
  * What an answer to a log-off question writes besides logging off: what its own words write ("Save", "Save and Log
  * Off"), else, for an answer that agrees, what the question asks to write ("Save the changes before you log off?").

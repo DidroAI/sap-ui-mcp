@@ -40,7 +40,7 @@ import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/exten
 import { ActionError, AppsListed, type Assessment, type Driver, type LookOptions, messageOf, NotAsRecalled, type Recalled, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
-import { parseScreen, stillWorking } from "./record/screen.js";
+import { parseScreen, savedMessage, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
 import { MASKED, type Masker, maskResult, setMasker, SHOT_LIMIT, useMasker } from "./core/mask.js";
 import { withRowTitles } from "./core/row-titles.js";
@@ -1342,9 +1342,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const first = await d.look({ compact: true });
     const sent = submits(action, d.stayedInPage?.() === true);
-    // A report's list the action led to, whole (reportRows): not after a write, nor when the screen is the one judged,
-    // nor when the action's own note says its step may not be over.
-    const led = sent && risk !== undefined && risk !== "commit" && judged !== "" && !mayGoOn(note) && !samePlace(parseScreen(judged), parseScreen(first));
+    // A report's list the action led to, whole (reportRows): not after a write, nor after a step SAP says saved (its read
+    // could hide that message, SAP-256), nor when the screen is the one judged, nor when the action's own note says its
+    // step may not be over.
+    const [was, now] = judged === "" ? [undefined, undefined] : [parseScreen(judged), parseScreen(first)];
+    const led = sent && risk !== undefined && risk !== "commit" && !!was && !!now && !mayGoOn(note) && !samePlace(was, now) && !savedMessage(was.status, now.status);
     // `v`: the screen the answer is of, which is another one when a read of the list's rows failed and left it scrolled.
     const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole), view, sent));
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;

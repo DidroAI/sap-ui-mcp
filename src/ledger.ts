@@ -35,7 +35,7 @@ import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
 import { asJudged, isCommandField, originOf, type Policy, policyFromEnv, writesOn, type WriteMode } from "./core/guard.js";
 import { type Action, type Assessment, type AssessOptions, type Driver, messageOf, type SessionInfo } from "./core/types.js";
-import { parseScreen } from "./record/screen.js";
+import { parseScreen, savedMessage } from "./record/screen.js";
 
 /** "person": a step a person did while a person recording ran (record/recorder.ts `watch`). */
 export type LedgerVia = "mcp" | "replay" | "sdk" | "person";
@@ -64,6 +64,8 @@ export interface LedgerEntry {
   risk?: string;
   /** It changed or deleted a draft on the server, which the guard ran as no write (Assessment `changesDraft`): it may write. */
   draft?: true;
+  /** Rated no write, and SAP answered it with a new message that says it saved (record/screen.ts savedMessage): it may have written. */
+  saved?: true;
   /** What the driver said it did, why it failed, or why the guard refused. */
   note?: string;
   /** SAP's status bar after the action. */
@@ -298,14 +300,22 @@ export class Ledger {
     const inside = new AsyncLocalStorage<true>();
     // The rated action as sent and as the server acts on it (asJudged: a near id resolved, an app title's intent).
     let rated: { keys: string[]; risk: string; draft: boolean } | undefined;
-    let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; info: SessionInfo; timer: ReturnType<typeof setTimeout> } | undefined;
+    // `prior`: the status bar of the screen the action found, for the message SAP answers it with (savedMessage).
+    let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; info: SessionInfo; timer: ReturnType<typeof setTimeout>; prior: LedgerEntry["status"] } | undefined;
+    /** The last whole screen read: the one the next action finds. Parsed only when an action is sent. */
+    let lastWhole: string | undefined;
+    const statusOf = (view: string | undefined): LedgerEntry["status"] => {
+      const s = view === undefined ? undefined : parseScreen(view).status;
+      return s?.text ? { ...(s.type ? { type: s.type } : {}), text: s.text } : undefined;
+    };
     const flush = (status?: LedgerEntry["status"]) => {
       if (!pending) return;
       clearTimeout(pending.timer);
       unwritten.delete(flush);
-      const { entry, info } = pending;
+      const { entry, info, prior } = pending;
       pending = undefined;
-      this.write(status ? { ...entry, status } : entry, false, this.via, this.now(), info);
+      const saved = entry.risk !== "commit" && savedMessage(prior, status) !== undefined;
+      this.write(status ? { ...entry, status, ...(saved ? { saved: true as const } : {}) } : entry, false, this.via, this.now(), info);
     };
     // The options go on: the driver judges for the write setting the caller asked (none: as off).
     d.assess = async (action: Action, options?: AssessOptions): Promise<Assessment> => {
@@ -322,6 +332,7 @@ export class Ledger {
       const t0 = Date.now();
       // The session as the action found it: its system says the entry's write setting.
       const info = { ...d.info };
+      const prior = statusOf(lastWhole);
       const base = { ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(judged?.draft ? { draft: true as const } : {}) };
       // From here SAP has it: written at the exit if the process ends before SAP answers, with the time it was sent.
       const at = this.now();
@@ -333,7 +344,7 @@ export class Ledger {
       try {
         const note = await inside.run(true, () => act(action));
         unwritten.delete(sent);
-        pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, info, timer: setTimeout(() => flush(), 2000) };
+        pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, info, timer: setTimeout(() => flush(), 2000), prior };
         pending.timer.unref?.();
         untilWritten(flush);
         return note;
@@ -345,10 +356,9 @@ export class Ledger {
     };
     d.look = async (options) => {
       const view = await look(options);
-      if (pending) {
-        const s = parseScreen(view).status;
-        flush(s?.text ? { ...(s.type ? { type: s.type } : {}), text: s.text } : undefined);
-      }
+      if (pending) flush(statusOf(view));
+      // The screen the next action finds: a read of one control or of its rows is no screen to compare with.
+      if (options?.id === undefined) lastWhole = view;
       return view;
     };
     d.close = async () => {
@@ -404,12 +414,13 @@ export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--wri
 
 /**
  * An action that may have written: it ran, failed (a failure may come after SAP saved) or got no answer before the
- * process ended (sent), and the guard rated it "commit", or it changed a draft on the server (`draft`), or nobody
+ * process ended (sent), and the guard rated it "commit", or it changed a draft on the server (`draft`), or SAP's
+ * message after it says it saved (`saved`: the Enter that acknowledges a Save's warning posts, SAP-256), or nobody
  * rated it (a step the server sent itself, a person's step), so the ledger cannot tell. A person's step is rated as an
  * agent's would be: a Save done by hand is kept, a tree folder opened by hand is not.
  */
-export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft">): boolean {
-  return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.risk === undefined);
+export function mayHaveWritten(e: Pick<LedgerEntry, "outcome" | "risk" | "draft" | "saved">): boolean {
+  return e.outcome !== "refused" && (e.risk === "commit" || e.draft === true || e.saved === true || e.risk === undefined);
 }
 
 /** One entry as a line a person reads. */
@@ -426,7 +437,7 @@ export function ledgerLine(e: LedgerEntry): string {
   const where = [e.system ? `${e.system}${e.client ? `/${e.client}` : ""}` : e.origin, e.transaction].filter(Boolean).join(" ");
   // An OData read has no status bar: SAP's answer is its note ("200 OK").
   const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : a.do === "odata" && e.note ? `→ ${e.note}` : "") : `→ ${e.note ?? ""}`;
-  const rating = e.risk === "commit" || e.draft === true ? " (may write)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
+  const rating = e.risk === "commit" || e.draft === true ? " (may write)" : e.saved ? " (SAP says saved)" : e.risk === undefined && e.outcome !== "refused" ? " (not rated)" : "";
   return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${rating}`, tail, `· ${e.agent ?? e.via}${e.write ? `, writes ${e.write}` : ""}`].filter(Boolean).join("  ");
 }
 

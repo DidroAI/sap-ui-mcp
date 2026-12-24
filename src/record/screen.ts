@@ -23,6 +23,7 @@ import { resolveWda, wdaHandles } from "../webdynpro/ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
 import { locateFiori, readFiori } from "./fiori-screen.js";
 import { endsWithId, isTableCell, lastSegment, parentId, tailHandle } from "../core/ids.js";
+import { saysSaved } from "../core/words.js";
 
 export interface ScreenRef {
   /** Transaction code, or on Fiori the app's intent. */
@@ -38,6 +39,29 @@ export interface StatusMessage {
   /** S success, I information, W warning, E error, A abort; absent when the view does not say. */
   type?: string;
   text: string;
+}
+
+/** "S: Document 100000105 was posted" as SAP's message reads in an answer (a Fiori toast has no type). */
+export const statusText = (m: StatusMessage): string => `${m.type ? `${m.type}: ` : ""}${m.text}`;
+
+/**
+ * SAP's answer to a step, when it is a success or information message (or a Fiori toast) that was not there before
+ * the step: an error or a warning stops a batch anyway (batch.ts stopAfter), and the same message as before is not
+ * this step's. SAP-256: an Enter's "S: Document … was posted" was lost under the next step's message.
+ */
+export function newMessage(before: StatusMessage | undefined, after: StatusMessage | undefined): StatusMessage | undefined {
+  if (!after?.text || (after.type && !/^[SI]$/i.test(after.type))) return undefined;
+  return before && before.text === after.text && (before.type ?? "") === (after.type ?? "") ? undefined : after;
+}
+
+/**
+ * That message, when it says SAP saved (core/words.ts saysSaved): the step may have written, whatever the guard rated
+ * it (the Enter that acknowledges a Save's warning posts). The batch stops there, and the ledger, the SDK's
+ * `mayHaveWritten` and a replay count it as a write (SAP-256).
+ */
+export function savedMessage(before: StatusMessage | undefined, after: StatusMessage | undefined): StatusMessage | undefined {
+  const m = newMessage(before, after);
+  return m && saysSaved(m) ? m : undefined;
 }
 
 export interface Control {

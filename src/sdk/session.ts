@@ -32,7 +32,7 @@ import { type Action, ActionError, type Assessment, type Driver, type SessionInf
 import { isStartScreen } from "../core/words.js";
 import { Recorder } from "../record/recorder.js";
 import { cancelPopup, detour, popupOf } from "../record/replay.js";
-import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
+import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
@@ -356,12 +356,18 @@ export class Sap {
    */
   readonly history: Done[] = [];
   /**
-   * The first action this session sent to SAP that may write (the guard rated it a commit, or it changed a draft, and let it run), as
-   * text; undefined while none was sent. The test runner does not retry an attempt that may have written: a
-   * second run would save a second document (runner/run.ts).
+   * The first action this session sent to SAP that may write (the guard rated it a commit, or it changed a draft, and let it run,
+   * or SAP answered it with a message that says it saved), as text; undefined while none was sent. The test runner does not retry
+   * an attempt that may have written: a second run would save a second document (runner/run.ts).
    * @experimental
    */
   mayHaveWritten: string | undefined;
+  /**
+   * The last action sent that the guard rated no write, with the status bar of the screen it was judged on, while no screen
+   * was read after it: the next read says whether SAP's answer to it says it saved (`heard`). SAP-256: the Enter that
+   * acknowledges a Save's warning posts.
+   */
+  private unheard: { call: string; status: StatusMessage | undefined } | undefined;
   /**
    * The action sent to SAP and not answered yet, as text: a timeout cannot stop it, and SAP may still finish it.
    * @experimental
@@ -526,6 +532,7 @@ export class Sap {
       if (one !== undefined && hasRows(one)) return (await searchRows((f, t, c) => d.look({ compact: !options.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, options.query, Math.min(from, to), Math.max(from, to), options.cols, { position: async () => positionButton(await d.look({ compact: false })) })).text;
     }
     const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
+    if (!options.id) this.heard(parseScreen(v));
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true, read: !!(options.id && options.rows) } : {}) : v;
   }
 
@@ -537,8 +544,16 @@ export class Sap {
     await this.checkpoint();
     const d = await this.driver();
     const screen = await readSettled(() => d.look({ compact: false }), 15_000, this.pollMs);
+    this.heard(screen);
     this.verifier?.observedScreen(screen);
     return screen;
+  }
+
+  /** A screen read after `unheard`: SAP's answer to it, when SAP is done with it. A message that says it saved makes it `mayHaveWritten`. */
+  private heard(screen: ParsedScreen): void {
+    if (!this.unheard || stillWorking(screen.text)) return;
+    if (savedMessage(this.unheard.status, screen.status)) this.mayHaveWritten ??= this.unheard.call;
+    this.unheard = undefined;
   }
 
   /** A PNG of the session's window or tab. */
@@ -663,6 +678,7 @@ export class Sap {
     if (rated) {
       if (stillWorking(judged)) throw new ActionError(`SAP began working again after ${actionText(action)} was rated, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
       if (lostAnswer(judged)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
+      this.heard(parseScreen(judged));
     } else {
       let view = judged;
       const waited = stillWorking(view);
@@ -676,6 +692,7 @@ export class Sap {
       // That step may have led to another transaction or logon.
       if (waited) info = await driver.refresh();
       judged = view;
+      this.heard(parseScreen(judged));
     }
     this.driverInfo = info;
     // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
@@ -778,6 +795,12 @@ export class Sap {
     // A Fiori handle the test wrote stays in the recording as written (`named`); the whole id is the step's target.
     const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run, assessment.named ? action.id : undefined) : await run();
     const seen = this.recorder?.last;
+    // Rated no write: SAP's answer may still say it saved (the Enter that acknowledges a Save's warning posts). The trace's
+    // read after the act says it now; without a trace, the next read does (`heard`), at the latest close().
+    if (assessment.risk !== "commit" && !assessment.changesDraft) {
+      this.unheard = { call: sentText(action), status: parseScreen(judged).status };
+      if (seen?.after) this.heard(seen.after);
+    }
     const ms = Date.now() - t0;
     // A menu entry or a tree node can open a transaction no okcode named.
     const after = await driver.refresh().catch(() => undefined);
@@ -996,8 +1019,13 @@ export class Sap {
     return draftTest({ name, lines: this.code() });
   }
 
-  /** Ends the trace (if any) and lets the session go. SAP is not touched: the session stays open where it is. */
+  /**
+   * Ends the trace (if any) and lets the session go. SAP is not touched: the session stays open where it is. The screen is
+   * read once, without waiting, when the last action, rated no write, had no read after it: its answer may say it saved
+   * (`heard`).
+   */
   async close(): Promise<{ trace?: string }> {
+    if (this.unheard) await this.driver().then((d) => d.look({ compact: true })).then((v) => this.heard(parseScreen(v)), () => {});
     let trace: string | undefined;
     if (this.recorder?.recording) trace = (await this.recorder.stop().catch(() => undefined))?.path;
     await this.registry.closeAll();
