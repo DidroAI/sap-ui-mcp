@@ -29,7 +29,8 @@ import { addToGoose, addToJson, type Edit, type EnvEdit, gooseCommand, jsonComma
 import { type Choice, multiSelect } from "./prompt.js";
 import { policyFromEnv } from "../core/guard.js";
 import { chosenRoute, PAIR_STEP, type RouteState, routeBlock, type WriteMode, writeMode, writesBlock } from "./route.js";
-import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
+import { type FolderResult, type SkillState, setupSharedSkills, shippedAgents } from "./skills.js";
+import { type AgentsResult, installAgents } from "./subagents.js";
 import { type Style, style } from "./style.js";
 
 export { NAME, OLD_NAMES };
@@ -732,12 +733,20 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       if (!a.skills || mcp.get(a.id)?.status === "failed") continue;
       skillDir.set(a.id, a.skills(ctx));
     }
-  const folders = skillDir.size ? setupSharedSkills([...new Set(skillDir.values())], { canonical, dryRun: dry, platform, root: opts.skillsRoot, link: opts.link }) : [];
+  // Claude Code gets the test agents as subagents only (SAP-45): not in its skills folder, so each is listed once.
+  const claudeSkills = skillDir.get("claude-code");
+  const folders = skillDir.size ? setupSharedSkills([...new Set(skillDir.values())], { canonical, dryRun: dry, platform, root: opts.skillsRoot, link: opts.link, subagents: claudeSkills ? [claudeSkills] : [] }) : [];
+  // Its folder may be the same place as another agent's (a link): the test agents are skills there, so not its subagents too.
+  const claudeFolder = folders.find((f) => f.dir === claudeSkills);
+  const sharedPlace = !!claudeFolder && shippedAgents(opts.skillsRoot).some((a) => (claudeFolder.states[a.name] ?? "left") !== "left");
+  // A file of the same name that is not ours stays.
+  const subagents = claudeSkills && !sharedPlace ? installAgents({ global: true, dryRun: dry, cwd: ctx.cwd, home, env, root: opts.skillsRoot, overwrite: "ours" }) : undefined;
+  const subagentsChanged = Object.values(subagents?.states ?? {}).some((st) => st === "created" || st === "updated");
 
   const rows: Row[] = agents.map((a) => {
     const dir = skillDir.get(a.id);
     const folder = dir ? folders.find((x) => x.dir === dir) : undefined;
-    const skillsChanged = !!folder && Object.values(folder.states).some((st) => st !== "unchanged" && st !== "left");
+    const skillsChanged = (!!folder && Object.values(folder.states).some((st) => st !== "unchanged" && st !== "left")) || (a.id === "claude-code" && subagentsChanged);
     return { agent: a, m: mcp.get(a.id), folder, skillsChanged };
   });
   for (const r of rows) if (r.m?.status === "added" || r.m?.status === "switched") changed++;
@@ -758,17 +767,17 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
     }
   }
 
-  const lines = opts.verbose ? detailLines(rows, helper, { command, withMcp, withSkills, dry, canonical, show, s }) : summaryLines(rows, folders, helper, { withMcp, withSkills, dry, canonical, show, s, extension: !!opts.extension, readOnly: !!opts.readOnly });
+  const lines = opts.verbose ? detailLines(rows, helper, { command, withMcp, withSkills, dry, canonical, show, s, subagents }) : summaryLines(rows, folders, helper, { withMcp, withSkills, dry, canonical, show, s, subagents, extension: !!opts.extension, readOnly: !!opts.readOnly });
   if (!agents.length)
     lines.push(
       `No agent found. Name one: npx -y ${PACKAGE} setup --agent <id> (${AGENT_IDS.join(", ")}),`,
       `or add this command to your agent's MCP settings by hand: ${command.join(" ")}`,
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
-  lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars) }));
+  lines.push(...attentionLines(rows, folders, helper, { show, s, wanted: varsText(vars), subagents, sharedPlace: sharedPlace ? claudeSkills : undefined }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
-  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
+  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0) + (Object.keys(subagents?.errors ?? {}).length ? 1 : 0);
   const writesOn = opts.readOnly && withMcp ? rows.filter((r) => r.m && r.m.status !== "failed" && !isOff(r.m.write)).length : 0;
   return { lines, changed, failed, writesOn };
 }
@@ -780,6 +789,15 @@ interface Render {
   canonical: string;
   show: (p: string) => string;
   s: Style;
+  /** Claude Code's subagents, as set up; absent: none for it. */
+  subagents?: AgentsResult | undefined;
+}
+
+/** "subagents installed in ~/.claude/agents", as the skills are said; undefined when every one was left. */
+function subagentsText(r: AgentsResult | undefined, show: (p: string) => string, dry: boolean): string | undefined {
+  const states = Object.values(r?.states ?? {});
+  const word = states.includes("created") ? "installed" : states.includes("updated") ? "updated" : states.includes("unchanged") ? "up to date" : undefined;
+  return r && word ? `${dry && word !== "up to date" ? `would be ${word}` : word} in ${show(r.dir)}` : undefined;
 }
 
 /** --verbose: one line per agent, with its config file and skills folder. */
@@ -798,6 +816,8 @@ function detailLines(rows: Row[], helper: Helper, o: Render & { command: string[
         reported.add(folder.removed);
       }
     } else if (o.withSkills && !a.skills && m && m.status !== "failed") parts.push("it reads no skills from disk");
+    const sub = a.id === "claude-code" ? subagentsText(o.subagents, show, dry) : undefined;
+    if (sub) parts.push(`subagents ${sub}`);
     if (!parts.length) parts.push(`skipped (${skipReason(a, o)})`);
     const mark = m?.status === "failed" ? s.red("✗") : !m && !folder ? "–" : dry ? "•" : s.green("✓");
     lines.push(`${mark} ${a.name}: ${parts.join("; ")}.`, ...more);
@@ -874,6 +894,8 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
       lines.push(note(`${dry ? "Would remove" : "Removed"} the skills' old names (${names.join(", ")}) in ${plural(removed.length, "folder")}`));
     }
   }
+  const sub = subagentsText(o.subagents, show, dry);
+  if (sub) lines.push(note(`Subagents for Claude Code ${sub}`));
 
   if (helper?.status === "ok") lines.push(`${s.green("✓")} ${"Chrome helper".padEnd(LABEL)}  installed`);
   if (helper?.status === "would") lines.push(`• ${"Chrome helper".padEnd(LABEL)}  would be installed`);
@@ -882,7 +904,7 @@ function summaryLines(rows: Row[], folders: FolderResult[], helper: Helper, o: R
 }
 
 /** What the user has to do by hand: one entry per issue, the agents under it. */
-function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style; wanted: string }): string[] {
+function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o: { show: (p: string) => string; s: Style; wanted: string; subagents?: AgentsResult | undefined; sharedPlace?: string | undefined }): string[] {
   const { s, show } = o;
   const warn = s.yellow("!");
   const out: string[] = [];
@@ -915,6 +937,12 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
       return names.length ? [`${show(f.dir)}: ${names.join(", ")}`] : [];
     });
   if (left.length) item(warn, "Skills of the same name not from this package, left as they are:", left);
+  const mine = Object.entries(o.subagents?.states ?? {}).filter(([, x]) => x === "left").map(([k]) => `${k}.md`);
+  if (o.subagents && mine.length) item(warn, "Subagents of the same name not from this package, left as they are:", [`${show(o.subagents.dir)}: ${mine.join(", ")}`]);
+  const broken = Object.entries(o.subagents?.errors ?? {}).map(([k, why]) => `${k}.md: ${why}`);
+  if (o.subagents && broken.length) item(s.red("✗"), `Claude Code's subagents could not be written in ${show(o.subagents.dir)}: check that it is a folder you can write to, then run setup again.`, broken);
+  if (o.sharedPlace)
+    item(warn, `Claude Code's skills folder ${show(o.sharedPlace)} is the same place as another agent's, so it has the test agents as skills; they were not added as its subagents too. For the subagents (the planner with its read-only tool list), make ${show(o.sharedPlace)} a folder of its own, then run setup again.`, []);
   return out.length ? ["", s.bold("Needs your attention"), ...out] : [];
 }
 

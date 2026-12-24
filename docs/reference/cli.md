@@ -47,7 +47,7 @@ The following commands support project setup, testing, and interactive use:
 | Command | Does | Guide |
 | --- | --- | --- |
 | `init [--yes] [--force] [--dry-run]` | sets a project up: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients, `.gitignore` | [Writing tests](../guides/sdk-tests.md) |
-| `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
+| `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`); for Claude Code the test agents go to `.claude/agents` as subagents instead (`--global`: `~/.claude/agents`) | [CLI for coding agents](../guides/cli-for-agents.md), [Test agents](../guides/test-agents.md) |
 | `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--trace always\|on-failure\|off] [--list] [--update-locks] [--until-write] [--debug]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write`. `--debug` pauses before each action; `test --step <id>` takes one step of a run without a terminal | [Debugging a test](test-runner.md#debugging-a-test) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `trace summary\|steps\|step <n> <file> [--json]` | reads a trace as text: its summary, one line per step, or one step with its screen | [Trace viewer](../guides/trace-viewer.md) |
@@ -100,10 +100,15 @@ Sets up the coding agents on this machine, the way `npx skills add` does
 for skills, but with both parts:
 
 - the MCP server, as `sap-ui-automation`, in each agent's MCP config;
-- the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`, in each
-  agent's skills folder, so the agent uses one when a task matches it. Run
-  again after an update, it replaces the copies it installed with this
-  version's (`doctor` says when they differ).
+- the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring` and the
+  [test agents](../guides/test-agents.md) `sap-ui-test-planner`, `sap-ui-test-generator` and `sap-ui-test-healer`, in each
+  agent's skills folder, so the agent uses one when a task matches it;
+- for Claude Code, the test agents as subagents in `~/.claude/agents`
+  instead of skills, so each is listed once.
+
+Run again after an update, it replaces the copies it installed with this
+version's, the test agents' too (`doctor` says when a copy of the four
+skills differs).
 
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
@@ -226,7 +231,16 @@ the skills' old names (`sap-gui-drive`, `sap-gui-cli`) are removed only when
 they are this package's.
 
 For an agent setup does not know, `npx skills add DidroAI/sap-ui-mcp`
-installs the same skills.
+installs the same skills, without the test agents (`agents/<name>.md`).
+
+Claude Code's subagents are files, `~/.claude/agents/<name>.md`
+(`$CLAUDE_CONFIG_DIR/agents`), installed with its skills. Setup replaces a
+file only when it carries the line `# Shipped by sap-ui-automation` that
+this package writes; another file of the same name, or a link, is left as
+it is and named under "Needs your attention". When Claude Code's skills
+folder is the same place as another agent's (a link between them), the
+test agents are skills there, so setup does not add them as subagents too,
+and says so.
 
 ### What it never does
 

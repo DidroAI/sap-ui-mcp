@@ -9,6 +9,9 @@
  *   so --global skips it); the SKILL.md frontmatter becomes a rule's
  *   `description` with `alwaysApply: false`, so Cursor picks it by description.
  *
+ * The test agents (`agents/<name>.md`, SAP-45) go to Codex and Cursor as skills made from those files; Claude Code
+ * gets them as subagents only (src/cli/subagents.ts), so each is listed once.
+ *
  * It is idempotent: a file with the same content is left alone and reported unchanged.
  * A file that differs is replaced, unless `overwrite` is false (init without
  * --force): then it is kept, as the user may have edited it.
@@ -43,9 +46,12 @@ export function packageRoot(from: string = import.meta.url): string {
 
 export interface Skill {
   name: string;
+  /** Its folder; for a skill made from a test agent, the agent's file. */
   dir: string;
   /** Paths relative to `dir`, SKILL.md included. */
   files: string[];
+  /** A test agent's skill: its SKILL.md, made from `agents/<name>.md` (its only file). */
+  text?: string;
 }
 
 function walk(dir: string, base = dir): string[] {
@@ -65,6 +71,49 @@ export function shippedSkills(root: string = packageRoot()): Skill[] {
     .sort()
     .filter((n) => existsSync(join(dir, n, "SKILL.md")))
     .map((name) => ({ name, dir: join(dir, name), files: walk(join(dir, name)) }));
+}
+
+export interface ShippedAgent {
+  name: string;
+  path: string;
+}
+
+/** Every `agents/<name>.md` of the package (the test agents, as Claude Code subagents), by name. */
+export function shippedAgents(root: string = packageRoot()): ShippedAgent[] {
+  let files: string[];
+  try {
+    files = readdirSync(join(root, "agents"));
+  } catch {
+    return [];
+  }
+  return files
+    .filter((f) => f.endsWith(".md"))
+    .sort()
+    .map((f) => ({ name: f.slice(0, -3), path: join(root, "agents", f) }));
+}
+
+/** A subagent's file as a skill's SKILL.md: its name, description and text, without its tool list and marker line. */
+export function skillOfAgent(md: string): string {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(md);
+  if (!m) return md;
+  const front = (m[1] ?? "").split(/\r?\n/).filter((l) => /^(name|description):/.test(l));
+  return `---\n${front.join("\n")}\n---\n${md.slice(m[0].length)}`;
+}
+
+/** The test agents as skills, for every agent but Claude Code, which gets them as subagents only. */
+export function agentSkills(root: string = packageRoot()): Skill[] {
+  return shippedAgents(root).map((a) => ({ name: a.name, dir: a.path, files: ["SKILL.md"], text: skillOfAgent(readFileSync(a.path, "utf8")) }));
+}
+
+/** The skills an agent gets: the shipped ones, and the test agents' unless it takes them as subagents (Claude Code). */
+function skillsFor(root: string | undefined, subagents: boolean): Skill[] {
+  const all = subagents ? shippedSkills(root) : [...shippedSkills(root), ...agentSkills(root)];
+  return all.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** One file of a skill: from the package, or the SKILL.md made for a test agent. */
+function skillBytes(skill: Skill, f: string): Buffer {
+  return skill.text !== undefined ? Buffer.from(skill.text) : readFileSync(join(skill.dir, f));
 }
 
 /** SKILL.md (frontmatter `name`, `description`) as a Cursor rule. */
@@ -108,7 +157,7 @@ export function readIfThere(path: string, encoding?: "utf8"): Buffer | string | 
   }
 }
 
-function put(path: string, content: string | Buffer, dryRun: boolean, overwrite: boolean): FileState {
+export function put(path: string, content: string | Buffer, dryRun: boolean, overwrite: boolean): FileState {
   const old = readIfThere(path);
   if (old?.equals(Buffer.from(content))) return "unchanged";
   if (old !== undefined && !overwrite) return "kept";
@@ -135,10 +184,9 @@ export function installSkills(opts: InstallOptions): InstallResult {
   const env = opts.env ?? process.env;
   const dryRun = !!opts.dryRun;
   const overwrite = opts.overwrite ?? true;
-  const skills = shippedSkills(opts.root);
   const lines: string[] = [];
   const files: InstallResult["files"] = [];
-  if (!skills.length) return { lines: [`✗ Skills: none found in ${join(opts.root ?? packageRoot(), "skills")}.`], files };
+  if (!shippedSkills(opts.root).length) return { lines: [`✗ Skills: none found in ${join(opts.root ?? packageRoot(), "skills")}.`], files };
   const show = (p: string) => (p.startsWith(cwd + sep) ? relative(cwd, p) : p.startsWith(home + sep) ? join("~", relative(home, p)) : p);
   const verb = (s: FileState) => (s === "kept" ? "differs, kept (--force replaces it)" : dryRun && s !== "unchanged" ? `would be ${s}` : s);
 
@@ -160,18 +208,19 @@ export function installSkills(opts: InstallOptions): InstallResult {
       if (!dryRun) rmSync(path, { recursive: true, force: true });
       lines.push(`• ${LABEL[target]} skill ${old}: ${dryRun ? "would be removed" : "removed"}, now ${OLD_SKILL_NAMES[old]} (${show(path)})`);
     }
-    for (const skill of skills) {
+    // Claude Code: the test agents are its subagents (install --skills writes them too, in src/cli.ts and init).
+    for (const skill of skillsFor(opts.root, target === "claude")) {
       let state: FileState;
       let shown: string;
       if (target === "cursor") {
         shown = join(dir, `${skill.name}.mdc`);
-        state = put(shown, cursorRule(readFileSync(join(skill.dir, "SKILL.md"), "utf8")), dryRun, overwrite);
+        state = put(shown, cursorRule(skillBytes(skill, "SKILL.md").toString("utf8")), dryRun, overwrite);
         files.push({ path: shown, state });
       } else {
         shown = join(dir, skill.name);
         const states = skill.files.map((f) => {
           const path = join(shown, f);
-          const s = put(path, readFileSync(join(skill.dir, f)), dryRun, overwrite);
+          const s = put(path, skillBytes(skill, f), dryRun, overwrite);
           files.push({ path, state: s });
           return s;
         });
@@ -260,6 +309,8 @@ export interface SharedSkillsOptions {
   root?: string | undefined;
   /** Makes the link (tests make it fail, as on a Windows that refuses links). */
   link?: ((target: string, path: string) => void) | undefined;
+  /** Folders of an agent that gets the test agents as subagents (Claude Code's): they get the other skills only. */
+  subagents?: string[] | undefined;
 }
 
 const lstat = (p: string) => {
@@ -285,6 +336,10 @@ const remove = (p: string) => (lstat(p)?.isSymbolicLink() ? unlinkSync(p) : rmSy
 /** Whether the folder holds exactly the shipped files (the marker aside). */
 function sameSkill(skill: Skill, target: string): boolean {
   try {
+    if (skill.text !== undefined) {
+      const installed = readdirSync(target).filter((name) => name !== SKILL_MARKER);
+      return installed.length === 1 && installed[0] === "SKILL.md" && skillFile(join(target, "SKILL.md"))?.equals(Buffer.from(skill.text)) === true;
+    }
     const matches = (source: string, dest: string): boolean => {
       const entries = readdirSync(source, { withFileTypes: true });
       const installed = readdirSync(dest).filter((name) => dest !== target || name !== SKILL_MARKER);
@@ -344,7 +399,10 @@ export function skillDrift(dirs: string[], root?: string): SkillDrift[] {
 function copySkill(skill: Skill, target: string): void {
   remove(target);
   mkdirSync(dirname(target), { recursive: true });
-  cpSync(skill.dir, target, { recursive: true });
+  if (skill.text !== undefined) {
+    mkdirSync(target);
+    writeFileSync(join(target, "SKILL.md"), skill.text);
+  } else cpSync(skill.dir, target, { recursive: true });
   writeFileSync(join(target, SKILL_MARKER), "Installed by sap-ui-automation setup; replaced on the next setup.\n");
 }
 
@@ -379,10 +437,16 @@ function defaultLink(platform: NodeJS.Platform) {
  * (~/.agents/skills), and in every other folder a link to it; where a link cannot be made,
  * a copy. A folder of the same name that is not this package's stays as it is, and old-named
  * copies are removed only when they are ours. Folders that are the same place (a link
- * between them, or the same path) are written once.
+ * between them, or the same path) are written once. The test agents' skills go to every
+ * folder but those in `subagents`, unless such a folder is the same place as another.
  */
 export function setupSharedSkills(dirs: string[], opts: SharedSkillsOptions): FolderResult[] {
-  const skills = shippedSkills(opts.root);
+  const subagents = new Set(opts.subagents ?? []);
+  // The places an agent reads the test agents from as skills: every folder but Claude Code's, by real path (a link
+  // between two folders makes them one place, and then both read the skills).
+  const asSkills = new Set(dirs.filter((d) => !subagents.has(d)).map(real));
+  // In the shared copy: when some agent reads them as skills, or to keep a copy already there up to date.
+  const skills = skillsFor(opts.root, false).filter((x) => x.text === undefined || asSkills.size > 0 || lstat(join(opts.canonical, x.name)));
   const link = opts.link ?? defaultLink(opts.platform);
   const results: FolderResult[] = [];
   const dropOld = (dir: string) => {
@@ -409,7 +473,7 @@ export function setupSharedSkills(dirs: string[], opts: SharedSkillsOptions): Fo
       continue;
     }
     const r: FolderResult = { dir, canonical: false, states: {}, removed: dropOld(dir) };
-    for (const skill of skills) {
+    for (const skill of asSkills.has(where) ? skills : skills.filter((x) => x.text === undefined)) {
       const p = join(dir, skill.name);
       const target = join(opts.canonical, skill.name);
       const shared = top.states[skill.name];

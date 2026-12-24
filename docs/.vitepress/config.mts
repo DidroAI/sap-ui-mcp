@@ -118,6 +118,7 @@ export default defineConfig({
           { text: "Record a person", link: "/guides/record-a-person" },
           { text: "Writing tests with the SDK", link: "/guides/sdk-tests" },
           { text: "Coming from Playwright", link: "/guides/from-playwright" },
+          { text: "Test agents: plan, generate, heal", link: "/guides/test-agents" },
           { text: "Reusable workflows", link: "/guides/workflows" },
           { text: "Trace viewer", link: "/guides/trace-viewer" },
           { text: "Running in CI", link: "/guides/ci" },

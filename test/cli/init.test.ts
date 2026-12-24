@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AGENTS, type Ctx, detectAgents } from "../../src/cli/agents.js";
 import { configFile, exampleTest, init } from "../../src/cli/init.js";
 import { codexTable, detectClients, setup } from "../../src/cli/setup.js";
-import { cursorRule, installSkills, packageRoot, readIfThere, shippedSkills } from "../../src/cli/skills.js";
+import { cursorRule, installSkills, packageRoot, readIfThere, shippedAgents, shippedSkills } from "../../src/cli/skills.js";
 import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder, and sees no command on PATH:
@@ -47,6 +47,20 @@ describe("init", () => {
     expect(again.lines.filter((l) => l.includes("skipped")).length).toBe(2);
     expect(again.lines.some((l) => l.includes("already ignores"))).toBe(true);
     expect(read(join(cwd, ".gitignore")).match(/sap-results/g)?.length).toBe(1);
+  });
+
+  test("Claude Code's project: the test agents as subagents in .claude/agents, none as skills; a file that differs is kept, replaced with --force", async () => {
+    const names = shippedAgents().map((a) => a.name);
+    const r = await init({ ...base(), yes: true });
+    for (const n of names) expect(read(join(cwd, ".claude", "agents", `${n}.md`))).toBe(read(join(packageRoot(), "agents", `${n}.md`)));
+    expect(readdirSync(join(cwd, ".claude", "skills")).filter((n) => names.includes(n))).toEqual([]);
+    expect(r.lines).toContain(`• Claude Code subagent sap-ui-test-planner: created (${join(".claude", "agents", "sap-ui-test-planner.md")})`);
+    const file = join(cwd, ".claude", "agents", "sap-ui-test-planner.md");
+    writeFileSync(file, "mine");
+    await init({ ...base(), yes: true });
+    expect(read(file)).toBe("mine");
+    await init({ ...base(), yes: true, force: true });
+    expect(read(file)).toBe(read(join(packageRoot(), "agents", "sap-ui-test-planner.md")));
   });
 
   test("a git project without a .gitignore gets one; a folder that is not a repository does not", async () => {
@@ -193,7 +207,8 @@ describe("install --skills", () => {
 
   test("dry run reports without writing", () => {
     const r = installSkills({ targets: ["claude", "codex", "cursor"], dryRun: true, cwd, home, env: {} });
-    expect(r.lines.length).toBe(3 * shippedSkills().length);
+    // Claude Code: the skills; Codex and Cursor: the test agents' skills too (Claude Code gets those as subagents).
+    expect(r.lines.length).toBe(3 * shippedSkills().length + 2 * shippedAgents().length);
     expect(r.lines.every((l) => l.includes("would be created"))).toBe(true);
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
   });
@@ -269,7 +284,7 @@ describe("setup: the skills too", () => {
     mkdirSync(join(home, ".cursor"));
     const r = setup({ verbose: true, dryRun: false, only: ["codex", "cursor"], cwd, onPath: none }, {}, "linux", home);
     const dir = shared();
-    expect(skillsIn(dir)).toEqual(["sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-workflow-authoring"]);
+    expect(skillsIn(dir)).toEqual(["sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-test-generator", "sap-ui-test-healer", "sap-ui-test-planner", "sap-ui-workflow-authoring"]);
     expect(existsSync(join(dir, "sap-ui-automation", ".sap-ui-automation"))).toBe(true);
     expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
     expect(r.lines).toContain(`✓ Codex: server added to ${join("~", ".codex", "config.toml")}; skills installed in ${join("~", ".agents", "skills")}.`);
@@ -292,7 +307,7 @@ describe("setup: the skills too", () => {
     expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
     expect(read(join(dir, "sap-ui-automation-cli", "SKILL.md"))).toBe("---\nname: sap-ui-automation-cli\n---\nmine");
     const sk = join("~", ".agents", "skills");
-    expect(r.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skill sap-ui-automation updated in ${sk}; skill sap-ui-automation-cli in ${sk} not from this package, left as it is; skills sap-ui-automation-setup, sap-ui-workflow-authoring up to date in ${sk}.`);
+    expect(r.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skill sap-ui-automation updated in ${sk}; skill sap-ui-automation-cli in ${sk} not from this package, left as it is; skills sap-ui-automation-setup, sap-ui-test-generator, sap-ui-test-healer, sap-ui-test-planner, sap-ui-workflow-authoring up to date in ${sk}.`);
   });
 
   test("setup preserves edits and extra files in unmarked copies from install --skills --global", () => {
@@ -325,7 +340,7 @@ describe("setup: the skills too", () => {
     expect(existsSync(join(dir, "sap-gui-drive"))).toBe(true);
     const r = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
     expect(r.lines).toContain(`  Removed the skills' old names sap-gui-drive in ${join("~", ".agents", "skills")}.`);
-    expect(skillsIn(dir)).toEqual(["sap-gui-cli", "sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-workflow-authoring"]);
+    expect(skillsIn(dir)).toEqual(["sap-gui-cli", "sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-test-generator", "sap-ui-test-healer", "sap-ui-test-planner", "sap-ui-workflow-authoring"]);
   });
 
   test("install removes a marked old skill and preserves custom old-named skills and Cursor rules", () => {

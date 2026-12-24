@@ -4,7 +4,7 @@
  *   sap-ui-automation serve --http   the MCP server over HTTP on 127.0.0.1, for clients that take a URL (src/http.ts)
  *   sap-ui-automation setup      sets up the coding agents found here: the MCP server and the skills (src/cli/agents.ts)
  *   sap-ui-automation init       sets a project up: sap.config.ts, an example test, skills, MCP clients
- *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global)
+ *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global); for Claude Code, the test agents as subagents
  *   sap-ui-automation doctor     checks what the server can reach on this machine
  *   sap-ui-automation sessions   lists the SAP sessions it finds, then exits
  *   sap-ui-automation browser    opens the SAP window (the Chrome the server starts for Web GUI and Fiori)
@@ -26,6 +26,7 @@ import { AGENT_IDS } from "./cli/agents.js";
 import { onPath, setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
 import { installSkills, skillDrift, skillTargetsOf } from "./cli/skills.js";
+import { installAgents } from "./cli/subagents.js";
 import { policyFromEnv } from "./core/guard.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
@@ -60,9 +61,10 @@ Usage:
                                 token it prints; it runs until stopped. Without --http: stdio, as with no command
   sap-ui-automation setup [<agent>...] [--agent <ids>] [--yes] [--dry-run] [--verbose] [--no-skills] [--no-mcp] [--extension] [--read-only]
                                 set up the coding agents found on this machine: the MCP server in each one's config,
-                                the skills in its skills folder (one copy in ~/.agents/skills, linked). In a terminal
-                                it asks which agents (the ones found are ticked); --yes, or no terminal: every agent
-                                found. --agent claude-code,codex (or '*': every one found) names them. --no-skills /
+                                the skills in its skills folder (one copy in ~/.agents/skills, linked), and for Claude
+                                Code the test agents as subagents in ~/.claude/agents. In a terminal it asks which
+                                agents (the ones found are ticked); --yes, or no terminal: every agent found.
+                                --agent claude-code,codex (or '*': every one found) names them. --no-skills /
                                 --no-mcp: one part only; --dry-run: say what it would do; --verbose: one line per
                                 agent, with its paths. --extension: through the Chrome extension (an entry of ours
                                 gets SAP_BROWSER=extension), and installs its helper too. --read-only: entries get
@@ -73,7 +75,8 @@ ${wrap(AGENT_IDS.join(", "), 32, 118)}
                                 MCP clients, .gitignore (asks a few questions; --yes takes the defaults)
   sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]
                                 copy the bundled agent skills to .claude/skills, .agents/skills, .cursor/rules
-                                (--global: ~/.claude/skills, ~/.agents/skills)
+                                (--global: ~/.claude/skills, ~/.agents/skills); for Claude Code the test agents go
+                                to .claude/agents as subagents instead (--global: ~/.claude/agents)
   sap-ui-automation doctor [--extension]
                                 check SAP GUI scripting and Chrome access on this machine, then read the SAP screen
                                 once: the route is installed, waiting for sign-in, attached or has read a first
@@ -277,9 +280,12 @@ function installCommand(args: string[]): number {
     console.error(targets.error);
     return 2;
   }
-  const r = installSkills({ targets, global: args.includes("--global"), dryRun: args.includes("--dry-run") });
-  console.log(r.lines.join("\n"));
-  return r.lines.some((l) => l.startsWith("✗")) ? 1 : 0;
+  const global = args.includes("--global");
+  const dryRun = args.includes("--dry-run");
+  // Claude Code: the test agents as subagents, not skills (SAP-45).
+  const lines = [...installSkills({ targets, global, dryRun }).lines, ...(targets.includes("claude") ? installAgents({ global, dryRun, overwrite: "ours" }).lines : [])];
+  console.log(lines.join("\n"));
+  return lines.some((l) => l.startsWith("✗")) ? 1 : 0;
 }
 
 main(process.argv.slice(2)).then(

@@ -17,6 +17,7 @@ import { dirname, join, relative } from "node:path";
 import type { SurfaceName } from "../core/types.js";
 import { type Client, CLIENTS, detectClients, setup } from "./setup.js";
 import { installSkills, readIfThere, type SkillTarget } from "./skills.js";
+import { installAgents } from "./subagents.js";
 
 type Env = Record<string, string | undefined>;
 type WriteMode = "off" | "on";
@@ -160,6 +161,8 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
 
   const targets = skillTargets(answers.clients);
   if (targets.length) lines.push(...installSkills({ targets, dryRun, cwd, home, env, root: opts.skillsRoot, overwrite: !!opts.force }).lines);
+  // Claude Code: the test agents as subagents, not skills (SAP-45).
+  if (targets.includes("claude")) lines.push(...installAgents({ dryRun, cwd, home, env, root: opts.skillsRoot, overwrite: !!opts.force }).lines);
 
   if (answers.clients.length) {
     // Setup installs the skills too, where each chosen client reads them.
