@@ -445,7 +445,12 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   provider is global, or automatic with no variant management) posts them
   to the server on that OK: there the OK is a write, and so is `select`
   with `col`, which shows columns through that dialog in one call. A
-  table that does not say where it keeps them is judged as one that saves;
+  table that does not say where it keeps them is judged as one that saves.
+  The settings dialog of a chart in a V2 app (a smart chart) is judged by
+  the same rule; a chart in a V4 app is not: the OK of its settings runs
+  as any sort or filter dialog's. On SAPUI5 1.96 and 1.108 these dialogs
+  are plain dialogs: one that belongs to no table and no smart chart is
+  not known to be safe, and its OK is a write;
 - a link to a logoff address (`/logoff`, `sap-sessioncmd=logoff`,
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,

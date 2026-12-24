@@ -93,19 +93,23 @@ export function columnsAsked(action: Action): string[] | undefined {
     .split(/[,|]/)
     .map((t) => t.replace(/\s+/g, " ").trim().replace(/^"(.*)"$/, "$1").trim())
     .filter(Boolean);
-  return titles.length ? titles.slice(0, 20) : undefined;
+  return titles.length ? titles : undefined;
 }
+
+/** How many columns one call shows: each is a tick in the dialog, held as an action (about 2 s a column on real SAPUI5). */
+const MAX_COLUMNS = 20;
 
 /** A row of a settings dialog's list of columns (ColumnSettings.dialog.rows). */
 type ColumnRow = { id: string; title: string; selected: boolean };
 
 /**
  * The rows of a settings dialog's list of columns to tick for the titles asked: a row whose whole title is the name,
- * in any case and spacing, else the one row whose title holds it. `already`: columns shown already. `missing`: names
- * no one row answers to, each with the titles that come close (those that hold it; else those that share a word of
- * it): nothing is guessed among several.
+ * in any case and spacing, else the one row whose title holds it. `already`: columns whose rows are ticked already.
+ * `missing`: names no one row answers to, each with the titles that come close (those that hold it; else those that
+ * share a word of it): nothing is guessed among several. `wholeOnly`: the list does not show every column (a search
+ * hides some), so a part of a title names no column: a hidden title may hold it too.
  */
-export function pickColumns(rows: ColumnRow[], want: string[]): { tick: ColumnRow[]; already: string[]; missing: { name: string; near: string[] }[] } {
+export function pickColumns(rows: ColumnRow[], want: string[], wholeOnly = false): { tick: ColumnRow[]; already: string[]; missing: { name: string; near: string[] }[] } {
   const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
   const tick: ColumnRow[] = [];
   const already: string[] = [];
@@ -114,7 +118,7 @@ export function pickColumns(rows: ColumnRow[], want: string[]): { tick: ColumnRo
     const w = norm(name);
     if (!w) continue;
     const whole = rows.filter((r) => norm(r.title) === w);
-    const hits = whole.length ? whole : rows.filter((r) => norm(r.title).includes(w));
+    const hits = whole.length || wholeOnly ? whole : rows.filter((r) => norm(r.title).includes(w));
     const row = hits.length === 1 ? hits[0] : undefined;
     if (row?.selected) {
       if (!already.includes(row.title)) already.push(row.title);
@@ -2893,9 +2897,12 @@ export class FioriDriver implements Driver {
    * table's own settings: its Settings button, a tick on each column's row, OK (0.9.0 hunt: agents walked that dialog
    * one step a turn, 4 or 5 turns after a read by column). Each step is judged first by the rules that judge it when the agent
    * sends it alone, and is not run when they say it may write: only the OK of a table that saves its settings at once
-   * may, as the whole call was judged a write for it (risk.ts assessColumns). With the table's settings open already,
-   * it goes on in them. No name fits: Cancel, and the error names the columns that come close. Undefined when the id
-   * names no table: the action is a select as before.
+   * may, as the whole call was judged a write for it (risk.ts assessColumns). No name fits: Cancel, and the error
+   * names the columns that come close. With the table's settings open already, it goes on in them, and they are the
+   * agent's work: a row ticked there is not taken for a column shown (OK confirms it), a search typed there hides
+   * rows (a name not listed is said to be hidden, and no part of a title is guessed), and they are never closed with
+   * Cancel (review of #344: a tick made by hand was answered "already shown" and lost). Undefined when the id names
+   * no table: the action is a select as before.
    */
   private async showColumns(action: Action, titles: string[], ui5: Frame[]): Promise<string | undefined> {
     let table = await this.columnSettings(String(action.id), ui5);
@@ -2945,26 +2952,42 @@ export class FioriDriver implements Driver {
           : `The settings of ${what} are open, but not on their list of columns; no column was shown. Select the Columns tab there and send this again, or tick the columns and press OK yourself (sap_look shows the dialog).`,
       );
     }
-    const { tick, already, missing } = pickColumns(d.rows, titles);
+    // A list that does not show every column (a search typed there, "Show Selected"): only a whole title names one.
+    const { tick, already, missing } = pickColumns(d.rows, titles.slice(0, MAX_COLUMNS), !!d.hidden);
+    const listed = d.rows.length;
     const close = (m: { name: string; near: string[] }) => `"${m.name}" (its settings have ${m.near.length ? m.near.join(" | ") : "no column of those words"})`;
     const partly = d.more ? ` Its list has ${d.more} more columns it has not loaded: search in the table's settings for those.` : "";
-    if (!tick.length) {
-      await step({ do: "press", id: d.cancel }, "Cancel");
+    if (!tick.length && (opened || !already.length)) {
+      // Settings this call opened are closed again; settings the agent opened stay as it left them, with its ticks.
+      if (opened) await step({ do: "press", id: d.cancel }, "Cancel");
       if (!missing.length) return `select ${what} columns ${quoted(already)}: already shown; nothing was changed`;
-      const lists = table.s.button ? ` ({"do":"press","id":${JSON.stringify(table.s.button.split(/--|::/).pop())}} opens them)` : "";
-      throw new ActionError(`No column ${missing.map(close).join(", ")} in the settings of ${what}; nothing was changed (its settings were closed again). Name a column by its title in those settings${lists}.${partly}`);
+      const left = opened ? "nothing was changed (its settings were closed again)" : "nothing was changed, and its settings are still open as you left them";
+      if (d.hidden)
+        throw new ActionError(
+          `No column ${quoted(missing.map((m) => m.name))} among the ${listed} rows the settings of ${what} list now: a search or "Show Selected" there hides ${d.hidden} others; ${left}. ${opened ? "Send this again" : "Clear the search there (or press its Cancel) and send this again"}.`,
+        );
+      const lists = opened && table.s.button ? ` ({"do":"press","id":${JSON.stringify(table.s.button.split(/--|::/).pop())}} opens them)` : "";
+      throw new ActionError(`No column ${missing.map(close).join(", ")} in the settings of ${what}; ${left}. Name a column by its title in those settings${lists}.${partly}`);
     }
+    const ticked: string[] = [];
     try {
-      for (const r of tick) await step({ do: "check", id: r.id, value: true }, `the row "${r.title}"`);
+      for (const r of tick) {
+        await step({ do: "check", id: r.id, value: true }, `the row "${r.title}"`);
+        ticked.push(r.title);
+      }
       await step({ do: "press", id: d.ok }, "OK");
     } catch (e) {
       if (!(e instanceof ActionError)) throw e;
-      // Not half done: the settings are closed again, so the table is as it was.
-      const closed = await this.act1({ do: "press", id: d.cancel }).then(
-        () => true,
-        () => false,
-      );
-      throw new ActionError(`${e.message} ${closed ? "The table's settings were closed again with Cancel; nothing was changed." : "The table's settings may still be open: look at the screen."}`);
+      // Not half done: settings this call opened are closed again, so the table is as it was. Settings the agent
+      // opened hold its own ticks too: they stay open, and the error names the rows this call ticked.
+      const closed =
+        opened &&
+        (await this.act1({ do: "press", id: d.cancel }).then(
+          () => true,
+          () => false,
+        ));
+      const still = opened ? "The table's settings may still be open: look at the screen." : `The table's settings are still open as you left them${ticked.length ? `, with ${quoted(ticked)} ticked by this call` : ""}.`;
+      throw new ActionError(`${e.message} ${closed ? "The table's settings were closed again with Cancel; nothing was changed." : still}`);
     }
     // The dialog closes, and the table asks SAP for the new columns' cells: waited for when OK's own wait ended before it closed.
     let idle = "";
@@ -2974,7 +2997,12 @@ export class FioriDriver implements Driver {
     }
     if (idle) idle = `; ${await this.idle()}`;
     const kept = keeps === "view" ? "the view is changed, not saved" : keeps === "page" ? "kept on the page only, not saved" : "saved for the user on the server, as this table keeps its settings";
-    const rest = `${already.length ? `; already shown: ${quoted(already)}` : ""}${missing.length ? `; not shown: ${missing.map(close).join(", ")}` : ""}`;
+    // The settings are closed now: a name a search hid there is sent again, and the next call lists every column.
+    const over = titles.length > MAX_COLUMNS ? `; not tried: ${quoted(titles.slice(MAX_COLUMNS))} (${MAX_COLUMNS} columns a call: send those again)` : "";
+    const not = `${!missing.length ? "" : d.hidden ? `; not shown: ${quoted(missing.map((m) => m.name))} (not among the ${listed} rows its settings listed: a search or "Show Selected" there hid ${d.hidden} others; send those again)` : `; not shown: ${missing.map(close).join(", ")}`}${over}`;
+    // In settings the agent opened, a ticked row is the agent's tick or a column shown before: OK confirmed it.
+    if (!tick.length) return `select ${what} columns ${quoted(already)}: ticked in its open settings already; OK pressed, which shows what is ticked there (${keeps === "view" ? "a change of the view is not saved" : kept})${not}${idle}`;
+    const rest = `${already.length ? `; ${opened ? "already shown" : "ticked there already"}: ${quoted(already)}` : ""}${not}`;
     return `select ${what} columns ${quoted(tick.map((r) => r.title))}: shown (ticked in the table's settings, OK pressed; ${kept})${rest}${idle}`;
   }
 

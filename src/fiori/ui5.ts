@@ -1874,8 +1874,9 @@ export interface ControlFacts {
     kind?: string;
     confirms?: string[];
     /**
-     * The settings dialog (columns, sort, filter, group) of a smart table or a V4 table that keeps its settings for the
-     * user on the server as they change (ColumnSettings.keeps "server", or a table that does not say): its OK saves them.
+     * The settings dialog (columns, sort, filter, group; a chart's dimensions and measures) of a smart table, a smart
+     * chart or a V4 table that keeps its settings for the user on the server as they change (ColumnSettings.keeps
+     * "server", or one that does not say): its OK saves them.
      */
     savesSettings?: boolean;
   };
@@ -1948,9 +1949,10 @@ export interface ColumnSettings {
   keeps: "view" | "page" | "server" | "unknown";
   /**
    * Its settings dialog, when open: its OK and Cancel (whole ids), and the rows of its list of columns when that list
-   * is the one drawn, each with its title and whether it is ticked. `more`: rows the list has not loaded.
+   * is the one drawn, each with its title and whether it is ticked. `more`: rows the list has not loaded. `hidden`:
+   * columns the list holds and does not list now (a search typed in the dialog, its "Show Selected").
    */
-  dialog?: { ok?: string; cancel?: string; rows?: { id: string; title: string; selected: boolean }[]; more?: number };
+  dialog?: { ok?: string; cancel?: string; rows?: { id: string; title: string; selected: boolean }[]; more?: number; hidden?: number };
 }
 
 export interface ControlResult {
@@ -2185,7 +2187,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
   const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
   /** The tables with settings of UI5's own (columns, sort, filter, group): a smart table (V2), a V4 table. */
   const SETTINGS_TABLES = ["sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table"];
+  /** A V2 smart chart: UI5 keeps its settings (dimensions, measures, sort, filter) by the smart table's rule. */
+  const SMART_CHART = "sap.ui.comp.smartchart.SmartChart";
   const settingsTable = (x: C): boolean => SETTINGS_TABLES.some((t) => isA(x, t));
+  /**
+   * The smart chart whose settings dialog hangs on `holder`: UI5 hangs it on a wrapper that stands outside the tree
+   * and names the smart chart's inner chart (sap.ui.comp.personalization.ChartWrapper, SAPUI5 1.96 and later).
+   */
+  const chartOf = (holder: C): C => {
+    if (!isA(holder, "sap.ui.comp.personalization.ChartWrapper")) return null;
+    for (let p: C = holder.getChartObject?.(), i = 0; p && i < 6; p = p.getParent?.(), i++) if (isA(p, SMART_CHART)) return p;
+    return null;
+  };
   /** The smart table or V4 table a control is, or the one whose inner table it is. */
   const tableWithSettings = (x: C): C => {
     if (!x) return null;
@@ -2194,10 +2207,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return up && settingsTable(up) ? up : null;
   };
   /**
-   * The table whose settings dialog `dlg` is. UI5's own dialog: a sap.m.p13n.Popup's (1.110 and later), a plain dialog
-   * around a control of a p13n class (1.108), or a sap.m.P13nDialog (1.71). UI5 makes it a dependent of the table (of
-   * its inner table); 1.71 keeps a smart table's outside the tree, named "<smart table>-persoController-P13nDialog".
-   * Null for any other dialog: an app's own that hangs on the table, a value help of a field in one of its rows.
+   * The table or the smart chart whose settings dialog `dlg` is. UI5's own dialog: a sap.m.p13n.Popup's (1.110 and
+   * later), a plain dialog around a control of a p13n class (sap.m.p13n.Container on 1.108,
+   * sap.ui.mdc.p13n.panels.Wrapper on 1.96), or a sap.m.P13nDialog (1.71, 1.84). UI5 makes it a dependent of the table
+   * (of its inner table), or of a smart chart's wrapper; 1.71 and 1.84 keep it outside the tree, named "<smart table
+   * or smart chart>-persoController-P13nDialog". Null for any other dialog: an app's own that hangs on the table, a
+   * value help of a field in one of its rows, UI5's dialog on a control that is neither (its OK is judged as any
+   * dialog's of its class).
    */
   const settingsOwnerOf = (dlg: C): C => {
     try {
@@ -2205,25 +2221,27 @@ export function ui5Control(a: ControlRequest): ControlResult {
       const popup = isA(up, "sap.m.p13n.Popup");
       const old = isA(dlg, "sap.m.P13nDialog");
       if (!popup && !old && !(dlg?.getContent?.() ?? []).some((x: C) => /\.p13n\./.test(name(x)))) return null;
-      const owner = tableWithSettings(popup ? up.getParent?.() : up);
+      const holder: C = popup ? up.getParent?.() : up;
+      const owner = tableWithSettings(holder) ?? chartOf(holder);
       if (owner || !old) return owner;
       const id = String(dlg.getId?.() ?? "");
       const OLD = "-persoController-P13nDialog";
       const st: C = id.endsWith(OLD) && id.length > OLD.length ? byId(id.slice(0, -OLD.length)) : null;
-      return st && isA(st, SETTINGS_TABLES[0] as string) ? st : null;
+      return st && (isA(st, SETTINGS_TABLES[0] as string) || isA(st, SMART_CHART)) ? st : null;
     } catch {
       return null;
     }
   };
   /**
-   * Where a smart table or a V4 table keeps its settings (ColumnSettings.keeps; the same rule in ui5Look, for its
-   * notes). A smart table: its variant management, else its persistency key (SmartTable's implicit persistence). A V4
-   * table as sap.m.p13n's Engine decides: the persistence providers and variant managements whose "for" names the
-   * table or a parent of it; a global provider saves at once, an automatic one where no variant management is.
+   * Where a smart table, a smart chart or a V4 table keeps its settings (ColumnSettings.keeps; the same rule in
+   * ui5Look, for its notes). A smart table or chart: its variant management, else its persistency key (their implicit
+   * persistence: SmartTable and SmartChart _persistPersonalisation). A V4 table as sap.m.p13n's Engine decides: the
+   * persistence providers and variant managements whose "for" names the table or a parent of it; a global provider
+   * saves at once, an automatic one where no variant management is.
    */
   const keepsSettings = (t: C): "view" | "page" | "server" | "unknown" => {
     try {
-      if (isA(t, SETTINGS_TABLES[0] as string)) {
+      if (isA(t, SETTINGS_TABLES[0] as string) || isA(t, SMART_CHART)) {
         const vm = t.getUseVariantManagement?.();
         const key = t.getPersistencyKey?.();
         if (vm === true) return "view";
@@ -2422,18 +2440,21 @@ export function ui5Control(a: ControlRequest): ControlResult {
         popup = p;
       }
     }
-    if (f.dialog && around) {
-      // SAPUI5 1.108 draws a table's settings in a plain sap.m.Dialog around UI5's own p13n container (no popup of a
-      // p13n class around it): known by that container, so its OK is judged as a settings dialog's.
+    // The settings dialog of a table or of a smart chart, UI5's own: whose it is says what its OK does.
+    const owner = f.dialog && isA(around, "sap.m.Dialog") ? settingsOwnerOf(around) : null;
+    if (f.dialog && owner) {
+      // SAPUI5 1.96 and 1.108 draw these settings in a plain sap.m.Dialog around a control of a p13n class (no popup
+      // of a p13n class around it): known by that control, so its OK is judged as a settings dialog's. Only where the
+      // dialog is a table's or a smart chart's: the same dialog on any other control stays a dialog not known to be
+      // safe (review of #344: a smart chart's, which saves at once, ran by its container alone).
       try {
-        const held: C = isA(around, "sap.m.Dialog") ? (around.getContent?.() ?? []).find((x: C) => isA(x, "sap.m.p13n.Container")) : null;
+        const held: C = (around.getContent?.() ?? []).find((x: C) => /\.p13n\./.test(name(x)));
         if (held && !f.dialog.kind) f.dialog.kind = name(held);
       } catch {
         /* no content */
       }
-      // The settings of a table that keeps them on the server (or does not say where): its OK saves them at once.
-      const owner = isA(around, "sap.m.Dialog") ? settingsOwnerOf(around) : null;
-      if (owner && /^(server|unknown)$/.test(keepsSettings(owner))) f.dialog.savesSettings = true;
+      // One that keeps its settings on the server (or does not say where): its OK saves them at once.
+      if (/^(server|unknown)$/.test(keepsSettings(owner))) f.dialog.savesSettings = true;
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
@@ -3050,10 +3071,23 @@ export function ui5Control(a: ControlRequest): ControlResult {
           }
           return "";
         };
-        const items: C[] = (list.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+        const loaded: C[] = (list.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+        // A search typed in the dialog, or its "Show Selected", leaves rows out: the older panel keeps them in the
+        // list, not visible; the newer ones filter the list's binding, which then holds fewer rows than its model.
+        const items = loaded.filter((x) => x.getVisible?.() !== false);
         out.dialog.rows = items.map((x) => ({ id: String(x.getId()), title: titleOf(x.getCells?.()[0], 2), selected: !!x.getSelected?.() })).filter((r) => r.title);
-        const total = Number(list.getBinding?.("items")?.getLength?.());
-        if (Number.isInteger(total) && total > items.length) out.dialog.more = total - items.length;
+        const binding: C = list.getBinding?.("items");
+        const total = Number(binding?.getLength?.());
+        if (Number.isInteger(total) && total > loaded.length) out.dialog.more = total - loaded.length;
+        let held = 0;
+        try {
+          const data: unknown = binding?.getModel?.()?.getProperty?.(binding.getPath?.(), binding.getContext?.());
+          if (Array.isArray(data) && Number.isInteger(total)) held = data.length - total;
+        } catch {
+          /* a list with no model of rows */
+        }
+        const hidden = loaded.length - items.length + Math.max(0, held);
+        if (hidden > 0) out.dialog.hidden = hidden;
       }
     }
     return { status: "FACTS", note: "", id: String(c.getId()), columns: out };

@@ -9,7 +9,8 @@
  * keeps its settings for the user on the server as they change (a smart table with a persistency key and no variant
  * management; a V4 table with a persistence provider and no variant management) the dialog's OK posts them (real
  * SAPUI5 1.71 to 1.154: POST /sap/bc/lrep/variants or /changes, layer USER): the call, and that OK pressed by hand,
- * are writes. Synthetic pages (test/helpers/fiori-columns.ts), laid out as real SAPUI5 builds them.
+ * are writes. So is the OK of a V2 smart chart's settings, which UI5 keeps by the same rule. Synthetic pages
+ * (test/helpers/fiori-columns.ts), laid out as real SAPUI5 builds them.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -21,7 +22,7 @@ import { pickColumns } from "../../src/fiori/driver.js";
 import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/server.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { type TablePage, tablePage } from "../helpers/fiori-columns.js";
+import { chartPage, type Flavour, type TablePage, tablePage } from "../helpers/fiori-columns.js";
 
 afterEach(removePage);
 
@@ -125,6 +126,16 @@ describe("select with a table's id and col: its columns are shown through its ow
     expect(w.shown).toEqual(["Journal Entry", "Customer", "Company Code", "Amount", "Net Due Date"]);
   });
 
+  test("more names than one call takes: the first 20 are tried, and the answer names the rest", async () => {
+    const titles = Array.from({ length: 30 }, (_x, i) => `Field ${String(i + 1).padStart(2, "0")}`);
+    const w = tablePage({ titles });
+    const said = await w.driver.act(show(w.ids.table, titles.slice(4, 26).join(", ")));
+    expect(w.shown).toHaveLength(24);
+    expect(said).toContain('"Field 24": shown');
+    expect(said).toContain('; not tried: "Field 25", "Field 26" (20 columns a call: send those again)');
+    expect(w.shown).not.toContain("Field 25");
+  });
+
   test("no name fits: the settings are closed again with Cancel, nothing changes, and the error names what comes close", async () => {
     const w = tablePage();
     await expect(w.driver.act(show(w.ids.table, "Arrears"))).rejects.toThrow(
@@ -210,8 +221,8 @@ describe("select with a table's id and col: its columns are shown through its ow
     expect(judged.refusal).toContain("To prepare it for the user, tick the columns in the table's settings and leave its OK to them");
   });
 
-  test("the dialog as SAPUI5 1.108 and 1.71 build it: the same call", async () => {
-    for (const dialog of ["dialog", "p13n"] as const) {
+  test("the dialog as SAPUI5 1.108, 1.96 and 1.71 build it: the same call", async () => {
+    for (const dialog of ["dialog", "wrapper", "p13n"] as const) {
       const w = tablePage({ dialog });
       const said = await w.driver.act(show(w.ids.table, "Net Due Date"));
       expect([dialog, said]).toEqual([dialog, expect.stringContaining('columns "Net Due Date": shown')]);
@@ -231,9 +242,10 @@ describe("select with a table's id and col: its columns are shown through its ow
 });
 
 describe("the settings dialog's own OK, pressed by hand", () => {
-  for (const dialog of ["popup", "dialog", "p13n"] as const) {
+  for (const dialog of ["popup", "dialog", "wrapper", "p13n"] as const) {
     for (const kind of ["smart", "mdc"] as const) {
-      if (kind === "mdc" && dialog === "p13n") continue;
+      // A V4 table has no dialog of the two older shapes.
+      if (kind === "mdc" && (dialog === "p13n" || dialog === "wrapper")) continue;
       test(`${kind}, ${dialog}: a view setting runs with writes off; on a table that saves its settings at once it is a write`, async () => {
         const view = tablePage({ kind, dialog });
         view.open();
@@ -245,7 +257,7 @@ describe("the settings dialog's own OK, pressed by hand", () => {
         const server = tablePage({ kind, dialog, keeps: "server" });
         server.open();
         const b = await server.driver.assess(act({ do: "press", id: server.ids.ok }), { writes: "off" });
-        expect([b.risk, b.reason]).toEqual(["commit", expect.stringContaining("saves the table's settings for the user on the server")]);
+        expect([b.risk, b.reason]).toEqual(["commit", expect.stringContaining("saves these settings for the user on the server")]);
         expect(decide(off, act({ do: "press", id: server.ids.ok }), b).run).toBe(false);
         // Cancel declines, and a tick alone saves nothing: both run.
         expect((await server.driver.assess(act({ do: "press", id: server.ids.cancel }), { writes: "off" })).risk).toBe("navigate");
@@ -304,11 +316,156 @@ describe("the settings dialog's own OK, pressed by hand", () => {
     view.open();
     installPage(view.controls);
     expect(ui5Control({ handle: view.ids.ok, op: "facts" }).facts?.dialog?.savesSettings).toBeUndefined();
-    // SAPUI5 1.108 draws a plain Dialog around its p13n container: known by that container.
-    const plain = tablePage({ dialog: "dialog" });
-    plain.open();
-    installPage(plain.controls);
-    expect(ui5Control({ handle: plain.ids.ok, op: "facts" }).facts?.dialog?.kind).toBe("sap.m.p13n.Container");
+    // SAPUI5 1.108 and 1.96 draw a plain Dialog around a control of a p13n class: known by that control, on a table.
+    for (const [dialog, kind] of [["dialog", "sap.m.p13n.Container"], ["wrapper", "sap.ui.mdc.p13n.panels.Wrapper"]] as const) {
+      const plain = tablePage({ dialog });
+      plain.open();
+      installPage(plain.controls);
+      expect(ui5Control({ handle: plain.ids.ok, op: "facts" }).facts?.dialog?.kind).toBe(kind);
+    }
+  });
+});
+
+/**
+ * A V2 smart chart keeps its settings as a smart table does: with a persistency key and no variant management it
+ * saves them when its settings dialog is confirmed (real SAPUI5 1.71 to 1.154: POST /sap/bc/lrep/variants/ and
+ * /changes/). Review of #344: SAPUI5 1.108 builds that dialog as it builds a table's, a plain Dialog around a p13n
+ * container, and the container alone made its OK a settings dialog's, which runs.
+ */
+describe("a smart chart's settings dialog: its OK saves by the same rule as a smart table's", () => {
+  const FLAVOURS: [Flavour, string][] = [
+    ["popup", "1.110 and later"],
+    ["dialog", "1.108"],
+    ["wrapper", "1.96"],
+    ["p13n", "1.71 and 1.84"],
+  ];
+  for (const [dialog, line] of FLAVOURS) {
+    test(`as SAPUI5 ${line} builds it: a write on a chart that saves its settings at once; a view setting on a chart with a view`, async () => {
+      const server = chartPage({ keeps: "server", dialog });
+      const ok = act({ do: "press", id: server.ids.ok });
+      const a = await server.driver.assess(ok, { writes: "off" });
+      expect([a.risk, a.reason]).toEqual(["commit", expect.stringContaining("saves these settings for the user on the server")]);
+      expect(decide(off, ok, a).run).toBe(false);
+      expect(decide(on, ok, await server.driver.assess(ok, { writes: "on" })).run).toBe(true);
+      // Cancel declines: it runs.
+      expect(decide(off, act({ do: "press", id: server.ids.cancel }), await server.driver.assess(act({ do: "press", id: server.ids.cancel }), { writes: "off" })).run).toBe(true);
+      installPage(server.controls);
+      expect(ui5Control({ handle: server.ids.ok, op: "facts" }).facts?.dialog?.savesSettings).toBe(true);
+
+      for (const keeps of ["view", "page"] as const) {
+        const w = chartPage({ keeps, dialog });
+        const b = await w.driver.assess(act({ do: "press", id: w.ids.ok }), { writes: "off" });
+        expect([keeps, b.risk, b.reason]).toEqual([keeps, "navigate", expect.stringContaining("agrees to a filter, sort or layout dialog")]);
+        expect(decide(off, act({ do: "press", id: w.ids.ok }), b).run).toBe(true);
+      }
+    });
+  }
+
+  test("a plain dialog around a p13n control that hangs on no table and no chart is not known: its OK stays a write, as before", async () => {
+    for (const dialog of ["dialog", "wrapper"] as const) {
+      for (const keeps of ["view", "server"] as const) {
+        const w = chartPage({ keeps, dialog, owner: "other" });
+        const a = await w.driver.assess(act({ do: "press", id: w.ids.ok }), { writes: "off" });
+        expect([dialog, keeps, a.risk]).toEqual([dialog, keeps, "commit"]);
+        expect(decide(off, act({ do: "press", id: w.ids.ok }), a).run).toBe(false);
+        installPage(w.controls);
+        const facts = ui5Control({ handle: w.ids.ok, op: "facts" }).facts?.dialog;
+        expect([facts?.kind, facts?.savesSettings]).toEqual([undefined, undefined]);
+      }
+    }
+  });
+
+  test("UI5's own popup and P13nDialog on a control this server does not know are judged as before: no new refusal", async () => {
+    for (const dialog of ["popup", "p13n"] as const) {
+      const w = chartPage({ keeps: "server", dialog, owner: "other" });
+      const a = await w.driver.assess(act({ do: "press", id: w.ids.ok }), { writes: "off" });
+      expect([dialog, a.risk, a.reason]).toEqual([dialog, "navigate", expect.stringContaining("agrees to a filter, sort or layout dialog")]);
+    }
+  });
+
+  test("a chart is no table: the call that shows columns does not take it", async () => {
+    const w = chartPage();
+    const judged = await w.driver.assess(show("chart", "Region"), { writes: "off" });
+    expect(judged.reason).not.toContain("columns");
+  });
+});
+
+/**
+ * With the table's settings open already (the agent pressed Settings, and may have ticked rows or typed a search
+ * there), the dialog shows the agent's work, not the table's state (review of #344, on real SAPUI5 1.120 and 1.136: a
+ * row ticked by hand was answered "already shown" and lost with Cancel; a column a search hid was answered as not in
+ * the settings).
+ */
+describe("the call in settings the agent opened and worked in", () => {
+  for (const dialog of ["popup", "p13n"] as const) {
+    test(`${dialog}: a row the agent ticked is not taken for a column shown: OK is pressed, and the answer says so`, async () => {
+      const w = tablePage({ dialog });
+      await w.driver.act(act({ do: "press", id: w.ids.button }));
+      await w.driver.act(act({ do: "check", id: w.ids.row("Net Due Date"), value: true }));
+      const said = await w.driver.act(show(w.ids.table, "Net Due Date"));
+      expect(said).toContain('columns "Net Due Date": ticked in its open settings already; OK pressed');
+      expect(said).not.toContain("already shown");
+      expect(w.clicked.slice(-1)).toEqual([w.ids.ok]);
+      expect(w.shown).toContain("Net Due Date");
+      expect(w.popups).toHaveLength(0);
+    });
+  }
+
+  test("a row ticked by hand beside one the call ticks: both are shown, and the answer tells them apart", async () => {
+    const w = tablePage();
+    await w.driver.act(act({ do: "press", id: w.ids.button }));
+    await w.driver.act(act({ do: "check", id: w.ids.row("Net Due Date"), value: true }));
+    const said = await w.driver.act(show(w.ids.table, "Net Due Date, Days in Arrears"));
+    expect(said).toContain('columns "Days in Arrears": shown');
+    expect(said).toContain('ticked there already: "Net Due Date"');
+    expect(w.shown).toEqual(expect.arrayContaining(["Net Due Date", "Days in Arrears"]));
+  });
+
+  test("no name fits: the settings the agent opened stay open with its ticks, and the error says so", async () => {
+    const w = tablePage();
+    await w.driver.act(act({ do: "press", id: w.ids.button }));
+    await w.driver.act(act({ do: "check", id: w.ids.row("Net Due Date"), value: true }));
+    const before = w.clicked.length;
+    await expect(w.driver.act(show(w.ids.table, "Dunning Level"))).rejects.toThrow('No column "Dunning Level" (its settings have no column of those words) in the settings of Table #responsiveTable; nothing was changed, and its settings are still open as you left them.');
+    expect(w.clicked).toHaveLength(before);
+    expect(w.popups).toHaveLength(1);
+    // The tick is still there: OK by hand shows the column.
+    await w.driver.act(act({ do: "press", id: w.ids.ok }));
+    expect(w.shown).toContain("Net Due Date");
+  });
+
+  for (const dialog of ["popup", "wrapper", "p13n"] as const) {
+    test(`${dialog}: a search typed there hides rows: a column it hides is not said to be missing, and no part of a title is guessed`, async () => {
+      const w = tablePage({ dialog });
+      await w.driver.act(act({ do: "press", id: w.ids.button }));
+      w.search("due");
+      installPage(w.controls);
+      const read = ui5Control({ handle: w.ids.table, op: "columns" }).columns?.dialog;
+      expect(read?.rows?.map((r) => r.title)).toEqual(["Due Net (Symbol)", "Net Due Date"]);
+      expect(read?.hidden).toBe(9);
+      const said = await w.driver.act(show(w.ids.table, "Net Due Date, Days in Arrears, Symbol"));
+      expect(said).toContain('columns "Net Due Date": shown');
+      // "Days in Arrears" is a column of the settings, hidden by the search; "Symbol" is a part of one title among
+      // the two rows listed, and may be a part of a hidden one too.
+      expect(said).toContain('not shown: "Days in Arrears", "Symbol" (not among the 2 rows its settings listed: a search or "Show Selected" there hid 9 others; send those again)');
+      expect(said).not.toContain("no column of those words");
+      expect(w.shown).toContain("Net Due Date");
+      expect(w.shown).not.toContain("Due Net (Symbol)");
+      // The settings are closed now: the next call lists every column.
+      expect(await w.driver.act(show(w.ids.table, "Days in Arrears"))).toContain('columns "Days in Arrears": shown');
+    });
+  }
+
+  test("a search that hides every column named: nothing is pressed, and the error says to clear it", async () => {
+    const w = tablePage();
+    await w.driver.act(act({ do: "press", id: w.ids.button }));
+    w.search("due");
+    const before = w.clicked.length;
+    await expect(w.driver.act(show(w.ids.table, "Days in Arrears"))).rejects.toThrow(
+      'No column "Days in Arrears" among the 2 rows the settings of Table #responsiveTable list now: a search or "Show Selected" there hides 9 others; nothing was changed, and its settings are still open as you left them. Clear the search there (or press its Cancel) and send this again.',
+    );
+    expect(w.clicked).toHaveLength(before);
+    expect(w.popups).toHaveLength(1);
   });
 });
 
@@ -334,6 +491,12 @@ describe("pickColumns: the rows of the settings to tick for the titles asked", (
       { name: "Due", near: ["Net Due Date", "Due Net (Symbol)"] },
       { name: "Dunning Area", near: [] },
     ]);
+  });
+  test("a list that does not show every column: only a whole title names one, as a hidden title may hold the same words", () => {
+    const listed = rows.filter((r) => /due/i.test(r.title));
+    const p = pickColumns(listed, ["net due date", "Symbol", "Customer"], true);
+    expect(p.tick.map((r) => r.id)).toEqual(["r3"]);
+    expect(p.missing.map((m) => m.name)).toEqual(["Symbol", "Customer"]);
   });
   test("a column named twice is ticked once", () => {
     expect(pickColumns(rows, ["Net Due Date", "net due date"]).tick.map((r) => r.id)).toEqual(["r3"]);

@@ -271,9 +271,12 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
   with the new columns. A title is taken in any case, or by a part of it
   when one column alone has it; a name that fits none, or several, is not
   guessed: the answer lists the columns that come close. A read by column
-  (`sap_look` with `cols`) that misses a column names this call. It only
-  shows columns; hide one in the table's settings. Whether it is a write
-  depends on the table: see [Safety](../concepts/safety.md#fiori).
+  (`sap_look` with `cols`) that misses a column names this call. With the
+  table's settings open already, the call goes on in them: its OK also
+  confirms the rows you ticked there, and a column a search there hides
+  is named in the answer, to send again. It only shows columns; hide one
+  in the table's settings. Whether it is a write depends on the table:
+  see [Safety](../concepts/safety.md#fiori).
 
 ### check
 

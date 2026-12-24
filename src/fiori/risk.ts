@@ -679,8 +679,8 @@ const customActionShows = (f: ControlFacts, ctx: RuleContext) => {
   return !!name && hs.length > 0 && isButton(f) && safeText(f, ctx) && namedToShow(name) && hs.every(namedToShow);
 };
 
-/** The rule of a settings dialog's OK on a table that saves its settings at once (ColumnSettings.keeps "server"). */
-export const SAVES_SETTINGS_RULE = "saves the table's settings for the user on the server (not in a view the user saves)";
+/** The rule of a settings dialog's OK on a table or a smart chart that saves its settings at once (ColumnSettings.keeps "server"). */
+export const SAVES_SETTINGS_RULE = "saves these settings for the user on the server (not in a view the user saves)";
 
 export interface Rule {
   /** Short name, shown in tests and used in the reason. */
@@ -761,11 +761,12 @@ export const RULES: Rule[] = [
   { name: SMART_LINK_RULE, risk: "navigate", when: smartLinkOpens },
   { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
-  // The OK of the settings of a table that keeps them for the user on the server as they change: a smart table with a
-  // persistency key and no variant management, a V4 table with a global persistence provider. It saves them at once
-  // (real SAPUI5 1.71 to 1.154: POST /sap/bc/lrep/variants or /changes, layer USER). Known by its text or by being the
-  // dialog's emphasized button, as UI5 draws it in every language. Cancel, a tick, a tab or a button inside the dialog
-  // (Show Selected, Move Up) saves nothing. A table with a view only marks the view changed.
+  // The OK of the settings of a table or a chart that keeps them for the user on the server as they change: a smart
+  // table or a smart chart with a persistency key and no variant management, a V4 table with a global persistence
+  // provider. It saves them at once (real SAPUI5 1.71 to 1.154: POST /sap/bc/lrep/variants or /changes, layer USER).
+  // Known by its text or by being the dialog's emphasized button, as UI5 draws it in every language. Cancel, a tick,
+  // a tab or a button inside the dialog (Show Selected, Move Up) saves nothing. A table with a view only marks the
+  // view changed.
   {
     name: SAVES_SETTINGS_RULE,
     risk: "commit",
