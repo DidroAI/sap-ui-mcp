@@ -20,7 +20,7 @@ unpacked.
   > • nearly 3x faster than computer use
   >
   > • Register each SAP system once: your agent opens it and logs on by itself.
-  > • Press Start recording (or let your agent start it), do a transaction by hand in Web GUI, press Stop: it becomes a test you can replay. REC shows while it records. Saved on your computer only; passwords are never recorded.
+  > • Press Start recording (or let your agent start it), do a transaction by hand in Web GUI or a Fiori app, press Stop: it becomes a test you can replay. REC shows while it records. Saved on your computer only; passwords are never recorded.
   > • Your password stays in your operating system's keychain. The agent never sees it.
   > • Works with Claude Code, Codex, Cursor and any MCP client, through the open-source sap-ui-automation package (npx -y sap-ui-automation setup --extension).
   >

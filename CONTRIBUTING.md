@@ -150,11 +150,11 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | What | How | Needs |
 | --- | --- | --- |
 | Unit tests: view, ids, diff, guard and the commit rule, registry, server, record and replay, DIAG decoder and router | `bun run test` | nothing |
-| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test` | a Chrome or Chromium binary; skipped without it |
+| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test`; `SAP_TEST_EDGE=/path/to/msedge` also runs the extension's store build in Edge | a Chrome or Chromium binary; skipped without it |
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
 | The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
-| A fresh-machine install as the docs say: `--version`, doctor, setup, an MCP handshake, the browser start (`install-smoke.yml` on Linux, macOS and Windows after each release, weekly, and by hand) | `node scripts/install-smoke.mjs --spec sap-ui-automation@latest --chrome /path/to/chrome`; a packed branch: `npm pack`, then `--spec ./sap-ui-automation-<version>.tgz`; `--runner bunx` or `pnpm` | Node 22 or later and the network; nothing of yours is used (each step gets a new home folder) |
+| A fresh-machine install as the docs say: `--version`, doctor, setup, an MCP handshake, `serve --http`, the browser start; then an MCP handshake with the `.mcpb`, the Docker image (Linux) and the plugin's manifest (`install-smoke.yml` on Linux, macOS and Windows after each release, weekly, and by hand) | `node scripts/install-smoke.mjs --spec sap-ui-automation@latest --chrome /path/to/chrome`; a packed branch: `npm pack`, then `--spec ./sap-ui-automation-<version>.tgz`; `--runner bunx` or `pnpm`; `--mcpb <file.mcpb>`, `--docker <image>`, `--plugin .` (with `--steps none`, those alone) | Node 22 or later and the network; Docker for `--docker`, `claude` for `--plugin`; nothing of yours is used (each step gets a new home folder) |
 
 For the browser tests, any Chrome or Chromium works, for example
 Playwright's (`npx playwright install chromium`). On Ubuntu 23.10 and

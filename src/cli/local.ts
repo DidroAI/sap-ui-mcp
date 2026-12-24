@@ -2,7 +2,8 @@
  * What the background processes of this package share: a private state
  * directory per user, lock files, and one JSON line each way over a local
  * socket (a Unix domain socket, a named pipe on Windows). The CLI daemon
- * (daemon.ts) and the shared DIAG router (sapgui-diag/shared.ts) use them.
+ * (daemon.ts), a debug run (runner/debug.ts) and the shared DIAG router (sapgui-diag/shared.ts) use them, and the
+ * settings a background process runs under (`settingsOf`).
  * Light on purpose: the DIAG router's process loads this, not the server.
  */
 import { type BigIntStats, chmodSync, closeSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
@@ -11,6 +12,86 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 
 export type Env = Record<string, string | undefined>;
+
+/**
+ * The SAP_* variables the server reads. Others are not the daemon's settings:
+ * the CLI's own (SAP_CLI_*) only say where files go and which daemon to use,
+ * and SAP_USER, SAP_PASSWORD or SAP_VAR_* are for exported scripts.
+ * test/cli/agent.test.ts checks this list against the sources.
+ */
+export const SETTINGS = [
+  "SAP_ALLOW_LOGOFF",
+  "SAP_ALLOW_ORIGINS",
+  "SAP_ALLOW_SYSTEMS",
+  "SAP_ALLOW_TCODES",
+  "SAP_BLOCK_TCODES",
+  "SAP_BROWSER",
+  "SAP_CHROME_ARGS",
+  "SAP_CHROME_CDP",
+  "SAP_CHROME_HEADLESS",
+  "SAP_CHROME_INSPECT",
+  "SAP_CHROME_PATH",
+  "SAP_CHROME_PROFILE",
+  "SAP_CODE",
+  "SAP_CODE_TOOLS",
+  "SAP_DIAG_CAPTURE",
+  "SAP_DIAG_CELL",
+  "SAP_DIAG_COMBO",
+  "SAP_DIAG_IDLE",
+  "SAP_DIAG_MAXIMIZE",
+  "SAP_DIAG_PORT",
+  "SAP_DIAG_QUIET_MS",
+  "SAP_DIAG_REQUEST_MS",
+  "SAP_DIAG_ROUTER",
+  "SAP_DOWNLOAD_DIR",
+  "SAP_EXTENSION_CODE",
+  "SAP_EXTENSION_PORT",
+  "SAP_EXTENSION_START_CHROME",
+  "SAP_EXTENSION_WAIT",
+  "SAP_FIORI_URL",
+  "SAP_FIORI_WAIT",
+  "SAP_GUI_METHOD",
+  "SAP_LEDGER",
+  "SAP_LEDGER_DIR",
+  "SAP_MASK_FIELDS",
+  "SAP_RECORD",
+  "SAP_RECORD_DIR",
+  "SAP_RECORD_TOOLS",
+  "SAP_START_URL",
+  "SAP_STRUCTURED",
+  "SAP_SURFACES",
+  "SAP_TIMINGS",
+  "SAP_VIEW",
+  "SAP_WEBGUI_URL",
+  "SAP_WRITE",
+  "SAP_WRITE_SYSTEMS",
+] as const;
+const SETTING_NAMES = new Set<string>(SETTINGS);
+
+/** A setting whose value is never printed. */
+export const isSecret = (name: string) => /PASSWORD|CODE$|TOKEN|SECRET|KEY/.test(name) && name !== "SAP_CODE";
+
+/**
+ * The settings a daemon runs under: the SAP_* variables the server reads.
+ * Names are upper-cased: Windows does not tell SAP_WRITE from sap_write.
+ */
+export function settingsOf(env: Env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    const name = k.toUpperCase();
+    if (v === undefined || !SETTING_NAMES.has(name)) continue;
+    out[name] = v;
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** The settings that differ, said for a person: empty when there is none. A secret's value is not said. `who`: whose the first ones are (the daemon, a debug run). */
+export function settingsDiff(daemon: Record<string, string>, call: Record<string, string>, who = "daemon"): string[] {
+  const names = [...new Set([...Object.keys(daemon), ...Object.keys(call)])].sort();
+  const said = (n: string, v: string | undefined) => (v === undefined ? "unset" : isSecret(n) ? "set (hidden)" : `"${v}"`);
+  return names.filter((n) => daemon[n] !== call[n]).map((n) => `${n}: ${who} ${said(n, daemon[n])}, this call ${said(n, call[n])}`);
+}
+
 
 /** The user's name, as a file name part. */
 export function userTag(): string {

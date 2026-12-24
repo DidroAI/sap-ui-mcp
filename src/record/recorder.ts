@@ -18,16 +18,17 @@ import type { NormalizedAction } from "../core/action.js";
 import { type Action, type Driver, type ObservedStep, type PersonWatcher, RecordingLost, type SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
-import { gridIn, keyOf, rowTarget } from "./rows.js";
+import { fioriGrid, gridIn, keyOf, rowTarget } from "./rows.js";
 import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
 import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
 import { detour, openable } from "./replay.js";
-import { generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
-import { acceptProposals, acceptWhich, propose, proposalList } from "./propose.js";
+import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
+import { acceptProposals, acceptWhich, fioriSuccess, propose, proposalList } from "./propose.js";
 import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
+/** @experimental */
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
   dir: string;
@@ -48,6 +49,7 @@ export interface RecorderOptions {
 
 type Env = Record<string, string | undefined>;
 
+/** @experimental */
 export function recorderOptionsFromEnv(env: Env, by: string, cwd = process.cwd()): RecorderOptions {
   const mode = (env.SAP_RECORD ?? "off").toLowerCase();
   if (mode !== "off" && mode !== "on") throw new Error(`SAP_RECORD must be off or on (got "${env.SAP_RECORD}")`);
@@ -177,6 +179,42 @@ async function fioriRowOf(driver: Driver, action: NormalizedAction, before: Pars
   return grid.found && n !== undefined ? { table, handle, n: Number(n), grid } : undefined;
 }
 
+/** A row of a Fiori table as the full view shows it: its table, by the handle a replay finds it by, and its cells. */
+function fioriRowIn(screen: ParsedScreen, row: Control): FioriRow | undefined {
+  const table = screen.controls.find((c) => c.id === row.table);
+  const grid = table && fioriGrid(screen, table);
+  if (!table || !grid) return undefined;
+  const n = Number(/(?:^| )row (\d+): /.exec(row.rest)?.[1] ?? screen.controls.filter((c) => c.type === "row" && c.table === table.id).indexOf(row));
+  return { table, handle: fioriHandle(screen.controls, table.id), n, grid };
+}
+
+/**
+ * A person's step on a Fiori control, which the page names by its whole id (fiori/person.ts): a table's row by its
+ * cells, as an agent's is (fioriRowOf); a control on a screen read around it by the handle a replay finds it by
+ * (fioriHandle); one on neither (a click faster than the read) by what the page said of it. `unlabelled`: its label is
+ * not known, so with SAP_MASK_FIELDS set a value typed there is not kept.
+ */
+function fioriPerson(o: ObservedStep, before: ParsedScreen | undefined, after: ParsedScreen | undefined): { row?: FioriRow; unlabelled: boolean; finish: (step: Step) => void } {
+  const id = typeof o.action?.id === "string" ? o.action.id : "";
+  if (!id || !o.action || (before ?? after)?.surface !== "fiori") return { unlabelled: false, finish: () => {} };
+  const verb = o.action.do;
+  const on = (s: ParsedScreen | undefined) => (s ? s.controls.find((c) => c.id === id) : undefined);
+  const where = on(before) ? before : on(after) ? after : undefined;
+  const c = on(where);
+  const row = where === before && c?.type === "row" && c.table && /^(press|select|check)$/.test(verb) ? fioriRowIn(where as ParsedScreen, c) : undefined;
+  return {
+    ...(row ? { row } : {}),
+    unlabelled: !on(before),
+    finish: (step) => {
+      if (!step.action) return;
+      if (where && c) {
+        step.target ??= targetOf(c, where);
+        if (!step.row) step.action.id = fioriHandle(where.controls, id);
+      } else if (o.control?.label !== undefined) step.target ??= { id, type: fioriType(o.control.ui5), label: o.control.label, ui5: o.control.ui5, ...(o.control.popup !== undefined ? { popup: o.control.popup } : {}) };
+    },
+  };
+}
+
 /** The column of a grid or table a step types into, by its id. */
 function typedColumn(action: Record<string, unknown>, cell: string): string | undefined {
   if (!/^(set|check|combo)$/.test(String(action.do))) return undefined;
@@ -249,6 +287,7 @@ export interface RecordingNote {
   session?: string;
 }
 
+/** @experimental */
 export class Recorder {
   private test: SapTest | undefined;
   private sessionId: string | undefined;
@@ -603,8 +642,11 @@ export class Recorder {
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
-    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password, undefined, o.unlabelled);
-    else {
+    if (o.action) {
+      const fiori = fioriPerson(o, before, after);
+      step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password, undefined, o.unlabelled || fiori.unlabelled, fiori.row);
+      fiori.finish(step);
+    } else {
       step = { ...(o.at ? { at: o.at.toISOString() } : {}), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `${info.surface === "sapgui" ? "SAP GUI's recorder wrote" : "Web GUI sent"} ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;
       if (before) step.on = refOf(before);
@@ -614,8 +656,13 @@ export class Recorder {
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
     if (after) this.lastScreens.set(test, after);
-    // Evidence of a write: a step that may write, answered with a success message.
-    if (step.risk === "commit" && after?.status?.type === "S") step.wrote = "observed";
+    // Fiori says what a step did in a toast (a status with no type), on screen for some seconds: one already there
+    // before the step is not this step's.
+    const toast = after?.surface === "fiori" && after.status && !after.status.type;
+    if (toast && before?.status?.text === after.status?.text && step.after?.status) delete step.after.status;
+    // Evidence of a write: a step that may write, answered with a success message (on Fiori, a new toast that says a
+    // save, a post, a create...: not "could not be saved").
+    if (step.risk === "commit" && (after?.status?.type === "S" || (toast && step.after?.status && fioriSuccess(step.after.status.text)))) step.wrote = "observed";
     test.steps.push(step);
     if (test === this.test) await this.save().catch(() => {});
     this.notify(test, "on");
@@ -630,7 +677,7 @@ export class Recorder {
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {
     const refused = this.refusePerson?.(info);
     if (refused) throw new Error(refused);
-    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI and in SAP GUI for Windows through scripting: this session is ${info.surface === "sapgui" ? "SAP GUI read from its network traffic" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
+    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI, Fiori and SAP GUI for Windows through scripting: this session is ${info.surface === "sapgui" ? "SAP GUI read from its network traffic" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
     const { test } = await this.begin(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.pathOf(name);
     // Ending: the stop's outcome decides. A stop that fails leaves the recording on, and its watch is kept.
@@ -691,7 +738,12 @@ export class Recorder {
       }
       throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
     }
-    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${watcher.atStop ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then every server of this package refuses an agent's action in this session." : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded."} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
+    const how = watcher.atStop
+      ? "Do the transaction in the SAP GUI window, starting with /n<transaction> in the command field: SAP GUI's own recorder writes each step down, and they are read at stop. Until then every server of this package refuses an agent's action in this session."
+      : info.surface === "fiori"
+        ? "Work in the browser tab: open the app from the launchpad, or start in it. Each click, choice and value is recorded."
+        : "Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded.";
+    return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. ${how} Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }
 
   /** Ends a recording that has nothing in it: no empty file is left under its name. */

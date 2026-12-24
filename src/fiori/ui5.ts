@@ -40,6 +40,13 @@ export interface Ui5LookOptions {
    * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
    */
   page?: boolean;
+  /**
+   * The compact view of the page (no id, no page): the ids of rows the agent holds from the view before (the Fiori
+   * driver's). Each that its table still draws, the table on screen, stays in the view when it has left the viewport,
+   * marked as `page` marks a line: a page scroll or rows grown taller do not take it out (M5 field test, Manage Billing
+   * Documents: "4 lines left the view" of a table of 10 loaded rows, and the agent read rows 6-9 again).
+   */
+  held?: string[];
 }
 
 export function ui5Look(opts: Ui5LookOptions): string {
@@ -663,13 +670,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const x = ids.control(id);
     return x ? ids.handle(x) : id;
   };
-  /** Text a person sees in an element: no screen-reader-only text, no icon glyphs. */
-  const shownText = (d: Element): string => {
+  /**
+   * Text a person sees in an element: no screen-reader-only text, no icon glyphs. `drawnHidden`: also text drawn but
+   * not shown (a cell of a column hidden for width).
+   */
+  const shownText = (d: Element, drawnHidden = false): string => {
     const out: string[] = [];
     const tw = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
     for (let n = tw.nextNode(); n; n = tw.nextNode()) {
       const p = n.parentElement;
-      if (!p || p.closest(".sapUiInvisibleText, .sapUiPseudoInvisibleText, .sapUiHidden") || !(p as HTMLElement).offsetWidth) continue;
+      if (!p || p.closest(".sapUiInvisibleText, .sapUiPseudoInvisibleText, .sapUiHidden") || (!drawnHidden && !(p as HTMLElement).offsetWidth)) continue;
       const t = norm(n.nodeValue).replace(/[-]/g, "");
       if (t) out.push(t);
     }
@@ -757,11 +767,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
   /**
    * The columns of a responsive table in the order a row's line gives its cells: the ones drawn in the header, then
    * the ones UI5 moved under each row (pop-in, Column.isPopin()). A column too wide for the screen that UI5 does not
-   * pop in (Column.isHidden(), hiddenInPopin) is drawn nowhere: left out (audit 2026-12-04: Street and Role listed
-   * on an empty table that showed 4 columns). Indexes are those of getColumns(), which a row's cells follow.
+   * pop in (Column.isHidden(), hiddenInPopin: "Show Less per Row") is drawn nowhere: not on a row's line (audit
+   * 2026-12-04: Street and Role listed on an empty table that showed 4 columns). `withHidden`: those too, last, as a
+   * read of the table's rows gives them (M5 field test, Manage Billing Documents: Net Value). Indexes are those of
+   * getColumns(), which a row's cells follow.
    */
-  const mColumns = (tbl: C): { i: number; col: C; popin: boolean }[] => {
-    const out: { i: number; col: C; popin: boolean }[] = [];
+  const mColumns = (tbl: C, withHidden = false): { i: number; col: C; popin: boolean; hidden: boolean }[] => {
+    const out: { i: number; col: C; popin: boolean; hidden: boolean }[] = [];
     (tbl?.getColumns?.() ?? []).forEach((col: C, i: number) => {
       if (col.getVisible?.() === false) return;
       let hidden = false;
@@ -772,20 +784,119 @@ export function ui5Look(opts: Ui5LookOptions): string {
       } catch {
         hidden = false;
       }
-      if (!hidden || popin) out.push({ i, col, popin });
+      if (!hidden || popin || withHidden) out.push({ i, col, popin, hidden: hidden && !popin });
     });
-    return [...out.filter((x) => !x.popin), ...out.filter((x) => x.popin)];
+    return [...out.filter((x) => !x.popin && !x.hidden), ...out.filter((x) => x.popin), ...out.filter((x) => x.hidden)];
   };
-  const mTitle = (x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "");
-  const rowCells = (c: C): C[] | null => {
+  /** A responsive table column's title: its header's text, else its header's label's (a V4 table's), else what it shows. */
+  const mTitle = (x: C): string => {
+    try {
+      const hd: C = x.getHeader?.();
+      return norm(hd?.getText?.() || hd?.getLabel?.()?.getText?.() || hd?.getDomRef?.()?.innerText || "");
+    } catch {
+      return "";
+    }
+  };
+  const rowCells = (c: C, withHidden = false): C[] | null => {
     if (isA(c, "sap.m.ColumnListItem")) {
       const tbl = c.getParent?.();
       const cells: C[] = c.getCells?.() ?? [];
       if (!(tbl?.getColumns?.() ?? []).length) return cells;
-      return mColumns(tbl).map((x) => cells[x.i]);
+      return mColumns(tbl, withHidden).map((x) => cells[x.i]);
     }
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
+  };
+  /**
+   * A control's own text, title, value, chosen entry, or number with its unit, read from the control (nothing need be
+   * drawn). A password field's value never: "***".
+   */
+  const ownText = (x: C): string => {
+    try {
+      if (x?.getType?.() === "Password") return norm(x.getValue?.()) ? "***" : "";
+    } catch {
+      /* no type */
+    }
+    for (const k of ["getText", "getTitle", "getValue"]) {
+      try {
+        const v = x?.[k]?.();
+        if (typeof v === "string" && norm(v)) return norm(v);
+      } catch {
+        /* next */
+      }
+    }
+    for (const k of ["getSelectedItem", "getSelectedButton"]) {
+      try {
+        const v = x?.[k]?.()?.getText?.();
+        if (typeof v === "string" && norm(v)) return norm(v);
+      } catch {
+        /* next */
+      }
+    }
+    try {
+      const n = x?.getNumber?.();
+      if (n != null && norm(n)) return norm(`${n} ${x.getUnit?.() ?? x.getNumberUnit?.() ?? ""}`);
+    } catch {
+      /* no number */
+    }
+    return "";
+  };
+  /** Layout boxes whose items are what the cell shows, in the order drawn (HBox and VBox are FlexBoxes). */
+  const CELL_BOXES = ["sap.m.FlexBox", "sap.ui.layout.HorizontalLayout", "sap.ui.layout.VerticalLayout"];
+  /**
+   * The text of a control in a cell UI5 does not draw. A layout box gives the texts of its visible items, in order:
+   * never an item list, a popover or other dependent, custom data, or a hidden subtree. A checkbox or radio button
+   * gives its state, as a drawn cell does. A button inside the cell gives nothing: it names what it does, not what
+   * the cell holds. Any other control gives its own text (ownText), and its insides are not read again.
+   */
+  const undrawnText = (x: C, depth = 0): string => {
+    if (!x || depth > 5) return "";
+    try {
+      if (x.getVisible?.() === false) return "";
+    } catch {
+      /* no visible */
+    }
+    if (depth > 0 && isA(x, "sap.m.Button")) return "";
+    if (isA(x, "sap.m.CheckBox") || isA(x, "sap.m.RadioButton")) {
+      let on = false;
+      try {
+        on = !!x.getSelected?.();
+      } catch {
+        /* unknown */
+      }
+      return norm(`[${on ? "x" : " "}] ${x.getText?.() ?? ""}`);
+    }
+    if (CELL_BOXES.some((t) => isA(x, t))) {
+      let items: C[] = [];
+      try {
+        items = x.getItems?.() ?? x.getContent?.() ?? [];
+      } catch {
+        /* none */
+      }
+      return norm(
+        items
+          .map((c: C) => undrawnText(c, depth + 1))
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    return ownText(x);
+  };
+  /**
+   * A cell of a column hidden for width: UI5 draws it hidden, or not at all. Its text drawn, else read from its
+   * controls (undrawnText): an amount with its unit, or the texts in a box, as Manage Billing Documents draws Net
+   * Value (an HBox of two Texts, amount and currency; live, 0.9.0 check). A cell hidden on its row reads as empty.
+   */
+  const hiddenCellText = (x: C): string => {
+    try {
+      if (x?.getVisible?.() === false) return "";
+    } catch {
+      /* no visible */
+    }
+    const d: Element | null = x?.getDomRef?.() ?? null;
+    const drawn = d ? shownText(d, true) || cellText(x) : "";
+    if (drawn) return drawn;
+    return undrawnText(x);
   };
   const rowLine = (c: C): string | null => {
     // A table row: its cells' shown text, in column order.
@@ -1016,9 +1127,32 @@ export function ui5Look(opts: Ui5LookOptions): string {
   };
   /** The hint on an object page's Edit is said once. */
   let editSaid = false;
+  /**
+   * Rows the agent holds (opts.held) that have left the viewport, kept in the compact view while their table still
+   * draws them and is on screen: marked off screen after they are read (below).
+   */
+  const keepIds = new Set(opts.compact && !anywhere ? (opts.held ?? []) : []);
+  const keptRows = new Set<Element>();
+  const keptRow = (el: Element): boolean => {
+    if (!keepIds.size || keptRows.size >= 40) return false;
+    try {
+      const c = byId(el.id);
+      if (!c || !(isA(c, "sap.m.ColumnListItem") || isA(c, "sap.ui.table.Row")) || !(keepIds.has(handleOf(c.getId())) || keepIds.has(String(c.getId())))) return false;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 || r.height > 0) || (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) return false;
+      let t: C = c.getParent?.();
+      if (isA(c, "sap.ui.table.Row") && !t?.getRows) t = t?.getParent?.();
+      const td: Element | null = t?.getDomRef?.() ?? null;
+      if (!td || !visible(td)) return false;
+      keptRows.add(el);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   /** One control's line. A control that throws while it is read costs its own line only, never the view. */
   const readControl = (el: Element): void => {
-      if (!visible(el)) return;
+      if (!visible(el) && !keptRow(el)) return;
       const c = byId(el.id);
       if (!c) return;
       const t = typeName(c);
@@ -1260,6 +1394,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
           const order = sortOf(c);
           bits.push(`(${n} rows${order ? `; ${order}` : ""})`);
         }
+        // Columns UI5 hides for width ("Show Less per Row"): named, with the read that gives their cells (M5 field test:
+        // 8 of 8 runs of Manage Billing Documents looked again and pressed "Show More per Row" to see Net Value).
+        if (isA(c, "sap.m.Table")) {
+          const narrow = mColumns(c, true).filter((x) => x.hidden);
+          const titles = narrow.map((x) => mTitle(x.col) || String(x.col.getId?.() ?? "")).filter(Boolean);
+          const loaded = load ? 0 : ((c.getItems?.() ?? []) as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).length;
+          if (titles.length) bits.push(`(hidden for width: ${titles.join(" | ")}${loaded ? `; sap_look {"id":"${handleOf(c.getId())}","rows":"0-${Math.min(loaded, 20) - 1}"} reads their cells` : ""})`);
+        }
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -1340,18 +1482,36 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     return out;
   };
-  /** The handle of the settings button of the smart table around a table ("<smart table>-btnPersonalisation"), if drawn. */
-  const settingsOf = (t: C): string => {
+  /**
+   * The smart table (V2) or V4 table a table is the inner table of, when its own Settings button is drawn
+   * ("<smart table>-btnPersonalisation", "<V4 table>-settings"): one call then shows columns of it by title
+   * (fiori/driver.ts showColumns). `server`: it keeps its settings for the user on the server as they change, so that
+   * call is a write (ui5Control's keepsSettings: the same rule). Null for a table with no settings of UI5's own.
+   */
+  const ownSettings = (t: C): { server: boolean } | null => {
     try {
-      for (let p: C = t, i = 0; p && i < 4; p = p.getParent?.(), i++) {
-        if (!isA(p, "sap.ui.comp.smarttable.SmartTable")) continue;
-        const b = byId(`${p.getId()}-btnPersonalisation`);
-        return b?.getDomRef?.() ? handleOf(b.getId()) : "";
+      const up: C = t.getParent?.();
+      const smart = isA(up, "sap.ui.comp.smarttable.SmartTable");
+      if (!up || (!smart && !isA(up, "sap.ui.mdc.Table"))) return null;
+      const b = byId(`${up.getId()}-${smart ? "btnPersonalisation" : "settings"}`);
+      if (!b?.getDomRef?.() || b.getVisible?.() === false) return null;
+      if (smart) {
+        const vm = up.getUseVariantManagement?.();
+        const key = up.getPersistencyKey?.();
+        return { server: !(vm === true || (vm === false && (key === "" || key == null))) };
       }
+      const above = new Set<string>();
+      for (let p: C = up, i = 0; p && i < 60; p = p.getParent?.(), i++) above.add(String(p.getId?.()));
+      const forIt = (x: C) => {
+        const f: unknown = x.getFor?.();
+        return (Array.isArray(f) ? f : f ? [f] : []).some((id: C) => above.has(String(typeof id === "string" ? id : id?.getId?.())));
+      };
+      const modes = allControls.filter((x) => (isA(x, "sap.m.p13n.PersistenceProvider") || isA(x, "sap.ui.mdc.p13n.PersistenceProvider")) && forIt(x)).map((x) => String(x.getMode?.() ?? ""));
+      const view = allControls.some((x) => isA(x, "sap.ui.fl.variants.VariantManagement") && forIt(x));
+      return { server: modes.some((m) => m !== "Transient" && m !== "Auto") || (modes.includes("Auto") && !view) };
     } catch {
-      /* none */
+      return null;
     }
-    return "";
   };
   /**
    * A table or list read alone with rows or columns: one line per row of those the page has loaded, the
@@ -1367,23 +1527,30 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const notes: string[] = [];
     // The columns: their titles, and which cells of a row they are.
     let titles: string[] = [];
-    // The columns of a responsive table in its rows' order (mColumns); a grid table's visible ones.
-    const tableCols: C[] = responsive ? mColumns(t).map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    // The columns of a responsive table in its rows' order (mColumns), with those hidden for width last; a grid table's
+    // visible ones.
+    const mCols = responsive ? mColumns(t, true) : [];
+    const tableCols: C[] = responsive ? mCols.map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    /** The columns hidden for width, by their index in tableCols. */
+    const narrow = new Set(mCols.flatMap((x, i) => (x.hidden ? [i] : [])));
     titles = tableCols.map((x: C) => (responsive ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
     let keep = titles.map((_x, i) => i);
     if (opts.cols?.length) {
       if (!titles.length) notes.push(`NOTE ${short(typeName(t))} #${handleOf(t.getId())} has no columns: "cols" was not used.`);
       else {
-        const want = opts.cols.map((x) => norm(x).toLowerCase()).filter(Boolean);
+        const asked = opts.cols.map((x) => norm(x)).filter(Boolean);
+        const want = asked.map((x) => x.toLowerCase());
         const colIds: string[] = tableCols.map((x: C) => String(x.getId?.() ?? "").toLowerCase());
         const hit = (w: string) => titles.findIndex((x, i) => x.toLowerCase() === w || colIds[i]?.endsWith(`-${w}`) || colIds[i]?.endsWith(`::${w}`) || colIds[i]?.endsWith(`--${w}`));
         const found = want.map(hit);
         let missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
         // Columns the table has but does not display (SAP-173, field test 2026-12-16: "Item Payment Block" of a smart
-        // table was dropped with no word): said, with the settings that show them. Their cells are not read: the
+        // table was dropped with no word): said, with the call that shows them. Their cells are not read: the
         // table asks SAP only for the columns it displays. A smart table builds only some of the columns its settings
-        // offer (review of #228): a name none of its built columns has may still be there, so the settings are named.
-        const settings = settingsOf(t);
+        // offer (review of #228): a name none of its built columns has may still be there, so the call is named for
+        // those too. One call ticks them in the table's own settings and confirms (0.9.0 hunt: 9 of 68 open-ended
+        // Fiori runs walked View Settings, 2 to 5 turns each; the 4 that came from this note took 4 or 5).
+        const settings = ownSettings(t);
         const hidden = missing.length ? hiddenColumns(t) : [];
         const off: string[] = [];
         missing = missing.filter((w) => {
@@ -1392,9 +1559,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
           if (!off.includes(h.title)) off.push(h.title);
           return false;
         });
-        const show = settings ? `show them in the table's settings ({"do":"press","id":"${settings}"}: tick them under Columns, then OK), then read again` : "show them with the table's settings, then read again";
+        const call = (cols: string[]) => `{"do":"select","id":${JSON.stringify(handleOf(t.getId()))},"col":${JSON.stringify(cols.join(", "))}}`;
+        const write = settings?.server ? " (a write: this table saves its settings for the user on the server)" : "";
+        const show = settings ? `${call(off)} shows them${write}, then read again` : "show them with the table's settings, then read again";
         if (off.length) notes.push(`NOTE not displayed: ${off.map((m) => `"${m}"`).join(", ")}: columns the table hides, so their cells are not read; ${show}.`);
-        if (missing.length) notes.push(`NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.join(" | ")}${settings ? `; other columns it can show are in its settings ({"do":"press","id":"${settings}"})` : ""}.`);
+        // The names as the agent wrote them: the settings list titles in their own case.
+        const named = missing.map((m) => asked[want.indexOf(m)] ?? m);
+        if (missing.length)
+          notes.push(
+            `NOTE no column ${missing.map((m) => `"${m}"`).join(", ")}; the columns are: ${titles.map((x, i) => (narrow.has(i) ? `${x} (hidden for width on screen)` : x)).join(" | ")}${settings ? `; its settings may have them: ${call(named)} shows columns by title${write}` : ""}.`,
+          );
         const picked = found.filter((i): i is number => i >= 0);
         if (picked.length) keep = picked;
       }
@@ -1453,9 +1627,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
     const line = (r: R) => {
-      const cells = rowCells(r.c);
+      const cells = rowCells(r.c, true);
       const dom: Element | null = r.c.getDomRef?.() ?? null;
-      return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
+      return cells ? keep.map((i) => (narrow.has(i) ? hiddenCellText(cells[i]) : cellText(cells[i]))).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
     };
     for (const r of inRange) {
       const node = nodeWords(r.c);
@@ -1474,7 +1648,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const at = lines.length;
     try {
       readControl(el);
-      if (opts.page && !whole && lines.length > at) {
+      if ((opts.page || keptRows.has(el)) && !whole && lines.length > at) {
         const where = offScreen(el);
         if (where) for (let k = at; k < lines.length; k++) if (k !== shellAt) lines[k] += ` (off screen: ${where})`;
       }
@@ -1604,7 +1778,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)\n`;
   }
   // The filters of a smart filter bar that are not in the bar, only in "Adapt Filters": how many (the whole view), or
-  // each by label and an id that finds it (the bar read alone). A set on one puts it in the bar (ui5Control).
+  // each by label and an id that finds it, one per line, so a query keeps the ones it names (the bar read alone; M5
+  // field test: one line of 3.6 to 16.5k characters, kept whole by any query). A set on one, by its id or its label,
+  // puts it in the bar (ui5Control).
   const notInBar = (fb: C, withIds = true): [string, string][] => {
     const out: [string, string][] = [];
     try {
@@ -1627,11 +1803,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
     for (const fb of allControls) {
       if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !onScreen(fb)) continue;
       const n = notInBar(fb, false).length;
-      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: sap_look {"id":"${handleOf(fb.getId())}"} lists them; a set on one puts it in the bar\n`;
+      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: a set takes one by its label or its id and puts it in the bar; sap_look {"id":"${handleOf(fb.getId())}","query":"<words>"} lists them\n`;
     }
   } else if (root && isA(root, "sap.ui.comp.filterbar.FilterBar")) {
     const hidden = notInBar(root);
-    if (hidden.length) lines.push(`NOT IN THE BAR (a set on one puts it there): ${hidden.map(([l, h]) => `${l} #${h}`).join(" | ")}`);
+    if (hidden.length)
+      lines.push(`NOT IN THE BAR: ${hidden.length} filter${hidden.length === 1 ? "" : "s"}, one per line (a set on one, by its label or its id, puts it in the bar):`, ...hidden.map(([l, h]) => `  ${l ? `${l} ` : ""}#${h}`));
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
@@ -1696,6 +1873,12 @@ export interface ControlFacts {
     semicolon?: boolean;
     kind?: string;
     confirms?: string[];
+    /**
+     * The settings dialog (columns, sort, filter, group; a chart's dimensions and measures) of a smart table, a smart
+     * chart or a V4 table that keeps its settings for the user on the server as they change (ColumnSettings.keeps
+     * "server", or one that does not say): its OK saves them.
+     */
+    savesSettings?: boolean;
   };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
@@ -1741,9 +1924,35 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
+  op: "facts" | "columns" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
   value?: unknown;
   how?: string;
+}
+
+/**
+ * A table's own column settings, UI5's: those of the smart table (V2) or of the V4 table (sap.ui.mdc.Table) the control
+ * named is, or sits in (ui5Control's "columns"). What the driver needs to show columns in one call, and the guard to
+ * judge it.
+ */
+export interface ColumnSettings {
+  /** The control named, as the view writes it: "Table #responsiveTable". */
+  what: string;
+  /** Its own Settings button ("<smart table>-btnPersonalisation", "<V4 table>-settings"), when it has one to press: its whole id. */
+  button?: string;
+  /**
+   * Where the table keeps its settings: "view" (a view the user saves: variant management), "page" (on the page
+   * only), "server" (saved for the user on the server as they change: a smart table with a persistency key and no
+   * variant management; a V4 table whose persistence provider is global, or automatic with no variant management, as
+   * sap.m.p13n decides it), "unknown" (the table does not say). Real SAPUI5 1.71 to 1.154: "server" posts to
+   * /sap/bc/lrep on the dialog's OK, "view" and "page" send nothing.
+   */
+  keeps: "view" | "page" | "server" | "unknown";
+  /**
+   * Its settings dialog, when open: its OK and Cancel (whole ids), and the rows of its list of columns when that list
+   * is the one drawn, each with its title and whether it is ticked. `more`: rows the list has not loaded. `hidden`:
+   * columns the list holds and does not list now (a search typed in the dialog, its "Show Selected").
+   */
+  dialog?: { ok?: string; cancel?: string; rows?: { id: string; title: string; selected: boolean }[]; more?: number; hidden?: number };
 }
 
 export interface ControlResult {
@@ -1769,10 +1978,12 @@ export interface ControlResult {
   edit?: boolean;
   /** select of an object-page section: its id, for the driver to see that the page stays there. */
   section?: string;
-  /** FACTS for a handle: the whole id of the control it names, the one an action on it goes to. */
+  /** FACTS: the whole id of the control a handle names (the one an action on it goes to), or of the focused one. */
   id?: string;
   /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
   several?: string[];
+  /** "columns" on a table: its own column settings. Absent with FACTS: the control is no table. */
+  columns?: ColumnSettings;
 }
 
 export function ui5Control(a: ControlRequest): ControlResult {
@@ -1974,6 +2185,83 @@ export function ui5Control(a: ControlRequest): ControlResult {
   ];
   /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
   const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
+  /** The tables with settings of UI5's own (columns, sort, filter, group): a smart table (V2), a V4 table. */
+  const SETTINGS_TABLES = ["sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table"];
+  /** A V2 smart chart: UI5 keeps its settings (dimensions, measures, sort, filter) by the smart table's rule. */
+  const SMART_CHART = "sap.ui.comp.smartchart.SmartChart";
+  const settingsTable = (x: C): boolean => SETTINGS_TABLES.some((t) => isA(x, t));
+  /**
+   * The smart chart whose settings dialog hangs on `holder`: UI5 hangs it on a wrapper that stands outside the tree
+   * and names the smart chart's inner chart (sap.ui.comp.personalization.ChartWrapper, SAPUI5 1.96 and later).
+   */
+  const chartOf = (holder: C): C => {
+    if (!isA(holder, "sap.ui.comp.personalization.ChartWrapper")) return null;
+    for (let p: C = holder.getChartObject?.(), i = 0; p && i < 6; p = p.getParent?.(), i++) if (isA(p, SMART_CHART)) return p;
+    return null;
+  };
+  /** The smart table or V4 table a control is, or the one whose inner table it is. */
+  const tableWithSettings = (x: C): C => {
+    if (!x) return null;
+    if (settingsTable(x)) return x;
+    const up: C = (isA(x, "sap.m.ListBase") || isA(x, "sap.ui.table.Table")) && x.getParent?.();
+    return up && settingsTable(up) ? up : null;
+  };
+  /**
+   * The table or the smart chart whose settings dialog `dlg` is. UI5's own dialog: a sap.m.p13n.Popup's (1.110 and
+   * later), a plain dialog around a control of a p13n class (sap.m.p13n.Container on 1.108,
+   * sap.ui.mdc.p13n.panels.Wrapper on 1.96), or a sap.m.P13nDialog (1.71, 1.84). UI5 makes it a dependent of the table
+   * (of its inner table), or of a smart chart's wrapper; 1.71 and 1.84 keep it outside the tree, named "<smart table
+   * or smart chart>-persoController-P13nDialog". Null for any other dialog: an app's own that hangs on the table, a
+   * value help of a field in one of its rows, UI5's dialog on a control that is neither (its OK is judged as any
+   * dialog's of its class).
+   */
+  const settingsOwnerOf = (dlg: C): C => {
+    try {
+      const up: C = dlg?.getParent?.();
+      const popup = isA(up, "sap.m.p13n.Popup");
+      const old = isA(dlg, "sap.m.P13nDialog");
+      if (!popup && !old && !(dlg?.getContent?.() ?? []).some((x: C) => /\.p13n\./.test(name(x)))) return null;
+      const holder: C = popup ? up.getParent?.() : up;
+      const owner = tableWithSettings(holder) ?? chartOf(holder);
+      if (owner || !old) return owner;
+      const id = String(dlg.getId?.() ?? "");
+      const OLD = "-persoController-P13nDialog";
+      const st: C = id.endsWith(OLD) && id.length > OLD.length ? byId(id.slice(0, -OLD.length)) : null;
+      return st && (isA(st, SETTINGS_TABLES[0] as string) || isA(st, SMART_CHART)) ? st : null;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Where a smart table, a smart chart or a V4 table keeps its settings (ColumnSettings.keeps; the same rule in
+   * ui5Look, for its notes). A smart table or chart: its variant management, else its persistency key (their implicit
+   * persistence: SmartTable and SmartChart _persistPersonalisation). A V4 table as sap.m.p13n's Engine decides: the
+   * persistence providers and variant managements whose "for" names the table or a parent of it; a global provider
+   * saves at once, an automatic one where no variant management is.
+   */
+  const keepsSettings = (t: C): "view" | "page" | "server" | "unknown" => {
+    try {
+      if (isA(t, SETTINGS_TABLES[0] as string) || isA(t, SMART_CHART)) {
+        const vm = t.getUseVariantManagement?.();
+        const key = t.getPersistencyKey?.();
+        if (vm === true) return "view";
+        return vm === false && (key === "" || key == null) ? "page" : vm === false && typeof key === "string" ? "server" : "unknown";
+      }
+      const above = new Set<string>();
+      for (let p: C = t, i = 0; p && i < 60; p = p.getParent?.(), i++) above.add(String(p.getId?.()));
+      const forIt = (x: C) => {
+        const f: unknown = x.getFor?.();
+        return (Array.isArray(f) ? f : f ? [f] : []).some((id: C) => above.has(String(typeof id === "string" ? id : id?.getId?.())));
+      };
+      const modes = all.filter((x) => (isA(x, "sap.m.p13n.PersistenceProvider") || isA(x, "sap.ui.mdc.p13n.PersistenceProvider")) && forIt(x)).map((x) => String(x.getMode?.() ?? ""));
+      const view = all.some((x) => isA(x, "sap.ui.fl.variants.VariantManagement") && forIt(x));
+      if (modes.some((m) => m !== "Transient" && m !== "Auto" && m !== "Global")) return "unknown";
+      if (modes.includes("Global") || (modes.includes("Auto") && !view)) return "server";
+      return modes.includes("Transient") ? "page" : view ? "view" : "page";
+    } catch {
+      return "unknown";
+    }
+  };
   /** What makes the links of a quick view or of a smart link's popover of navigation targets from their addresses. */
   const QUICK_VIEW = /^sap\.m\.QuickView(Card|Page)?$|^sap\.ui\.comp\.navpopover\.(NavigationPopover|NavigationContainer|Panel)$/;
   /** The aggregations of a quick view or a popover of navigation targets that hold what the app makes, not UI5. */
@@ -2096,6 +2384,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (prop(c, "enabled") === false) f.enabled = false;
     // The popup around the dialog (a SelectDialog around its sap.m.Dialog): choosing an entry of it runs its confirm.
     let popup: C = null;
+    /** The dialog or popover the control sits in. */
+    let around: C = null;
     for (let p = c, i = 0; p && i < 60; p = p.getParent?.(), i++) {
       const t = name(p);
       if (p.sParentAggregationName === "footer" || /::FooterBar\b/.test(p.getId?.() ?? "")) f.inFooter = true;
@@ -2103,6 +2393,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (/ValueHelp|valuehelp/.test(t) || /valueHelpDialog|ValueHelpDialog|::FieldValueHelp|-valueHelp/.test(p.getId?.() ?? "")) f.inValueHelp = true;
       if (!f.dialog && (isA(p, "sap.m.Dialog") || isA(p, "sap.m.Popover") || isA(p, "sap.m.ActionSheet") || /Menu$/.test(t))) {
         const d: HTMLElement | null = p.getDomRef?.() ?? null;
+        around = p;
         // Its start and its end: a question that follows a long list ends with its "?" just before the buttons.
         const all = text(d?.innerText ?? "");
         f.dialog = {
@@ -2148,6 +2439,22 @@ export function ui5Control(a: ControlRequest): ControlResult {
         f.dialog.kind = t;
         popup = p;
       }
+    }
+    // The settings dialog of a table or of a smart chart, UI5's own: whose it is says what its OK does.
+    const owner = f.dialog && isA(around, "sap.m.Dialog") ? settingsOwnerOf(around) : null;
+    if (f.dialog && owner) {
+      // SAPUI5 1.96 and 1.108 draw these settings in a plain sap.m.Dialog around a control of a p13n class (no popup
+      // of a p13n class around it): known by that control, so its OK is judged as a settings dialog's. Only where the
+      // dialog is a table's or a smart chart's: the same dialog on any other control stays a dialog not known to be
+      // safe (review of #344: a smart chart's, which saves at once, ran by its container alone).
+      try {
+        const held: C = (around.getContent?.() ?? []).find((x: C) => /\.p13n\./.test(name(x)));
+        if (held && !f.dialog.kind) f.dialog.kind = name(held);
+      } catch {
+        /* no content */
+      }
+      // One that keeps its settings on the server (or does not say where): its OK saves them at once.
+      if (/^(server|unknown)$/.test(keepsSettings(owner))) f.dialog.savesSettings = true;
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
@@ -2638,6 +2945,44 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const id = String(edit.getId()).split(/--|::/).pop() ?? "edit";
     return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
   };
+  /**
+   * The filters of the filter bars on screen whose label is `label`, in any case and spacing: the fields they draw. A
+   * smart filter bar's filters not in the bar too (only in "Adapt Filters"): a set puts the one it names there (M5
+   * field test: 14 reads of a bar in 11 of 34 Fiori runs, only for the id of such a filter). A bar not on screen is
+   * left out: the list report Fiori elements keeps behind its object page has filters of the labels of the object
+   * page's fields (review of #325), as the view's FILTERS line counts only bars on screen.
+   */
+  const filtersLabelled = (label: string): C[] => {
+    const want = norm(label);
+    const out: C[] = [];
+    if (!want) return out;
+    for (const fb of all) {
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !shownNow(fb)) continue;
+      try {
+        for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
+          if (it.getVisible?.() === false) continue;
+          const ctl: C = it.getControl?.();
+          if (ctl && norm(it.getLabel?.() ?? it.getName?.() ?? "") === want && !out.includes(ctl)) out.push(ctl);
+        }
+      } catch {
+        /* a bar that cannot say */
+      }
+    }
+    // A V4 filter bar's filters are fields of their own, each with its label.
+    for (const x of all) {
+      try {
+        if (!isA(x, "sap.ui.mdc.FilterField") || out.includes(x) || norm(x.getLabel?.() ?? "") !== want) continue;
+        for (let p = x.getParent?.(), i = 0; p && i < 8; p = p.getParent?.(), i++)
+          if (isA(p, "sap.ui.mdc.FilterBar")) {
+            if (shownNow(p)) out.push(x);
+            break;
+          }
+      } catch {
+        /* not a filter */
+      }
+    }
+    return out;
+  };
   let c: C = null;
   let several: C[] = [];
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
@@ -2648,6 +2993,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const found = ids.find(h);
     c = found.one ?? null;
     several = found.several ?? [];
+    // No control has that id: a filter of a filter bar by its label, when one alone has it (several: refused, with
+    // the id of each). The facts give its whole id, which the act then goes to.
+    if (!c && !several.length) {
+      const labelled = filtersLabelled(h);
+      if (labelled.length === 1) c = labelled[0];
+      else if (labelled.length > 1) several = labelled;
+    }
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
     // A row the view showed that the page has drawn again (a table bound anew after Edit gives its rows new ids,
     // "__clone904" then "__clone1375"): the row of the same table that shows the same object, if there is one alone.
@@ -2675,7 +3027,70 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const dd = dialogDefault();
     const lang = language();
     if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
-    return { status: "FACTS", note: "", facts: factsOf(c), ...(h ? { id: String(c.getId()) } : {}), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+    return { status: "FACTS", note: "", facts: factsOf(c), id: String(c.getId()), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+  }
+
+  // ---- columns: a table's own column settings (a read): its Settings button, where it keeps its settings, and its
+  // settings dialog when that is open, with the rows of its list of columns.
+  if (a.op === "columns") {
+    if (!c) return { status: "NOTFOUND", note: h };
+    if (!settingsTable(c) && !isA(c, "sap.m.ListBase") && !isA(c, "sap.ui.table.Table")) return { status: "FACTS", note: "", id: String(c.getId()) };
+    const out: ColumnSettings = { what: `${name(c).split(".").pop()} #${ids.handle(c)}`, keeps: "unknown" };
+    const owner = tableWithSettings(c);
+    if (!owner) return { status: "FACTS", note: "", id: String(c.getId()), columns: out };
+    out.keeps = keepsSettings(owner);
+    const button: C = byId(`${owner.getId()}-${isA(owner, SETTINGS_TABLES[0] as string) ? "btnPersonalisation" : "settings"}`);
+    if (button && isA(button, "sap.m.Button") && button.getVisible?.() !== false && prop(button, "enabled") !== false) out.button = String(button.getId());
+    const dlg = all.find((d) => isA(d, "sap.m.Dialog") && d.isOpen?.() === true && settingsOwnerOf(d) === owner);
+    if (dlg) {
+      const inside = (x: C, top: C, depth: number) => {
+        for (let p: C = x, i = 0; p && i <= depth; p = p.getParent?.(), i++) if (p === top) return true;
+        return false;
+      };
+      const btns: C[] = [...new Set<C>([...(dlg.getButtons?.() ?? []), dlg.getBeginButton?.(), dlg.getEndButton?.()])].filter(Boolean);
+      const ok = btns.find((b) => prop(b, "type") === "Emphasized") ?? btns.find((b) => /-(?:confirmBtn|ok)$/.test(String(b.getId())));
+      const cancel = btns.find((b) => b !== ok && /cancel/i.test(String(b.getId()))) ?? btns.find((b) => b !== ok);
+      out.dialog = { ...(ok ? { ok: String(ok.getId()) } : {}), ...(cancel ? { cancel: String(cancel.getId()) } : {}) };
+      // The list of columns, when it is the panel drawn: UI5's selection panel (sap.m.p13n, sap.ui.mdc.p13n) or the
+      // older P13nColumnsPanel, a list with a box to tick on each row.
+      const PANEL = /\.p13n\.(?:panels\.)?(?:SelectionPanel|ListView)$|\.P13nColumnsPanel$/;
+      const list = all.find((l) => {
+        if (!isA(l, "sap.m.ListBase") || !/MultiSelect/.test(String(l.getMode?.() ?? "")) || !shownNow(l) || !inside(l, dlg, 12)) return false;
+        for (let p: C = l.getParent?.(), i = 0; p && p !== dlg && i < 4; p = p.getParent?.(), i++) if (PANEL.test(name(p))) return true;
+        return false;
+      });
+      if (list) {
+        /** A row's title: the text of its first cell, a text or a label in a box. */
+        const titleOf = (x: C, deep: number): string => {
+          if (!x) return "";
+          const t = text(x.getText?.() ?? "");
+          if (t || deep <= 0) return t;
+          for (const k of [...(x.getItems?.() ?? []), ...(x.getContent?.() ?? [])] as C[]) {
+            const s = titleOf(k, deep - 1);
+            if (s) return s;
+          }
+          return "";
+        };
+        const loaded: C[] = (list.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+        // A search typed in the dialog, or its "Show Selected", leaves rows out: the older panel keeps them in the
+        // list, not visible; the newer ones filter the list's binding, which then holds fewer rows than its model.
+        const items = loaded.filter((x) => x.getVisible?.() !== false);
+        out.dialog.rows = items.map((x) => ({ id: String(x.getId()), title: titleOf(x.getCells?.()[0], 2), selected: !!x.getSelected?.() })).filter((r) => r.title);
+        const binding: C = list.getBinding?.("items");
+        const total = Number(binding?.getLength?.());
+        if (Number.isInteger(total) && total > loaded.length) out.dialog.more = total - loaded.length;
+        let held = 0;
+        try {
+          const data: unknown = binding?.getModel?.()?.getProperty?.(binding.getPath?.(), binding.getContext?.());
+          if (Array.isArray(data) && Number.isInteger(total)) held = data.length - total;
+        } catch {
+          /* a list with no model of rows */
+        }
+        const hidden = loaded.length - items.length + Math.max(0, held);
+        if (hidden > 0) out.dialog.hidden = hidden;
+      }
+    }
+    return { status: "FACTS", note: "", id: String(c.getId()), columns: out };
   }
 
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);
@@ -3245,6 +3660,20 @@ export interface IdleOptions {
    * and where they were set (read from the autowaiter's own debug log). Added to the note as " [waited on ...]".
    */
   diagnose?: boolean;
+  /**
+   * A wait before which the session did nothing to the page (the one before a look): UI5's autowaiter is asked at
+   * once, not after the first 100 ms. A page it finds idle answers 100 ms sooner; work it has is waited for as ever.
+   * Not within the hold after an action (the page got an input less than ACT_HOLD_MS ago, a person's), and not when
+   * RecordReplay comes into the page with this call: its autowaiter knows nothing of what began before it.
+   */
+  atOnce?: boolean;
+  /**
+   * Say after the note for how long the hold after an action alone kept this wait going (" [held N ms]"): UI5 had
+   * nothing to wait for at any question in that time, and nothing was busy when it ended. Nothing is added after a
+   * wait that work ended. The driver watches a press's address that much less (its act1), and keeps it out of the
+   * answer.
+   */
+  sayHeld?: boolean;
 }
 
 /** Resolves when UI5 is idle, with how it knew; "busy: ..." when the time ran out. */
@@ -3437,6 +3866,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   }
   /** What the autowaiter waited on after half a second (`diagnose`): said after the note. */
   let why = "";
+  /** For how long the hold after an action alone kept the wait going (`sayHeld`): said after the note. */
+  let heldFor = 0;
   if (o.recordReplay) {
     // The requests this page sent, ended or not by their readyState, not by their events: the launchpad's XHR logon
     // wrapper (it patches XMLHttpRequest's addEventListener) swallows the readyState 4 event of some $batch requests,
@@ -3522,6 +3953,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
       return named.length ? `${out}; ${named.join("; ")}` : out;
     };
+    /** RecordReplay was in the page before this wait: its autowaiter has seen what the page began (atOnce). */
+    const had = !!sap.ui.require?.("sap/ui/test/RecordReplay");
     const RR: C = await new Promise((res) => {
       const have = sap.ui.require?.("sap/ui/test/RecordReplay");
       if (have) return res(have);
@@ -3540,8 +3973,13 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       // its timeout, and every waitForUI5 until then fails at once ("already running").
       const start = Date.now();
       let lost = 0;
+      /** Since when the hold alone keeps this wait going: it would have ended at each question since (0: not so). */
+      let over = 0;
+      // A look's wait asks at once (atOnce); every other wait, and every later question, after 100 ms.
+      let now = o.atOnce === true && had && !inActHold();
       for (;;) {
-        await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
+        if (!now) await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
+        now = false;
         let free = false;
         try {
           free = !AW.hasToWait();
@@ -3563,11 +4001,14 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
           done = "lost";
           break;
         }
+        if (!free && lost < 2) over = 0;
+        else if (!over) over = Date.now();
         if (Date.now() - start > cap) {
           done = "out";
           break;
         }
       }
+      if (over && (done === "ok" || done === "lost")) heldFor = Date.now() - over;
     } else if (RR?.waitForUI5) {
       try {
         await RR.waitForUI5({ timeout: cap, interval: 100 });
@@ -3588,7 +4029,9 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   for (;;) {
     last = busyNow();
     quiet = last ? 0 : quiet + 1;
-    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)${why ? ` [waited on ${why}]` : ""}`;
+    // Something busy after the hold (a table reading its rows): work ended this wait, not the hold.
+    if (last) heldFor = 0;
+    if (quiet >= need) return `idle (${how}, ${Date.now() - t0} ms)${o.sayHeld && heldFor > 0 ? ` [held ${heldFor} ms]` : ""}${why ? ` [waited on ${why}]` : ""}`;
     if (last === "busy control") {
       if (busyIds !== sameIds || !sameSince) {
         sameIds = busyIds;

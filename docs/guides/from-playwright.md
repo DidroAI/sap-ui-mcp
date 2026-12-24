@@ -152,7 +152,7 @@ network reader ([Waiting for SAP](../concepts/actions.md#waiting-for-sap)).
 
 `expect` on a locator or the session retries until it holds, as in
 Playwright, for `expectTimeout`. For any other condition,
-`sap.waitFor((screen) => ...)` re-reads the screen until it is true.
+`sap.waitFor((screen) => ...)` re-reads the screen until it is true (experimental).
 
 ## Assertions
 

@@ -348,3 +348,67 @@ describe("fiori: a row is judged with what its table listens to (an item's press
     expect([a.risk, decide(off, press, a).run]).toEqual(["commit", false]);
   });
 });
+
+// ---- F14: answers of a row and a column that were untrue (M5 field tests)
+
+describe("F14: the row and the column of a table, said as they are", () => {
+  /** A grid table that draws `drawn` rows, of which `data` hold data (its binding has `data` rows). */
+  function sparseGrid(drawn: number, data: number) {
+    const columns = [{ getVisible: () => true, getLabel: () => ({ getText: () => "Item" }) }];
+    const rows: FakeControl[] = Array.from(
+      { length: drawn },
+      (_, i) => new FakeControl({ type: "sap.ui.table.Row", id: `gr::Obj--ItemsFacet::gridTable-rows-row${i}`, isA: ["sap.ui.table.Row"], methods: { getIndex: () => i, getBindingContext: () => (i < data ? {} : null), getCells: () => [{ getDomRef: () => new FakeEl(`c${i}`), getText: () => (i < data ? `Item ${i + 1}` : "") }] } as never }),
+    );
+    const table = new FakeControl({
+      type: "sap.ui.table.Table",
+      id: "gr::Obj--ItemsFacet::gridTable",
+      isA: ["sap.ui.table.Table"],
+      methods: { getRows: () => rows, getColumns: () => columns, getFirstVisibleRow: () => 0, getBinding: ((k: string) => (k === "rows" ? { getLength: () => data } : undefined)) as never },
+    });
+    return [table, ...rows];
+  }
+
+  test("a row past the data: the table's rows are said, not that the row is off screen (fs-create-gr, a table of 1 row)", () => {
+    installPage(sparseGrid(10, 1));
+    expect(ui5RowOf({ handle: "gridTable", row: 2 })).toEqual({ why: "row 2 of gridTable: the table has 1 row (row 0)" });
+    installPage(sparseGrid(10, 4));
+    expect(ui5RowOf({ handle: "gridTable", row: 7 })).toEqual({ why: "row 7 of gridTable: the table has 4 rows (rows 0 to 3)" });
+    installPage(sparseGrid(10, 0));
+    expect(ui5RowOf({ handle: "gridTable", row: 0 })).toEqual({ why: "row 0 of gridTable: the table has no rows" });
+    // A row of the data that is not drawn: still the scroll to it, with the rows that hold data on screen.
+    installPage(sparseGrid(5, 5).map((c) => (c.isA("sap.ui.table.Table") ? Object.assign(c, { getBinding: (k: string) => (k === "rows" ? { getLength: () => 40 } : undefined) }) : c)));
+    expect(ui5RowOf({ handle: "gridTable", row: 30 })).toEqual({ why: 'row 30 of gridTable is not on screen (rows 0 to 4 are): scroll to it first ({"do":"scroll","id":"gridTable","to":30})' });
+  });
+
+  /** A Fiori elements V4 responsive table: its columns' headers are no controls with getText (an mdc column's label). */
+  function v4Table(header: "label" | "dom" | "none") {
+    const titles = ["Item", "Material", "Quantity"];
+    const columns = titles.map((t, i) => ({
+      getId: () => `po::Obj--ItemsFacet::Table-innerColumn${i}`,
+      getVisible: () => true,
+      getHeader: () => (header === "label" ? { getLabel: () => ({ getText: () => t }) } : header === "dom" ? { getDomRef: () => Object.assign(new FakeEl(`h${i}`), { innerText: `${t}\n` }) } : {}),
+    }));
+    const items: FakeControl[] = [];
+    const table = new FakeControl({ type: "sap.m.Table", id: "po::Obj--ItemsFacet::Table-innerTable", isA: ["sap.m.Table"], methods: { getColumns: () => columns, getItems: () => items } });
+    for (let r = 0; r < 2; r++) {
+      const cells = titles.map((t, c) => ({ getId: () => `cell-${r}-${c}`, getDomRef: () => new FakeEl(`cell-${r}-${c}`), getText: () => `${t} ${r}` }));
+      items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: `po::Obj--ItemsFacet::Table-innerTable-row${r}`, isA: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: table, methods: { getCells: () => cells, getType: () => "Navigation" } as never }));
+    }
+    return [table, ...items];
+  }
+
+  test("a column's title from its header's label, else from what the header shows (MD-01, P2P-06: 'its columns are: ' with none)", () => {
+    for (const how of ["label", "dom"] as const) {
+      installPage(v4Table(how));
+      expect([how, ui5RowOf({ handle: "innerTable", row: 1, col: "Material" })]).toEqual([how, { id: "po::Obj--ItemsFacet::Table-innerTable-row1", table: "po::Obj--ItemsFacet::Table-innerTable" }]);
+      expect([how, ui5RowOf({ handle: "innerTable", row: 0, col: "Plant" })]).toEqual([how, { why: 'innerTable has no column "Plant"; its columns are: Item | Material | Quantity' }]);
+      // The view names them the same way.
+      expect([how, ui5Look({ compact: true }).includes("columns: Item | Material | Quantity")]).toEqual([how, true]);
+    }
+  });
+
+  test("no column has a title: the action goes to the row", () => {
+    installPage(v4Table("none"));
+    expect(ui5RowOf({ handle: "innerTable", row: 1, col: "Item" })).toEqual({ id: "po::Obj--ItemsFacet::Table-innerTable-row1", table: "po::Obj--ItemsFacet::Table-innerTable" });
+  });
+});

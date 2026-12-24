@@ -48,12 +48,13 @@ The following commands support project setup, testing, and interactive use:
 | --- | --- | --- |
 | `init [--yes] [--force] [--dry-run]` | sets a project up: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients, `.gitignore` | [Writing tests](../guides/sdk-tests.md) |
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`); for Claude Code the test agents go to `.claude/agents` as subagents instead (`--global`: `~/.claude/agents`) | [CLI for coding agents](../guides/cli-for-agents.md), [Test agents](../guides/test-agents.md) |
-| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--trace always\|on-failure\|off] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
+| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--trace always\|on-failure\|off] [--list] [--update-locks] [--until-write] [--debug]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write`. `--debug` pauses before each action; `test --step <id>` takes one step of a run without a terminal | [Debugging a test](test-runner.md#debugging-a-test) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `trace summary\|steps\|step <n> <file> [--json]` | reads a trace as text: its summary, one line per step, or one step with its screen | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
-| `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab or the SAP GUI window, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
+| `pick [<label or id>] [--session <ref>]` | the control with the cursor in SAP, or the one named: its locator and ready SDK lines with its value now (`sap.set`, `expect`). A read | [CLI for coding agents](../guides/cli-for-agents.md) |
+| `record start --person [name]`, `record stop` | records what you do by hand in a Web GUI or Fiori tab or the SAP GUI window, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
 
 ## The server
 
@@ -104,6 +105,9 @@ for skills, but with both parts:
   agent's skills folder, so the agent uses one when a task matches it;
 - for Claude Code, the test agents as subagents in `~/.claude/agents`
   instead of skills, so each is listed once.
+
+Run again after an update, it replaces the copies it installed with this
+version's (`doctor` says when they differ).
 
 In a terminal it asks which agents to set up: the ones found come first,
 ticked, then the others under "Not found" (↑/↓ move, space ticks, `a`
@@ -164,7 +168,8 @@ servers. A Goose entry gets it when its `envs` is empty (`envs: {}`, as
 setup writes it). A variable the entry sets to another value is not changed
 and is named under "Needs your attention"; the other variables still go in
 (with `--extension --read-only`, an entry with `SAP_BROWSER=launch` still
-gets `SAP_WRITE=off`). A Goose entry with other variables and an entry in a
+gets `SAP_WRITE=off`: the summary then says "set to read-only" for it, and
+"Needs your attention" names it as without `SAP_BROWSER=extension` only). A Goose entry with other variables and an entry in a
 form setup does not read are left as they are and named, with what to add.
 
 Claude Code's entry is read with `claude mcp get sap-ui-automation`.
@@ -267,7 +272,11 @@ sap-ui-automation doctor [--extension]
 
 Checks what the server can reach on this machine: one block per area, one
 line per check (`✓` passed, `✗` failed, `–` not checked), and under a failed
-check its fix after `→`. Then the `Route` block (the SAP window, your Chrome
+check its fix after `→`. When a copy of the skills in a folder `setup` writes
+is not this version's (an older version, or edited), a `Skills` block names
+it, with the step: `setup` replaces the copies it installed, and leaves a
+folder it did not install (delete it first). It never changes the exit code
+or the last line. Then the `Route` block (the SAP window, your Chrome
 over CDP, the extension, SAP GUI scripting): one read of the current SAP
 screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
@@ -396,7 +405,7 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 | `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass. With several files, 0 only when the one that stops is the last |
-| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet` |
+| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet`. Not supported on Fiori yet: its toast goes after a few seconds |
 | `--from <step>` | one file: start at this step, on the screen as it is, with the `--var` values given (none are kept from the run before). With `--verify`, the step the person did |
 
 Under `SAP_WRITE=off`, or on a system `SAP_WRITE_SYSTEMS` leaves out, a step

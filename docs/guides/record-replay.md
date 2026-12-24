@@ -443,6 +443,7 @@ may write is refused.
 | `sendVKey n` | `key`; right after `.setFocus` or `caretPosition` on a field, 4 is `f4` and 2 is `dblclick` (on a grid cell they stay keys) |
 | `.selected = True`, `.key = "..."` | `check`, `combo` |
 | `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
+| `selectColumn`, alone or after the cursor on the column's header (`setCurrentCell -1, "COL"`) | `grid` with `col` and no `row`: the column is selected |
 | `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
 | `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` or `selectContextMenuItemByText` | `toolbar` (with the menu entry as `value`) |
 | `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
@@ -535,7 +536,7 @@ at later logons on that machine.
 | `key` | `session.ActiveWindow.sendVKey <n>` (key names become their number) |
 | `check`, `combo` | `.selected = True`, `.key = "..."` |
 | `f4`, `dblclick` | `.setFocus`, then `sendVKey 4` or `2` |
-| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell`, `pressToolbarButton` (a menu entry: `pressToolbarContextButton` + `selectContextMenuItem`) |
+| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell` (a column with no row: `selectColumn`), `pressToolbarButton` (a menu entry: `pressToolbarContextButton` + `selectContextMenuItem`) |
 
 These are the calls the server's own SAP GUI driver makes. Beyond the
 recorder's style, the script keeps what makes it a test: variables as named

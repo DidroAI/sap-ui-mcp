@@ -33,12 +33,13 @@ import { parseTest, slug } from "../record/format.js";
 import { clearErrorContext, ERROR_CONTEXT, testContextPath, testFailureContext, writeErrorContext } from "./error-context.js";
 import { failedAt } from "./reporters.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
-import { connect, type ConnectOptions, type Sap, withLedgerSecrets, withReset } from "../sdk/session.js";
+import { connect, type ConnectOptions, type DebugHook, type Sap, withDebugger, withLedgerSecrets, withReset } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
 import { beginFile, chainOf, endFile, isSkip, registry, type Suite, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
 import { withTestRegistry } from "./turn.js";
 
+/** @experimental */
 export type Status = "passed" | "failed" | "skipped" | "flaky" | "prepared";
 
 export interface RunError {
@@ -49,6 +50,7 @@ export interface RunError {
   parts?: { expected: string; actual: string };
 }
 
+/** @experimental */
 export interface Attempt {
   /** Named workflow results from a passing attempt. */
   outputs?: Record<string, string>;
@@ -73,7 +75,10 @@ export interface Attempt {
   afterEachNotRun?: true;
 }
 
-/** The lock's part of a test result. */
+/**
+ * The lock's part of a test result.
+ * @experimental
+ */
 export interface LockReport {
   file: string;
   key: string;
@@ -86,6 +91,7 @@ export interface LockReport {
   notes: string[];
 }
 
+/** @experimental */
 export interface TestResult {
   /** Named workflow results from the successful final attempt; in a chain, the values it gave the tests after it. */
   outputs?: Record<string, string>;
@@ -117,6 +123,7 @@ export interface TestResult {
   lock?: LockReport;
 }
 
+/** @experimental */
 export interface RunResult {
   config: ResolvedConfig;
   tests: TestResult[];
@@ -129,6 +136,7 @@ export interface RunResult {
   ok: boolean;
 }
 
+/** @experimental */
 export interface RunOptions {
   config: ResolvedConfig;
   /** Test files to run; default every file under testDir that testMatch takes. */
@@ -163,6 +171,15 @@ export interface RunOptions {
   onTimeout?: (reason: string) => void;
   writeLockEntry?: typeof writeLockEntry;
   onTestEnd?: (result: TestResult) => void;
+  /** `test --debug` (debug.ts): each test's session pauses at its steps; no retries, no timeout. After a stop the tests left are not run. */
+  debug?: RunDebug;
+}
+
+/** What the runner needs of a debug run (debug.ts DebugRun). */
+export interface RunDebug {
+  /** `vars`: the test's --var values; no pause shows the secret-named ones. */
+  hook(title: string, vars?: Record<string, string>): DebugHook;
+  readonly stopped: boolean;
 }
 
 /** A test to run: a declared test in one project. */
@@ -177,7 +194,10 @@ export interface Planned {
 
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
 
-/** Every file under `dir` that one of `match` takes (on its path relative to `dir`, with /). */
+/**
+ * Every file under `dir` that one of `match` takes (on its path relative to `dir`, with /).
+ * @experimental
+ */
 export function findTestFiles(dir: string, match: RegExp[], skipDirs: string[] = []): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
@@ -369,7 +389,10 @@ const NO_SAP = new Proxy({} as Sap, {
 const driftOf = (e: unknown): DriftInfo | undefined =>
   e instanceof Error && e.name === "Drift" && typeof (e as { toJSON?: unknown }).toJSON === "function" ? ((e as unknown as { toJSON(): DriftInfo }).toJSON()) : undefined;
 
-/** The test's entry in its lock: its title path, after its project. */
+/**
+ * The test's entry in its lock: its title path, after its project.
+ * @experimental
+ */
 export const lockKey = (p: Pick<Planned, "title" | "project">): string => (p.project ? `[${p.project.name}] ${p.title}` : p.title);
 
 interface Locking {
@@ -430,7 +453,7 @@ const heldReason = (title: string): string => `not run: "${title}" is PREPARED a
  * One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. `seen`: told the
  * session it connected to. `hold`: a PREPARED test's screen is left for the person (no afterEach).
  */
-async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true): Promise<Attempt> {
+async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true, debug?: RunDebug): Promise<Attempt> {
   const outputs = new Map<string, string>();
   const output = (name: string, value: string): void => {
     if ((p.test.workflow || !chain) && !Object.hasOwn(p.test.workflow?.spec.outputs ?? {}, name)) throw new Error(`Unknown workflow output "${name}". Declare its name and description in workflow.outputs.`);
@@ -447,7 +470,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   };
   const suites = suitesOf(p.test);
   const use = useOf(p, config, clamp);
-  const timeout = p.test.details.timeout ?? suites.reduce<number | undefined>((t, s) => s.timeout ?? t, undefined) ?? config.timeout;
+  // A debug run waits at its pauses for as long as the person or agent takes: no timeout.
+  const timeout = debug ? 0 : (p.test.details.timeout ?? suites.reduce<number | undefined>((t, s) => s.timeout ?? t, undefined) ?? config.timeout);
   const outputDir = join(config.outputDir, retry ? `${slugDir}-retry${retry}` : slugDir);
   const info: TestInfo = { title: p.test.title, titlePath: p.titlePath, file: p.test.file, project: p.project?.name, retry, outputDir, timeout };
   const { screenshots, lock: lockUse } = use;
@@ -462,21 +486,22 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const t0 = Date.now();
   const deadline = new Deadline(timeout);
   const r = registry();
-  r.running = { info, setTimeout: (ms) => deadline.reset(ms) };
+  r.running = { info, setTimeout: (ms) => void (debug || deadline.reset(ms)) };
   const needed = takesSap(p);
   // The session, once connected: what it sent decides whether a failed run may run again (runOne).
   let session: Sap | undefined;
   const reset = <T extends ConnectOptions>(o: T): T => (use.reset === false ? o : withReset(o, (sap) => (session = sap)));
+  const debugged = <T extends ConnectOptions>(o: T): T => (debug ? withDebugger(o, debug.hook(`${p.file} › ${p.title}`, values)) : o);
   const sapP: Promise<Sap> = needed
     ? connect(
         withLedgerSecrets(
-          reset({
+          debugged(reset({
             ...connectUse,
             timeout: config.expectTimeout,
             ...(traceMode !== "off" ? { trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false } } : {}),
             ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
             ...(surfaces ? { surfaces } : {}),
-          }),
+          })),
           values,
         ),
       )
@@ -584,7 +609,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
 }
 
 /** Runs one planned test with its retries. `seen`: told the session each run connected to. `hold`: as attempt's. */
-async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true): Promise<TestResult> {
+async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}, chain?: Chain, seen?: (info: SessionInfo) => void, hold = true, debug?: RunDebug): Promise<TestResult> {
   const base = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name, ...(chain ? { chain: chain.titlePath } : {}) };
   if (p.skip) return { ...base, status: "skipped", ms: 0, attempts: [] };
   if (chain?.stopped) return { ...base, status: "skipped", reason: chain.stopped, ms: 0, attempts: [] };
@@ -595,7 +620,7 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
   }
   const attempts: Attempt[] = [];
   for (let retry = 0; retry <= retries; retry++) {
-    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, chain ? { ...inputs, ...chain.values } : inputs, chain, seen, hold);
+    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, chain ? { ...inputs, ...chain.values } : inputs, chain, seen, hold, debug);
     attempts.push(a);
     // An earlier test of the chain may have written: this one is not run again either, though it only reads.
     if (a.status === "failed" && !a.noRetry && chain?.wrote) a.noRetry = chain.wrote;
@@ -638,7 +663,10 @@ export function selectFiles(config: ResolvedConfig, filters: string[] = [], file
   });
 }
 
-/** Finds, plans and runs the tests. */
+/**
+ * Finds, plans and runs the tests.
+ * @experimental
+ */
 export function runTests(o: RunOptions): Promise<RunResult> {
   return withTestRegistry("run tests", () => run(o));
 }
@@ -684,8 +712,8 @@ async function run(o: RunOptions): Promise<RunResult> {
     // A PREPARED test before it left a session for the person: a test that may use it is not run (its reset, or its first
     // action, would drop that input). A test of a chain already stopped says the chain's reason.
     const by = !p.skip && !chain?.stopped && takesSap(p) ? held.find((h) => mayUse(useOf(p, config, o.clamp), h)) : undefined;
-    if (by) {
-      const reason = heldReason(by.title);
+    if (by || o.debug?.stopped) {
+      const reason = by ? heldReason(by.title) : "not run: the debug run was stopped";
       const r: TestResult = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name, ...(chain ? { chain: chain.titlePath } : {}), status: "skipped", reason, ms: 0, attempts: [] };
       if (chain) chain.stopped = reason;
       results.push(r);
@@ -693,7 +721,7 @@ async function run(o: RunOptions): Promise<RunResult> {
       continue;
     }
     let info: SessionInfo | undefined;
-    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs, chain, (s) => (info = s), hold);
+    const r = await runOne(p, dir, config, o.debug ? 0 : (o.retries ?? config.retries), o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs, chain, (s) => (info = s), hold, o.debug);
     if (r.status === "prepared" && hold) held.push({ title: p.test.title, info });
     if (r.status === "failed") {
       const retry = r.attempts.length > 1 ? `-retry${r.attempts.length - 1}` : "";

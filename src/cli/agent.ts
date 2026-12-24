@@ -6,6 +6,7 @@
  *   sap-ui-automation new-session <transaction>  → sap_act newSession
  *   sap-ui-automation use <ref>       → sap_use
  *   sap-ui-automation screenshot      → sap_screenshot sap-ui-automation record <op>   → sap_record
+ *   sap-ui-automation pick [<name>]   the control with the cursor, or named: its locator and SDK lines (pick.ts)
  *   sap-ui-automation sessions        → sap_sessions (through a running daemon; else the one-shot listing)
  *   sap-ui-automation daemon status|stop
  *
@@ -22,7 +23,9 @@ import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, wri
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
+import { helpTarget } from "../core/help.js";
 import { listHint } from "../core/views.js";
+import { pickLines } from "./pick.js";
 import { surfacesFromEnv } from "../surfaces.js";
 import { ledgerFromEnv, stateHome } from "../ledger.js";
 import {
@@ -51,10 +54,11 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation new-session <transaction> [--session <source-id>]   open a second SAP session
   sap-ui-automation use <ref>                        make a session the active one (sessions lists them)
   sap-ui-automation screenshot                       a PNG of the session's window or tab
+  sap-ui-automation pick [<label or id>]             the control with the cursor (or named): its locator and SDK lines
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
-  sap-ui-automation record start --person [name]    record what you do by hand in the Web GUI tab or SAP GUI window, until record stop
+  sap-ui-automation record start --person [name]    record what you do by hand in a Web GUI or Fiori tab or the SAP GUI window, until record stop
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
-  look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
+  look, act, okcode, open, new-session, screenshot, pick and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
   SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
@@ -71,7 +75,7 @@ export interface AgentContext {
 }
 
 /** The commands this module answers. */
-export const AGENT_COMMANDS = new Set(["look", "act", "okcode", "open", "new-session", "use", "screenshot", "record", "daemon"]);
+export const AGENT_COMMANDS = new Set(["look", "act", "okcode", "open", "new-session", "use", "screenshot", "record", "daemon", "pick"]);
 
 class Usage extends Error {}
 
@@ -213,8 +217,8 @@ function callOf(cmd: string, p: Parsed): Call {
       for (const k of ["id", "rows", "cols", "query"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
       if (p.flags.get("full")) args.full = true;
       if (p.flags.get("diff")) args.diff = true;
-      // A query's answer is the few lines it found: printed, as grep prints them.
-      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query"), tag: cmd };
+      // A query's answer is the few lines it found: printed, as grep prints them. So is SAP's help (--id help:<id>): it is no screen.
+      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query") || !!helpTarget(String(p.flags.get("id") ?? "")), tag: cmd };
     }
     case "act": {
       only(p, ["session", "full", "print"], cmd);
@@ -239,7 +243,7 @@ function callOf(cmd: string, p: Parsed): Call {
       if (extra.length) throw new Usage(`record ${op} takes one more argument at most: JSON, or a name.`);
       const person = p.flags.get("person") === true;
       if (person && op !== "start") throw new Usage("--person goes with record start: record start --person [name].");
-      // A person recording: what the user does by hand in the Web GUI tab or SAP GUI window (sap_record watch).
+      // A person recording: what the user does by hand in a Web GUI or Fiori tab or the SAP GUI window (sap_record watch).
       let args: Record<string, unknown> = { op: person ? "watch" : op };
       if (more !== undefined) {
         if (more.trimStart().startsWith("{")) args = { ...json(more, `record ${op}'s argument`), op: args.op };
@@ -436,6 +440,7 @@ export async function agentCommand(argv: string[], ctx: AgentContext): Promise<n
   const [cmd = "", ...rest] = argv;
   try {
     if (cmd === "daemon") return await daemonCommand(rest, ctx);
+    if (cmd === "pick") return await pickCommand(parse(rest), ctx);
     const call = callOf(cmd, parse(rest));
     const address = daemonAddress(ctx.env, ctx.cwd);
     const settings = settingsOf(ctx.env);
@@ -453,6 +458,24 @@ export async function agentCommand(argv: string[], ctx: AgentContext): Promise<n
     }
     ctx.err((e as Error).message);
     return 1;
+  }
+}
+
+/** `pick [<label or id>]`: the daemon reads the full view and the focused control (a read); the lines are made here. */
+async function pickCommand(p: Parsed, ctx: AgentContext): Promise<number> {
+  only(p, ["session"], "pick");
+  if (p.positional.length > 1) throw new Usage("pick takes one label or id; quote one with spaces: pick 'Sold-to party'.");
+  const session = p.flags.get("session") as string | undefined;
+  const r = (await request(daemonAddress(ctx.env, ctx.cwd), (token) => ({ token, op: "pick", settings: settingsOf(ctx.env), ...(session !== undefined ? { session } : {}) }), ctx, true)) as Response;
+  if (!r.ok) return ctx.err(r.error), 1;
+  if (!("pick" in r)) throw new Error("The sap-ui-automation daemon answered something else than a screen.");
+  const name = p.positional[0];
+  if (name === undefined && !r.pick.focus) return ctx.err("No control has the cursor in this SAP session. Click into one in SAP and run pick again, or name it: sap-ui-automation pick <label or id>."), 1;
+  try {
+    for (const l of pickLines(r.pick.view, name ?? { focus: r.pick.focus as string })) ctx.out(l);
+    return 0;
+  } catch (e) {
+    return ctx.err((e as Error).message), 1;
   }
 }
 

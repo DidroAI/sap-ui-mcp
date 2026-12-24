@@ -135,8 +135,11 @@ describe("a read of rows sends and reads only what it needs (F3)", () => {
 /**
  * A session's screen 100 <-> 200 on Enter. `then` runs once after the next screen read: what SAP (or a person) does
  * between the judge's read and the act. Info answers as the host's Session-Facts does, from the same state.
+ * `recall` false: every judgement reads the screen itself, as it does when there is no read from before to judge on (the
+ * first call on a session, a step sent since, a set typed since, facts that say another screen); recalled-read.test.ts
+ * has the judgements on the read before.
  */
-function world() {
+function world(recall = true) {
   const s = { screen: "100", popup: false, busy: false, fail: false, title: "" };
   const log: string[] = [];
   let then: (() => void) | undefined;
@@ -185,7 +188,7 @@ function world() {
     },
     close() {},
   };
-  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host, recall });
   return { s, log, surface, after: (f: () => void) => (then = f) };
 }
 
@@ -206,8 +209,8 @@ const reads = (ops: string[]) => ops.filter((o) => o === "screen").length;
 const think = () => new Promise((r) => setTimeout(r, 350));
 
 describe("a read the server just took serves the next look, when nothing was sent since and SAP GUI says the same screen (F1)", () => {
-  test("key Enter after a look: the check right before the act is a read of its own, not the judge's (3 reads)", async () => {
-    const w = world();
+  test("key Enter after a look, the judge reading the screen: the check right before the act is a read of its own, not the judge's (3 reads)", async () => {
+    const w = world(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
@@ -220,20 +223,35 @@ describe("a read the server just took serves the next look, when nothing was sen
     await close();
   });
 
-  test("[key, look id]: 3 screen reads, not 5 (the read step reuses the read after the key)", async () => {
+  test("key Enter after a look, judged on that look's read: the check right before the act is still a read of its own (2 reads)", async () => {
     const w = world();
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
-    const r = await call("sap_act", { actions: [{ do: "key", key: "Enter" }, { do: "look", id: "ctxtZF-A" }] });
+    const r = await call("sap_act", { do: "key", key: "Enter" });
     expect(r.error).toBe(false);
-    expect(r.text).toContain('ctxtZF-A  field  Field A = "1"');
-    expect(reads(r.ops)).toBe(3);
+    expect(r.text).toContain("SCREEN 200");
+    expect(reads(r.ops)).toBe(2);
+    expect(r.ops[r.ops.indexOf("act:key") - 1]).toBe("screen");
     await close();
   });
 
+  test("[key, look id]: the read step reuses the read after the key (3 screen reads with the judge's, not 5; 2 judged on the read before)", async () => {
+    for (const [recall, n] of [[false, 3], [true, 2]] as const) {
+      const w = world(recall);
+      const { call, close } = await serverOn(w);
+      await call("sap_look", {});
+      await think();
+      const r = await call("sap_act", { actions: [{ do: "key", key: "Enter" }, { do: "look", id: "ctxtZF-A" }] });
+      expect(r.error).toBe(false);
+      expect(r.text).toContain('ctxtZF-A  field  Field A = "1"');
+      expect(reads(r.ops)).toBe(n);
+      await close();
+    }
+  });
+
   test("GUARD: a popup in front between the judge's read and the act: Not run, nothing sent", async () => {
-    const w = world();
+    const w = world(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
@@ -249,7 +267,7 @@ describe("a read the server just took serves the next look, when nothing was sen
   });
 
   test("GUARD: another screen number between the judge's read and the act: Not run, nothing sent", async () => {
-    const w = world();
+    const w = world(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
@@ -263,7 +281,7 @@ describe("a read the server just took serves the next look, when nothing was sen
   });
 
   test("GUARD: with an agent's recording on, the screen moving after the judge's read still ends in Not run", async () => {
-    const w = world();
+    const w = world(false);
     const dir = await tmp("sapgui-reads-rec-");
     const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [w.surface], record: { dir, auto: false, by: "test", pollMs: 5 }, recordTools: true });
     const client = new Client({ name: "t", version: "0" });
@@ -282,7 +300,7 @@ describe("a read the server just took serves the next look, when nothing was sen
   });
 
   test("a busy session: nothing is reused, the screen is read again", async () => {
-    const w = world();
+    const w = world(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
@@ -300,7 +318,7 @@ describe("a read the server just took serves the next look, when nothing was sen
  * updateRunReason). `w.after` runs once after the next screen read; `w.onEnter` after the next read once Enter was
  * sent. Info answers as the host's Session-Facts does: it reads no control, so it cannot say a tick or a button.
  */
-function report() {
+function report(recall = true) {
   const s = { test: true, tip: "Execute   (F8)", ran: false };
   const log: string[] = [];
   let then: (() => void) | undefined;
@@ -353,7 +371,7 @@ function report() {
     },
     close() {},
   };
-  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host });
+  const surface = sapguiSurface({ SAP_WRITE: "off" }, { platform: "win32", transport: host, watchTransport: host, recall });
   return { s, log, surface, after: (f: () => void) => (then = f), onEnter: (f: () => void) => (entered = f) };
 }
 
@@ -379,7 +397,7 @@ describe("GUARD: the check right before an action reads the screen whole: a chan
   });
 
   test("Test Run unticked right after the judge's read: Not run, F8 not sent", async () => {
-    const w = report();
+    const w = report(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();
@@ -393,7 +411,7 @@ describe("GUARD: the check right before an action reads the screen whole: a chan
   });
 
   test("Execute (F8) turned Post (F8) right after the judge's read, same dynpro and title: Not run, F8 not sent", async () => {
-    const w = report();
+    const w = report(false);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     await think();

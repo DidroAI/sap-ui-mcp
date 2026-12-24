@@ -197,6 +197,13 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
 }
 
 /**
+ * In the hint of a SAP GUI list at its top: what takes the row numbers of its view. True of the rows on the screen,
+ * which are all a view of the screen shows; an answer that holds rows from further down says so in its place
+ * (core/report-rows.ts).
+ */
+export const AT_TOP_NUMBERS = '"rows", "row" in actions and cell ids take these numbers';
+
+/**
  * The line of a list that scrolls and does not say its title rows (SAP GUI): its lines, and the call that reads
  * all its rows, numbered as the screen shows them with the list at its top. The title rows are the rows on the screen
  * past the page size, a guess that blank screen rows at the bottom make too low (core/rows.ts measures them): the call
@@ -1402,7 +1409,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
         fixed !== undefined
           ? `rows numbered in the whole list below its ${fixed} title row${fixed === 1 ? "" : "s"}: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N,"col":<col>}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N${fixed - first >= 0 ? "+" : ""}${fixed - first}] now, col in braces${how}; a checkbox is chk[col,...]`
           : atTop && !first
-            ? `rows numbered as the screen shows them with the list at its top: "rows", "row" in actions and cell ids take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}; cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`
+            ? `rows numbered as the screen shows them with the list at its top: ${AT_TOP_NUMBERS}, e.g. {"do":"dblclick","id":"${h}","row":N}; cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`
             : atTop
               ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "row" in actions takes these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}. The list is scrolled ${first} lines down: "rows" numbers its rows as with the list at its top, where a row here below the title rows is ${first} more`
               : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;

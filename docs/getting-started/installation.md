@@ -123,7 +123,9 @@ The **plugin** includes the server, four skills and three subagents. Use `sap-ui
 `sap-ui-automation-cli` for terminal work, `sap-ui-automation-setup` for installation and connection diagnostics, and `sap-ui-workflow-authoring` to write or repair reusable scripts. The [test agents](../guides/test-agents.md) `sap-ui-test-planner`, `sap-ui-test-generator` and `sap-ui-test-healer` plan, record and fix tests, as subagents. From your shell, the same is
 `claude plugin marketplace add DidroAI/sap-ui-mcp` then
 `claude plugin install sap-ui-automation@sap-ui-automation`. The plugin starts the
-server with `SAP_WRITE` from your environment (default `on`). Its files:
+server with `npx -y --prefer-offline sap-ui-automation` and `SAP_WRITE` from your
+environment (default `on`). It runs the copy npx keeps, and `/plugin update` does not
+change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it. Its files:
 [`.claude-plugin/plugin.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.claude-plugin/plugin.json),
 [`.mcp.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.mcp.json),
 [`skills/sap-ui-automation`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation/SKILL.md),

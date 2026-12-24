@@ -847,7 +847,9 @@ describe("an action's answer needs no sap_look after it", () => {
       // object by its id) added 31; sap_look's "query" (lines with a text, as grep) 104; open's key as an object
       // ({"Customer":"USCU_S04"}, as the docs show it) 112. 2026-12-09: sap_record, sap_replay and sap_history off by
       // default (0 calls in 176 Fiori bench runs, ~1.75k tokens on every model call) and sap_act's text trimmed: 6,008.
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(6_050);
+      // 2026-12-24 (0.9.0): 6,010 on main; sap_look's "help:<id>" and "help" (SAP's F1 help, SAP-24) added 69: 6,079.
+      // The tool diet's budget (test/server/tool-diet.test.ts) stays 6,250.
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(6_100);
       expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(1_150);
     }
   });

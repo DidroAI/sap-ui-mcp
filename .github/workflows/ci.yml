@@ -77,6 +77,17 @@ jobs:
             ready
           fi
           echo "SAP_TEST_CHROME=$browser" >> "$GITHUB_ENV"
+      # Microsoft Edge where the runner image has it: the extension's store build is checked in it too
+      # (test/browser/extension/store-build-chrome.test.ts).
+      - name: Microsoft Edge for the store build's test
+        if: matrix.node == 24 && matrix.os != 'macos-latest'
+        shell: bash
+        run: |
+          # On Windows, msedge.exe --version starts the browser instead of printing its version.
+          if [ "$RUNNER_OS" = Windows ]; then edge="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; [ -f "$edge" ] || edge=""
+          else edge="$(command -v microsoft-edge-stable || command -v microsoft-edge || true)"; [ -z "$edge" ] || "$edge" --version; fi
+          if [ -n "$edge" ]; then echo "SAP_TEST_EDGE=$edge" >> "$GITHUB_ENV"
+          else echo "No Microsoft Edge on this runner: the store build's Edge test is skipped"; fi
       # Linux/Node 24 exercises Web GUI, Fiori and the extension against synthetic pages.
       - if: matrix.node == 24
         run: bun run test

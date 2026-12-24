@@ -51,7 +51,7 @@ export function recordHelp(): string {
   return `sap_record ops, each with an example:
   {"op":"history","session":"<id>"}  recent actions and their observed outcomes, oldest first. Review the entries to identify the successful path.
   {"op":"start","name":"VA03 display order"}  from now on each sap_act that works is a step; begin with an okcode such as /nVA03. Also "description"; "replace":true records over a recording of the same name
-  {"op":"watch","name":"VA03 by hand"}  records what the user does by hand in the Web GUI or SAP GUI session, until stop (SAP GUI: its steps are read at stop): use it when the user wants to show a flow
+  {"op":"watch","name":"VA03 by hand"}  records what the user does by hand in the Web GUI, Fiori or SAP GUI session, until stop (SAP GUI: its steps are read at stop): use it when the user wants to show a flow
   {"op":"assert","check":"status","contains":"saved"}  checks the screen after the last step. check: status, field (with "id"), title, transaction, text (anywhere on the screen); with "equals", "contains" or "matches" (a regular expression), or none of them: the value it has now
   {"op":"assert","check":"editable","id":"ctxtVBAK-VBELN","equals":"false"}  visible, editable, checked: "true" or "false"; statusType: S, I, W, E or A
   {"op":"assert","check":"cell","id":"<grid>","row":{"VBELN":"4711"},"col":"NETWR"}  a cell, its row by its cells ("row": 3, its number now: the recorder keeps its cells)
@@ -189,7 +189,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
       title: "Record the SAP session as a test",
       description: `Use before performing a task to record a regression test for sap_replay, or to manage recorded tests. Recordings include typed values.`,
       inputSchema: {
-        op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. watch: record what the user does by hand (Web GUI, SAP GUI). Use help for operation examples.'),
+        op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. watch: record what the user does by hand (Web GUI, SAP GUI, Fiori). Use help for operation examples.'),
         name: z.string().optional().describe("the recording's (start, watch, export, assert with accept, code with tidy) or the variable's (variable, capture)"),
         description: z.string().optional().describe("Purpose of the recording or variable."),
         replace: z.boolean().optional().describe("start, watch, export: write over a file of the same name"),

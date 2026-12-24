@@ -70,6 +70,7 @@ sap-ui-automation use <n|id|system|tcode>        make one the active session
 sap-ui-automation look [--full] [--diff] [--query <text>]  the screen (file); --query prints matching lines; --print prints it
 sap-ui-automation look --id <id> [--rows 100-150] [--cols VBELN,NETWR]   one control whole, a range of rows
 sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries; one menu whole
+sap-ui-automation look --id help:<id>            SAP's F1 help of a field and its table, field and data element (prints it)
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
 sap-ui-automation okcode /nVA03                same as act okcode: starts a transaction (no Enter after it)
 sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app (or a Web Dynpro app by name)
@@ -77,10 +78,12 @@ sap-ui-automation new-session VA03 [--session <source-id>]   open another SAP se
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
 sap-ui-automation record start [--person] "<name>" | assert | capture | variable | note | undo | status | stop | list | export   a repeatable test
 sap-ui-automation replay <file>                  run a recorded test again, no model
+sap-ui-automation pick [<label|id>]              the control with the cursor (or named): its locator and SDK lines
+sap-ui-automation test --debug <file>            a *.sap.ts test step by step; then test --step <id> [next|skip|go|stop|retry]
 sap-ui-automation daemon status | stop
 ```
 
-`look`, `act`, `okcode`, `open`, `new-session`, `screenshot` and `record` take
+`look`, `act`, `okcode`, `open`, `new-session`, `screenshot`, `pick` and `record` take
 `--session <ref>`. Exit codes: 0 done, 1 error or refused (the message is
 on stderr), 2 usage.
 

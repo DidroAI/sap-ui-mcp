@@ -385,6 +385,32 @@ describe("Fiori columns under each row (defect B)", () => {
     const v = "PAGE Orders\nTable #ItemsFacet::t columns: Order | Net Order Value (2 rows, 2 loaded; rows 0-1 here)\n  row 0 #ItemsFacet::t-rows-row0: 4500 | 7\n  row 1 #ItemsFacet::t-rows-row1 (open, level 1): 4501 | 8\n  total #ItemsFacet::t-rows-row2:  | 15";
     expect(m("Net Order Value").text(v)).not.toMatch(/\| (?:7|8|15)/);
   });
+
+  test("columns hidden for width are no columns of the row's line; a row kept out of the viewport is masked as the others", () => {
+    const v = [
+      "FIORI  BillingDocument-manage  system XYZ/100",
+      'Table #t "Billing Documents (2)": columns: Document | Customer | Date (2 rows) (hidden for width: Net Value; sap_look {"id":"t","rows":"0-1"} reads their cells)',
+      "  ColumnListItem #r0 row: [ ] 9000 | Alpha Ltd | 03/15/2026",
+      "  ColumnListItem #r1 row: [ ] 9001 | Beta Ltd | 03/16/2026 (off screen: below)",
+    ].join("\n");
+    const out = m("Customer").text(v);
+    expect(out).toContain(`row: [ ] 9000 | ${MASKED} | 03/15/2026`);
+    expect(out).toContain(`row: [ ] 9001 | ${MASKED} | 03/16/2026`);
+    expect(m("Date").text(v)).not.toMatch(/03\/1[56]\/2026/);
+  });
+
+  test("a table line with columns hidden for width and no row count (static items): the last column is still masked", () => {
+    // Review of #325: "(hidden for width: ...)" was read as part of the last column's title, and its cells leaked.
+    const v = [
+      "FIORI  BusinessPartner-manage  system XYZ/100",
+      'Table #table columns: Business Partner | City; under each row: Street (hidden for width: Role; sap_look {"id":"table","rows":"0-0"} reads their cells)',
+      "  ColumnListItem #r0 row: 1000 | Berlin | Main St 1",
+    ].join("\n");
+    expect(m("Street").text(v)).toContain(`row: 1000 | Berlin | ${MASKED}`);
+    expect(m("City").text(v)).toContain(`row: 1000 | ${MASKED} | Main St 1`);
+    const flat = 'Table #table columns: Business Partner | City (hidden for width: Role)\n  ColumnListItem #r0 row: 1000 | Berlin';
+    expect(m("City").text(`FIORI  BusinessPartner-manage  system XYZ/100\n${flat}`)).toContain(`row: 1000 | ${MASKED}`);
+  });
 });
 
 describe("captions are no values (defect D)", () => {
@@ -794,5 +820,42 @@ describe("speed", () => {
     const t0 = performance.now();
     expect(k.text(v)).not.toContain("| 100001\n");
     expect(performance.now() - t0).toBeLessThan(1500);
+  });
+});
+
+describe("an OData address (SAP-49, sdk/odata.ts)", () => {
+  const m = () => new Masker(parseMaskFields('"Annual Salary",PA0008-BETRG'));
+  test("every value of a part that names a listed property is hidden; a value compared with it is learned", () => {
+    const k = m();
+    expect(k.odataPath("/s/Employees(PersonnelNumber='1001',AnnualSalary=77000)?$filter=AnnualSalary%20gt%2099000&$top=5&sap-client=100")).toBe("/s/Employees(PersonnelNumber=[masked],AnnualSalary=[masked])?$filter=AnnualSalary gt [masked]&$top=5&sap-client=100");
+    expect(k.odataPath("/s/E?$filter=91000 lt Betrg or substringof('9''2', AnnualSalary) or AnnualSalary in (93000,-4.5e2) and Name eq 'x'")).toBe("/s/E?$filter=[masked] lt Betrg or substringof([masked], AnnualSalary) or AnnualSalary in ([masked],[masked]) and Name eq [masked]");
+    // Learned: hidden wherever it comes again, also in a part that names nothing listed.
+    expect(k.odataPath("/s/Other('77000')/X?$filter=Note eq 'raised to 91000'")).toBe("/s/Other('[masked]')/X?$filter=Note eq 'raised to [masked]'");
+  });
+  test("a part that names nothing listed stays as written; the digits of a name are no value", () => {
+    expect(m().odataPath("/s/Field2s('A1')?$filter=Field2 eq 3&$skip=10")).toBe("/s/Field2s('A1')?$filter=Field2 eq 3&$skip=10");
+    expect(m().odataPath("/s/E?$filter=AnnualSalary2 eq 5 and X12 eq 7")).toBe("/s/E?$filter=AnnualSalary2 eq 5 and X12 eq 7");
+  });
+  test("a query option named as a listed property: its value hidden whole, and learned", () => {
+    const k = m();
+    expect(k.odataPath("/s/Employees?AnnualSalary=99000&Betrg=x%20y&$top=5&sap-client=100")).toBe("/s/Employees?AnnualSalary=[masked]&Betrg=[masked]&$top=5&sap-client=100");
+    expect(k.odataPath("/s/Other('99000')")).toBe("/s/Other('[masked]')");
+  });
+  test("keys: every value of the path is hidden, also a key written without its name; the query stays", () => {
+    expect(m().odataPath("/sap/opu/odata4/n/g/srvd/n/s/0001/Employees('1001')/Items(7)?$top=5&sap-client=100", "/sap/opu/odata4/n/g/srvd/n/s/0001")).toBe("/sap/opu/odata4/n/g/srvd/n/s/0001/Employees([masked])/Items([masked])?$top=5&sap-client=100");
+    expect(m().odataPath("/s/Employees('1001')?$top=5")).toBe("/s/Employees('1001')?$top=5");
+  });
+  test("a $apply or $compute that names a listed property could give its value under another name", () => {
+    expect(m().odataRenames([["$apply", "groupby((PersonnelNumber),aggregate(AnnualSalary with max as Pay))"]])).toMatch(/^\$apply names AnnualSalary, which SAP_MASK_FIELDS lists/);
+    expect(m().odataRenames([["$expand", "Items($select=Name;$compute=Betrg mul 2 as X)"]])).toMatch(/^\$expand names Betrg/);
+    expect(m().odataRenames([["$apply", "groupby((Name))"], ["$expand", "Items($select=AnnualSalary)"], ["$filter", "AnnualSalary gt 5"]])).toBeUndefined();
+    expect(new Masker(parseMaskFields("")).odataRenames([["$apply", "aggregate(AnnualSalary with max as Pay)"]])).toBeUndefined();
+  });
+  test("a long hostile text takes one scan, not a slow pattern", () => {
+    for (const text of ["'".repeat(50_000), "!".repeat(50_000), "AnnualSalary ".repeat(10_000), `AnnualSalary eq '${"''".repeat(25_000)}`]) {
+      const t0 = performance.now();
+      m().odataPath(`/s/E?$filter=${text}`);
+      expect(performance.now() - t0).toBeLessThan(1500);
+    }
   });
 });

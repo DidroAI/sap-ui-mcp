@@ -127,6 +127,24 @@ instead, with `cell(row, col)` or `toContainText`.
 number: `.cell(col)`, `.select()`, `.double(col)`. No row or several rows with
 those cells is an error, and nothing is done.
 
+### Check data by OData (experimental)
+
+In a Web GUI or Fiori tab, `sap.odata(service).get(...)` reads an OData
+service with the tab's logon: quicker than a screen to check that a document
+exists after a UI flow. It only reads (GET), with writes on or off; anything
+else is refused ([OData](../reference/sdk.md#odata)).
+
+```ts
+import { expect, test } from "sap-ui-automation/test";
+
+test("the order is in the system", async ({ sap }) => {
+  // ... create the order on the screen, then:
+  const number = await expect(sap.status()).capture(/Standard Order (\d+) has been saved/);
+  const order = await sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV").get(`A_SalesOrder('${number}')`);
+  expect(order.SoldToParty).toBe("17100001");
+});
+```
+
 ## Steps, and screens SAP shows for some data only
 
 These helpers make a script read like the test a person would write. The
@@ -180,7 +198,8 @@ which another agent finds and runs again through MCP, see
 known to work, with no model. Only at a step where the screen is not what
 the recording expects does it call `fallback` (a model, a person, any
 function) for a repair; repairs run under the replay's rules and, with
-`save`, go into a new version of the recording.
+`save`, go into a new version of the recording. `runVerified` is
+experimental ([What 1.0 keeps stable](../reference/sdk.md#what-1-0-keeps-stable)).
 
 `runVerified` also runs test code against its [lock file](#lock-files):
 
@@ -312,6 +331,21 @@ npx sap-ui-automation test --list                # what would run
 - Node 22.18 or later loads TypeScript as it is; from 22.6 the runner
   re-runs itself with `--experimental-strip-types`, and below that it
   says to use 22.18.
+
+To see a test step by step, `npx sap-ui-automation test --debug <file>`: it pauses
+before each action and at a failure, with the screen and what the guard would
+decide; an agent takes one step per call with `test --step <id>`
+([Debugging a test](../reference/test-runner.md#debugging-a-test)). To write a
+line for a control, put the cursor in it in SAP and run `npx sap-ui-automation pick`:
+
+```text
+field "Customer" = "2200" (wnd[0]/usr/ctxtZORD-KUNNR)
+sap.field("ctxtZORD-KUNNR")
+await sap.set("ctxtZORD-KUNNR", "2200");
+await expect(sap.field("ctxtZORD-KUNNR")).toHaveValue("2200");
+```
+
+`pick Customer` names it by its label or id instead.
 
 A failed test's trace goes to `sap-results/<test>/` (`use: { trace: "always" }` keeps every test's); open it with the
 [trace viewer](trace-viewer.md). Two things to know about the output in

@@ -351,6 +351,10 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   // Neither answer sends the agent to look again (bench 2026-12-04: "sap_look shows it" drew a look after most acts).
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
+  // A Fiori line marked off screen (a row the agent holds, kept in the view after it left the viewport: fiori/ui5.ts
+  // Ui5LookOptions.held) is the same line: a page scroll changes no row.
+  const fiori = isFioriView(next);
+  const sameHead = (a: string, b: string): boolean => a === b || (fiori && a.replace(MARKED_OFF, "") === b.replace(MARKED_OFF, ""));
   const out: string[] = [];
   // Lines of the new view that are new or changed, and lines of the old one that are gone: counted apart, "of" the
   // new view's lines (bench 2026-12-07: "CHANGED 48 of 45 lines" counted the gone lines too).
@@ -368,7 +372,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
       changed += 1 + b.rows.length;
       continue;
     }
-    const headChanged = old.head !== b.head;
+    const headChanged = !sameHead(old.head, b.head);
     const rowsSame = old.rows.length === b.rows.length && old.rows.every((r, i) => r === b.rows[i]);
     if (!headChanged && rowsSame) continue;
     if (rowsSame) {
@@ -412,9 +416,13 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
       gone += 1 + b.rows.length;
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
-  if (isFioriView(next)) lines = foldGone(lines);
+  if (fiori) lines = foldGone(lines);
+  if (!lines.length && !changed && !gone) return { text: `NO CHANGE${on}${back} (${total} lines as in your last view; some are outside the viewport now).`, changed: 0 };
   return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}${o.route ? "same app, the page changed" : "same screen"}; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
+
+/** The mark of a Fiori line drawn outside the viewport (core/query.ts OFF_SCREEN). */
+const MARKED_OFF = / \(off screen: (?:above|below|aside)\)$/;
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */
 const GONE_FROM = 4;

@@ -224,6 +224,21 @@ The command field (`okcd`) takes commands through `{"do":"okcode"}` only.
 so that a command cannot go round the guard: typing `/11` or `=SAVE` there
 and pressing Enter would pass none of the rules above.
 
+## OData reads
+
+SDK scripts can read OData from a Web GUI or Fiori tab
+([`sap.odata`](../reference/sdk.md#odata), experimental). No MCP tool
+offers it, and a workflow the server runs may not call it. A request runs
+only when it reads, with writes on or off and on any system: a GET of a SAP
+Gateway service root (`/sap/opu/odata/<namespace>/<service>`, or a V4 root
+below `/sap/opu/odata4/`), at the tab's own origin and in the session's
+client, of an entity set or singleton the service's `$metadata` names (its
+navigation, a property, `$count`, `$value`), or `$metadata` itself. Refused: any other method, a header or a body, `$batch`, every
+function and action import (also those SAP calls with GET), bound
+operations, query options a read does not take, and a system alias. The
+tab sends the request with the method fixed to GET and follows no
+redirect. `SAP_ALLOW_SYSTEMS` applies; the transaction lists do not.
+
 ## What counts as a write
 
 Each surface classifies an action before it runs:
@@ -361,6 +376,13 @@ control for the user to press; reading the screen and filling in its fields
 still run. SE37's "Test/Execute" and SE24's "In Test Environment" only open
 the test screen and are judged as before.
 
+`readTable` (the rows of a table in one call, through SE16N) is judged step
+by step: the okcode, the table's name, Enter, the filters and F8 (Online)
+each go through the guard as the agent's own actions would. It runs no
+step the guard rates as a possible write, also with `SAP_WRITE=on`, and
+sends none of SE16N's own write functions (Maintain entries, Delete All
+Entries).
+
 ### Display and change mode (SAP GUI, Web GUI, DIAG)
 
 The button that switches a screen between display and change mode
@@ -436,6 +458,21 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   a value help, a filter bar, and a sort, filter or settings dialog known
   by its class, by the button that opened it, or by a title over a text
   that says nothing else;
+- the OK of a table's settings dialog (columns, sort, filter, group)
+  changes the view only where the table keeps its settings in a view you
+  save (variant management) or on the page: there it runs, the view shows
+  as changed, and the view's own Save stays a write. A table that saves
+  its settings for your user as they change (a smart table with a
+  persistency key and no variant management; a V4 table whose persistence
+  provider is global, or automatic with no variant management) posts them
+  to the server on that OK: there the OK is a write, and so is `select`
+  with `col`, which shows columns through that dialog in one call. A
+  table that does not say where it keeps them is judged as one that saves.
+  The settings dialog of a chart in a V2 app (a smart chart) is judged by
+  the same rule; a chart in a V4 app is not: the OK of its settings runs
+  as any sort or filter dialog's. On SAPUI5 1.96 and 1.108 these dialogs
+  are plain dialogs: one that belongs to no table and no smart chart is
+  not known to be safe, and its OK is a write;
 - a link to a logoff address (`/logoff`, `sap-sessioncmd=logoff`,
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,
@@ -539,6 +576,14 @@ writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.
 
+In SAP GUI for Windows a read asks SAP GUI for every control, so the first
+action of a call is judged on the screen the server read last (the answer
+of the call before), when the server has sent nothing since. The read right
+before the action must then find that very screen, control for control,
+and the same control with the focus: Enter presses a button that has it.
+If anything differs, nothing is sent on that judgement, and the action is
+judged again on the screen as it is now.
+
 ## The agent prepares, you save
 
 With `SAP_WRITE=off`, the agent can do everything up to the step that
@@ -562,8 +607,12 @@ window the server started that shows. In a headless SAP window
 (`SAP_CHROME_HEADLESS=on`, or `--headless` in `SAP_CHROME_ARGS`) nobody
 sees the screen: the agent tells you the values it prepared, to enter
 in your own SAP and save there, and leaves without saving. A Chrome reached with `SAP_CHROME_CDP` counts as one you
-see: the server cannot tell whether it has a screen. Replays and SDK
-scripts also leave, since nobody waits at the screen.
+see: the server cannot tell whether it has a screen. A replay or a test
+that reaches its write ends
+[PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write) on
+that screen, and an SDK script's `Refused` says the same as the agent's
+refusal: the step is left in your window or tab when you can see it, and
+the values to enter yourself when you cannot.
 
 While the work waits for you, SAP keeps the document locked for everyone
 else. If you will not save it, tell the agent: it leaves with `/n` (Web GUI
@@ -581,7 +630,8 @@ in a local file: when, which agent (the MCP client's name) or `replay` or
 guard's rating, SAP's status bar after it ("Standard Order 12345 has
 been saved"), the `SAP_WRITE` setting it ran under on its system (`off`
 on a system `SAP_WRITE_SYSTEMS` leaves out) and the version of
-sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it.
+sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it,
+and so does each [OData read](#odata-reads) of a script, refused or not.
 An action SAP had not answered when the process ended, such as one a test's timeout cut off,
 is written then as `sent`, with no answer and the time it was sent; `ledger` lists a day by time.
 Steps a person did while a [person recording](../guides/record-a-person.md)
@@ -690,6 +740,10 @@ does not change. Known cases:
 - The Fiori launchpad keeps the apps you opened, what you searched for
   and the state of its Web Assistant in your personalisation (table
   `/UI2/CONTAINER`).
+- A Fiori table that saves its settings for your user as they change
+  (above) also saves a sort or a grouping chosen from a column header's
+  menu. The guard refuses the OK of its settings dialog; a choice in a
+  column header's menu still runs, and SAPUI5 saves it as your setting.
 - Object value help (F4) in the ABAP Workbench (SE24, SE38, SE80) adds
   what you pick to its "Last Object Selected" list.
 - The Object Navigator (SE80) remembers the last object it showed.

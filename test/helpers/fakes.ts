@@ -30,6 +30,8 @@ export interface FakeSession {
   timing?: string;
   /** The user's notation the driver reads from the settings; none: the driver has no `notation`. */
   notation?: { sign?: "," | "."; spaced?: boolean; date?: string };
+  /** The id of the control with the keyboard focus (Driver `focused`); undefined: none. */
+  focus?: string;
 }
 
 export class FakeSurface implements Surface {
@@ -97,6 +99,7 @@ export class FakeSurface implements Surface {
       },
       ...(s.timing ? { timing: () => s.timing } : {}),
       ...(s.notation ? { notation: async () => s.notation } : {}),
+      focused: async () => s.focus,
       screenshot: async () => {
         log.push({ op: "screenshot" });
         return Buffer.from("png");

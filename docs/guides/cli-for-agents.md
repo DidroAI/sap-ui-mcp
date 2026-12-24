@@ -42,6 +42,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 | `sap-ui-automation okcode <cmd>` | same as `act okcode <cmd>`: it submits, no Enter after it | `sap_act` |
 | `sap-ui-automation open <intent>` | same as `act open <intent>`: a Fiori app, e.g. `'#SalesOrder-manage'`, or a Web Dynpro app by its name, e.g. `/SCMTMS/FRE_ORDER` | `sap_act` |
 | `sap-ui-automation screenshot` | writes a PNG of the window or tab | `sap_screenshot` |
+| `sap-ui-automation pick [<label or id>]` | the control with the cursor (or the one named): its id, its locator and SDK lines with its value now, to paste into a test. Reads only | |
 | `sap-ui-automation record <op> ['<json>']` | `start <name>`, `assert '{"check":"status","contains":"saved"}'`, `stop`, `list`, ... | `sap_record` |
 | `sap-ui-automation record start --person [name]` | records what the user does by hand in the Web GUI tab or the SAP GUI window, until `record stop` ([Record a person](record-a-person.md)) | `sap_record` with `watch` |
 | `sap-ui-automation daemon status\|stop` | the background process that keeps the session attached between commands | |
@@ -50,7 +51,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 (the notes, then the lines that changed or the new screen); `look` prints
 a short summary. Each also prints the path of a file that holds the whole
 answer.
-`look`, `act`, `okcode`, `open`, `new-session`, `screenshot` and `record` take `--session <ref>`. Exit codes:
+`look`, `act`, `okcode`, `open`, `new-session`, `screenshot`, `pick` and `record` take `--session <ref>`. Exit codes:
 0 done, 1 error or refused, 2 usage.
 
 | Variable | Default | Meaning |
@@ -89,6 +90,20 @@ never to set `SAP_*` itself (the [test agents](test-agents.md) only lower
 it, with `SAP_WRITE=off`), but an agent with a shell could put
 `SAP_WRITE=on` (or an empty `SAP_WRITE_SYSTEMS=`) in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
+
+### Commands at the same time
+
+Commands sent at once to one daemon (two terminals, or an agent's parallel
+calls) overlap when they work in different Web GUI, Fiori or Web Dynpro
+sessions. Commands on one session run one after the other, in the order
+they came. Commands on SAP GUI sessions take turns, by scripting and by
+DIAG alike: they share one keyboard and mouse.
+
+A command that names its session by id or list number (`--session chrome:2`)
+starts at once. One that names none waits for the commands before it,
+because a `use` or `new-session` among them moves the active session. Two
+agents in one directory share one active session: give each its sessions
+with `--session` on every command.
 
 ## Teaching the agent
 

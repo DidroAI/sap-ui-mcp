@@ -259,12 +259,16 @@ export class Masker {
     return this.listedId(id) || this.listedLabel(label);
   }
 
-  /** Hides `value` wherever it appears from now on (3 characters or longer; a currency or a unit alone is not). */
-  learn(value: unknown): void {
-    if (!this.on || typeof value !== "string") return;
+  /**
+   * Hides `value` wherever it appears from now on (3 characters or longer; a currency or a unit alone is not). True when
+   * it is hidden so, now or before; false when it is hidden in its own field and column only, if at all.
+   */
+  learn(value: unknown): boolean {
+    if (!this.on || typeof value !== "string") return false;
     const v = value.trim();
-    if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return;
-    if (this.learned.has(v) || isUnit(v)) return;
+    if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return false;
+    if (this.learned.has(v)) return true;
+    if (isUnit(v)) return false;
     this.learned.add(v);
     const start = v.slice(0, LEARN_MIN);
     this.byStart.set(start, [...(this.byStart.get(start) ?? []), v].sort((a, b) => b.length - a.length));
@@ -273,6 +277,7 @@ export class Masker {
     const both = /^(\S.*\S) \(([^()]+)\)$/.exec(v);
     if (both) (this.learn(both[1]), this.learn(both[2]));
     this.learn(amountOf(v));
+    return true;
   }
 
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */
@@ -471,6 +476,110 @@ export class Masker {
       return out;
     };
     return walk(value) as T;
+  }
+
+  /**
+   * Data by property name, as an OData read gives it (sdk/odata.ts): the value of each listed property is MASKED and
+   * learned (a property is named as a column is: "NetAmount" by the label "Net Amount", "Netwr" by VBAK-NETWR), then
+   * every learned value is hidden in the other strings (`json`). A boolean, null or "" stays: it shows no value.
+   */
+  data<T>(value: T): T {
+    if (!this.on) return value;
+    const shows = (x: unknown) => (typeof x === "string" && x !== "") || typeof x === "number" || typeof x === "bigint";
+    /** Learns every value under a listed property that holds an object or an array (an address, a bank account). */
+    const learnAll = (x: unknown): void => {
+      if (shows(x)) this.learn(String(x));
+      else if (x && typeof x === "object") Object.values(x as Record<string, unknown>).forEach(learnAll);
+    };
+    const walk = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(walk);
+      if (!v || typeof v !== "object" || !plain(v)) return v;
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        const whole = !!x && typeof x === "object";
+        if ((shows(x) || whole) && this.listedColumn(k, k)) {
+          learnAll(x);
+          out[k] = MASKED;
+        } else out[k] = walk(x);
+      }
+      return out;
+    };
+    return this.json(walk(value) as T);
+  }
+
+  /**
+   * An OData address as a person reads it, with every value hidden in a part of it that names a listed property: a
+   * segment with its key (`A_Employee(PersonnelNumber='1001',Salary=5000)`), a query option's value (`Salary gt 5000`,
+   * `5000 lt Salary`, `substringof('5000', Salary)`, `Salary in (5000, 6000)`), the whole value of an option named as a
+   * listed property (`?Salary=5000`); then every learned value. A value compared with the listed property is learned.
+   * `root`, the service root, given when a key property may be listed (sdk/odata.ts): below it every value of the path
+   * is hidden, a key written without its name (`A_Employee('1001')`) too.
+   */
+  odataPath(path: string, root?: string): string {
+    if (!this.on) return path;
+    const decoded = decodedPart;
+    const listed = (t: OdataToken | undefined) => t?.kind === "name" && this.listedColumn(t.text, t.text);
+    const part = (raw: string, all = false) => {
+      const tokens = odataTokens(decoded(raw));
+      if (!all && !tokens.some(listed)) return tokens.map((t) => t.text).join("");
+      // A value compared with a listed property, either side ("Salary gt 5000", "5000 lt Salary", "Salary=5000"), is learned.
+      const words = tokens.filter((t) => t.kind !== "blank");
+      words.forEach((t, i) => {
+        const op = words[i + 1];
+        const compares = !!op && (op.text === "=" || COMPARE.has(op.text));
+        const value = (x: OdataToken | undefined) => x?.kind === "string" || x?.kind === "number";
+        if (compares && listed(t) && value(words[i + 2])) this.learn(unquoted((words[i + 2] as OdataToken).text));
+        if (compares && value(t) && listed(words[i + 2])) this.learn(unquoted(t.text));
+      });
+      return tokens.map((t) => (t.kind === "string" || t.kind === "number" ? MASKED : t.text)).join("");
+    };
+    // Each segment of the path (its key) and each query option's value on its own: "$filter=" names an option, no property.
+    const at = path.indexOf("?");
+    const p = at < 0 ? path : path.slice(0, at);
+    const below = root !== undefined && p.startsWith(`${root}/`) ? root.length : -1;
+    const segments = below < 0 ? p.split("/").map((s) => part(s)) : [...p.slice(0, below).split("/").map((s) => part(s)), ...p.slice(below + 1).split("/").map((s) => part(s, true))];
+    const option = (kv: string) => {
+      if (!kv.includes("=")) return decoded(kv);
+      const k = decoded(kv.slice(0, kv.indexOf("=")));
+      const v = kv.slice(kv.indexOf("=") + 1);
+      // An option named as a listed property (a filter taken for an option, a function's parameter): its whole value.
+      if (!this.listedColumn(k, k)) return `${k}=${part(v)}`;
+      this.learn(unquoted(decoded(v)));
+      return `${k}=${MASKED}`;
+    };
+    const options = at < 0 ? [] : path.slice(at + 1).split("&").map(option);
+    return this.hideLearned(`${segments.join("/")}${at < 0 ? "" : `?${options.join("&")}`}`);
+  }
+
+  /** The values written in an OData path below its service root (its keys): what `hiding` hides in a text about it. */
+  odataValues(path: string, root: string): string[] {
+    const at = path.indexOf("?");
+    const p = at < 0 ? path : path.slice(0, at);
+    if (!this.on || !p.startsWith(`${root}/`)) return [];
+    const values = p.slice(root.length + 1).split("/").flatMap((s) => odataTokens(decodedPart(s)).filter((t) => t.kind === "string" || t.kind === "number"));
+    return values.map((t) => unquoted(t.text));
+  }
+
+  /** `text` with each of `values` hidden where it stands as a whole word, as a learned value is, without learning it. */
+  hiding(text: string, values: readonly string[]): string {
+    if (!this.on || !values.length) return text;
+    const once = new Masker(this.entries);
+    for (const v of values) once.learn(v);
+    return once.hideLearned(text);
+  }
+
+  /**
+   * Why an OData query could give a listed property's value under another name, or undefined: a $apply or $compute
+   * (also one inside $expand) that names a listed property, as `aggregate(Salary with max as Pay)` does.
+   */
+  odataRenames(query: [string, string][]): string | undefined {
+    if (!this.on) return undefined;
+    for (const [k, v] of query) {
+      if (!/^\$(?:apply|compute)$/i.test(k) && !/\$(?:apply|compute)\b/i.test(v)) continue;
+      const name = odataTokens(v).find((t) => t.kind === "name" && this.listedColumn(t.text, t.text));
+      if (name) return `${k} names ${name.text}, which SAP_MASK_FIELDS lists: SAP could give its value under another name. Leave it out of $apply and $compute`;
+    }
+    return undefined;
   }
 
   /**
@@ -969,8 +1078,9 @@ const upTo = (s: string, p: RegExp): string => {
 function columnParts(spec: string, fiori: boolean): string[] {
   let s = spec;
   if (fiori) {
-    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D.
-    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen)/);
+    // "A | B; under each row: C | D (3 rows; sorted by A)": a row's cells are A, B, C, D. "(hidden for width: E)" names
+    // columns drawn on no row's line, and comes with no row count when the binding has no length (review of #325).
+    s = upTo(s, / \((?:\d[\d,.]* (?:rows|drawn|loaded)|loading|rows not loaded|STALE|off screen|hidden for width: )/);
     const at = s.indexOf("; under each row: ");
     if (at >= 0) return [...(at ? s.slice(0, at).split(" | ") : []), ...s.slice(at + "; under each row: ".length).split(" | ")];
     return s.split(" | ");
@@ -1004,6 +1114,61 @@ const FIORI_PART = /^ *(?:([A-Za-z]+)=)?"/;
 const FIORI_VALUE = new Set(["text", "value", "title", "heading", "number", "objectTitle"]);
 /** A parameter of an app's address, or a property of its object's key: "?A=1&B=2", "&/Orders(A='1',B=2)". */
 const APP_PARAMETER = /([?&(,/])([A-Za-z_][\w.-]*)=('?)([^&,()'?#/]+)/g;
+/** OData's comparison operators. */
+const COMPARE = new Set(["eq", "ne", "gt", "ge", "lt", "le"]);
+/** A part of an OData address or filter: a string or a number (a value), a name, blanks, or another character. */
+interface OdataToken {
+  kind: "string" | "number" | "name" | "blank" | "other";
+  text: string;
+}
+/** A part of an address, decoded; as written when it does not decode. */
+function decodedPart(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+const unquoted = (v: string) => (v.startsWith("'") ? v.slice(1, v.endsWith("'") && v.length > 1 ? -1 : undefined).replaceAll("''", "'") : v);
+/**
+ * An OData text in tokens, by one scan (no pattern a long text could make slow): a string ('it''s', to its end when
+ * nothing closes it), a name (a property, an operator, a function: `datetime'...'` is a name and a string), a number
+ * standing alone (not the digits of a name), blanks, and any other character.
+ */
+function odataTokens(text: string): OdataToken[] {
+  const out: OdataToken[] = [];
+  const word = (c: string | undefined) => !!c && /[A-Za-z0-9_]/.test(c);
+  const digit = (c: string | undefined) => !!c && c >= "0" && c <= "9";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    let j = i + 1;
+    let kind: OdataToken["kind"] = "other";
+    if (c === "'") {
+      kind = "string";
+      while (j < text.length && !(text[j] === "'" && text[j + 1] !== "'")) j += text[j] === "'" ? 2 : 1;
+      j = Math.min(j + 1, text.length);
+    } else if (/[A-Za-z_]/.test(c)) {
+      kind = "name";
+      while (word(text[j])) j++;
+    } else if ((digit(c) || (c === "-" && digit(text[i + 1]))) && !word(text[i - 1]) && text[i - 1] !== ".") {
+      kind = "number";
+      while (digit(text[j]) || ((text[j] === "." || text[j] === "e" || text[j] === "E") && digit(text[j + 1]))) j++;
+      if (/[mMdDfFlL]/.test(text[j] ?? "") && !word(text[j + 1])) j++;
+      // Digits run into letters ("12ab"): a name's, not a value.
+      if (word(text[j])) {
+        kind = "name";
+        while (word(text[j])) j++;
+      }
+    } else if (/\s/.test(c)) {
+      kind = "blank";
+      while (j < text.length && /\s/.test(text[j] as string)) j++;
+    }
+    out.push({ kind, text: text.slice(i, j) });
+    i = j;
+  }
+  return out;
+}
 /**
  * What names a place in any text, not a value: an id of SAP GUI, a screen, a row, a node, and the numbers of a ready-made
  * call. A learned number is not hidden there.

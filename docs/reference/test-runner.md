@@ -40,6 +40,8 @@ test.describe("display order", () => {
 `sap-ui-automation/test` also exports `ExpectError`, the types below, and the runner as a
 library (`runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`,
 `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers).
+`test`, its fixtures and `sap.config.ts` are stable from 1.0; the runner as a library is
+experimental ([What 1.0 keeps stable](sdk.md#what-1-0-keeps-stable)).
 
 Source: [`src/runner/`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/runner/index.ts).
 
@@ -273,6 +275,9 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
+| `--debug` | runs step by step: before each action it pauses on the step's SDK line, what the guard would decide and the screen ([Debugging a test](#debugging-a-test)). No retries, no timeout, no lock, no receipt |
+| `--step <id> [choice]` | one step of a `--debug` run waiting in the background: `next` (the default at a step), `skip`, `go`, `stop`, or `retry` at a failure. A failure needs a choice: without one, the pause is shown again |
+| `--debug-host <id>` | the background run that `--debug` starts without a terminal; not for use by hand |
 | `--until-write` | a test the guard stopped at a write, with writes off, is `prepared`: not passed, not retried. The run exits with 1 for it, as for a failure; with this flag, 0. In JUnit it is then a skipped case ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Its session is not held for the person: the later tests run, and their reset drops its input (CI, where nobody saves). Without this flag they are skipped ([Reset](#reset)) |
 
 A flag's value may also follow `=`: `--grep=order`. An unknown flag is an error that prints
@@ -290,6 +295,53 @@ From Node 22.6, the command starts itself again with `--experimental-strip-types
 that, `.js` and `.mjs` tests still run, and a `.ts` file fails with a message that says to
 use Node 22.18. Test files and configs load as ES modules, even when the project's
 `package.json` says `"type": "commonjs"`.
+
+## Debugging a test
+
+`--debug` runs the tests one action at a time. Before each action it shows the
+step (its SDK line), what the guard would decide for it on the screen now, and
+the screen:
+
+```text
+PAUSED before step 4 of orders.sap.ts › creates an order:
+  await sap.key(11);
+guard: refused: this action may write to SAP (key 11: Save) and writes are off; PREPARED: the person does it: press "Save" (Ctrl+S)
+TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 200  SYSTEM ABA (800)
+...
+```
+
+| Choice | At a step | At a failure |
+| --- | --- | --- |
+| `next` (Enter) | runs it | |
+| `skip` | leaves it out | goes on as if it had passed |
+| `go` | runs the rest without pausing; it still pauses at a failure | |
+| `retry` | | runs the action or the check again |
+| `stop` | ends the run: nothing more is sent, the tests left are not run | the test fails with its error (Enter) |
+
+An action or a check that fails pauses on its screen, so you can fix what is
+wrong in SAP and retry. Every action still goes through the guard when it runs:
+the `guard:` line is advice, the guard decides at the act. Once the test may
+have written, `skip` and `retry` of an action are refused: the steps after a
+skipped one would run on a screen the test did not mean, and a retry could send
+the write again. A failed check still takes both: it sends nothing. With writes
+off, a save is refused: save by hand, then `skip` goes on with the checks after
+it. The pauses mask what `SAP_MASK_FIELDS` lists and what the ledger hides:
+`SAP_PASSWORD`, secret-named `--var` values, a value typed into a password field.
+
+In a terminal, `--debug` asks at each pause. Without one (an agent's shell),
+the run waits in the background and each call does one step:
+
+```sh
+npx sap-ui-automation test --debug sap-tests/va03.sap.ts   # prints the first pause and its id
+npx sap-ui-automation test --step 3f9c2a                   # next
+npx sap-ui-automation test --step 3f9c2a go
+```
+
+While it waits, `look` and `act` of the [agent CLI](../guides/cli-for-agents.md)
+reach the same SAP session. A `--step` call under other settings (`SAP_WRITE`,
+`SAP_MASK_FIELDS`, ...) than the run started with is refused, as the daemon
+refuses one; `stop` is taken. A run with no call for `SAP_CLI_IDLE` minutes (30)
+stops. The id names files in the CLI's private state folder, as the daemon's.
 
 ## Reporters
 
