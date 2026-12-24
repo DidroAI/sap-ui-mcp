@@ -2,8 +2,8 @@
  * SAP-256 F3, the runner's half: an action the guard rates no write that SAP answers with "Document … was posted" (the
  * Enter that acknowledges a Save's warning, the Save pressed by a person) may have written. The test runner does not
  * run such a test again, `test --debug` takes no skip or retry after it, and a replay says the step may have written,
- * as after a step the guard rates a write. With a trace (the runner's default) and without one. The guard's verdicts
- * do not change: the Enter runs with writes off as before.
+ * as after a step the guard rates a write. With a trace (the runner's default) and without one, in the runner and in
+ * `test --debug`. The guard's verdicts do not change: the Enter runs with writes off as before.
  *
  * The SAP GUI surface over a fake host (test/helpers/fb50-sapgui.ts); synthetic values, no SAP data.
  */
@@ -15,7 +15,7 @@ import type { SapTest } from "../../src/record/format.js";
 import { replay } from "../../src/record/replay.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { connect } from "../../src/sdk/session.js";
-import { atWarning, fb50, posted, SES } from "../helpers/fb50-sapgui.js";
+import { atWarning, DATE, fb50, posted, SES } from "../helpers/fb50-sapgui.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
@@ -71,6 +71,54 @@ describe("SAP-256: the runner does not run again a test whose Enter SAP says pos
     expect(t.attempts).toHaveLength(2);
     expect(t.attempts[0].wrote).toBeUndefined();
     expect(w.s.message).toBe("Line items are complete");
+  });
+});
+
+const ENTER_THEN_SET = `test("acknowledges the warning", async ({ sap }) => {
+  await sap.key(0);
+  await sap.set(${JSON.stringify(DATE)}, "25.12.2026");
+});
+`;
+
+/** \`test --debug\` in a terminal: next at the Enter, then skip at the pause before the step after it, then next. */
+async function debugAfterEnter(w: ReturnType<typeof fb50>, trace: "on-failure" | "off") {
+  const dir = await project(ENTER_THEN_SET, { use: { trace } });
+  const lines: string[] = [];
+  const prompts: string[] = [];
+  const answers = ["n", "s", "n"];
+  const code = await testCommand(["--debug"], { cwd: dir, surfaces: [w.surface], print: (l) => lines.push(l), tty: true, prompt: async (q) => (prompts.push(q), answers.shift() ?? "q") });
+  return { code, out: lines.join("\n"), prompts };
+}
+
+describe("SAP-256: test --debug takes no skip after an Enter SAP says posted", () => {
+  for (const trace of ["on-failure", "off"] as const)
+    test(`writes off, trace ${trace}: the pause after it offers no skip and refuses one; the document posted once`, async () => {
+      process.env.SAP_WRITE = "off";
+      process.env.SAP_LEDGER = "off";
+      const w = fb50("off");
+      atWarning(w);
+      const { code, out, prompts } = await debugAfterEnter(w, trace);
+      expect(w.s.posted).toHaveLength(1);
+      expect(prompts[0]).toContain("[s] skip");
+      expect(prompts[1]).not.toContain("[s] skip");
+      expect(out).toContain("skip: not after a step that may have written (sap.key(0))");
+      expect(out).not.toContain("skipped in debug");
+      // The step after it ran when asked.
+      expect(w.s.date).toBe("25.12.2026");
+      expect(code).toBe(0);
+    });
+
+  test("two-way: after an Enter whose message says no save, skip is offered and taken", async () => {
+    process.env.SAP_WRITE = "off";
+    process.env.SAP_LEDGER = "off";
+    const w = fb50("off");
+    Object.assign(w.s, { date: "24.12.2026", amount: "236,80" });
+    const { out, prompts } = await debugAfterEnter(w, "off");
+    expect(w.s.message).toBe("Line items are complete");
+    expect(prompts[1]).toContain("[s] skip");
+    expect(out).not.toContain("not after a step that may have written");
+    expect(out).toContain("1 step skipped in debug");
+    expect(w.s.date).toBe("24.12.2026");
   });
 });
 

@@ -176,15 +176,17 @@ export class DebugRun {
    * Shows the pause and asks until a choice it takes is given. The screen is read first: masking it teaches the masker
    * which ids carry a listed label, so `head` (the step's line, the guard's verdict, the error) is masked by them too.
    * Once the test may have written, an action takes no skip or retry; a check (`check`) sends nothing and takes both.
+   * `mayHaveWritten` is read after the screen: without a trace, that read is the one that says whether SAP's answer to
+   * the last step says it saved (SAP-256).
    */
   private async pause(sap: Sap, kind: Pause["kind"], masks: Promise<Shown>, head: (m: Shown) => Promise<string>, check = false): Promise<Choice> {
-    const wrote = check ? undefined : sap.mayHaveWritten;
-    const all = kind === "before" ? BEFORE : FAILED;
-    const choices = all.filter((c) => !(wrote && (c === "skip" || c === "retry")));
     const screen = await sap.look().then(
       (v) => masker().text(v),
       (e: unknown) => `(the screen could not be read: ${masker().text((e as Error).message)})`,
     );
+    const wrote = check ? undefined : sap.mayHaveWritten;
+    const all = kind === "before" ? BEFORE : FAILED;
+    const choices = all.filter((c) => !(wrote && (c === "skip" || c === "retry")));
     const m = await masks;
     const text = m.hide(`${await head(m)}\n${screen}`);
     let refused: string | undefined;
