@@ -70,6 +70,7 @@ sap-ui-automation use <n|id|system|tcode>        make one the active session
 sap-ui-automation look [--full] [--diff] [--query <text>]  the screen (file); --query prints matching lines; --print prints it
 sap-ui-automation look --id <id> [--rows 100-150] [--cols VBELN,NETWR]   one control whole, a range of rows
 sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries; one menu whole
+sap-ui-automation look --id help:<id>            SAP's F1 help of a field and its table, field and data element (prints it)
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
 sap-ui-automation okcode /nVA03                same as act okcode: starts a transaction (no Enter after it)
 sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app (or a Web Dynpro app by name)

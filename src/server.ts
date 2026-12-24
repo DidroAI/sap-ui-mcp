@@ -30,6 +30,7 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
+import { fieldHelp, type HelpSteps, helpTarget, keptControl, screenHelp } from "./core/help.js";
 import { allColumns, capRows, cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
@@ -752,7 +753,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
         diff: z.boolean().optional().describe("only what changed since your last view"),
-        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
+        id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus; help:<id>: SAP's F1 help of a field; help: a report's documentation"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"; "*": all'),
         query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
@@ -767,6 +768,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
+    // SAP's own help, asked for by its look target (core/help.ts): it sends SAP steps, each judged by the guard.
+    const asked = helpTarget(id);
+    if (asked) return help(ref, asked.field);
     const { driver, info } = await attach(ref);
     // A query reads the view and answers the lines that hold it: like a read of one control, not a view of the screen.
     if (id?.trim() || rows !== undefined || cols !== undefined || query !== undefined) {
@@ -801,6 +805,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * `text`, the hint. What the agent holds of the screen stays as it is: one control is not the screen.
    */
   async function part(driver: Driver, session: string, a: ReadArgs): Promise<{ text: string; screen?: string }> {
+    if (helpTarget(a.id)) throw new ActionError(`help is read by sap_look ({"id":"${a.id?.trim()}"}), not by a step of "actions": it opens SAP's help window and closes it again.`);
     const notes: string[] = [];
     let id = a.id?.trim();
     if (!id && a.query !== undefined && a.rows === undefined && a.cols === undefined) {
@@ -888,6 +893,87 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const position = async () => positionButton(await driver.look({ compact: false }));
     const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols, { position });
     return { text: notes.length ? `${notes.join("\n")}\n${r.text}` : r.text, view };
+  }
+
+  /** Help answers kept per session, screen and control (SAP-24: SAP's documentation does not change under the agent; a session keeps its logon language). */
+  const helpKept = new Map<string, string>();
+  const HELP_KEPT_MAX = 200;
+
+  /**
+   * SAP's F1 help of `field`, or a report's documentation without one (core/help.ts), on SAP GUI by scripting and
+   * Web GUI. Each step (the cursor, F1, Technical Information, the closing) goes through the guard as an action of
+   * sap_act does: normalised, judged by the surface and decide on the screen as it is, refused as it would be. A step
+   * rated a write is never sent, writes on or off: help is a read (sap_look is marked read-only). Steps are written in
+   * the ledger (the driver's) and shown in the side panel; they are not the agent's actions, so neither its history nor
+   * a recording keeps them. The windows' views are masked before their text is taken (SAP_MASK_FIELDS).
+   */
+  async function help(at: string | undefined, field: string | undefined): Promise<CallToolResult> {
+    const { driver, info } = await attach(at);
+    if (info.surface !== "webgui" && !(info.surface === "sapgui" && info.method !== "diag"))
+      return fail(`help works on SAP GUI (scripting) and Web GUI screens; this is a ${info.surface === "sapgui" ? "SAP GUI session read by the network reader (SAP_GUI_METHOD=diag)" : info.surface === "fiori" ? "Fiori" : "Web Dynpro"} session.`);
+    // Kept by the control's whole id on this screen of this session, and only where its help is its own (core/help.ts keptControl).
+    const whole = await driver.look({ compact: false });
+    const here = parseScreen(whole);
+    const control = field === undefined ? "" : keptControl(whole, field);
+    const keepable = control !== undefined;
+    const key = [info.id, info.system, info.client, info.user, here.transaction, here.program, here.screen, control ?? ""].join("|");
+    const kept = keepable ? helpKept.get(key) : undefined;
+    if (kept !== undefined) return text(`${kept}\n(kept from an earlier ask on this system: nothing sent)`);
+    const steps: HelpSteps = {
+      full: async () => {
+        const v = await driver.look({ compact: false });
+        return masked.on ? masked.text(v) : v;
+      },
+      step: async (raw) => {
+        const why = (e: unknown) => messageOf(e).split("\n")[0] ?? "";
+        // Once the act ran, anything that fails after it failed with the step in SAP's hands.
+        let acted = false;
+        try {
+          const action = normalizeAction(raw);
+          const j = await judge(at, action, false, undefined, true);
+          if ("refused" in j) {
+            refusedOn(j.driver, action, String(j.refused));
+            return { why: `Refused: ${j.refused}` };
+          }
+          if ("unsettled" in j && j.unsettled) return { why: `Not run: ${unsettledText(j.unsettled.why, "it", "ask again")}` };
+          const { driver: d, info: on, assessment, verdict, screen } = j;
+          // Help is a read: a step rated a write is not sent, whatever SAP_WRITE allows.
+          const refused = !verdict.run ? verdict.refused : assessment.risk === "commit" ? `help sends no step that may write (${assessment.reason})` : undefined;
+          if (refused) {
+            tell(on, action, "refused", undefined, assessment.risk);
+            refusedOn(d, action, refused, assessment.risk);
+            return { why: `Refused: ${refused}` };
+          }
+          const acting = asJudged(j.action, assessment);
+          try {
+            await actAsJudged(d, acting, screen ?? "");
+          } catch (e) {
+            // NotRun: the screen moved before the act, nothing was sent. Any other error of the act may have reached SAP.
+            return { why: why(e), sent: !(e instanceof NotRun) };
+          }
+          acted = true;
+          tell(on, acting, "ran");
+          if (stillWorking(await settled(d))) return { why: `SAP was still working on it after ${Math.round(busyWaitMs / 1000)} s`, sent: true };
+          return undefined;
+        } catch (e) {
+          return { why: why(e), ...(acted ? { sent: true } : {}) };
+        }
+      },
+      wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+      // SAP GUI sends a key to the session's active window, which need not be the one in front (an amodal window).
+      ...(driver.activeWindow ? { front: driver.activeWindow.bind(driver) } : {}),
+    };
+    const r = field === undefined ? await screenHelp(steps) : await fieldHelp(steps, field);
+    if (!r.closed) {
+      // Something the help opened is still in front: the agent sees the screen as it is, and acts on it first.
+      const now = await driver.look({ compact: true }).catch(() => undefined);
+      return fail(now === undefined ? r.text : await said(driver, info.id, now, `${r.text}\n\n${views.present(info.id, now, true)}`));
+    }
+    if (r.keep && keepable) {
+      if (helpKept.size >= HELP_KEPT_MAX) helpKept.delete(helpKept.keys().next().value as string);
+      helpKept.set(key, r.text);
+    }
+    return text(r.text);
   }
 
   /** The screen as it is, whole, after `head`: the answer to "actions":[] and to {"do":"look"} in sap_act. */

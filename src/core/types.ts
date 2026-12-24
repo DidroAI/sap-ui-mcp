@@ -308,6 +308,8 @@ export interface Driver {
    * The status bar after it is the one from before. False or absent when that is not known.
    */
   stayedInPage?(): boolean;
+  /** SAP GUI: the window a key goes to now (the session's active window, which an amodal window may leave behind another). */
+  activeWindow?(): Promise<string>;
   /**
    * The user's number and date notation from the user's settings, where the
    * surface can read them (Fiori: the launchpad passes them to UI5); undefined
