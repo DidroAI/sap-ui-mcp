@@ -18,12 +18,13 @@
 import type { Dialog, Frame, Page, Request } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
+import { odataGetInTab } from "../browser/odata.js";
 import { within } from "../browser/tab.js";
 import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ODataAnswer, type ObservedStep, type PersonWatcher, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -3351,6 +3352,11 @@ export class FioriDriver implements Driver {
 
   screenshot(): Promise<Buffer> {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
+  }
+
+  /** An OData read from this tab, after the guard (sdk/odata.ts, browser/odata.ts). */
+  odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
+    return odataGetInTab(this.page, url, as, ms);
   }
 
   /**

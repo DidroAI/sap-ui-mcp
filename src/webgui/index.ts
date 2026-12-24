@@ -10,10 +10,11 @@
 import type { Frame, Page, Request } from "playwright-core";
 import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
+import { odataGetInTab } from "../browser/odata.js";
 import { within } from "../browser/tab.js";
 import { maskedScreenshotTab } from "../browser/mask.js";
 import { compact } from "../core/compact.js";
-import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
 import { extractFacts, type PageFacts } from "./page.js";
@@ -328,6 +329,11 @@ class WebGuiDriver implements Driver {
 
   screenshot(): Promise<Buffer> {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
+  }
+
+  /** An OData read from this tab, after the guard (sdk/odata.ts, browser/odata.ts). */
+  odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
+    return odataGetInTab(this.page, url, as, ms);
   }
 
   /** What a person does in this tab, from the requests it sends SAP (observe.ts). */

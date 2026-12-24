@@ -318,6 +318,11 @@ export interface Driver {
   notation?(): Promise<{ sign?: "," | "."; spaced?: boolean; date?: string } | undefined>;
   /** PNG of the session's window or tab. */
   screenshot(): Promise<Buffer>;
+  /**
+   * Web GUI and Fiori: one OData read from inside the tab (browser/odata.ts), with its logon; its method is fixed, the
+   * only header is the Accept of `as`. Only the SDK's `sap.odata` calls it, after the guard (guard.ts decideOData).
+   */
+  odataGet?(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer>;
   close(): Promise<void>;
   /**
    * Web GUI, and SAP GUI through scripting: watch what a person does in this
@@ -327,6 +332,23 @@ export interface Driver {
    * `typed` tells it a value this server typed, which Web GUI may send later.
    */
   watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher>;
+}
+
+/**
+ * What the tab's OData read gave (Driver `odataGet`): SAP's answer (`status`, `type`, `body`, `cut` when the body was
+ * longer than the most taken), or `redirect` (not followed: often SAP's logon page), or `moved` (the tab is at another
+ * origin now: nothing was sent), or `error` (no answer: the network, a timeout).
+ * @experimental
+ */
+export interface ODataAnswer {
+  status?: number;
+  statusText?: string;
+  type?: string;
+  body?: string;
+  cut?: boolean;
+  redirect?: boolean;
+  moved?: string;
+  error?: string;
 }
 
 /**

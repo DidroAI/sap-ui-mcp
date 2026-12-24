@@ -4,9 +4,11 @@
  * - which transactions it may open or work in (SAP_ALLOW_TCODES / SAP_BLOCK_TCODES);
  * - the command field, which only {"do":"okcode"} may use;
  * - what happens to actions that may write to the database (SAP_WRITE), and on which systems (SAP_WRITE_SYSTEMS);
- * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
+ * - closing the logon or sessions (SAP_ALLOW_LOGOFF);
+ * - OData from a tab, for SDK scripts only: reads, never anything else (decideOData).
  */
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
+import type { ODataAssessment, ODataRequest } from "./odata.js";
 import type { Action, Assessment, InnerApp, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
 import { bareTcode, okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
@@ -844,6 +846,34 @@ function idleRefusal(
   const after = o.unsure ? "" : ` Do not retry it; actions that only read${close ? "" : " (Display, Back, another tab or list)"} still run.`;
   const leave = !close ? "" : o.unsure ? ` To leave it, ${close}.` : ` If they will not do it, ${close}.`;
   return `${head} ${way}${mine}${handover(o.step, o.visible, false)}${after}${leave} ${o.how}`;
+}
+
+/**
+ * The guard on an OData read (SAP-49, core/odata.ts), for the SDK only, never an MCP tool. It runs only what assess
+ * found to be a read, with writes on or off: SAP_WRITE and SAP_WRITE_SYSTEMS change nothing here, as no request that
+ * may write is sent on any system. Also only on a Web GUI or Fiori tab that SAP_ALLOW_SYSTEMS allows, at the tab's own
+ * origin (so SAP_ALLOW_ORIGINS holds too), in the client the session shows. The transaction lists do not apply: a
+ * service is no transaction. `metadata`: refused only for want of the service's $metadata, every other rule passed.
+ */
+export function decideOData(policy: Policy, s: Partial<SessionInfo>, req: ODataRequest, assessment: ODataAssessment): Verdict & { metadata?: true } {
+  const no = (refused: string): Verdict => ({ run: false, refused });
+  const notRead = (a: ODataAssessment) => `${a.reason}. OData reads are GET only, with writes on or off.`;
+  if (!assessment.read && !assessment.metadata) return no(notRead(assessment));
+  if (s.surface !== "webgui" && s.surface !== "fiori") return no(`OData is read through a Web GUI or Fiori tab, and this session is ${s.surface ?? "neither"}: connect to such a tab of the same system`);
+  if (s.logon) return no("the tab shows SAP's logon page: log on in the tab, then call again");
+  const system = systemRefusal(policy, s);
+  if (system) return no(system);
+  const tab = originOf(s);
+  if (!tab) return no("the tab's address is not known, so the origin cannot be checked: look at the session again");
+  if (req.origin !== tab) return no(`${req.origin ?? "that address"} is not the tab's origin (${tab}): only the tab's own origin is read, with its logon. Give the service as a path`);
+  for (const [k, v] of req.query) {
+    if (k.toLowerCase() !== "sap-client") continue;
+    if (!s.client?.trim()) return no("the session shows no client, so sap-client cannot be checked: leave it out");
+    if (v.trim() !== s.client.trim()) return no(`sap-client=${v} is not the session's client (${s.client}): a read stays in the client the session shows. Leave sap-client out`);
+  }
+  // Only the service's $metadata is missing (assessOData `metadata`): the caller reads it, then asks again.
+  if (!assessment.read) return { ...no(notRead(assessment)), ...(assessment.metadata ? { metadata: true as const } : {}) };
+  return { run: true };
 }
 
 /**

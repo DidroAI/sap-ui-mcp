@@ -224,6 +224,21 @@ The command field (`okcd`) takes commands through `{"do":"okcode"}` only.
 so that a command cannot go round the guard: typing `/11` or `=SAVE` there
 and pressing Enter would pass none of the rules above.
 
+## OData reads
+
+SDK scripts can read OData from a Web GUI or Fiori tab
+([`sap.odata`](../reference/sdk.md#odata), experimental). No MCP tool
+offers it, and a workflow the server runs may not call it. A request runs
+only when it reads, with writes on or off and on any system: a GET of a SAP
+Gateway service root (`/sap/opu/odata/<namespace>/<service>`, or a V4 root
+below `/sap/opu/odata4/`), at the tab's own origin and in the session's
+client, of an entity set or singleton the service's `$metadata` names (its
+navigation, a property, `$count`, `$value`), or `$metadata` itself. Refused: any other method, a header or a body, `$batch`, every
+function and action import (also those SAP calls with GET), bound
+operations, query options a read does not take, and a system alias. The
+tab sends the request with the method fixed to GET and follows no
+redirect. `SAP_ALLOW_SYSTEMS` applies; the transaction lists do not.
+
 ## What counts as a write
 
 Each surface classifies an action before it runs:
@@ -615,7 +630,8 @@ in a local file: when, which agent (the MCP client's name) or `replay` or
 guard's rating, SAP's status bar after it ("Standard Order 12345 has
 been saved"), the `SAP_WRITE` setting it ran under on its system (`off`
 on a system `SAP_WRITE_SYSTEMS` leaves out) and the version of
-sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it.
+sap-ui-automation that sent it. Agents, replays, workflows and SDK scripts all write to it,
+and so does each [OData read](#odata-reads) of a script, refused or not.
 An action SAP had not answered when the process ended, such as one a test's timeout cut off,
 is written then as `sent`, with no answer and the time it was sent; `ledger` lists a day by time.
 Steps a person did while a [person recording](../guides/record-a-person.md)
