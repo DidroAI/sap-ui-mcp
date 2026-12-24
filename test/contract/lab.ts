@@ -204,7 +204,8 @@ export async function smoke(sap: Sap): Promise<Smoke[]> {
   const table = screen.controls.find((c) => c.type === "table" || c.type === "grid");
   if (!table) out.push({ check: READ_CHECKS[1] as string, status: "not run", detail: "no table or grid on this screen" });
   else {
-    const g = await sap.grid(table.id).state();
+    // A Fiori table read alone gives its rows for a range only.
+    const g = await sap.grid(table.id).state(screen.surface === "fiori" ? { from: 0, to: 9 } : undefined);
     const cells = new Set(g.rows.flatMap((r) => r.cells));
     const names = new Set(g.columns);
     const listed = screen.controls

@@ -37,30 +37,28 @@ Generated from the fixtures by [`matrix.ts`](matrix.ts). To rewrite it, run
 <!-- matrix -->
 | Expectation | Windows scripting (fake COM) | DIAG (network reader) | Web GUI (SAP GUI for HTML in Chrome) | Fiori (UI5 in Chrome) |
 | --- | --- | --- | --- | --- |
-| header fields: label and value | pass | pass | pass | todo (1) |
-| blank field reads as blank | pass | pass | pass | todo (2) |
+| header fields: label and value | pass | pass | pass | known difference (1) |
+| blank field reads as blank | pass | pass | pass | known difference (2) |
 | status bar message and its type | pass | pass | pass | known difference (3) |
 | table rows and cells | pass | pass | pass | known difference (4) |
 | filtered rows: only those shown, numbered from 0 | pass | pass | pass | known difference (4) |
-| non-English logon: labels, values and message verbatim | pass | pass | pass | todo (5) |
+| non-English logon: labels, values and message verbatim | pass | pass | pass | known difference (5) |
 | non-English logon: the agent is told the decimal comma | pass | pass | pass | pass |
-| fill a field and press Enter | pass | pass | pass | todo (1) |
-| writes off: typing and Enter still run | pass | pass | pass | todo (6) |
-| popup: on top, with its question and answers | pass | pass | pass | todo (5) |
-| popup: Yes to save is a write, No is not | pass | pass | pass | known difference (7) |
-| popup: answering No closes it | pass | pass | pass | todo (8) |
-| popup in German: Ja to save is a write, Nein is not | pass | pass | pass | known difference (7) |
-| writes off: Yes is refused and nothing is sent | pass | pass | pass | known difference (9) |
+| fill a field and press Enter | pass | pass | pass | pass |
+| writes off: typing and Enter still run | pass | pass | pass | pass |
+| popup: on top, with its question and answers | pass | pass | pass | pass |
+| popup: Yes to save is a write, No is not | pass | pass | pass | known difference (6) |
+| popup: answering No closes it | pass | pass | pass | pass |
+| popup in German: Ja to save is a write, Nein is not | pass | pass | pass | known difference (6) |
+| writes off: Yes is refused and nothing is sent | pass | pass | pass | known difference (7) |
 
-1. the SDK reads no fields, buttons or popups from a Fiori view (parseScreen reads its app, toasts and text only; backlog L3); sap.screen() has no title on Fiori (the PAGE line is not read)
-2. the SDK reads no fields, buttons or popups from a Fiori view (parseScreen reads its app, toasts and text only; backlog L3). The agent's view gives a blank field its label and nothing after it
+1. a Fiori page is named by its app's intent, not by a transaction
+2. the agent's view gives a blank Fiori field its label and nothing after it
 3. a Fiori message is a toast: it has a text and no type
 4. a Fiori table read alone gives its rows for a range only (UI5 loads rows as they are needed): sap.grid(id).state() has none, state({ from, to }) and cell() read them
-5. the SDK reads no fields, buttons or popups from a Fiori view (parseScreen reads its app, toasts and text only; backlog L3)
-6. sap.screen() has no title on Fiori (the PAGE line is not read)
-7. Fiori rates "No" in a dialog a write, as any button its rules do not know (Cancel and Discard are known safe)
-8. the SDK reads no fields, buttons or popups from a Fiori view (parseScreen reads its app, toasts and text only; backlog L3): sap.button("No") finds no button; its id does
-9. Fiori rates "No" in a dialog a write, as any button its rules do not know (Cancel and Discard are known safe): with writes off No is refused too
+5. a Fiori message is a toast without a type, and a table read alone gives its rows for a range only
+6. Fiori rates "No" in a dialog a write, as any button its rules do not know (Cancel and Discard are known safe)
+7. Fiori rates "No" in a dialog a write, as any button its rules do not know (Cancel and Discard are known safe): with writes off No is refused too
 <!-- /matrix -->
 
 ## What only one method has
@@ -81,7 +79,7 @@ Generated from the fixtures by [`matrix.ts`](matrix.ts). To rewrite it, run
 | Web GUI | settling: a look while SAP works says so, and the SDK reads again | pass |
 | Web GUI | virtualized rows: drawn rows, then every row by scrolling, then a cell of a row not drawn | pass |
 | Fiori | draft vs commit: Edit is a write (draft and lock); on the draft Save is a write and Discard is not; with writes off Edit and Save are refused | pass |
-| Fiori | field assertions: the agent's view has label and value; SDK and recorded field checks find no Fiori field (backlog L3) | todo |
+| Fiori | field assertions: the agent's view, the SDK and recorded field checks read label and value | pass |
 
 ## Known wrong answers
 
@@ -124,8 +122,8 @@ not parse itself:
 - **Rows**: a table with rows must give rows.
 
 A check with nothing to read on the screen says "not run". A run is recorded only when every read
-check ran, so pick a screen with fields and a table control. On Fiori the SDK reads no controls yet
-(backlog L3), so the field check fails there and a Fiori run is not recorded.
+check ran, so pick a screen with fields and a table control. A Fiori view does not
+list a table's cells one by one, so that check does not run there and a Fiori run is not recorded.
 
 It needs one variable to run, and two more to say which system it ran on:
 

@@ -33,7 +33,7 @@ level of the call, beside `session` and `full`:
 | `path` | list of strings, or one string with `>` between them | `tree`, in place of `node`: the node texts (or keys) from the top down to the node |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid or ABAP editor (line from 1), `dblclick`, `tree` on Fiori and Web Dynpro |
-| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
+| `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text); `select` on a Fiori table (the titles of columns to show) |
 | `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
 | `config` | string | `open` on Web Dynpro (the application configuration) |
@@ -130,7 +130,10 @@ Types a value into a field.
   command (`/nVA03`, `/oVA03`, `/*VA03`) runs as `okcode`; anything else
   there is refused: use `okcode`.
 - With `row` and `col` on a grid that takes input (an editable ALV), or on
-  a table control: that cell.
+  a table control: that cell. A column's id without its place, with `row`
+  (`{"do":"set","id":"ctxtRV45A-MABNR","row":0}`), is that row's cell of the
+  one table control that has the column; `combo`, `check`, `focus`,
+  `dblclick`, `press` and `click` take it too.
 - On an ABAP editor in SAP GUI for Windows, `row` replaces that line
   (from 1). Without `row`, the value is typed at the cursor, or over the
   selection. `row` 0 is refused.
@@ -144,6 +147,10 @@ Types a value into a field.
   refused as read-only, and the answer says to press Edit first.
 - A Fiori row id the view showed stays good after Edit draws the table
   again: the action goes to the row of the same object.
+- On a Fiori list report, a filter of the filter bar by its label
+  (`"Journal Entry Date"`) when no control has that id and one filter of
+  the bar has that label, also one only in "Adapt Filters" (the set puts it
+  in the bar first). Several filters of that label: refused, with their ids.
 
 ### press, click
 
@@ -156,9 +163,25 @@ Presses a button.
 - `btn[N]` in a toolbar is function key N: `press` on it and `key` N do the
   same.
 - `click` is the same as `press` on SAP GUI for Windows (scripting), on
-  Fiori and on Web Dynpro. The network reader takes it as a click at the control. Web GUI
-  takes `click` on a button as `press`, and on a tab or a radio button as
-  `select`; on anything else, use `press`.
+  Fiori and on Web Dynpro. The network reader takes it as a click at the control.
+- On SAP GUI for Windows and Web GUI, `press` and `click` act as the control
+  takes them, and the guard judges that action: a tab, a radio button or a
+  menu entry gets `select`, a field that takes input `focus`, a tree with
+  `node` a `select` of that node, and a text of a table control whose rows
+  can be selected selects that row.
+- A grid or a table control with `row`: the row is selected, and with `col`
+  the cursor goes to that cell (on SAP GUI for Windows a grid's row is
+  selected then too). Web GUI reads `how` as `grid` does (`double` opens the
+  row); SAP GUI for Windows does not: send `grid` with `how`.
+- A label or a read-only text outside a table: SAP GUI for Windows refuses
+  `press` and `click` (use `dblclick` or `focus`). Web GUI clicks it on
+  `press` (a hotspot there runs) and refuses `click`.
+- On Web GUI only: a button may be named by its text
+  (`{"do":"press","id":"Find"}` presses the one button of the window in front
+  with that text; on SAP GUI for Windows, `key` takes a button's text); a
+  tree's `value` that names one node selects it; a click on a cell of a
+  classic list is a press there; on a value help, `wnd[N]/tbar[0]/btn[12]` is
+  its Cancel.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
   (the x in its title); `press` on the status bar opens the message's long
   text.
@@ -190,7 +213,10 @@ Key names: `Enter` (`Return`), `Escape` (`Esc`), `Tab`, `Backspace`,
 `Right`), `Back`, `F1` to `F24`, and SAP's names for function keys:
 `Execute` (8), `Save` (11), `Cancel` (12), `Exit` (15, Shift+F3). A key as
 the view prints it after a button's text (`"Next page (Shift+F11)"`) is
-that key. Modifiers: `Control` (`Ctrl`), `Alt`,
+that key. A button's text of two words or more (`"Post Goods Issue"`)
+presses that button, on SAP GUI for Windows and Web GUI, when one button of
+the window in front has it. On SAP GUI, `F13` to `F24` are Shift+F1 to
+Shift+F12. Modifiers: `Control` (`Ctrl`), `Alt`,
 `Shift`, `Meta` (`Cmd`, `Command`), joined with `+`. A letter or a digit is
 a key only with Control, Alt or Meta (`Control+S`); alone it would type
 text. Names are not case-sensitive.
@@ -237,6 +263,20 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
   `SECTIONS` line). The page stays on it until what loads above it is
   drawn, and the view starts at the section, so a `look` or a `set` on
   it can follow in the same call.
+- On a Fiori table with settings of its own (a smart table, a V4 table),
+  `col` with no `row` shows columns the table does not display:
+  `{"do": "select", "id": "responsiveTable", "col": "Net Due Date, Days in Arrears"}`.
+  The server presses the table's Settings button, ticks each column by
+  its title and presses OK, as a person does; the answer shows the table
+  with the new columns. A title is taken in any case, or by a part of it
+  when one column alone has it; a name that fits none, or several, is not
+  guessed: the answer lists the columns that come close. A read by column
+  (`sap_look` with `cols`) that misses a column names this call. With the
+  table's settings open already, the call goes on in them: its OK also
+  confirms the rows you ticked there, and a column a search there hides
+  is named in the answer, to send again. It only shows columns; hide one
+  in the table's settings. Whether it is a write depends on the table:
+  see [Safety](../concepts/safety.md#fiori).
 
 ### check
 
@@ -300,6 +340,18 @@ On Fiori, a field that has value help shows `(f4)`. On an input without
 one, or a search field, `f4` does nothing and says so: type the value
 with `set`.
 
+The value help is a popup, and it stays open until a value is chosen or it
+is closed: nothing on the screen behind it runs until then. On SAP GUI and
+Web GUI, the answer to the `f4` names the call that closes it
+(`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
+says so when the value help only shows values and takes no row. On Fiori,
+the answer shows the dialog with its Cancel, and one line for the page
+behind it. The server does not close a value help by itself.
+
+On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
+the entries), and `select` with `value` or `key` is its `combo` with that
+entry: judged and run as `combo`.
+
 ### focus
 
 Puts the cursor on a field (on the network reader also on a grid row or a
@@ -358,6 +410,11 @@ them, the answer says which node it took and which rows were not read.
 | `select` | selects the node |
 | `expand`, `collapse` | opens or closes the node; a read for the guard |
 
+With `col`, `how` `item`, `click` or `cell` is the same as no `how`: that item
+is clicked. A `path` with `col` walks down and clicks the item of its last
+node, in one call. A walk stops at a node whose expand did not open it, with
+that expand's answer and the path so far.
+
 Node keys are matched with or without their padding spaces. On Web GUI an
 item of a node (`col`) is clicked once by default. A column can be named by
 its title too (`"Dialog Structure"`). A double-click on a node of a view
@@ -396,6 +453,14 @@ Acts on a cell, a row or a column of an ALV grid.
 A row that is not on screen is scrolled to first. A row the grid does not
 have is an error that says how many rows it has. Support differs: see the
 table below.
+
+A column selected in SAP GUI for Windows is added to the columns already
+selected, and the grid's Total, Sort and Filter take all of them. From the
+second column on, the answer lists them (`selected now: KWMENG, NETWR`) with
+the call that clears the selection: `select` with `row` and `value: false`,
+which clears the grid's rows and columns. In Web GUI the click on a header
+selects that column alone, and the grid's line shows it
+(`selected columns: NETWR`).
 
 ### toolbar
 
@@ -460,7 +525,12 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match. An intent the launchpad cannot open alone opens as its
+  apps that match, as an answer and not an error; nothing is opened. It
+  names the five closest, each once, and says how many there are when it
+  leaves some out: more words narrow the list. An intent the launchpad
+  does not have is answered with the apps that have its words; when none
+  of them is the app, search by words of its title rather than try
+  another intent. An intent the launchpad cannot open alone opens as its
   tile does, with the parameters the tile passes. Only apps the launchpad
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
@@ -505,8 +575,8 @@ part of the app's address after `#`, with parameters if needed.
 | Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori | Web Dynpro |
 | --- | --- | --- | --- | --- | --- |
 | `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
-| `press` | buttons | buttons, toolbar keys | yes | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
-| `click` | as `press` | yes | buttons, tabs, radio buttons, read-only table cells, classic list lines, HTML viewer elements, browser dialogs; other controls refuse it | as `press` | as `press` |
+| `press` | buttons; other controls as they take it ([press, click](#press-click)) | buttons, toolbar keys | yes, as the control takes it | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
+| `click` | as `press` | yes | as `press`, but a label outside a table is refused; also HTML viewer elements and browser dialogs | as `press` | as `press` |
 | `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |
@@ -516,7 +586,7 @@ part of the app's address after `#`, with parameters if needed.
 | `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
 | `tree` | yes | yes | yes | a UI5 tree's node: expand, collapse; in a Web GUI app inside the launchpad, all | by `row`: expand, collapse, select |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `grid` | `double`, `select`, `cell` with `row` and `col`; `select` with `col` alone selects the column | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
 | `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
 | `open` | transaction code rewritten to `okcode /n<tcode>`; other apps no | transaction code rewritten to `okcode /n<tcode>`; other apps no | Web Dynpro app in a new tab; transaction code rewritten to `okcode /n<tcode>` | yes (intents, titles, transactions, Web Dynpro via `#Shell-startWDA`) | yes, by application name or `/sap/bc/webdynpro/...` address |

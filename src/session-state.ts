@@ -34,11 +34,17 @@ export class SessionState {
   readonly settingsAsked = new Set<string>();
   /** Per session: the NUMBERS line it was given whole last; the same notation again is said in brief. */
   readonly numbersSaid = new Map<string, string>();
+  /**
+   * Per session: the lines of the report's list as the screen showed them when the server last read its rows into
+   * an answer (core/report-rows.ts). The same lines on show again (Back from a line's document) are not read again:
+   * the agent holds the rows, and each read is scrolls sent to SAP.
+   */
+  readonly reportShown = new Map<string, string>();
   /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
   readonly writeRefused = new Set<string>();
   /** Forgets what was kept for `id`, but its logon: the id now names another session. */
   forget(id: string): void {
-    for (const m of [this.history, this.actShown, this.notations, this.numbersSaid]) m.delete(id);
+    for (const m of [this.history, this.actShown, this.notations, this.numbersSaid, this.reportShown]) m.delete(id);
     this.settingsAsked.delete(id);
     this.writeRefused.delete(id);
   }

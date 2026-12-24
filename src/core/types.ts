@@ -8,6 +8,17 @@
 
 export type SurfaceName = "sapgui" | "webgui" | "webdynpro" | "fiori";
 
+/** An app in a launchpad tab (SessionInfo.inner), or where an action goes (Assessment.writesTo). */
+export interface InnerApp {
+  system?: string;
+  client?: string;
+  origin?: string;
+  /** A system alias of the launchpad (sap-system=PRD): no system id, so no list names it. */
+  alias?: string;
+  /** For SAP_WRITE_SYSTEMS only: a frame the server does not read, or an alias; SAP_ALLOW_SYSTEMS leaves it out. */
+  unread?: true;
+}
+
 /** One SAP session the user has open, as discovery found it. */
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
@@ -38,8 +49,11 @@ export interface SessionInfo {
   /**
    * Fiori: the apps in frames of a launchpad that names no system (a cloud launchpad allowed by its origin), each by
    * the system it names, else by its frame's origin; neither: it could not be read. SAP_ALLOW_SYSTEMS checks each.
+   * With SAP_WRITE_SYSTEMS set, also those of a launchpad that names its system, and for the write list only (marked
+   * `unread`, which SAP_ALLOW_SYSTEMS leaves out): each shown frame the server does not read, by its origin, and the
+   * system alias the app runs on (`alias`: sap-system in the address, or in the address the launchpad starts it with).
    */
-  inner?: { system?: string; client?: string; origin?: string }[];
+  inner?: InnerApp[];
 }
 
 /**
@@ -128,6 +142,12 @@ export interface Assessment {
    */
   orApp?: string;
   /**
+   * Where the action goes when that is not the session's own system, as far as the surface can tell (with
+   * SAP_WRITE_SYSTEMS set only): a Fiori open or link whose target the launchpad resolves to another origin or a
+   * system alias, or does not resolve ({}). SAP_WRITE_SYSTEMS judges a write there by it (core/guard.ts `decide`).
+   */
+  writesTo?: InnerApp;
+  /**
    * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
    * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
    */
@@ -198,6 +218,32 @@ export interface LookOptions {
    * On the DIAG method, a lost answer stays for the agent's next look or action to see (the guard stops on it).
    */
   keep?: boolean;
+  /**
+   * With `rows`: only the rows the page holds now. A Fiori growing list is not asked for more, so the page does not
+   * change. For a read between the guard's judgement and the act (the recorder's): a page changed there refuses the
+   * act (batch.ts sinceJudged; SAP-47, defect K).
+   */
+  asIs?: boolean;
+  /**
+   * The check right before an action (server.ts actAsJudged, the SDK's): the screen read now, never a read taken
+   * before it, so a tick, a button or a field changed since the judge's read refuses the act (batch.ts sinceJudged).
+   * A surface that reads anew on every look ignores it.
+   */
+  fresh?: boolean;
+  /**
+   * With `fresh`: the read the action was judged on, when the judge took it from before (Driver.recall). The screen
+   * read now must be that read, control for control, also in what the view does not say (the control that has the
+   * focus): else NotAsRecalled, and the action is judged again.
+   */
+  recalled?: Recalled;
+}
+
+/**
+ * A whole read of the screen a driver took before, given to the judge of an action with no new read (Driver.recall).
+ * `view`: its compact view. Whose read it is, and the read itself, are the driver's.
+ */
+export interface Recalled {
+  readonly view: string;
 }
 
 /** A live connection to one session. */
@@ -208,6 +254,8 @@ export interface LookOptions {
  */
 export interface AssessOptions {
   writes?: "on" | "off";
+  /** Judge on this read from before (Driver.recall), not on a new one. NotAsRecalled when it is not the driver's last read any more. */
+  recalled?: Recalled;
 }
 
 export interface Driver {
@@ -227,6 +275,13 @@ export interface Driver {
   look(options: LookOptions): Promise<string>;
   /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
   closed?(): string | undefined;
+  /**
+   * SAP GUI scripting, where a read walks every control over COM: the last whole read, for the judge of a call's first
+   * action (server.ts judge), when no step was sent since and the session's facts, taken just now (`refresh`), say the
+   * same screen; undefined otherwise. It asks SAP GUI nothing. An action judged on it runs only once the check right
+   * before the act (`look` with `fresh` and `recalled`) has read the screen whole and found it that very read.
+   */
+  recall?(): Recalled | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
   assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
@@ -251,8 +306,8 @@ export interface Driver {
   screenshot(): Promise<Buffer>;
   close(): Promise<void>;
   /**
-   * Web GUI only: watch what a person does in this session, one observed
-   * step at a time (record/recorder.ts `watch`). `busy` says when this
+   * Web GUI, and SAP GUI through scripting: watch what a person does in this
+   * session, one observed step at a time (record/recorder.ts `watch`). `busy` says when this
    * server acts on the session itself: what is sent then is not the
    * person's. Resolves once the watch runs; `stop` flushes and ends it.
    * `typed` tells it a value this server typed, which Web GUI may send later.
@@ -262,9 +317,20 @@ export interface Driver {
 
 /** A watch of what a person does (Driver `watchPerson`). */
 export interface PersonWatcher {
-  stop(): Promise<void>;
+  /**
+   * Ends the watch, once every step is handed on. Answers what the person should know about it, if anything. Throws
+   * RecordingLost when nothing can be read any more; another error of an `atStop` watch: it still runs.
+   */
+  stop(): Promise<string | void>;
+  /** SAP GUI records by itself, and its script is read at `stop`: no step is known before. */
+  atStop?: true;
   /** This server typed a value (set, combo): when Web GUI sends it, it is not the person's. */
   typed?(action: Action): void;
+}
+
+/** A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded. */
+export class RecordingLost extends Error {
+  override name = "RecordingLost";
 }
 
 /** One step a person did, as a surface saw it: it had already happened when it was seen. */
@@ -278,13 +344,18 @@ export interface ObservedStep {
   after?: string;
   /** The surface's rating of the action on the screen before it: advice only, the guard did not decide it. */
   risk?: Risk;
-  at: Date;
+  /** When it was done; absent when that is not known (read at stop). */
+  at?: Date;
+  /** What the person should know about the step. */
+  note?: string;
   /** How long SAP took to answer the step; absent for a step that sent nothing of its own (a value typed before the key). */
   ms?: number;
   /** A value SAP had filled in that the person left as it was (`set` on a transaction's first screen). */
   prefilled?: boolean;
   /** The control is a password field: its value is never kept. */
   password?: boolean;
+  /** The surface cannot say the field's label (SAP GUI's script has none): with SAP_MASK_FIELDS set, which can list a label, a typed value is not kept. */
+  unlabelled?: boolean;
 }
 
 /** One setup check: a short name, what was found, and (when not ok) the one thing to do. */
@@ -339,4 +410,24 @@ export function messageOf(e: unknown): string {
 /** An action that could not run: the message is meant for the model. */
 export class ActionError extends Error {
   override name = "ActionError";
+}
+
+/**
+ * The screen is not the read an action was judged on (Driver.recall), or that read is not the last one any more.
+ * Nothing was sent. The server judges the action again on a new read; the message is for a caller that does not.
+ */
+export class NotAsRecalled extends ActionError {
+  override name = "NotAsRecalled";
+  constructor() {
+    super("The screen is not the one this action was judged on, so nothing was sent. Look at the screen (sap_look), then send the action again.");
+  }
+}
+
+/**
+ * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
+ * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (server.ts failedOn,
+ * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.
+ */
+export class AppsListed extends ActionError {
+  override name = "AppsListed";
 }

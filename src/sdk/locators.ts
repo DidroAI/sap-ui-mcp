@@ -3,6 +3,7 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
+import { masker } from "../core/mask.js";
 import { MAX_READ_ROWS } from "../core/reads.js";
 import { SEARCH_ROWS } from "../core/rowsearch.js";
 import type { Action } from "../core/types.js";
@@ -17,14 +18,44 @@ export interface ControlState {
   label?: string;
   value?: string;
   editable?: boolean;
+  /**
+   * False when the control is on the screen but the data it shows has not come yet (Fiori: its binding has none, as
+   * in an object page section the page has not loaded): `value` and `editable` are then missing, not "" or false.
+   */
+  loaded?: false;
   /** The whole line of the full view, after the id and type. */
   rest?: string;
 }
 
 function stateOf(c: Control | undefined, id: string): ControlState {
   if (!c) return { found: false, id };
+  if (c.notLoaded) return { found: true, id: c.id, type: c.type, label: c.label, loaded: false, rest: c.rest };
   const editable = editableOf(c);
   return { found: true, id: c.id, type: c.type, label: c.label, value: c.value, ...(editable !== undefined ? { editable } : {}), rest: c.rest };
+}
+
+/** How often a reader reads again while what it reads has not loaded: as `expect` does. */
+const POLL_MS = 200;
+const pause = () => new Promise((r) => setTimeout(r, POLL_MS));
+
+/** What to do about data that has not come, from the view's mark: select the section it is in, or read again later. */
+export function notLoadedTodo(text: string): string {
+  if (/\((?:rows )?not loaded yet: select its section\)|NOTE the table's rows are not loaded yet/.test(text)) return "select its section first";
+  if (/\(not loaded yet: look again\)|\(loading: its rows|NOTE the table is still loading/.test(text)) return "wait for the page, then read it again";
+  return "select its section first, or wait for the page";
+}
+
+/**
+ * Reads with `read` until what it read has loaded (`loaded` false is data that has not come), for at most `timeout`
+ * ms, re-reading every 200 ms; then the last read. A reader never answers from data that has not come (SAP-230 T).
+ */
+async function whenLoaded<T extends { loaded?: false }>(read: () => Promise<T>, timeout: number): Promise<T> {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const v = await read();
+    if (v.loaded !== false || Date.now() >= until) return v;
+    await pause();
+  }
 }
 
 export class ControlLocator {
@@ -47,9 +78,19 @@ export class ControlLocator {
     return this.on(await this.sap.screen());
   }
 
-  /** The value: a field's text, "true"/"false" for a checkbox, a button's text. Throws when the control is not on the screen. */
+  /** The state once the control's data has come: read again while it has not, up to the session's timeout; then an Error. */
+  private async loadedState(): Promise<ControlState> {
+    const s = await whenLoaded(() => this.state(), this.sap.timeout);
+    if (s.loaded === false) throw new Error(`${this} is on the screen, but its value has not loaded yet (waited ${this.sap.timeout} ms): ${notLoadedTodo(s.rest ?? "")}.`);
+    return s;
+  }
+
+  /**
+   * The value: a field's text, "true"/"false" for a checkbox, a button's text. Throws when the control is not on the
+   * screen, or when its value has not loaded by the session's timeout.
+   */
   async value(): Promise<string> {
-    const s = await this.state();
+    const s = await this.loadedState();
     if (!s.found) throw new Error(`${this} is not on the screen.`);
     return s.value ?? "";
   }
@@ -58,8 +99,9 @@ export class ControlLocator {
     return this.sap.asks(async () => (await this.state()).found);
   }
 
+  /** True only when the view says the control takes input; throws when its data has not loaded by the session's timeout. */
   async editable(): Promise<boolean> {
-    return (await this.state()).editable === true;
+    return (await this.loadedState()).editable === true;
   }
 
   set(value: string | number | boolean): Promise<string> {
@@ -90,7 +132,12 @@ export interface GridState {
   total?: number;
   rows: { n: number; cells: string[]; text: string }[];
   text: string;
+  /** False when its rows have not come yet (a Fiori table still loading, or in a section the page has not loaded): `rows` and `total` say nothing. */
+  loaded?: false;
 }
+
+/** A Fiori table whose rows have not come (fiori/ui5.ts tableLoad): on its head, or as a read of its rows' note. */
+const ROWS_NOT_LOADED = /\((?:loading: its rows are not read yet|rows not loaded yet)\b|^NOTE the table(?: is still loading|'s rows are not loaded yet)/m;
 
 /** A Fiori table's head: "Table #items columns: Item | Material (3 rows)"; a label and shown properties may come before "columns:". */
 const isFioriHead = (l: string): boolean => /^[\w.]+ #\S/.test(l) && l.includes(" columns: ");
@@ -106,6 +153,16 @@ function fioriColumns(head: string): { titles: string[]; total?: number } {
   let total: number | undefined;
   // The last " (" that starts with a count: a column title may hold parentheses, the notes after it ("(STALE: ...)") too.
   for (let p = rest.lastIndexOf(" ("); p >= 0; p = p > 0 ? rest.lastIndexOf(" (", p - 1) : -1) {
+    // Rows that have not come: no count, and the note is no column.
+    if (/^ \((?:loading: its rows|rows not loaded yet)\b/.test(rest.slice(p, p + 32))) {
+      cut = p;
+      break;
+    }
+    // Columns hidden for width: on no row's line of the view. After the count when there is one, so the search goes on.
+    if (rest.startsWith(" (hidden for width: ", p)) {
+      cut = p;
+      continue;
+    }
     const m = /^ \((\d+) (rows|loaded|drawn)\b/.exec(rest.slice(p, p + 32));
     if (!m) continue;
     cut = p;
@@ -151,6 +208,39 @@ function diagCells(body: string, handles: string[][]): string[] {
     const end = (chain[j + 1]?.p ?? body.length + 2) - 2;
     const value = body.slice(s.p + s.key.length + 1, end).replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "");
     cells[s.col] = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+  });
+  return cells;
+}
+
+/**
+ * The cells of a table control's row, "Item=10; Description=Pump; large; Rej [x]", one per column; `handles` holds each
+ * column's titles. As diagCells: a row is cut only where "; " is followed by a title of a column further right, so a
+ * text holding "; ", or another column's "Title=", stays in its cell.
+ */
+function legendCells(body: string, handles: string[][]): string[] {
+  type Start = { p: number; col: number; key: string; box?: string };
+  const at = (p: number): Start | undefined => {
+    let hit: Start | undefined;
+    handles.forEach((hs, col) => {
+      for (const key of hs) {
+        if (!key || (hit && key.length <= hit.key.length)) continue;
+        const box = /^ \[(x| )\](?=; |$)/.exec(body.slice(p + key.length, p + key.length + 6))?.[1];
+        if (body.startsWith(`${key}=`, p) || (body.startsWith(key, p) && box !== undefined)) hit = { p, col, key, ...(box !== undefined && !body.startsWith(`${key}=`, p) ? { box } : {}) };
+      }
+    });
+    return hit;
+  };
+  const chain: Start[] = [];
+  const take = (s: Start | undefined) => {
+    const last = chain[chain.length - 1];
+    if (s && (!last || s.col > last.col)) chain.push(s);
+  };
+  take(at(0));
+  for (let i = body.indexOf("; "); i >= 0; i = body.indexOf("; ", i + 2)) take(at(i + 2));
+  const cells = handles.map(() => "");
+  chain.forEach((s, j) => {
+    const end = (chain[j + 1]?.p ?? body.length + 2) - 2;
+    cells[s.col] = s.box !== undefined ? (s.box === "x" ? "true" : "false") : body.slice(s.p + s.key.length + 1, end);
   });
   return cells;
 }
@@ -223,23 +313,18 @@ export function parseGrid(text: string, id: string): GridState {
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
   }
   for (const l of lines) {
-    const m = /^ {2}row (\d+)(?: r\d+| #\S+)?(?: \([^)]*\))*: (.*)$/.exec(l);
+    // A Fiori grid table's row fixed at its bottom says so before its id: "row 3 (fixed at the bottom) #id: ...". Notes,
+    // r<n> and #id in one repeated choice, each starting with its own character, an id never holding ": ", and cells
+    // that cannot fail to match: a line is read one way only, in linear time.
+    const m = /^ {2}row (\d+)(?: \([^)]*\)| r\d+| #(?:[^\s:]|:(?=\S))+)*: ([\s\S]*)/.exec(l);
     if (!m) continue;
     const body = m[2] ?? "";
     let cells: string[];
     if (diagTable) cells = diagCells(body, handles);
-    else if (legend) {
-      // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row.
-      const named = new Map<string, string>();
-      for (const part of body.split("; ")) {
-        const eq = part.indexOf("=");
-        const box = /^(.*) \[(x| )\]$/.exec(part);
-        if (box) named.set(box[1] ?? "", box[2] === "x" ? "true" : "false");
-        else if (eq >= 0) named.set(part.slice(0, eq), part.slice(eq + 1));
-      }
-      // Two columns with one title are written "Description [col 4]=...": matched by number.
-      cells = titles.map((t, i) => named.get(`${t} [col ${numbers[i]}]`) ?? named.get(t) ?? "");
-    } else {
+    // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row. Two columns with one
+    // title are written "Description [col 4]=...".
+    else if (legend) cells = legendCells(body, titles.map((t, i) => [`${t} [col ${numbers[i]}]`, t]));
+    else {
       // Web Dynpro: a selected row ends with "  (selected)"; a tree row's first cell starts with [+] or [-].
       cells = body
         .replace(/ {2}\(selected\)$/, "")
@@ -249,6 +334,8 @@ export function parseGrid(text: string, id: string): GridState {
     }
     rows.push({ n: Number(m[1]), cells, text: body });
   }
+  // Rows that have not come: what was read of them, and the count the binding gives meanwhile ("0 rows"), say nothing.
+  if (head === fioriHead && ROWS_NOT_LOADED.test(text)) return { found: true, id, columns, titles, rows: [], text, loaded: false };
   return { found: true, id, columns, titles, ...(Number.isNaN(total) ? {} : { total }), rows, text };
 }
 
@@ -280,6 +367,13 @@ export class GridLocator {
     });
   }
 
+  /** The state once its rows have come: read again while they have not, up to the session's timeout; then an Error. */
+  private async loadedState(range?: { from: number; to: number }): Promise<GridState> {
+    const g = await whenLoaded(() => this.state(range), this.sap.timeout);
+    if (g.loaded === false) throw new Error(`${this} is on the screen, but its rows have not loaded yet (waited ${this.sap.timeout} ms): ${notLoadedTodo(g.text)}.`);
+    return g;
+  }
+
   /**
    * The row whose cells are these (`{ VBELN: "4711" }`, column ids or titles), found again each time it is used:
    * after sorting or new lines it is still that row. Several rows with these cells: refused, never a guess.
@@ -288,23 +382,30 @@ export class GridLocator {
     return new RowLocator(this, key);
   }
 
-  /** The numbers of the rows whose cells are these (see rowsWhere). */
+  /** The numbers of the rows whose cells are these (see rowsWhere); read again while its rows have not come, up to the session's timeout. */
   where(key: RowKey): Promise<RowsFound> {
-    return rowsWhere((range) => this.text(range), this.id, key);
+    return whenLoaded(() => rowsWhere((range) => this.text(range), this.id, key), this.sap.timeout);
   }
 
+  /** The number of rows the control says it has; undefined when it does not say. Throws when its rows have not loaded by the session's timeout. */
   async rowCount(): Promise<number | undefined> {
-    return (await this.state()).total;
+    return (await this.loadedState()).total;
   }
 
-  /** One cell's text, by row (from 0) and column id or title. */
+  /** One cell's text, by row (from 0) and column id or title. A cell of a column SAP_MASK_FIELDS lists is learned: a check of it hides it, and what it is compared with. */
   async cell(row: number, col: string): Promise<string> {
+    const v = await this.cellText(row, col);
+    if (masker().listedCell(this.id, col)) masker().learn(v);
+    return v;
+  }
+
+  private async cellText(row: number, col: string): Promise<string> {
     // A row already on screen is read as it is: asking for a range scrolls, a round trip of seconds on Web GUI.
-    let g = await this.state();
+    let g = await this.loadedState();
     let r = g.rows.find((x) => x.n === row);
     const asked = !r;
     if (!r) {
-      g = await this.state({ from: row, to: row });
+      g = await this.loadedState({ from: row, to: row });
       r = g.rows.find((x) => x.n === row);
     }
     if (!r) throw new Error(`${this} has no row ${row}.`);
@@ -312,7 +413,7 @@ export class GridLocator {
     if (i >= 0) return r.cells[i] ?? "";
     // A compact view leaves out columns (past the first 15, blank in the rows shown): a read of rows has them all.
     if (!asked) {
-      g = await this.state({ from: row, to: row });
+      g = await this.loadedState({ from: row, to: row });
       const j = columnOf(g, col);
       if (j >= 0) return g.rows.find((x) => x.n === row)?.cells[j] ?? "";
     }
@@ -368,6 +469,8 @@ export interface RowsFound {
   total?: number;
   /** Every row was read: no match, or one, says so of the whole control. */
   complete: boolean;
+  /** False when the control's rows have not come yet (see GridState): no answer is drawn from it. */
+  loaded?: false;
 }
 
 /** How rowsWhere reads. */
@@ -399,6 +502,7 @@ export async function rowsWhere(read: (range?: { from: number; to: number }) => 
   const text = await read();
   const first = parseGrid(text, id);
   if (!first.found) return { found: false, rows: [], read: 0, complete: false };
+  if (first.loaded === false) return { found: true, rows: [], read: 0, complete: false, loaded: false };
   const want = Object.entries(key);
   const match = new Set<number>();
   const seen = new Set<number>();
@@ -436,6 +540,7 @@ export async function rowsWhere(read: (range?: { from: number; to: number }) => 
     const text = await read({ from, to: Math.min(from + MAX_READ_ROWS, SEARCH_ROWS) - 1 });
     const page = parseGrid(text, id);
     if (!page.found) break;
+    if (page.loaded === false) return { found: true, rows: [], read: seen.size, ...(total !== undefined ? { total } : {}), complete: false, loaded: false };
     total ??= page.total;
     const got = take(page, true);
     if (got && seen.has(from)) continue;
@@ -456,6 +561,7 @@ export function oneRow(f: RowsFound, id: string, key: RowKey): number {
   const k = keyText(key);
   const [n] = f.rows;
   if (!f.found) throw new Error(`${id} is not on the screen, so the row with ${k} could not be looked for`);
+  if (f.loaded === false) throw new Error(`${id} has not loaded its rows yet, so the row with ${k} could not be looked for: ${notLoadedTodo("")}`);
   if (f.rows.length > 1) throw new Error(`rows ${f.rows.slice(0, 10).join(", ")}${f.rows.length > 10 ? ", ..." : ""} of ${id} all have ${k}: one row is needed. Add a column to the cells that name it`);
   if (n !== undefined && f.complete) return n;
   const some = `${f.read}${f.total !== undefined ? ` of its ${f.total}` : ""} rows`;
@@ -489,9 +595,13 @@ export class RowLocator {
     }
   }
 
-  /** How many rows have these cells (among the rows read: see rowsWhere). */
+  /** How many rows have these cells (among the rows read: see rowsWhere). Throws when the rows have not loaded by the session's timeout. */
   async count(): Promise<number> {
-    return this.grid.sap.asks(async () => (await this.grid.where(this.key)).rows.length);
+    return this.grid.sap.asks(async () => {
+      const f = await this.grid.where(this.key);
+      if (f.loaded === false) throw new Error(`${this.grid} has not loaded its rows yet (waited ${this.grid.sap.timeout} ms), so the rows with ${keyText(this.key)} could not be counted: ${notLoadedTodo("")}.`);
+      return f.rows.length;
+    });
   }
 
   /** One cell of the row, by column id or title. */
@@ -557,9 +667,11 @@ export const bareLabel = (label: string): string => label.trimEnd().replace(/\([
  * popup covers what is behind it), then anywhere. Within a window, the exact
  * label, then the label without its key ("Continue" for "Continue (Enter)"),
  * then either one in any case. Several buttons at the first rule that finds
- * any: `several`, never a guess.
+ * any: `several`, never a guess. None, while buttons on the screen have not
+ * loaded their label (Fiori: a label bound to data that has not come):
+ * `unloaded`, those buttons; whether it is there is not known yet.
  */
-export function findButton(screen: ParsedScreen, label: string): { control?: Control; several?: Control[] } {
+export function findButton(screen: ParsedScreen, label: string): { control?: Control; several?: Control[]; unloaded?: Control[] } {
   const want = label.trim();
   const low = want.toLowerCase();
   const buttons = screen.controls.filter((c) => c.type === "button");
@@ -575,8 +687,13 @@ export function findButton(screen: ParsedScreen, label: string): { control?: Con
       if (hits.length === 1) return { control: hits[0] as Control };
       if (hits.length > 1) return { several: hits };
     }
-  return {};
+  const unloaded = buttons.filter((c) => c.notLoaded);
+  return unloaded.length ? { unloaded } : {};
 }
+
+/** No button has the label, and these have not loaded theirs: what a reader says instead of "not there". */
+const unloadedButtons = (b: ButtonLocator, unloaded: Control[], waited?: number): string =>
+  `no button has the label "${b.label}" now, and ${unloaded.map((c) => c.id).join(", ")} ${unloaded.length === 1 ? "has not loaded its label yet" : "have not loaded their labels yet"}${waited !== undefined ? ` (waited ${waited} ms)` : ""}, so whether ${b} is there is not known: ${notLoadedTodo(unloaded.map((c) => c.rest).join(" "))}.`;
 
 /**
  * A button named by its label: what code presses when the id is only a
@@ -594,10 +711,11 @@ export class ButtonLocator {
     return `button "${this.label}"`;
   }
 
-  /** The button on this screen; throws when no button or several have this label. */
+  /** The button on this screen; throws when no button or several have this label, or when none has it and a button's label has not loaded. */
   find(screen: ParsedScreen): Control {
     const r = findButton(screen, this.label);
     if (r.several) throw new Error(`${this} names ${r.several.length} buttons on this screen (${r.several.map((c) => `${c.id} "${c.label}"`).join(", ")}): use sap.press with one of these ids.`);
+    if (r.unloaded) throw new Error(unloadedButtons(this, r.unloaded));
     if (!r.control) {
       const labels = screen.controls.filter((c) => c.type === "button" && c.label).map((c) => `"${c.label}"`);
       throw new Error(`${this} is not on the screen${labels.length ? ` (buttons: ${labels.slice(0, 15).join(", ")})` : ""}.`);
@@ -605,13 +723,31 @@ export class ButtonLocator {
     return r.control;
   }
 
+  /** The screen, read again while no button has the label and a button's label has not loaded, up to the session's timeout. */
+  private async screenFor(): Promise<{ screen: ParsedScreen; found: ReturnType<typeof findButton> }> {
+    const until = Date.now() + this.sap.timeout;
+    for (;;) {
+      const screen = await this.sap.screen();
+      const found = findButton(screen, this.label);
+      if (!found.unloaded || Date.now() >= until) return { screen, found };
+      await pause();
+    }
+  }
+
+  /** Is exactly one such button found? Throws when none is and a button's label has not loaded by the session's timeout. */
   async exists(): Promise<boolean> {
-    return this.sap.asks(async () => !!findButton(await this.sap.screen(), this.label).control);
+    return this.sap.asks(async () => {
+      const { found } = await this.screenFor();
+      if (found.unloaded) throw new Error(unloadedButtons(this, found.unloaded, this.sap.timeout));
+      return !!found.control;
+    });
   }
 
   /** Presses it, through the guard like any action. */
   async press(): Promise<string> {
-    const c = this.find(await this.sap.screen());
+    const { screen, found } = await this.screenFor();
+    if (found.unloaded) throw new Error(unloadedButtons(this, found.unloaded, this.sap.timeout));
+    const c = this.find(screen);
     // On the DIAG method a toolbar button is its key (record/replay.ts pressOf).
     return this.sap.act(c.vkey !== undefined && !c.id.startsWith("wnd[") ? { do: "key", key: c.vkey } : { do: "press", id: c.id });
   }

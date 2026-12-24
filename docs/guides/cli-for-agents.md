@@ -43,7 +43,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 | `sap-ui-automation open <intent>` | same as `act open <intent>`: a Fiori app, e.g. `'#SalesOrder-manage'`, or a Web Dynpro app by its name, e.g. `/SCMTMS/FRE_ORDER` | `sap_act` |
 | `sap-ui-automation screenshot` | writes a PNG of the window or tab | `sap_screenshot` |
 | `sap-ui-automation record <op> ['<json>']` | `start <name>`, `assert '{"check":"status","contains":"saved"}'`, `stop`, `list`, ... | `sap_record` |
-| `sap-ui-automation record start --person [name]` | records what the user does by hand in the Web GUI tab, until `record stop` ([Record a person](record-a-person.md)) | `sap_record` with `watch` |
+| `sap-ui-automation record start --person [name]` | records what the user does by hand in the Web GUI tab or the SAP GUI window, until `record stop` ([Record a person](record-a-person.md)) | `sap_record` with `watch` |
 | `sap-ui-automation daemon status\|stop` | the background process that keeps the session attached between commands | |
 
 `act`, `okcode` and `open` print the whole answer, as `sap_act` gives it
@@ -79,11 +79,12 @@ The daemon keeps the `SAP_*` settings it started with. A later command with
 different settings is refused: run `sap-ui-automation daemon stop` first.
 
 The same settings apply as for the MCP server: writes run unless
-`SAP_WRITE=off` ([configuration](../reference/configuration.md)). The CLI
+`SAP_WRITE=off`, and with `SAP_WRITE_SYSTEMS` only on its systems
+([configuration](../reference/configuration.md)). The CLI
 asks nothing itself: your approval of each command is the only question
 before a write. The settings are yours: the bundled skill tells the agent
 never to set `SAP_*` itself, but an agent with a shell could put
-`SAP_WRITE=on` in front of a command, and only your command approval stops
+`SAP_WRITE=on` (or an empty `SAP_WRITE_SYSTEMS=`) in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
 
 ## Teaching the agent

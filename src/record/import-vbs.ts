@@ -11,9 +11,11 @@
  * Nothing here runs anything: the result is a file, and its replay goes
  * through the guard like every other.
  */
+import { normalizeAction } from "../core/action.js";
 import { entryCode } from "../sapgui/assess.js";
 import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "./format.js";
 import { lastSegment } from "../core/ids.js";
+import { isSave } from "./tidy.js";
 
 export class VbsImportError extends Error {
   override name = "VbsImportError";
@@ -219,7 +221,7 @@ function text(v: Value | undefined): string {
 const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "nodekey", "nodeatpath", "pathstep", "nodetext", "keytext"]);
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
-/** What the recorder writes that does not change what SAP does: the cursor, the window. */
+/** What the recorder writes that is no step of its own: the cursor (kept in Pending, a step after it may act on its row), the window. */
 const NOISE = new Set(["caretposition", "setfocus", "setselectionindexes", "maximize", "resizeworkingpane", "restore", "iconify", "topnode", "firstvisiblecolumn", "currentcellrow", "currentcellcolumn"]);
 
 const BLOCK_START: [RegExp, string, RegExp][] = [
@@ -240,13 +242,20 @@ const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
 /** A password field: its id starts with "pwd" (as sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
 const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
+/** A cell of a table control or a classic list: what a button or a key after it does depends on the row the cursor is on. */
+const ROW_CELL = /\[\d+,\d+\]$/;
+/** Actions that do not depend on where the cursor was. */
+const ENTRY = new Set(["set", "check", "combo", "focus"]);
 const isPasswordId = (id: string): boolean => PASSWORD_ID.test(id) || /^pwd/i.test(lastSegment(id));
 
 interface Pending {
   /** A command typed into the command field, waiting for Enter. */
   okcode?: { id: string; value: string; line: number } | undefined;
-  /** The cursor on a grid cell (setCurrentCell), waiting for a select or a double-click. */
-  cell?: { id: string; row?: number; col?: string; line: number } | undefined;
+  /**
+   * The cursor on a grid cell (setCurrentCell), waiting for a select or a double-click. A row below 0 is a column's
+   * header (a click on it: setCurrentCell -1, "COL", then selectColumn "COL"); `header`: the line that put it there.
+   */
+  cell?: { id: string; row?: number; col?: string; line: number; header?: { line: number; code: string } | undefined } | undefined;
   /** A toolbar button's menu opened, waiting for its entry. */
   menu?: { id: string; button: string; line: number } | undefined;
   /** The row selectedRows just selected, which a doubleClickCurrentCell after it turns into a double-click. */
@@ -262,11 +271,34 @@ const shortLine = (s: string) => {
 };
 const HINT = "Remove the line, import again, and add the step by hand (docs/reference/actions.md).";
 
+/** A .vbs as SAP GUI saved it: UTF-8, UTF-16 with its byte order mark, or the Windows code page. */
+export function scriptText(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
+/** What a line that maps to no action is called: its method and control, never its values (one may be a password). */
+function lineName(code: string): string {
+  const m = /^\s*session\.findById\(\s*"([^"]*)"\s*\)\.([A-Za-z.]+)/i.exec(code);
+  return m ? `${m[2]} on ${m[1]?.replace(DROP_ID_PREFIX, "")}` : "a line it could not read";
+}
+
 /**
  * The test a recorder's `.vbs` holds. `at`: when it was recorded (the file's time). Throws VbsImportError with the
  * line number for a line that cannot be mapped.
+ *
+ * `recorded`: the script SAP GUI just wrote for a person recording (sapgui/person.ts), deleted since: nobody can
+ * correct it and import again, so nothing stops the import. A line that cannot be mapped is a step `unmapped`, where
+ * a replay stops; a password line is dropped with a note on the step after it; a grid's scrolling is no step. The
+ * cursor on a row is kept: a "focus" step before the step that acts there.
  */
-export function importVbs(source: string, opts: { name: string; at: string; file?: string }): VbsImport {
+export function importVbs(source: string, opts: { name: string; at: string; file?: string; recorded?: boolean }): VbsImport {
+  const live = opts.recorded === true;
   const raw = source.replace(/^﻿/, "").split(/\r\n|\r|\n/);
   const steps: Step[] = [];
   const skipped: string[] = [];
@@ -277,14 +309,42 @@ export function importVbs(source: string, opts: { name: string; at: string; file
   let start: string | undefined;
   let cleanStart: string | undefined;
   const p: Pending = {};
+  /** The column the cursor was last on in each grid: the recorder writes only what changed, so a new row can come alone. */
+  const columns = new Map<string, string>();
   let n = 0;
 
   const fail = (line: number, code: string, why: string, todo = HINT): never => {
     throw new VbsImportError(`line ${line}: ${shortLine(code)}: ${why}. ${todo}`);
   };
-  const push = (action: Record<string, unknown>) => {
-    const s: Step = { action };
+  /** The password fields typed into since the last step (`live`). */
+  let passwords: string[] = [];
+  const passwordNote = (when: string) => `A password was typed into ${[...new Set(passwords)].join(", ")} ${when} this step: not recorded, and a replay does not type it.`;
+  const add = (s: Step) => {
+    if (passwords.length) s.note = passwordNote("before");
+    passwords = [];
     steps.push(s);
+  };
+  /** `live`: a step a replay stops at. */
+  const unmapped = (what: string) => {
+    p.focus = undefined;
+    p.selected = undefined;
+    add({ unmapped: what });
+  };
+  const push = (action: Record<string, unknown>) => {
+    if (live)
+      try {
+        normalizeAction(action);
+      } catch {
+        // Not one the server takes: the reason could repeat a typed value.
+        return unmapped(`${String(action.do)}${action.id ? ` on ${String(action.id)}` : ""}`);
+      }
+    const cell = p.focus;
+    const leaves = action.do === "okcode" && /^\/[no]/i.test(String(action.value));
+    if (live && cell && ROW_CELL.test(cell) && cell !== action.id && !leaves && !ENTRY.has(String(action.do))) add({ action: { do: "focus", id: cell } });
+    const s: Step = { action };
+    // The script has no screens to rate a step on: a save by its key or button is known all the same.
+    if (isSave(s)) s.risk = "commit";
+    add(s);
     unnumbered.add(s);
     p.focus = undefined;
     p.selected = undefined;
@@ -292,6 +352,16 @@ export function importVbs(source: string, opts: { name: string; at: string; file
   /** Whatever waits and is not taken by the line now: a cell is the cursor; a menu or a command not sent stops the import. */
   const flush = () => {
     p.selected = undefined;
+    if (live && p.menu) {
+      const m = p.menu;
+      p.menu = undefined;
+      unmapped(`pressToolbarContextButton on ${m.id}, no entry chosen`);
+    }
+    if (live && p.okcode) {
+      const o = p.okcode;
+      p.okcode = undefined;
+      if (o.value) unmapped("a command typed into the command field and not sent with Enter");
+    }
     if (p.menu) fail(p.menu.line, `pressToolbarContextButton "${p.menu.button}"`, "a toolbar menu was opened and no entry chosen", "Choose the entry in the recording (selectContextMenuItem), or remove the line.");
     if (p.okcode) {
       const o = p.okcode;
@@ -302,7 +372,17 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     if (p.cell) {
       const c = p.cell;
       p.cell = undefined;
-      if (c.row !== undefined && c.col !== undefined) push({ do: "grid", id: c.id, row: c.row, col: c.col, how: "cell" });
+      // The cursor on a column's header that no selectColumn took: no action puts it there. Its row alone, the
+      // column not said, is dropped from a file as before.
+      if (c.row !== undefined && c.row < 0) {
+        if (live) unmapped(`the cursor on a column header of ${c.id}`);
+        else if (c.col !== undefined && c.header)
+          fail(c.header.line, c.header.code, "the cursor on a column's header, with no selectColumn after it, has no action in a recorded test", `Remove the line, or put selectColumn "${c.col}" after it (that selects the column), and import again.`);
+        return;
+      }
+      const col = c.col ?? (live && c.row !== undefined ? columns.get(c.id) : undefined);
+      if (c.row !== undefined && col !== undefined) push({ do: "grid", id: c.id, row: c.row, col, how: "cell" });
+      else if (live) unmapped(`the cursor on ${c.id}, its ${c.row === undefined ? "row" : "column"} not said`);
     }
   };
   const variable = (line: number, code: string) => (name: string) => {
@@ -371,6 +451,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       const header = /^if\s+(not\s+)?isobject\(\w+\)\s+then$/i.test(head) && body.every((b) => BOILERPLATE.test(b));
       if (!(proc && OUR_PROCEDURES.has(proc)) && !header) {
         flush();
+        if (live) unmapped(what);
         skipped.push(`lines ${line}-${(lines[end] as { n: number }).n}: ${what}`);
       }
       li = end;
@@ -380,6 +461,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     if (/^if\b.*\bthen\b/i.test(head)) {
       if (!/\bthen\s+wscript\.(echo|quit)\b/i.test(head)) {
         flush();
+        if (live) unmapped("a one-line If");
         skipped.push(`line ${line}: a one-line If`);
       }
       continue;
@@ -392,18 +474,31 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         const parser = new Parser(lex(code), variable(line, code));
         st = parser.statement();
       } catch (e) {
+        if (live) {
+          flush();
+          unmapped(lineName(code));
+          continue;
+        }
         if (e instanceof VbsImportError) throw e;
         return fail(line, code, `not a line SAP GUI's recorder writes (${(e as Error).message})`);
       }
       try {
         statement(st, code, comment);
       } catch (e) {
+        if (live) {
+          unmapped(lineName(code));
+          continue;
+        }
         if (e instanceof VbsImportError) throw e;
         return fail(line, code, `not a line SAP GUI's recorder writes (${(e as Error).message})`);
       }
     }
   }
+  // The cursor moved, and nothing was done there.
+  if (live && (p.cell?.row === undefined || p.cell.col === undefined || p.cell.row < 0)) p.cell = undefined;
   flush();
+  const lastStep = steps[steps.length - 1];
+  if (passwords.length && lastStep) lastStep.note = [lastStep.note, passwordNote("after")].filter(Boolean).join(" ");
 
   function statement(st: Statement, code: string, comment: string | undefined): void {
     const line = n;
@@ -485,8 +580,14 @@ export function importVbs(source: string, opts: { name: string; at: string; file
           flush();
           p.cell = { id, line };
         }
-        if (p.cell && member === "currentcellrow") p.cell.row = num(v, line, code);
-        if (p.cell && member === "currentcellcolumn") p.cell.col = text(v);
+        if (p.cell && member === "currentcellrow") {
+          p.cell.row = num(v, line, code);
+          p.cell.header = p.cell.row < 0 ? { line, code } : undefined;
+        }
+        if (p.cell && member === "currentcellcolumn") {
+          p.cell.col = text(v);
+          columns.set(id, p.cell.col);
+        }
       }
       return;
     }
@@ -495,10 +596,14 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         if (st.assign === undefined) break;
         flush();
         // This server never types a password, and a test file is shared: the value is not written anywhere.
+        if (live && isPasswordId(id)) {
+          passwords.push(id);
+          return;
+        }
         if (isPasswordId(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
         if (OKCODE_FIELD.test(id)) {
           p.okcode = { id, value: text(st.assign), line };
-          p.focus = undefined;
+          if (!live) p.focus = undefined;
         }
         else push({ do: "set", id, value: text(st.assign) });
         return;
@@ -523,6 +628,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "verticalscrollbar.position":
       case "firstvisiblerow":
         if (st.assign === undefined) break;
+        if (live && member === "firstvisiblerow") return;
         flush();
         return push({ do: "scroll", id, to: num(st.assign, line, code) });
       case "horizontalscrollbar.position":
@@ -530,10 +636,19 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "setcurrentcell": {
         flush();
         const row = num(args[0], line, code);
-        if (row < 0) fail(line, code, "a click on a column header has no action in a recorded test");
-        p.cell = { id, row, col: text(args[1]), line };
+        // A row below 0 is the column's header: a click on it, with the selectColumn that follows (below).
+        p.cell = { id, row, col: text(args[1]), line, ...(row < 0 ? { header: { line, code } } : {}) };
+        columns.set(id, text(args[1]));
         p.focus = undefined;
         return;
+      }
+      case "selectcolumn": {
+        // A click on a column's header, as the recorder writes it: the cursor on the header (setCurrentCell -1, "COL";
+        // its row or its column alone when the other did not change), then selectColumn "COL". One step, the column
+        // selected ("grid" with "col" and no "row"); export/vbs.ts writes the selectColumn alone.
+        if (p.cell?.id === id && (p.cell.row === undefined || p.cell.row < 0)) p.cell = undefined;
+        flush();
+        return push({ do: "grid", id, col: text(one()), how: "select" });
       }
       case "selectedrows": {
         const rows = text(st.assign);
@@ -557,6 +672,10 @@ export function importVbs(source: string, opts: { name: string; at: string; file
           return;
         }
         const c = p.cell?.id === id ? p.cell : undefined;
+        if (c?.row !== undefined && c.row < 0) {
+          p.cell = undefined;
+          return fail(line, code, "a double-click on a column's header has no action in a recorded test");
+        }
         if (c?.row === undefined || c.col === undefined) return fail(line, code, "a double-click on a cell that no line before names", "Put setCurrentCell <row>, \"<column>\" before it.");
         p.cell = undefined;
         flush();
@@ -623,6 +742,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     }
     cleanStart = undefined;
     push({ do: "okcode", value: o.value });
+    // Another transaction's grid can have the same id.
+    columns.clear();
   }
 
   function vkey(k: number, line: number, code: string): void {
@@ -644,6 +765,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     variables,
     steps,
   };
+  // Each action was checked as it was added; a recording with none is said by who asked for it.
+  if (live) return { test, skipped };
   if (!steps.some((s) => s.action)) throw new VbsImportError(`no SAP GUI action found${skipped.length ? ` outside the blocks left out (${skipped.join("; ")})` : ""}. Is it a script SAP GUI recorded (session.findById(...) lines)?`);
   // Every action must be one the server accepts, as for a recording read from a file.
   try {

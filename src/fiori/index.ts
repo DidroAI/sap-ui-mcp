@@ -55,6 +55,7 @@ import { classify, tabSigns, tabWhere } from "../browser/classify.js";
 import type { DiscoverOptions, Driver, SessionInfo, Surface } from "../core/types.js";
 import { FioriDriver, pageInfo, sessionOf } from "./driver.js";
 import { isPendingUrl, PendingTab, pendingSession, readPending } from "./pending.js";
+import { frozenAt } from "../webgui/session.js";
 
 export { isLaunchpadUrl, isWebguiUrl } from "../browser/classify.js";
 export { FioriDriver, sessionOf, WEBGUI_MARK } from "./driver.js";
@@ -116,8 +117,11 @@ export function fioriSurface(env: Env): Surface {
       const refresh = driver.refresh.bind(driver);
       return Object.assign(driver, {
         refresh: async () => named(await refresh()),
-        /** The tab is open, its browser connected, and it is still Fiori's (not a Web GUI page of its own now). */
-        valid: () => stillOwned(hit.tab.page, "fiori", env),
+        /**
+         * The tab is open, its browser connected, and it is still Fiori's (not a Web GUI page of its own now). A tab known
+         * not to answer stays this session's: its page cannot have moved, and look and act say it does not answer (SAP-235).
+         */
+        valid: async () => (!hit.tab.page.isClosed() && frozenAt(hit.tab.page) !== undefined) || stillOwned(hit.tab.page, "fiori", env),
       });
     },
     doctor: async () => {

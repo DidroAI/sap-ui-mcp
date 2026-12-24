@@ -19,7 +19,7 @@ import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { junit, replay, resultText } from "../../src/record/replay.js";
 import { configFor } from "../../src/runner/config.js";
 import { testCommand } from "../../src/runner/cli.js";
-import { junitReport } from "../../src/runner/reporters.js";
+import { jsonReport, junitReport, listLine, listSummary } from "../../src/runner/reporters.js";
 import { runTests } from "../../src/runner/run.js";
 import { connect, runVerified } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
@@ -112,7 +112,7 @@ describe("replay up to the write (writes off)", () => {
     const said = resultText(r);
     expect(said.split("\n")[0]).toStartWith("PREPARED  Create and display");
     expect(said).toContain("Not a pass. Left to the person: ");
-    expect(said).toContain('replay from step 5 with "verify" (CLI: --verify)');
+    expect(said).toContain('replay from step 5 with "verify" and the same variables (CLI: --verify)');
     expect(said).toContain("PREP 5.");
     expect(said).toContain("Screen left for the person:");
   });
@@ -162,6 +162,97 @@ describe("replay up to the write (writes off)", () => {
     expect(await replayCommand([path, "--verify"], [sap], off, () => {}, undefined, state)).toBe(0);
     expect(await readReceipt(state, path, bare)).toMatchObject({ latest: { status: "passed", steps: { passed: 5, total: 5 } } });
     expect(sap.orders.size).toBe(orders + 1);
+  });
+
+  // Review of 0.9.0: a transaction, title, field, visible or editable check holds on the screen Back leads to, and on
+  // the PREPARED screen itself where a save does not change screens. Only a capture, a status check or the recorded
+  // success message shows the save. Two ways: Back fails and the receipt stays prepared; Save passes.
+  test("verify: a transaction check on the save step is no proof of the save; Back fails, the receipt stays prepared; Save passes (guard)", async () => {
+    const { sap, path, dir, test: t } = await recorded();
+    const state = join(dir, "state");
+    const checked: SapTest = structuredClone(t);
+    checked.steps = checked.steps.slice(0, 5);
+    delete checked.steps[4]!.capture;
+    checked.steps[4]!.expect = [{ check: "transaction", op: "equals", value: "ZA01" }];
+    checked.steps[4]!.after!.status = { type: "S", text: "Order 5001 has been saved" };
+    await writeFile(path, serializeTest(checked));
+    const orders = sap.orders.size;
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    // As the command reads it: the receipt is for the file's content.
+    const file = parseTest(await readFile(path, "utf8"));
+    const prepared = await readReceipt(state, path, file);
+    expect(prepared?.latest).toMatchObject({ status: "prepared", prepared: 5 });
+    // Back (F3), not Save: ZA01 still, nothing saved.
+    await sap.driver().act(normalizeAction({ do: "key", key: 3 }));
+    const out: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => out.push(s), undefined, state)).toBe(1);
+    const said = out.join("\n");
+    expect(said).toStartWith("FAIL");
+    expect(said).toContain("nothing shows that step 5 was saved");
+    expect(await readReceipt(state, path, file)).toEqual(prepared);
+    expect(sap.orders.size).toBe(orders);
+    // Save: the recorded success message is the proof.
+    await replay(sap.driver(), off, checked, { pollMs: 5 });
+    await personSaves(sap);
+    const saved: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => saved.push(s), undefined, state)).toBe(0);
+    expect(saved.join("\n")).toStartWith("PASS");
+    expect(await readReceipt(state, path, file)).toMatchObject({ latest: { status: "passed", steps: { passed: 5, total: 5 } } });
+    expect(sap.orders.size).toBe(orders + 1);
+  });
+
+  test("verify: a status check or a capture on the save step is proof; a title, field, visible or editable check alone is not", async () => {
+    const { sap, test: t } = await recorded();
+    const base: SapTest = structuredClone(t);
+    base.steps = base.steps.slice(0, 5);
+    delete base.steps[4]!.capture;
+    delete base.steps[4]!.after!.status;
+    const run = async (expect_: SapTest["steps"][number]["expect"], capture?: SapTest["steps"][number]["capture"]) => {
+      const x: SapTest = structuredClone(base);
+      x.steps[4]!.expect = expect_;
+      if (capture) x.steps[4]!.capture = capture;
+      await replay(sap.driver(), off, x, { pollMs: 5 });
+      await personSaves(sap);
+      return replay(sap.driver(), off, x, { pollMs: 5, from: 5, verify: true });
+    };
+    const notProof = [
+      { check: "title", op: "contains", value: "Create Order" },
+      { check: "field", id: "ctxtZORD-KUNNR", op: "equals", value: "" },
+      { check: "visible", id: "ctxtZORD-KUNNR", op: "equals", value: "true" },
+      { check: "editable", id: "ctxtZORD-KUNNR", op: "equals", value: "true" },
+    ] as const;
+    for (const c of notProof) {
+      const v = await run([{ ...c }]);
+      expect([c.check, v.passed, v.steps[0]?.failures[0]]).toEqual([c.check, false, expect.stringContaining("nothing shows that step 5 was saved")]);
+    }
+    expect((await run([{ check: "status", op: "contains", value: "has been saved" }])).passed).toBe(true);
+    expect((await run([{ check: "statusType", op: "equals", value: "S" }])).passed).toBe(true);
+    expect((await run(undefined, [{ var: "order", from: "status", pattern: "Order (\\d+)" }])).passed).toBe(true);
+  });
+
+  // Review of PR 320: a capture from the title or from a field holds on the screen Back leads to, as a title or field
+  // check does. Only a capture from the status bar shows the save.
+  test("verify after Back: a title or field capture on the save step is no proof; FAIL, nothing saved (guard)", async () => {
+    const { sap, test: t } = await recorded();
+    const base: SapTest = structuredClone(t);
+    base.steps = base.steps.slice(0, 5);
+    delete base.steps[4]!.expect;
+    delete base.steps[4]!.after!.status;
+    const captures = [
+      [{ var: "t", from: "title" }],
+      [{ var: "c", from: "field", id: "ctxtZORD-KUNNR" }],
+    ] as const;
+    for (const capture of captures) {
+      const x: SapTest = structuredClone(base);
+      x.steps[4]!.capture = capture.map((c) => ({ ...c }));
+      const orders = sap.orders.size;
+      expect((await replay(sap.driver(), off, x, { pollMs: 5 })).prepared?.step).toBe(5);
+      // Back (F3), not Save.
+      await sap.driver().act(normalizeAction({ do: "key", key: 3 }));
+      const v = await replay(sap.driver(), off, x, { pollMs: 5, from: 5, verify: true });
+      expect([capture[0].from, v.passed, v.steps[0]?.failures[0]]).toEqual([capture[0].from, false, expect.stringContaining("nothing shows that step 5 was saved")]);
+      expect(sap.orders.size).toBe(orders);
+    }
   });
 
   test("verify goes through the same guard: a later write is PREPARED again and the steps between it run", async () => {
@@ -275,6 +366,23 @@ describe("the replay command", () => {
     await expect(replayCommand([path, "--verify"], [sap], off, () => {}, undefined, state)).rejects.toThrow("its last run passed");
   });
 
+  // Review of 0.9.0: a failed --verify (or --from) left with /n as any failed run, and dropped the input left for the person.
+  test("--verify before the person saved: exit code 1, not saved yet; no /n, the session stays on the PREPARED screen", async () => {
+    const { sap, path, dir } = await recorded();
+    const state = join(dir, "state");
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    const from = sap.acts.length;
+    const out: string[] = [];
+    expect(await replayCommand([path, "--verify"], [sap], off, (s) => out.push(s), undefined, state)).toBe(1);
+    expect(out.join("\n")).toContain("not saved yet: save it in SAP, then run --verify again");
+    expect(sap.acts.slice(from)).toEqual([]);
+    expect([sap.transaction, sap.screen, sap.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+    // --from too: on the screen as it is, and it stays there (step 8, Enter, lands elsewhere than recorded).
+    expect(await replayCommand([path, "--from", "8"], [sap], off, () => {}, undefined, state)).toBe(1);
+    expect(sap.acts.slice(from)).toEqual([{ do: "key", key: 0 }]);
+    expect([sap.transaction, sap.screen]).toEqual(["ZA01", "200"]);
+  });
+
   test("a resumed run that is no verify of the PREPARED step writes no receipt", async () => {
     const { sap, path, dir } = await recorded();
     const state = join(dir, "state");
@@ -366,6 +474,83 @@ describe("SDK and runner", () => {
     expect(out).toContain("writes are off");
     expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [fake], print: () => {} })).toBe(0);
     expect(fake.acts.some(SAVE)).toBe(false);
+  });
+
+  // Review of 0.9.0: the next test's reset (/n), or its own first okcode, dropped the input left for the person, and the
+  // PREPARED test's afterEach hooks could leave the screen too. The run stops on that session, as replayAll does.
+  const heldProject = async () => {
+    const dir = await tmp("prepared-runner-");
+    await writeFile(
+      join(dir, "a.sap.ts"),
+      `import { test } from ${RUNNER};\n` +
+        `test.describe("orders", () => {\n` +
+        `  test.afterEach(async ({ sap }) => { await sap.okcode("/n"); });\n` +
+        `  test("creates", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\n` +
+        `  test("reads", async ({ sap }) => { await sap.okcode("/nZA03"); });\n` +
+        `});\n` +
+        `test("no session", async () => {});\n`,
+    );
+    return dir;
+  };
+
+  test("after a PREPARED test nothing more is sent on its session: its afterEach is not run, the later tests are skipped with the reason (guard)", async () => {
+    const dir = await heldProject();
+    const config = await configFor(dir);
+    const fake = new FakeSap();
+    const r = await runTests({ config, surfaces: [fake] });
+    const reason = 'not run: "creates" is PREPARED and its screen is left for the person';
+    expect(r.tests.map((t) => [t.title, t.status, t.reason])).toEqual([
+      ["orders › creates", "prepared", "afterEach not run: the screen is left for the person"],
+      ["orders › reads", "skipped", reason],
+      // A test that takes no sap never touches the session: it runs.
+      ["no session", "passed", undefined],
+    ]);
+    expect(r.ok).toBe(false);
+    // Nothing after the refused save: no /n of a reset or of the afterEach, no /nZA03. The input is still there.
+    const sent = fake.acts.map((a) => (a.do === "okcode" ? String(a.value) : a.do === "key" ? `key ${String(a.key)}` : a.do));
+    expect(sent).toEqual(["/nZA01", "set", "key 0"]);
+    expect([fake.transaction, fake.screen, fake.fields["ctxtZORD-KUNNR"]]).toEqual(["ZA01", "200", "2200"]);
+    // The list, its summary, JUnit and results.json say so; nothing tells anyone to leave without saving.
+    const lines = r.tests.map(listLine);
+    const said = [...lines, listSummary(r)].join("\n");
+    expect(lines[0]).toContain('PREPARED: stopped before a write (writes off); left to the person: press "Save');
+    expect(lines[0]).toContain("(afterEach not run: the screen is left for the person)");
+    expect(lines[1]).toContain(`orders › reads (${reason})`);
+    expect(said).toContain("Not run after a PREPARED test, its screen left for the person: a.sap.ts › orders › reads");
+    expect(said).not.toMatch(/leave without saving|"\/n"/);
+    const xml = junitReport(r);
+    expect(xml).toContain(`<skipped message="${reason.replace(/"/g, "&quot;")}"/>`);
+    expect(xml).not.toMatch(/leave without saving|&quot;\/n&quot;/);
+    expect(JSON.parse(jsonReport(r)).tests[1]).toMatchObject({ title: "orders › reads", status: "skipped", reason });
+    // The command: exit code 1, the skipped test named.
+    const printed: string[] = [];
+    const again = new FakeSap();
+    expect(await testCommand([], { cwd: dir, surfaces: [again], print: (l) => printed.push(l) })).toBe(1);
+    expect(printed.join("\n")).toContain("Not run after a PREPARED test, its screen left for the person: a.sap.ts › orders › reads");
+    expect(again.transaction).toBe("ZA01");
+  });
+
+  // Review of PR 320: in CI (writes off, --until-write) nobody saves, and the hold skipped every later test on the
+  // session while the run stayed green. --until-write asks to stop each test at its write: nothing is held.
+  test("--until-write: nothing is held, every later test runs (its reset drops the input), the afterEach runs; the save is never sent", async () => {
+    const dir = await heldProject();
+    const config = await configFor(dir);
+    const fake = new FakeSap();
+    const r = await runTests({ config, surfaces: [fake], untilWrite: true });
+    expect(r.tests.map((t) => [t.title, t.status, t.reason])).toEqual([
+      ["orders › creates", "prepared", undefined],
+      ["orders › reads", "passed", undefined],
+      ["no session", "passed", undefined],
+    ]);
+    expect(r.ok).toBe(true);
+    expect(fake.acts.some(SAVE)).toBe(false);
+    // The afterEach of both, and the read test's own okcode.
+    const sent = fake.acts.filter((a) => a.do === "okcode").map((a) => String(a.value));
+    expect(sent).toEqual(["/nZA01", "/n", "/nZA03", "/n"]);
+    expect(listSummary(r)).not.toContain("Not run after a PREPARED test");
+    const printed: string[] = [];
+    expect(await testCommand(["--until-write"], { cwd: dir, surfaces: [new FakeSap()], print: (l) => printed.push(l) })).toBe(0);
+    expect(printed.join("\n")).not.toContain("Not run after a PREPARED test");
   });
 
   test("the run: PREPARED is its own status, not ok, not retried; JUnit says failure unless the run asked to stop at the write", async () => {

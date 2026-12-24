@@ -46,7 +46,9 @@ fetches SAP GUI's object (`Get-SapGui`) with one that binds the fake.
 `e2e.mjs` runs the built server in its own process on that host. Every other
 line it exercises is the shipped code: late-bound COM calls from Windows
 PowerShell 5.1. Actions leave a trace in the fake's status bar, so the test
-sees what reached it.
+sees what reached it. A window with `keysOff` refuses those keys as SAP GUI
+does ("The virtual key is not enabled": the ALV Details popup has no F12),
+and a button with `closes` closes its window.
 
 `fake-host.ps1` and the fake are not in the published package (`files` in
 `package.json` lists `dist` only).
@@ -64,6 +66,18 @@ built from the same world file. `e2e.mjs` runs that host on
 `fixtures/debugger-world.json` (written by hand): a session marked
 `"stopped"` that answers no call for 30 s, the new debugger's session and
 a classic debugger's.
+
+The shipped host asks SAP GUI for its scripting engine once and keeps it,
+because a SAP system can make SAP GUI ask the person on every
+`GetScriptingEngine` call (`sapgui/user_scripting_force_notification`). Its
+read threads take the engine from COM's Global Interface Table instead of
+asking again. `SAPGUI_MCP_FAKE_ENGINE` makes the fake such a system:
+`once` blocks every call after the first for 70 s (`e2e.mjs` runs its main
+checks on it), `asks` shows a dialog box on each call (the timeout's answer
+must name it), and `restart` gives an engine whose first check fails, as
+after SAP Logon was started again. With `SAPGUI_MCP_FAKE_THREADS=git` the
+threads take the host thread's fake from that table; the fake then lives in
+one thread, so that world has no stopped session.
 
 CI runs `e2e.mjs` on the Windows runners (Node 22 and 24), and a failed
 check fails the build. It runs the server with `SAP_WRITE=off`, because

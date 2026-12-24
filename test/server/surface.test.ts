@@ -201,7 +201,8 @@ describe("sap_act's input: flat, with the older action object as an alias", () =
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     expect((await call("sap_act", { do: "key", key: 0, action: { do: "key", key: 0 } })).error).toBe(true);
-    expect((await call("sap_act", { do: "key", key: 0, actions: [{ do: "key", key: 0 }] })).error).toBe(true);
+    // A top-level action that is not a copy of the first step (a copy runs the batch: test/batch/call-shapes.test.ts).
+    expect((await call("sap_act", { do: "key", key: 0, actions: [{ do: "key", key: 3 }] })).error).toBe(true);
     expect(surface.log).toEqual([]);
   });
   test("an object as value is refused by the schema", async () => {

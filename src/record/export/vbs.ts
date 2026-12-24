@@ -13,6 +13,7 @@
  */
 import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
+import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -69,6 +70,9 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
   // A row of an ALV grid named by its cells: found by them (RowOf), not by its recorded number.
   const id0 = fullId(s);
   if (s.row && id0 && isShell(id0) && s.row.table === id0 && (a.do === "grid" || a.do === "select" || a.do === "set")) {
+    // A cell the recording does not keep names no row: the replay's error, not a search for "[masked]".
+    const hidden = hiddenCells(s.row.key);
+    if (hidden.length) return [`Fail ${n}, ${vbsText(hiddenCellsError(hidden))}`];
     const o = find(id0, known);
     const row = `RowOf(${n}, ${o}, ${keyArrays(s.row.key, known)})`;
     const col = vbsString(String(a.col ?? ""), known);
@@ -127,6 +131,8 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
     }
     case "grid": {
+      // A column with no row: the column is selected (for the grid's Total, Sort and Filter), as SAP GUI records it.
+      if (a.row === undefined && a.col !== undefined && String(a.col).trim() && (a.how === undefined || a.how === "select")) return [`${o}.selectColumn ${vbsString(String(a.col), known)}`];
       const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""), known)}`;
       // "cell" only puts the cursor on the cell.
       if (a.how === "cell") return [cell];
@@ -161,6 +167,8 @@ function actual(c: Check | Capture, known: ReadonlySet<string>, n = 0): string |
   return undefined;
 }
 
+// SAP GUI's recorder starts its scripts with the window maximized; this one leaves the window as it is: SAP GUI keeps a
+// window state a script set for the logons after it on that machine (SAP-67, U).
 const HEADER = `If Not IsObject(application) Then
    Set SapGuiAuto  = GetObject("SAPGUI")
    Set application = SapGuiAuto.GetScriptingEngine
@@ -175,7 +183,6 @@ If IsObject(WScript) Then
    WScript.ConnectObject session,     "on"
    WScript.ConnectObject application, "on"
 End If
-session.findById("wnd[0]").maximize
 
 Function Var(name, default)
    Var = default
@@ -364,6 +371,11 @@ export function exportVbs(test: SapTest): string {
       if (a) known.add(c.var);
     }
     for (const c of s.expect ?? []) {
+      const hidden = c.check === "cell" && isShell(c.id ?? "") ? hiddenCells(c.row ?? {}) : [];
+      if (hidden.length) {
+        out.push(`Fail ${n}, ${vbsText(hiddenCellsError(hidden))}`);
+        continue;
+      }
       const a = actual(c, known, n);
       const name = c.check === "field" || c.check === "visible" || c.check === "editable" || c.check === "checked" ? `${c.label ?? c.id ?? "field"}${c.check === "field" ? "" : ` ${c.check}`}` : c.check === "cell" ? `column ${c.col ?? ""}` : c.check;
       out.push(a ? `Expect ${n}, ${vbsString(name, known)}, ${a}, ${vbsText(c.op)}, ${vbsString(c.value, known)}` : oneLine(`' TODO: check not exported (${c.check} ${c.op} "${c.value}"): SAP GUI scripting has no equivalent, or the id is not a full id`));

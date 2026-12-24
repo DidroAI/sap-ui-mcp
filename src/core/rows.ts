@@ -44,6 +44,11 @@ export interface RowSource {
   /** True when scrollTo moved nothing (a warning in the status bar, no scrollbar object): only what is on show was read. */
   stuck?(): boolean;
   /**
+   * The first row the last scrollTo left the control at, as SAP answered it (SAP GUI), undefined when not known: a
+   * page read there before serves then, unread again.
+   */
+  landed?(): number | undefined;
+  /**
    * Scrolls a table control sideways toward the columns `names` names (Web GUI draws only those in view), to
    * the first page that shows one of them. A read of columns left and right of one page reads them in more passes (SAP-155).
    */
@@ -616,6 +621,18 @@ export async function listTitleRows(source: RowSource): Promise<number | undefin
   return titleRowsOf(pages, one.titleRows ?? 0);
 }
 
+/**
+ * What a read's note says when it could not put the control back where the screen had it: the rows on the screen
+ * are others than before the read (core/report-rows.ts does not take such a read into an action's answer).
+ */
+export const LEFT_SCROLLED = "the control is now scrolled there.";
+
+/**
+ * In the note of a read of a SAP GUI list that holds rows from below the page: SAP GUI acts on a line by its cell
+ * on the screen, so "row" in an action reaches such a row only after a scroll to it.
+ */
+export const PAST_THE_SCREEN = "A row further down is not on the screen";
+
 /** Reads lines `from` to `to` of a classic list: see the head of this file. */
 async function readList(source: RowSource, id: string, from: number, to: number, start: ReadPage, cols: string[] | undefined, skipped: string, prior: ReadPage | undefined): Promise<string> {
   const pages: ReadPage[] = [start];
@@ -691,13 +708,13 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   let restored = false;
   if (prior && prior.first !== last.first) {
     await source.scrollTo(prior.first);
-    const now = await source.block();
-    if (now) {
-      const back = pageOf(now.block, now.screen);
-      if (back.first === prior.first) {
-        last = back;
-        restored = true;
-      }
+    // SAP says the list is back where a page was read: that page is the screen again (nothing else was sent since).
+    const known = source.landed?.() === prior.first ? pages.find((p) => p.first === prior.first) : undefined;
+    const now = known ? undefined : await source.block();
+    const back = known ?? (now ? pageOf(now.block, now.screen) : undefined);
+    if (back && back.first === prior.first) {
+      last = back;
+      restored = true;
     }
   }
   // The screen as it is now: where a cell id finds a line.
@@ -746,17 +763,24 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
   // one number for the view and the read (SAP-143: a read of "20-46" after a view up to row 20 skipped 4 lines).
   const titled = fixed ? `rows 0 to ${fixed - 1} are its title rows` : "it has no title rows";
+  // SAP GUI acts on a line by its cell on the screen: a row this read gives from further down takes a scroll first.
+  // Said so: the note named "row" in actions for every row, and an action on one past the page failed ("row 353 of
+  // the list wnd[1]/usr is not on the screen", field test 0.9.0; review of #342, where an action's answer holds them).
+  const lastOn = Math.max(-1, ...onScreen.values());
+  const past = !webgui && page.rows.some((r) => r.n > lastOn);
   const where = !firstOn
     ? ""
     : webgui
       ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
       : last.first === 0
-        ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
+        ? past
+          ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to ${lastOn}. ${PAST_THE_SCREEN}: scroll to it first ({"do":"scroll","id":"${last.head.split("  ")[0]}","to":<row>}); the view then shows it under another row number, the one to act on.`
+          : ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
         : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}${plain ? ` Rows without braces have their cells in columns ${plain.cols.join(",")}.` : ""}`;
   // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
   const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);
-  const scrolledTo = still ? "" : !restored ? " the control is now scrolled there." : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
+  const scrolledTo = still ? "" : !restored ? ` ${LEFT_SCROLLED}` : webgui ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : prior?.first ? ` the list is scrolled back to where it was, ${prior.first} lines down.` : " the list is scrolled back to its top, as it was.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
   // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
   // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).

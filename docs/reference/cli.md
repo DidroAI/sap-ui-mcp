@@ -48,12 +48,12 @@ The following commands support project setup, testing, and interactive use:
 | --- | --- | --- |
 | `init [--yes] [--force] [--dry-run]` | sets a project up: `sap.config.ts`, `sap-tests/example.sap.ts`, agent skills, MCP clients, `.gitignore` | [Writing tests](../guides/sdk-tests.md) |
 | `install --skills [--target claude\|codex\|cursor\|all] [--global] [--dry-run]` | copies the bundled agent skills into this project (default target `claude`) | [CLI for coding agents](../guides/cli-for-agents.md) |
-| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
+| `test [files] [--config f] [--project p] [--reporter list,junit,json,html] [--grep re] [--var name=value] [--retries n] [--trace always\|on-failure\|off] [--list] [--update-locks] [--until-write]` | runs `*.sap.ts` tests; a test stopped at a write with writes off is `prepared`: exit code 1, 0 with `--until-write` | [Writing tests](../guides/sdk-tests.md) |
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `trace summary\|steps\|step <n> <file> [--json]` | reads a trace as text: its summary, one line per step, or one step with its screen | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--writes] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, SAP's status bar after it and the `SAP_WRITE` it ran under; `--writes`: only the actions that may have written | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
-| `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
+| `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab or the SAP GUI window, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
 
 ## The server
 
@@ -121,7 +121,7 @@ Names given on the command line win over both.
 | `--no-skills` | the MCP server only |
 | `--no-mcp` | the skills only |
 | `--extension` | through the Chrome extension: new entries get `SAP_BROWSER=extension`, an existing entry of ours is switched to it (see below), and the extension's helper is installed too |
-| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1 |
+| `--read-only` | new entries get `SAP_WRITE=off`, and so does an existing entry of ours that sets no `SAP_WRITE` (the same way as `--extension`, below); an entry that sets `SAP_WRITE=on` is named, not changed, and setup exits with 1. `SAP_WRITE=off` wins over an entry's `SAP_WRITE_SYSTEMS`: writes are off on every system. Setup never writes `SAP_WRITE_SYSTEMS`; add it to the entry's `env` yourself |
 
 It prints a short summary, the agents grouped by what they got:
 
@@ -161,7 +161,8 @@ servers. A Goose entry gets it when its `envs` is empty (`envs: {}`, as
 setup writes it). A variable the entry sets to another value is not changed
 and is named under "Needs your attention"; the other variables still go in
 (with `--extension --read-only`, an entry with `SAP_BROWSER=launch` still
-gets `SAP_WRITE=off`). A Goose entry with other variables and an entry in a
+gets `SAP_WRITE=off`: the summary then says "set to read-only" for it, and
+"Needs your attention" names it as without `SAP_BROWSER=extension` only). A Goose entry with other variables and an entry in a
 form setup does not read are left as they are and named, with what to add.
 
 Claude Code's entry is read with `claude mcp get sap-ui-automation`.
@@ -261,7 +262,7 @@ screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
 `3/4 attached` or `4/4 first screen read` (with the transaction, the title
 and the time it took). A route before `4/4` has one `→` next step under it;
 when a failed check holds it back, that check's fix is this step, said only
-there. Then the `Writes` block: `SAP_WRITE` as this shell sets it. Nothing is
+there. Then the `Writes` block: `SAP_WRITE` and `SAP_WRITE_SYSTEMS` as this shell sets them. Nothing is
 wrapped, and paths in your home folder start with `~`. The last line is
 `Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code
@@ -273,7 +274,7 @@ gives 1. Doctor opens
 nothing and never logs on.
 `--extension` checks the route `setup --extension` set up. `setup` ends with
 the same `Route` block, looked at without waiting (its next step is under
-`Next`), and a `Writes` block with the mode each agent's MCP entry gives.
+`Next`), and a `Writes` block with the mode each agent's MCP entry gives (its `SAP_WRITE`, not its `SAP_WRITE_SYSTEMS`).
 
 | Area | Checks |
 | --- | --- |
@@ -380,22 +381,23 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--session <ref>` | the session: number, id, system, transaction or surface, as in `sap_use`. Omitted: the first one found. An unavailable explicit target fails; list sessions and verify the intended id before retrying |
 | `--loose` | landing on another screen than recorded is a note, not a failure |
 | `--continue` | on a screen with a choice the recording does not have (availability control), press its neutral Continue and say so |
-| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped) |
+| `--stay` | after a failure, stay on the failing screen. Default: leave the transaction with `/n` (unsaved input is dropped); on Fiori, close the popups and open the launchpad's home page. A run with `--verify` or `--from` always stays |
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 | `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass. With several files, 0 only when the one that stops is the last |
-| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; its checks, or the success message it had when recorded, must show the save |
-| `--from <step>` | one file: start at this step, on the screen as it is. With `--verify`, the step the person did |
+| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet` |
+| `--from <step>` | one file: start at this step, on the screen as it is, with the `--var` values given (none are kept from the run before). With `--verify`, the step the person did |
 
-Under `SAP_WRITE=off` a step that may write is refused, and the run stops
-there, PREPARED, on that screen
+Under `SAP_WRITE=off`, or on a system `SAP_WRITE_SYSTEMS` leaves out, a step
+that may write is refused, and the run stops there, PREPARED, on that screen
 ([PREPARED](../guides/record-replay.md#prepared-replay-up-to-the-write)). Each recording's
 result is saved for the [library](#library) page. A failed run also writes
 `error-context.md` for an agent, and prints its path: the failing step, the
-screen at the failure, expected and actual, `SAP_WRITE`, and the next command to
+screen at the failure, expected and actual, the write setting on the session, and the next command to
 try. It goes next to the result (`replays/<name>-<hash>.error-context.md`); a
 later pass or PREPARED run removes it. When the failing step may have written, it
-says to check in SAP first, then to go on with `--from <step> --verify`. Guide:
+says to check in SAP first, then to go on with `--from <step> --verify`. Its commands
+carry the run's `--session` and `--var` values (a secret as `<value>`). Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export

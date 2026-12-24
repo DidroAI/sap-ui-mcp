@@ -48,18 +48,18 @@ describe("worker restart", () => {
 });
 
 describe("looking for the server", () => {
-  /** ensureConnected and scheduleRetry, with a scan that ends in `reason`; returns the delay to the next try. */
+  /** ensureConnected and scheduleRetry, with a scan that ends in `reason` ("connected": a copy answered); returns the delay to the next look. */
   async function retryAfter(reason: string): Promise<number> {
     const delays: number[] = [];
     const run = new Function(
       "scanResult",
       "setTimeout",
-      `${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS")}
-       let ws = null, connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0;
+      `${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS", "DISCOVER_MS", "DISCOVER_MAX_MS")}
+       const conns = new Map();
+       let connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0, discoverMs = DISCOVER_MS;
        const status = { state: "starting" };
-       async function scan() { status.state = scanResult; return false; }
-       ${source("scheduleRetry")}
-       ${source("ensureConnected")}
+       async function scan() { status.state = scanResult; if (scanResult === "connected") conns.set(1, {}); return conns.size > 0; }
+       ${sources("scheduleRetry", "later", "ensureConnected")}
        return ensureConnected({ force: true });`,
     );
     await run(reason, (_f: unknown, ms: number) => (delays.push(ms), 0));
@@ -73,6 +73,54 @@ describe("looking for the server", () => {
 
   test("no server yet: the next try is within 3 s", async () => {
     expect(await retryAfter("not_found")).toBeLessThanOrEqual(3000);
+  });
+
+  test("connected to a copy: the other ports are looked at again after 10 s, then less often while nothing comes, up to 30 s (#314)", async () => {
+    expect(await retryAfter("connected")).toBe(10000);
+    const delays: number[] = [];
+    const run = new Function(
+      "setTimeout",
+      `${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS", "DISCOVER_MS", "DISCOVER_MAX_MS")}
+       const conns = new Map([[1, {}]]);
+       let connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0, discoverMs = DISCOVER_MS;
+       const status = { state: "connected" };
+       async function scan() { return true; }
+       ${sources("scheduleRetry", "later", "ensureConnected")}
+       return async () => { for (let i = 0; i < 5; i++) await ensureConnected({ force: true }); };`,
+    )((_f: unknown, ms: number) => (delays.push(ms), 0)) as () => Promise<void>;
+    await run();
+    expect(delays).toEqual([10000, 15000, 22500, 30000, 30000]);
+  });
+
+  test("a relay that refused is not asked again before its wait, not even when the panel opens; another code waits 5 min while a copy is connected (#314 review)", async () => {
+    const tried: number[] = [];
+    const run = new Function(
+      "tried",
+      `const PORT_FIRST = 1, PORT_LAST = 3;
+       ${consts("MAX_REFUSED_BACKOFF_MS", "OTHER_CODE_MS", "REFUSALS", "STATUS_RANK")}
+       const conns = new Map([[1, { port: 1 }]]);
+       let status = {};
+       const now = Date.now();
+       const refusedAt = new Map([[2, { at: now - 60000, reason: "wrong_code" }], [3, { at: now - 60000, reason: "busy" }]]);
+       async function getConfig() { return { code: "X", codeManaged: false }; }
+       async function pairWithHelper() { return { ok: false }; }
+       function setStatus(s) { status = s; }
+       async function tryPort(port) { tried.push(port); return { ok: false, reason: "not_found" }; }
+       async function adopt() { return false; }
+       ${source("scan")}
+       return scan;`,
+    )(tried) as () => Promise<boolean>;
+    expect(await run()).toBe(true);
+    // Port 2 refused this code a minute ago: not before 5 min while port 1 is connected. Port 3 was busy: after 30 s.
+    expect(tried).toEqual([3]);
+    expect(source("ensureConnected")).toContain("connecting = scan()");
+  });
+
+  test("every port is tried at once, and every copy that answers is kept; none is tried before another (#314)", () => {
+    const scan = source("scan");
+    expect(scan).toContain("await Promise.all(ports.map(async (port) => ({ port, r: await tryPort(port, cfg.code) })))");
+    expect(scan).toContain("!conns.has(p)");
+    expect(bg).not.toMatch(/lastPort/);
   });
 });
 
@@ -96,13 +144,19 @@ describe("reconnecting", () => {
       `const WebSocket = { CLOSED: 3 };
        const closeListeners = [];
        let sock = { readyState: 1, addEventListener(_e, f) { closeListeners.push(f); }, close() { calls.push("close"); sock.readyState = 3; sock.onclose && sock.onclose(); for (const f of closeListeners) f(); } };
-       let ws = sock, chan = {}, serverRequests = ["record"], pingTimer = 1, known = new Map([[1, {}]]);
-       let connecting = null, dropping = null, failures = 3, nextScanAt = 99;
+       const conn = { port: 1, ws: sock, chan: {}, requests: ["record"], told: new Map([[4, {}]]) };
+       const conns = new Map([[1, conn]]);
+       let pingTimer = 1, connecting = null, dropping = null, failures = 3, nextScanAt = 99;
+       const refusedAt = new Map([[2, { at: 1, reason: "busy" }]]);
        ${consts("CLOSE_WAIT_MS")}
        const serverPending = new Map();
-       let recording = { state: "on" };
-       function setRecording(r) { recording = r; }
-       async function detachAll() { calls.push("detachAll"); }
+       let recording = { state: "on" }, recordingConn = conn;
+       function setRecording(r) { recording = r; recordingConn = null; }
+       // tab 4 is the copy's, tab 6 reserved for it
+       const owners = new Map([[4, conn]]), reserved = new Map([[6, { conn, until: Infinity }]]), attaching = new Map();
+       async function detachTab(id, release) { calls.push("detach " + id + (release ? " (let go)" : "")); owners.delete(id); }
+       function reoffer(id) { calls.push("offered " + id); }
+       function holderOf(id) { return owners.get(id) || null; }
        function clearInterval() {}
        function setStatus() {}
        function scheduleRetry() { calls.push("retry"); }
@@ -110,13 +164,15 @@ describe("reconnecting", () => {
        async function ensureConnected(o) { calls.push("ensure:" + o.force); return true; }
        ${sources("dropConnection", "teardown", "reconnect", "dropForReconnect", "socketClosed")}
        // the socket's close event, as adopt() sets it
-       sock.onclose = () => teardown(sock, "disconnected", false);
+       sock.onclose = () => teardown(conn, "disconnected", false);
        let error = null;
-       serverPending.set(1, { resolve() {}, reject(e) { error = e.message; } });
-       return reconnect().then(() => ({ error, pending: serverPending.size, recording, pingTimer, ws, serverRequests, known: known.size }));`,
+       serverPending.set(1, { conn, resolve() {}, reject(e) { error = e.message; } });
+       return reconnect().then(() => ({ error, pending: serverPending.size, recording, pingTimer, conns: conns.size, owners: owners.size, reserved: reserved.size, refused: refusedAt.size }));`,
     );
     const r = await run(calls);
-    expect(r).toEqual({ error: "The agent disconnected.", pending: 0, recording: null, pingTimer: null, ws: null, serverRequests: [], known: 0 });
+    expect(r).toEqual({ error: "The agent disconnected.", pending: 0, recording: null, pingTimer: null, conns: 0, owners: 0, reserved: 0, refused: 0 });
+    // the tab it reserved and the tab it held are offered to the other copies; the held one is let go first
+    expect(calls.slice(0, 3)).toEqual(["offered 6", "detach 4 (let go)", "offered 4"]);
     // the old socket's close is not taken for a lost server: no second backoff on top of the reconnect
     expect(calls).not.toContain("retry");
     expect(calls).toContain("close");
@@ -135,13 +191,12 @@ describe("reconnecting", () => {
        const closeListeners = [];
        const timers = [];
        const sock = { readyState: 1, addEventListener(_e, f) { closeListeners.push(f); }, close() { calls.push("close sent"); sock.readyState = 2; } };
-       let ws = sock, chan = {}, serverRequests = [], pingTimer = null, known = new Map();
-       let connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0;
-       const serverPending = new Map();
+       const conns = new Map([[1, { port: 1, ws: sock, chan: {}, requests: [], told: new Map() }]]);
+       let pingTimer = null, connecting = null, dropping = null, failures = 0, retryTimer = null, nextScanAt = 0, recordingConn = null, discoverMs = 10000;
+       const serverPending = new Map(), owners = new Map(), reserved = new Map(), attaching = new Map(), refusedAt = new Map();
        const status = { state: "connected", port: 1 };
-       ${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS", "CLOSE_WAIT_MS")}
+       ${consts("MAX_BACKOFF_MS", "MAX_REFUSED_BACKOFF_MS", "REFUSALS", "CLOSE_WAIT_MS", "DISCOVER_MS", "DISCOVER_MAX_MS")}
        function setRecording() {}
-       async function detachAll() {}
        function clearInterval() {}
        function clearTimeout() {}
        function setTimeout(f, ms) { timers.push({ f, ms }); return timers.length; }
@@ -151,9 +206,9 @@ describe("reconnecting", () => {
          const busy = sock.readyState !== 3;
          calls.push(busy ? "scan: busy" : "scan: connected");
          if (busy) { status.state = "busy"; return false; }
-         ws = {}; status.state = "connected"; return true;
+         conns.set(1, {}); status.state = "connected"; return true;
        }
-       ${sources("dropConnection", "scheduleRetry", "ensureConnected", "reconnect", "dropForReconnect", "socketClosed")}
+       ${sources("dropConnection", "scheduleRetry", "later", "ensureConnected", "reconnect", "dropForReconnect", "socketClosed")}
        return {
          reconnect, ensureConnected, timers,
          closed() { calls.push("closed"); sock.readyState = 3; for (const f of closeListeners) f(); },
@@ -397,8 +452,8 @@ describe("tabs held back while a password field shows", () => {
     const listener = bg.slice(start, bg.indexOf("\n});\n", start) + 4);
     new Function(
       "chrome",
-      `const attached = new Map(), guards = new Set([5]), recentlyClosed = new Set();
-       function forgetTabState() {} function persistAttached() {} function send() {} function scheduleRecompute() {}
+      `const attached = new Map(), owners = new Map(), guards = new Set([5]), recentlyClosed = new Set();
+       function forgetTabState() {} function persistAttached() {} function sendTo() {} function scheduleRecompute() {}
        ${listener}`,
     )(chrome);
     await listeners[0]!({ tabId: 5 }, "canceled_by_user");
@@ -428,7 +483,7 @@ describe("tabs held back while a password field shows", () => {
     const replaceForUser = new Function(
       "chrome",
       "log",
-      `const privateTabs = new Set(), attached = new Map();
+      `const privateTabs = new Set(), attached = new Map(), owners = new Map(), reserved = new Map();
        function persistPrivate() {}
        async function scheduleRecompute() {}
        async function detachTab() {}
@@ -459,6 +514,9 @@ describe("a shared tab between two documents (its URL blank)", () => {
       "relay",
       `${consts("BLANK_HOLD_MS")}
        const allowedCache = new Map([[1, {}]]), attached = new Map([[1, {}]]), privateTabs = new Set(), known = new Map([[1, {}]]);
+       // tab 1 is the copy on port 1's, and both copies were told of it
+       const conn = { port: 1, told: new Map([[1, {}]]) }, other = { port: 2, told: new Map([[1, {}]]) };
+       const conns = new Map([[1, conn], [2, other]]), owners = new Map([[1, conn]]);
        const children = new Map(), rootClientPage = new Set(), scope = { paused: false };
        let recomputeChain = Promise.resolve();
        const sleep = async (ms) => {
@@ -468,15 +526,17 @@ describe("a shared tab between two documents (its URL blank)", () => {
        async function currentTargets() { return [{ tabId: 1, type: "page", url: urls(Date.now()) }]; }
        function invalidateTargets() {}
        function isAllowedUrl(u) { return u.startsWith("https://sap.example.com/"); }
-       function detachTab(id) { attached.delete(id); }
-       function send(m) { relay.push(m); }
+       function detachTab(id) { attached.delete(id); owners.delete(id); }
+       function sendTo(c, m) { relay.push({ to: c.port, ...m }); }
        function scheduleRecompute() {}
        function noteAgentTab() {}
        function cdpError(e) { return e; }
        ${sources("rpcError", "sessionTarget", "leaveOrigin", "sendCdp")}
-       return { sendCdp, settled: () => recomputeChain, attached };`,
+       const send = (m, tabId) => sendCdp(m, tabId, conn);
+       return { sendCdp: send, other: (m, tabId) => sendCdp(m, tabId, other), settled: () => recomputeChain, attached };`,
     )(chrome, { now: () => now, advance: (ms: number) => (now += ms) }, urls, relay) as {
       sendCdp: (m: Record<string, unknown>, tabId: number) => Promise<{ pending: Promise<unknown> }>;
+      other: (m: Record<string, unknown>, tabId: number) => Promise<{ pending: Promise<unknown> }>;
       settled: () => Promise<void>;
       attached: Map<number, unknown>;
     };
@@ -489,6 +549,13 @@ describe("a shared tab between two documents (its URL blank)", () => {
     };
     return { cdp, sent, relay, run, clock: () => now };
   }
+
+  test("only the copy that holds the tab may send it a command (#314)", async () => {
+    const t = shared(() => "https://sap.example.com/app");
+    await expect(t.run.other({ method: "Runtime.evaluate" }, 1)).rejects.toThrow("tab 1 is not attached");
+    expect(t.sent).toEqual([]);
+    expect(await t.cdp("Runtime.evaluate")).toEqual({ ok: "Runtime.evaluate" });
+  });
 
   test("a command waits for the URL: it goes through once the URL commits to a shared site", async () => {
     const t = shared((now) => (now < 600 ? "" : "https://sap.example.com/app"));
@@ -504,7 +571,10 @@ describe("a shared tab between two documents (its URL blank)", () => {
     expect(t.sent).toEqual([]);
     expect(t.run.attached.has(1)).toBe(false);
     await t.run.settled();
-    expect(t.relay).toEqual([{ type: "tabRemoved", tabId: 1, reason: "left_origin" }]);
+    expect(t.relay).toEqual([
+      { to: 1, type: "tabRemoved", tabId: 1, reason: "left_origin" },
+      { to: 2, type: "tabRemoved", tabId: 1, reason: "left_origin" },
+    ]);
   });
 
   test("a URL that commits off the shared sites: the command is refused and the tab is detached", async () => {
@@ -513,7 +583,10 @@ describe("a shared tab between two documents (its URL blank)", () => {
     expect(t.sent).toEqual([]);
     expect(t.run.attached.has(1)).toBe(false);
     await t.run.settled();
-    expect(t.relay).toEqual([{ type: "tabRemoved", tabId: 1, reason: "left_origin" }]);
+    expect(t.relay).toEqual([
+      { to: 1, type: "tabRemoved", tabId: 1, reason: "left_origin" },
+      { to: 2, type: "tabRemoved", tabId: 1, reason: "left_origin" },
+    ]);
   });
 
   test("the tab stays shared while blank only for BLANK_HOLD_MS, and only if it was shared and attached", () => {
@@ -714,5 +787,212 @@ describe("a system that is not reachable", () => {
     expect(steps).toMatch(/if \(closeTab\) \{[\s\S]{0,300}chrome\.tabs\.remove\(tabId\)/);
     expect(source("doLogon")).toContain('"unreachable"');
     expect(bg).toMatch(/if \(logonTabs\.has\(tabId\) && !source\.sessionId\) noteNavError\(tabId, method, params \|\| \{\}\);/);
+  });
+});
+
+describe("one copy of the server per tab (#314)", () => {
+  /** handleRequest with two copies connected (ports 1 and 2), a copy that left (3), and attaches that end when the test says. */
+  function copies() {
+    const calls: string[] = [];
+    const ends = new Map<number, (fail?: boolean) => void>();
+    const run = new Function(
+      "calls",
+      "ends",
+      `const A = { port: 1 }, B = { port: 2 }, gone = { port: 3 };
+       const conns = new Map([[1, A], [2, B]]);
+       const owners = new Map(), reserved = new Map(), attached = new Set();
+       async function attachFor(tabId, conn) {
+         calls.push("attach " + tabId + " for " + conn.port);
+         const failed = await new Promise((r) => ends.set(tabId, r));
+         if (failed) throw new Error("cannot attach to tab " + tabId);
+         attached.add(tabId);
+         return { tabId };
+       }
+       async function detachTab(tabId) { calls.push("detach " + tabId); attached.delete(tabId); owners.delete(tabId); }
+       async function resetSession(tabId) { calls.push("new session " + tabId); attached.delete(tabId); }
+       function reoffer(tabId, from) { calls.push("offered " + tabId + " by " + from.port); }
+       ${sources("rpcError", "requireTabId", "holderOf", "heldByOther", "handleRequest")}
+       return { A, B, gone, owners, reserved, attached, ask: (conn, m) => handleRequest(m, conn) };`,
+    )(calls, ends) as {
+      A: object;
+      B: object;
+      gone: object;
+      owners: Map<number, { port: number }>;
+      reserved: Map<number, { conn: object; until: number }>;
+      attached: Set<number>;
+      ask: (conn: object, m: Record<string, unknown>) => Promise<unknown>;
+    };
+    const end = async (tabId: number, fail = false) => {
+      while (!ends.has(tabId)) await flush();
+      const f = ends.get(tabId)!;
+      ends.delete(tabId);
+      f(fail);
+    };
+    return { calls, end, ...run };
+  }
+  const refusal = (p: Promise<unknown>) => p.then(
+    () => null,
+    (e: Error & { reason?: string; copy?: number }) => ({ message: e.message, reason: e.reason, copy: e.copy }),
+  );
+
+  test("a tab is claimed before its attach is awaited: a second copy's attach on its way is refused, and told which copy has it", async () => {
+    const c = copies();
+    const first = c.ask(c.A, { type: "attach", tabId: 5 });
+    const second = refusal(c.ask(c.B, { type: "attach", tabId: 5 }));
+    await c.end(5);
+    expect(await first).toEqual({ tab: { tabId: 5 } });
+    expect(await second).toEqual({ message: "tab 5 is not shared with this copy of sap-ui-automation: another copy (port 1) uses it. One copy drives a tab at a time.", reason: "other_copy", copy: 1 });
+    expect(c.calls).toEqual(["attach 5 for 1"]);
+    expect(c.owners.get(5)).toBe(c.A as { port: number });
+    // The same copy asking again gets the tab, as before.
+    const again = c.ask(c.A, { type: "attach", tabId: 5 });
+    await c.end(5);
+    expect(await again).toEqual({ tab: { tabId: 5 } });
+  });
+
+  test("only the copy that holds a tab lets it go; then the others are offered it", async () => {
+    const c = copies();
+    const first = c.ask(c.A, { type: "attach", tabId: 5 });
+    await c.end(5);
+    await first;
+    expect(await c.ask(c.B, { type: "detach", tabId: 5 })).toEqual({});
+    expect(c.calls).toEqual(["attach 5 for 1"]);
+    expect(await c.ask(c.A, { type: "detach", tabId: 5 })).toEqual({});
+    expect(c.calls).toEqual(["attach 5 for 1", "detach 5", "offered 5 by 1"]);
+    expect(c.owners.has(5)).toBe(false);
+  });
+
+  test("a tab a copy logged on in is its to take first, until its wait is over; a copy that left holds nothing", async () => {
+    const c = copies();
+    c.reserved.set(6, { conn: c.B, until: Date.now() + 60_000 });
+    expect((await refusal(c.ask(c.A, { type: "attach", tabId: 6 })))?.copy).toBe(2);
+    c.reserved.set(6, { conn: c.B, until: Date.now() - 1 });
+    const late = c.ask(c.A, { type: "attach", tabId: 6 });
+    await c.end(6);
+    expect(await late).toEqual({ tab: { tabId: 6 } });
+    // An owner that is no longer connected (its relay closed while its attach was on its way) holds nothing.
+    c.owners.set(7, c.gone as { port: number });
+    const taken = c.ask(c.A, { type: "attach", tabId: 7 });
+    await c.end(7);
+    expect(await taken).toEqual({ tab: { tabId: 7 } });
+    // A request of a copy that left is not run.
+    expect((await refusal(c.ask(c.gone, { type: "attach", tabId: 8 })))?.message).toBe("the server disconnected");
+  });
+
+  test("a tab still attached for a copy that left gets a debugger session of its own before another copy takes it (review)", async () => {
+    const c = copies();
+    // Copy 3 left while its tabs were let go one by one: tab 7 is still attached for it.
+    c.owners.set(7, c.gone as { port: number });
+    c.attached.add(7);
+    const taken = c.ask(c.A, { type: "attach", tabId: 7 });
+    await c.end(7);
+    expect(await taken).toEqual({ tab: { tabId: 7 } });
+    expect(c.calls).toEqual(["new session 7", "attach 7 for 1"]);
+  });
+
+  test("an attach that fails offers the tab again, to the copies refused meanwhile (review)", async () => {
+    const c = copies();
+    const first = refusal(c.ask(c.A, { type: "attach", tabId: 5 }));
+    expect((await refusal(c.ask(c.B, { type: "attach", tabId: 5 })))?.copy).toBe(1);
+    await c.end(5, true);
+    expect((await first)?.message).toBe("cannot attach to tab 5");
+    expect(c.owners.has(5)).toBe(false);
+    expect(c.calls).toEqual(["attach 5 for 1", "offered 5 by 1"]);
+  });
+
+  test("events go to the copy that holds the tab; tab announcements and settings to every copy", () => {
+    expect(source("forward")).toContain("sendTo(owners.get(tabId), msg);");
+    expect(source("dropChild")).toContain("sendTo(owners.get(tabId), msg);");
+    const onDetach = bg.slice(bg.indexOf("chrome.debugger.onDetach.addListener("), bg.indexOf("\n});\n", bg.indexOf("chrome.debugger.onDetach.addListener(")));
+    expect(onDetach).toContain('sendTo(owner, { type: "detached", tabId, reason });');
+    expect(source("recompute")).toContain("for (const c of conns.values()) {");
+    expect(source("sendSettings")).toContain("for (const c of conn ? [conn] : [...conns.values()]) sendTo(c, msg);");
+    // The answer to a request goes back on the socket it came on.
+    expect(source("onRelayMessage")).toContain("(result) => sendTo(conn, { id: m.id, result }),");
+  });
+});
+
+describe("who takes a tab after it was let go (#314 review)", () => {
+  test("a tab detached because it left the shared sites (or a logon page, a pause) goes back to its copy first; one let go does not", async () => {
+    const run = new Function(
+      "chrome",
+      `const A = { port: 1 };
+       const owners = new Map([[5, A], [6, A]]), reserved = new Map(), attached = new Set([5, 6]), attachedTargets = new Map();
+       function forgetTabState() {} function persistAttached() {}
+       ${source("detachTab")}
+       return { detachTab, reserved };`,
+    )({ debugger: { detach: async () => {} } }) as { detachTab: (id: number, release?: boolean) => Promise<boolean>; reserved: Map<number, { conn: { port: number }; until: number }> };
+    await run.detachTab(5);
+    await run.detachTab(6, true);
+    expect([...run.reserved].map(([t, r]) => [t, r.conn.port, r.until])).toEqual([[5, 1, Infinity]]);
+  });
+
+  test("a new tab opened from a tab a copy holds (an /o session, a popup) is that copy's first; any other new tab is anyone's", () => {
+    const run = new Function(
+      `const A = { port: 1 };
+       const conns = new Map([[1, A]]), owners = new Map([[5, A]]), reserved = new Map(), known = new Map([[5, {}]]);
+       ${sources("holderOf", "reserveForOpeners")}
+       reserveForOpeners(new Map([[5, { tabId: 5 }], [8, { tabId: 8, openerTabId: 5 }], [9, { tabId: 9, openerTabId: 4 }], [10, { tabId: 10 }]]));
+       return [...reserved].map(([t, r]) => [t, r.conn.port, r.until]);`,
+    )() as unknown[];
+    expect(run).toEqual([[8, 1, Infinity]]);
+  });
+
+  test("a reservation that ran out offers the tab to every copy again, unless someone holds it", () => {
+    const offered: unknown[] = [];
+    const run = new Function(
+      "offered",
+      `const A = { port: 1 };
+       const conns = new Map([[1, A]]), owners = new Map(), reserved = new Map();
+       function reoffer(tabId, from) { offered.push([tabId, from]); }
+       ${sources("holderOf", "endReservation")}
+       const r = { conn: A, until: 0 };
+       reserved.set(5, r);
+       endReservation(5, { conn: A, until: 0 }); // not this reservation any more: nothing
+       endReservation(5, r);
+       const r2 = { conn: A, until: 0 };
+       reserved.set(6, r2);
+       owners.set(6, A);
+       endReservation(6, r2);
+       return reserved.size;`,
+    )(offered) as number;
+    expect(run).toBe(0);
+    expect(offered).toEqual([[5, null]]);
+  });
+
+  test("another copy's note that no recording runs leaves the badge of the copy that records", () => {
+    const run = new Function(
+      `const A = { port: 1 }, B = { port: 2 };
+       const conns = new Map([[1, A], [2, B]]);
+       let recording = null, recordingConn = null;
+       function setRecording(r, conn = null) { recording = r; recordingConn = r ? conn : null; }
+       ${source("noteRecording")}
+       const seen = [];
+       noteRecording({ state: "on", name: "VA03" }, A); seen.push(recording?.name ?? null);
+       noteRecording(null, B); seen.push(recording?.name ?? null);
+       noteRecording(null, A); seen.push(recording?.name ?? null);
+       return seen;`,
+    )() as unknown[];
+    expect(run).toEqual(["VA03", "VA03", null]);
+  });
+
+  test("the side panel says what the copy working in the agent's tab may do; else never 'saves are off' while a copy may save", () => {
+    const run = new Function(
+      `const off = { agent: "Claude", policy: { write: "off" }, at: 3 }, on = { agent: "Codex", policy: { write: "on" }, at: 1 }, listed = { agent: "Cursor", policy: { write: "listed" }, at: 2 };
+       const A = { port: 1, panel: off }, B = { port: 2, panel: on }, C = { port: 3, panel: listed };
+       const conns = new Map([[1, A], [2, B], [3, C]]), owners = new Map([[5, A]]);
+       let agentTab = null, panelInfo = off;
+       ${consts("SAVES_RANK")}
+       ${source("shownInfo")}
+       const seen = [shownInfo().agent];
+       conns.delete(2);
+       seen.push(shownInfo().agent);
+       agentTab = { tabId: 5 };
+       seen.push(shownInfo().agent);
+       conns.clear();
+       seen.push(shownInfo().agent);
+       return seen;`,
+    )() as unknown[];
+    expect(run).toEqual(["Codex", "Cursor", "Claude", "Claude"]);
   });
 });

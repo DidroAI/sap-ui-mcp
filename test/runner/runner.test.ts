@@ -7,12 +7,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseTest } from "../../src/record/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../../src/runner/config.js";
 import { parseTestArgs, testCommand } from "../../src/runner/cli.js";
-import { htmlReport, junitReport, listLine, stackPlace } from "../../src/runner/reporters.js";
+import { failedAt, htmlReport, junitReport, listLine, stackPlace } from "../../src/runner/reporters.js";
 import { workflowOf, workflowRevisionPath } from "../../src/runner/workflow.js";
-import { runTests } from "../../src/runner/run.js";
+import { runTests, type TestResult } from "../../src/runner/run.js";
 import { withTestRegistry } from "../../src/runner/turn.js";
 import { SessionQueue } from "../../src/core/queue.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -350,6 +351,28 @@ describe("the place of a failure in its stack line", () => {
     expect(stackPlace("    at /tmp/x/o.sap.ts:5:60")).toBe("/tmp/x/o.sap.ts:5:60");
     expect(stackPlace("    at fn (native)")).toBeUndefined();
   });
+  // SAP-46 L: Node names a test file by its URL. On Windows "file:///C:/work/tests/va03.sap.ts" read as a path is
+  // "/C:/work/...", printed as "..\..\..\C:\work\tests\va03.sap.ts:8:3".
+  const failed = (file: string, ...frames: string[]) => ({ file, error: { message: "no", stack: ["Error: no", ...frames.map((f) => `    at ${f}`)].join("\n") } }) as unknown as TestResult;
+  test("Windows: a file URL is the file, relative to the project; on another drive, the whole path", () => {
+    const root = "C:\\work\\tests";
+    const at = (file: string, frame: string, rootDir = root) => failedAt(failed(file, "fn (file:///C:/work/tests/helpers.ts:1:1)", frame), rootDir, true);
+    expect(at("va03.sap.ts", "file:///C:/work/tests/va03.sap.ts:8:3")).toBe("va03.sap.ts:8:3");
+    expect(at("va03.sap.ts", "async <anonymous> (file:///c:/work/tests/va03.sap.ts:8:3)")).toBe("va03.sap.ts:8:3");
+    expect(at("sales/va03.sap.ts", "file:///C:/work/tests/sales/va03.sap.ts:8:3")).toBe("sales\\va03.sap.ts:8:3");
+    expect(at("my tests/va03.sap.ts", "file:///C:/work/tests/my%20tests/va03.sap.ts?sap-revision=1a2b:8:3")).toBe("my tests\\va03.sap.ts:8:3");
+    expect(at("D:/tests/va03.sap.ts", "file:///D:/tests/va03.sap.ts:8:3")).toBe("D:\\tests\\va03.sap.ts:8:3");
+    expect(at("va03.sap.ts", "file://server/share/t/va03.sap.ts:8:3", "\\\\server\\share\\t")).toBe("va03.sap.ts:8:3");
+    // Bun names it by its path.
+    expect(at("va03.sap.ts", "<anonymous> (C:\\work\\tests\\va03.sap.ts:8:3)")).toBe("va03.sap.ts:8:3");
+    expect(at("va03.sap.ts", "file:///C:/work/tests/other.sap.ts:8:3")).toBeUndefined();
+  });
+  test("this system: the URL Node gives a test file in a folder with a space", async () => {
+    const root = await tmp("sap-runner-place-");
+    const file = join(root, "my tests", "va03.sap.ts");
+    expect(failedAt(failed("my tests/va03.sap.ts", `<anonymous> (${pathToFileURL(file).href}:8:3)`), root)).toBe(`${join("my tests", "va03.sap.ts")}:8:3`);
+    expect(failedAt(failed("my tests/va03.sap.ts", `<anonymous> (${file}:8:3)`), root)).toBe(`${join("my tests", "va03.sap.ts")}:8:3`);
+  });
   test("a long line that names no place is read in linear time", () => {
     const t0 = performance.now();
     expect(stackPlace(`at ${"'".repeat(100_000)}`)).toBeUndefined();
@@ -608,12 +631,13 @@ describe("what test.use may set (review, 2026-11-24)", () => {
     delete process.env.SAP_WRITE;
     try {
       const dir = await project({
-        "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("saves", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
+        // The save first: after a PREPARED test no other test is run on its session.
+        "a.sap.ts": `${head}test("saves", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
       });
       const fake = new FakeSap();
       const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
-      expect(r.tests.map((t) => t.status)).toEqual(["prepared", "passed"]);
-      expect(r.tests[0]?.error?.message).toContain("writes are off");
+      expect(r.tests.map((t) => t.status)).toEqual(["passed", "prepared"]);
+      expect(r.tests[1]?.error?.message).toContain("writes are off");
       expect(fake.orders.size).toBe(2);
     } finally {
       if (saved === undefined) delete process.env.SAP_WRITE;
@@ -642,12 +666,16 @@ describe("the environment is a ceiling for the test command (2026-12-05)", () =>
       "sap.config.json": JSON.stringify({ use: { write: "on" }, projects: [{ name: "p", use: { write: "on" } }] }),
       "a.sap.ts": `${head}test.use({ write: "on" });\ntest("file", ${save});\ntest("per test", { use: { write: "on" } }, ${save});`,
     });
-    const fake = new FakeSap();
-    const { code, out } = await withEnv({ SAP_WRITE: "off" }, () => cli(dir, [], fake));
-    expect(code).toBe(1);
-    expect(out.match(/writes are off/g)?.length).toBe(2);
-    expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
-    expect(fake.orders.size).toBe(new FakeSap().orders.size);
+    // One run each: after a PREPARED test no other test is run on its session.
+    for (const which of ["file", "per test"]) {
+      const fake = new FakeSap();
+      const { code, out } = await withEnv({ SAP_WRITE: "off" }, () => cli(dir, ["--grep", `^${which}$`], fake));
+      expect(code).toBe(1);
+      expect(out).toContain(`${which}  PREPARED (not passed)`);
+      expect(out.match(/writes are off/g)?.length).toBe(1);
+      expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+      expect(fake.orders.size).toBe(new FakeSap().orders.size);
+    }
   });
 
   test("SAP_BLOCK_TCODES stays blocked when a test sets its own blockTcodes", async () => {

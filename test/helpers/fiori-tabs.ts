@@ -58,8 +58,10 @@ export class Box extends FakeEl {
 /**
  * One launchpad tab on a fake page: the driver's in-page functions run on `controls` (fiori-fixtures), the launchpad's
  * own reads are answered. `timeout`: Playwright's click never lands. `popups`: the dialogs open (sap.m.InstanceManager).
+ * `click`: what the page does when a click lands on a control (its id, and the element clicked); `controls` and
+ * `popups` are read anew on every call, so it may change them (a dialog that opens).
  */
-export function launchpadWorld(controls: FakeControl[], o: { timeout?: boolean; popups?: FakeControl[]; url?: string; client?: string; apps?: unknown } = {}) {
+export function launchpadWorld(controls: FakeControl[], o: { timeout?: boolean; popups?: FakeControl[]; url?: string; client?: string; apps?: unknown; click?: (id: string, el: FakeEl | undefined) => void } = {}) {
   const ran: { fn: string; arg?: unknown }[] = [];
   const clicked: string[] = [];
   const opened: string[] = [];
@@ -106,6 +108,7 @@ export function launchpadWorld(controls: FakeControl[], o: { timeout?: boolean; 
     let id = el?.getAttribute("data-sap-ui") ?? undefined;
     for (let e = el?.parentElement; !id && e; e = e.parentElement) id = e.getAttribute("data-sap-ui") ?? undefined;
     clicked.push(id ?? el?.id ?? "?");
+    o.click?.(id ?? el?.id ?? "?", el);
   };
   const locator = {
     first: () => locator,

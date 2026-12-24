@@ -27,6 +27,7 @@ that fits `surface` and `system`.
 | `system` | string | any | `"DEV"` or `"DEV/100"`: the first session of that system, and client |
 | `session` | string | the first that fits | any reference `sap_sessions` accepts: a list number, an id, a transaction, part of a title. It must also fit `surface` and `system` |
 | `write` | `"on"` or `"off"` | `SAP_WRITE`, else `"on"` | actions that may write: run (`on`) or throw `Refused` (`off`). Under `SAP_WRITE=off` in the process environment they are refused whatever `write` or `env` says |
+| `writeSystems` | string[] | `SAP_WRITE_SYSTEMS` | with `write` `"on"`, the only systems writes run on (`"SBX"`, `"SBX/100"`, `"origin:https://host"`); on any other, and on one whose system is not known, they throw `Refused` as with `"off"`. Must be within `SAP_WRITE_SYSTEMS` when the process environment sets it, and within `allowSystems`. An empty list sets no limit of its own (the environment's still applies) |
 | `allowTcodes` | string[] | `SAP_ALLOW_TCODES` | the only transactions the script may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | string[] | `SAP_BLOCK_TCODES` | transactions the script may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`, or a launchpad that names none, `"origin:https://host"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set (an origin entry only if it names the same origin) |
@@ -57,7 +58,8 @@ never moves to another one by itself. You do not construct it yourself.
 | `inFlight` | `string \| undefined` | the action sent to SAP and not answered yet, as code. A timeout cannot stop it |
 | `timeout` | number | the default timeout of `expect` and `waitFor` (the `timeout` option) |
 | `sessionId` | string | the id of the session it works on |
-| `policy` | `Policy` | the guard's settings in force: `write`, `allowSystems`, `allowTcodes`, `blockTcodes`, `allowLogoff` |
+| `policy` | `Policy` | the guard's settings in force: `write`, `writeSystems`, `allowSystems`, `allowTcodes`, `blockTcodes`, `allowLogoff` |
+| `writes` | `"on"` or `"off"` | the write setting on the session as last refreshed: `write`, and `"off"` on a system `writeSystems` leaves out |
 | `registry` | `Registry` | the session registry it runs over, the same as the MCP server's |
 | `info` | `SessionInfo` | the session as last refreshed: surface, system, client, user, transaction, title |
 | `traceFile` | `string \| undefined` | the trace file, while one is being written |
@@ -69,9 +71,17 @@ never moves to another one by itself. You do not construct it yourself.
 The locators (`field`, `control`, `grid`, `status`, `button`) hold no screen: they read it
 fresh each time they are used, so they stay valid across actions.
 
-On native Fiori pages `screen()` has no `controls` or `windows` today, so `field`, `control`,
-`button` and `popup` find nothing there; that is in progress for 1.0. A Web GUI app inside the
-launchpad reads as Web GUI.
+On native Fiori pages (preview: unit-tested, not run live) `screen()` holds the controls in view;
+one that is scrolled away is not on the screen. Name a control by its id as `look()` shows it. A
+filter's value is its tokens ("=7000"), a display field's value the text shown. `popup()` is the
+dialog or popover in front. `status()` is a toast, or with type E an error dialog or a field in
+error. A Web GUI app inside the launchpad reads as Web GUI.
+
+A control whose data has not come yet (on an object page, a field of a section the page has not
+loaded) is on the screen with `loaded: false` and no value, never `""`. A reader of its value
+(`value()`, `editable()`, `cell`, `rowCount`, a row, a button's label, `popup()`) reads again
+until it has come, up to `timeout`, then throws an `Error` that says what to do (often: select
+its section). An `expect` matcher on it does not pass, negated or not, except `toBeVisible`.
 
 | Member | Returns | Does |
 | --- | --- | --- |
@@ -79,7 +89,7 @@ launchpad reads as Web GUI.
 | `screen()` | `Promise<ParsedScreen>` | the screen parsed, once it has settled: `transaction`, `program`, `screen`, `title`, `status`, `windows`, `controls`, `text` |
 | `screenshot()` | `Promise<Buffer>` | a PNG of the session's window or tab |
 | `at(place)` | `Promise<boolean>` | is the session on this screen now? `"SAPMV45A/4001"` (program and screen number; leading zeros do not count) or `{ program?, screen?, transaction? }`. Only the parts given are compared. Reads once, never waits |
-| `popup()` | `Promise<{ title, text } \| undefined>` | the popup in front, with its title and text |
+| `popup()` | `Promise<{ title, text } \| undefined>` | the popup in front, with its title and text. Throws when what it shows has not loaded by `timeout` |
 | `waitFor(f, timeout?)` | `Promise<ParsedScreen>` | re-reads the screen every 200 ms until `f(screen)` is true. Throws an `Error` that names the screen when it is not true within `timeout` ms (default: `sap.timeout`) |
 | `field(id)` | `ControlLocator` | a field, checkbox, dropdown or button by its id. Short ids work: `"VBAK-VBELN"`, `"ctxtVBAK-VBELN"`, `"btn[8]"` ([Ids and handles](../concepts/ids.md)) |
 | `control(id)` | `ControlLocator` | the same as `field`, for controls that are not fields |
@@ -162,10 +172,10 @@ exact id, else as the same field elsewhere on the screen (the lookup a replay us
 | `id` | string | the id it was given |
 | `toString()` | string | `control <id>`, as error messages name it |
 | `on(screen)` | `ControlState` | the control on a parsed screen, without reading SAP |
-| `state()` | `Promise<ControlState>` | reads the screen: `{ found, id, type?, label?, value?, editable?, rest? }`. `found` is false when the control is not on the screen; `editable` is missing when the view does not say |
-| `value()` | `Promise<string>` | a field's text, `"true"` or `"false"` for a checkbox, a button's text. Throws an `Error` when the control is not on the screen |
+| `state()` | `Promise<ControlState>` | reads the screen: `{ found, id, type?, label?, value?, editable?, loaded?, rest? }`. `found` is false when the control is not on the screen; `editable` is missing when the view does not say; `loaded` is `false` when its data has not come, and `value` and `editable` are then missing |
+| `value()` | `Promise<string>` | a field's text, `"true"` or `"false"` for a checkbox, a button's text. Throws an `Error` when the control is not on the screen, or when its value has not loaded by `sap.timeout` |
 | `exists()` | `Promise<boolean>` | is the control on the screen? Asks as `sap.asks` does |
-| `editable()` | `Promise<boolean>` | `true` only when the view says the control takes input |
+| `editable()` | `Promise<boolean>` | `true` only when the view says the control takes input. Throws when its data has not loaded by `sap.timeout` |
 | `set(value)` | `Promise<string>` | `sap.set(id, value)` |
 | `press()` | `Promise<string>` | `sap.press(id)` |
 | `select()` | `Promise<string>` | `sap.select(id)` |
@@ -183,11 +193,11 @@ counted from 0.
 | `sap` | `Sap` | the session it reads |
 | `id` | string | the id it was given |
 | `toString()` | string | `grid <id>` |
-| `state(range?)` | `Promise<GridState>` | the rows on screen, or rows `from` to `to` (the control is scrolled there): `{ found, id, columns, titles, total?, rows, text }`, each row `{ n, cells, text }`. A missing control (`ActionError` starting with `No control `) returns `found: false`; other errors (`Drift`, a closed session) are rethrown |
-| `rowCount()` | `Promise<number \| undefined>` | the number of rows the control says it has; undefined when it does not say |
-| `cell(row, col)` | `Promise<string>` | one cell's text, by row and column id or title. A row not on screen is scrolled to. Throws an `Error` for a row or column it does not have; the message lists the columns |
+| `state(range?)` | `Promise<GridState>` | the rows on screen, or rows `from` to `to` (the control is scrolled there): `{ found, id, columns, titles, total?, rows, text, loaded? }`, each row `{ n, cells, text }`. `loaded` is `false` when a Fiori table's rows have not come yet; `rows` and `total` are then empty. A missing control (`ActionError` starting with `No control `) returns `found: false`; other errors (`Drift`, a closed session) are rethrown |
+| `rowCount()` | `Promise<number \| undefined>` | the number of rows the control says it has; undefined when it does not say. Throws when its rows have not loaded by `sap.timeout` |
+| `cell(row, col)` | `Promise<string>` | one cell's text, by row and column id or title. A row not on screen is scrolled to. Throws an `Error` for a row or column it does not have (the message lists the columns), or when its rows have not loaded by `sap.timeout` |
 | `row(key)` | `RowLocator` | the row whose cells are these ([below](#rowlocator)): `sap.grid(id).row({ VBELN: "4711" })` |
-| `where(key)` | `Promise<RowsFound>` | the numbers of every row with these cells: `{ found, rows, read, total?, complete }`; `complete` is `false` when not every row could be read |
+| `where(key)` | `Promise<RowsFound>` | the numbers of every row with these cells: `{ found, rows, read, total?, complete, loaded? }`; `complete` is `false` when not every row could be read, `loaded` is `false` when the rows had not come by `sap.timeout` |
 | `selectRow(row)` | `Promise<string>` | selects a row |
 | `double(row, col)` | `Promise<string>` | double-clicks a cell; on most reports it opens the document behind it |
 | `setCell(row, col, value)` | `Promise<string>` | types into a cell of a grid that takes input |
@@ -213,7 +223,7 @@ what was typed before.
 | `key` | object | the cells it was given |
 | `toString()` | string | `row VBELN=4711 of grid <id>` |
 | `index()` | `Promise<number>` | the row's number now |
-| `count()` | `Promise<number>` | how many of the rows read have these cells |
+| `count()` | `Promise<number>` | how many of the rows read have these cells. Throws when the rows have not loaded by `sap.timeout` |
 | `cell(col)` | `Promise<string>` | one cell of the row |
 | `select()` | `Promise<string>` | selects the row |
 | `double(col)` | `Promise<string>` | double-clicks one of its cells |
@@ -247,8 +257,8 @@ either one in any case: in the popup in front first, then anywhere.
 | `sap` | `Sap` | the session it reads |
 | `label` | string | the label it was given |
 | `toString()` | string | `button "<label>"` |
-| `find(screen)` | `Control` | the button on a parsed screen. Throws an `Error` when no button has the label (the message lists the buttons) or several do (use `sap.press` with one of the ids it names) |
-| `exists()` | `Promise<boolean>` | is exactly one such button found? Asks as `sap.asks` does |
+| `find(screen)` | `Control` | the button on a parsed screen. Throws an `Error` when no button has the label (the message lists the buttons) or several do (use `sap.press` with one of the ids it names), or when none has it and a button's label has not loaded |
+| `exists()` | `Promise<boolean>` | is exactly one such button found? Asks as `sap.asks` does. When none is and a button's label has not loaded, reads again up to `sap.timeout`, then throws |
 | `press()` | `Promise<string>` | finds the button on the screen now and presses it, through the guard like any action |
 
 ## expect
@@ -286,8 +296,10 @@ of it for the `toContain...` ones.
 | `toBeChecked()` | the checkbox is ticked |
 | `toHaveLabel(text)` | the label is `text` |
 
-Each needs the control on the screen to pass, so a negated one passes when the control is
-gone.
+Each needs the control on the screen to pass, negated or not: `.not.toBeChecked()` fails
+while the box is gone, as a replay does. Only `.not.toBeVisible()` passes when the control is
+gone. On a control whose data has not come (`loaded: false`), none passes, negated or not,
+except `toBeVisible`; the error says so.
 
 ### Status bar: `expect(sap.status())`
 
@@ -308,6 +320,9 @@ gone.
 | `toHaveRowCount(n)` | the control says it has `n` rows; when it does not say, `n` rows were read |
 | `toContainText(text, { rows? })` | a row read contains `text`. With `rows: { from, to }`, those rows are read |
 | `toBeVisible()` | the control is on the screen |
+
+On a Fiori table whose rows have not come (`loaded: false`), none passes, negated or not,
+except `toBeVisible`.
 
 ### Session: `expect(sap)`
 
@@ -480,7 +495,7 @@ A `Drift` names where and what:
 | `callOf(action, on?)` | the same expression without `await` and `;` |
 | `draftTest({ name, lines, from? })` | a whole `*.sap.ts` file with one test made of these lines. `from` is where it imports from, default `"sap-ui-automation/test"` |
 | `bareLabel(label)` | a button's label without the key SAP shows after it: `"Continue (Enter)"` → `"Continue"` |
-| `findButton(screen, label)` | the lookup `sap.button` uses: `{ control }`, `{ several }`, or `{}` when none |
+| `findButton(screen, label)` | the lookup `sap.button` uses: `{ control }`, `{ several }`, `{ unloaded }` when none has the label and these buttons have not loaded theirs (whether it is there is not known yet), or `{}` when none |
 | `parseGrid(text, id)` | reads the text of one control, as `look({ id })` gives it, into a `GridState` |
 | `Verifier` | the class of `sap.lock`: `result` (the summary so far), `finish(passed)`, `settle()`, `key`, `mode` |
 | `LOCK_FORMAT` | `"sap-gui-lock/1"`, the format of lock files |

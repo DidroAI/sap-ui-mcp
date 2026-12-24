@@ -13,7 +13,8 @@ import { renderTraceHtml, type TraceFailure } from "../trace/html.js";
 import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseTest } from "../record/format.js";
 import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
@@ -38,6 +39,15 @@ const MARK: Record<Status, string> = { passed: "✓", flaky: "✓", failed: "✘
 const secs = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 const name = (r: TestResult) => [r.project && `[${r.project}]`, r.file, ...r.titlePath].filter(Boolean).join(" › ");
 
+/**
+ * What a report says of a PREPARED test in place of the guard's refusal, whose hand-over (leave without saving, /n) is
+ * for an agent at the screen: here the screen stays for the person to save.
+ */
+export const preparedText = (t: Pick<TestResult, "prepared">): string => `PREPARED: writes are off, so the write was not sent; the session stays on its screen. Left to the person: ${t.prepared ?? "the write"}.`;
+
+/** Was the test not run because a PREPARED test before it left its screen for the person (its chain's, or its session's)? */
+const heldBack = (t: TestResult): boolean => t.status === "skipped" && / is PREPARED\b/.test(t.reason ?? "");
+
 export function listLine(r: TestResult): string {
   return `  ${MARK[r.status]} ${name(r)}${r.status === "skipped" ? "" : ` (${secs(r.ms)})`}${r.status === "flaky" ? ` flaky, passed on retry ${r.attempts.length - 1}` : ""}${r.status === "prepared" ? ` PREPARED: stopped before a write (writes off); left to the person: ${r.prepared}` : ""}${r.reason ? ` (${r.reason})` : ""}${lockNote(r)}`;
 }
@@ -57,51 +67,84 @@ export function driftLines(r: TestResult): string[] {
   return [`drift: step ${d.step ? `"${d.step}"` : "(outside any sap.step)"}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1} ${d.code} (${d.phase})`, `lock: ${d.lock}`];
 }
 
-/** The line of the stack that is in the test's file, if any: where it failed. */
-export function failedAt(r: TestResult, rootDir: string): string | undefined {
-  const file = r.file.split("/").join(sep);
-  const line = r.error?.stack?.split("\n").find((l) => l.includes(file));
-  const at = line === undefined ? undefined : stackPlace(line);
-  if (!at) return undefined;
-  const rel = relative(rootDir, at);
-  if (!rel.startsWith("..")) return rel;
-  // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
-  // or a short name (Windows: RUNNER~1); the native realpath resolves both.
-  try {
-    const real = relative(realpathSync.native(rootDir), at);
-    return real.startsWith("..") ? rel : real;
-  } catch {
-    return rel;
+const WINDOWS = process.platform === "win32";
+
+/**
+ * The line of the stack that is in the test's file, if any: where it failed, relative to `rootDir`, or the whole path
+ * on another drive. `windows`: read the paths as Windows'.
+ */
+export function failedAt(r: TestResult, rootDir: string, windows = WINDOWS): string | undefined {
+  const p = windows ? win32 : posix;
+  const file = p.normalize(r.file);
+  const whole = p.resolve(rootDir, file);
+  // Windows' paths: either case, and "/" or "\".
+  const same = windows ? (a: string, b: string) => a.toLowerCase() === b.toLowerCase() : (a: string, b: string) => a === b;
+  for (const line of r.error?.stack?.split("\n") ?? []) {
+    const place = placeOf(line, windows);
+    if (!place) continue;
+    const path = p.normalize(place.path);
+    if (!same(path, whole) && !same(path.slice(-file.length - 1), p.sep + file)) continue;
+    const rel = p.relative(rootDir, path);
+    if (!rel.startsWith("..")) return rel + place.at;
+    // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
+    // or a short name (Windows: RUNNER~1); the native realpath resolves both.
+    try {
+      const real = p.relative(realpathSync.native(rootDir), path);
+      return (real.startsWith("..") ? rel : real) + place.at;
+    } catch {
+      return rel + place.at;
+    }
   }
+  return undefined;
 }
 
 /**
- * "    at fn (file:///x/a.sap.ts:5:60)" or "    at /x/a.sap.ts:5:60" -> "/x/a.sap.ts:5:60".
- * Cut with lastIndexOf, not one regex over the line: that is slow on a long line that does not end in a place.
+ * "    at fn (file:///x/a.sap.ts:5:60)" or "    at /x/a.sap.ts:5:60" -> "/x/a.sap.ts:5:60". A file URL (Node names ES
+ * modules by theirs) becomes a path, of Windows with `windows`: "file:///C:/my%20x/a.sap.ts?q" -> "C:\my x\a.sap.ts".
  */
-export function stackPlace(line: string): string | undefined {
+export function stackPlace(line: string, windows = WINDOWS): string | undefined {
+  const place = placeOf(line, windows);
+  return place && place.path + place.at;
+}
+
+/** Cut with lastIndexOf, not one regex over the line: that is slow on a long line that does not end in a place. */
+function placeOf(line: string, windows: boolean): { path: string; at: string } | undefined {
   const t = line.trim().replace(/\)$/, "");
-  const place = t
-    .slice(t.lastIndexOf("(") + 1)
-    .replace(/^at /, "")
-    .replace(/^file:\/\//, "");
-  return /:\d+:\d+$/.test(place) ? place : undefined;
+  const place = t.slice(t.lastIndexOf("(") + 1).replace(/^at /, "");
+  const at = /:\d+:\d+$/.exec(place);
+  if (!at) return undefined;
+  const path = place.slice(0, at.index);
+  return { path: path.startsWith("file://") ? fromFileUrl(path, windows) : path, at: at[0] };
+}
+
+function fromFileUrl(href: string, windows: boolean): string {
+  try {
+    const url = new URL(href);
+    url.search = "";
+    url.hash = "";
+    return fileURLToPath(url, { windows });
+  } catch {
+    // Not a path on this system ("file:///tmp/x" on Windows): as written.
+    return href.slice("file://".length);
+  }
 }
 
 /** The failures, numbered, then the counts. */
 export function listSummary(run: RunResult): string {
   const out: string[] = [];
-  // A PREPARED test is listed too, with the guard's words: not a pass, and the person has a write to do.
+  // A PREPARED test is listed too: not a pass, and the person has a write to do on the screen it left.
   const failed = run.tests.filter((t) => t.status === "failed" || t.status === "prepared");
   failed.forEach((t, i) => {
     out.push("", `  ${i + 1}) ${name(t)}${t.status === "prepared" ? "  PREPARED (not passed)" : ""}`, "");
-    out.push(...(t.error?.message ?? "failed").split("\n").map((l) => `     ${l}`));
+    out.push(...(t.status === "prepared" ? preparedText(t) : (t.error?.message ?? "failed")).split("\n").map((l) => `     ${l}`));
     const at = failedAt(t, run.config.rootDir);
     if (at) out.push(`     at ${at}`);
     for (const l of driftLines(t)) out.push(`     ${l}`);
     if (t.trace) out.push(`     trace: ${relative(process.cwd(), t.trace) || t.trace}`);
     if (t.errorContext) out.push(`     error context: ${relative(process.cwd(), t.errorContext) || t.errorContext}`);
   });
+  const held = run.tests.filter(heldBack);
+  if (held.length) out.push("", `  Not run after a PREPARED test, its screen left for the person: ${held.map(name).join("; ")}`);
   const s = run.stats;
   const counts = [s.passed && `${s.passed} passed`, s.failed && `${s.failed} failed`, s.prepared && `${s.prepared} prepared (not passed)`, s.flaky && `${s.flaky} flaky`, s.skipped && `${s.skipped} skipped`].filter(Boolean);
   out.push("", `  ${counts.join(", ") || "no tests"} (${secs(run.ms)})`);
@@ -123,7 +166,7 @@ export function junitReport(run: RunResult, untilWrite = run.ok && run.stats.pre
       if (t.status === "skipped") return `${head}><skipped${t.reason ? ` message="${xml(t.reason)}"` : ""}/></testcase>`;
       if (t.status === "prepared") {
         const why = `PREPARED: stopped before a write (writes off), not sent. Left to the person: ${t.prepared ?? "the write"}`;
-        return untilWrite ? `${head}><skipped message="${xml(why)}"/>${traceOut}</testcase>` : `${head}><failure type="prepared" message="${xml(why)}">${xml(t.error?.message ?? why)}</failure>${traceOut}</testcase>`;
+        return untilWrite ? `${head}><skipped message="${xml(why)}"/>${traceOut}</testcase>` : `${head}><failure type="prepared" message="${xml(why)}">${xml(preparedText(t))}</failure>${traceOut}</testcase>`;
       }
       if (t.status === "failed") return `${head}><failure message="${xml(t.error?.message.split("\n")[0] ?? "failed")}">${xml(t.error?.stack ?? t.error?.message ?? "")}</failure>${traceOut}</testcase>`;
       if (t.status === "flaky") return `${head}><system-out>${xml(`flaky: passed on retry ${t.attempts.length - 1}; first error: ${t.attempts[0]?.error?.message ?? ""}${t.trace ? `\ntrace: ${t.trace}` : ""}`)}</system-out></testcase>`;
@@ -160,7 +203,7 @@ export const defaultTraceHtml: TraceHtml = async (tracePath, failure) => {
 /** What a test's trace page shows of its failure: the error and the drift, as plain text. */
 export function traceFailure(t: TestResult): TraceFailure | undefined {
   if (!t.error || (t.status !== "failed" && t.status !== "prepared")) return undefined;
-  return { status: t.status, text: [t.error.message, ...driftLines(t)].join("\n"), ...(t.errorContext ? { errorContext: t.errorContext } : {}) };
+  return { status: t.status, text: [t.status === "prepared" ? preparedText(t) : t.error.message, ...driftLines(t)].join("\n"), ...(t.errorContext ? { errorContext: t.errorContext } : {}) };
 }
 
 /** One page: counts, then a row per test with status, duration, error and trace link. `links` maps a trace to the page to link. */
@@ -168,7 +211,7 @@ export function htmlReport(run: RunResult, at: string, links: Map<string, string
   const href = (p: string) => relative(dirname(at), p).split(sep).map(encodeURIComponent).join("/");
   const rows = run.tests.map((t) => {
     const link = t.trace ? (links.get(t.trace) ?? t.trace) : undefined;
-    const error = t.error ? `<pre>${html([t.error.message, ...driftLines(t)].join("\n"))}</pre>` : t.status === "flaky" ? `<pre class="flaky">${html(`passed on retry ${t.attempts.length - 1}; first: ${t.attempts[0]?.error?.message ?? ""}`)}</pre>` : t.reason ? `<div class="f">${html(t.reason)}</div>` : "";
+    const error = t.error ? `<pre>${html([t.status === "prepared" ? preparedText(t) : t.error.message, ...driftLines(t)].join("\n"))}</pre>` : t.status === "flaky" ? `<pre class="flaky">${html(`passed on retry ${t.attempts.length - 1}; first: ${t.attempts[0]?.error?.message ?? ""}`)}</pre>` : t.reason ? `<div class="f">${html(t.reason)}</div>` : "";
     const ctx = t.errorContext ? ` <a href="${html(href(t.errorContext))}">error context</a>` : "";
     return `<tr class="${t.status}"><td class="st">${MARK[t.status]} ${t.status}</td><td><div class="t">${html(t.titlePath.join(" › ") || t.title)}</div><div class="f">${html([t.project && `[${t.project}]`, t.file].filter(Boolean).join(" "))}</div>${error}</td><td class="ms">${secs(t.ms)}</td><td>${link ? `<a href="${html(href(link))}">trace</a>` : ""}${ctx}</td></tr>`;
   });

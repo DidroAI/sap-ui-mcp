@@ -31,7 +31,7 @@ import { MAX_REPAIR_ACTIONS, type Repair, repairRefusal, runRepairActions } from
 import { popupOf } from "../record/replay.js";
 import { locate, type ParsedScreen, refOf } from "../record/screen.js";
 import { codeOf } from "./code.js";
-import { identity, type LockAction, type LockRef, type LockRepair, type LockStep, type LockTest, newError, readLock, refText, sameLanding, samePath, writeLockEntry } from "./lock.js";
+import { identity, type LockAction, type LockRef, type LockRepair, type LockStep, type LockTest, newError, readLock, refText, sameIdentity, sameLanding, samePath, writeLockEntry } from "./lock.js";
 
 /**
  * verify  compare each action with the lock; a passing run adds what the lock does not have yet (default);
@@ -375,7 +375,7 @@ export class Verifier {
     if (this.active && !occ.unverified) {
       cands = occ.cands.filter((p) => {
         const e = paths[p]?.[index];
-        return !!e && identity(e.action) === id;
+        return !!e && sameIdentity(identity(e.action), id);
       });
       if (!cands.length) occ.unverified = true;
     }
@@ -483,7 +483,7 @@ export class Verifier {
     let now = phase;
     const fits = (place: LockRepair["place"]) => (now === "act" ? place !== "after" : place === "after");
     for (const o of ctx.occ.lockStep?.repairs ?? []) {
-      if (o.index !== ctx.index || o.on !== ctx.id || !fits(o.place)) continue;
+      if (o.index !== ctx.index || !sameIdentity(o.on, ctx.id) || !fits(o.place)) continue;
       const r = await this.tryRepair(ctx, now, { why: o.why, actions: o.actions, place: o.place }, host);
       if (r.ok) {
         this.summary.repairs.push({ step: ctx.occ.name, ordinal: ctx.occ.ordinal, actionIndex: ctx.index, place: o.place, why: o.why, by: "lock", did: r.did });
@@ -578,7 +578,7 @@ export class Verifier {
     let did: string[];
     try {
       const screen = await host.screen();
-      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous, host.writes?.());
+      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous, host.writes ? () => host.writes?.() ?? "off" : undefined);
       did = run.did;
     } catch (e) {
       return no(`${(e as Error).name === "RepairRefused" ? "refused: " : ""}${(e as Error).message.split("\n")[0]}`);

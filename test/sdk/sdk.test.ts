@@ -21,9 +21,17 @@ describe("connect", () => {
     bunExpect(sap.info.system).toBe("ABA");
     await sap.close();
   });
+  test('a session that names none ("", "active", "*") connects as when left out, to the session that fits', async () => {
+    for (const session of ["", "active", "*"]) {
+      const sap = await connect({ surfaces: [new FakeSap("webgui", "ABA")], session, system: "ABA" });
+      bunExpect(sap.info.system).toBe("ABA");
+      await sap.close();
+    }
+    await bunExpect(connect({ surfaces: [new FakeSap("webgui", "ABA")], session: "active", system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD/);
+  });
   test("says what is open when nothing fits", async () => {
     const fake = new FakeSap("webgui", "ABA");
-    await bunExpect(connect({ surfaces: [fake], session: "" })).rejects.toThrow('session ""');
+    await bunExpect(connect({ surfaces: [fake], session: "chrome:9" })).rejects.toThrow('session "chrome:9"');
     await bunExpect(connect({ surfaces: [fake], system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD\. Open now: webgui ABA\/800/);
   });
 });
@@ -138,6 +146,26 @@ describe("acting and asserting", () => {
     bunExpect(sap.code()).toEqual(['await sap.okcode("/nZA03");', 'await sap.set("ctxtZORD-VBELN", "5000");', "await sap.key(0);"]);
     bunExpect(sap.history.every((h) => h.ms >= 0)).toBe(true);
     await sap.close();
+  });
+  test("a negated matcher on a control that is not on the screen fails; only .not.toBeVisible passes then", async () => {
+    const { FakeSurface } = await import("../helpers/fakes.js");
+    const view = (box: string) => ["TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001", 'WINDOW wnd[0]  "Display Standard Order 4711: Overview"', 'wnd[0]/usr/txtVBAK-VBELN  field  Standard Order = "4711"  (read-only)', box, "wnd[0]/sbar  status  S: ok"].filter(Boolean).join("\n");
+    const surface = new FakeSurface("sapgui");
+    const s = surface.add({ id: "s1", system: "DEM", client: "100", transaction: "VA03" }, { fullView: view(""), view: view("") });
+    const sap = await connect({ surfaces: [surface], ...quick });
+    const box = "wnd[0]/usr/chkVBAK-AUTLF";
+    try {
+      await bunExpect(expect(sap.field(box)).not.toBeChecked()).rejects.toThrow(`expect(control ${box}).not.toBeChecked(): it is not on the screen`);
+      for (const negated of [() => expect(sap.field(box)).not.toHaveValue("x"), () => expect(sap.field(box)).not.toContainValue("x"), () => expect(sap.field(box)).not.toBeEmpty(), () => expect(sap.field(box)).not.toBeEditable(), () => expect(sap.field(box)).not.toBeReadOnly(), () => expect(sap.field(box)).not.toHaveLabel("x")])
+        await bunExpect(negated()).rejects.toThrow("it is not on the screen");
+      await expect(sap.field(box)).not.toBeVisible();
+      // On the screen and unticked: it passes.
+      Object.assign(s, { fullView: view(`${box}  checkbox  [ ] Complete dlv.  (edit)`), view: view(`${box}  checkbox  [ ] Complete dlv.  (edit)`) });
+      await expect(sap.field(box)).not.toBeChecked();
+      await expect(sap.field(box)).not.toHaveValue("true");
+    } finally {
+      await sap.close();
+    }
   });
   test("a regex with /g or /y gives the same answer on every reading (review P2)", async () => {
     const sap = await connect({ surfaces: [new FakeSap()], ...quick });
@@ -338,6 +366,16 @@ describe("table controls", () => {
     const g = parseGrid(text, "tbl");
     bunExpect(g.columns).toEqual(["VBAP-POSNR", "RV45A-MABNR", "VBAP-ARKTX", "VBAPD-EPMEH", "TPRIT-BEZEI"]);
     bunExpect(g.rows[0]?.cells).toEqual(["10", "PUMP-01", "Synthetic pump", "true", "Standard item"]);
+  });
+
+  test("a Fiori table's columns hidden for width are no titles of its head, with a row count or without one", () => {
+    // Review of #325: "(hidden for width: ...)" was read as part of the last column's title when no count came before it.
+    const bare = parseGrid('Table #table columns: Business Partner | City (hidden for width: Role; sap_look {"id":"table","rows":"0-0"} reads their cells)\n  row 0 #r0: 1000 | Berlin', "table");
+    bunExpect(bare.titles).toEqual(["Business Partner", "City"]);
+    bunExpect(bare.rows[0]?.cells).toEqual(["1000", "Berlin"]);
+    const counted = parseGrid("Table #table columns: Business Partner | City (2 rows, 2 loaded) (hidden for width: Role (main))", "table");
+    bunExpect(counted.titles).toEqual(["Business Partner", "City"]);
+    bunExpect(counted.total).toBe(2);
   });
 
   test("long adversarial lines are read in linear time", () => {

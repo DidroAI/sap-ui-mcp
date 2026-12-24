@@ -10,7 +10,7 @@ import { assessDiag } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
+import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { holdingDebugger, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
 import { screen } from "./fixtures.js";
 
@@ -157,6 +157,40 @@ describe("ABAP Debugger", () => {
     finish({ done: true });
     expect(await acting).toBe("key 0");
     expect(main.aborted()).toBeUndefined();
+  });
+
+  test("a watch that ran out of time while SAP GUI showed its scripting notice goes quiet; the step goes on", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : new Promise((r) => (finish = r))));
+    // A new watch host would attach again: SAP GUI asks the person on each attach where the system forces its notice.
+    const side = host(async () => {
+      throw new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "SAP GUI Security", text: "Allow scripting access to this connection?" }], true);
+    });
+    const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
+    const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    const acting = driver.act({ do: "key", key: 0 });
+    for (const end = Date.now() + 2_000; side.asked.length < 1 && Date.now() < end; ) await Bun.sleep(5);
+    await Bun.sleep(100);
+    expect(side.asked).toEqual(["sessions"]);
+    finish({ done: true });
+    expect(await acting).toBe("key 0");
+    expect(main.aborted()).toBeUndefined();
+  });
+
+  test("a watch whose read failed otherwise asks again: no box, or a box that is no scripting notice", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : new Promise((r) => (finish = r))));
+    let n = 0;
+    const side = host(async () => {
+      throw n++ % 2 ? new HostTimeout("SAP GUI did not answer within 20 s and shows no dialog box.", []) : new HostTimeout("SAP GUI did not answer within 20 s.", [{ title: "Save As", text: "" }], false);
+    });
+    const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
+    const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    const acting = driver.act({ do: "key", key: 0 });
+    for (const end = Date.now() + 2_000; side.asked.length < 2 && Date.now() < end; ) await Bun.sleep(5);
+    expect(side.asked.length).toBeGreaterThan(1);
+    finish({ done: true });
+    expect(await acting).toBe("key 0");
   });
 
   test("a quick action asks no second host", async () => {

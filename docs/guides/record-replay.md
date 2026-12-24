@@ -25,15 +25,15 @@ are listed only with `SAP_RECORD_TOOLS=on` in the server's settings
 ([Configuration](../reference/configuration.md#recording-and-files)). The
 CLI's `record` and `replay` work without it.
 
-To record what a person does by hand in Web GUI instead of an agent:
-[Record a person](record-a-person.md).
+To record what a person does by hand in Web GUI or SAP GUI for Windows
+instead of an agent: [Record a person](record-a-person.md).
 
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
 reader](network-reader.md#record-and-replay), read-only. Of those runs only
 the network reader's and a person's recording in Web GUI are dated; the
 others are unverified. On Fiori, record and replay are in progress for
-1.0: unit-tested, not run live. Exports other than `sap-ts` and
+1.0: the live run of 2026-12-21 failed for 2 of 3 apps, and the fixes since are unit-tested, not run live. Exports other than `sap-ts` and
 `playwright` are format only, not run. The dated status by method and
 export: [Capabilities by method](../reference/capabilities.md#recording-and-replay). For a first
 recording step by step, read-only, follow the [tutorial](../getting-started/tutorial.md).
@@ -164,6 +164,7 @@ Options:
 | `--junit <file>` | | JUnit XML, one case per step |
 | `--until-write` | | exit code 0 for a PREPARED run (still not a pass), when every file ran |
 | `--verify` | `"from"` + `"verify"` | after the person saved: go on from the PREPARED step ([below](#prepared-replay-up-to-the-write)) |
+| `--from <step>` | `"from"` | start at this step, on the screen as it is; with `--verify`, the step the person did |
 | `--session <ref>` | `"session"` | the session to run on |
 | several files | | run in order on one session, handing variables on |
 | | `"from"`, `"repair"` | resume at a failed step with a repair ([below](#repairing-one-step-and-going-on)) |
@@ -187,9 +188,10 @@ of its header, as the screens a trace keeps):
 
 `sap_replay` stays on the failing screen, because the agent will want to
 look; the command line leaves the transaction with `/n` unless `--stay`
-(not on Fiori, where nothing is sent after a failure).
+(on Fiori it closes the popups and opens the launchpad's home page).
 A replay that failed on a step that writes may have written already: look
-at the document before you replay again. The
+at the document before you replay again. A step that changed a Fiori draft,
+or a Fiori object page open for edit, counts as one that writes here. The
 [tutorial](../getting-started/tutorial.md#_6-replay-on-another-order-and-read-the-failure) reads a
 failed check and a failed landing line by line.
 
@@ -201,7 +203,7 @@ save, stops at it and ends **PREPARED**:
 
 ```text
 PREPARED  Create order  on webgui ABA/800  (4/8 steps, 3.1 s)
-Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" (CLI: --verify).
+Stopped before the write at step 5: writes are off, so it was not sent, and the session stays on its screen. Not a pass. Left to the person: press "Save (Ctrl+S)". Once it is saved, verify the rest: replay from step 5 with "verify" and the same variables (CLI: --verify).
 ```
 
 - The session stays on the save screen with the input in it: no `/n`.
@@ -216,11 +218,19 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   `"verify": true`. The PREPARED step is not sent again. Its screen, its
   checks and its captures (the new document number) are judged, and the
   steps after it run as recorded. The screen alone does not show a save
-  (Back leads there too): the step needs a check or capture of its own, or
-  SAP must show the success message it showed when recorded (numbers may
-  differ). Otherwise the step fails and the receipt stays `prepared`. The
-  receipt is `passed` only after this verify run passes.
+  (Back leads there too), nor does a title, transaction, field, visible or
+  editable check, or a capture from the title or a field, which holds there
+  too: the step needs a status check or a capture from the status bar of
+  its own, or SAP must show the success message it showed when recorded
+  (numbers may differ). Otherwise the step fails and the
+  receipt stays `prepared`. The receipt is `passed` only after this verify
+  run passes.
+- A verify run that fails stays on the screen, as `--from` does: no `/n`.
+  Run before the save, it says `not saved yet`: save, then verify again.
 - Give the same `--var` values again: the receipt keeps no values.
+  `sap_replay` keeps the variables of each recording's last run on each
+  session in the server, and a `"from"` without `"variables"` on that
+  session goes on with them.
 - Only a write is PREPARED: a step the recording marked as a write, or in
   a person recording a write the server knows. And only when the guard
   refuses it because writes are off. Every other refusal fails the step:
@@ -231,7 +241,10 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
 
 `sap-ui-automation test` does the same for code tests: a test the guard
 stops at a write is `prepared`, not passed and not retried, with exit code
-1 unless `--until-write`.
+1 unless `--until-write`. Its afterEach hooks and the later tests that may
+use its session are not run, so its screen stays for the person
+([Reset](../reference/test-runner.md#reset)). With `--until-write` (CI,
+where nobody saves) they run, and the next reset drops the input.
 
 ### Repairing one step and going on
 
@@ -246,8 +259,13 @@ it can hand back a repair for that one step and let the replay go on:
             "place": "after"}}
 ```
 
-`from` resumes at that step on the screen as it is, with the variables the
-failed run ended with. `place` says how the actions relate to the recorded
+`from` resumes at that step on the screen as it is. Without `variables` it
+goes on with the variables the last run of that recording on that session
+(and system) in this server ended with, inputs and captures; when the
+server has none (it restarted, or the run was on another session),
+the answer asks for `variables` again, which the failed run's `Variables`
+line lists. On the command line give the same `--var` values again.
+`place` says how the actions relate to the recorded
 action: `before` (do them, then the recorded action runs), `instead` (they
 replace it: its control has another id now), `after` (it already ran; they
 complete it: a popup it raised). The other kind of repair is a capture, for
@@ -347,7 +365,7 @@ the one last stopped). Each rule logs a line with its reason:
 
 | Rule | What it does |
 | --- | --- |
-| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it |
+| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it. A visit in a person's recording with a step that has no rating is kept: it may have saved |
 | error | drops a key or button that only raised E (or A) and stayed on the screen, when steps follow |
 | repeat | keeps the last set, check or dropdown of a control, or tab of a tab strip, before any round trip |
 | capture | captures a 5+ digit number of a status bar that later steps type or expect |
@@ -403,7 +421,8 @@ even while recording.
 
 ## Import a SAP GUI recording
 
-SAP GUI's own recorder (Customize Local Layout → Script Recording and
+[`record start --person`](record-a-person.md#in-sap-gui-for-windows) does this
+in one step, with no file to handle. For a script recorded by hand: SAP GUI's own recorder (Customize Local Layout → Script Recording and
 Playback) saves what a person does as a `.vbs` file. Turn it into a
 recorded test:
 
@@ -424,6 +443,7 @@ may write is refused.
 | `sendVKey n` | `key`; right after `.setFocus` or `caretPosition` on a field, 4 is `f4` and 2 is `dblclick` (on a grid cell they stay keys) |
 | `.selected = True`, `.key = "..."` | `check`, `combo` |
 | `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
+| `selectColumn`, alone or after the cursor on the column's header (`setCurrentCell -1, "COL"`) | `grid` with `col` and no `row`: the column is selected |
 | `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
 | `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` or `selectContextMenuItemByText` | `toolbar` (with the menu entry as `value`) |
 | `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
@@ -505,7 +525,9 @@ Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
 
 A VBScript in the style of SAP GUI's own recorder (Customize Local Layout →
 Script Recording and Playback): the recorder's header that attaches to the
-running session, then `session.findById("<id>")` calls.
+running session, then `session.findById("<id>")` calls. Unlike the recorder's
+own scripts, it does not maximize the window: SAP GUI would keep it maximized
+at later logons on that machine.
 
 | Action | Script |
 | --- | --- |
@@ -514,7 +536,7 @@ running session, then `session.findById("<id>")` calls.
 | `key` | `session.ActiveWindow.sendVKey <n>` (key names become their number) |
 | `check`, `combo` | `.selected = True`, `.key = "..."` |
 | `f4`, `dblclick` | `.setFocus`, then `sendVKey 4` or `2` |
-| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell`, `pressToolbarButton` (a menu entry: `pressToolbarContextButton` + `selectContextMenuItem`) |
+| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell` (a column with no row: `selectColumn`), `pressToolbarButton` (a menu entry: `pressToolbarContextButton` + `selectContextMenuItem`) |
 
 These are the calls the server's own SAP GUI driver makes. Beyond the
 recorder's style, the script keeps what makes it a test: variables as named

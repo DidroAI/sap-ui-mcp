@@ -158,10 +158,11 @@ export async function readReceipt(state: string, file: string, test: SapTest): P
  */
 export function receiptWriter(state: string | undefined, write: string, warn: (s: string) => void = (s) => process.stderr.write(`${s}\n`)) {
   let warned = false;
-  return async (file: string, test: SapTest, result: ReplayResult, asked: RunAsked = {}): Promise<void> => {
+  /** `on`: the write setting on the session replayed, when it is not `write` (SAP_WRITE_SYSTEMS). */
+  return async (file: string, test: SapTest, result: ReplayResult, asked: RunAsked = {}, on: string = write): Promise<void> => {
     if (!state) return;
     try {
-      await writeReceipt(state, file, test, result, write, new Date(), asked);
+      await writeReceipt(state, file, test, result, on, new Date(), asked);
     } catch (e) {
       if (!warned) warn(`sap-ui-automation: the replay result could not be saved in ${receiptsDir(state)}: ${(e as Error).message}. The library page will not show it.`);
       warned = true;

@@ -78,7 +78,7 @@ describe("session list", () => {
   test("explicit unmatched targets cannot act, read, or select the only open session", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
-    for (const session of ["sapgui", "S4H", ""]) {
+    for (const session of ["sapgui", "S4H"]) {
       for (const tool of ["sap_look", "sap_act", "sap_screenshot", "sap_use"]) {
         const args = tool === "sap_act" ? { do: "set", id: "ctxtA", value: "1", session } : { session };
         const r = await call(tool, args);
@@ -87,6 +87,23 @@ describe("session list", () => {
       }
     }
     expect(surface.log).toHaveLength(0);
+  });
+});
+
+describe('"session" that names no session: "", "active", "current", "default", "*" (M5, 2026-12-22)', () => {
+  test("each tool runs in the active session, as when the field is left out", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
+    surface.add({ id: "chrome:2", system: "XYZ", transaction: "VA01" });
+    await call("sap_use", { session: "chrome:2" });
+    for (const session of ["", "active", "current", "default", "*"]) {
+      const look = await call("sap_look", { session });
+      expect([session, look.error]).toEqual([session, false]);
+      expect(look.text).toContain("SCREEN VA01");
+      const act = await call("sap_act", { do: "set", id: "ctxtA", value: "1", session });
+      expect([session, act.error]).toEqual([session, false]);
+    }
+    expect(surface.acts()).toHaveLength(5);
   });
 });
 
@@ -587,6 +604,27 @@ describe("parallel sessions", () => {
 });
 
 /** SAP GUI's desktop open (/o, newSession): one at a time on a logon, across processes (src/sapgui/open-lock.ts). */
+describe("newSession where no second session opens: the answer gives the step that works (M5, 2026-12-22)", () => {
+  test("Fiori: the transaction opens in this tab with open, Back returns, and leaving a page with input loses it", async () => {
+    const surface = new FakeSurface("fiori");
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    surface.add({ id: "chrome:1", system: "S4H", client: "100", transaction: "PurchaseOrder-manage" });
+    for (const actions of [undefined, [{ do: "set", id: "Supplier", value: "17300001" }]]) {
+      const r = (await client.callTool({ name: "sap_act", arguments: { newSession: "me21n", ...(actions ? { actions } : {}) } })) as { isError?: boolean; content: { text?: string }[] };
+      const text = r.content.map((c) => c.text ?? "").join("\n");
+      expect(r.isError).toBe(true);
+      expect(text).toContain('{"do":"open","app":"ME21N"} opens it in this tab');
+      expect(text).toContain("Back returns");
+      expect(text).toContain("leaving a page with input loses that input");
+      expect(text).not.toContain("second launchpad tab");
+    }
+    expect(surface.acts()).toEqual([]);
+  });
+});
+
 describe("desktop opens on SAP GUI", () => {
   const source = "sapgui:/app/con[0]/ses[0]";
   const child = "sapgui:/app/con[0]/ses[1]";

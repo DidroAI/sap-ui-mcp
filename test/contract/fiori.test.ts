@@ -115,25 +115,15 @@ describe("Fiori: field assertions", () => {
     expect((await o.driver.look({ compact: true })).split("\n")).toContain(`Input #${soldTo.key} "${soldTo.label}": "${soldTo.value}" (read-only)`);
   });
 
-  test("today an SDK field assertion finds no Fiori field (backlog L3); an assertion on the view's text holds", async () => {
+  test("an SDK field assertion and a recorded field check read a Fiori field by its handle (SAP-230)", async () => {
     const o = await openFiori(ORDER_EN, "display");
     const sap = await connect({ surfaces: [surfaceOf("fiori", o)], env: {}, timeout: 100 });
-    const e = (await sdkExpect(sap.field(soldTo.key)).toHaveValue(soldTo.value).catch((x: unknown) => x)) as Error;
-    expect(e).toBeInstanceOf(ExpectError);
-    expect(e.message).toContain("not on the screen");
-    await sdkExpect(sap).toContainText(`"${soldTo.label}": value="${soldTo.value}"`);
+    await sdkExpect(sap.field(soldTo.key)).toHaveValue(soldTo.value);
+    expect(await sdkExpect(sap.field(soldTo.key)).toHaveValue("other").catch((x: unknown) => x)).toBeInstanceOf(ExpectError);
     await sap.close();
-  });
-
-  test("today a recorded field check says the field is not on the screen; a text check holds", async () => {
-    const o = await openFiori(ORDER_EN, "display");
     const screen = parseScreen(await o.driver.look({ compact: false }));
-    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: soldTo.value }, {})).toMatchObject({
-      ok: false,
-      text: `(${soldTo.key}) is not on the screen; expected it to be "${soldTo.value}"`,
-    });
+    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: soldTo.value }, {}).ok).toBe(true);
+    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: "other" }, {}).ok).toBe(false);
     expect(evaluate(screen, { check: "text", op: "contains", value: `"${soldTo.label}": value="${soldTo.value}"` }, {}).ok).toBe(true);
   });
-
-  test.todo("a field assertion reads a Fiori field by its id (backlog L3: parseScreen reads no Fiori controls)");
 });

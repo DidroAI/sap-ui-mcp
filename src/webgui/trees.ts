@@ -225,7 +225,11 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
     if (hit.state === "+" || hit.state === "?") {
       // The node's state was just read from the page: a view read before the last step must not say otherwise.
       await shown();
-      await act({ do: "tree", id: sid, node, how: "expand" });
+      const said = await act({ do: "tree", id: sid, node, how: "expand" });
+      const path = ` (path ${steps.slice(0, i + 1).join(" > ")})${notes}`;
+      // The expand's own answer: a node that did not open ends the walk there, said as the expand said it (review F3: the
+      // walk went on, and its answer claimed the path); the last one is answered as its expand, with the path.
+      if (last || / still reads |No nodes show below it/.test(said)) return `${appendNote(said, path)}`;
       // Its nodes are new lines: those read before stand elsewhere now.
       read = [];
     } else if (last && moved) await scrollTo(session, sid, hit.at).catch(() => "");
@@ -233,6 +237,12 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
   }
   return `tree expand along ${steps.join(" > ")}: node ${parent?.key || parent?.text}${notes}`;
 }
+
+/** `note` added to the first line of an answer, before the lines that follow it (a request note). */
+const appendNote = (done: string, note: string): string => {
+  const at = done.indexOf("\n");
+  return at < 0 ? `${done}${note}` : `${done.slice(0, at)}${note}${done.slice(at)}`;
+};
 
 /**
  * After an expand: when the node's new nodes run past the bottom of the

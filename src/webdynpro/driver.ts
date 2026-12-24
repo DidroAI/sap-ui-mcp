@@ -19,8 +19,9 @@ import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { sessionCookies } from "../webgui/screen.js";
-import { errorPageRefusal, wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
-import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
+import { errorPageRefusal, wdaActing, wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
+import { frozenAt, tabAnswers, unlessFrozen } from "../browser/frozen.js";
+import { loadingShown, wdaAnswer, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
 import { wdaAppUrl, wdaOfAddress } from "../core/action.js";
 import { assessWda } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
@@ -279,12 +280,19 @@ async function wdaOpen(page: Page, action: Action, client: string | undefined): 
   }
 }
 
-/** Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. */
-export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
+/**
+ * Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. On a
+ * tab that stops answering, the answer says what was sent (wdaActing, SAP-235).
+ */
+export function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
+  return wdaActing(frame, action, () => actInFrame(frame, action));
+}
+
+async function actInFrame(frame: Frame, action: Action): Promise<string> {
   if (action.do === "key") {
     if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
     // A key goes past the error page to the app behind it (focus is not covered): refused as a click is (SAP-157).
-    const error = await frame.evaluate(wdaErrorPage).catch(() => null);
+    const error = await wdaAnswer(frame, () => frame.evaluate(wdaErrorPage)).catch(unlessFrozen(null));
     if (error !== null) throw new ActionError(errorPageRefusal(error));
     return wdaKey(frame, action);
   }
@@ -308,7 +316,8 @@ export async function describeWda(page: Page, id: string, f: WdaFacts | undefine
   const url = new URL(page.url());
   const who = f?.logon ? {} : await systemOf(page.mainFrame(), f);
   const client = who.client || f?.client || undefined;
-  const title = f?.title || (await page.title().catch(() => ""));
+  // A tab whose page does not answer gives no title either (SAP-235).
+  const title = f?.title || (await within(page.title(), FACTS_TIMEOUT_MS, ""));
   return {
     id,
     surface: "webdynpro",
@@ -329,8 +338,12 @@ export class WebDynproDriver implements Driver {
     private readonly env: Env,
   ) {}
 
-  /** The tab is open, its browser connected, and it is still a Web Dynpro tab. */
-  valid(): Promise<boolean> {
+  /**
+   * The tab is open, its browser connected, and it is still a Web Dynpro tab. A tab known not to answer stays this
+   * session's: its page cannot have moved, and look and act say it does not answer (SAP-235).
+   */
+  async valid(): Promise<boolean> {
+    if (!this.page.isClosed() && frozenAt(this.page) !== undefined) return true;
     return stillOwned(this.page, "webdynpro", this.env);
   }
 
@@ -340,6 +353,8 @@ export class WebDynproDriver implements Driver {
   }
 
   async refresh(): Promise<SessionInfo> {
+    // A tab known not to answer is asked once, briefly; while it does not, its last facts stand (look and act say so).
+    if (frozenAt(this.page) !== undefined && (await tabAnswers(this.page, this.frame).then(() => false, () => true))) return this.info;
     const f = await wdaFacts(this.frame);
     if (!isWebdynproUrl(this.page.url()) && !f?.wda) throw new Error(`${this.info.where} is no longer a Web Dynpro session. Call sap_sessions to list the open sessions.`);
     this.info = await describeWda(this.page, this.info.id, f);
@@ -347,12 +362,15 @@ export class WebDynproDriver implements Driver {
   }
 
   async look(options: LookOptions): Promise<string> {
+    // A tab known not to answer is asked once, briefly: said at once while it still does not (SAP-235).
+    await tabAnswers(this.page, this.frame);
     const r = await webdynproLookInFrame(this.frame, options);
     if (r === null) throw new ActionError(`${this.info.where} does not answer as a Web Dynpro page (still loading?). Look again in a moment, or call sap_sessions.`);
     return r;
   }
 
-  assess(action: Action): Promise<Assessment> {
+  async assess(action: Action): Promise<Assessment> {
+    await tabAnswers(this.page, this.frame);
     return webdynproAssessInFrame(this.frame, action);
   }
 

@@ -180,11 +180,11 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
       await show(mode);
       await act({ do: "tree", node: "0000000013", how: "expand" });
       await act({ do: "tree", node: "0000000013", how: "collapse" });
-      expect(await act({ do: "tree", path: [ROOT, "Deep Tree"], how: "expand" })).toContain(`tree expand along ${ROOT} > Deep Tree: node 0000000002`);
-      expect(await act({ do: "tree", path: [ROOT, "Test Case: New Menu"], how: "expand" })).toContain("node 0000000006");
+      expect(await act({ do: "tree", path: [ROOT, "Deep Tree"], how: "expand" })).toContain(`tree expand 0000000002 (path ${ROOT} > Deep Tree)`);
+      expect(await act({ do: "tree", path: [ROOT, "Test Case: New Menu"], how: "expand" })).toContain(`tree expand 0000000006 (path ${ROOT} > Test Case: New Menu)`);
       // A node below the top named alone: found among all the nodes, as before.
-      expect(await act({ do: "tree", path: ["APIs"], how: "expand" })).toContain("node 0000000009");
-      expect(await act({ do: "tree", path: [ROOT, "Tools"], how: "expand" })).toContain("node 0000000021");
+      expect(await act({ do: "tree", path: ["APIs"], how: "expand" })).toContain("tree expand 0000000009 ");
+      expect(await act({ do: "tree", path: [ROOT, "Tools"], how: "expand" })).toContain("tree expand 0000000021 ");
       expect(await logged()).toEqual(["exp 0000000013", "col 0000000013", "exp 0000000002", "exp 0000000006", "exp 0000000009", "exp 0000000021"]);
     });
   }
@@ -204,7 +204,7 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
 
   test("dup: a second row of a node is the same node: the walk clicks the one drawn", async () => {
     await show("dup");
-    expect(await fails({ do: "tree", path: [ROOT, "Deep Tree", "Level Two"], how: "expand" })).toContain("ok: tree expand along");
+    expect(await fails({ do: "tree", path: [ROOT, "Deep Tree", "Level Two"], how: "expand" })).toContain(`ok: tree expand 0000000003 (path ${ROOT} > Deep Tree > Level Two)`);
     expect(await logged()).toEqual(["exp 0000000002", "exp 0000000003"]);
   });
 
@@ -227,10 +227,10 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
       expect(await fails({ do: "tree", path: ["Deep Tree"], how: "expand" })).toBe(three.replace(`under "${ROOT}"`, "in the tree"));
       for (const key of [...three.matchAll(/key "([^"]+)"/g)].map((m) => m[1] as string)) {
         await show(mode);
-        expect(await fails({ do: "tree", path: [ROOT, key], how: "expand" })).toContain(`: node ${key}`);
+        expect(await fails({ do: "tree", path: [ROOT, key], how: "expand" })).toMatch(new RegExp(`^ok: tree expand ${key} .*\\(path ${ROOT} > ${key}\\)`));
         expect(await logged()).toEqual([`exp ${key}`]);
         await show(mode);
-        expect(await fails({ do: "tree", path: [key], how: "expand" })).toContain(`: node ${key}`);
+        expect(await fails({ do: "tree", path: [key], how: "expand" })).toMatch(new RegExp(`^ok: tree expand ${key} .*\\(path ${key}\\)`));
         expect(await logged()).toEqual([`exp ${key}`]);
         await show(mode);
         const node = await fails({ do: "tree", node: key, how: "expand" });
@@ -263,7 +263,7 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
   test("part+many: a tree too long to read whole: the answer says which node was taken and what was not read", async () => {
     await show("part+many");
     const r = await act({ do: "tree", path: [ROOT, "Deep Tree"], how: "expand" });
-    expect(r).toMatch(/: node 0000000002 \("Deep Tree": took node 0000000002, row 2; the rows from \d+ on were not all read, and another node may fit\)/);
+    expect(r).toMatch(/^tree expand 0000000002 \(path [^)]*\) \("Deep Tree": took node 0000000002, row 2; the rows from \d+ on were not all read, and another node may fit\)/);
     // A part of a text is not taken while a node further down may be the one meant.
     await show("part+many");
     expect(await fails({ do: "tree", path: [ROOT, "Deep"], how: "expand" })).toMatch(/^tree path: "Deep" fits "Deep Tree" key "0000000002" \(row 2\), but the rows from \d+ on were not all read\. Write its whole text or key as this step of "path"/);
@@ -416,7 +416,7 @@ describe.skipIf(!exe)("Web GUI SAP Easy Access with named lsdata keys (S/4HANA 2
     await show("held+named");
     await act({ do: "tree", node: "0000000013", how: "expand" });
     await act({ do: "scroll", to: "next" });
-    expect(await fails({ do: "tree", path: ["Favorites"], how: "expand" })).toContain("ok: tree expand along Favorites: node Favo");
+    expect(await fails({ do: "tree", path: ["Favorites"], how: "expand" })).toMatch(/^ok: tree expand Favo .*\(path Favorites\)/);
     expect(await logged()).toEqual(["exp 0000000013", "exp Favo"]);
   });
 

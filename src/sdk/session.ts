@@ -22,19 +22,21 @@ import { useMasker } from "../core/mask.js";
 import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, preparedStep, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { sapWindowHeadless } from "../browser/launch.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
-import { Registry } from "../core/registry.js";
+import { namesNoSession, Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
 import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
+import { isStartScreen } from "../core/words.js";
 import { Recorder } from "../record/recorder.js";
-import { detour, popupOf } from "../record/replay.js";
+import { cancelPopup, detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
-import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
+import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
 
 /** Where `sap.at` asks the session to be: "SAPLATP4/0500", "SAPLATP4", or the parts by name. */
 export type Place = string | { program?: string; screen?: string; transaction?: string };
@@ -79,6 +81,11 @@ export interface ConnectOptions {
   session?: string;
   /** Actions that may write: "on" (run) or "off" (refused). Default: SAP_WRITE, else "on". */
   write?: WriteMode;
+  /**
+   * With write "on", the only systems writes run on ("SBX", "SBX/100", "origin:https://host"); on any other they are
+   * refused as with write "off". Default: SAP_WRITE_SYSTEMS. Inside it when the process environment sets it.
+   */
+  writeSystems?: string[];
   allowTcodes?: string[];
   blockTcodes?: string[];
   /** Default: SAP_ALLOW_SYSTEMS. */
@@ -181,27 +188,29 @@ function sentText(a: Action): string {
 
 /** Where /n leads: nothing to leave there. */
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+/** The transaction SAP names for the screen: not Web GUI's "VA03 (start)", the one its tab was started with (parsed as VA03). */
+const sapNamed = (s: ParsedScreen): string | undefined => (s.transaction && !/^TRANSACTION \S+ \(start\) {2}/.test(s.text) ? s.transaction : undefined);
+/**
+ * Is the session where /n leads, with nothing to leave: SAP Easy Access, or SAP's start screen, which S/4 reports with
+ * no transaction (ECC: S000; lab 2026-12-22). Where SAP names no transaction (none, or Web GUI's "SMEN (start)"), the
+ * program says it, never the name alone: a transaction that does not name itself is still one /n must leave.
+ */
+function atHome(s: ParsedScreen): boolean {
+  const t = sapNamed(s);
+  if (t) return HOME.has(t.toUpperCase());
+  return isStartScreen(s.program, s.screen) || (s.program ?? "").toUpperCase() === "SAPLSMTR_NAVIGATION";
+}
 /** At most this many popups are cancelled by one reset. */
 const MAX_POPUPS = 5;
 
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 
 /**
- * Is system entry `e` ("DEV", "DEV/100" or "origin:https://host") inside what `limit` allows? An empty limit allows all.
- * An origin entry is inside only when the limit names that same origin: no system entry allows a session that names none.
- */
-function systemWithin(limit: string[], e: string): boolean {
-  if (!limit.length) return true;
-  if (e.startsWith(ORIGIN)) return limit.includes(e);
-  const [sys, cl] = e.split("/");
-  return sidAllowed(limit, sys, cl);
-}
-
-/**
  * Options may narrow the process environment's guard settings, never widen them: SAP_WRITE=off holds
  * whatever `write` or `env` a script or test passes, so does SAP_ALLOW_LOGOFF=off when set (unset, it is
  * only a default), SAP_BLOCK_TCODES is always blocked, and an allow list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
- * has its writes refused.
+ * has its writes refused. So does SAP_WRITE_SYSTEMS: a script's writeSystems may only be a part of it, and without one
+ * it holds.
  */
 function withinProcessEnv(p: Policy): Policy {
   const ceiling = policyFromEnv(process.env);
@@ -209,9 +218,18 @@ function withinProcessEnv(p: Policy): Policy {
     if (extra.length) throw new Error(`${name}: ${extra.map((x) => `"${x}"`).join(", ")} ${extra.length === 1 ? "is" : "are"} not in ${env} (${ceiling[name as "allowTcodes"].join(", ")}). Remove ${extra.length === 1 ? "it" : "them"}, or change ${env} where the run is started.`);
   };
   let { allowSystems, allowTcodes } = p;
+  let writeSystems = p.writeSystems ?? [];
   if (ceiling.allowSystems.length) {
     outside("allowSystems", "SAP_ALLOW_SYSTEMS", allowSystems.filter((e) => !systemWithin(ceiling.allowSystems, e)));
     if (!allowSystems.length) allowSystems = ceiling.allowSystems;
+  }
+  // The script's own write list names only systems it may work in at all. One it inherits from the process (below) is
+  // not checked against a narrower allowSystems: an entry the script cannot reach matches no session it can use.
+  writeSystemsWithin("writeSystems", writeSystems, "allowSystems", allowSystems, "the script");
+  const ceilingWrites = ceiling.writeSystems ?? [];
+  if (ceilingWrites.length) {
+    outside("writeSystems", "SAP_WRITE_SYSTEMS", writeSystems.filter((e) => !systemWithin(ceilingWrites, e)));
+    if (!writeSystems.length) writeSystems = ceilingWrites;
   }
   if (ceiling.allowTcodes.length) {
     outside("allowTcodes", "SAP_ALLOW_TCODES", allowTcodes.filter((t) => !ceiling.allowTcodes.includes(t)));
@@ -224,6 +242,7 @@ function withinProcessEnv(p: Policy): Policy {
     allowSystems,
     allowTcodes,
     blockTcodes: [...new Set([...ceiling.blockTcodes, ...p.blockTcodes])],
+    ...(writeSystems.length ? { writeSystems } : {}),
   };
 }
 
@@ -245,6 +264,7 @@ export function policyOf(o: ConnectOptions): Policy {
     allowSystems: checkedList("allowSystems", up(o.allowSystems) ?? base.allowSystems, "system"),
     allowTcodes: checkedList("allowTcodes", up(o.allowTcodes) ?? base.allowTcodes),
     blockTcodes: checkedList("blockTcodes", up(o.blockTcodes) ?? base.blockTcodes),
+    writeSystems: checkedList("writeSystems", up(o.writeSystems) ?? base.writeSystems ?? [], "system"),
   });
 }
 
@@ -265,14 +285,15 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
   ledger?.hide(ledgerSecrets.get(options) ?? {});
-  ledger?.runsUnder(policy.write, SDK_VERSION);
+  ledger?.runsUnder(policy, SDK_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
   const fits = (s: SessionInfo) => wanted.includes(s.surface) && (!sys || (s.system ?? "").toUpperCase() === sys) && (!cl || (s.client ?? "") === cl);
   let info: SessionInfo | undefined;
-  if (options.session !== undefined) {
+  // "", "active", "current", "default" or "*" name no session (core/registry.ts namesNoSession): as when left out.
+  if (options.session !== undefined && !namesNoSession(options.session)) {
     info = registry.resolve(options.session);
     if (info && !fits(info)) info = undefined;
   } else info = sessions.find(fits);
@@ -307,6 +328,8 @@ export class Sap {
   private driverInfo: SessionInfo | undefined;
   private verifier: Verifier | undefined;
   private readonly pollMs: number | undefined;
+  /** The SAP window has no screen (SAP_CHROME_HEADLESS): nobody sees its tabs, so a refused write is not left there. */
+  private readonly headless: boolean;
 
   constructor(
     readonly registry: Registry,
@@ -318,6 +341,7 @@ export class Sap {
   ) {
     this.timeout = options.timeout ?? 5000;
     this.pollMs = pollOverrides.get(options);
+    this.headless = sapWindowHeadless({ ...process.env, ...(options.env ?? {}) });
   }
 
   /** Opens the driver and, when asked, resets the session (withReset) and starts the trace. */
@@ -355,8 +379,10 @@ export class Sap {
         const popup = popupOf(s);
         if (!popup) break;
         cancelled = popup.title;
-        await send({ do: "key", key: 12 });
-        s = await this.host.screen();
+        // Key 12, or where it is off (the ALV Details popup) the popup's button that only closes it; never one that answers.
+        const c = await cancelPopup(s, send, () => this.host.screen());
+        s = c.screen;
+        if (c.stuck) throw new Error(`the popup "${popup.title}" is still open: ${c.stuck}. The reset confirms none: close it in SAP, then run the test again.`);
       }
       const left = popupOf(s);
       if (left) throw new Error(`the popup "${left.title}" is still open after Cancel, and the reset confirms none. Close it in SAP, then run the test again.`);
@@ -364,13 +390,12 @@ export class Sap {
     };
     const s = await clear();
     if (s.logon) throw new Error("the session is on the logon screen: log on first.");
-    const home = (x: ParsedScreen) => HOME.has((x.transaction ?? "").toUpperCase());
-    if (!home(s)) {
+    if (!atHome(s)) {
       await send({ do: "okcode", value: "/n" });
       const now = await clear();
       // Cancelling a question /n raised ("Unsaved data will be lost") cancels the leaving too: the leftover input is still there.
-      if (!home(now) && (cancelled !== undefined || now.transaction === s.transaction))
-        throw new Error(`/n did not leave ${s.transaction ?? "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
+      if (!atHome(now) && (cancelled !== undefined || now.transaction === s.transaction))
+        throw new Error(`/n did not leave ${s.transaction && !HOME.has(s.transaction.toUpperCase()) ? s.transaction : "the open transaction"}${cancelled !== undefined ? `: SAP asked "${cancelled}", and the reset only cancels` : ""}. What an earlier test left may still be open. Leave the transaction in SAP, then run the test again, or set use.reset to false.`);
     }
     // Not the test's actions.
     this.history.length = 0;
@@ -393,6 +418,11 @@ export class Sap {
   /** The session as it was last refreshed: system, client, transaction, title. */
   get info(): SessionInfo {
     return this.driverInfo as SessionInfo;
+  }
+
+  /** The write setting on the session as it was last refreshed: write, off on a system writeSystems does not name. */
+  get writes(): WriteMode {
+    return writesOn(this.policy, this.driverInfo ?? {});
   }
 
   /** The trace file, while one is being written. */
@@ -486,7 +516,7 @@ export class Sap {
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
-    writes: () => this.policy.write,
+    writes: () => writesOn(this.policy, this.driverInfo ?? {}),
   };
 
   /** Reads that branch on the screen (sap.at, popup, exists...): nested count. */
@@ -549,6 +579,8 @@ export class Sap {
       judged = view;
     }
     this.driverInfo = info;
+    // The policy on this session as just read: writes are off on a system SAP_WRITE_SYSTEMS does not name.
+    const policy = policyOn(this.policy, info);
     // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
     action = homeOkcode(action, info, judged);
     // A tree action without an id acts on the screen's only tree, as in sap_act: named before the guard judges it.
@@ -567,17 +599,20 @@ export class Sap {
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro" && !(info.surface === "webgui" && opensWdaInWebgui(action))) throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     // A repair's rating was of the press: a press made a toolbar action is rated again (ratedAgain).
-    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: this.policy.write }) : (rated ?? (await driver.assess(action, { writes: noWrite ? "off" : this.policy.write })));
+    const assessment = rated && action !== pressed ? await ratedAgain(action, rated, driver, { writes: policy.write }) : (rated ?? (await driver.assess(action, { writes: noWrite ? "off" : policy.write })));
     stay(assessment);
     if (noWrite && assessment.risk === "commit") {
       const why = `it may write (${assessment.reason}), and the reset before a test never sends such an action`;
       refusedOn(driver, action, why, assessment.risk);
       throw new Refused(`${actionText(action)}: ${why}. Close what is open in SAP, then run the test again.`);
     }
-    const verdict = decide(this.policy, action, assessment);
+    // The words of a refusal are those of sap_act: on a session the user sees, a refused write is left on its screen
+    // for them (a PREPARED test leaves it there too); on a headless SAP window, the values to enter elsewhere. The
+    // verdict is the same either way.
+    const verdict = decide(policy, action, assessment, false, info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, this.headless));
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
-      throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(this.policy, action, assessment));
+      throw new Refused(`${actionText(action)}: ${verdict.refused}`, preparedStep(policy, action, assessment));
     }
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);
@@ -602,9 +637,12 @@ export class Sap {
         if (i === 7) return undefined;
       }
       if (stillWorking(view) || IN_FRAME.test(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
-      const again = await driver.assess(action, { writes: this.policy.write });
+      // The session as it is after the wait: its system says the write setting (SAP_WRITE_SYSTEMS).
+      const after = policyOn(this.policy, await driver.refresh());
+      if (after.write !== policy.write) return undefined;
+      const again = await driver.assess(action, { writes: after.write });
       const rank = { read: 0, navigate: 1, commit: 2 } as const;
-      if (rank[again.risk] > rank[assessment.risk] || !decide(this.policy, action, again).run) return undefined;
+      if (rank[again.risk] > rank[assessment.risk] || !decide(after, action, again).run) return undefined;
       if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
       return view;
     };
@@ -612,13 +650,13 @@ export class Sap {
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
     const run = async () => {
       this.options.signal?.throwIfAborted();
-      let now = await driver.look({ compact: true });
+      let now = await driver.look({ compact: true, fresh: true });
       let moved = sinceJudged(judged, now)?.why;
       if (moved === "screen") {
         const view = await judgeAgain(now);
         if (view !== undefined) {
           judged = view;
-          now = await driver.look({ compact: true });
+          now = await driver.look({ compact: true, fresh: true });
           moved = sinceJudged(judged, now)?.why;
         }
       }
@@ -700,14 +738,28 @@ export class Sap {
     return this.asks(async () => isAt(await this.screen(), place));
   }
 
-  /** The popup in front, if one is open: its title and text. */
+  /**
+   * The popup in front, if one is open: its title and text. Read again while what it shows has not loaded (Fiori:
+   * data that has not come), up to `timeout`; then an Error, never a text without it.
+   */
   async popup(): Promise<{ title: string; text: string } | undefined> {
-    const s = await this.asks(() => this.screen());
+    const pending = (x: ParsedScreen) => {
+      const p = popupOf(x);
+      return p ? x.controls.filter((c) => c.window === p.id && c.notLoaded) : [];
+    };
+    const until = Date.now() + this.timeout;
+    let s = await this.asks(() => this.screen());
+    while (pending(s).length && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 200));
+      s = await this.asks(() => this.screen());
+    }
     const p = popupOf(s);
     if (!p) return undefined;
+    const left = pending(s);
+    if (left.length) throw new Error(`the popup "${p.title}" is open, but its content has not loaded yet (waited ${this.timeout} ms): ${notLoadedTodo(left.map((c) => c.rest).join(" "))}.`);
     const text = s.controls
       .filter((c) => c.window === p.id && (c.type === "label" || c.type === "text" || (c.type === "field" && /\(read-only\)/.test(c.rest))))
-      .map((c) => (c.type === "field" ? c.value : c.label || c.rest))
+      .map((c) => (c.type === "field" || c.type === "text" ? c.value : c.label || c.rest))
       .filter(Boolean)
       .join(" ")
       .replace(/\s+/g, " ")

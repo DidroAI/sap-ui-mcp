@@ -30,7 +30,9 @@ if (real) {
   const { policyFromEnv } = await import(dist("core/guard.js"));
   const { sapguiSurface } = await import(dist("sapgui/index.js"));
   const { PsHost, powershellExe } = await import(dist("sapgui/host.js"));
-  const env = { ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json") };
+  // SAPGUI_MCP_FAKE_ENGINE=once: SAP GUI's engine answers the host's first GetScriptingEngine call and blocks every
+  // later one (a system that makes SAP GUI ask the person each time): every check below needs the host to ask once.
+  const env = { ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), SAPGUI_MCP_FAKE_ENGINE: "once" };
   host = new PsHost(env, { command: powershellExe(env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] });
   // SAP_WRITE=off, set here and not read from the environment: the checks below include off's refusals (Save, "Yes"
   // on the save popup, a button not known to be safe), which the default (on) lets through.
@@ -84,6 +86,8 @@ if (real) {
   // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
+  // Past the 300 ms a read may serve a look again with nothing sent since (sapgui/index.ts SAME_MS): a read of its own.
+  await new Promise((done) => setTimeout(done, 400));
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
   // ses[9]: the grid's scroll opens a popup (fake-sapgui.wsc, "opens"). The first read already shows it as the active
@@ -101,6 +105,14 @@ if (real) {
   check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
+  // The next call's action is judged on the read that ended this one (sapgui/index.ts recall), and the read right
+  // before it finds that very screen: one whole read before the action, not two (a focus stays in SAP GUI, so the
+  // answer reads nothing more). Through the shipped host: two reads of an unchanged screen are the same, fact for
+  // fact, as it writes them. The call comes a model's turn later, past the 300 ms a read may serve a look again
+  // (SAME_MS): a judge that reads the screen itself, or two reads that differ, show as two reads here.
+  await new Promise((done) => setTimeout(done, 400));
+  r = await act({ do: "focus", id: "ctxtVBAK-AUART", timing: true }, "sapgui:/app/con[0]/ses[0]");
+  check("an action judged on the read before it: one screen read before it", !r.error && /host: [^)]*\bscreen 1× /.test(r.text), /\(timing:[^)]*\)/.exec(r.text)?.[0] ?? r.text.split("\n")[0]);
   r = await act({ do: "press", id: "tbar[1]/btn[8]" }, "sapgui:/app/con[0]/ses[0]");
   check("a button that is not known to be safe is refused", r.error && r.text.startsWith("Refused:"), r.text.split("\n")[0]);
   r = await act({ do: "set", id: "pwdDEMO-SECRET", value: "x" }, "sapgui:/app/con[0]/ses[0]");
@@ -219,6 +231,25 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   }
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
+  // A column with no row is selected (for the grid's Total, Sort and Filter): the shipped host calls SelectColumn.
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "NETWR", how: "select" }, "VA05");
+  check("grid column selected", !r.error && r.text.includes("selected column NETWR") && r.text.includes("fake: SelectColumn NETWR in"), r.text.split("\n").slice(0, 3).join(" / "));
+  check("one column selected: the answer does not list the selection", !r.text.includes("selected now:"), r.text.split("\n")[0]);
+  // SelectColumn adds to the columns selected: the host reads SelectedColumns back, and the answer lists them with
+  // the call that clears the selection.
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
+  check(
+    "a second column: the answer lists both, and the call that clears the selection",
+    !r.error && r.text.includes('selected column VBELN of cntlGRID1/shell (selected now: NETWR, VBELN; {"do":"select","id":"cntlGRID1/shell","row":0,"value":false} clears the selection)'),
+    r.text.split("\n").slice(0, 3).join(" / "),
+  );
+  // That call, with the grid scrolled away from row 0: ClearSelection, and the grid stays where it stands.
+  await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
+  r = await act({ do: "select", id: "cntlGRID1/shell", row: 0, value: false }, "VA05");
+  check("the grid's selection cleared, without a scroll", !r.error && r.text.includes("cleared the selection of") && r.text.includes("(all rows and columns)") && r.text.includes("fake: ClearSelection at 30 in"), r.text.split("\n").slice(0, 3).join(" / "));
+  r = await act({ do: "grid", id: "cntlGRID1/shell", col: "VBELN", how: "select" }, "VA05");
+  check("after it, a column is selected alone", !r.error && r.text.includes("selected column VBELN") && !r.text.includes("selected now:"), r.text.split("\n").slice(0, 3).join(" / "));
+  await act({ do: "scroll", id: "cntlGRID1/shell", to: "first" }, "VA05");
   // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer
   // starts with the scroll's note (rows 30 to 49), not with the NUMBERS line.
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
@@ -255,8 +286,124 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   const listed = (await host.request("sessions", {}, 60_000)).connections.flatMap((c) => c.sessions.map((x) => x.id));
   const [one, two] = listed;
   await host.request("screen", { session: two }, 60_000);
-  const pictured = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask.controls.map((c) => c.id);
+  const shotMask = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask;
+  const pictured = shotMask.controls.map((c) => c.id);
   check("a screenshot after another session's read: short ids", !!two && one !== two && pictured.length > 0 && pictured.every((id) => id.startsWith("wnd[")), `${pictured.length} controls, ${pictured[0]}`);
+  // The user area, which boxes are clipped to (sapgui/mask.ts), is sent only when each part of the window has a place.
+  // The fake gives none, so a field's box stays where SAP GUI says. Where it is sent: test/sapgui/screenshot-host.test.ts.
+  check("a screenshot names no user area SAP GUI gave no place for", shotMask.window.user === undefined && shotMask.window.bars === undefined, JSON.stringify(shotMask.window));
+
+  // ses[13]: an ALV list with the Details popup in front. SAP GUI has F12 off there and refuses the key (fake-sapgui.wsc
+  // "keysOff"); its Close window button closes it ("closes"). SAP-47 O: an agent's Escape is refused and the popup
+  // stays (the fake's error text does not reach PowerShell: SAP GUI's words are held in key-off-popup.test.ts); a
+  // replay that starts on it closes it with Close window, writes off, and runs.
+  const details = "sapgui:/app/con[0]/ses[13]";
+  r = await act({ do: "key", key: "Escape" }, details);
+  const still = await call("sap_look", { session: details });
+  check("Escape on a popup with F12 off is refused by SAP GUI, and the popup stays", r.error && r.text.startsWith("SAP GUI refused") && still.text.includes('WINDOW wnd[1]  "Details"'), r.text.split("\n")[0]);
+  {
+    const { replay } = await import(dist("record/replay.js"));
+    const { FORMAT, parseTest } = await import(dist("record/format.js"));
+    const { policyFromEnv } = await import(dist("core/guard.js"));
+    const { sapguiSurface } = await import(dist("sapgui/index.js"));
+    const d = await sapguiSurface({}, { transport: host }).open({ id: details, surface: "sapgui", where: "fake" });
+    const recorded = { format: FORMAT, name: "va05", recorded: { at: "2026-12-22T00:00:00.000Z", surface: "sapgui" }, start: { transaction: "ZORDERS" }, variables: {}, steps: [{ action: { do: "okcode", value: "/nZORDERS" } }] };
+    const run = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(recorded)));
+    check("a replay started on it closes it with Close window (writes off), then runs", run.passed && run.before?.[0] === 'popup "Details" was open: key 12 is off there: pressed Close window', JSON.stringify({ passed: run.passed, aborted: run.aborted, before: run.before }));
+    r = await call("sap_look", { session: details });
+    check("the popup is gone, and the step reached SAP GUI", !r.text.includes("WINDOW wnd[1]") && r.text.includes("fake: SendVKey 0 on wnd[0] okcode /nZORDERS"), r.text.split("\n").find((l) => l.includes("status")));
+  }
+
+  // SAP GUI's own recorder, for a person recording (host-lib.ps1 record-start, record-stop): the person's steps are
+  // lines this test adds to the script the fake wrote. The script holds a password, so what counts is that it is gone.
+  {
+    const { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { Recorder } = await import(dist("record/recorder.js"));
+    const hosts = await import(dist("sapgui/host.js"));
+    const { sapguiSurface } = await import(dist("sapgui/index.js"));
+    const dir = mkdtempSync(join(tmpdir(), "sapgui-recorder-"));
+    const scripts = join(dir, "scripts");
+    mkdirSync(scripts);
+    const newHost = () =>
+      new hosts.PsHost({ ...process.env, SAPGUI_MCP_FAKE_SCRIPTS: scripts }, { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] });
+    const files = () => readdirSync(scripts).sort();
+    const sid = "/app/con[0]/ses[0]";
+    const typed = 'session.findById("wnd[0]/tbar[0]/okcd").text = "/nVA03"\r\nsession.findById("wnd[0]").sendVKey 0\r\nsession.findById("wnd[0]/usr/pwdDEMO-SECRET").text = "Synthetic-Pw-1"\r\nsession.findById("wnd[0]").sendVKey 0\r\n';
+    // Left by a host that is gone; by this running process, older than its file; and a script of the user's own.
+    writeFileSync(join(scripts, "SAPUI999999999XAAAAAAAA.VBS"), typed);
+    writeFileSync(join(scripts, `SAPUI${process.pid}XBBBBBBBB.VBS`), typed);
+    writeFileSync(join(scripts, "SCRIPT1.VBS"), typed);
+    const kept = [`SAPUI${process.pid}XBBBBBBBB.VBS`, "SCRIPT1.VBS"].sort();
+    let rec = newHost();
+    try {
+      await rec.request("ping", {}, 60_000);
+      check("recorder: a host that starts deletes the script of a host that is gone, and no other", JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
+      // The recording's host is this one too: the checks below ask it directly. It stays open after stop.
+      const surface = sapguiSurface({}, { transport: rec, watchTransport: rec, recordTransport: () => ({ request: (...a) => rec.request(...a), close() {} }) });
+      const info = { id: `sapgui:${sid}`, surface: "sapgui", where: "fake" };
+      const d = await surface.open(info);
+      const recorder = new Recorder({ dir: join(dir, "tests"), auto: false, by: "e2e" });
+      const said = await recorder.watch(d, info, "by hand", { busy: () => false });
+      const script = files().find((f) => !kept.includes(f)) ?? "";
+      check("recorder: SAP GUI's recorder is on, under a name of letters and digits", said.startsWith("Recording a person") && /^SAPUI\d+X[0-9A-F]{8}\.VBS$/.test(script), script);
+      const twice = await rec.request("record-start", { session: sid }, 60_000).catch((x) => x);
+      check("recorder: a session that records already is refused, saying how to stop it", twice instanceof hosts.HostError && twice.code === "RECORDING" && twice.message.includes("in the client or shell that started it") && twice.message.includes("sap-ui-automation record stop"), String(twice?.message));
+      const acted = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+      check("recorder: no action of the server while it records", acted instanceof hosts.HostError && acted.code === "RECORDING", String(acted?.message));
+      appendFileSync(join(scripts, script), typed);
+      const { test, text } = await recorder.stop();
+      check("recorder: the script became the steps", JSON.stringify(test.steps.map((s) => s.action?.do)) === '["okcode","key"]' && /pwdDEMO-SECRET/.test(test.steps[1]?.note ?? ""), JSON.stringify(test.steps.map((s) => s.action)));
+      check("recorder: the script is deleted, the password nowhere", !existsSync(join(scripts, script)) && !JSON.stringify(test).includes("Synthetic-Pw-1") && !text.includes("Synthetic-Pw-1"));
+      const again = await rec.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000);
+      check("recorder: actions run again after stop", again.done === true);
+
+      // The host is killed while it records: the next one deletes the script and says the recording is lost.
+      const { file } = await rec.request("record-start", { session: sid }, 60_000);
+      appendFileSync(join(scripts, file), typed);
+      // An idle host does not keep this process alive (PsHost idle): it must, until its end is seen.
+      const dying = rec.child;
+      dying.ref();
+      const died = new Promise((r) => dying.once("exit", r));
+      dying.kill();
+      await died;
+      check("recorder: a killed host leaves its script", existsSync(join(scripts, file)));
+      rec.close();
+      rec = newHost();
+      const lost = await rec.request("record-stop", { session: sid, file }, 60_000);
+      check("recorder: the next host says lost, and the script is gone", lost.lost === true && lost.vbs === undefined && !existsSync(join(scripts, file)));
+      const bad = await rec.request("record-stop", { session: sid, file: "..\\scripts\\SCRIPT1.VBS" }, 60_000).catch((x) => x);
+      check("recorder: only this server's scripts are ever read or deleted", bad instanceof hosts.HostError && existsSync(join(scripts, "SCRIPT1.VBS")));
+
+      // The server ends while it records.
+      const last = await rec.request("record-start", { session: sid }, 60_000);
+      const there = existsSync(join(scripts, last.file));
+      await rec.close(10_000);
+      check("recorder: a host that ends deletes its script", there && !existsSync(join(scripts, last.file)) && JSON.stringify(files()) === JSON.stringify(kept), files().join(", "));
+
+      // SAP GUI records the session for another process (a script of this package's: the CLI's record start --person,
+      // another client's sap_record watch), or for the person (Alt+F12): this host started neither, and sends no step
+      // there. Which process holds it the host cannot tell: the answer sends the agent to the one that started it.
+      for (const [file, says] of [[`SAPUI${process.pid}XCCCCCCCC.VBS`, "in the client or shell that started it"], ["SCRIPT2.VBS", "Alt+F12"]]) {
+        const other = new hosts.PsHost(
+          { ...process.env, SAPGUI_MCP_FAKE_SCRIPTS: scripts, SAPGUI_MCP_FAKE_RECORDING: file },
+          { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] },
+        );
+        try {
+          const acted = await other.request("act", { session: sid, action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+          check(`recorder: no action where another process records (${file})`, acted instanceof hosts.HostError && acted.code === "RECORDING" && acted.message.includes(says), String(acted?.message));
+          const started = await other.request("record-start", { session: sid }, 60_000).catch((x) => x);
+          check(`recorder: no second recording there, and the answer says how to stop the first (${file})`, started instanceof hosts.HostError && started.code === "RECORDING" && started.message.includes(says), String(started?.message));
+          const elsewhere = await other.request("act", { session: "/app/con[0]/ses[2]", action: { do: "key", key: 0 } }, 60_000).catch((x) => x);
+          check(`recorder: another session still acts (${file})`, elsewhere?.done === true, String(elsewhere?.message ?? ""));
+        } finally {
+          await other.close();
+        }
+      }
+    } finally {
+      await rec.close();
+    }
+  }
 
   // The shipped host's reads on threads of their own (Start-Read, End-Read, Read-Places, Get-Session), each thread
   // binding a fake of its own: a session stopped in the ABAP Debugger answers nothing, the new debugger's session
@@ -292,8 +439,115 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     const sc = await threads.request("screen", { session: "/app/con[0]/ses[2]" }, 60_000);
     const all = sc.windows.flatMap((w) => w.controls);
     check("the classic debugger's screen: the arrow and an untouched value field", all.some((x) => x.id.endsWith("txtABDBG-ACTUAL[1,0]") && x.icon === "B_ARRI") && all.some((x) => x.id.endsWith("txtABDBG-V1VALUE") && x.modified === false));
+    const bound = await threads.request("doctor-engine", {}, 60_000);
+    check("threads: each binds a fake of its own here, and the host says so", bound.share?.via === "bind" && bound.share?.why === "switched off", JSON.stringify(bound.share));
   } finally {
     threads.close();
+  }
+
+  // SAP GUI's engine, asked for once per host (host-lib.ps1 Get-Engine): a system with
+  // sapgui/user_scripting_force_notification makes SAP GUI ask the person on each GetScriptingEngine call.
+  const engine = await host.request("doctor-engine", {}, 60_000);
+  check("engine: the host asked SAP GUI for its engine once, for every check above", engine.share?.asks === 1 && engine.share?.via === "none", JSON.stringify(engine.share));
+  const fakeHost = (extra, options) =>
+    new hosts.PsHost({ ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), ...extra }, { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] }, options);
+  // The read threads take the engine from COM's Global Interface Table: none asks SAP GUI again. The fake lives in
+  // the host's thread, so this world has no session that answers no call (the debugger world, none stopped).
+  {
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const world = JSON.parse(readFileSync(join(here, "fixtures", "debugger-world.json"), "utf8"));
+    for (const c of world.connections) for (const x of c.sessions) delete x.stopped;
+    const file = join(mkdtempSync(join(tmpdir(), "git-world-")), "world.json");
+    writeFileSync(file, JSON.stringify(world));
+    const git = fakeHost({ SAPGUI_MCP_FAKE_THREADS: "git", SAPGUI_MCP_FAKE_WORLD: file, SAPGUI_MCP_FAKE_ENGINE: "once" });
+    try {
+      let facts;
+      for (let i = 0; i < 8; i++) {
+        facts = await git.request("sessions", {}, 60_000);
+        if ((facts.connections[0]?.sessions ?? []).filter((x) => x.debugger).length >= 2) break;
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      const read = facts.connections[0]?.sessions ?? [];
+      const d = read.find((x) => x.id === "/app/con[0]/ses[1]")?.debugger;
+      check("git: the threads read the sessions with the engine from the Global Interface Table", read.length === 3 && d?.program === "SAPMV45A" && d.line === "19", JSON.stringify(read.map((x) => [x.id, x.debugger?.program])));
+      const shared = await git.request("doctor-engine", {}, 60_000);
+      check("git: SAP GUI was asked for its engine once, by the host's thread", shared.share?.via === "git" && shared.share?.asks === 1, JSON.stringify(shared.share));
+    } finally {
+      git.close();
+    }
+  }
+  // A table that hands the engine to no thread is found when the engine is shared, not on a read: the threads ask SAP
+  // GUI themselves, as before, and the host says why.
+  {
+    const broken = fakeHost({ SAPGUI_MCP_FAKE_THREADS: "git", SAPGUI_MCP_FAKE_GIT: "broken" });
+    try {
+      const facts = await broken.request("sessions", {}, 60_000).catch((x) => x);
+      const e = await broken.request("doctor-engine", {}, 60_000);
+      check("git: a table that fails a thread is found at once; the threads bind", !(facts instanceof Error) && e.share?.via === "bind" && /the table gave this thread nothing/.test(e.share?.why ?? ""), JSON.stringify(e.share));
+    } finally {
+      broken.close();
+    }
+  }
+  // An engine that stops answering (SAP Logon closed and started again) is asked for again, once.
+  {
+    const again = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "restart" });
+    try {
+      await again.request("sessions", {}, 60_000);
+      const second = await again.request("sessions", {}, 60_000).catch((x) => x);
+      const e = await again.request("doctor-engine", {}, 60_000);
+      check("engine: a stale one is asked for again", !(second instanceof Error) && e.share?.asks === 2, `${second?.message ?? "ok"} ${JSON.stringify(e.share)}`);
+    } finally {
+      again.close();
+    }
+  }
+  // Scripting switched off in SAP GUI's options while the host keeps the engine: the next request is refused, as a new
+  // ask would be. (CI only: it writes SAP GUI's setting UserScripting for this Windows user, and puts it back.)
+  if (process.env.CI) {
+    const { execFileSync } = await import("node:child_process");
+    const key = "HKCU\\Software\\SAP\\SAPGUI Front\\SAP Frontend Server\\Security";
+    let had;
+    try {
+      had = /REG_DWORD\s+0x([0-9a-f]+)/i.exec(execFileSync("reg", ["query", key, "/v", "UserScripting"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))?.[1];
+    } catch {}
+    const kept = fakeHost({});
+    try {
+      await kept.request("sessions", {}, 60_000);
+      execFileSync("reg", ["add", key, "/v", "UserScripting", "/t", "REG_DWORD", "/d", "0", "/f"], { stdio: "ignore" });
+      const off = await kept.request("sessions", {}, 60_000).catch((x) => x);
+      check("engine: scripting switched off in SAP GUI's options drops the kept engine", off instanceof hosts.HostError && off.code === "NO_ENGINE", String(off?.message ?? "answered"));
+    } finally {
+      kept.close();
+      if (had !== undefined) execFileSync("reg", ["add", key, "/v", "UserScripting", "/t", "REG_DWORD", "/d", String(Number.parseInt(had, 16)), "/f"], { stdio: "ignore" });
+      else execFileSync("reg", ["delete", key, "/v", "UserScripting", "/f"], { stdio: "ignore" });
+    }
+  }
+  // SAP GUI asks the person before it gives its engine, and nobody answers: the host is stopped, then the timeout names
+  // the dialog box, read with Windows' calls (ps/boxes.ps1; here on the fake's wscript.exe, where the box is), and
+  // offers no screenshot.
+  {
+    const { execFileSync } = await import("node:child_process");
+    const wscripts = () =>
+      execFileSync("tasklist", ["/FI", "IMAGENAME eq wscript.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" })
+        .split(/\r?\n/)
+        .map((l) => Number(/^"wscript\.exe","(\d+)"/i.exec(l)?.[1]))
+        .filter((n) => n > 0);
+    const before = new Set(wscripts());
+    const mine = () => wscripts().filter((n) => !before.has(n));
+    const asks = fakeHost({ SAPGUI_MCP_FAKE_ENGINE: "asks" }, { boxes: (signal) => hosts.sapGuiBoxes(process.env, mine(), signal) });
+    try {
+      const t0 = Date.now();
+      const e = await asks.request("sessions", {}, 10_000).catch((x) => x);
+      const said = String(e?.message ?? e);
+      check(
+        "timeout: the host stopped, names the dialog box SAP GUI shows, and says it looks like the scripting notice",
+        e instanceof hosts.HostTimeout && e.notice && said.includes('It shows a dialog box "SAP GUI Scripting (fake)" (Allow scripting access to this connection? (fake))') && said.includes("looks like SAP GUI's scripting notice") && !said.includes("sap_screenshot"),
+        `${Date.now() - t0} ms: ${said}`,
+      );
+    } finally {
+      asks.close();
+      for (const pid of mine()) execFileSync("taskkill", ["/F", "/PID", String(pid)], { stdio: "ignore" });
+    }
   }
 }
 await client.close();

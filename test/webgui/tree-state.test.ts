@@ -15,6 +15,9 @@
  *   aria   only aria-expanded on the row
  *   icon   no state anywhere, a plain status icon that expands
  *   none   no state and no expander
+ *   stuck  as s4, but the expander of Area 7 does nothing (a popup or a message would hold it)
+ *   moves  as s4, on a view cluster's dialog structure: a double-click on a folder goes on to its view, and the new
+ *          screen is drawn 400 ms later, the page locked meanwhile (field test M5, OVAZ/OVA2: 3 of 3 such double-clicks)
  * The tree draws 6 lines at a time, as Web GUI does. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { describe, expect } from "bun:test";
@@ -31,6 +34,8 @@ const SHORT = "cntlTREE_CONTROL_CONTAINER/shell";
 
 const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
 <div id="cuaheader" lsdata="{1:'Display\\x20IMG'}">Display IMG</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'OVAZ'}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'SAPL0VAZ/0170'}"></div>
 <input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:{ModalNo:0,SID:'wnd[0]/tbar[0]/okcd',Type:'GuiOKCodeField'}}">
 <div id="tree#C9" ct="STCS" vsbid="tree#C9_vscroll" hsbid="tree#C9_hscroll" style="width:600px;height:160px;overflow:hidden"><table role="presentation"><tbody id="ROWS"></tbody></table></div>
 <div id="tree#C9_vscroll" ct="SCB" class="lsScrollbar lsScrollbar--vertical" style="width:12px;height:150px">&nbsp;</div>
@@ -55,12 +60,12 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
   }
   function lines() { var out = []; (function walk(n, lv) { out.push({ n: n, lv: lv }); if (n.kids && n.open) n.kids.forEach(function (c) { walk(c, lv + 1); }); })(guide, 0); return out; }
   function note(x) { window.log = (window.log || []).concat(x); }
-  function toggle(i) { var l = lines()[i]; if (!l || !l.n.kids) return; l.n.open = !l.n.open; note((l.n.open ? 'exp ' : 'col ') + l.n.key); draw(); }
+  function toggle(i) { var l = lines()[i]; if (!l || !l.n.kids) return; if (MODE === 'stuck' && l.n.key === '02 1 7') return note('held 02 1 7'); l.n.open = !l.n.open; note((l.n.open ? 'exp ' : 'col ') + l.n.key); draw(); }
   function esc(s) { return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
   function cell(i, l, sel) {
     var n = l.n, folder = !!n.kids, st = folder ? (n.open ? 'EXPANDED' : 'COLLAPSED') : 'INDENT';
     var act = folder ? (n.open ? 'HICCOL' : 'HICEXP') : '';
-    var all = MODE === 's4' || MODE === 'ecc' || S23;
+    var all = MODE === 's4' || MODE === 'moves' || MODE === 'stuck' || MODE === 'ecc' || S23;
     var ls = {}; if (l.lv) ls['4'] = l.lv; if (all) ls['5'] = st;
     var lsdata = MODE === 'ecc' ? '{' + Object.keys(ls).map(function (k) { return k + ':' + (typeof ls[k] === 'string' ? "'" + ls[k] + "'" : ls[k]); }).join(',') + '}' : JSON.stringify(Object.assign({ x: 0 }, ls));
     var withAct = all || MODE === 'nok5';
@@ -134,7 +139,18 @@ const PAGE = (mode: string) => `<!doctype html><html lang="en"><head><title>Synt
     var tv = e.target.closest('[data-node]'); if (!tv) return;
     var l = lines()[Number(tv.getAttribute('data-node'))];
     note((l.n.kids ? 'dbl ' : 'open ') + l.n.key);
+    // A view cluster's folder: SAP goes on to its view, which Web GUI draws a moment later, the page locked till then.
+    if (MODE === 'moves' && l.n.kids) {
+      window.oLS.n++;
+      setTimeout(function () {
+        document.getElementById('cuaheader').setAttribute('lsdata', "{1:'Procedures:\\x20Overview'}");
+        document.getElementById('cuaheader').textContent = 'Procedures: Overview';
+        document.getElementById('sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO').setAttribute('lsdata', "{13:'SAPL0VAZ/0150'}");
+        window.oLS.n--;
+      }, 400);
+    }
   });
+  window.oLS = { n: 0, bLocked: function () { return this.n > 0; } };
   draw();
 </script>
 </body></html>`;
@@ -186,7 +202,8 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     test(`${mode}: a path is walked down, each node expanded on the way, past the drawn lines`, async () => {
       await show(mode);
       const said = await act({ do: "tree", path: ["Implementation Guide", "Area 7", "Partner Settings"], how: "expand" });
-      expect(said).toContain("tree expand along Implementation Guide > Area 7 > Partner Settings");
+      expect(said).toStartWith("tree expand 03 7 2");
+      expect(said).toContain("(path Implementation Guide > Area 7 > Partner Settings)");
       expect(await logged()).toContain("exp 02 1 7");
       expect(await logged()).toContain("exp 03 7 2");
     });
@@ -199,6 +216,30 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     await act({ do: "tree", node: "02 1 12", how: "expand" });
     const v = await webguiActInFrame(f(), { do: "scroll", id: SHORT, to: "first" });
     expect(v).toContain("rows 0 to 5 of 15");
+  });
+
+  test("a path whose expand does not open a node stops there, with that answer and the path so far (review F3)", async () => {
+    await show("stuck");
+    const said = await act({ do: "tree", path: ["Implementation Guide", "Area 7", "Partner Settings"], how: "expand" });
+    expect(said).toContain("clicked the expander of 02 1 7, but it still reads collapsed");
+    expect(said).toContain("(path Implementation Guide > Area 7)");
+    expect(said).not.toContain("tree expand along");
+    expect(await logged()).toEqual(["held 02 1 7"]);
+  });
+
+  test("a path's last expand answers as the expand itself, with the path", async () => {
+    await show("s4");
+    const said = await act({ do: "tree", path: ["Implementation Guide", "Area 4"], how: "expand" });
+    expect(said).toStartWith("tree expand 02 1 4");
+    expect(said).toContain("(path Implementation Guide > Area 4)");
+  });
+
+  test("a double-click on a folder that goes on to another screen, drawn late, clicks no expander and names that screen (field test M5)", async () => {
+    await show("moves");
+    const said = await act({ do: "tree", node: "02 1 5", how: "double" });
+    expect(said).not.toContain("expander");
+    expect(said).toContain('SCREEN 0150 "Procedures: Overview"');
+    expect(await logged()).toEqual(["dbl 02 1 5"]);
   });
 
   test("a double-click on a folder that opens nothing clicks its expander; on a leaf it only opens", async () => {
@@ -276,7 +317,7 @@ describe.skipIf(!exe)("Web GUI trees: node state from every place Web GUI writes
     expect(await act({ do: "tree", node: "02 1 4", how: "expand" })).toContain("02 1 4");
     expect(await logged()).toEqual(["exp 02 1 4"]);
     await show("icon");
-    expect(await act({ do: "tree", path: ["Implementation Guide", "Area 7", "Partner Settings"], how: "expand" })).toContain("tree expand along");
+    expect(await act({ do: "tree", path: ["Implementation Guide", "Area 7", "Partner Settings"], how: "expand" })).toContain("(path Implementation Guide > Area 7 > Partner Settings)");
     expect(await logged()).toContain("exp 03 7 2");
   });
 

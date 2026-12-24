@@ -108,7 +108,11 @@ Returns: one line per session.
 - `*` marks the active session;
 - surface, system and client, user, transaction, window title;
 - where it is (`[SAP GUI ABA (800), session 1]` or the tab), the origin for
-  a browser tab, and the session id.
+  a browser tab, and the session id;
+- with `SAP_WRITE_SYSTEMS` set, `writes off (not in SAP_WRITE_SYSTEMS)` on
+  a session of a system it leaves out, or whose system it cannot read. A
+  launchpad whose app runs on a system the list leaves out is not marked;
+  the write is refused in that app.
 
 It also says when no session was found, how many sessions of systems
 outside `SAP_ALLOW_SYSTEMS` are hidden (for a launchpad that names no
@@ -173,7 +177,7 @@ Returns: text.
   the screen. With several or none, the answer names them and shows the
   screen; it is not an error.
 - On Fiori, `id` reads one control whole, including the part of a table
-  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the settings that show it, and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
+  below the fold; with `rows` and `cols`, those rows of a table and its columns by title. A growing list loads the rows of the range first, 120 at most per read. A column the table hides is named, with the call that shows it (`select` with `col`), and a table says the order of its rows (`sorted by Posting Date descending`) when it is known.
 
 ## sap_act
 
@@ -210,7 +214,12 @@ The action's fields go at the top level of the call:
 Every verb and field: [Actions reference](actions.md). No field is required
 by the schema; the server checks the rest (a `do` it knows, a whole `row`,
 a known `key`) and says what is missing. Sending `do` and `actions` in the
-same call is refused.
+same call is refused, unless the action is a copy of the first step (the
+batch runs) or `actions` is empty (the action runs). Beside `actions`, a
+`timeout` goes to every step that has none, and an `okcode` runs first, as
+step 0 (the answer keeps the numbers of your list). On one action, `show` is ignored (the answer shows the screen),
+`expect` runs it as a batch of one step, and `unseen` is refused (it
+belongs to a step of `actions`).
 
 With `"timing": true` (or `SAP_TIMINGS=on`) the answer adds a line that
 says where the time went; a batch says it with `SAP_TIMINGS=on`, step by
@@ -283,7 +292,9 @@ gives the whole script with or without the line.
 
 ### Several actions in one call
 
-`actions` runs up to 20 actions in order and answers once:
+`actions` runs up to 20 actions in order and answers once (a longer list
+is checked whole, its first 20 run, and the answer names the rest to send
+next):
 
 ```json
 {"actions": [
@@ -322,7 +333,12 @@ other call runs in between. It ends before the next action when:
   (Save may have raised it), nor one SAP shows again, nor after an Enter
   that may write. An action that may
   write does not run after such warnings in the same batch;
-- the screen is another one (transaction, program or screen number);
+- the screen is another one (transaction, program or screen number; in
+  the launchpad's Web GUI frame, also the frame's transaction). The next
+  action goes on when its id is on the new screen and it may not write; a
+  key names no control there, so it waits: send it in the next call. In a
+  later batch, `"expect":{"screen":"*"}` on the action before such a key
+  lets it go on;
 - a step's `expect` is not met;
 - a tab a step selected is not the open tab after it (SAP keeps the tab
   when a field of it is wrong);
@@ -351,7 +367,8 @@ last action. No `expect` lets a batch go on past a write.
 
 An `okcode` that opens a transaction (`/nVA03`, `/*VA03`) needs no
 `expect`: the batch goes on into that transaction's first screen, as if
-the step said `{"transaction":"VA03"}`. So a batch can start with the
+the step said `{"transaction":"VA03"}` (in the launchpad's Web GUI frame, the
+frame's transaction meets it). So a batch can start with the
 transaction and fill its first screen in the same call. The actions after
 it are still checked one by one: an id that is not on that screen fails
 and ends the batch, and a write there needs `unseen`. In a transaction,
@@ -471,7 +488,7 @@ What each operation answers:
 | Operation | Answer |
 | --- | --- |
 | `start` | that recording started; it needs `name`, and says so with an example |
-| `watch` | that a person recording started on the Web GUI session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). Without `name`, `person <time>`. On Fiori and SAP GUI: not yet |
+| `watch` | that a person recording started on the Web GUI or SAP GUI (scripting) session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). In SAP GUI the steps are read at `stop`. Without `name`, `person <time>`. On Fiori: not yet |
 | `assert` | the check as stored. Tried on the screen as it is now and refused if it does not hold. A field check without `equals`, `contains` or `matches` takes the field's value now. With `accept`: the proposed checks added, and those still proposed |
 | `capture` | the value read; refused if `pattern` finds nothing. Needs `name` and `from` |
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |
@@ -502,7 +519,7 @@ lists as `sap_act`.
 | `variables` | object of strings | no | values for the test's variables, such as `{"order": "4711"}` |
 | `screens` | `strict`, `loose` | no | `loose`: landing on another screen than recorded is a note, not a failure |
 | `choices` | `stop`, `continue` | no | a screen with a choice the recording does not have (availability control). `stop` (default): the step fails and names the ways on. `continue`: press its neutral Continue and say so |
-| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is, with the variables the failed run ended with |
+| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is. Without `variables`: with the variables the last run of this recording on this session (and system) in this server ended with; when it kept none (it restarted, or the run was on another session), the answer asks for `variables` again, which the failed run's `Variables` line lists |
 | `verify` | boolean | no | with `from`: the user did that step (they saved after a PREPARED run). It is not sent; its screen, checks and captures are judged, and the steps after it run |
 | `repair` | object | no | with `from`: a repair for that one step (below) |
 | `format` | `text`, `json` | no | `json`: the result as data |
@@ -650,9 +667,9 @@ not a pass and no error; the answer names the control the user presses.
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if
   SAP changed ([Lock files](../guides/sdk-tests.md#lock-files)).
-- The test runs under the server's `SAP_WRITE`, `SAP_ALLOW_SYSTEMS`,
-  `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF`, on the
-  server's session. A test cannot widen them.
+- The test runs under the server's `SAP_WRITE`, `SAP_WRITE_SYSTEMS`,
+  `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and
+  `SAP_ALLOW_LOGOFF`, on the server's session. A test cannot widen them.
 - Refused while a recording is on.
 
 ## Reading answers from code
@@ -705,8 +722,8 @@ default should not cost tokens.
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
-(the action closed the session), `read` (a read step failed before more
-actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+(the action closed the session), `limit` (more than 20 actions: the answer names the ones to send next), `read` (a read step failed before more
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view), `listed` (an open by words of a title several apps have: the answer lists them, and is no error). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

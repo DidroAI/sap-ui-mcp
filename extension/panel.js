@@ -111,13 +111,28 @@ const RECENT_MS = 60 * 1000;
 function agentOf(s) {
   return (s.agentInfo && s.agentInfo.agent) || "Your agent";
 }
+/** The copies of the server connected now (an agent app may run several: one per chat or agent panel). */
+function copiesOf(s) {
+  return Array.isArray(s.copies) ? s.copies : [];
+}
+/** With several copies: "2 agents are connected" when their names differ, else "Claude is connected twice". */
+function connectedTitle(s) {
+  const copies = copiesOf(s);
+  const names = new Set(copies.map((c) => c.agent || ""));
+  if (copies.length > 1 && names.size > 1) return `${copies.length} agents are connected`;
+  const who = s.agentInfo && s.agentInfo.agent ? `${agentOf(s)} is connected` : "Your agent is connected";
+  return copies.length === 2 ? `${who} twice` : copies.length > 2 ? `${who} ${copies.length} times` : who;
+}
 /** Where the agent works, as the user named it: the extension's system for its tab, else SAP's system id. */
 function placeOf(s, e) {
   return (s.agent && s.agent.system) || (e && e.system) || "SAP";
 }
+/** The systems saves run on, when the server allows them only there (SAP_WRITE_SYSTEMS). */
+const writeSystemsOf = (p) => (p && Array.isArray(p.writeSystems) && p.writeSystems.length ? p.writeSystems.join(", ") : "the listed systems");
 const WRITE_LINE = {
   off: () => "Saves are off: the agent only reads and fills in.",
   on: () => "Saves run without asking.",
+  listed: (_agent, p) => `Saves run without asking only on ${writeSystemsOf(p)}; elsewhere the agent only reads and fills in.`,
 };
 
 // What the status shows now. The poll draws it every second: drawn again only when it changed, else its
@@ -187,10 +202,10 @@ function renderStatus(s) {
     return setStatus({ dot: "spin", title: `Logging on to ${loggingOn.name}`, detail: "The extension fills in SAP's logon page. Your agent sees the tab once you're logged on." });
   }
   if (connected && last && Date.now() - last.at < RECENT_MS) {
-    return setStatus({ dot: "accent", title: `${agent} is working in ${placeOf(s, last)}`, shimmer: true, detail: write ? write(agent) : "" });
+    return setStatus({ dot: "accent", title: `${agent} is working in ${placeOf(s, last)}`, shimmer: true, detail: write ? write(agent, s.agentInfo.policy) : "" });
   }
   if (connected) {
-    return setStatus({ dot: "green", title: s.agentInfo && s.agentInfo.agent ? `${agent} is connected` : "Your agent is connected", detail: write ? write(agent) : s.systems.length ? "It opens your systems when it needs them." : "Add an SAP system below so it can work in it." });
+    return setStatus({ dot: "green", title: connectedTitle(s), detail: write ? write(agent, s.agentInfo.policy) : s.systems.length ? "It opens your systems when it needs them." : "Add an SAP system below so it can work in it." });
   }
   return setStatus({
     title: "Ready. No agent connected.",
@@ -854,7 +869,7 @@ $("edit-view").addEventListener("submit", (e) => {
 
 // ---------------------------------------------------------------- settings
 
-const WRITE_SETTING = { off: "are off: the agent only reads", on: "run without asking" };
+const WRITE_SETTING = { off: () => "are off: the agent only reads", on: () => "run without asking", listed: (p) => `run without asking only on ${writeSystemsOf(p)}; elsewhere the agent only reads` };
 const fact = (...parts) => el("li", {}, ...parts);
 const tags = (list) => list.map((t) => el("span", { class: "tag mono" }, t));
 
@@ -862,14 +877,17 @@ function renderSettings(s) {
   const info = s.agentInfo;
   const p = info && info.policy;
   const connected = s.status === "connected";
+  const copies = copiesOf(s);
   $("agent-line").replaceChildren(
-    ...(connected ? [el("span", { class: "dot green", "aria-hidden": "true" }), " ", `${(info && info.agent) || "Your agent"} is connected now.`] : ["No agent is connected right now."]),
+    ...(connected
+      ? [el("span", { class: "dot green", "aria-hidden": "true" }), " ", copies.length > 1 ? `${connectedTitle(s)} now: each works in its own tabs.` : `${(info && info.agent) || "Your agent"} is connected now.`]
+      : ["No agent is connected right now."]),
   );
   // What the agent may do: only once the server said it.
   $("can-block").hidden = !(p && p.write);
   if (p && p.write) {
     $("can").replaceChildren(
-      fact("Saves: ", el("b", {}, WRITE_SETTING[p.write])),
+      fact("Saves: ", el("b", {}, (WRITE_SETTING[p.write] || WRITE_SETTING.off)(p))),
       fact("Systems: ", el("b", {}, p.systems.length ? p.systems.join(", ") : "any you open")),
       ...(p.transactions.length ? [fact("Only these transactions: ", ...tags(p.transactions))] : []),
       ...(p.blocked.length ? [fact("Blocked: ", ...tags(p.blocked))] : []),
@@ -881,7 +899,12 @@ function renderSettings(s) {
   $("about").replaceChildren(
     fact(s.code.managed ? "Paired by your organization" : s.code.set ? "Paired with the helper on this computer" : "Not paired"),
     fact(kc ? `Passwords are kept in ${kc}` : s.helper.ok ? "No keychain found: passwords are not saved, you log on in the tab" : "Helper not installed: passwords are not saved"),
-    ...(connected ? [fact("Port ", el("b", { class: "mono" }, String(s.port)))] : []),
+    // Several copies: one line each, with its port, its name and the tabs it works in.
+    ...(connected && copies.length > 1
+      ? copies.map((c) => fact(`${c.agent || "Agent"} on port `, el("b", { class: "mono" }, String(c.port)), c.tabs ? `, ${c.tabs} tab${c.tabs === 1 ? "" : "s"}` : ""))
+      : connected
+        ? [fact("Port ", el("b", { class: "mono" }, String(s.port)))]
+        : []),
   );
   const portInput = $("port");
   if (document.activeElement !== portInput) portInput.value = s.portSetting.value ?? "";

@@ -98,7 +98,8 @@ function ownerOnly(file: string, platform: NodeJS.Platform): void {
 }
 
 /** Which side proves itself: the extension ("sap-gui-ext") or the server ("sap-gui-srv"). */
-export type MacLabel = "sap-gui-ext" | "sap-gui-srv";
+/** The handshake's two MACs, and GET /status's question and answer between two copies of the server (relay.ts). */
+export type MacLabel = "sap-gui-ext" | "sap-gui-srv" | "sap-gui-status-ask" | "sap-gui-status-say";
 
 /** Base64 HMAC-SHA256 of `label|nS|nE`, keyed with the UTF-8 bytes of the normalized code. */
 export function hmac(code: string, label: MacLabel, nS: string, nE: string): string {

@@ -292,6 +292,18 @@ export function normalizeKey(raw: unknown): number | string | undefined {
   return joined ?? (/\S\s+\S/.test(raw.trim()) ? keyOf(raw.trim().replace(/\s*\+\s*|\s+/g, "+")) : undefined);
 }
 
+/**
+ * A key that is a button's text: two words or more, with letters, and nothing of a key in it (no "+", no function
+ * key, no modifier), so that a key written wrong ("Shitf F3") is still refused as one. One space between the words.
+ */
+export function buttonText(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const words = raw.trim().split(/\s+/);
+  if (words.length < 2 || raw.includes("+") || !/\p{L}/u.test(raw)) return undefined;
+  if (words.some((w) => /^(f\d{1,2}|shift|ctrl|control|alt|strg|cmd|command|meta|umsch|maj)$/i.test(w))) return undefined;
+  return words.join(" ");
+}
+
 /** A key name without spaces ("Control+S", "shift+f3", "pagedown") in one spelling; undefined when it is none. */
 function keyOf(s: string): number | string | undefined {
   const parts = s.toLowerCase().split("+");
@@ -434,9 +446,13 @@ export function normalizeAction(input: unknown): NormalizedAction {
   }
 
   if (verb === "key") {
-    const key = normalizeKey(out.key ?? out.value);
-    if (key === undefined) throw new ActionError(KEY_HELP);
-    out.key = key;
+    const raw = out.key ?? out.value;
+    const key = normalizeKey(raw);
+    // A button's text as the key ("Post Goods Issue", bench M5): kept, and SAP GUI and Web GUI press the one button of
+    // the window in front that has it, judged as that press. Elsewhere it is no key, and refused as one.
+    const label = key === undefined ? buttonText(raw) : undefined;
+    if (key === undefined && label === undefined) throw new ActionError(KEY_HELP);
+    out.key = key ?? label;
     delete out.value;
   }
   if (verb === "open") {
@@ -460,6 +476,19 @@ export function normalizeAction(input: unknown): NormalizedAction {
   }
   refusePlaceholder(out);
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
+}
+
+/**
+ * An okcode that names no command: no "value", "key" or "id", or only blank ones ({"do":"okcode","id":"","key":""},
+ * the first call of 4 SAP GUI runs of the M5 field test, each with a look after it). normalizeAction refuses it; a
+ * batch in which only looks follow it sends nothing for it (batch.ts parseBatch).
+ */
+export function emptyOkcode(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.do !== "string" || r.do.trim().toLowerCase() !== "okcode") return false;
+  const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
+  return Object.entries(r).every(([k, v]) => k === "do" || (["value", "key", "id"].includes(k) && blank(v)));
 }
 
 const PATH_HELP = 'tree "path" lists the texts of the nodes from the top down to the one meant, e.g. ["Sales and Distribution","Sales","Sales Documents"] (or one text: "Sales and Distribution > Sales").';

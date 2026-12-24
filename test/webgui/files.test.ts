@@ -11,21 +11,22 @@ const tmp = tempDirs();
 function fakeSession(files: StoredFile[], content: (f: { blobId: string }) => { base64: string; size: number } | { error: string }) {
   const handlers: Record<string, (x: unknown) => void> = {};
   const state = { files, lists: 0, reads: 0 };
+  const evaluate = async (fn: unknown, arg?: { blobId: string }) => {
+    if (fn === listStoredFiles) {
+      state.lists++;
+      return state.files;
+    }
+    if (fn === readStoredFile) {
+      state.reads++;
+      return content(arg as { blobId: string });
+    }
+    throw new Error("unexpected script");
+  };
+  // The page reads go through the session (its time limit, SAP-235), as the frame's would.
   const session = {
     page: { on: (name: string, f: (x: unknown) => void) => void (handlers[name] = f) },
-    frame: {
-      evaluate: async (fn: unknown, arg?: { blobId: string }) => {
-        if (fn === listStoredFiles) {
-          state.lists++;
-          return state.files;
-        }
-        if (fn === readStoredFile) {
-          state.reads++;
-          return content(arg as { blobId: string });
-        }
-        throw new Error("unexpected script");
-      },
-    },
+    frame: { evaluate },
+    evaluate,
   } as unknown as WebGuiSession;
   return { session, state, handlers };
 }

@@ -21,6 +21,9 @@
  *   action/7/<id>                a checkbox ticked or cleared (the new state is not sent)
  *   action/41/<tree> node_key=K  a tree node selected
  *   action/2/<tree> type=OnNodeDoubleClick&node_key=K   a tree node double-clicked
+ *   action/8/<tree>, action/9/<tree>   a tree folder opened, closed (its expander; S/4HANA, 2026-12-22). The node is
+ *                                the node_key sent with it, else the one node whose [+] or [-] turned between the
+ *                                screens before and after; none: a step done by hand
  *   action/2/<grid> row_index=R&column_index=C   a grid cell double-clicked (R and C from 1, C in the
  *                                columns' order on the screen; 0 is the row selector)
  *   action/53/<grid> row_index=R&column_index=C  the grid's cursor; with action/12/<grid> after it, a right-click
@@ -45,8 +48,11 @@ export interface Post {
 
 /** What one request (or the entries carried over from requests before it) comes to. */
 export interface Observed {
-  /** The actions in order; an entry that maps to none is `{ unmapped }`. */
-  actions: ({ action: Action; password?: boolean } | { unmapped: string })[];
+  /**
+   * The actions in order; an entry that maps to none is `{ unmapped }`. `toggle`: a tree folder opened or closed
+   * without its node key, which the screens before and after it may name (PersonWatch `round`).
+   */
+  actions: ({ action: Action; password?: boolean } | { unmapped: string; toggle?: { id: string; how: "expand" | "collapse" } })[];
   /** The fields whose value was sent (by full id): a value SAP prefilled is one that was not. */
   posted: string[];
   /** The request held an okcode: the next screen is a transaction's first. */
@@ -119,9 +125,15 @@ export function gridColumns(view: string, id: string): string[] | undefined {
 /**
  * One request's entries as actions. `checked` tells a checkbox's state on the
  * screen before (Web GUI sends only that it was clicked), `columns` a grid's
- * column ids there (Web GUI sends a cell's column by its place). Pure.
+ * column ids there (Web GUI sends a cell's column by its place), `tree` whether
+ * a control is a tree there (only a tree's expander is a tree step). Pure.
  */
-export function parseBatch(posts: Post[], checked: (id: string) => boolean | undefined = () => undefined, columns: (id: string) => string[] | undefined = () => undefined): Observed {
+export function parseBatch(
+  posts: Post[],
+  checked: (id: string) => boolean | undefined = () => undefined,
+  columns: (id: string) => string[] | undefined = () => undefined,
+  tree: (id: string) => boolean = () => true,
+): Observed {
   const out: Observed = { actions: [], posted: [], okcode: false };
   let focus = "";
   let enterTaken = false;
@@ -225,6 +237,13 @@ export function parseBatch(posts: Post[], checked: (id: string) => boolean | und
         push({ do: "tree", id, node: q.node_key, how: "double" });
         continue;
       }
+      // A folder's expander: open (8) or close (9) it, a read. Without its node key, the screens around it tell the node.
+      if ((code === 8 || code === 9) && tree(id)) {
+        const how = code === 8 ? "expand" : "collapse";
+        if (q.node_key !== undefined) push({ do: "tree", id, node: q.node_key, how });
+        else out.actions.push({ unmapped: `action/${code}/${id}`, toggle: { id, how } });
+        continue;
+      }
       // A grid cell double-clicked; a right-click on the cell the cursor is on opens the grid's context menu.
       const at = code === 2 && q.row_index !== undefined ? cellOf(id, Number(q.row_index), Number(q.column_index ?? 0)) : code === 12 && cursor?.id === id ? cellOf(id, cursor.row, cursor.col) : undefined;
       if (at) {
@@ -285,6 +304,32 @@ export function filledFields(view: string): { id: string; value: string }[] {
   return out;
 }
 
+/** Is `id` a tree in the full view? */
+const treeIn = (view: string, id: string): boolean => view.split("\n").some((l) => l.startsWith(`${id}  tree  `));
+
+/** The nodes of tree `id` in a full view whose state is shown: key -> "+" (closed) or "-" (open). */
+function nodeStates(view: string, id: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const lines = view.split("\n");
+  const at = lines.findIndex((l) => l.startsWith(`${id}  tree  `));
+  if (at < 0) return out;
+  for (const l of lines.slice(at + 1)) {
+    if (!l.startsWith("  ")) break;
+    const m = /^ +\[([+-])\] .*\{node ([^}]*)\}$/.exec(l);
+    if (m) out.set(m[2] ?? "", m[1] ?? "");
+  }
+  return out;
+}
+
+/** The one node of tree `id` that an expand (closed, then open) or a collapse turned between two views; undefined when not one. */
+export function turnedNode(before: string, after: string, id: string, how: "expand" | "collapse"): string | undefined {
+  const was = nodeStates(before, id);
+  const now = nodeStates(after, id);
+  const [from, to] = how === "expand" ? ["+", "-"] : ["-", "+"];
+  const turned = [...now].filter(([k, st]) => st === to && was.get(k) === from).map(([k]) => k);
+  return turned.length === 1 ? turned[0] : undefined;
+}
+
 /** A checkbox's state in a view: "[x]" ticked. */
 function checkedIn(view: string, id: string): boolean | undefined {
   const l = view.split("\n").find((x) => x.startsWith(`${id}  checkbox  `));
@@ -303,6 +348,11 @@ function checkedIn(view: string, id: string): boolean | undefined {
 export class PersonWatch {
   private last = "";
   private chain: Promise<void> = Promise.resolve();
+  /**
+   * A read of the screen after the server's step is the last thing waiting in `chain`: the server's next requests
+   * need no read of their own (a look that pages a grid sends one per page, up to 60: 0.9.0 hunt, 60 reads in a row).
+   */
+  private refreshWaits = false;
   /** Entries sent ahead of a step (a radio button, a value on leaving a field): they go with the next step. */
   private pending: Post[] = [];
   /** The screen in `last` is a transaction's first, right after an okcode. */
@@ -369,7 +419,10 @@ export class PersonWatch {
       this.pending = [];
       this.first = false;
       this.serverValues.clear();
-      this.chain = this.chain.then(() => this.refresh()).catch(() => {});
+      if (!this.refreshWaits) {
+        this.refreshWaits = true;
+        this.chain = this.chain.then(() => this.refresh()).catch(() => {});
+      }
       return;
     }
     const posts = sent.filter((p) => !this.fromServer(p));
@@ -385,12 +438,16 @@ export class PersonWatch {
     this.serverValues.clear();
     const all = [...this.pending, ...posts];
     this.pending = [];
+    // A step of the server after this one is read after it, in order.
+    this.refreshWaits = false;
     this.chain = this.chain.then(() => this.round(all, at, typedIds)).catch(() => {});
   }
 
   private async refresh(): Promise<void> {
     // The server's turn ends before its screen is read: what is read then is where it left the session.
     for (let i = 0; i < 12_000 && this.busy(); i++) await new Promise((r) => setTimeout(r, 50));
+    // From here a request of the server is a new step of it, after this read.
+    this.refreshWaits = false;
     await this.source.settle();
     this.last = await this.read().catch(() => this.last);
   }
@@ -403,6 +460,7 @@ export class PersonWatch {
       posts,
       (id) => checkedIn(before, id),
       (id) => gridColumns(before, id),
+      (id) => treeIn(before, id),
     );
     await this.source.settle();
     const after = await this.read().catch(() => "");
@@ -416,10 +474,13 @@ export class PersonWatch {
       for (const f of filledFields(before)) if (!posted.has(f.id) && !typed(f.id)) steps.push({ action: { do: "set", id: f.id, value: f.value }, before, after: before, risk: this.rate({ do: "set", id: f.id, value: f.value }, before), at, prefilled: true });
     }
     this.first = seen.okcode;
-    seen.actions.forEach((x, n) => {
+    seen.actions.forEach((y, n) => {
       const last = n === seen.actions.length - 1;
       const done = last ? after || undefined : before;
       const took = last ? { ms } : {};
+      // A folder opened or closed without its node key: the node the screens show turned, if one did.
+      const node = "toggle" in y && y.toggle && after ? turnedNode(before, after, y.toggle.id, y.toggle.how) : undefined;
+      const x = "toggle" in y && y.toggle && node !== undefined ? { action: { do: "tree", id: y.toggle.id, node, how: y.toggle.how } as Action } : y;
       if ("unmapped" in x) steps.push({ unmapped: x.unmapped, before, ...(done ? { after: done } : {}), risk: "commit", at, ...took });
       else steps.push({ action: x.action, before, ...(done ? { after: done } : {}), risk: this.rate(x.action, before), at, ...took, ...(x.password ? { password: true } : {}) });
     });
@@ -446,6 +507,7 @@ export class PersonWatch {
         posts,
         (id) => checkedIn(this.last, id),
         (id) => gridColumns(this.last, id),
+        (id) => treeIn(this.last, id),
       );
       for (const x of seen.actions) {
         const at = this.source.now?.() ?? new Date();

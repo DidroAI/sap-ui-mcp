@@ -1,8 +1,8 @@
 /**
  * Web Dynpro's searches with writes off: FPM's "Cancel Search" cancels no document; the OK of a search's select options
- * takes the conditions into the search; their "Delete Condition", "Clear" and "Reset" change only the conditions, as
- * whole labels. A dialog of the search outside its select options, a question that writes, and POWL's Apply (it keeps
- * the quick criteria in the user's query) stay refused. Synthetic pages.
+ * takes the conditions into the search; their "Delete Condition", "Insert New Condition", "Clear" and "Reset" change
+ * only the conditions, as whole labels. A dialog of the search outside its select options, a question that writes, and
+ * POWL's Apply (it keeps the quick criteria in the user's query) stay refused. Synthetic pages.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
@@ -134,6 +134,63 @@ describe("a search's select options change their conditions (SAP-152)", () => {
     test("the whole labels still run", () => {
       for (const label of ["Delete Condition", "Remove Conditions", "Clear All", "Reset"]) expect([label, ...wdaRisk({ kind: "link", sid: `${SELOPT}:v_x.btn_x`, label })]).toEqual([label, ...RUNS]);
     });
+  });
+});
+
+// ---- Insert New Condition (release check of 0.9.0) -------------------------------------------------------------------
+
+// Release check of 0.9.0, 2026-12-23 (SAP-219): Fable, S_EPM_FPM_PO, the "Define Conditions" popup of a search field.
+// The link "Insert New Condition" of the select options puts another condition row into the search, as "Delete
+// Condition" beside it takes one out (in the TM planning search of the guard's gate set the two links stand side by
+// side on each row). Nothing runs until Go. Refused as "button of a popup that is not known to be safe".
+
+describe("a search's select options take another condition (SAP-219)", () => {
+  const EPM = "wd_select_options_20.s_epm_fpm_po.fpm_search_uibb_epm_po_ovp_search_cfg_00_.sel_opts.fiori_help_0000000001.selopt_only:v_select_options";
+  const TM = "wd_select_options_20./scmtms/pln.fpm_search_uibb_/scmtms/wdcc_pln_sel_criteria_si_00_.sel_opts:v_select_options";
+  const rated = (c: Partial<WdaControl>, w: Partial<WdaWindow> = {}, language = "EN", entry?: string): [string, boolean] => {
+    const control = { kind: "link", sid: "", label: "", states: [], dom: "x", ...c } as WdaControl;
+    const window = { name: "main", title: "Search: Purchase Orders", ...w, controls: [...(w.controls ?? []), control] } as WdaWindow;
+    const page = { windows: window.name === "main" ? [window] : [{ name: "main", title: "Search: Purchase Orders", controls: [] }, window], ms: 0 } as WdaPage;
+    const r = assessPress(control, window, page, { language }, entry);
+    return [r.risk, decide(off, normalizeAction({ do: "press", id: control.sid || "x" }), r, false, "webdynpro", "tab").run];
+  };
+  /** The popup as the run's view showed it: the operator, the value, the two functions of the select options, OK and Cancel. */
+  const define: Partial<WdaWindow> = {
+    name: "popup1",
+    title: "Define Conditions: Purchase Order ID",
+    controls: [
+      { kind: "dropdown", sid: `${EPM}.operator_ddwn_single_1`, label: "Operator - Purchase Order ID", value: "not empty", states: ["edit"], dom: "a" },
+      { kind: "button", sid: `${EPM}.exclude_lnk_single`, label: "Add Conditions To Exclude", states: [], dom: "b" },
+      { kind: "button", sid: "", label: "OK", states: ["emphasized"], dom: "c" },
+      { kind: "button", sid: "", label: "Cancel", states: [], dom: "d" },
+    ] as WdaControl[],
+  };
+
+  test("Insert New Condition runs: in the Define Conditions popup, and beside a condition row of the search itself", () => {
+    expect(rated({ sid: `${EPM}.lnk_add_single_1`, label: "Insert New Condition" }, define)).toEqual(RUNS);
+    expect(rated({ sid: `${TM}.lnk_add_gr1_1`, label: "Insert New Condition" }, { title: "Transportation Cockpit" })).toEqual(RUNS);
+    expect(assessPress({ kind: "link", sid: `${EPM}.lnk_add_single_1`, label: "Insert New Condition", states: [], dom: "x" } as WdaControl, define as WdaWindow, { windows: [define as WdaWindow], ms: 0 } as WdaPage, { language: "EN" }).rule).toBe(
+      "changes the search's conditions",
+    );
+  });
+  test("still refused: the same label outside the select options, in a dialog of the FPM search, or in a popup of an app", () => {
+    expect(rated({ sid: "fpm_list_uibb_ats.s_epm_fpm_po.fpm_list_uibb_ats_epm_po_ovp_search_list_cfg_00_:list_view.lnk_add", label: "Insert New Condition" })).toEqual(REFUSED);
+    expect(rated({ sid: "fpm_search_uibb_x.s_epm_fpm_po.fpm_search_uibb_epm_po_ovp_search_cfg_00_:v_organize.lnk_add", label: "Insert New Condition" }, define)).toEqual(REFUSED);
+    expect(rated({ sid: "", label: "Insert New Condition" }, define)).toEqual(REFUSED);
+    // A pricing condition of a document is data: its own app's link, not the select options'.
+    expect(rated({ sid: "fpm_list_uibb.zorder.conditions:list.lnk_add", label: "Insert New Condition" }, { name: "popup1", title: "Conditions: Item 10" })).toEqual(REFUSED);
+  });
+  test("still refused: another word beside it, a language the words do not cover, an entry of a menu", () => {
+    for (const label of ["Insert New Condition and Save", "Insert New Condition, Release", "Insert New Pricing Condition", "Insert New Condition Record", "Insert New Line", "Insert", "New Condition", "Create Condition"])
+      expect([label, ...rated({ sid: `${EPM}.lnk_add_single_1`, label }, define)]).toEqual([label, ...REFUSED]);
+    expect(rated({ sid: `${EPM}.lnk_add_single_1`, label: "Insert New Condition" }, define, "IT")).toEqual(REFUSED);
+    expect(rated({ kind: "button", sid: `${EPM}.btn_more`, label: "More", states: ["menu"] }, define, "EN", "Insert New Condition")).toEqual(REFUSED);
+  });
+  test("its neighbours in the popup are judged as before: Add Conditions To Exclude refused, OK and Cancel run", () => {
+    expect(rated({ kind: "button", sid: `${EPM}.exclude_lnk_single`, label: "Add Conditions To Exclude" }, { ...define, controls: [] })).toEqual(REFUSED);
+    const selopts = define.controls?.filter((c) => c.sid) ?? [];
+    expect(rated({ kind: "button", sid: "", label: "OK", states: ["emphasized"] }, { ...define, controls: selopts })).toEqual(RUNS);
+    expect(rated({ kind: "button", sid: "", label: "Cancel" }, { ...define, controls: selopts })).toEqual(RUNS);
   });
 });
 

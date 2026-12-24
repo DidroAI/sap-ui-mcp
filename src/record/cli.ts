@@ -18,13 +18,13 @@
 import { readFile, stat } from "node:fs/promises";
 import { masker } from "../core/mask.js";
 import { basename } from "node:path";
-import type { Policy } from "../core/guard.js";
+import { type Policy, writesOn } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
-import { importVbs } from "./import-vbs.js";
+import { importVbs, scriptText } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
 import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
@@ -84,7 +84,10 @@ async function load(path: string) {
 /** `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts. */
 export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
   // The write setting each entry says is the one the replay runs under (the version is the caller's: cli.ts).
-  if (ledger) ledger.writes = policy.write;
+  if (ledger) {
+    ledger.writes = policy.write;
+    ledger.writeSystems = policy.writeSystems ?? [];
+  }
   const { files, flags } = parseArgs(argv);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};
@@ -124,11 +127,13 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       variables,
       screens: flags.has("--loose") ? "loose" : "strict",
       ...(flags.has("--continue") ? { choices: "continue" as const } : {}),
-      leaveOnFailure: !flags.has("--stay"),
+      // A verify or resumed run is on the screen as it is: a failure there leaves it so (the PREPARED input is the person's).
+      leaveOnFailure: !flags.has("--stay") && !verify && from === undefined,
       ...(from !== undefined ? { from } : {}),
       ...(verify ? { verify } : {}),
     });
-    const receipt = receiptWriter(state, policy.write);
+    // The setting on the session replayed: off on a system SAP_WRITE_SYSTEMS does not name.
+    const receipt = receiptWriter(state, writesOn(policy, driver.info));
     for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r, { from, verify });
     // A failed run leaves error-context.md for an agent (SAP-42); a pass or PREPARED run removes a stale one.
     const contexts: string[] = [];
@@ -139,7 +144,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
         if (r.passed || r.prepared) await clearErrorContext(at).catch(() => {});
         else {
           privateDir(receiptsDir(state), process.platform);
-          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, policy.write)).catch(() => undefined);
+          const written = await writeErrorContext(at, replayFailureContext(files[i] as string, tests[i] as SapTest, r, writesOn(policy, driver.info), { session: flags.get("--session")?.[0] })).catch(() => undefined);
           if (written) contexts.push(written);
         }
       }
@@ -184,17 +189,6 @@ export async function exportCommand(argv: string[], out: (s: string) => void = c
   return 0;
 }
 
-/** A .vbs as SAP GUI saved it: UTF-8, UTF-16 with its byte order mark, or the Windows code page. */
-function vbsText(bytes: Buffer): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
-  }
-}
-
 /** `err`: where the lines left out are told when the test goes to stdout (`--out -`). */
 export async function importCommand(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   const { files, flags } = parseArgs(argv);
@@ -205,7 +199,7 @@ export async function importCommand(argv: string[], out: (s: string) => void = c
   if (!bytes) throw new Error(`${file}: no such file`);
   let r;
   try {
-    r = importVbs(vbsText(bytes), { name: flags.get("--name")?.[0] ?? basename(file).replace(/\.vbs$/i, ""), at: (await stat(file)).mtime.toISOString(), file: basename(file) });
+    r = importVbs(scriptText(bytes), { name: flags.get("--name")?.[0] ?? basename(file).replace(/\.vbs$/i, ""), at: (await stat(file)).mtime.toISOString(), file: basename(file) });
   } catch (e) {
     throw new Error(`${file}: ${(e as Error).message}`);
   }

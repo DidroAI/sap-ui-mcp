@@ -12,7 +12,8 @@
  *   expect(await sap.field("X").value()).toBe("1");
  */
 import { isDeepStrictEqual } from "node:util";
-import { ControlLocator, type ControlState, GridLocator, type GridState, StatusLocator, type StatusState } from "./locators.js";
+import { masker } from "../core/mask.js";
+import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState } from "./locators.js";
 import { Sap } from "./session.js";
 
 export class ExpectError extends Error {
@@ -71,14 +72,34 @@ class ControlAssertions {
   get not(): ControlAssertions {
     return new ControlAssertions(this.l, !this.negate, this.timeout);
   }
-  private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions) {
-    return poll(`${this.l}`, name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), test, (s) => (s.found ? describe(s) : "it is not on the screen"));
+  /**
+   * A control whose data has not come (`loaded` false) holds no value yet: a matcher on it, negated too, does not pass
+   * (SAP-230 T: toBeEmpty() passed on a field that held a supplier). Nor does one on a control not on the screen: it is
+   * not unticked, nor of another value (an exported `.not.toBeChecked()`). Only `toBeVisible` (`known`) is told by then.
+   */
+  private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions, known = false, expected?: Text) {
+    const unknown = (s: ControlState) => !known && (s.loaded === false || !s.found);
+    // SAP_MASK_FIELDS: the value a listed field is checked against is as hidden as the one it holds, in every message.
+    const read = async () => {
+      const s = await this.l.state();
+      if (expected !== undefined) masker().action({ id: s.id || this.l.id, ...(s.label ? { label: s.label } : {}), op: typeof expected === "string" ? "equals" : "matches", value: typeof expected === "string" ? expected : expected.source });
+      return s;
+    };
+    return poll(
+      `${this.l}`,
+      name,
+      this.negate,
+      o?.timeout ?? this.timeout,
+      read,
+      (s) => (unknown(s) ? this.negate : test(s)),
+      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its value has not loaded yet: ${notLoadedTodo(s.rest ?? "")}` : describe(s)),
+    );
   }
   toHaveValue(v: Text, o?: ExpectOptions) {
-    return this.check(`toHaveValue(${show(v)})`, (s) => s.found && fits(s.value ?? "", v, true), (s) => `the value is ${show(s.value)}`, o);
+    return this.check(`toHaveValue(${show(v)})`, (s) => s.found && fits(s.value ?? "", v, true), (s) => `the value is ${show(s.value)}`, o, false, v);
   }
   toContainValue(v: string, o?: ExpectOptions) {
-    return this.check(`toContainValue(${show(v)})`, (s) => s.found && (s.value ?? "").includes(v), (s) => `the value is ${show(s.value)}`, o);
+    return this.check(`toContainValue(${show(v)})`, (s) => s.found && (s.value ?? "").includes(v), (s) => `the value is ${show(s.value)}`, o, false, v);
   }
   toBeEmpty(o?: ExpectOptions) {
     return this.check("toBeEmpty()", (s) => s.found && !(s.value ?? "").trim(), (s) => `the value is ${show(s.value)}`, o);
@@ -90,7 +111,7 @@ class ControlAssertions {
     return this.check("toBeReadOnly()", (s) => s.found && s.editable === false, (s) => (s.editable ? "it is editable" : "the view does not say it is read-only"), o);
   }
   toBeVisible(o?: ExpectOptions) {
-    return this.check("toBeVisible()", (s) => s.found, () => "it is on the screen", o);
+    return this.check("toBeVisible()", (s) => s.found, () => "it is on the screen", o, true);
   }
   toBeChecked(o?: ExpectOptions) {
     return this.check("toBeChecked()", (s) => s.found && s.value === "true", (s) => `it is ${s.value === "true" ? "checked" : "not checked"}`, o);
@@ -164,8 +185,18 @@ class GridAssertions {
   get not(): GridAssertions {
     return new GridAssertions(this.l, !this.negate, this.timeout);
   }
-  private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }) {
-    return poll(`${this.l}`, name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(range), (s) => s.found && test(s), (s) => (s.found ? describe(s) : "it is not on the screen"));
+  /** Rows that have not come (`loaded` false) say nothing: a matcher on them, negated too, does not pass; `toBeVisible` (`known`) is told. */
+  private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }, known = false) {
+    const unknown = (s: GridState) => !known && s.found && s.loaded === false;
+    return poll(
+      `${this.l}`,
+      name,
+      this.negate,
+      o?.timeout ?? this.timeout,
+      () => this.l.state(range),
+      (s) => (unknown(s) ? this.negate : s.found && test(s)),
+      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its rows have not loaded yet: ${notLoadedTodo(s.text)}` : describe(s)),
+    );
   }
   toHaveRowCount(n: number, o?: ExpectOptions) {
     // A table that says no total and gives no rows read alone (a Fiori table whose binding gives no length) has no
@@ -183,7 +214,7 @@ class GridAssertions {
     return this.check(`toContainText(${show(v)})`, (s) => s.rows.some((r) => fits(r.text, v, false)), (s) => `no row read holds it (${s.rows.length} rows read)`, o, o?.rows);
   }
   toBeVisible(o?: ExpectOptions) {
-    return this.check("toBeVisible()", () => true, () => "it is on the screen", o);
+    return this.check("toBeVisible()", () => true, () => "it is on the screen", o, undefined, true);
   }
 }
 
@@ -228,22 +259,25 @@ class ValueAssertions {
   get not(): ValueAssertions {
     return new ValueAssertions(this.v, !this.negate);
   }
-  private check(name: string, ok: boolean): void {
+  private check(name: string, ok: boolean, want?: unknown): void {
     if (ok !== this.negate) return;
+    // A value read from a listed field or column is hidden (SAP_MASK_FIELDS): so is the one it was compared with.
+    const m = masker();
+    if (m.on && typeof this.v === "string" && m.holds(this.v)) for (const w of [want].flat()) m.learn(w instanceof RegExp ? w.source : w);
     const not = this.negate ? ".not" : "";
     throw new ExpectError(`expect(${show(this.v)})${not}.${name} failed`, { expected: `expect(value)${not}.${name}`, actual: show(this.v) });
   }
   toBe(want: unknown) {
-    this.check(`toBe(${show(want)})`, Object.is(this.v, want));
+    this.check(`toBe(${show(want)})`, Object.is(this.v, want), want);
   }
   toEqual(want: unknown) {
-    this.check(`toEqual(${show(JSON.stringify(want))})`, isDeepStrictEqual(defined(this.v), defined(want)));
+    this.check(`toEqual(${show(JSON.stringify(want))})`, isDeepStrictEqual(defined(this.v), defined(want)), want);
   }
   toContain(want: string) {
-    this.check(`toContain(${show(want)})`, typeof this.v === "string" ? this.v.includes(want) : Array.isArray(this.v) && this.v.includes(want));
+    this.check(`toContain(${show(want)})`, typeof this.v === "string" ? this.v.includes(want) : Array.isArray(this.v) && this.v.includes(want), want);
   }
   toMatch(re: RegExp) {
-    this.check(`toMatch(${re})`, typeof this.v === "string" && matches(re, this.v));
+    this.check(`toMatch(${re})`, typeof this.v === "string" && matches(re, this.v), re);
   }
   toBeTruthy() {
     this.check("toBeTruthy()", !!this.v);

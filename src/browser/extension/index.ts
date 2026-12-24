@@ -12,13 +12,14 @@ import { type Brand, brandOfPath, brandOfUserAgent, browserName } from "../brand
 import type { ChromeEndpoint } from "../chrome.js";
 import { allowedOrigins, originAllowed } from "../classify.js";
 import { chromeCandidates } from "../launch.js";
-import { formatCode, pairingFile, readOrCreateCode } from "./pairing.js";
+import { formatCode, hmac, pairingFile, readOrCreateCode, sameSecret } from "./pairing.js";
+import { randomBytes } from "node:crypto";
 import { STORE_URL } from "./native.js";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
-import { ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "./relay.js";
+import { EXTENSION_PORTS, ExtensionRelay, statusSigned, type CopyStatus, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "./relay.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -78,18 +79,26 @@ export async function extensionRelay(env: Env = process.env): Promise<ExtensionR
 }
 
 /**
- * Waits for the extension. Doctor (`stopOnRefusal`) stops at a refusal (wrong code, busy): the extension tries
- * again only every 30 s, with the same code. The server itself waits on: any local program can send a bad
- * `auth`, and must not be able to cut the server's wait short.
+ * How long doctor waits for the extension even after a refusal: on a shared host (Citrix, Remote Desktop) another
+ * user's extension tries this relay too, with its own code, before this user's extension connects (it looks at
+ * new ports every 10 s).
  */
-async function connected(r: ExtensionRelay, ms: number, stopOnRefusal = false): Promise<boolean> {
+const REFUSAL_GRACE_MS = 12_000;
+
+/**
+ * Waits for the extension. Doctor (`stopOnRefusal`) stops at a refusal (wrong code, busy) once the relay has
+ * listened for `graceMs`: the extension tries again only every 30 s, with the same code. The server itself waits
+ * on: any local program can send a bad `auth`, and must not be able to cut the server's wait short.
+ */
+async function connected(r: ExtensionRelay, ms: number, stopOnRefusal = false, graceMs = REFUSAL_GRACE_MS): Promise<boolean> {
   if (r.extensionInfo().connected) return true;
   if (!stopOnRefusal) return r.waitForExtension(ms);
-  if (r.extensionInfo().lastRefusal) return false;
+  const refusedNow = () => !!r.extensionInfo().lastRefusal && !r.extensionInfo().connected && Date.now() - startedAt >= graceMs;
+  if (refusedNow()) return false;
   let poll: ReturnType<typeof setInterval> | undefined;
   const refused = new Promise<boolean>((resolve) => {
     poll = setInterval(() => {
-      if (r.extensionInfo().lastRefusal && !r.extensionInfo().connected) resolve(false);
+      if (refusedNow()) resolve(false);
     }, 200);
   });
   try {
@@ -99,8 +108,92 @@ async function connected(r: ExtensionRelay, ms: number, stopOnRefusal = false): 
   }
 }
 
-/** The one step to take when no extension is connected. `chromeUp`: is Chrome running (undefined: unknown)? */
-function missingStep(info: ExtensionInfo, waitedS: number, chromeUp?: boolean): string {
+/** Another copy of the server on the extension's ports, as it answers GET /status. */
+export interface OtherCopy {
+  port: number;
+  version: string;
+  extension: boolean;
+  extensionVersion?: string;
+}
+
+/** The first extension that connects to every copy of the server, not only to one. */
+export const EVERY_COPY_VERSION = "0.6.0";
+
+/** Is extension version `v` at least `min` (major.minor.patch)? An unknown version is not. */
+export function versionAtLeast(v: string | undefined, min: string): boolean {
+  const a = (v ?? "").split(".").map(Number);
+  const b = min.split(".").map(Number);
+  if (a.length < 2 || a.some((n) => !Number.isFinite(n))) return false;
+  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  return true;
+}
+
+/**
+ * The other copies of the server on the extension's ports (an agent app may run several: the Claude desktop
+ * app runs one per chat and agent panel), and whether the extension is connected to each: GET /status, all
+ * ports at once, 1.5 s at most. A copy says it only when asked with this machine's pairing code `code`, and
+ * signs its answer: on a shared host another user's copy, or a program squatting on a port, says nothing.
+ */
+export async function otherCopies(own: number, code: string, ports: readonly number[] = EXTENSION_PORTS, timeoutMs = 1500): Promise<OtherCopy[]> {
+  const found = await Promise.all(
+    ports
+      .filter((p) => p !== own)
+      .map(async (port): Promise<OtherCopy | undefined> => {
+        try {
+          const n = randomBytes(16).toString("base64url");
+          const r = await fetch(`http://127.0.0.1:${port}/status?n=${n}&mac=${encodeURIComponent(hmac(code, "sap-gui-status-ask", n, ""))}`, { signal: AbortSignal.timeout(timeoutMs) });
+          if (!r.ok) return undefined;
+          const j = (await r.json()) as Partial<CopyStatus>;
+          if (j?.server !== "sap-ui-automation" || typeof j.version !== "string" || typeof j.extension !== "boolean" || typeof j.mac !== "string") return undefined;
+          const said = { version: j.version, extension: j.extension, ...(typeof j.extensionVersion === "string" ? { extensionVersion: j.extensionVersion } : {}) };
+          if (!sameSecret(j.mac, hmac(code, "sap-gui-status-say", n, statusSigned(said)))) return undefined;
+          // Only a version number goes into what the agent reads.
+          const v = (x: unknown) => (typeof x === "string" && /^\d{1,4}(\.\d{1,4}){1,3}([.-][0-9A-Za-z.-]{1,40})?$/.test(x) ? x : undefined);
+          const extensionVersion = v(said.extensionVersion);
+          return { port, version: v(said.version) ?? "", extension: said.extension, ...(extensionVersion ? { extensionVersion } : {}) };
+        } catch {
+          return undefined;
+        }
+      }),
+  );
+  return found.filter((c): c is OtherCopy => c !== undefined);
+}
+
+/** The copy that holds the extension when this one has none (and the relay uses the port range), else undefined. */
+async function holder(env: Env, r: ExtensionRelay): Promise<OtherCopy | undefined> {
+  if (wantedPort(env) !== undefined || r.extensionInfo().connected) return undefined;
+  return (await otherCopies(r.port, readOrCreateCode(env).code)).find((c) => c.extension);
+}
+
+/** How the user updates the extension: the store's copy updates by itself, an unpacked one does not. */
+const UPDATE = `to ${EVERY_COPY_VERSION} or later (Chrome updates the store's copy by itself; an unpacked copy: \`npx -y sap-ui-automation@latest extension install\`, then reload it in chrome://extensions)`;
+
+/**
+ * The extension is connected to another copy of the server (`other`), not to this one (port `own`): what is
+ * wrong, why, and what to do. Said by the agent, which asks the user, and by doctor (`doctor`), which runs a
+ * copy of its own for a few seconds: a fixed port of its own would leave the extension on a port nobody uses.
+ */
+export function elsewhereStep(other: OtherCopy, own: number, doctor = false): { what: string; why: string; todo: string } {
+  const what = `the SAP UI MCP extension is connected to another copy of sap-ui-automation (port ${other.port}), not to ${doctor ? "doctor's own" : "this one"} (port ${own})`;
+  if (versionAtLeast(other.extensionVersion, EVERY_COPY_VERSION))
+    return {
+      what,
+      why: "The extension connects to every copy unless its side panel names a fixed port.",
+      todo: "clear Settings > Use a fixed port in the extension's side panel (if your IT set it, ask them), then click Reconnect next to it.",
+    };
+  const why = `${other.extensionVersion ? `The extension is ${other.extensionVersion}; versions` : "Versions"} before ${EVERY_COPY_VERSION} connect to one copy only, and an agent app may run several.`;
+  if (doctor) return { what, why: `That copy can use it; doctor runs a copy of its own. ${why}`, todo: `update the extension ${UPDATE}, or close the agent app first, then run doctor again.` };
+  return { what, why, todo: `update the extension ${UPDATE}. Until then, Settings > Use a fixed port ${own} in its side panel moves it to this copy, away from the other; clear that field after the update.` };
+}
+
+const capital = (t: string): string => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+
+/** The one step to take when no extension is connected. `chromeUp`: is Chrome running (undefined: unknown)? `other`: the copy that holds it. */
+function missingStep(info: ExtensionInfo, waitedS: number, chromeUp?: boolean, other?: OtherCopy, own?: number): string {
+  if (other && own !== undefined && info.lastRefusal !== "code") {
+    const { what, why, todo } = elsewhereStep(other, own);
+    return `${capital(what)}. ${why} Ask the user to ${todo}`;
+  }
   if (info.lastRefusal === "code")
     return `The SAP UI MCP extension tried to connect with a pairing code that does not match this server's. Ask the user to click the extension's icon in their browser and Pair again (or run \`npx -y sap-ui-automation extension pair\` and paste the code it prints).`;
   if (info.lastRefusal === "busy") return "Another sap-ui-automation is connected to the user's SAP UI MCP extension already (one server at a time). Ask the user to close the other agent app that uses it, then click Reconnect in the extension's Settings.";
@@ -219,7 +312,7 @@ export async function extensionEndpoint(env: Env = process.env, waitMs: number =
   const r = await extensionRelay(env);
   // The first call waits for the worker to wake; later ones (another surface, the next tool call) do not wait it all again.
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
-  if (!(await connected(r, Math.min(waitMs, left)))) throw new Error(missingStep(r.extensionInfo(), Math.round((Date.now() - startedAt) / 1000)));
+  if (!(await connected(r, Math.min(waitMs, left)))) throw new Error(missingStep(r.extensionInfo(), Math.round((Date.now() - startedAt) / 1000), undefined, await holder(env, r), r.port));
   const userAgent = r.extensionInfo().userAgent;
   rememberBrowser(userAgent, env);
   const version = /(?:Chrome|Chromium)\/([\d.]+)/.exec(userAgent ?? "")?.[1] ?? "";
@@ -245,7 +338,7 @@ async function connectedRelay(env: Env, start = false): Promise<ExtensionRelay> 
   }
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
   if (up !== false && (await connected(r, Math.min(waitMs, left)))) return r;
-  throw new Error(missingStep(r.extensionInfo(), Math.round((Date.now() - startedAt) / 1000), up));
+  throw new Error(missingStep(r.extensionInfo(), Math.round((Date.now() - startedAt) / 1000), up, await holder(env, r), r.port));
 }
 
 /** What the side panel shows of this server; kept for a relay started later. */
@@ -301,6 +394,20 @@ export const extensionSystems = {
   logon: async (system: string, env: Env = process.env, options: LogonOptions = {}): Promise<LogonResult> => (await connectedRelay(env, true)).logon(system, options),
 };
 
+/**
+ * What sap_sessions adds when the extension gave tabs to another copy of the server (another chat or agent panel
+ * of the agent app): one copy drives a tab at a time, until it stops. `listed`: sessions are listed above it, so
+ * one line is enough. undefined when there are none.
+ */
+export function elsewhereHint(info: ExtensionInfo | undefined = relay?.extensionInfo(), listed = false): string | undefined {
+  const e = info?.elsewhere;
+  if (!e?.tabs) return undefined;
+  const tabs = e.tabs === 1 ? "1 SAP tab is" : `${e.tabs} SAP tabs are`;
+  const where = e.ports.length ? ` (port ${e.ports.join(", ")})` : "";
+  if (listed) return `(${e.tabs === 1 ? "1 more SAP tab is" : `${e.tabs} more SAP tabs are`} held by another copy of sap-ui-automation${where}.)`;
+  return `${tabs} held by another copy of sap-ui-automation${where}, such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon opens a tab of this chat's own.`;
+}
+
 /** sap_systems and sap_logon's way to the extension (server.ts SystemsAccess), for one environment. */
 export function systemsAccess(env: Env) {
   return {
@@ -309,11 +416,12 @@ export function systemsAccess(env: Env) {
     looksAt: (url: string) => originAllowed(url, allowedOrigins(env)),
     panel: panelInfo,
     activity: panelActivity,
+    elsewhere: (listed: boolean) => elsewhereHint(undefined, listed),
   };
 }
 
 /** Setup checks: is the extension installed, paired, connected; when not, the one step to take. */
-export async function extensionDoctor(env: Env = process.env, waitMs: number = defaultWaitMs(env)): Promise<DoctorCheck[]> {
+export async function extensionDoctor(env: Env = process.env, waitMs: number = defaultWaitMs(env), graceMs = REFUSAL_GRACE_MS): Promise<DoctorCheck[]> {
   const check = "Chrome extension";
   let r: ExtensionRelay;
   try {
@@ -322,8 +430,13 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
     return [{ ok: false, check, detail: (e as Error).message, fix: "Close the other program on the extension's port, or set SAP_EXTENSION_PORT and the same port in the extension's options." }];
   }
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
-  if (!(await connected(r, Math.min(waitMs, left), true))) {
+  if (!(await connected(r, Math.min(waitMs, left), true, graceMs))) {
     const info = r.extensionInfo();
+    const other = info.lastRefusal === "code" ? undefined : await holder(env, r);
+    if (other) {
+      const { what, why, todo } = elsewhereStep(other, r.port, true);
+      return [{ ok: false, check, detail: what, fix: `${why} ${capital(todo)}` }];
+    }
     if (info.lastRefusal === "code") return [{ ok: false, check, detail: "the extension is installed but holds another pairing code", fix: 'Click the extension\'s icon and Pair again (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).' }];
     if (info.attempts > 0) return [{ ok: false, check, detail: "the extension is installed but not paired with this server", fix: PAIR.replace(/^Pair it:/, "Pair the extension:") }];
     return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `Add the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), run \`npx -y sap-ui-automation setup --extension\`, restart your browser, then click the extension's icon and Pair. ${IN_EDGE}` }];

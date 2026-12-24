@@ -7,7 +7,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
+import { compact } from "../../src/core/compact.js";
 import { findRow, gridIn, keyOf } from "../../src/record/rows.js";
+import { oneRow, parseGrid, rowsWhere } from "../../src/sdk/locators.js";
 import { webguiSessionOf } from "../../src/webgui/index.js";
 import { view } from "../../src/webgui/reader.js";
 import type { LookOptions } from "../../src/core/types.js";
@@ -50,6 +52,61 @@ function analytical(n: number, shown: number) {
   return { table, first: () => first };
 }
 
+
+describe("a table control's compact rows", () => {
+  const T = "wnd[0]/usr/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
+  const cell = (id: string, c: number, r: number, v: string) => `${T}/${id}[${c},${r}]  field   = "${v}"  (read-only)`;
+  const full = [
+    "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001",
+    'WINDOW wnd[0]  "Display Standard Order 4711: Overview"',
+    `${T}  table  rows 2 (visible 2); columns: Item | Material | Description | Order Quantity`,
+    ...[
+      ["10", "M-01", "Pump; large", "5"],
+      ["20", "M-02", "Hose; Item=XL", "1"],
+    ].flatMap((row, r) => row.map((v, c) => cell(["txtVBAP-POSNR", "ctxtRV45A-MABNR", "txtVBAP-ARKTX", "txtRV45A-KWMENG"][c] as string, c, r, v))),
+  ].join("\n");
+
+  test("a cell that holds '; ' is read whole, and a part that reads like another column's cell stays in it", () => {
+    const text = compact(full);
+    expect(text).toContain("Description=Pump; large");
+    expect(text).toContain("Description=Hose; Item=XL");
+    const want = [
+      ["10", "M-01", "Pump; large", "5"],
+      ["20", "M-02", "Hose; Item=XL", "1"],
+    ];
+    expect(parseGrid(text, T).rows.map((r) => r.cells)).toEqual(want);
+    expect(gridIn(full, T)?.rows.map((r) => r.cells)).toEqual(want);
+  });
+
+  test("a box and an empty cell: by their titles", () => {
+    const text = ["x  table  rows 1", "  columns: 0 Item=txtX-POSNR, 1 Rej=chkX-ABGRU, 2 Text=txtX-T", "  row 0: Item=10; Rej [x]; Text=a; b=c"].join("\n");
+    expect(parseGrid(text, "x").rows[0]?.cells).toEqual(["10", "true", "a; b=c"]);
+    expect(parseGrid(text.replace("Item=10; ", ""), "x").rows[0]?.cells).toEqual(["", "true", "a; b=c"]);
+  });
+});
+
+test("Fiori: a grid table's row fixed at its bottom is read, and found by its cells", async () => {
+  const page = [
+    "PAGE Stock",
+    "Table #stock columns: Material | Plant (4 rows, 4 drawn; rows 0-3 here)",
+    "  row 0 #stock-rows-row0: M-01 | 1000",
+    "  row 1 #stock-rows-row1: M-02 | 1000",
+    "  row 2 #stock-rows-row2: M-03 | 2000",
+    "  row 3 (fixed at the bottom) #stock-rows-row3: M-04 | 2000",
+  ].join("\n");
+  const g = parseGrid(page, "stock");
+  expect(g.rows.map((r) => [r.n, ...r.cells])).toEqual([[0, "M-01", "1000"], [1, "M-02", "1000"], [2, "M-03", "2000"], [3, "M-04", "2000"]]);
+  expect(g.total).toBe(4);
+  const f = await rowsWhere(async () => page, "stock", { Material: "M-04" });
+  expect(oneRow(f, "stock", { Material: "M-04" })).toBe(3);
+  // A line of notes with no cells is no row; notes and an id in any order before the cells are read.
+  expect(parseGrid(`${page}\n  row 4${" ()".repeat(1_000)}\n  row 5${") (".repeat(1_000)}`, "stock").rows.length).toBe(4);
+  expect(parseGrid("Table #s columns: A | B (1 rows)\n  row 0 r2 (selected) #s-row0 (fixed at the bottom): x | y", "s").rows[0]?.cells).toEqual(["x", "y"]);
+  // An id may hold ":" but never ": ": the cells start at the first ": " after the notes and the id, whatever they hold.
+  expect(parseGrid("Table #s columns: A | B (1 rows)\n  row 0 #s:row:0: x: 1 | y", "s").rows[0]?.cells).toEqual(["x: 1", "y"]);
+  const long = parseGrid(`Table #s columns: A | B (1 rows)\n  row 0${" #!:".repeat(20_000)} x\u2028 | y`, "s").rows[0];
+  expect(long?.cells).toEqual([`${"#!: ".repeat(19_999)}x`, "y"]);
+});
 
 test("Fiori: a row past the drawn ones is found by its cells; cells no row has are refused", async () => {
   const o = await openFiori(ORDER_EN, "display");

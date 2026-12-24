@@ -151,6 +151,34 @@ test("a request whose end the autowaiter missed is not waited for", async () => 
   expect(trimNote(`press; ${r}`, undefined, true)).toBe("press");
 });
 
+// Review of #343: for how long the hold after an action alone kept the wait going (ui5Idle's sayHeld; a press's address
+// is watched that much less). On a page with a lost request the autowaiter never says idle: the wait would have ended
+// at the second question that found only such requests, and the hold counts from there.
+test("a press on a page with a lost request: the hold alone kept the wait going from the second question that found only that request", async () => {
+  const held = (note: string) => Number(/ \[held (\d+) ms\]$/.exec(note)?.[1] ?? 0);
+  const p = page();
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
+  g.__sapMcpInput = { at: Date.now(), on: true };
+  const t0 = Date.now();
+  const r = await ui5Idle({ timeoutMs: 5000, recordReplay: true, sayHeld: true });
+  expect(r).toMatch(/^idle \(requests and busy state, \d+ ms\) \[held \d+ ms\]$/);
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(1500);
+  expect(held(r)).toBeGreaterThanOrEqual(1100);
+  expect(held(r)).toBeLessThanOrEqual(Date.now() - t0 - 200);
+  // A request really open until 1,250 ms after the next press: held only from the second question after it ended.
+  FakeXhr.ms = 1250;
+  g.__sapMcpInput = { at: Date.now(), on: true };
+  p.request();
+  const late = await ui5Idle({ timeoutMs: 5000, recordReplay: true, sayHeld: true });
+  expect(late).toStartWith("idle (requests and busy state, ");
+  expect(held(late)).toBeLessThan(250);
+  // No press: the wait ends at that second question, and nothing was held.
+  await new Promise((r) => setTimeout(r, 1500));
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true, sayHeld: true })).toMatch(/^idle \(requests and busy state, \d+ ms\)$/);
+});
+
 test("waits in a row: each ends on its own (none left running to fail the next)", async () => {
   const p = page();
   await ui5Idle({ timeoutMs: 100, recordReplay: true });

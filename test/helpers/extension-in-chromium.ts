@@ -12,9 +12,13 @@
  *
  * Needs SAP_TEST_CHROME: a Chromium binary (Chrome for Testing or Chromium: branded Chrome no longer loads
  * --load-extension).
+ *
+ * `new ExtensionInChromium({ copies: 2 })`: two relays, as two copies of the server an agent app runs, on two
+ * ports next to each other that this extension scans in place of 47823-47830 (`relays`; `relay` is the first).
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
@@ -131,8 +135,34 @@ export interface ServerTab {
   url: string;
 }
 
+/** `n` free ports next to each other on 127.0.0.1: the range the extension scans, in a test. */
+export async function freeRange(n: number): Promise<number> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const base = 20000 + Math.floor(Math.random() * 40000);
+    const held: ReturnType<typeof createTcpServer>[] = [];
+    let ok = true;
+    for (let i = 0; i < n && ok; i++) {
+      const srv = createTcpServer();
+      ok = await new Promise<boolean>((resolve) => {
+        srv.once("error", () => resolve(false));
+        srv.listen(base + i, "127.0.0.1", () => resolve(true));
+      });
+      if (ok) held.push(srv);
+    }
+    await Promise.all(held.map((srv) => new Promise((r) => srv.close(r))));
+    if (ok) return base;
+  }
+  throw new Error(`no ${n} free ports next to each other`);
+}
+
 /** Made at the top of a describe, so that close() also ends what a start() that failed or ran out of time left. */
 export class ExtensionInChromium {
+  /** copies: how many relays (copies of the server) on ports the extension scans; 1: one relay on a port the extension is set to. */
+  constructor(private readonly options: { copies?: number } = {}) {}
+  /** Every relay, with copies > 1; relay is relays[0]. */
+  readonly relays: ExtensionRelay[] = [];
+  /** The machine's pairing code, for a relay started again. */
+  code = "";
   /** The temp folder with everything of this browser; keychain/ in it has one file per saved password. */
   dir = "";
   /** Six made-up SAP systems, one port each: a tab of one is not a tab of the others. */
@@ -166,19 +196,11 @@ export class ExtensionInChromium {
     }
 
     // The relay knows the machine's code; the extension gets it only through the helper.
-    this.relay = new ExtensionRelay({ code: readOrCreateCode({ XDG_CONFIG_HOME: config }, "linux", home).code, port: 0 });
-    await this.relay.start();
-    const r = this.relay as unknown as { onExtensionMessage(m: unknown): void; toCdp(m: unknown): void };
-    const onExt = r.onExtensionMessage.bind(this.relay);
-    r.onExtensionMessage = (m) => {
-      this.wire.push(JSON.stringify(m));
-      onExt(m);
-    };
-    const toCdp = r.toCdp.bind(this.relay);
-    r.toCdp = (m) => {
-      this.wire.push(JSON.stringify(m));
-      toCdp(m);
-    };
+    this.code = readOrCreateCode({ XDG_CONFIG_HOME: config }, "linux", home).code;
+    const copies = this.options.copies ?? 1;
+    const base = copies > 1 ? await freeRange(copies) : 0;
+    for (let i = 0; i < copies; i++) this.relays.push(await this.startRelay(copies > 1 ? base + i : 0));
+    this.relay = this.relays[0]!;
 
     // The extension, with the test site allowed up front (headless Chrome cannot answer the permission prompt).
     const ext = join(dir, "ext");
@@ -188,10 +210,18 @@ export class ExtensionInChromium {
     writeFileSync(join(ext, "manifest.json"), JSON.stringify(manifest));
     // How long another host's page may stay before the logon says "identity provider": 20 s in the product, 3 s
     // here. The proxy's 502 test only needs to reach that end; a sign-in form there ends it at once, as before.
-    const background = readFileSync(join(ext, "background.js"), "utf8");
-    const idpWait = "const IDP_WAIT_MS = 20000;";
-    if (background.split(idpWait).length !== 2) throw new Error(`extension/background.js has no "${idpWait}" any more: change this test's copy to match`);
-    writeFileSync(join(ext, "background.js"), background.replace(idpWait, "const IDP_WAIT_MS = 3000;"));
+    let background = readFileSync(join(ext, "background.js"), "utf8");
+    const swap = (from: string, to: string): void => {
+      if (background.split(from).length !== 2) throw new Error(`extension/background.js has no "${from}" any more: change this test's copy to match`);
+      background = background.replace(from, to);
+    };
+    swap("const IDP_WAIT_MS = 20000;", "const IDP_WAIT_MS = 3000;");
+    // Several copies: the extension scans their ports in place of 47823-47830, where a real server may run.
+    if (copies > 1) {
+      swap("const PORT_FIRST = 47823;", `const PORT_FIRST = ${base};`);
+      swap("const PORT_LAST = 47830;", `const PORT_LAST = ${base + copies - 1};`);
+    }
+    writeFileSync(join(ext, "background.js"), background);
 
     // The helper, registered in the profile's own NativeMessagingHosts, with a stand-in keychain.
     const profile = join(dir, "profile");
@@ -215,7 +245,25 @@ export class ExtensionInChromium {
     });
     this.panel = await this.context.newPage();
     await this.panel.goto(`chrome-extension://${EXTENSION_IDS[0]}/panel.html`);
-    await this.panel.evaluate((port) => chrome.storage.local.set({ port }), this.relay.port);
+    if (copies === 1) await this.panel.evaluate((port) => chrome.storage.local.set({ port }), this.relay.port);
+  }
+
+  /** A relay with the machine's code on `port` (0: any), its traffic in `wire`: a copy of the server, started (again). */
+  async startRelay(port: number): Promise<ExtensionRelay> {
+    const relay = new ExtensionRelay({ code: this.code, port });
+    await relay.start();
+    const r = relay as unknown as { onExtensionMessage(m: unknown): void; toCdp(m: unknown): void };
+    const onExt = r.onExtensionMessage.bind(relay);
+    r.onExtensionMessage = (m) => {
+      this.wire.push(JSON.stringify(m));
+      onExt(m);
+    };
+    const toCdp = r.toCdp.bind(relay);
+    r.toCdp = (m) => {
+      this.wire.push(JSON.stringify(m));
+      toCdp(m);
+    };
+    return relay;
   }
 
   /**
@@ -224,6 +272,12 @@ export class ExtensionInChromium {
    * the server's Playwright connected.
    */
   async ready(...names: (keyof typeof SYSTEMS)[]): Promise<void> {
+    await this.prepare(...names);
+    await this.connectServer();
+  }
+
+  /** ready() without the server's Playwright: the systems saved, the extension paired and connected to every relay. */
+  async prepare(...names: (keyof typeof SYSTEMS)[]): Promise<void> {
     for (const name of names) {
       const { site, query = "", password = "", ...fields }: { site: number; query?: string; password?: string } = SYSTEMS[name];
       // What the panel's Save sends.
@@ -232,12 +286,11 @@ export class ExtensionInChromium {
       if (password && saved.passwordIn !== "keychain") throw new Error(`the password of ${name} is not in the keychain: ${JSON.stringify(saved)}`);
     }
     // The extension pairs through its helper when it starts, with no click.
-    if (!(await this.relay.waitForExtension(20_000))) throw new Error("the extension did not pair within 20 s");
+    for (const relay of this.relays) if (!(await relay.waitForExtension(20_000))) throw new Error(`the extension did not pair with the relay on port ${relay.port} within 20 s`);
     await this.panel.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: "state" })).status === "connected", undefined, { timeout: 10_000 });
     // Opened again: a panel that opened before the first system was saved has that system's empty form open.
     await this.panel.reload();
     await this.panel.locator(".item").nth(names.length - 1).waitFor();
-    await this.connectServer();
   }
 
   /** Connects the server's Playwright to the relay. */
@@ -249,7 +302,7 @@ export class ExtensionInChromium {
   async close(): Promise<void> {
     await this.pw?.close().catch(() => {});
     await this.context?.close().catch(() => {});
-    await this.relay?.close().catch(() => {});
+    for (const relay of new Set([...this.relays, this.relay].filter(Boolean))) await relay.close().catch(() => {});
     for (const site of this.sites) await new Promise((r) => site.close(r));
     if (this.dir) rmSync(this.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }

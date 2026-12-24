@@ -18,7 +18,7 @@
  *     `fetch`, `Bun`, nor the ways around them (`constructor`, `Reflect`,
  *     `Object`, a session's `registry`/`policy`/`driver`); no computed access
  *     or key but `x[0]`; no line break but \n and \r\n;
- *   - commit parity: a call that may write (a save, key 11, a Save button)
+ *   - commit parity: a call that may write (a save, key 11, a Save button, a key or a press by a button's text that says a write)
  *     is refused unless the recording of the same name has a write.
  * The copy that runs differs from the checked text only where that parse found
  * the SDK imports' module names and the first `const vars = {...}`.
@@ -27,7 +27,7 @@
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
  * workflow's worker gets only the guard's settings as its environment.
  */
-import { masker } from "../core/mask.js";
+import { asSource, masker } from "../core/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
@@ -36,8 +36,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { normalizeKey } from "../core/action.js";
-import { mayDestroy, type Policy } from "../core/guard.js";
+import { buttonText, normalizeKey } from "../core/action.js";
+import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { atomicWrite } from "../core/files.js";
 import type { Registry } from "../core/registry.js";
@@ -45,7 +45,7 @@ import { ledgerOf } from "../ledger.js";
 import { commitWord } from "../core/words.js";
 import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
 import { resolveConfig } from "../runner/config.js";
-import { driftLines } from "../runner/reporters.js";
+import { driftLines, preparedText } from "../runner/reporters.js";
 import { runIsolatedWorkflow } from "../runner/isolated-workflow.js";
 import { lockPathFor, readLock } from "../sdk/lock.js";
 import { lockTargetMismatch } from "../sdk/verify.js";
@@ -83,6 +83,15 @@ function isSaveKey(v: unknown): boolean {
   return vkeyNumber(k) === 11 || (typeof k === "string" && /^meta\+s$/i.test(k));
 }
 
+/**
+ * A key or a press given as a button's text that says a write ("Post Goods Issue"): a key of two words or more that is
+ * no key's name (normalizeAction lets only that through), or a press whose value is no id (no "/" or "[").
+ */
+function byText(kind: "key" | "press", v: unknown): boolean {
+  if (typeof v !== "string" || !commitWord(v)) return false;
+  return kind === "key" ? normalizeKey(v) === undefined && buttonText(v) !== undefined : !/[/[\]]/.test(v);
+}
+
 export async function commitCalls(src: string, written: readonly string[] = []): Promise<string[]> {
   const facts = await workflowStaticFacts(src);
   if (!facts.calls) return [`the code (${src.length} characters) was not read for calls that may write`];
@@ -105,6 +114,9 @@ export async function commitCalls(src: string, written: readonly string[] = []):
       else if (c.kind === "key" && isSaveKey(v)) out.push(`line ${c.line}: key ${t} (Save)`);
       else if (c.kind === "button" && typeof v === "string" && commitWord(v)) out.push(`line ${c.line}: the button "${v}" (${commitWord(v) as string})`);
       else if (c.kind === "press" && /btn\[11\]$/i.test(t)) out.push(`line ${c.line}: press ${t} (Save)`);
+      // A key or a press named by a button's text presses that button (sapgui buttonOfKey, webgui meantAction): read as
+      // sap.button(text) is.
+      else if ((c.kind === "key" || c.kind === "press") && byText(c.kind, v)) out.push(`line ${c.line}: ${c.kind} "${t}" (the button: ${commitWord(t) as string})`);
       else if (c.kind === "okcode" && (/^\/11$/.test(t.trim()) || /^[=/]?(SICH|SAVE|BU|POST)$/i.test(t.trim()))) out.push(`line ${c.line}: okcode ${t.trim()} (Save)`);
     }
   }
@@ -260,17 +272,20 @@ async function runnable(src: string, variables: Record<string, string> | undefin
 
 // ---- tidy answer -----------------------------------------------------------------
 
-/** What `sap_record {"op":"code","tidy":true}` answers: the tidied code, what was removed and why, and what to look at. */
-export function tidyAnswer(test: SapTest): string {
+/**
+ * What `sap_record {"op":"code","tidy":true}` answers: the tidied code (masked as code, core/mask.ts asSource), and as
+ * text what was removed and why, and what to look at.
+ */
+export function tidyAnswer(test: SapTest): { code: string; notes: string } {
   const r = exportTidy(test);
-  return [
-    r.text,
+  const notes = [
     "Changes (tidy):",
     ...r.log.map((l) => `- ${l}`),
     ...(r.todo.length ? ["", "TODO:", ...r.todo.map((l) => `- ${l}`)] : []),
     "",
     "Not verified on a system: run it (sap_workflow_run after sap_workflow_save, or the runner) before relying on it. A removal that was needed shows up as a failure at the step after it.",
   ].join("\n");
+  return { code: r.text, notes };
 }
 
 // Receipts hold only completion metadata. Screens, inputs, outputs and error messages
@@ -354,7 +369,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       const path = await savedPath(dir, a.name);
       const src = await readRegular(path);
       if (src === undefined) return fail(`No workflow "${a.name}". List the library to choose a name.`);
-      return { content: [...text(src).content, ...text(await verification(path, src)).content] };
+      return { content: [...text(src).content.map((c) => asSource(c)), ...text(await verification(path, src)).content] };
     }
     const files = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];
@@ -494,8 +509,9 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               const head = `${t.status === "passed" ? "PASS" : t.status.toUpperCase()}  ${t.title.replace(/^loading .*/, `loading ${path}`)}  (${(t.ms / 1000).toFixed(1)} s)`;
               lines.push(t.reason ? `${head}  ${t.reason}` : head);
               if (t.error) {
-                const msg = t.error.message.split(copy).join(path);
-                lines.push(`  error: ${msg}`);
+                // PREPARED: the screen stays for the user, so not the guard's hand-over (which says how to leave it).
+                if (t.status === "prepared") lines.push(`  ${preparedText(t)}`);
+                else lines.push(`  error: ${t.error.message.split(copy).join(path)}`);
                 const at = new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+)`).exec(t.error.stack ?? "");
                 if (at) lines.push(`  line ${at[1]}: ${(srcLines[Number(at[1]) - 1] ?? "").trim()}`);
                 const step = /\(in step "(.*)"\)/.exec(t.error.message)?.[1];
@@ -549,7 +565,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
             try {
               await ensurePrivateDirectory(stateDir);
               await updateFileExclusive(file, async () => {
-                const context = { at: new Date().toISOString(), surface: info.surface, write: policy.write };
+                const context = { at: new Date().toISOString(), surface: info.surface, write: writesOn(policy, info) };
                 const lastPass = outcome === "passed" ? context : (await readReceipt(file))?.lastPass;
                 return JSON.stringify({ latest: { ...context, status: outcome }, lastPass });
               }, 0o600);
