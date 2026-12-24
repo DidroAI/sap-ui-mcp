@@ -179,6 +179,51 @@ export function readCols(cols: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * "cols":"*": every column (GitHub #303). A grid's read and SAP GUI's table control hold every column already; Web
+ * GUI draws a table control's columns in view only, and the read scrolls it sideways to the others (core/rows.ts).
+ */
+export const ALL_COLUMNS = "*";
+/** Does `cols` ask for every column: "*" alone? */
+export const allColumns = (cols: readonly string[] | undefined): boolean => cols?.length === 1 && cols[0]?.trim() === ALL_COLUMNS;
+
+/** The characters a read of every column may have: past them its last rows are cut (capRows). */
+export const READ_BUDGET = VIEW_BUDGET;
+
+/**
+ * A read of rows cut to `budget` characters: whole rows from the first, then a note with the last row kept and the
+ * call that reads on (with `cols`, the columns read). A row of every column of SE16N's EKPO is some 600 characters: 200 of them would not fit in what
+ * an agent's tool result takes. The text as it is when it fits, or when it has no rows to cut.
+ */
+export function capRows(text: string, id: string, budget = READ_BUDGET, cols = ALL_COLUMNS): string {
+  if (text.length <= budget) return text;
+  const lines = text.split("\n");
+  const isRow = (l: string) => /^ {2}row \d+\b/.test(l);
+  const rows = lines.flatMap((l, i) => (isRow(l) ? [i] : []));
+  if (!rows.length) return text;
+  const numberOf = (i: number) => Number(/^ {2}row (\d+)/.exec(lines[i] ?? "")?.[1]);
+  const lastAsked = numberOf(rows[rows.length - 1] as number);
+  const note = (n: number) => `  (cut after row ${n}: an answer holds ${budget.toLocaleString("en-US")} characters at most; sap_look ${JSON.stringify({ id, rows: `${n + 1}-${lastAsked}`, cols })} reads on)`;
+  const before = lines.slice(0, rows[0]);
+  // The read's own note after the rows stays, its range ending at the last row kept.
+  const after = lines.slice((rows[rows.length - 1] as number) + 1);
+  // Rows from the first while the rest fits; the lines between two rows (a row's second line) go with the row before.
+  let size = [...before, note(lastAsked), ...after].join("\n").length;
+  let end = rows[0] as number;
+  for (let k = 0; k < rows.length; k++) {
+    const stop = k + 1 < rows.length ? (rows[k + 1] as number) : (rows[k] as number) + 1;
+    const add = lines.slice(rows[k], stop).reduce((n, l) => n + l.length + 1, 0);
+    if (size + add > budget) break;
+    size += add;
+    end = stop;
+  }
+  if (end > (rows[rows.length - 1] as number)) return text;
+  const body = lines.slice(rows[0], end);
+  const lastKept = body.length ? numberOf(rows.filter((i) => i < end).at(-1) as number) : (rows[0] === undefined ? 0 : numberOf(rows[0])) - 1;
+  const said = after.map((l) => l.replace(/^( {2}\((?:rows|lines) \d+ to )\d+/, (_m, head: string) => `${head}${lastKept}`));
+  return [...before, ...body, ...said, note(lastKept)].join("\n");
+}
+
 /** The exact call that reads rows `from` to `to` (at most MAX_READ_ROWS of them) of a control. */
 export function lookCall(id: string, from: number, to: number): string {
   const end = Math.min(to, from + MAX_READ_ROWS - 1);

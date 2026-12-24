@@ -20,6 +20,7 @@ import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
 import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
+import { isReadTable, type ReadTable, readTableArgs, runReadTable } from "./read-table.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
@@ -29,7 +30,7 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { withMode } from "./core/mode.js";
 import { queryView, searchView } from "./core/query.js";
 import { hasRows, positionButton, searchRows, unquoted } from "./core/rowsearch.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
+import { allColumns, capRows, cellReadBack, cutFull, MAX_READ_ROWS, mayGoOn, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "./core/reads.js";
 import { listOnShow, reportRead, withReportRows } from "./core/report-rows.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { Stuck } from "./core/stuck.js";
@@ -179,7 +180,7 @@ export function withNextStep(message: string, surface?: string): string {
  */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
-  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help."),
+  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help, readTable reads a table in SE16N (table, where {FIELD:value}, cols)."),
   id: z.string().optional().describe("Control ID from the latest screen; a table cell: table ID, row, col."),
   value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command (/nVA03), sent at once. check: boolean. select: false deselects."),
   key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
@@ -353,6 +354,8 @@ const MAX_HISTORY = 200;
 
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
+/** Readers that take "cols":"*" (core/rows.ts readRows): SAP GUI scripting and Web GUI. */
+const everyColumnReader = (info: SessionInfo): boolean => (info.surface === "sapgui" || info.surface === "webgui") && info.method !== "diag";
 
 /** SAP's status for a transaction code that is none ("Transaction X does not exist", "Transaktion X existiert nicht"). */
 const NO_SUCH_TRANSACTION = /does not exist|not valid|invalid|unknown|existiert nicht|ungültig|n'existe pas|non valide/i;
@@ -751,7 +754,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         diff: z.boolean().optional().describe("only what changed since your last view"),
         id: z.string().optional().describe("a dropdown, grid, table, tree or list read whole; mbar: the menus"),
         rows: z.string().optional().describe(`with id: rows from 0, e.g. 120-180 (${MAX_READ_ROWS} at most)`),
-        cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
+        cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"; "*": all'),
         query: z.string().optional().describe('lines with this text or id part, and their containers; with id, all its rows with it ("A=1&B=2")'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -840,7 +843,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const asked = a.rows !== undefined ? readRange(a.rows) : undefined;
     if (asked?.note) notes.push(asked.note);
     const range = asked ?? (a.cols !== undefined ? COLS_ONLY_ROWS : undefined);
-    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const named = a.cols !== undefined ? readCols(a.cols) : undefined;
+    // "*": every column. SAP GUI scripting and Web GUI read it (core/rows.ts); any other reader gives every column it has
+    // when asked for none.
+    const every = allColumns(named);
+    const cols = every && !everyColumnReader(driver.info) ? undefined : named;
     const options: LookOptions = { compact: !a.full, id, ...(range ? { rows: { from: range.from, to: range.to } } : {}), ...(cols?.length ? { cols } : {}) };
     const got = await driver.look(options).catch(async (e: unknown) => {
       // A window or the status bar by its id: agents read them so (bench 2026-12-05: "wnd[1]", "wnd[0]", "sbar" failed
@@ -852,8 +859,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (window) return v;
       return v.split("\n").find((l) => /^(?:wnd\[0\]\/)?sbar {2}status {2}/.test(l)) ?? "sbar  status  (empty: no message)";
     });
-    // One control searched: its line, and the rows that hold the query.
-    const shown = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
+    // One control searched: its line, and the rows that hold the query. Every column of many rows is cut to what an answer holds.
+    const searched = a.query !== undefined ? queryView(got, a.query, { full: true, read: !!range }) : got;
+    const shown = every && range ? capRows(searched, id) : searched;
     return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${shown}` : shown) };
   }
 
@@ -874,7 +882,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       to = m[2] === undefined ? from : Number(m[2]);
       if (to < from) [from, to] = [to, from];
     }
-    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const named = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const cols = allColumns(named) && !everyColumnReader(driver.info) ? undefined : named;
     // The screen's Position button, read only when rows are left and a term is on the key column (SAP-161).
     const position = async () => positionButton(await driver.look({ compact: false }));
     const r = await searchRows((f, t, c) => driver.look({ compact: !a.full, id, rows: { from: f, to: t }, ...(c?.length ? { cols: c } : {}) }), id, a.query ?? "", from, to, cols, { position });
@@ -1727,6 +1736,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const { show: _show, ...rest } = single as Record<string, unknown>;
       single = rest;
       if ("expect" in rest && !("unseen" in rest)) return said(withAnyData(await runBatch(ref, [rest], full === true, call), [rest]));
+    }
+    // {"do":"readTable",...}: SE16N's steps, each judged by the guard, and the rows read (src/read-table.ts).
+    if (isReadTable(single)) {
+      let args: ReadTable;
+      try {
+        args = readTableArgs(single as Record<string, unknown>);
+      } catch (e) {
+        return said(fail(`${messageOf(e)} Nothing ran.`));
+      }
+      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args))));
     }
     const r = await run(ref, single, full === true);
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));
