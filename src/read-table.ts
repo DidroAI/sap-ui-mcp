@@ -436,7 +436,7 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 class Stopped extends Error {}
 
 /** SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), or SAP still working after the wait. */
-const SAP_BUSY = /\bdid not answer within\b|\bSAP is still working\b|\bstill working on it\b/i;
+const STILL_BUSY = /\bdid not answer within\b|\bSAP is still working\b|\bstill working on it\b/i;
 const SELECTION_RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";
 const MORE_KEYS = 'Read again with more of the table\'s key fields in "where": SE16N lists them first.';
 
@@ -639,7 +639,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     const why = e instanceof Stopped ? e.message : messageOf(e);
     // F8 that SAP has not answered: the selection runs on, and the session waits for it (ACDOCA by a field that is not
     // its key ran 13 min on S/4, M5 checks). Said with what the user and the agent can do.
-    const runs = selecting && SAP_BUSY.test(why) ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
+    const runs = selecting && STILL_BUSY.test(why) ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
     const screen_ = await driver.look({ compact: true }).catch(() => undefined);
     const screen = screen_ === undefined ? "" : `\n\n${ctx.views.present(info.id, screen_, true)}`;
     return fail(`${name} stopped${at_}: ${why}${runs}${screen}`);
