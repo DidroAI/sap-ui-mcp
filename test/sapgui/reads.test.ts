@@ -130,6 +130,46 @@ describe("a read of rows sends and reads only what it needs (F3)", () => {
     expect(log.join(" ")).toBe("screen act:scroll(2) screen act:scroll(0)");
     expect(more.split("\n").filter((l) => l.startsWith("  row "))).toEqual(["  row 2: Item=30", "  row 3: Item=40"]);
   });
+
+  test("a read that stops once its rows hold what it is for (readTable's field list, SAP-243): no page scrolled past it", async () => {
+    // ECC's SE16N shows 2 rows of its field list: a read of rows 0-80 scrolled 40 times for a field on row 4 (M5 checks).
+    let first = 0;
+    const table = "wnd[0]/usr/tblZT";
+    const scr = (): Screen => ({
+      transaction: "ZT",
+      program: "ZT",
+      screen: "0100",
+      language: "EN",
+      activeWindow: "wnd[0]",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Items",
+          controls: [
+            ctl("wnd[0]", "GuiMainWindow", "Items"),
+            ctl(table, "GuiTableControl", "", { rowCount: 40, visibleRowCount: 2, firstRow: first, columns: ["Item"] }),
+            ctl(`${table}/txtZI-POSNR[0,0]`, "GuiTextField", String((first + 1) * 10), { name: "ZI-POSNR", changeable: false }),
+            ctl(`${table}/txtZI-POSNR[0,1]`, "GuiTextField", String((first + 2) * 10), { name: "ZI-POSNR", changeable: false }),
+          ],
+        },
+      ],
+    });
+    const { host, log } = hostOf(scr, (a) => {
+      const from = first;
+      if (a.do === "scroll") first = Math.max(0, Math.min(38, Number(a.to)));
+      return { from, first, visible: 2, total: 40 };
+    });
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: SID, surface: "sapgui", where: "test" });
+    const seen: number[] = [];
+    const out = await d.look({ id: "tblZT", rows: { from: 0, to: 39 }, compact: true, until: (rows) => (seen.push(rows.length), rows.some((r) => r.endsWith(": Item=50"))) });
+    expect(log.join(" ")).toBe("screen act:scroll(2) screen act:scroll(4) screen act:scroll(0)");
+    expect(seen).toEqual([2, 4, 6]);
+    expect(out.split("\n").filter((l) => l.startsWith("  row ")).at(-1)).toBe("  row 5: Item=60");
+    // Without it, the whole range, as before.
+    log.length = 0;
+    await d.look({ id: "tblZT", rows: { from: 0, to: 39 }, compact: true });
+    expect(log.filter((x) => x.startsWith("act:scroll")).length).toBe(20);
+  });
 });
 
 /**

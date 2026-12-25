@@ -980,6 +980,7 @@ class SapguiDriver implements Driver {
         options.cols,
         // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
         before === undefined ? undefined : { block: before, screen: full },
+        options.until,
       );
     }
     let block = controlBlock(full, id);

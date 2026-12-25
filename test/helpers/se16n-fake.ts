@@ -108,6 +108,10 @@ export class FakeSe16n implements Surface {
   /** A clock in ms that each F8 moves on by `f8Ms` (the server's clock in tests of readTable's time budget). */
   ms = 0;
   f8Ms = 0;
+  /** Each move of the field list to another page: SAP GUI's roundtrip and read of the screen (0.6 s on ECC, M5 checks). */
+  pageMs = 0;
+  /** How often the field list was moved to another page. */
+  scrolls = 0;
   private busy = false;
   /** A test's own rating, else the real one of Web GUI on the view. */
   rate?: (a: Action, view: string) => Assessment | undefined;
@@ -176,7 +180,13 @@ export class FakeSe16n implements Surface {
     if (!o.rows) return compact(controlBlock(full, id) as string, { maxChars: 0, screen: full });
     const source = {
       scrollTo: async (row: number) => {
-        if (id === LIST) this.first = Math.max(0, Math.min(row, (this.def()?.fields.length ?? 0) - this.visible));
+        if (id !== LIST) return;
+        const to = Math.max(0, Math.min(row, (this.def()?.fields.length ?? 0) - this.visible));
+        if (to !== this.first) {
+          this.scrolls++;
+          this.ms += this.pageMs;
+        }
+        this.first = to;
       },
       block: async () => {
         const now = this.view();
@@ -184,7 +194,7 @@ export class FakeSe16n implements Surface {
         return block === undefined ? undefined : { block, screen: now };
       },
     };
-    return readRows(source, o.id, o.rows.from, o.rows.to, o.cols, { block: controlBlock(full, id) as string, screen: full });
+    return readRows(source, o.id, o.rows.from, o.rows.to, o.cols, { block: controlBlock(full, id) as string, screen: full }, o.until);
   }
 
   private run(a: Action): string {

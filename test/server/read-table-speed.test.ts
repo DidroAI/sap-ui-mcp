@@ -1,0 +1,181 @@
+/**
+ * readTable's search of SE16N's field list (SAP-243, M5 live checks 2026-12-25). ECC's SAP GUI showed 2 rows of the list
+ * at a time, and readTable read the whole list before setting a filter: T001 with LAND1 (row 4) took 46 s, with BUKRS
+ * (row 1) 60 s, BSEG with PYMTKEY (row 362) 2 min, past the 60 s an MCP client waits. Now the search stops at the page
+ * that holds the last field it looks for; a later read of the same table reads the rows it found again (to check them,
+ * a table's fields may move) instead of the list; and a search that would take the call past its time budget stops,
+ * names how far it read, and the same call again reads on from there. Synthetic tables (test/helpers/se16n-fake.ts).
+ */
+import { describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { policyFromEnv } from "../../src/core/guard.js";
+import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
+import { createServer } from "../../src/server.js";
+import { companies, type FakeTable, FakeSe16n } from "../helpers/se16n-fake.js";
+
+async function setup(sap: FakeSe16n, env: Record<string, string> = {}) {
+  resetMasker();
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], pollMs: 5, mask: maskerFromEnv(env), clock: () => sap.ms });
+  const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return async (args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { type: string; text?: string }[] };
+    return { error: r.isError === true, text: r.content.map((c) => c.text ?? `<${c.type}>`).join("\n") };
+  };
+}
+
+/** T001 as ECC lists it in SE16N: 81 fields, LAND1 on row 4. */
+function t001(): FakeTable {
+  const t = companies(12);
+  const extra = Array.from({ length: 81 - t.fields.length }, (_, i) => `ZX${String(i).padStart(2, "0")}`);
+  return { ...t, fields: [...t.fields, ...extra], texts: [...t.texts, ...extra.map((f) => `More ${f}`)] };
+}
+
+/** A wide line-item table: 364 fields, PYMTKEY on row 362, BUKRS on row 1. */
+function wide(): FakeTable {
+  const fields = ["MANDT", "BUKRS", "BELNR", "GJAHR", ...Array.from({ length: 358 }, (_, i) => `F${String(i).padStart(3, "0")}`), "PYMTKEY", "LAST"];
+  const texts = fields.map((f) => `Text of ${f}`);
+  const rows = Array.from({ length: 6 }, (_, i) => Object.fromEntries(fields.map((f) => [f, f === "BUKRS" ? "1000" : f === "PYMTKEY" ? (i % 2 ? "B" : "A") : `${f}-${i}`])));
+  return { fields, texts, rows };
+}
+
+/** SE16N with 2 rows of its field list on the screen, each page 0.6 s (ECC's SAP GUI, M5 checks). */
+function ecc() {
+  const sap = new FakeSe16n("sapgui");
+  sap.visible = 2;
+  sap.pageMs = 600;
+  sap.tables.T001 = t001();
+  sap.tables.BSEG = wide();
+  return sap;
+}
+
+const head = (text: string) => text.split("\n")[0] ?? "";
+const f8s = (sap: FakeSe16n) => sap.acts.filter((a) => a.do === "key" && String(a.key) === "F8").length;
+
+describe("SAP-243: readTable finds a filter's field without reading the whole field list", () => {
+  test("a field near the top (T001 LAND1, row 4): the search stops at its page, not at the end of the list", async () => {
+    const sap = ecc();
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(head(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    // Pages 0 (on the screen), 2 and 4; then back to the top. Was: 40 pages, all 81 rows.
+    expect(sap.scrolls).toBeLessThanOrEqual(3);
+    expect(sap.f8s).toEqual([[["LAND1", "US", ""]]]);
+  });
+
+  test("a field on the first page (BUKRS, row 1): no page moved at all", async () => {
+    const sap = ecc();
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { BUKRS: "1003" }, cols: "BUTXT" });
+    expect(head(r.text)).toBe("readTable T001 (SE16N, where BUKRS=1003): 1 row match.");
+    expect(sap.scrolls).toBe(0);
+    // Read again, from what was kept: its row checked where it is, on the first page; still nothing moved.
+    const again = await call({ do: "readTable", table: "T001", where: { BUKRS: "1004" }, cols: "BUTXT" });
+    expect(head(again.text)).toBe("readTable T001 (SE16N, where BUKRS=1004): 1 row match.");
+    expect(sap.scrolls).toBe(0);
+  });
+
+  test("a field that is not in the list: the whole list is read, and the answer names its fields, as before", async () => {
+    const sap = ecc();
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { NOPE: "1" }, cols: "BUKRS" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("T001 has no field NOPE in SE16N's field list; its fields: MANDT, BUKRS, BUTXT,");
+    expect(sap.scrolls).toBeGreaterThanOrEqual(39);
+    expect(f8s(sap)).toBe(0);
+  });
+
+  test("the same table read again: the rows found before are read again to check them, the list is not searched", async () => {
+    const sap = ecc();
+    sap.pageMs = 100;
+    const call = await setup(sap);
+    const r1 = await call({ do: "readTable", table: "BSEG", where: { BUKRS: "1000", PYMTKEY: "A" }, cols: "BELNR" });
+    expect(head(r1.text)).toBe("readTable BSEG (SE16N, where BUKRS=1000, PYMTKEY=A): 3 rows match.");
+    const first = sap.scrolls;
+    expect(first).toBeGreaterThan(150);
+    sap.scrolls = 0;
+    const r2 = await call({ do: "readTable", table: "BSEG", where: { BUKRS: "1000", PYMTKEY: "B" }, cols: "BELNR" });
+    expect(head(r2.text)).toBe("readTable BSEG (SE16N, where BUKRS=1000, PYMTKEY=B): 3 rows match.");
+    // PYMTKEY's row read again, there and back, and the set scrolls to it: a few moves, not 181.
+    expect(sap.scrolls).toBeLessThanOrEqual(4);
+    // A field the first search passed on its way (F100, row 104) is found the same way.
+    sap.scrolls = 0;
+    const r3 = await call({ do: "readTable", table: "BSEG", where: { F100: "F100-2" }, cols: "BELNR" });
+    expect(head(r3.text)).toBe("readTable BSEG (SE16N, where F100=F100-2): 1 row match.");
+    expect(sap.scrolls).toBeLessThanOrEqual(4);
+  });
+
+  test("a table whose fields moved since: the row read again names another field, so the list is searched anew and the right row is set", async () => {
+    const sap = ecc();
+    sap.pageMs = 0;
+    const call = await setup(sap);
+    await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    // A field added before LAND1 (a transport, between two reads): LAND1 is on row 5 now, and the list one row longer.
+    const t = sap.tables.T001 as FakeTable;
+    sap.tables.T001 = { ...t, fields: [...t.fields.slice(0, 4), "NEWF", ...t.fields.slice(4)], texts: [...t.texts.slice(0, 4), "New", ...t.texts.slice(4)] };
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(head(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    expect(sap.f8s.at(-1)).toEqual([["LAND1", "US", ""]]);
+    // Same length, another order: the kept row is checked all the same.
+    const u = sap.tables.T001 as FakeTable;
+    const swap = (xs: string[]) => [...xs.slice(0, 4), xs[5] as string, xs[4] as string, ...xs.slice(6)];
+    sap.tables.T001 = { ...u, fields: swap(u.fields), texts: swap(u.texts) };
+    const s = await call({ do: "readTable", table: "T001", where: { LAND1: "DE" }, cols: "BUKRS" });
+    expect(head(s.text)).toBe("readTable T001 (SE16N, where LAND1=DE): 9 rows match.");
+    expect(sap.f8s.at(-1)).toEqual([["LAND1", "DE", ""]]);
+  });
+
+  test("a search past the call's time budget (BSEG PYMTKEY, row 362, 0.6 s a page): stops in time, nothing selected, not an error; the same call again reads on", async () => {
+    const sap = ecc();
+    const call = await setup(sap);
+    const read = { do: "readTable", table: "BSEG", where: { BUKRS: "1000", PYMTKEY: "A" }, cols: "BELNR" };
+    const t0 = sap.ms;
+    const r1 = await call(read);
+    expect(r1.error).toBe(false);
+    expect(sap.ms - t0).toBeLessThanOrEqual(35_000);
+    expect(f8s(sap)).toBe(0);
+    const m = /^readTable BSEG: not read yet\. PYMTKEY is not in rows 0 to (\d+) of SE16N's field list \(364 rows\), read so far; nothing was selected, so that this call answers in time\.(?: This window shows 2 rows of the list at a time; a taller one reads it in fewer steps\.)? The same call again reads on from row (\d+); send next:$/.exec(head(r1.text));
+    expect(m).not.toBeNull();
+    expect(Number(m?.[2])).toBe(Number(m?.[1]) + 1);
+    // The window's few rows a page are said: a taller one reads the list in fewer steps.
+    expect(r1.text).toContain("This window shows 2 rows of the list at a time; a taller one reads it in fewer steps.");
+    expect(r1.text).toContain(JSON.stringify(read));
+    // Sent again, until the rows come: each call within its time, the list read on from where the last stopped.
+    let r = r1;
+    let calls = 1;
+    while (r.text.startsWith("readTable BSEG: not read yet") && calls < 5) {
+      const t = sap.ms;
+      r = await call(read);
+      calls++;
+      expect(sap.ms - t).toBeLessThanOrEqual(35_000);
+    }
+    expect(head(r.text)).toBe("readTable BSEG (SE16N, where BUKRS=1000, PYMTKEY=A): 3 rows match.");
+    expect(calls).toBeLessThanOrEqual(4);
+    expect(f8s(sap)).toBe(1);
+  });
+
+  test("several reads in one call: one that stopped to answer in time is sent next with the ones after it", async () => {
+    const sap = ecc();
+    const call = await setup(sap);
+    const deep = { do: "readTable", table: "BSEG", where: { PYMTKEY: "A" }, cols: "BELNR" };
+    const near = { do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" };
+    const r = await call({ actions: [deep, near] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain("readTable BSEG: not read yet.");
+    expect(r.text.trim().endsWith(`{"actions":[${JSON.stringify(deep)},${JSON.stringify(near)}]}`)).toBe(true);
+  });
+
+  test("GUARD: the search only reads; the steps it sends are SE16N's own, and none of them may write, writes on or off", async () => {
+    for (const write of ["off", "on"]) {
+      const sap = ecc();
+      sap.pageMs = 0;
+      const call = await setup(sap, { SAP_WRITE: write });
+      await call({ do: "readTable", table: "BSEG", where: { PYMTKEY: "A" }, cols: "BELNR" });
+      await call({ do: "readTable", table: "BSEG", where: { PYMTKEY: "B" }, cols: "BELNR" });
+      const kinds = sap.acts.map((a) => (a.do === "okcode" ? `okcode ${String(a.value)}` : a.do === "key" ? `key ${String(a.key)}` : `set ${String(a.col ?? String(a.id).split("/").pop())}`));
+      expect([...new Set(kinds)].sort()).toEqual(["key Enter", "key F8", "okcode /nSE16N", "set LOW", "set ctxtGD-TAB", "set txtGD-MAX_LINES"].sort());
+    }
+  });
+});

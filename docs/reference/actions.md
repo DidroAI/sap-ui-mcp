@@ -116,7 +116,14 @@ Web GUI only.
 The steps: `okcode /nSE16N`, the table's name, Enter, Maximum no. of hits
 set to 201, each filter in the From value of its field's row (found by
 its technical name in SE16N's field list), F8, then a read of the rows as
-`sap_look` with the grid's `id`, `rows` and `cols` answers it. Each step is
+`sap_look` with the grid's `id`, `rows` and `cols` answers it. The field
+list is read page by page from the top, and no further than the page that
+holds the last filter's field; the server keeps the rows it found per
+logon and table, and a later readTable reads such a row again to check it
+instead of the list. A search that would take more than 30 s (a field
+deep in a long list, in a window that shows few of its rows) stops there:
+the answer, not an error, says how far it read, that nothing was selected,
+and gives the same call to send next, which reads on from there. Each step is
 judged by the guard on the screen it acts on, and is kept in the history,
 the ledger and a recording that is on. readTable only reads: a step the
 guard rates as a possible write is not run, whatever `SAP_WRITE` says, and

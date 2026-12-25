@@ -435,6 +435,12 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
+/** A read that stopped looking for its fields to answer in time (FIELD_SEARCH_MS): its answer, not an error. */
+class NotYet extends Error {}
+
+/** The answer of a read that stopped to answer in time: the same call again reads on (runReadTables sends it with the rest). */
+export const NOT_YET = /^readTable \S+: not read yet\./m;
+
 /** SE16N's answer to a search with no hit ("No values found", E live; S on some releases; German). */
 const NO_HIT = /\b(?:no (?:values|entries|data|records) (?:were )?found|keine (?:werte|einträge|daten) gefunden)\b/i;
 
@@ -454,7 +460,9 @@ const logonOf = (info: { id: string; system?: string; client?: string; user?: st
  * /nSE16N with the dates in that format, once, each step judged again. So does a bare 8-digit day SAP may have read as
  * another day and found nothing for (misread).
  */
-export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable): Promise<CallToolResult> {
+export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable, then: ReadTable[] = []): Promise<CallToolResult> {
+  const now = ctx.now ?? Date.now;
+  const t0 = now();
   const { driver, info } = await ctx.attach(at);
   if ((info.surface !== "sapgui" && info.surface !== "webgui") || info.method === "diag")
     return fail(`readTable runs in an SAP GUI or Web GUI session (SE16N); this one is ${info.method === "diag" ? "SAP GUI read by DIAG" : info.surface}. Nothing ran.`);
@@ -511,11 +519,20 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     if (max) await step({ do: "set", id: max, value: String(TABLE_ROWS + 1) });
     if (where.length) {
       if (!rows) {
-        rows = await rowsOfFields(driver, v, list, where.map((f) => f.field));
+        const search = await rowsOfFields(driver, v, list, where.map((f) => f.field), listsOf(ctx), `${logon}|${args.table}`, () => now() - t0 > FIELD_SEARCH_MS);
+        rows = search.list.rows;
         // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
         const byLabel = unhidden((field) => m.listedLabel(rows?.get(field)?.label));
         if (byLabel) throw new Stopped(`${tooShort(byLabel)} Nothing was selected.`);
         const missing = where.map((f) => f.field).filter((f) => !rows?.has(f));
+        if (missing.length && search.cut) {
+          const { searched, total } = search.list;
+          const few = search.visible !== undefined && search.visible <= 4 ? ` This window shows ${search.visible} rows of the list at a time; a taller one reads it in fewer steps.` : "";
+          const call = then.length ? `{"actions":[${[args, ...then].map(callText).join(",")}]}` : callText(args);
+          throw new NotYet(
+            `readTable ${args.table}: not read yet. ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} not in rows 0 to ${searched - 1} of SE16N's field list (${total ?? "more"} rows), read so far; nothing was selected, so that this call answers in time.${few} The same call again reads on from row ${searched}; send next:\n${call}`,
+          );
+        }
         if (missing.length) {
           const known = [...rows.keys()];
           throw new Stopped(`${args.table} has no field ${missing.join(", ")} in SE16N's field list; ${known.length ? `its fields: ${known.slice(0, 40).join(", ")}${known.length > 40 ? ", ..." : ""}` : "it lists none"}. Nothing was selected.`);
@@ -609,9 +626,10 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     const body = allColumns(readCols(args.cols)) ? read.text : capRows(read.text, grid, undefined, args.cols);
     return done(`${head}: ${said_}.\n${body}`);
   } catch (e) {
+    if (e instanceof NotYet) return text(e.message);
     const why = e instanceof Stopped ? e.message : messageOf(e);
-    const now = await driver.look({ compact: true }).catch(() => undefined);
-    const screen = now === undefined ? "" : `\n\n${ctx.views.present(info.id, now, true)}`;
+    const screen_ = await driver.look({ compact: true }).catch(() => undefined);
+    const screen = screen_ === undefined ? "" : `\n\n${ctx.views.present(info.id, screen_, true)}`;
     return fail(`${name} stopped${at_}: ${why}${screen}`);
   }
 }
@@ -648,10 +666,12 @@ export async function runReadTables(ctx: BatchContext, at: string | undefined, l
       break;
     }
     const start = now();
-    r = await runReadTable(ctx, at, args);
+    const rest = list.slice(i + 1);
+    r = await runReadTable(ctx, at, args, rest);
     longest = Math.max(longest, now() - start);
     parts.push(r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
-    const rest = list.slice(i + 1);
+    // One that stopped to answer in time names itself and the reads after it as the call to send next.
+    if (NOT_YET.test(parts.at(-1) as string)) break;
     if (rest.length && (r.isError || READS_ON.test(parts.at(-1) as string))) {
       parts.push(next(r.isError ? "as the one above stopped" : "as the rows above go on from this screen", rest));
       break;
@@ -755,23 +775,104 @@ function lastRowOf(read: string): number | undefined {
 const FIELD_LIST_READS = 20;
 
 /**
- * The rows of SE16N's field list that hold `fields`, by their technical names (the FIELDNAME column, the same in every
- * language), with their labels (SCRTEXT_M), read from the top until all are found or the list ends. A read stops short
- * of its range where the list shows few rows (it scrolls so many pages at most): the next starts after its last row.
+ * The time a readTable may spend looking for its fields in SE16N's field list: past it, it answers how far it read, and
+ * the same call again reads on (SAP-243: ECC's SAP GUI shows 2 rows of the list a page, 0.6 s each; BSEG's row 362 took
+ * 2 min, past the 60 s an MCP client waits). The rest of the read (F8, the rows) fits in what is left of a minute.
  */
-async function rowsOfFields(d: Driver, view: string, list: string, fields: string[]): Promise<Map<string, { row: number; label: string }>> {
+export const FIELD_SEARCH_MS = 30_000;
+
+/** A field's row in SE16N's field list (from 0) and its label there (SCRTEXT_M). */
+type FieldRow = { row: number; label: string };
+
+/**
+ * SE16N's field list of one table, as this server read it on one logon: the row and label of each field it read,
+ * how far it read (rows 0 to `searched` - 1), and how many rows the list said it has. A later read takes a field's row
+ * from here, and reads that row again before it sets a filter there: a table's fields may move (a transport).
+ */
+interface FieldList {
+  rows: Map<string, FieldRow>;
+  searched: number;
+  total: number | undefined;
+}
+const fieldLists = new WeakMap<BatchContext, Map<string, FieldList>>();
+const listsOf = (ctx: BatchContext): Map<string, FieldList> => fieldLists.get(ctx) ?? (fieldLists.set(ctx, new Map()).get(ctx) as Map<string, FieldList>);
+/** The most tables whose field lists a server keeps. */
+const FIELD_LISTS_KEPT = 100;
+
+/** Does a row's line, as read with every column, hold `field` as a cell's whole value (its technical name)? */
+const holds = (line: string, field: string): boolean => new RegExp(`[:;=] ?${literal(field)}\\s*(?:;|$)`).test(line);
+
+/** The fields' rows: all found, or not (some not in the list, or the search stopped at its time: `cut`). */
+interface Search {
+  /** The kept list of the table: every field read so far, the ones asked for among them. */
+  list: FieldList;
+  /** The search stopped at its time with fields not found, past row `list.searched` - 1 of the list. */
+  cut: boolean;
+  /** Rows of the list on the screen at a time, as it said. */
+  visible: number | undefined;
+}
+
+/**
+ * The rows of SE16N's field list that hold `fields`, by their technical names (the FIELDNAME column, the same in every
+ * language), with their labels (SCRTEXT_M). A field this server found before on this logon is checked first: its row
+ * read again (the label fresh, which masking reads). Any other is looked for from the top of the list, or from where an
+ * earlier search of it stopped, page by page, until all are found (a read stops at the page that holds the last: ECC's
+ * SAP GUI shows 2 rows a page, and a read of the whole list took 25 to 50 s for a field on row 1 or 4, M5 checks), the
+ * list ends, or `late` says the search's time is up. A kept row that holds another field now, or a list of another
+ * length, means the table changed: what was kept of it is dropped and the list read from the top.
+ */
+async function rowsOfFields(d: Driver, view: string, list: string, fields: string[], kept: Map<string, FieldList>, key: string, late: () => boolean): Promise<Search> {
   // Unknown when the reader cannot tell ("rows ?"): read on until the list ends.
   const total = fieldListRows(view, list);
-  const found = new Map<string, { row: number; label: string }>();
-  for (let from = 0, reads = 0; (total === undefined || from < total) && reads < FIELD_LIST_READS && fields.some((f) => !found.has(f)); reads++) {
-    const to = from + MAX_READ_ROWS - 1;
-    const read = await d.look({ compact: true, id: list, rows: { from, to: total === undefined ? to : Math.min(total - 1, to) }, cols: ["SCRTEXT_M", "FIELDNAME"] });
-    for (const [f, r] of fieldRows(read)) if (!found.has(f)) found.set(f, r);
-    const last = lastRowOf(read);
+  const visible = Number(new RegExp(`^${literal(list)} {2}table {2}rows \\S+ \\(visible (\\d+)`, "m").exec(view)?.[1] ?? Number.NaN) || undefined;
+  let known = kept.get(key);
+  if (known && known.total !== total) known = undefined;
+  const fresh = (): FieldList => ({ rows: new Map(), searched: 0, total });
+  let l = known ?? fresh();
+  const found = new Set<string>();
+  const read = async (from: number, to: number, until: (rows: string[]) => boolean) =>
+    d.look({ compact: true, id: list, rows: { from, to: total === undefined ? to : Math.min(total - 1, to) }, cols: ["SCRTEXT_M", "FIELDNAME"], until });
+  const take = (text: string) => {
+    for (const [f, r] of fieldRows(text)) {
+      l.rows.set(f, r);
+      if (fields.includes(f)) found.add(f);
+    }
+  };
+  // The rows kept: each read again, one at a time; one on the list's first page from the top, which moves nothing.
+  for (const f of fields) {
+    const at = known && !found.has(f) ? known.rows.get(f)?.row : undefined;
+    if (at === undefined) continue;
+    const text = await read(visible !== undefined && at < visible ? 0 : at, at, () => true);
+    if (fieldRows(text).get(f)?.row === at) take(text);
+    else {
+      // Another field there now: the table changed since it was read.
+      l = fresh();
+      found.clear();
+      known = undefined;
+      break;
+    }
+  }
+  const missing = () => fields.filter((f) => !found.has(f));
+  // The others, from where the list was read to.
+  let cut = false;
+  for (let from = l.searched, reads = 0; missing().length && (total === undefined || from < total) && reads < FIELD_LIST_READS; reads++) {
+    if (late()) {
+      cut = true;
+      break;
+    }
+    const want = missing();
+    const text = await read(from, from + MAX_READ_ROWS - 1, (rows) => want.every((f) => rows.some((r) => holds(r, f))) || late());
+    take(text);
+    const last = lastRowOf(text);
     if (last === undefined || last < from) break;
     from = last + 1;
+    l.searched = Math.max(l.searched, from);
   }
-  return found;
+  if (missing().length && late() && (total === undefined || l.searched < total)) cut = true;
+  kept.delete(key);
+  if (kept.size >= FIELD_LISTS_KEPT) kept.delete(kept.keys().next().value as string);
+  kept.set(key, l);
+  return { list: l, cut, visible };
 }
 
 /**

@@ -223,6 +223,11 @@ export interface LookOptions {
   /** With `rows`, for a grid or a table control: only these columns (column ids or titles). */
   cols?: string[];
   /**
+   * With `rows`: scroll no further once this is true of the rows read so far (their lines, every column as read). For
+   * the server's own reads that look for rows (readTable's field list, SAP-243), not for an agent's.
+   */
+  until?: (rows: string[]) => boolean;
+  /**
    * Without `id`: the whole page, also what is scrolled out of view, for a search (sap_look "query"). A surface
    * whose view already holds the whole screen ignores it; Fiori marks each line drawn outside the viewport
    * (core/query.ts OFF_SCREEN).
