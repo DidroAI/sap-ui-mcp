@@ -187,16 +187,27 @@ describe("SAP-253: a scrolled list keeps the numbers it has at its top", () => {
 const tail: ListFixture = { ...stock(20), lines: [...stock(20).lines, "", "", ""] };
 
 describe("SAP-253: a list someone else scrolled (the view guesses its title rows)", () => {
-  test("a row whose line both counts agree on runs; the list stands where it was", async () => {
+  test("where the screen's count holds (ME2L), a row of the view runs once the title rows are measured; the list stands where it was", async () => {
+    const { d, h } = await listSurface(ME2L, { pos: 16, f2: "Choose" });
+    const view = await d.look({ compact: true });
+    expect(rowOf(view, 21)).toStartWith("  row 21: 4500001184");
+    const r = await run(d, { do: "select", id: "usr", row: 21 });
+    expect(r.ran).toBe(true);
+    expect(h.acts.at(-1)).toEqual({ do: "focus", id: "wnd[0]/usr/lbl[1,5]" });
+    expect(r.text).toContain('"4500001184"');
+    expect(r.text).not.toContain("scrolled to it");
+    expect(h.pos).toBe(16);
+  });
+
+  test("where it does not, no row of that view is acted on, not even one both counts put on the same line", async () => {
     // At its last page the screen ends on blank lines: rows on the screen past the page size give 0 title rows, not 3.
     const { d, h } = await listSurface(tail, { pos: 13, f2: "Choose" });
     const view = await d.look({ compact: true });
-    // Line 15 (M-015) is row 18 whatever the count: screen row 5, 13 lines down.
+    // Line 15 (M-015) is row 18 whatever the count; the agent holds the view's other numbers too.
     expect(rowOf(view, 18)).toStartWith("  row 18: M-015");
     const r = await run(d, { do: "select", id: "usr", row: 18 });
-    expect(r.ran).toBe(true);
-    expect(h.acts.at(-1)).toEqual({ do: "focus", id: "wnd[0]/usr/lbl[1,5]" });
-    expect(r.text).toContain('"M-015"');
+    expect(r.ran).toBe(false);
+    expect(h.acts).toEqual([]);
     expect(h.pos).toBe(13);
   });
 

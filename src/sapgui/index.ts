@@ -33,7 +33,7 @@ import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen,
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { vkeyName } from "../core/vkeys.js";
-import { listAction, type ListPlace, ListTitles, type OffRow, screenRowOf, titleGuess } from "./list.js";
+import { listAction, type ListPlace, ListTitles, type OffRow, titleGuess } from "./list.js";
 import { HostError, HostTimeout, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
@@ -170,10 +170,6 @@ export interface MainScreen {
 }
 
 /** The ids of the controls of the main window's screen area, which a popup over it leaves readable. */
-/**
- * What a scroll of a classic list sends: a line of SAP's scrollbar (from 0, below the list's title rows). "to" is a row as
- * "rows" numbers it, title rows included (a title row is the top), or next, prev, first, last from where the list was.
- */
 /** The risks of an assessment in order: a judgement again after a scroll may not come out higher (listRowInView). */
 const RISK_RANK: Record<Risk, number> = { read: 0, navigate: 1, commit: 2 };
 
@@ -188,6 +184,10 @@ function offRowJudged(screen: Screen, off: OffRow): Assessment {
   return assess(screen, { do: off.doing, id: cell.id }, cell);
 }
 
+/**
+ * What a scroll of a classic list sends: a line of SAP's scrollbar (from 0, below the list's title rows). "to" is a row as
+ * "rows" numbers it, title rows included (a title row is the top), or next, prev, first, last from where the list was.
+ */
 export function listLine(to: number | string, bar: { position: number; maximum: number; pageSize: number }, titles: number): number | string {
   const n = typeof to === "number" ? to : /^\s*\d+\s*$/.test(to) ? Number(to) : undefined;
   const page = Math.max(1, bar.pageSize);
@@ -1092,7 +1092,7 @@ class SapguiDriver implements Driver {
    * or a read showed under that number: where the guess the view numbered with puts the row on another line than
    * the measure, nothing is acted on and the list goes back where it stood.
    */
-  private async listRowInView(screen: Screen, action: Action, target: Control, timeoutMs: number): Promise<string> {
+  private async listRowInView(screen: Screen, action: Action, target: Control): Promise<string> {
     const id = target.id;
     const row = Number(action.row);
     const bar = target.scroll;
@@ -1113,11 +1113,12 @@ class SapguiDriver implements Driver {
         throw new ActionError(`row ${row} of the list ${id} is not on the screen, and the list's title rows could not be told from its lines (it did not move). Nothing was done; scroll the list to the row ({"do":"scroll","id":"${id}","to":${row}}) and act on the row the view shows.`);
       }
       this.listTitles.set(screen, target, titles);
-      // The view numbered with a guess: a row it put on another line than the measure is not acted on.
-      if (place && !place.measured && place.titles !== titles && screenRowOf(row, place) !== screenRowOf(row, { first: place.first, titles })) {
+      // The view numbered with a guess that the measure does not bear out: no number from it is acted on, not even one
+      // the two counts give the same line (the agent holds the view's other numbers, and the next view renumbers).
+      if (place && !place.measured && place.titles !== titles) {
         await back();
         throw new ActionError(
-          `The view numbered the rows of the list ${id} with ${place.titles} title rows; it has ${titles} title rows, so row ${row} is another line than the view showed under it. Nothing was done; look at the list again (its rows are numbered anew), then act.`,
+          `The view numbered the rows of the list ${id} with ${place.titles} title rows; it has ${titles} title rows, so its row numbers were not all right. Nothing was done; look at the list again (its rows are numbered anew), then act.`,
         );
       }
     }
@@ -1150,7 +1151,6 @@ class SapguiDriver implements Driver {
       throw new ActionError(
         `row ${row} of the list ${id} is on the screen now${moved ? " (scrolled to it)" : ""}, and ${listed.action.do} on its cell ${listed.action.id} is judged otherwise than before the scroll (${after.reason}). Nothing else was sent; look at the screen, then act again.`,
       );
-    void timeoutMs;
     return `${await this.acting(listed.action)}${listed.note}`;
   }
 
@@ -1374,7 +1374,7 @@ class SapguiDriver implements Driver {
     // A row off the screen, or one of a scrolled list the view numbered with a guess: scrolled to, measured (SAP-253).
     const place = this.placeOf(screen, target);
     const listed = listAction(screen, action, target, place);
-    if (listed && ("off" in listed || (place && !place.measured))) return this.listRowInView(screen, action, target, timeoutMs);
+    if (listed && ("off" in listed || (place && !place.measured))) return this.listRowInView(screen, action, target);
     if (listed) return `${await this.acting(listed.action)}${listed.note}`;
     // A press on a radio button, a menu entry or a field, a click on a table's text cell: what the control takes, as assess judged it.
     const meant = pressMeant(screen, action, target);

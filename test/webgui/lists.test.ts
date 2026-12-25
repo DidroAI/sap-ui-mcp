@@ -65,7 +65,7 @@ describe("classic lists read page by page: every line once, title rows once, a t
     expect(rows.some((l) => l.includes("2004 {26}"))).toBe(false);
     expect(Math.max(...rows.map(numberOf))).toBe(72);
     expect(rows.find((l) => l.includes("***"))).toStartWith("  row 72: ");
-    expect(out.split("\n").at(-1)).toStartWith("  (rows 1 to 72 of 73; the control is now scrolled there. Rows are numbered as the screen shows them with the list at its top (rows 0 to 16 are its title rows).");
+    expect(out.split("\n").at(-1)).toStartWith('  (rows 1 to 72 of 73; the control is now scrolled there. Rows are numbered as the screen shows them with the list at its top (rows 0 to 16 are its title rows): the view and "row" in actions take these numbers. The list is scrolled 43 lines down now: a cell id counts rows on the screen');
   });
 
   test("the title rows are measured on two pages one line apart, also when SAP GUI's page size is one off", () => {
