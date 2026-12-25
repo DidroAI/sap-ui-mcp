@@ -375,6 +375,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
       options.cols,
       // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
       { block: before, screen: full },
+      options.until,
     );
     // SAP kept the table where it was: an error or a warning in the status bar holds the screen.
     const held = / not read: SAP did not scroll the table there/.test(answer) ? closedByMessage(full) : undefined;

@@ -843,7 +843,7 @@ function foldEmpty(rows: Row[]): string[] {
  * block of the full view): a table control is scrolled back there after the
  * read, and rows the range skips past are said.
  */
-export async function readRows(source: RowSource, id: string, from: number, to: number, asked?: string[], before?: { block: string; screen: string }): Promise<string> {
+export async function readRows(source: RowSource, id: string, from: number, to: number, asked?: string[], before?: { block: string; screen: string }, until?: (rows: string[]) => boolean): Promise<string> {
   const prior = before ? pageOf(before.block, before.screen) : undefined;
   // "*": every column (GitHub #303). A grid, a list, a tree or an editor gives every column as read, so nothing is
   // picked; a table control's columns are all of its head's, by number, so that Web GUI's are scrolled sideways to.
@@ -859,6 +859,8 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   // Why the read stopped short: the source did not scroll on purpose, SAP left the table where it was, or the page limit.
   let unscrolled = false;
   let held = false;
+  // The caller has what it read for (`until`): no page further.
+  let enough = false;
   let pages = 0;
   for (; pages < MAX_PAGES && next <= to; pages++) {
     if ((await source.scrollTo(next)) === false) unscrolled = true;
@@ -887,6 +889,10 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     next = last + 1;
     // An editor's last line is `total` (lines from 1); a grid's last row is `total - 1`.
     if (page.total !== undefined && next >= page.total + (read.kind === "editor" ? 1 : 0)) break;
+    if (until?.([...got.values()].map((r) => r.text))) {
+      enough = true;
+      break;
+    }
   }
   if (!page || !read) throw new ActionError(`"${id}" could not be read.`);
   const table = page.kind === "table";
@@ -1016,7 +1022,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   const short = table && !blank && end !== undefined && rows.length && readTo < end;
   const after = !short
     ? ""
-    : unscrolled
+    : unscrolled || enough
       ? ` ${span(readTo + 1, end)} not read.`
       : limited
       ? ` ${span(readTo + 1, end)} not read in one call: read from row ${readTo + 1}.`

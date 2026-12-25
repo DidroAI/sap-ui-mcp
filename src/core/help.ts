@@ -39,11 +39,24 @@ export interface HelpSteps {
   wait(ms: number): Promise<void>;
   /** The window a key goes to now, where it is not the one in front (SAP GUI: the session's active window). */
   front?(): Promise<string>;
+  /**
+   * SAP GUI: its windows outside the session, which scripting neither reads nor sends keys to (the Performance
+   * Assistant, where F1 help goes with SAP's default setting).
+   */
+  outside?(): Promise<OutsideWindow[]>;
+  /** Closes one of them, as a person's click on its x: true when it is gone. */
+  closeOutside?(id: string): Promise<boolean>;
+}
+
+/** A window of SAP GUI's own outside the session: the id its driver gives it, and its title. */
+export interface OutsideWindow {
+  id: string;
+  title: string;
 }
 
 export interface HelpAnswer {
   text: string;
-  /** Every window the help opened is closed again (and a screen it went to, left again). */
+  /** Every window the help opened in the session is closed again (and a screen it went to, left again). */
   closed: boolean;
   /** Worth keeping for the next ask on the same screen: SAP's help was read whole and every window closed again. */
   keep: boolean;
@@ -363,6 +376,56 @@ const notClosed = (w: HelpWindow, why: string) => `NOT CLOSED: ${windowName(w)} 
 /** A step that may have reached SAP and opened nothing yet: what it opens may still come. */
 const mayOpen = (what: string, why: string) => `${what} did not finish: ${why}. A window may still open: look at the screen before anything else.`;
 
+/** The Performance Assistant's title (SAP keeps the English name in its other languages). */
+const ASSISTANT = /\bperformance[ -]?assist(?:ant|ent)\b/i;
+/** Polls for a window outside the session after the step: SAP GUI draws it a moment after the step's roundtrip. */
+const OUTSIDE_POLLS = 4;
+const OUTSIDE_POLL_MS = 250;
+/**
+ * What to do when SAP GUI shows help outside the session (live, M5 checks 2026-12-25: SAP's default F1 setting). "in
+ * Modal Dialog Box" brings F1 into the session, but its text is HTML there too: a field's technical information is all
+ * scripting reads, and of a report's documentation nothing. Web GUI reads both.
+ */
+const OUTSIDE_WHAT = {
+  help: `With Help > Settings > F1 Help "in Modal Dialog Box", SAP GUI reads only the field's technical information; a Web GUI session reads the help text.`,
+  text: "A Web GUI session reads the documentation.",
+};
+
+/** SAP GUI's windows outside the session now, undefined where the surface has none or they cannot be read. */
+const outsideNow = (io: HelpSteps) => io.outside?.().catch(() => undefined) ?? Promise.resolve(undefined);
+
+/**
+ * Where a step that opened no window in the session showed SAP's help: in a window of SAP GUI's outside it (the
+ * Performance Assistant). One that came after the step is the help's own and is closed again (closeOutside, a person's
+ * x); one open before it (the person's, which SAP GUI shows the help in again) is named and left as it is. Undefined
+ * when nothing outside tells: no such window, or a surface without windows outside (`before` undefined).
+ */
+async function outsideShown(io: HelpSteps, before: OutsideWindow[] | undefined): Promise<{ opened: OutsideWindow; closed: boolean } | { there: OutsideWindow } | undefined> {
+  if (!before) return undefined;
+  const had = new Set(before.map((w) => w.id));
+  let now = await outsideNow(io);
+  for (let i = 0; now && !now.some((w) => !had.has(w.id)) && i < OUTSIDE_POLLS; i++) {
+    await io.wait(OUTSIDE_POLL_MS);
+    now = await outsideNow(io);
+  }
+  const fresh = (now ?? []).filter((w) => !had.has(w.id));
+  if (fresh.length) {
+    let closed = true;
+    for (const w of fresh) if (!(await io.closeOutside?.(w.id).catch(() => false))) closed = false;
+    return { opened: fresh[0] as OutsideWindow, closed };
+  }
+  const there = (now ?? before).find((w) => ASSISTANT.test(w.title));
+  return there ? { there } : undefined;
+}
+
+/** The answer for a step whose help SAP GUI showed outside the session (outsideShown), after `what` ("F1 on ..."). */
+function outsideText(found: { opened: OutsideWindow; closed: boolean } | { there: OutsideWindow }, what: string, shown: "help" | "text", none: string): string {
+  if ("there" in found)
+    return `${none} SAP GUI shows "${found.there.title}" outside it, which SAP GUI scripting cannot read: ${shown === "help" ? "F1 help" : "SAP's help"} goes there while Help > Settings > F1 Help is "in Performance Assistant". ${OUTSIDE_WHAT[shown]}`;
+  const state = found.closed ? "closed again" : "still open on the user's screen: it did not close";
+  return `${what} showed its ${shown} in SAP GUI's "${found.opened.title}", a window outside this session that SAP GUI scripting cannot read (${state}). ${OUTSIDE_WHAT[shown]}`;
+}
+
 /** A field's F1 help: the help window's text and its technical information, every window it opened closed again. */
 export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> {
   const before = await io.full();
@@ -373,6 +436,8 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
   const at = /^wnd\[\d+\]/.exec(controlOf(before, id)?.id ?? "")?.[0];
   const off = at ? await keyElsewhere(io, at) : undefined;
   if (off) return { text: `No F1 help of ${name}: F1 not sent: ${off}.`, closed: true, keep: false };
+  // SAP GUI's windows outside the session before F1: only one that comes after it is the help's own to close.
+  const outside = await outsideNow(io);
   const f1 = await io.step({ do: "key", key: "F1" });
   // A refused F1 sent nothing; one whose act failed may have reached SAP: what it opened is read and closed as usual.
   const help = f1 && !f1.sent ? undefined : await opened(io, before);
@@ -381,7 +446,10 @@ export async function fieldHelp(io: HelpSteps, id: string): Promise<HelpAnswer> 
     const now = await io.full();
     // A field whose help is a screen of its own (its POH module calls one): not pressed away blindly, said with the screen.
     if (mainMoved(before, now)) return { text: `F1 on ${name} led to another screen, "${mainTitle(now)}". Look at it before anything else.`, closed: false, keep: false };
-    return { text: `F1 on ${name} showed no help window in this session.${statusOf(now)}`, closed: true, keep: false };
+    const none = `F1 on ${name} showed no help window in this session.${statusOf(now)}`;
+    // SAP GUI with SAP's default F1 setting: the help is in the Performance Assistant, outside the session.
+    const shown = await outsideShown(io, outside);
+    return { text: shown ? outsideText(shown, `F1 on ${name}`, "help", none) : none, closed: true, keep: false };
   }
   const doc = helpText(help.win);
   const out = [...doc.lines];
@@ -427,6 +495,7 @@ export async function screenHelp(io: HelpSteps): Promise<HelpAnswer> {
   const tcode = transactionOf(before);
   const button = docButton(before);
   if (!button) return { text: `${tcode} has no documentation button on this screen (SAP offers one on a report's selection screen). A field's F1 help: id "help:<field id>".`, closed: true, keep: false };
+  const outside = await outsideNow(io);
   const stopped = await io.step(button);
   if (stopped && !stopped.sent) return { text: `No documentation of ${tcode}: ${stopped.why}`, closed: true, keep: false };
   const doc = await opened(io, before);
@@ -441,7 +510,11 @@ export async function screenHelp(io: HelpSteps): Promise<HelpAnswer> {
   const now = await io.full();
   const moved = mainMoved(before, now);
   if (stopped && !moved) return { text: mayOpen(`The documentation button of ${tcode}`, stopped.why), closed: false, keep: false };
-  if (!moved) return { text: `The documentation button of ${tcode} opened nothing.${statusOf(now)}`, closed: true, keep: false };
+  if (!moved) {
+    const none = `The documentation button of ${tcode} opened nothing in this session.${statusOf(now)}`;
+    const shown = await outsideShown(io, outside);
+    return { text: shown ? outsideText(shown, `The documentation button of ${tcode}`, "text", none) : none, closed: true, keep: false };
+  }
   // A screen of its own: read once its text came, then Back.
   const page = await readWindow(io, (v) => windowsOf(v).find((w) => w.n === 0), now);
   const t = page ? helpText(page.win) : { lines: [], unread: false };

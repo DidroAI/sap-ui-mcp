@@ -982,6 +982,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       wait: (ms) => new Promise((r) => setTimeout(r, ms)),
       // SAP GUI sends a key to the session's active window, which need not be the one in front (an amodal window).
       ...(driver.activeWindow ? { front: driver.activeWindow.bind(driver) } : {}),
+      // SAP GUI's windows outside the session (the Performance Assistant): the help names the one its step opened, and
+      // closes it again as a person's x does. Not an SAP step: SAP's help window, which writes nothing, closed by Windows.
+      ...(driver.outsideWindows ? { outside: driver.outsideWindows.bind(driver) } : {}),
+      ...(driver.closeOutside ? { closeOutside: driver.closeOutside.bind(driver) } : {}),
     };
     const r = field === undefined ? await screenHelp(steps) : await fieldHelp(steps, field);
     if (!r.closed) {
@@ -1884,7 +1888,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       } catch (e) {
         return said(fail(`${messageOf(e)} Nothing ran.`));
       }
-      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args))));
+      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args, [], since))));
     }
     const r = await run(ref, single, full === true, undefined, agentOf(call));
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));

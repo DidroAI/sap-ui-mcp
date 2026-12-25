@@ -882,6 +882,30 @@ class SapguiDriver implements Driver {
   }
 
   /**
+   * SAP GUI's amodal windows in this session's process, which scripting does not reach (ps/host-lib.ps1 Op-Outside):
+   * the Performance Assistant, where F1 help goes with SAP's default setting (live, M5 checks 2026-12-25). Each by its
+   * window handle. Read with Windows' calls; none when they cannot be read.
+   */
+  async outsideWindows(): Promise<{ id: string; title: string }[]> {
+    const r = await this.ask<{ windows?: { handle?: unknown; title?: unknown }[] }>("outside").catch(() => undefined);
+    return (r?.windows ?? []).filter((w) => /^\d+$/.test(String(w.handle ?? ""))).map((w) => ({ id: String(w.handle), title: typeof w.title === "string" ? w.title.trim() : "" }));
+  }
+
+  /**
+   * Closes one of those (WM_CLOSE, a person's click on its x): the host closes only a visible amodal window of SAP
+   * GUI's in this session's process (Op-CloseOutside). True once it is gone; SAP GUI closes it a moment after.
+   */
+  async closeOutside(id: string): Promise<boolean> {
+    const r = await this.ask<{ closed?: boolean }>("closeOutside", { handle: id }).catch(() => undefined);
+    if (!r?.closed) return false;
+    for (let i = 0; i < 5; i++) {
+      if (!(await this.outsideWindows()).some((w) => w.id === id)) return true;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    return false;
+  }
+
+  /**
    * Where the time went in the host (SAP_TIMINGS=on, or "timing":true): this session's requests since the call began,
    * by op, with how many and how long, e.g. "host: screen 3× 2,100 ms, act 1× 450, info 3× 90".
    */
@@ -956,6 +980,7 @@ class SapguiDriver implements Driver {
         options.cols,
         // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
         before === undefined ? undefined : { block: before, screen: full },
+        options.until,
       );
     }
     let block = controlBlock(full, id);

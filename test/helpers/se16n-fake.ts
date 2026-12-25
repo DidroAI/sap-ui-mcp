@@ -105,9 +105,23 @@ export class FakeSe16n implements Surface {
   assessed: Action[] = [];
   /** SAP stays busy after F8: every view says so (the server's wait runs out). */
   busyAfterF8 = false;
+  /** F8's act fails with this, SAP busy after it: SAP GUI's host waited its 60 s for the step (an ACDOCA selection, M5 checks). */
+  f8Error?: string;
   /** A clock in ms that each F8 moves on by `f8Ms` (the server's clock in tests of readTable's time budget). */
   ms = 0;
   f8Ms = 0;
+  /** Each move of the field list to another page: SAP GUI's roundtrip and read of the screen (0.6 s on ECC, M5 checks). */
+  pageMs = 0;
+  /** How often the field list was moved to another page. */
+  scrolls = 0;
+  /** Each okcode moves the clock on by this (a slow system: SE16N's start takes the call's time). */
+  okcodeMs = 0;
+  /** SAP busy from the act this says yes to: a step after it is not judged (the server's wait runs out). */
+  busyAfter?: (a: Action) => boolean;
+  /** A read of the screen while SAP is busy never answers (SAP GUI's host stuck in its call, a selection running on). */
+  hangWhileBusy = false;
+  /** Reads of the screen while SAP was busy. */
+  busyLooks = 0;
   private busy = false;
   /** A test's own rating, else the real one of Web GUI on the view. */
   rate?: (a: Action, view: string) => Assessment | undefined;
@@ -169,6 +183,8 @@ export class FakeSe16n implements Surface {
   }
 
   async look(o: LookOptions): Promise<string> {
+    if (this.busy) this.busyLooks++;
+    if (this.busy && this.hangWhileBusy) return new Promise<string>(() => {});
     const full = this.view();
     if (!o.id) return o.compact ? compact(full) : full;
     const id = [LIST, GRID].find((x) => x === o.id || x.endsWith(`/${o.id}`) || (o.id === "cntlRESULT_LIST/shell" && x === GRID));
@@ -176,7 +192,13 @@ export class FakeSe16n implements Surface {
     if (!o.rows) return compact(controlBlock(full, id) as string, { maxChars: 0, screen: full });
     const source = {
       scrollTo: async (row: number) => {
-        if (id === LIST) this.first = Math.max(0, Math.min(row, (this.def()?.fields.length ?? 0) - this.visible));
+        if (id !== LIST) return;
+        const to = Math.max(0, Math.min(row, (this.def()?.fields.length ?? 0) - this.visible));
+        if (to !== this.first) {
+          this.scrolls++;
+          this.ms += this.pageMs;
+        }
+        this.first = to;
       },
       block: async () => {
         const now = this.view();
@@ -184,7 +206,7 @@ export class FakeSe16n implements Surface {
         return block === undefined ? undefined : { block, screen: now };
       },
     };
-    return readRows(source, o.id, o.rows.from, o.rows.to, o.cols, { block: controlBlock(full, id) as string, screen: full });
+    return readRows(source, o.id, o.rows.from, o.rows.to, o.cols, { block: controlBlock(full, id) as string, screen: full }, o.until);
   }
 
   private run(a: Action): string {
@@ -194,6 +216,7 @@ export class FakeSe16n implements Surface {
       const t = /^\/n(\S*)$/i.exec(String(a.value))?.[1]?.toUpperCase() ?? "";
       this.status = "";
       this.closed = false;
+      this.ms += this.okcodeMs;
       if (t === "SE16N") {
         this.screen = "sel";
         this.transaction = "SE16N";
@@ -230,6 +253,10 @@ export class FakeSe16n implements Surface {
       return "key Enter";
     }
     if (this.screen === "sel" && (key === "8" || key === "F8")) this.ms += this.f8Ms;
+    if (this.screen === "sel" && (key === "8" || key === "F8") && this.f8Error) {
+      this.busy = true;
+      throw new Error(this.f8Error);
+    }
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded && this.busyAfterF8) {
       this.busy = true;
       return "key F8";
@@ -287,7 +314,11 @@ export class FakeSe16n implements Surface {
         const view = self.view();
         return self.rate?.(a, view) ?? webAssess(a, view, [], { language: "EN" });
       },
-      act: async (a) => self.run(a),
+      act: async (a) => {
+        const r = self.run(a);
+        if (self.busyAfter?.(a)) self.busy = true;
+        return r;
+      },
       screenshot: async () => Buffer.from(""),
       close: async () => {},
     };
