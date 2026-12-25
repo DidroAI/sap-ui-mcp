@@ -238,12 +238,15 @@ describe("no write verb in the code path, never an MCP tool (SAP-49)", () => {
   const root = join(import.meta.dir, "../..");
   const read = (rel: string) => readFileSync(join(root, rel), "utf8");
   test("the OData modules and the guard's decision name no method but GET, and no method override", () => {
-    const code = [read("src/core/odata.ts"), read("src/browser/odata.ts"), read("src/sdk/odata.ts"), decideOData.toString()].join("\n");
+    // replay --verify's read of a Fiori save (SAP-245) and the page's binding it reads first, too.
+    const code = [read("src/core/odata.ts"), read("src/browser/odata.ts"), read("src/sdk/odata.ts"), read("src/record/odata-proof.ts"), read("src/fiori/binding.ts"), decideOData.toString()].join("\n");
     expect(code.match(/\b(?:POST|PUT|PATCH|MERGE|DELETE)\b|X-HTTP-Method/gi) ?? []).toEqual([]);
     // The tab's fetch: its method fixed, its only header Accept.
     expect(read("src/browser/odata.ts")).toMatch(/fetch\(u\.href, \{ method: "GET", credentials: "same-origin", redirect: "manual", cache: "no-store", headers: \{ Accept: a\.accept \}, signal: stop\.signal \}\)/);
   });
   test("the MCP server and the agent CLI do not reach it", () => {
-    for (const f of ["src/server.ts", "src/cli/agent.ts", "src/batch.ts", "src/batch-runner.ts"]) expect([f, /odata/i.test(read(f))]).toEqual([f, false]);
+    // sap_replay (record/tools.ts) never asks replay for the OData read of a save (SAP-245); the CLI's replay does.
+    for (const f of ["src/server.ts", "src/cli/agent.ts", "src/batch.ts", "src/batch-runner.ts", "src/record/tools.ts"]) expect([f, /odata/i.test(read(f))]).toEqual([f, false]);
+    expect(read("src/record/cli.ts")).toMatch(/odata: true/);
   });
 });

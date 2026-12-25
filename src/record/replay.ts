@@ -34,6 +34,7 @@ import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from ".
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled, savedMessage } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
+import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
 
 /** @experimental */
 export interface ReplayOptions {
@@ -60,6 +61,15 @@ export interface ReplayOptions {
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
    */
   verify?: boolean;
+  /**
+   * Fiori, the person's save read by OData (GETs through the guard, record/odata-proof.ts): at a PREPARED stop, what SAP
+   * has of the values the steps before it set (`ReplayResult.prepared.before`); with `verify`, once the save's toast has
+   * gone, the same values again, compared with `saveBefore`. The CLI's replay sets it; sap_replay does not (OData reads
+   * are never an MCP tool's).
+   */
+  odata?: boolean;
+  /** With `odata` and `verify`: what the PREPARED run read before the Save (its `prepared.before`, kept in its receipt). */
+  saveBefore?: SaveBefore;
   /** After a failure, leave the transaction with /n (default true; the CLI's --verify and --from do not). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
@@ -109,9 +119,9 @@ export interface ReplayResult {
   /**
    * PREPARED (SAP-224): with writes off the run reached a step that writes, sent every step before it and stopped
    * there, on that screen. `press`: what the person does. Not a pass: once they have saved, a run with
-   * `from: step, verify: true` judges the rest.
+   * `from: step, verify: true` judges the rest. `before`: with `odata` on Fiori, what SAP had before the Save (hashes).
    */
-  prepared?: { step: number; press: string };
+  prepared?: { step: number; press: string; before?: SaveBefore };
   /** Where it ran. */
   system: string;
   surface: string;
@@ -234,6 +244,9 @@ function savedAsRecorded(step: Step, screen: ParsedScreen): boolean {
 
 /** A verify run on Fiori after the save's toast went (UI5 shows it some seconds). */
 const TOAST_GONE = "--verify cannot see a save on Fiori once its toast is gone (it shows for some seconds): check the object in the app, or replay with writes on";
+/** The same, when the object was read by OData and that could not show the save either (SAP-245). */
+const toastGone = (proof: SaveProof | undefined): string =>
+  proof?.kind === "unproven" ? `--verify cannot see a save on Fiori once its toast is gone (it shows for some seconds), and OData could not show it: ${proof.why.replace(/\.$/, "")}. Check the object in the app, or replay with writes on` : TOAST_GONE;
 
 /**
  * Can the step's own checks show that it saved (a verify run)? A check of the status bar, or a capture from it (the new
@@ -745,6 +758,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     let phase: Phase = "act";
     let added: Step[] = [];
     let captured: { now: string; recorded: string } | undefined;
+    // The person's save on Fiori, read back by OData once its toast has gone (SAP-245).
+    let proof: SaveProof | undefined;
     try {
       // Does the recorded action run? Not when a repair stands in for it, or the person did it (verify).
       let runs = !byHand;
@@ -906,15 +921,24 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           if (j > i + 1 && last && asRecorded(last, screen, vars)) judged = { ...step, ...(last.after ? { after: last.after } : {}) };
         }
         if (!r.failures.length) implicit(judged, screen, strict, r, vars);
+        // Fiori, the toast gone: the object the page shows, as SAP has it now, holds what the steps before set, or not.
+        // A GET only, through the guard (odata-proof.ts); asked for by the CLI's --verify, never by sap_replay.
+        if (byHand && options.odata === true && screen.surface === "fiori" && !screen.status?.text && !r.failures.length) {
+          proof = await odataProof(driver, policy, test, i, screen, vars, options.saveBefore);
+          if (proof.kind === "differs") {
+            r.failures.push(...proof.failures);
+            (r.missed ??= []).push(...proof.missed);
+          }
+        }
         // The step the person did: the screen it led to is no proof of a save (Back leads there too), nor is a title,
         // transaction, field, visible or editable check, or a capture from the title or a field, which holds there too,
         // and on the PREPARED screen where a save does not change screens. A status check, a capture from the status
-        // bar, or the success message the recording had, is.
-        if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen)) {
+        // bar, the success message the recording had, or on Fiori the OData read above, is.
+        if (byHand && !r.failures.length && !savedProof(step) && !savedAsRecorded(judged, screen) && proof?.kind !== "saved") {
           const was = judged.after?.status;
           const fiori = screen.surface === "fiori";
           r.failures.push(
-            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the ${fiori ? "toast" : "status bar"} that would. ${fiori && !screen.status?.text ? TOAST_GONE : "Save it and verify again, or replay with writes on"}`,
+            `nothing shows that step ${i + 1} was saved: SAP shows ${screen.status?.text ? `"${screen.status.text}"` : "no message"}${was?.type === "S" ? `, the recording "${was.text}"` : ""}, and the step has no status check or capture from the ${fiori ? "toast" : "status bar"} that would. ${fiori && !screen.status?.text ? toastGone(proof) : "Save it and verify again, or replay with writes on"}`,
           );
         }
         // Still on the screen the PREPARED run stopped on, where the save leads elsewhere: the person has not saved yet.
@@ -938,8 +962,22 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         captured = applyCapture(test, i, repair, screen, vars);
         if (r.repair) r.repair.captured = `\${${repair.capture.var}} = "${captured.now}" (recorded "${captured.recorded}")`;
       }
+      // The save shown by OData, the toast gone: what would be read from the toast is not (SAP-245).
+      const gone = proof?.kind === "saved";
+      const fromToast = new Set<string>();
+      if (proof?.kind === "saved") {
+        r.passed.push(proof.text);
+        if (proof.skipped.length) r.warnings.push(`not compared by OData: ${proof.skipped.join("; ")}`);
+      }
       // Captures first: a check on the same step may use what was captured.
       for (const c of step.capture ?? []) {
+        if (gone && c.from === "status") {
+          fromToast.add(c.var);
+          // The steps after it would run with the recorded value: another document than the one saved.
+          if (test.steps.slice(i + 1).some((s) => JSON.stringify(s).includes(`\${${c.var}}`))) r.failures.push(`\${${c.var}} comes from the toast, which is gone, and a step after this one uses it: ${TOAST_GONE}`);
+          else r.warnings.push(`\${${c.var}} not captured: the toast is gone`);
+          continue;
+        }
         const got = captureValue(screen, c, vars);
         if ("error" in got) {
           r.failures.push(got.error);
@@ -952,13 +990,18 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
       }
       for (const c of step.expect ?? []) {
+        const uses = [...fromToast].find((x) => JSON.stringify(c).includes(`\${${x}}`));
+        if (gone && (c.check === "status" || c.check === "statusType" || uses)) {
+          r.warnings.push(`not checked, the toast is gone: ${c.check}${c.id ? ` ${c.id}` : ""} ${c.op} "${c.value}"${uses ? ` (it uses \${${uses}}, from the toast)` : ""}`);
+          continue;
+        }
         const v = c.check === "cell" ? await evaluateCell((o) => driver.look(o), c, vars) : evaluate(screen, c, vars);
         (v.ok ? r.passed : r.failures).push(v.text);
         if (v.missed) (r.missed ??= []).push(v.missed);
         if (v.ok && v.relocated) r.warnings.push(`${c.id} was found as ${v.relocated}`);
       }
       // Fiori shows a save's toast for some seconds only, and nothing else on the page tells a save from a cancel.
-      if (byHand && r.failures.length && screen.surface === "fiori" && !screen.status?.text && savedProof(step)) r.failures.push(TOAST_GONE);
+      if (byHand && r.failures.length && screen.surface === "fiori" && !screen.status?.text && savedProof(step) && !gone && proof?.kind !== "differs") r.failures.push(toastGone(proof));
     } catch (e) {
       if (e instanceof GuardRefusal && !r.repair) phase = "refused";
       // A write with writes off: the run is PREPARED here, not failed. The rest is the person's (and a verify run's).
@@ -966,6 +1009,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         r.outcome = "prepared";
         r.prepared = e.prepared;
         result.prepared = { step: i + 1, press: e.prepared };
+        // The CLI, on Fiori: what SAP has, before the person's Save, of the values the steps set (GETs, SAP-245).
+        if (options.odata === true && screen.surface === "fiori") {
+          const before = await odataBefore(driver, policy, test, i, screen, vars).catch(() => undefined);
+          if (before) result.prepared.before = before;
+        }
       } else if (e instanceof RepairRefused) {
         if (r.repair) r.repair.outcome = "refused";
         r.failures.push(`the repair was refused: ${e.message}`);
