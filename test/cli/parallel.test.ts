@@ -647,7 +647,7 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
       });
     });
     await new Promise<void>((r) => old.listen(address.path, r));
-    writeFileSync(address.tokenFile, "token");
+    writeFileSync(address.tokenFile, "token", { mode: 0o600 });
     cleanups.push(async () => {
       await new Promise<void>((r) => old.close(() => r()));
       rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
