@@ -59,7 +59,7 @@ export { labelOn, statusTop, withStatus } from "./answers.js";
 /** @experimental */
 export const SERVER_NAME = "sap-ui-automation";
 /** @experimental */
-export const SERVER_VERSION = "0.8.4";
+export const SERVER_VERSION = "0.9.0";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
 
