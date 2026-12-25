@@ -17,6 +17,8 @@ import type { Action, Assessment, Driver, SessionInfo } from "../../src/core/typ
 import { Ledger, type LedgerEntry } from "../../src/ledger.js";
 import { createServer } from "../../src/server.js";
 import { SessionState } from "../../src/session-state.js";
+import { noSessionHint } from "../../src/browser/chrome.js";
+import { type ExtensionInfo, heldElsewhere } from "../../src/browser/extension/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 // A desktop-open lock of this file's own keeps other test workers and a live server out.
@@ -43,6 +45,23 @@ async function setup(env: Record<string, string> = {}) {
   };
   return { surface, client, call };
 }
+
+describe("no session open (SAP_BROWSER=extension, review of #357)", () => {
+  test("the tabs another copy holds: sap_look and sap_act say so, and point a chat to sap_logon for a tab of its own", async () => {
+    // As the Web GUI surface does in extension mode (chrome.ts noSessionHint), with the relay's count of tabs held elsewhere.
+    const surface = Object.assign(new FakeSurface("webgui"), { whenEmpty: () => noSessionHint({ SAP_BROWSER: "extension" }, () => heldElsewhere({ elsewhere: { tabs: 1, ports: [47823] } } as ExtensionInfo)) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => ((await client.callTool({ name, arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    for (const r of [await call("sap_look"), await call("sap_act", { do: "okcode", value: "/nVA03" })]) {
+      expect(r).toContain("No open SAP session found. 1 SAP tab is held by another copy of sap-ui-automation (port 47823)");
+      expect(r).toContain("In a chat, sap_logon opens a tab of the chat's own.");
+      expect(r).toContain("sap-ui-automation daemon stop");
+    }
+  });
+});
 
 describe("session list", () => {
   test("shows the origin of browser sessions, and discovery errors", async () => {

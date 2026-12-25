@@ -1370,10 +1370,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // step may not be over.
     const [was, now] = judged === "" ? [undefined, undefined] : [parseScreen(judged), parseScreen(first)];
     const led = sent && risk !== undefined && risk !== "commit" && !!was && !!now && !mayGoOn(note) && !samePlace(was, now) && !savedMessage(was.status, now.status);
-    // Another program or person moved the session since the agent's last view: the answer says so, and is whole (SAP-258).
-    const away = was && changedSinceSeen(views.lastComplete(session), was, "this action ran");
+    // SAP was not on the agent's last view when the action ran: the answer is whole, and says so (SAP-258).
+    const away = was ? changedSinceSeen(views.lastComplete(session), was, "this action ran", views.leftBy(session)) : undefined;
     // `v`: the screen the answer is of, which is another one when a read of the list's rows failed and left it scrolled.
-    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole || !!away), view, sent));
+    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole || away !== undefined), view, sent));
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);

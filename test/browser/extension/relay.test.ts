@@ -483,9 +483,10 @@ describe("several copies of the server (#314)", () => {
     );
     // Under sessions this copy lists, one line.
     expect(elsewhereHint(relay.extensionInfo(), true)).toBe("(1 more SAP tab is held by another copy of sap-ui-automation (port 47823).)");
-    // With no session to act on (look, act, a test's connect): which copy may hold it, and how each lets go (SAP-48 G6).
+    // With no session to act on (look, act, a test's connect): which copy may hold it, a chat's way to a tab of its own
+    // (as sap_sessions says it: review of #357), and how each copy lets go (SAP-48 G6).
     const freeIt =
-      "1 SAP tab is held by another copy of sap-ui-automation (port 47823): a tab belongs to one copy until that copy stops. The CLI daemon lets go with sap-ui-automation daemon stop, a paused test --debug run with sap-ui-automation test --step <id> stop; another chat or agent panel when it ends.";
+      "1 SAP tab is held by another copy of sap-ui-automation (port 47823): a tab belongs to one copy until that copy stops. In a chat, sap_logon opens a tab of the chat's own. Else that copy lets go: the CLI daemon with sap-ui-automation daemon stop, a paused test --debug run with sap-ui-automation test --step <id> stop, another chat or agent panel when it ends.";
     expect(heldElsewhere(relay.extensionInfo())).toBe(freeIt);
     // It is what the registry says after "No open SAP session found." in extension mode, and only there.
     expect(noSessionHint({ SAP_BROWSER: "extension" }, () => heldElsewhere(relay.extensionInfo()))).toBe(freeIt);

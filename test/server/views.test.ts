@@ -7,7 +7,9 @@ import { ActionError } from "../../src/core/types.js";
 import { type ViewMode, WHOLE_SCREEN } from "../../src/core/views.js";
 import { readRange as parseRows } from "../../src/core/reads.js";
 import { createServer } from "../../src/server.js";
+import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { FakeSe16n } from "../helpers/se16n-fake.js";
 
 // A synthetic compact view: no SAP data.
 const screen = (type = "", status = "") =>
@@ -188,14 +190,17 @@ describe("an action that cannot run", () => {
 });
 
 /**
- * SAP-258: another client acted on the same tab since the agent's last view (the test runner, a second daemon, the
- * user). An action's answer is a diff against what the agent saw; counted from there, a /n that dropped another
- * client's entries in VA01 read "NO CHANGE on SMEN". The answer says the screen had changed and gives it whole.
+ * SAP-258: SAP was not on the agent's last view when its action ran: another client acted on the same tab (the test
+ * runner, a second daemon, the user), or SAP finished the agent's own step after its answer. An action's answer is a
+ * diff against what the agent saw; counted from there, a /n that dropped another client's entries in VA01 read "NO
+ * CHANGE on SMEN". The answer says where the action ran, naming no cause, and gives the screen whole. Not after the
+ * agent's own readTable: its answer named SE16N, where it left SAP (review of #357: "another program or person" was
+ * said for it, the usual case).
  */
-describe("another client changed the screen since the agent's last view (SAP-258)", () => {
+describe("SAP was not on the screen of the agent's last view (SAP-258)", () => {
   const SMEN = ["TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 100  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "SAP Easy Access"', "okcd  command-field", "btn[3]  button  Back (F3)"].join("\n");
   const VA01 = ["TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "Create Standard Order: Overview"', "okcd  command-field", 'ctxtKUAGV-KUNNR  field  Sold-To Party = "1033"  (edit)'].join("\n");
-  const ERE = `The screen had changed since your last view (another program or person acted on it): this action ran on VA01, program SAPMV45A, screen 4001 ("Create Standard Order: Overview").`;
+  const ERE = `SAP was not on the screen you last saw: this action ran on VA01, program SAPMV45A, screen 4001 ("Create Standard Order: Overview").`;
   const tab = (surface: FakeSurface) => surface.add({ id: "chrome:1", system: "XYZ", transaction: "SMEN" }, { view: SMEN, onAct: (a, x) => void (x.view = a.value === "/n" ? SMEN : a.value === "/nVA01" ? VA01 : (x.view ?? SMEN)) });
   /** A second server (another client: the CLI daemon beside the test runner) on the same surface and so the same tab. */
   async function other(surface: FakeSurface) {
@@ -238,7 +243,26 @@ describe("another client changed the screen since the agent's last view (SAP-258
     // The other client only looks: nothing changed.
     await (await other(surface))("sap_look");
     expect((await call("sap_act", { do: "okcode", value: "/n" })).text).toBe('did okcode\n\nNO CHANGE on SMEN · "SAP Easy Access" (4 lines, exactly as in your last view).');
-    expect((await call("sap_act", { actions: [{ do: "okcode", value: "/n" }] })).text).not.toContain("The screen had changed");
+    expect((await call("sap_act", { actions: [{ do: "okcode", value: "/n" }] })).text).not.toContain("not on the screen you last saw");
+  });
+
+  test("SAP finished the agent's own step after its answer: the next action says where it ran, naming no cause", async () => {
+    const SEL = ["TRANSACTION ZR01  PROGRAM ZREP  SCREEN 1000  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "Synthetic Report"', "okcd  command-field", "btn[8]  button  Execute (F8)"].join("\n");
+    const LIST = ["TRANSACTION ZR01  PROGRAM SAPMSSY0  SCREEN 120  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "Synthetic Report: List"', "okcd  command-field", "usr  list  12 lines"].join("\n");
+    const surface = new FakeSurface("webgui");
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], code: false, busyWaitMs: 50, pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_act", arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZR01" }, { view: SEL, onAct: (x, t) => void (x.do === "key" && (t.view = `${SEL}\nNOTE SAP is still working on a step: this screen is from before it.`)) });
+    expect(await call({ do: "key", key: "F8" })).toContain("NOTE SAP is still working");
+    // SAP reaches the list after the answer.
+    s.view = LIST;
+    delete s.onAct;
+    const r = await call({ do: "key", key: "Enter" });
+    expect(r).toBe(`did key\nSAP was not on the screen you last saw: this action ran on ZR01, program SAPMSSY0, screen 120 ("Synthetic Report: List").\n\n${WHOLE_SCREEN}\n${LIST}`);
+    expect(r).not.toContain("another program");
   });
 
   test("no view given before: nothing to compare, the screen whole as always", async () => {
@@ -246,5 +270,53 @@ describe("another client changed the screen since the agent's last view (SAP-258
     const s = tab(surface);
     s.view = VA01;
     expect((await call("sap_act", { do: "okcode", value: "/n" })).text).toBe(`did okcode\n\n${WHOLE_SCREEN}\n${SMEN}`);
+  });
+});
+
+describe("after the agent's own readTable (review of #357)", () => {
+  async function se16n() {
+    const sap = new FakeSe16n();
+    resetMasker();
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [sap], pollMs: 5, code: false, mask: maskerFromEnv({}) });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => ((await client.callTool({ name, arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    return { sap, call };
+  }
+  const read = { do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" };
+
+  test("the next action ran on SE16N, where readTable left SAP: its screen whole, no line that SAP was elsewhere", async () => {
+    const { call } = await se16n();
+    expect((await call("sap_look")).split("\n")[0]).toStartWith("TRANSACTION SMEN");
+    expect((await call("sap_act", read)).split("\n")[0]).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    const r = await call("sap_act", { do: "okcode", value: "/n" });
+    expect(r).not.toContain("not on the screen you last saw");
+    expect(r).not.toContain("another program");
+    expect(r).not.toContain("NO CHANGE");
+    expect(r.split("\n").slice(0, 4)).toEqual(["okcode /n", "", WHOLE_SCREEN, expect.stringMatching(/^TRANSACTION SMEN /)]);
+    // The view given counts from then on.
+    expect(await call("sap_act", { do: "okcode", value: "/n" })).toContain("NO CHANGE on SMEN");
+  });
+
+  test("a batch after it, and a readTable that found no row: the same", async () => {
+    const { call } = await se16n();
+    await call("sap_look");
+    await call("sap_act", read);
+    const r = await call("sap_act", { actions: [{ do: "okcode", value: "/n" }] });
+    expect(r.split("\n").slice(0, 2)).toEqual(["Ran 1 action.", "1. okcode /n"]);
+    expect(r).toContain(`${WHOLE_SCREEN}\nTRANSACTION SMEN `);
+    expect(await call("sap_act", { ...read, where: { LAND1: "ZZ" } })).toContain("0 rows match");
+    expect((await call("sap_act", { do: "okcode", value: "/n" })).split("\n").slice(0, 3)).toEqual(["okcode /n", "", WHOLE_SCREEN]);
+  });
+
+  test("moved after the readTable by another client: said", async () => {
+    const { sap, call } = await se16n();
+    await call("sap_look");
+    await call("sap_act", read);
+    // Another client goes back to SE16N's selection screen behind the agent's back: neither its view nor readTable's list.
+    sap.screen = "sel";
+    const r = await call("sap_act", { do: "okcode", value: "/n" });
+    expect(r).toContain("\nSAP was not on the screen you last saw: this action ran on SE16N, program SAPLSE16N, screen 100");
   });
 });

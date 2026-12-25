@@ -261,7 +261,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let before: ParsedScreen | undefined;
     /** The screen the agent saw when it sent the batch. */
     let start: ParsedScreen | undefined;
-    /** The first action was judged on another screen than the agent last saw (changedSinceSeen): said once an action ran. */
+    /** The first action was judged on another screen than the agent last saw (changedSinceSeen): the answer whole once an action ran, after this line unless it is "". */
     let changed: string | undefined;
     let acted = false;
     /** The action after which the screen was last another one (unseenScreenStop). */
@@ -437,7 +437,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       if (!start) {
         const seen = views.last(id);
         start = seen === undefined ? before : parseScreen(seen);
-        changed = changedSinceSeen(views.lastComplete(id), before, "the batch began");
+        changed = changedSinceSeen(views.lastComplete(id), before, "the batch began", views.leftBy(id));
         seenTops(start.text);
         seenTops(before.text);
       }
@@ -686,7 +686,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       : `Ran ${lead}${count} action${count === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
     const stopped = end ? { why: end.why, text: end.text } : undefined;
     const answering = Date.now();
-    // Counted from a view the screen had left before the batch began, the answer would mix another's changes with the batch's: whole (SAP-258).
+    // Counted from a view SAP had left before the batch began, the answer would mix those changes with the batch's: whole (SAP-258).
     const away = acted ? changed : undefined;
     let screen = "";
     let seen: string | undefined;
@@ -695,7 +695,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         const first = view ?? (await settled(driver));
         seen = first;
         // Printed by look steps on this very screen: not again (after-look.ts). Not with full: the agent asked for the screen whole.
-        const present = (x: string) => withStatus(sinceLooks(views.acted(id, x, whole || !!away), whole ? [] : looks.filter((l) => l.view === x)), x, submitted);
+        const present = (x: string) => withStatus(sinceLooks(views.acted(id, x, whole || away !== undefined), whole ? [] : looks.filter((l) => l.view === x)), x, submitted);
         // Every action ran, and the last one ran a report: its list whole, in place of the rows on show. `v`: the screen
         // the answer is of, another one when that read failed and left the list scrolled.
         const { shown, view: v, note: unread } = await reportRows(driver, first, led && !end && view !== undefined, present);

@@ -525,14 +525,17 @@ export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | unde
 }
 
 /**
- * Why an action's answer must not count from the agent's last view (`seen`, as the driver read it): SAP was elsewhere when the
- * action was judged (`judged`), another program or person had acted on the session since (the test runner, a second
- * daemon, the user). Counted from `seen`, a /n that dropped VA01's entries read "NO CHANGE on SMEN" (SAP-258). The
- * answer then says so and gives the screen whole. Undefined with no view given before, or on the same screen.
+ * Whether an action's answer may count from the agent's last view (`seen`, as the driver read it): not when SAP was
+ * elsewhere when the action was judged (`judged`). Counted from `seen`, a /n that dropped VA01's entries another client
+ * had typed read "NO CHANGE on SMEN" (SAP-258). Undefined with no view given before, or on the same screen: it may.
+ * Else the answer gives the screen whole, after the line returned here: "" when SAP is where a call of this server left
+ * it (`left`, views.ts: readTable's SE16N, which its answer named). The line names no cause: another client, a step SAP
+ * finished after its answer, a replay, an earlier call all lead there.
  */
-export function changedSinceSeen(seen: string | undefined, judged: ParsedScreen, what: string): string | undefined {
+export function changedSinceSeen(seen: string | undefined, judged: ParsedScreen, what: string, left?: string): string | undefined {
   if (seen === undefined || samePlace(parseScreen(seen), judged)) return undefined;
-  return `The screen had changed since your last view (another program or person acted on it): ${what} on ${where(judged)}.`;
+  if (left !== undefined && samePlace(parseScreen(left), judged)) return "";
+  return `SAP was not on the screen you last saw: ${what} on ${where(judged)}.`;
 }
 
 /** A view as compared right before the act: toasts (Fiori) go away on a timer, and blanks at line ends are no part of the screen. */
