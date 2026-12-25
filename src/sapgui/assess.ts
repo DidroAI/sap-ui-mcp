@@ -871,6 +871,23 @@ export function buttonBesideToolbar(screen: Screen, target: Control | undefined,
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+/**
+ * The screen's button a "toolbar" action stands for, judged and pressed as the press of that button (SAP-219): a screen
+ * button named in "button" on a grid, a tree or a toolbar control that has none of that name (buttonBesideToolbar:
+ * REP-01's "Total" on a full-screen list, refused in the 0.8.4 and M5 checks, a failed call in 0.9.0), or the call as
+ * the server acts on it after that judgement, the button's own id with "button" naming it. Never with an entry of a
+ * menu ("value"): a screen button has none. Undefined otherwise.
+ */
+export function screenButtonOfToolbar(screen: Screen, action: Action, target: Control | undefined): Control | undefined {
+  if (action.do !== "toolbar" || toolbarEntry(action.value) !== undefined || typeof action.button !== "string") return undefined;
+  if (target?.type === "GuiButton") {
+    const id = action.button.trim();
+    const named = target.id === id || lastSegment(target.id) === id || (!entryCode(id) && [target.text, target.tip].some((t) => bareLabel(t) === bareLabel(id)));
+    return named && bareLabel(id) ? target : undefined;
+  }
+  return toolbarButton(target, action.button) ? undefined : buttonBesideToolbar(screen, target, action.button);
+}
+
 /** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */
 const tail = lastSegment;
 
@@ -1022,12 +1039,15 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       return notSafe(`${action.do} on ${target.type} "${shown(target)}"`);
     }
     case "toolbar": {
-      // A button of the screen's own toolbar named as a grid's toolbar button: there is no grid toolbar to act on.
+      // A button of the screen's own toolbar named as a grid's toolbar button, with another name or an entry of a menu
+      // ("value"): there is no grid toolbar to act on. Named by itself, it is judged as its press (the driver,
+      // screenButtonOfToolbar).
       if (target?.type === "GuiButton") throw new ActionError(`"${action.id ?? ""}" is a button of the screen, not a grid's or a tree's toolbar. Press it: {"do":"press","id":"${action.id ?? ""}"}.`);
       // The button by its id, or by its text where the agent wrote that (CJ20N's "Open" for OPEN): judged, and pressed, as that button.
       const b = toolbarButton(target, action.button);
       // The same with the screen's button named in "button", on a grid or a tree that has no button of that name
-      // (buttonBesideToolbar): nothing there to press, so the answer gives the press, and no write is refused.
+      // (buttonBesideToolbar), and an entry of a menu: a screen button has none, so the answer gives the press. Without
+      // an entry the driver judges and sends that press (screenButtonOfToolbar).
       const beside = b ? undefined : buttonBesideToolbar(screen, target, action.button);
       if (beside) throw new ActionError(`"${String(action.button).trim()}" is a button of the screen, not of the toolbar of "${String(action.id ?? "").trim()}". Press it: {"do":"press","id":"${beside.id}"}.`);
       const id = b?.id ?? String(action.button ?? "");

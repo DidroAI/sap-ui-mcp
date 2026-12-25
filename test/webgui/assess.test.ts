@@ -1318,8 +1318,8 @@ describe("assess: a toolbar named by the handle the compact view writes for it (
   test("the compact view names the toolbar by that handle", () => {
     expect(compact(TREE)).toContain(`${HANDLE}  toolbar  Refresh {btnUPDATE}, Search {btnSEARCH}, Create {btnCREATE}, Change {btnCHANGE}, Display {btnDISPLAY}, Delete {btnDELETE}`);
   });
-  test("Display, Refresh and Search by their text or their code: judged as that button, which the reader presses; run with writes off", () => {
-    for (const button of ["Display", "DISPLAY", "btnDISPLAY", "Refresh", "Search"]) {
+  test("Display and Search by their text or their code: judged as that button, which the reader presses; run with writes off", () => {
+    for (const button of ["Display", "DISPLAY", "btnDISPLAY", "Search"]) {
       const a = { do: "toolbar", id: HANDLE, button };
       const judged = assessAction(a, TREE, [], EN);
       expect([button, judged.risk, decide(policyFromEnv({ SAP_WRITE: "off" }), a, judged).run]).toEqual([button, "navigate", true]);

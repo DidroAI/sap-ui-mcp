@@ -328,7 +328,7 @@ describe("a refused smart link says what decided (SAP-219: the refusals of the 0
   test("its popover's handlers not known to only move, its press handlers of the app's, an older smart link, an address", () => {
     for (const [o, said] of [
       [{ own: { beforePopoverOpens: [{ fFunction: named("onBeforePopoverOpens") }], navigationTargetsObtained: [{ fFunction: named("") }] } }, "its popover runs onBeforePopoverOpens, (anonymous)"],
-      [{ press: [{ fFunction: named("onPostPayment") }] }, "its press runs onPostPayment"],
+      [{ press: [{ fFunction: named("") }] }, "its press runs (anonymous)"],
       [{ fieldInfo: false }, "an older smart link: its navigation is not held"],
       [{ href: "#Supplier-create?Supplier=1000109" }, "it goes to #Supplier-create"],
     ] as [SmartOpts, string][]) {
@@ -343,7 +343,7 @@ describe("a refused smart link says what decided (SAP-219: the refusals of the 0
     const focused = factsOf("__link0-__clone1");
     const enter = normalizeAction({ do: "key", key: "Enter" });
     expect(assessAction(enter, undefined, { focused, language: "en-US" }).reason).toContain("a key's navigation is not held");
-    expect(verdict("__link0-__clone1").a.reason).not.toContain("(");
+    expect(verdict("__link0-__clone1").a.reason).toBe(`smartlink "1000109 (ARP International Ltd)": ${SMART_LINK_RULE}`);
   });
 });
 

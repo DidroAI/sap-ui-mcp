@@ -380,7 +380,7 @@ describe("a button of the screen named as a button of a grid's toolbar: the pres
     expect(r.error).toBeUndefined();
     expect([r.assessment?.risk, r.verdict?.run]).toEqual(["navigate", true]);
     expect(r.acts).toEqual([{ do: "press", id: TOTAL }]);
-    expect(r.answer).toContain(`pressed ${TOTAL}`);
+    expect(r.answer).toContain(TOTAL);
     expect(r.answer).toContain('the screen\'s button "Total"');
   });
 

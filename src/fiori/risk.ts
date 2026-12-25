@@ -53,7 +53,7 @@ import type { ControlFacts } from "./ui5.js";
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
 export interface RuleContext {
   language?: string | undefined;
-  /** The control is pressed or clicked by its id (not by a key on the focused control): the driver can hold what it runs. */
+  /** The control is pressed or clicked by its id, or a link double-clicked (not a key on the focused control): the driver can hold what it runs. */
   clicks?: boolean;
 }
 
@@ -463,6 +463,23 @@ const smartLinkOpens = (f: ControlFacts, ctx: RuleContext) =>
   (!address(f) || displayIntent(appOf(address(f)))) &&
   (f.smartLink.handlers ?? []).every(navMovesOnly);
 /**
+ * Why a smart link of UI5's class is not judged by SMART_LINK_RULE, said in its refusal (SAP-219: the refusals of
+ * smart links in table cells in the 0.8.4 to 0.9.0 checks did not say what decided, and no capture held it). Only
+ * names and facts the reader read; undefined for any other control.
+ */
+function smartLinkDoubt(f: ControlFacts, ctx: RuleContext): string | undefined {
+  if (f.type !== "sap.ui.comp.navpopover.SmartLink") return undefined;
+  const own = (f.handlers ?? []).filter((h) => h !== "ui5:SmartLink._onLinkPressed");
+  if (own.length || !f.handlers?.length) return own.length ? `its press runs ${own.join(", ")}` : "UI5's own press handler is not on it";
+  if (f.smartLink?.popover !== true) return "an older smart link: its navigation is not held";
+  const to = address(f);
+  if (to && !displayIntent(appOf(to))) return `it goes to ${appOf(to)?.replace(/\?.*$/, "").slice(0, 60) ?? "an address that is no launchpad app"}`;
+  const runs = [...new Set((f.smartLink.handlers ?? []).filter((h) => !navMovesOnly(h)))];
+  if (runs.length) return `its popover runs ${runs.slice(0, 4).join(", ")}${runs.length > 4 ? ", …" : ""}`;
+  if (ctx.clicks !== true) return "a key's navigation is not held";
+  return undefined;
+}
+/**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
  * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
  * the facts) may run straight on into Chinese or Japanese text, or "⁇" become "??". In a language the word table does not cover,
@@ -688,6 +705,8 @@ export interface Rule {
   risk: Risk;
   /** What to do instead, added to the reason. */
   hint?: string;
+  /** What decided, added to the reason where the rule can say it ("its popover runs onBeforePopoverOpens"). */
+  detail?: (f: ControlFacts, ctx: RuleContext) => string | undefined;
   when: (f: ControlFacts, ctx: RuleContext) => boolean;
 }
 
@@ -812,7 +831,7 @@ export const RULES: Rule[] = [
   { name: "button that opens a menu", risk: "navigate", when: (f) => /MenuButton$/.test(f.type) && f.menuOnly !== false },
   { name: "icon says it does not write", risk: "navigate", when: (f) => (isButton(f) || isPressable(f)) && !f.text && ICON_SAFE.test(f.icon ?? "") },
   { name: "button that is not known to be safe", risk: "commit", when: (f) => isButton(f) },
-  { name: "control with a press handler that is not known to be safe", risk: "commit", when: (f) => isPressable(f) },
+  { name: "control with a press handler that is not known to be safe", risk: "commit", detail: smartLinkDoubt, when: (f) => isPressable(f) },
 ];
 
 /**
@@ -823,7 +842,11 @@ const label = (f: ControlFacts) => `${f.type.replace(/^.*\./, "").toLowerCase()}
 
 /** Pressing, clicking or selecting one control. */
 export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessment & { rule: string } {
-  for (const r of RULES) if (r.when(f, ctx)) return { risk: r.risk, reason: `${label(f)}: ${r.name}${r.hint ? ` (${r.hint})` : ""}`, rule: r.name };
+  for (const r of RULES)
+    if (r.when(f, ctx)) {
+      const said = r.hint ?? r.detail?.(f, ctx);
+      return { risk: r.risk, reason: `${label(f)}: ${r.name}${said ? ` (${said})` : ""}`, rule: r.name };
+    }
   // A text, a title, a layout: nothing to press.
   return { risk: "navigate", reason: label(f), rule: "default" };
 }
@@ -1022,11 +1045,13 @@ const SC = "(?:;|%(?:25)*3b)";
  */
 const START_FIELD = `(?:UITYPE|(?!SYST?-)[A-Z][A-Z0-9_]*-(?:${["EBELN", "VBELN", "BELNR", "BUKRS", "GJAHR", "MATNR", "WERKS", "KUNNR", "LIFNR", "AUFNR", "QMNUM", "EQUNR", "BANFN", "MBLNR", "MJAHR"].join("|")}))${EQ}[A-Z0-9_.-]*`;
 /**
- * The first screen skipped with its Enter, by function code: "DYNP_NO1ST=1;DYNP_OKCODE=ENT2", as the launchpad's
- * #SalesOrder-display starts VA03 ("*VA03 DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=5636", release check 0.8.2). ENT2 is
- * the Enter of the sales document's initial screen (SAPMV45A): it opens the document named in its key field, for display
- * in a display transaction (ENTER_CODES). Any other code, a second code or another transaction keeps the address a
- * function code.
+ * The first screen skipped (DYNP_NO1ST=1), as "*" skips it: with its Enter, which in a display transaction opens the
+ * object named in its key fields for display. Alone, as the launchpad's #AccountingDocument-displayDocument starts FB03
+ * ("*FB03 DYNP_NO1ST=1;RF05L-BELNR=…;RF05L-BUKRS=…;RF05L-GJAHR=…", release checks 0.8.4 and 0.9.0, SAP-219), or with
+ * that Enter by function code: "DYNP_NO1ST=1;DYNP_OKCODE=ENT2", as #SalesOrder-display starts VA03 ("*VA03
+ * DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=5636", release check 0.8.2). ENT2 is the Enter of the sales document's initial
+ * screen (SAPMV45A, ENTER_CODES). Any other code, a second code, another value of DYNP_NO1ST or another transaction keeps
+ * the address a function code.
  */
 const NO1ST = `DYNP_NO1ST${EQ}1`;
 const ENTER_OKCODE = `DYNP_OKCODE${EQ}([A-Z0-9_]+)`;
@@ -1039,9 +1064,8 @@ const withoutDisplayStart = (t: string) =>
   t.replace(DISPLAY_START, (m: string, key: string, code: string, fields: string) => {
     if (!displayTransaction(code)) return m;
     const codes = [...fields.matchAll(ENTER_OKCODE_G)].map((c) => (c[1] ?? "").toUpperCase());
-    // At most one function code, the transaction's own Enter (ENTER_CODES); the first screen skipped only with it.
+    // At most one function code, the transaction's own Enter (ENTER_CODES); none skips the first screen with Enter.
     if (codes.length > 1 || (codes.length === 1 && ENTER_CODES.get(code.toUpperCase()) !== codes[0])) return m;
-    if (!codes.length && new RegExp(NO1ST, "i").test(fields)) return m;
     return `${key}${code}${fields.replace(ENTER_OKCODE_G, "").replace(NO1ST_G, "")}`;
   });
 
@@ -1384,7 +1408,8 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     // handler runs then, as for check (SAP-193).
     const changes = isField(facts) && (TOGGLE.test(facts.type) || d === "select") ? fieldRuns(facts, false) : undefined;
     if (changes) return { risk: "commit", reason: `${d} on ${label(facts)} runs its handler ${changes}, which says it writes` };
-    return pressOf(facts, d === "press" || d === "click" ? { ...ctx, clicks: true } : ctx);
+    // A double click on a link is its press, once (fiori/ui5.ts ui5Control: one click; SAP-219): a link opens with one.
+    return pressOf(facts, d === "press" || d === "click" || (d === "dblclick" && isLink(facts)) ? { ...ctx, clicks: true } : ctx);
   }
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };
 }

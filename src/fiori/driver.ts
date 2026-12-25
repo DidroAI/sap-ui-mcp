@@ -2367,9 +2367,10 @@ export class FioriDriver implements Driver {
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;
     const told = await editing(judged);
-    // A press of a smart link that runs with writes off: its navigation straight to its one app is held (act1).
+    // A press of a smart link that runs with writes off: its navigation straight to its one app is held (act1). A double
+    // click on it is its press, once (SAP-219).
     const facts = hit?.result.facts;
-    if (options.writes !== "on" && told.risk !== "commit" && (action.do === "press" || action.do === "click") && facts?.type === "sap.ui.comp.navpopover.SmartLink")
+    if (options.writes !== "on" && told.risk !== "commit" && (action.do === "press" || action.do === "click" || action.do === "dblclick") && facts?.type === "sap.ui.comp.navpopover.SmartLink")
       this.holdDirect.set(whole ?? facts.id, (told as { rule?: string }).rule === SMART_LINK_RULE || this.holdDirect.get(whole ?? facts.id) === true);
     // Edit or Create refused with writes off is the user's to press: the draft they open with it is the session's. Only
     // from a page every frame says is no draft: on a draft (the user's own), the next draft found would be that one.
@@ -2770,9 +2771,11 @@ export class FioriDriver implements Driver {
     this.holdDirect.delete(id);
     // Its page is kept behind the one on show, or its header is collapsed: nothing tried, the call that works said (SAP-220).
     if (r.status === "HIDDEN") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${r.why ?? "it does not show"}.`);
-    const hold = required !== undefined && op === "click" ? { id, required } : undefined;
+    const hold = required !== undefined && (op === "click" || op === "dblclick") ? { id, required } : undefined;
     if (hold) {
-      const armed = r.status === "TARGET" ? await this.ev(f)(ui5HoldDirect, { id: hold.id, on: true }).catch(unlessFrozen({ ok: false })) : { ok: false };
+      // A double click is held only where the reader clicks once (ui5Control's `single`): a second click is not held.
+      const once = op === "click" || r.single === true;
+      const armed = r.status === "TARGET" && once ? await this.ev(f)(ui5HoldDirect, { id: hold.id, on: true }).catch(unlessFrozen({ ok: false })) : { ok: false };
       if (!armed.ok && hold.required) {
         await this.ev(f)((attr: string) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
         throw new ActionError(`The smart link "${id}" was not pressed: its press may go straight to an app, and that could not be held on this page. Ask the user to press it, or open a display app of the object ({"do":"open","app":"<words>"} names the launchpad's apps).`);

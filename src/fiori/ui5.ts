@@ -2031,7 +2031,7 @@ export interface ControlResult {
   text?: string;
   /** With facts: the logon language of the page (`sap.ui.getCore().getConfiguration().getLanguage()`), e.g. "en-US". */
   language?: string;
-  /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow): click it once. */
+  /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow, a link): click it once. */
   single?: boolean;
   /** A press of an object page's Edit: the driver waits until the page is in edit mode. */
   edit?: boolean;
@@ -3774,6 +3774,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (!dom && (a.op === "click" || a.op === "dblclick") && ["sap.m.ListBase", "sap.ui.table.Table", "sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table"].some((t) => isA(c, t)))
     return { status: "NOTFIT", note: `${what} is a table: a click on it lands on whichever row is in its middle, and nothing was done. Name the row: {"do":"${a.op === "dblclick" ? "dblclick" : "press"}","id":"${shortId(c)}","row":0}` };
   const r = mark(dom ?? c.getDomRef?.(), what);
+  // A link opens with one press; a second click would press it again (a smart link's popover, closed): one click, as
+  // the guard judges a double click on a link (risk.ts assessAction, SAP-219).
+  if (r.status === "TARGET" && a.op === "dblclick" && isA(c, "sap.m.Link")) r.single = true;
   // An object page's Edit (Fiori elements' standard action): the page needs a moment to open its fields for input.
   if (r.status === "TARGET" && a.op === "click" && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId()))) r.edit = true;
   return r;

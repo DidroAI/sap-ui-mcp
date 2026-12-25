@@ -530,8 +530,12 @@ Presses a button of a control's own toolbar (an ALV grid's, for example).
 
 `button` is the id the view shows as `{<id>}`. In Web GUI the function code
 alone names the same button (`DETAIL`, `&DETAIL` and `btn&DETAIL` are one),
-and so does its text when one button of that toolbar has it. SAP GUI for Windows lists an
-ALV grid's own buttons on the grid's line, as text `{id}`. On the network reader it is
+and so does its text when one button of that toolbar has it; `id` is the
+toolbar's handle as the view writes it. SAP GUI for Windows lists an
+ALV grid's own buttons on the grid's line, as text `{id}`. A grid with no
+button of that name on a full-screen list: one button of the screen with
+that text or id ("Total" for `btn[30]`) is pressed, judged as that press.
+On the network reader it is
 the button's text or a known ALV function code (`&SORT_ASC`); a grid's own
 toolbar button by its whole name.
 

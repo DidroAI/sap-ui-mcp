@@ -27,7 +27,7 @@ import { type Action, ActionError, type AssessOptions, type Assessment, type Doc
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
-import { assess, buttonOfKey, kindRefusal, pressMeant, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
+import { assess, buttonOfKey, kindRefusal, pressMeant, screenButtonOfToolbar, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Risk } from "../core/types.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
@@ -1253,6 +1253,10 @@ class SapguiDriver implements Driver {
     const button = action.do === "key" ? buttonOfKey(screen, action.key ?? action.value) : undefined;
     if (button) return assess(screen, { do: "press", id: button.id }, button);
     const target = await this.target(screen, action);
+    // A toolbar call that names a button of the screen (REP-01's "Total" on a grid with no toolbar): judged as the press
+    // of that button, which act sends; acted on by its id, which the hand-over names (screenButtonOfToolbar).
+    const screenButton = screenButtonOfToolbar(screen, action, target);
+    if (screenButton) return { ...assess(screen, { do: "press", id: screenButton.id }, screenButton), resolved: screenButton.id };
     // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts);
     // a row off the screen as that action on a cell of the list, and its cell again once scrolled to (listRowInView).
     const listed = await this.listJudged(screen, action, target);
@@ -1393,6 +1397,9 @@ class SapguiDriver implements Driver {
     // A press on a radio button, a menu entry or a field, a click on a table's text cell: what the control takes, as assess judged it.
     const meant = pressMeant(screen, action, target);
     if (meant) return `${await this.acting(meant.action)}${meant.note}`;
+    // A toolbar call that names a button of the screen: that button is pressed, as assess judged it (screenButtonOfToolbar).
+    const screenButton = screenButtonOfToolbar(screen, action, target);
+    if (screenButton) return `${await this.acting({ do: "press", id: screenButton.id, timeout: action.timeout })} (the screen's button "${String(action.button).trim()}")`;
     const id = target.id;
     switch (doing) {
       case "set":
