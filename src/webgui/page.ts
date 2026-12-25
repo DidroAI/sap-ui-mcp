@@ -73,19 +73,37 @@ export function extractLook(limits: {
     const m = new RegExp(`(?:^|[{,])${key}:'((?:[^'\\\\]|\\\\.)*)'`).exec(ls);
     return m ? unesc(m[1] ?? "") : "";
   };
+  /** The popup windows of the page (what the view takes for one, below) and their numbers: read once, when first asked. */
+  let popupEls: { el: Element; n: number }[] | undefined;
+  /** The number of the highest popup whose element holds `el`; 0 when none does. */
+  const heldIn = (el: Element): number => {
+    if (!popupEls)
+      popupEls = Array.from(document.querySelectorAll("[ct^='PW'][data-ls],[data-ls*=\"Type:'GuiModalWindow'\"]"))
+        .map((w) => {
+          const wls = w.getAttribute("data-ls") ?? "";
+          return { el: w, n: Number(/ModalNo:(\d+)/.exec(wls)?.[1] ?? /SID:'wnd\[(\d+)\]/.exec(wls)?.[1] ?? 0) };
+        })
+        .filter((w) => w.n > 0);
+    let n = 0;
+    for (const w of popupEls) if (w.n > n && w.el !== el && w.el.contains(el)) n = w.n;
+    return n;
+  };
   const info = (el: Element) => {
     const ls = el.getAttribute("data-ls") ?? "";
     const raw =
       /OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ??
       /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1];
     const type = /[{,]Type:'([^']*)'/.exec(ls)?.[1] ?? "";
+    const own = /ModalNo:(\d+)/.exec(ls)?.[1];
     // lsdata escapes a backslash twice (tabpT\\08 is the id tabpT\08).
-    // S/4HANA 2025 writes ModalNo only on the window itself: a control's window is then the one its id names.
+    // S/4HANA 2025 writes ModalNo only on the window itself: a control's window is then the one its id names, or the
+    // popup that holds it when that one is higher. The Performance Assistant is a popup whose controls keep ids of
+    // wnd[0]/dialogshell (M5 check 2026-12-25: read as wnd[0]'s, its help was "no text").
     return {
       ls,
       sid: raw ? raw.replace(/\\\\/g, "\\") : "",
       type,
-      modal: Number(/ModalNo:(\d+)/.exec(ls)?.[1] ?? /^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0),
+      modal: own !== undefined ? Number(own) : Math.max(Number(/^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0), heldIn(el)),
     };
   };
   /**
@@ -1742,16 +1760,27 @@ export interface MarkedControl {
 export function markControl(ident: string): MarkedControl | string {
   for (const e of Array.from(document.querySelectorAll("[data-sap-act]")))
     e.removeAttribute("data-sap-act");
+  // The popup windows of the page and their numbers, as extractLook reads them.
+  const popups = Array.from(document.querySelectorAll("[ct^='PW'][data-ls],[data-ls*=\"Type:'GuiModalWindow'\"]"))
+    .map((w) => {
+      const wls = w.getAttribute("data-ls") ?? "";
+      return { el: w, n: Number(/ModalNo:(\d+)/.exec(wls)?.[1] ?? /SID:'wnd\[(\d+)\]/.exec(wls)?.[1] ?? 0) };
+    })
+    .filter((w) => w.n > 0);
   const info = (el: Element) => {
     const ls = el.getAttribute("data-ls") ?? "";
     const raw =
       /OrigID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ??
       /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1];
+    const own = /ModalNo:(\d+)/.exec(ls)?.[1];
+    // S/4HANA 2025 writes ModalNo only on the window itself: the control's window is the one its id names, or the
+    // popup that holds it when that one is higher (the Performance Assistant's controls keep ids of wnd[0]: extractLook).
+    let held = 0;
+    if (own === undefined) for (const w of popups) if (w.n > held && w.el !== el && w.el.contains(el)) held = w.n;
     return {
       sid: raw ? raw.replace(/\\\\/g, "\\") : "",
       type: /[{,]Type:'([^']*)'/.exec(ls)?.[1] ?? "",
-      // S/4HANA 2025 writes ModalNo only on the window itself: the control's window is the one its id names.
-      modal: Number(/ModalNo:(\d+)/.exec(ls)?.[1] ?? /^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0),
+      modal: own !== undefined ? Number(own) : Math.max(Number(/^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0), held),
     };
   };
   const visible = (el: Element) => {

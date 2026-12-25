@@ -515,6 +515,39 @@ describe("assess: popups", () => {
     expect(risk({ do: "key", key: 14 }, INFO_POPUP)).toBe("commit"); // unknown on the popup: cannot be ruled out
     expect(reason({ do: "key", key: 14 }, INFO_POPUP)).toContain("unknown");
   });
+
+  // M5 check 2026-12-25 (SAP-24): the x of a popup with no button, as the view lists it, was refused for the words of
+  // its own line ("close" with another word), while F12 there clicks that same x (reader.ts "key") and runs.
+  const X = "wnd[1]/close  button  Close  (the x in the title of this window: it has no other button)";
+  const X_POPUP = [...EDIT.split("\n"), 'WINDOW wnd[1]  "Performance Assistant"', X].join("\n");
+  const OFF = policyFromEnv({ SAP_WRITE: "off" });
+  const runs = (a: Action, view: string) => decide(OFF, a, assessAction(a, view, MENUS, EN)).run;
+  test("the x in the title of the popup in front, listed when it has no button, is judged as F12 there: it runs with writes off", () => {
+    expect(runs({ do: "key", key: "F12" }, X_POPUP)).toBe(true);
+    expect(runs({ do: "press", id: "wnd[1]/close" }, X_POPUP)).toBe(true);
+    expect(runs({ do: "press", id: "close" }, X_POPUP)).toBe(true);
+  });
+  test("other ways: no other close, and no x the view does not list or that is behind another popup", () => {
+    // A popup with a Save question in its body lists no x: its x is not on the screen, so it is not known.
+    expect(runs({ do: "press", id: "wnd[1]/close" }, SAVE_POPUP)).toBe(false);
+    // A button of the popup whose words say more than close.
+    const period = [...EDIT.split("\n"), 'WINDOW wnd[1]  "Periods"', "wnd[1]/usr/btnCLOSE  button  Close  (Period close)"].join("\n");
+    expect(runs({ do: "press", id: "wnd[1]/usr/btnCLOSE" }, period)).toBe(false);
+    // The x of a popup behind another one: the reader clicks the x of the one in front, so it is judged by its words, as before.
+    const behind = [...X_POPUP.split("\n"), 'WINDOW wnd[2]  "Exit Order Processing"', "wnd[2]/usr/btnSPOP-OPTION1  button  Yes", "wnd[2]/usr/btnSPOP-OPTION2  button  No"].join("\n");
+    expect(runs({ do: "press", id: "wnd[1]/close" }, behind)).toBe(false);
+    // A click or a double-click on it is not the reader's x: judged as before.
+    expect(runs({ do: "dblclick", id: "wnd[1]/close" }, X_POPUP)).toBe(false);
+    // On the main window there is no such x.
+    expect(runs({ do: "press", id: "wnd[0]/close" }, EDIT)).toBe(false);
+  });
+  // PR #358 review: the x of a window that is not in front, or of no window, fits the listed x only by its tail; the
+  // reader would close the popup in front and answer with the id written. Not that x: judged as before, refused.
+  test("an x written for another window than the popup in front (wnd[0], wnd[2], wnd[3]) is not that popup's x: refused with writes off", () => {
+    for (const id of ["wnd[0]/close", "wnd[2]/close", "wnd[3]/close", " wnd[0]/close "]) expect(runs({ do: "press", id }, X_POPUP)).toBe(false);
+    // The x itself, as written or by its tail (the reader resolves "Close" to it too), still runs.
+    for (const id of [" wnd[1]/close ", "close", "Close"]) expect(runs({ do: "press", id }, X_POPUP)).toBe(true);
+  });
 });
 
 describe("assess: a key spelled out is its number", () => {

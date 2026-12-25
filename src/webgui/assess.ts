@@ -171,6 +171,12 @@ export function findControl(windows: ViewWindow[], ident: string): ViewControl |
   return sameName(hits);
 }
 
+/** Does `ident` name control `id` as the reader resolves an id (screen.ts resolveIn), not only by findControl's tail or SAP name? */
+function namesExactly(windows: ViewWindow[], ident: string, id: string): boolean {
+  const r = resolveId(windows.flatMap((w) => w.controls.map((c) => c.id)), ident);
+  return "id" in r && r.id === id;
+}
+
 /** Of the controls a tail or a SAP name fits: the one of the topmost window, a field over its label; undefined when several are left. */
 function sameName(hits: ViewControl[]): ViewControl | undefined {
   const own = hits.filter((c) => c.kind !== "label");
@@ -1750,6 +1756,11 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
         if (!acts) return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
         return commit(`${action.do} on ${quote(id)}, which is not on the screen the server read, so what it does is unknown${lineCellsText(windows, id)}`);
       }
+      // The x in the title of the popup in front, which the view lists when it has no button: the reader clicks it, as it
+      // does for F12 there (reader.ts "key"). Judged as that F12, not by the words of its line ("Close (the x in …)").
+      // Only an id the reader resolves to that x (screen.ts resolveIn): wnd[0]/close fits it here by its tail alone.
+      if (action.do === "press" && control.window > 0 && control.window === topOf(windows)?.number && control.id === `wnd[${control.window}]/close` && namesExactly(windows, id, control.id))
+        return assessKey("F12", scene, `press ${control.id} (the x in the popup's title, which is F12 there)`, ctx);
       // A line of a classic list by its number: the reader ticks that line's checkbox or puts the cursor on
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "check" || action.do === "focus"))
