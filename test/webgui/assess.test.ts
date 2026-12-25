@@ -541,6 +541,13 @@ describe("assess: popups", () => {
     // On the main window there is no such x.
     expect(runs({ do: "press", id: "wnd[0]/close" }, EDIT)).toBe(false);
   });
+  // PR #358 review: the x of a window that is not in front, or of no window, fits the listed x only by its tail; the
+  // reader would close the popup in front and answer with the id written. Not that x: judged as before, refused.
+  test("an x written for another window than the popup in front (wnd[0], wnd[2], wnd[3]) is not that popup's x: refused with writes off", () => {
+    for (const id of ["wnd[0]/close", "wnd[2]/close", "wnd[3]/close", " wnd[0]/close "]) expect(runs({ do: "press", id }, X_POPUP)).toBe(false);
+    // The x itself, as written or by its tail (the reader resolves "Close" to it too), still runs.
+    for (const id of [" wnd[1]/close ", "close", "Close"]) expect(runs({ do: "press", id }, X_POPUP)).toBe(true);
+  });
 });
 
 describe("assess: a key spelled out is its number", () => {

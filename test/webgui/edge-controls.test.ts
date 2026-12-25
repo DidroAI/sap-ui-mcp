@@ -7,7 +7,8 @@
 import { describe, expect } from "bun:test";
 import type { Page } from "playwright-core";
 import { compact } from "../../src/core/compact.js";
-import { webguiActInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
 import { coveredBy, plainTimeout, view } from "../../src/webgui/reader.js";
 import { menuLines } from "../../src/webgui/screen.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
@@ -363,6 +364,16 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     // Cancel (key 12) on a popup that has no Cancel button is that x too.
     expect(await webguiActInFrame(f, { do: "key", key: 12 })).toContain("closed the popup with the x in its title, which cancels it");
     await P().evaluate(() => (document.getElementById("DS1") as HTMLElement).style.removeProperty("display"));
+    // PR #358 review: the x of a window that is not in front, or of no window, is not this popup's x. The guard refuses it
+    // with writes off, and the reader, with writes on, closes nothing and says it is not on the screen.
+    for (const id of ["wnd[0]/close", "wnd[2]/close"]) {
+      const a = { do: "press", id };
+      expect(decide(policyFromEnv({ SAP_WRITE: "off" }), a, await webguiAssessInFrame(f, a)).run).toBe(false);
+      await expect(webguiActInFrame(f, a)).rejects.toThrow(`No control "${id}" on this screen`);
+      expect(await full()).toContain('WINDOW wnd[1]  "Error Log"');
+    }
+    const x = { do: "press", id: "wnd[1]/close" };
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), x, await webguiAssessInFrame(f, x)).run).toBe(true);
     expect(await webguiActInFrame(f, { do: "press", id: "wnd[1]/close" })).toContain("pressed wnd[1]/close (the x in the window's title)");
     expect(await full()).not.toContain("WINDOW wnd[1]");
   });

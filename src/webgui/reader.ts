@@ -1083,9 +1083,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
   }
   if (id.startsWith("html[") || /\/html\[\d+\]$/.test(id))
     return actHtml(session, a);
-  // The x in the title of a popup that has no button (the view lists it as wnd[N]/close).
+  // The x in the title of a popup that has no button (the view lists it as wnd[N]/close). closeWindow clicks the x of the
+  // popup in front: only when that popup is the window N names (wnd[0]/close is no popup's x).
   if (a.do === "press" && /^wnd\[\d+\]\/close$/.test(id)) {
-    if (!(await closeWindow(session))) throw noControlAct(id);
+    const n = Number(/\d+/.exec(id)?.[0]);
+    if (n === 0 || topPopup(await freshView(session).catch(() => ""))?.n !== n || !(await closeWindow(session))) throw noControlAct(id);
     return `pressed ${id} (the x in the window's title)`;
   }
   // A row of an open popup menu is named by its DOM id.
