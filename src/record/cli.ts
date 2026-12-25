@@ -130,7 +130,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       // A verify or resumed run is on the screen as it is: a failure there leaves it so (the PREPARED input is the person's).
       leaveOnFailure: !flags.has("--stay") && !verify && from === undefined,
       ...(from !== undefined ? { from } : {}),
-      ...(verify ? { verify } : {}),
+      // On Fiori, once the save's toast has gone, the saved object is read back by OData (a GET through the guard, SAP-245).
+      ...(verify ? { verify, odata: true } : {}),
     });
     // The setting on the session replayed: off on a system SAP_WRITE_SYSTEMS does not name.
     const receipt = receiptWriter(state, writesOn(policy, driver.info));

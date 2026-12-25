@@ -229,7 +229,7 @@ export const generatedId = (id: string): boolean => /(?:^|[-:.~])__[A-Za-z]+\d+(
 const appOf = (id: string): string | undefined => /(?:^|-)application-([\w.]+-[\w.]+?)-component(?:-|$)/.exec(id)?.[1];
 
 /** A label or title as it is compared: case, spaces and a count in parentheses aside ("Items (3)" is "Items (4)"; "Order 1" is not "Order 2"). */
-const labelShape = (s: string): string => s.replace(/\(\d+(?:[.,]\d+)*\)/g, "(#)").replace(/\s+/g, " ").trim().toLowerCase();
+export const labelShape = (s: string): string => s.replace(/\(\d+(?:[.,]\d+)*\)/g, "(#)").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** What a recording keeps of a Fiori control to find it again: its kind, label, UI5 class, and the popup it was in (absent: the page). */
 export interface FioriTarget {

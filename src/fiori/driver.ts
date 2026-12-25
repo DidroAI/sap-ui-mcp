@@ -24,7 +24,7 @@ import { maskedScreenshotTab } from "../browser/mask.js";
 import { windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine, WDA_NAME, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, NotRun, ObjectNotShown, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ODataAnswer, type ObservedStep, type PersonWatcher, type Risk, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, AppsListed, NotRun, ObjectNotShown, type AssessOptions, type Assessment, type Driver, type InnerApp, type LookOptions, type ODataAnswer, type ODataBinding, type ObservedStep, type PersonWatcher, type Risk, type SessionInfo } from "../core/types.js";
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
@@ -34,6 +34,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type AddressObject, addressObject, type DeepLink, otherObject, ui5DeepLink, ui5FilterList, ui5Landed, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { ui5Binding } from "./binding.js";
 import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
@@ -3488,6 +3489,28 @@ export class FioriDriver implements Driver {
   /** An OData read from this tab, after the guard (sdk/odata.ts, browser/odata.ts). */
   odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
     return odataGetInTab(this.page, url, as, ms);
+  }
+
+  /**
+   * Where the value of control `id` comes from (SAP-245, fiori/binding.ts): read from UI5 in the frame that has it. A
+   * frame of another origin than the tab's is not read: its service would be read at the tab's origin.
+   */
+  async odataBinding(id: string): Promise<ODataBinding | { why: string }> {
+    const top = this.page.mainFrame();
+    const origin = (u: string) => {
+      try {
+        return new URL(u).origin;
+      } catch {
+        return "";
+      }
+    };
+    for (const f of (await this.framesNow()).ui5) {
+      const r = await this.ev(f)(ui5Binding, id).catch(unlessFrozen(null));
+      if (!r) continue;
+      if (f !== top && origin(f.url()) !== origin(top.url())) return { why: "it is in a frame of another origin than the tab" };
+      return r;
+    }
+    return { why: "not on the page" };
   }
 
   /**

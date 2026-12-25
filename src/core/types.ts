@@ -325,6 +325,11 @@ export interface Driver {
    * only header is the Accept of `as`. Only the SDK's `sap.odata` calls it, after the guard (guard.ts decideOData).
    */
   odataGet?(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer>;
+  /**
+   * Fiori: the OData data the control `id` shows (SAP-245), as the page binds it: a read, nothing is sent to SAP. Only
+   * replay --verify asks (record/odata-proof.ts), then reads that object by `odataGet`, after the guard.
+   */
+  odataBinding?(id: string): Promise<ODataBinding | { why: string }>;
   close(): Promise<void>;
   /**
    * Web GUI, and SAP GUI through scripting: watch what a person does in this
@@ -351,6 +356,17 @@ export interface ODataAnswer {
   redirect?: boolean;
   moved?: string;
   error?: string;
+}
+
+/**
+ * Where a Fiori control's value comes from (Driver `odataBinding`): its OData model's service root as a path
+ * ("/sap/opu/odata/sap/ZORDERS_SRV/"), the object's path in it ("/Orders('4711')"), and the property ("Note").
+ * @experimental
+ */
+export interface ODataBinding {
+  service: string;
+  path: string;
+  property: string;
 }
 
 /**

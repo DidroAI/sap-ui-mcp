@@ -6,16 +6,18 @@
  * guard: PREPARED at a save with writes off. Synthetic, no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { resetMasker, useMasker } from "../../src/core/mask.js";
-import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type ObservedStep, type SessionInfo, type Surface } from "../../src/core/types.js";
+import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type ODataBinding, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { actionOf, FioriPersonWatch, launchpadOpen, type PageEvent } from "../../src/fiori/person.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { fioriHandle } from "../../src/record/fiori-screen.js";
-import { parseTest, type SapTest } from "../../src/record/format.js";
+import { Ledger, type LedgerEntry, ledgerLine, mayHaveWritten } from "../../src/ledger.js";
+import { replayCommand } from "../../src/record/cli.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
 import { fioriSuccess } from "../../src/record/propose.js";
 import { hints, Recorder, stepLine } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
@@ -23,6 +25,21 @@ import { fioriGrid } from "../../src/record/rows.js";
 import { locate, parseScreen } from "../../src/record/screen.js";
 
 const APP = "Order-manage";
+const ORIGIN = "https://fiori.example.com";
+const SERVICE = "/sap/opu/odata/sap/ZORDERS_SRV";
+/** A synthetic V2 service of orders, keyed by their number. */
+const ORDERS_METADATA = `<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">
+ <edmx:DataServices m:DataServiceVersion="2.0">
+  <Schema Namespace="ZORDERS_SRV" xmlns="http://schemas.microsoft.com/ado/2008/09/edm">
+   <EntityType Name="Order"><Key><PropertyRef Name="OrderId"/></Key><Property Name="OrderId" Type="Edm.String"/><Property Name="Note" Type="Edm.String"/><Property Name="Customer" Type="Edm.String"/></EntityType>
+   <EntityContainer Name="ZORDERS_SRV_Entities" m:IsDefaultEntityContainer="true">
+    <EntitySet Name="Orders" EntityType="ZORDERS_SRV.Order"/>
+    <FunctionImport Name="ReleaseOrder" ReturnType="ZORDERS_SRV.Order" EntitySet="Orders" m:HttpMethod="GET"/>
+   </EntityContainer>
+  </Schema>
+ </edmx:DataServices>
+</edmx:Edmx>`;
 const L = "app.orders::List--";
 const O = "app.orders::Object--";
 
@@ -53,6 +70,21 @@ class OrdersFiori implements Surface {
   }
   opened = "";
   saved = 0;
+  /**
+   * The orders as SAP keeps them (SAP-245): what an OData read gives. A Save writes the note here; opening an order
+   * shows its note from here.
+   */
+  backend: Record<string, { Note: string; Customer: string }> = { "4500001": { Note: "", Customer: "C1" }, "4500002": { Note: "", Customer: "C2" } };
+  /** A draft app: while an order is edited, the page shows its draft (IsActiveEntity=false), the order itself after a Save. */
+  drafts = false;
+  private inDraft = false;
+  /** After a Save the page shows the note as a text, not as a field (a draft app's display mode). */
+  displayAfterSave = false;
+  private displaying = false;
+  /** Every OData request the tab sent. */
+  odata: string[] = [];
+  /** What the page says of a control's binding instead (a control bound to no OData model, another service). */
+  bindingOf: ((id: string) => ODataBinding | { why: string }) | undefined;
   rows = [
     { o: "4500001", c: "C1" },
     { o: "4500002", c: "C2" },
@@ -62,7 +94,8 @@ class OrdersFiori implements Surface {
   private n = (k: number) => this.base + k;
   private rowId = (i: number) => `${L}list-__clone${this.n(10 + i)}`;
   get info(): SessionInfo {
-    return { id: "fake:orders", surface: "fiori", system: "ZTS", client: "100", where: "fake tab", transaction: this.page === "home" ? "Shell-home" : APP, title: "Orders" };
+    const transaction = this.page === "home" ? "Shell-home" : APP;
+    return { id: "fake:orders", surface: "fiori", system: "ZTS", client: "100", where: "fake tab", transaction, title: "Orders", url: `${ORIGIN}/sap/bc/ui2/flp?sap-client=100#${transaction}` };
   }
 
   view(): string {
@@ -72,7 +105,7 @@ class OrdersFiori implements Surface {
       return [
         head,
         `PAGE Order ${this.opened} (#${APP}&/Order('${this.opened}'))`,
-        `sap.m.Input id=${O}Note "Note": value="${this.note}"`,
+        this.displaying ? `sap.m.Text id=${O}NoteText "Note": text="${this.note}"` : `sap.m.Input id=${O}Note "Note": value="${this.note}"`,
         `sap.m.Text id=${O}Customer "Customer": text="${this.rows.find((r) => r.o === this.opened)?.c ?? ""}"`,
         `sap.m.Button id=__button${this.n(7)} text="Save"`,
         ...(this.toast ? [`TOAST "${this.toast}"`] : []),
@@ -117,7 +150,7 @@ class OrdersFiori implements Surface {
     if (typeof a.row === "number" && (id === "list" || id === `${L}list`)) {
       const r = this.rows[a.row];
       if (!r) throw new ActionError(`list has ${this.rows.length} rows`);
-      Object.assign(this, { page: "object", opened: r.o, note: "" });
+      Object.assign(this, { page: "object", opened: r.o, note: this.backend[r.o]?.Note ?? "", displaying: false });
       return `press row ${a.row}`;
     }
     const c = locate(parseScreen(this.view()), id)?.control;
@@ -127,18 +160,52 @@ class OrdersFiori implements Surface {
     else if (a.do === "set" && c.window !== "main") this.typed = String(a.value);
     else if (a.do === "set" && c.label === "Order") this.order = String(a.value);
     else if (a.do === "set" && c.label === "Customer") this.customer = String(a.value);
-    else if (a.do === "set" && c.label === "Note") this.note = String(a.value);
+    else if (a.do === "set" && c.label === "Note") Object.assign(this, { note: String(a.value), inDraft: this.drafts });
     else if (a.do === "combo") this.status = String(a.value);
     else if (a.do === "check") this.blocked = a.value === true;
     else if (c.label === "OK") Object.assign(this, { customer: this.typed, dialog: false });
     else if (c.label === "Go") {
       /* the list is the one shown */
-    } else if (c.type === "row") Object.assign(this, { page: "object", opened: this.rows[Number(/__clone(\d+)$/.exec(c.id)?.[1]) - this.n(10)]?.o ?? "", note: "" });
-    else if (c.label === "Save") {
+    } else if (c.type === "row") {
+      const o = this.rows[Number(/__clone(\d+)$/.exec(c.id)?.[1]) - this.n(10)]?.o ?? "";
+      Object.assign(this, { page: "object", opened: o, note: this.backend[o]?.Note ?? "", displaying: false });
+    } else if (c.label === "Save") {
       this.saved++;
       this.toast = `Order ${this.opened} saved`;
+      const kept = this.backend[this.opened];
+      if (kept) kept.Note = this.note;
+      this.inDraft = false;
+      this.displaying = this.displayAfterSave;
     } else throw new ActionError(`cannot ${a.do} ${id}`);
     return `${a.do} ${c.id}`;
+  }
+
+  /** The object the order page binds its fields to: the order, or its draft while it is edited in a draft app. */
+  private objectPath(): string {
+    return this.drafts ? `/Orders(OrderId='${this.opened}',IsActiveEntity=${this.inDraft ? "false" : "true"})` : `/Orders('${this.opened}')`;
+  }
+
+  /** The page's binding of a control (fiori/binding.ts reads it from UI5): the note field or its text, the customer. */
+  binding(id: string): ODataBinding | { why: string } {
+    if (this.bindingOf) return this.bindingOf(id);
+    if (this.page !== "object") return { why: "bound to no OData model" };
+    const property = id === `${O}Note` || id === `${O}NoteText` ? "Note" : id === `${O}Customer` ? "Customer" : undefined;
+    return property ? { service: `${SERVICE}/`, path: this.objectPath(), property } : { why: "bound to no OData model" };
+  }
+
+  /** The tab's OData read: the service's $metadata, an order (or its draft) by key. */
+  serve(url: string): ODataAnswer {
+    this.odata.push(url);
+    const u = new URL(url);
+    const json = (status: number, body: unknown): ODataAnswer => ({ status, statusText: status === 200 ? "OK" : "Not Found", type: "application/json", body: JSON.stringify(body) });
+    if (u.origin !== ORIGIN || u.searchParams.get("sap-client") !== "100") return json(400, { error: { message: { value: "wrong origin or client" } } });
+    const path = decodeURIComponent(u.pathname);
+    if (path === `${SERVICE}/$metadata`) return { status: 200, statusText: "OK", type: "application/xml", body: ORDERS_METADATA };
+    const key = /^\/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\((?:'(\d+)'|OrderId='(\d+)',IsActiveEntity=true)\)$/.exec(path);
+    const o = key?.[1] ?? key?.[2];
+    const kept = o ? this.backend[o] : undefined;
+    if (o && kept) return json(200, { d: { __metadata: { uri: `${ORIGIN}${SERVICE}/Orders('${o}')` }, OrderId: o, ...kept } });
+    return json(404, { error: { code: "/IWBEP/CM_MGW_RT/020", message: { lang: "en", value: "Resource not found for segment 'Orders'" } } });
   }
 
   /** The facts the page gives of the control an action names, as the Fiori rules read them. */
@@ -170,6 +237,8 @@ class OrdersFiori implements Surface {
       act: async (a: Action) => self.run(a),
       screenshot: async () => Buffer.from(""),
       close: async () => {},
+      odataGet: async (url: string) => self.serve(url),
+      odataBinding: async (id: string) => self.binding(id),
       watchPerson: async (busy: () => boolean, on: (s: ObservedStep) => void | Promise<void>) => {
         const w = (self.watch = new FioriPersonWatch(
           {
@@ -480,6 +549,8 @@ describe("a person recording in Fiori", () => {
     expect(said).not.toContain("status bar");
     expect(said).toContain("--verify cannot see a save on Fiori once its toast is gone");
     expect(fresh.saved).toBe(1);
+    // Without "odata" (sap_replay: OData reads are never an MCP tool's), nothing is read by OData.
+    expect(fresh.odata).toEqual([]);
   });
 
   test("with writes on, the Save is pressed once and the accepted checks pass on the new document", async () => {
@@ -601,5 +672,151 @@ describe("a person recording in Fiori", () => {
     const d = s.driver();
     delete (d as { watchPerson?: unknown }).watchPerson;
     await expect(r.watch(d, { ...s.info, surface: "webdynpro" }, "x", { busy: () => false })).rejects.toThrow("this session is Web Dynpro.");
+  });
+});
+
+describe("replay --verify reads a person's Fiori save back by OData once its toast is gone (SAP-245)", () => {
+  /** The recording accepted, replayed with writes off to PREPARED at the Save, then the person's Save; `after` runs then. */
+  async function savedByHand(setup: (s: OrdersFiori) => void = () => {}, after: (s: OrdersFiori) => void = (s) => s.run({ do: "press", id: "__button307" })) {
+    const { t, r } = await recorded();
+    await r.accept(t.name, "all");
+    const accepted = await r.load(t.name);
+    const fresh = new OrdersFiori();
+    fresh.base = 300;
+    setup(fresh);
+    expect((await replay(fresh.driver(), off, accepted, { pollMs: 1 })).prepared?.step).toBe(11);
+    after(fresh);
+    // Minutes later: the toast is gone.
+    fresh.toastMs = 0;
+    fresh.acts = [];
+    fresh.odata = [];
+    return { accepted, fresh };
+  }
+  const paths = (s: OrdersFiori) => s.odata.map((u) => decodeURIComponent(new URL(u).pathname));
+  const verify = (s: OrdersFiori, t: SapTest, policy = off) => replay(s.driver(), policy, t, { pollMs: 1, from: 11, verify: true, odata: true });
+
+  test("passes once the toast is gone, with writes off and on: GETs of $metadata and the order, nothing sent to the page", async () => {
+    for (const policy of [off, on]) {
+      const { accepted, fresh } = await savedByHand();
+      const res = await verify(fresh, accepted, policy);
+      const last = res.steps.at(-1);
+      expect(last?.failures).toEqual([]);
+      expect(res.passed).toBe(true);
+      expect(last?.passed.join("\n")).toContain('saved, as OData reads it now: Note = "urgent" (step 10)');
+      // The toast's checks and capture are not read: it is gone.
+      expect(last?.warnings.join("\n")).toContain("the toast is gone");
+      expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders('4500001')`]);
+      expect(fresh.acts).toEqual([]);
+      expect(fresh.saved).toBe(1);
+    }
+  });
+
+  test("a value SAP holds otherwise fails the step and says what OData has", async () => {
+    const { accepted, fresh } = await savedByHand();
+    // Changed again after the person's save (by someone else, or the app): SAP has another note now.
+    (fresh.backend["4500001"] as { Note: string }).Note = "later";
+    const res = await verify(fresh, accepted);
+    expect(res.passed).toBe(false);
+    const last = res.steps.at(-1);
+    expect(last?.outcome).toBe("fail");
+    expect(last?.failures.join("\n")).toContain('OData has Note = "later", step 10 set "urgent"');
+    expect(last?.missed).toContainEqual({ expected: 'Note = "urgent"', actual: 'Note = "later"' });
+    expect(last?.failures.join("\n")).not.toContain("toast is gone");
+  });
+
+  test("not saved: the order as SAP has it does not hold the value, so the step fails", async () => {
+    const { accepted, fresh } = await savedByHand(undefined, () => {});
+    const res = await verify(fresh, accepted);
+    expect(res.passed).toBe(false);
+    expect(res.steps.at(-1)?.failures.join("\n")).toContain('OData has Note = "", step 10 set "urgent"');
+    expect(fresh.saved).toBe(0);
+  });
+
+  test("a draft app before the save: the page shows the draft, nothing is read, never a pass", async () => {
+    const { accepted, fresh } = await savedByHand((s) => (s.drafts = true), () => {});
+    const res = await verify(fresh, accepted);
+    expect(res.passed).toBe(false);
+    const said = res.steps.at(-1)?.failures.join("\n") ?? "";
+    expect(said).toContain("--verify cannot see a save on Fiori once its toast is gone");
+    expect(said).toContain("the page shows a draft (IsActiveEntity=false): not saved yet");
+    expect(fresh.odata).toEqual([]);
+  });
+
+  test("a draft app after the save: the order itself is read, the field found by its label on the display page", async () => {
+    const { accepted, fresh } = await savedByHand((s) => Object.assign(s, { drafts: true, displayAfterSave: true }));
+    expect(fresh.view()).toContain(`${O}NoteText "Note"`);
+    // This page shows the note under another id than its field had (a SmartField keeps its own): the accepted check of
+    // the field is left out here, the OData read finds the text by its label.
+    const save = accepted.steps[10] as SapTest["steps"][number];
+    save.expect = (save.expect ?? []).filter((c) => c.check !== "field");
+    const res = await verify(fresh, accepted);
+    expect(res.steps.at(-1)?.failures).toEqual([]);
+    expect(res.passed).toBe(true);
+    expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders(OrderId='4500001',IsActiveEntity=true)`]);
+  });
+
+  test("an order SAP does not have, a control bound to no OData model, a read the guard refuses: not proven, never a pass", async () => {
+    const cases: [string, (s: OrdersFiori) => void, RegExp, typeof off][] = [
+      ["no such order", (s) => delete s.backend["4500001"], /OData could not show it: .*SAP answered 404 Not Found: Resource not found for segment 'Orders'/, off],
+      ["no binding", (s) => (s.bindingOf = () => ({ why: "bound to no OData model" })), /OData could not show it: Note: bound to no OData model/, off],
+      [
+        "a function import as the object",
+        (s) => (s.bindingOf = () => ({ service: `${SERVICE}/`, path: "/ReleaseOrder", property: "Note" })),
+        /OData could not show it: .*ReleaseOrder is a function or action import of this service/,
+        on,
+      ],
+      ["a system SAP_ALLOW_SYSTEMS leaves out", () => {}, /OData could not show it: .*SAP_ALLOW_SYSTEMS/, policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_SYSTEMS: "PRD" })],
+    ];
+    for (const [what, change, why, policy] of cases) {
+      const { accepted, fresh } = await savedByHand();
+      change(fresh);
+      const res = await replay(fresh.driver(), policy, accepted, { pollMs: 1, from: 11, verify: true, odata: true });
+      const said = res.steps.at(-1)?.failures.join("\n") ?? "";
+      expect([what, res.passed]).toEqual([what, false]);
+      expect([what, said]).toEqual([what, expect.stringContaining("--verify cannot see a save on Fiori once its toast is gone")]);
+      expect([what, why.test(said)]).toEqual([what, true]);
+      // Only GETs of the service's own $metadata and objects were sent, never the import.
+      expect(paths(fresh).filter((p) => !p.endsWith("/$metadata") && !p.includes("Orders("))).toEqual([]);
+    }
+  });
+
+  test("SAP_MASK_FIELDS: a listed field is not compared, and the value SAP has is in no answer", async () => {
+    const { accepted, fresh } = await savedByHand();
+    (fresh.backend["4500001"] as { Note: string }).Note = "classified 4711";
+    useMasker({ SAP_MASK_FIELDS: "Note" });
+    const res = await verify(fresh, accepted);
+    expect(res.passed).toBe(false);
+    const said = JSON.stringify(res);
+    expect(said).not.toContain("classified 4711");
+    expect(res.steps.at(-1)?.failures.join("\n")).toContain("OData could not show it: Note is in SAP_MASK_FIELDS, so it is not compared");
+  });
+
+  test("a capture from the toast that later steps use: the save is shown, but the steps after it cannot go on", async () => {
+    const { accepted, fresh } = await savedByHand();
+    accepted.steps.push({ action: { do: "set", id: "Note", value: "see ${order}" } });
+    const res = await verify(fresh, accepted);
+    expect(res.passed).toBe(false);
+    expect(res.steps[0]?.failures.join("\n")).toContain("${order} comes from the toast, which is gone, and a step after this one uses it");
+  });
+
+  test("the CLI's --verify reads by OData: each GET in the ledger as a read, nothing else sent", async () => {
+    const { accepted, fresh } = await savedByHand();
+    const dir = await mkdtemp(join(tmpdir(), "fiori-verify-"));
+    dirs.push(dir);
+    const file = join(dir, "orders.saptest.json");
+    await writeFile(file, serializeTest(accepted));
+    const out: string[] = [];
+    const ledger = new Ledger(join(dir, "ledger"), "replay");
+    const code = await replayCommand([file, "--verify", "--from", "11"], [fresh], off, (x) => void out.push(x), ledger);
+    expect(out.join("\n")).toContain('saved, as OData reads it now: Note = "urgent" (step 10)');
+    expect(code).toBe(0);
+    expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders('4500001')`]);
+    const entries = (await readFile(ledger.file(), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as LedgerEntry);
+    expect(entries.map(ledgerLine)).toEqual([
+      expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/\$metadata\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
+      expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\('4500001'\)\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
+    ]);
+    expect(entries.every((e) => e.risk === "read" && !mayHaveWritten(e))).toBe(true);
+    expect(fresh.acts).toEqual([]);
   });
 });
