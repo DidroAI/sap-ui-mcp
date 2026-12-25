@@ -515,6 +515,11 @@ class SapguiDriver implements Driver {
    * a row off the screen): a scrolled list's view and "row" in its actions number its rows with them (SAP-253).
    */
   private readonly listTitles = new ListTitles();
+  /**
+   * The title rows a scroll this driver sent measured, for the screen it lands on: kept with the first read of it
+   * (placeOf), whose title area can read otherwise than before the scroll (FBL5N near its end).
+   */
+  private landing: { id: string; first: number; titles: number; sent: number; program: string | undefined; screen: string | undefined } | undefined;
 
   constructor(
     info: SessionInfo,
@@ -1010,6 +1015,7 @@ class SapguiDriver implements Driver {
     // The measure's reads are from before this scroll: none of them is the screen now (a judge right after took one).
     this.last = undefined;
     this.scrolled = { id, ...(typeof r.first === "number" ? { first: r.first } : {}) };
+    this.landing = measured !== undefined && typeof r.first === "number" ? { id, first: r.first, titles: measured, sent: this.sent, program: start?.program, screen: start?.screen } : undefined;
     if (bar && titles) r.from = bar.position;
     if (r.first === undefined) return `scrolled ${id}`;
     // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
@@ -1052,7 +1058,13 @@ class SapguiDriver implements Driver {
   private placeOf(screen: Screen, area: Control): (ListPlace & { measured: boolean }) | undefined {
     const first = area.scroll?.position ?? 0;
     if (area.type !== "GuiUserArea" || !first) return undefined;
-    const known = this.listTitles.get(screen, area);
+    let known = this.listTitles.get(screen, area);
+    // The first read after this driver's own scroll of the list: the count it measured holds there.
+    const l = this.landing;
+    if (known === undefined && l && l.id === area.id && l.first === first && l.sent === this.sent && l.program === screen.program && l.screen === screen.screen) {
+      this.listTitles.set(screen, area, l.titles);
+      known = l.titles;
+    }
     const titles = known ?? titleGuess(screen, area);
     return titles === undefined ? undefined : { first, titles, measured: known !== undefined };
   }
@@ -1140,6 +1152,8 @@ class SapguiDriver implements Driver {
       throw new ActionError(`The list ${id} is not on the screen any more after the scroll to row ${row}. Nothing else was done; look at the screen.`);
     const first = area.scroll?.position ?? 0;
     const moved = first !== bar.position;
+    // The count goes with the screen scrolled to as well: its title area can read otherwise (FBL5N near its end).
+    this.listTitles.set(now, area, titles);
     const listed = listAction(now, action, area, first ? { first, titles } : undefined, moved);
     if (!listed || "off" in listed) {
       await back();

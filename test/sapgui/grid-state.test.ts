@@ -10,7 +10,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { compact } from "../../src/core/compact.js";
+import { Masker } from "../../src/core/mask.js";
 import { rowTitles } from "../../src/core/row-titles.js";
+import { Views } from "../../src/core/views.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
 import { parseGrid } from "../../src/sdk/locators.js";
@@ -108,6 +110,21 @@ describe("SAP-248: what reads a grid's line and rows takes the state", () => {
     expect(lines[at + 1]).toBe("  (each row: Doc. Date | Sold-To Party | Sales Document | Order Quantity | Net Value)");
     expect(lines[at + 2]).toStartWith("  row 0 (selected): ");
     expect(view).toContain("  row 3 (total): ");
+  });
+
+  test("a diff of the grid's rows with columns selected: a masked column's changed cells stay masked (review of #354)", () => {
+    // The diff keeps the grid's line with "columns as before" in place of its columns, the selection in front: the
+    // masker took "selected columns: " for the column list and sent the changed amount unmasked.
+    for (const selCols of [[], ["KUNNR"], ["KWMENG", "VBAP_NETWR"]]) {
+      const k = new Masker(["vbap_netwr"]);
+      const v = new Views();
+      const at = (rows: string[][]) => compact(fullView(forAgent(screen({ selCols, rows }))));
+      expect(k.text(v.present("s", at(ROWS)))).not.toContain("3,080.00");
+      const out = k.text(v.present("s", at(ROWS.map((r, i) => (i === 1 ? [...r.slice(0, 4), "999,999.99"] : r)))));
+      expect(out).toContain("columns as before");
+      expect(out).toContain("~   row 1: ");
+      expect(out).not.toContain("999,999.99");
+    }
   });
 
   test("the SDK's grid reads its columns past the selected ones", () => {

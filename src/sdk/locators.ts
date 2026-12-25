@@ -312,7 +312,7 @@ export function parseGrid(text: string, id: string): GridState {
   } else {
     // "; columns: ", not the "selected columns: " a grid's line can say before it (SAP GUI and Web GUI, SAP-248).
     const own = head.indexOf("; columns: ");
-    const at = own < 0 ? head.indexOf("columns: ") : own + 2;
+    const at = own < 0 ? head.search(/(?<!\bselected )columns: /) : own + 2;
     // Web Dynpro names the columns empty in every row drawn after the others ("; empty: Note, Weight"): they have no cells.
     const listed = at < 0 ? "" : head.slice(at + "columns: ".length);
     const empty = listed.indexOf("; empty: ");

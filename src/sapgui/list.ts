@@ -96,10 +96,12 @@ export function titleGuess(screen: Screen, area: Control): number | undefined {
  * The title rows measured for the lists of a session (core/rows.ts: a read of "rows", a scroll, an action on a row
  * off the screen), by the list: its window and user area, the transaction, program and screen, and its window's
  * title. Taken while the list's title rows read as they did when measured: another list there (another report,
- * another customer's header) is measured again.
+ * another customer's header) is measured again. A list whose title area reads otherwise on some pages (FBL5N shows
+ * a part of the next page's header near its end) has its count kept with each of them.
  */
 export class ListTitles {
-  private readonly known = new Map<string, { titles: number; heads: string }>();
+  /** The oldest first. */
+  private readonly known: { key: string; titles: number; heads: string }[] = [];
 
   private static key(screen: Screen, area: Control): string {
     const w = /^(wnd\[\d+\])/.exec(area.id)?.[1] ?? "";
@@ -115,17 +117,23 @@ export class ListTitles {
       .join("\n");
   }
 
+  /** The entries `screen` reads as, the newest last. */
+  private matching(screen: Screen, area: Control): number[] {
+    const key = ListTitles.key(screen, area);
+    return this.known.flatMap((k, i) => (k.key === key && ListTitles.heads(screen, area, k.titles) === k.heads ? [i] : []));
+  }
+
   get(screen: Screen, area: Control): number | undefined {
-    const k = this.known.get(ListTitles.key(screen, area));
-    return k && ListTitles.heads(screen, area, k.titles) === k.heads ? k.titles : undefined;
+    const at = this.matching(screen, area).at(-1);
+    return at === undefined ? undefined : this.known[at]?.titles;
   }
 
   set(screen: Screen, area: Control, titles: number): void {
-    const key = ListTitles.key(screen, area);
-    this.known.delete(key);
-    this.known.set(key, { titles, heads: ListTitles.heads(screen, area, titles) });
+    // What was kept for a screen that reads as this one gives way to the count measured now.
+    for (const i of this.matching(screen, area).reverse()) this.known.splice(i, 1);
+    this.known.push({ key: ListTitles.key(screen, area), titles, heads: ListTitles.heads(screen, area, titles) });
     // A few lists a session: the oldest go.
-    while (this.known.size > 16) this.known.delete(this.known.keys().next().value as string);
+    while (this.known.length > 16) this.known.shift();
   }
 }
 

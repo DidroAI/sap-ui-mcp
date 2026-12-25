@@ -214,6 +214,12 @@ for them and a replay stops at the step; `stop` says so too.
 Still by number: a blank row (a new line to fill), a row of a classic list
 without named columns, a button in a table row, and steps recorded before this.
 
+A row of a classic list on SAP GUI for Windows counts from the list's top,
+also when the list is scrolled. Up to 0.9.0 it counted the rows on the screen
+of a scrolled list. A recording made by 0.9.0 or before fails at such a step
+when the list is scrolled, and sends nothing: record the steps again, or set
+`row` to the number the view gives the line now.
+
 ## Data
 
 - **Values to change:** variables, with the recorded value as default.

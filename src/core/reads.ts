@@ -424,7 +424,7 @@ function cellOf(view: string, c: RowControl, line: string, col: string): string 
   if (c.kind === "grid") {
     // "; columns: ", not the "selected columns: " a grid's line says before it (Web GUI, SAP GUI: SAP-248).
     const own = head.indexOf("; columns: ");
-    const colsAt = own < 0 ? head.indexOf("columns: ") : own + 2;
+    const colsAt = own < 0 ? head.search(/(?<!\bselected )columns: /) : own + 2;
     if (colsAt < 0) return undefined;
     const names = head
       .slice(colsAt + 9)

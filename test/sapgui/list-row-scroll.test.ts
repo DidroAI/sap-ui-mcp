@@ -14,6 +14,8 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { scrollAddition } from "../../src/core/reads.js";
+import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { replay } from "../../src/record/replay.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { listHint } from "../../src/core/views.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
@@ -264,5 +266,102 @@ describe("SAP-253: a list that does not scroll", () => {
     expect(r.ran).toBe(false);
     expect(r.text).toContain("row 40");
     expect(h.acts).toEqual([]);
+  });
+});
+
+describe("SAP-253: the screen the server scrolled to keeps the title rows it measured (review of #354)", () => {
+  // FBL5N shows a part of the next page's header in its title area near the end, and 12 rows where SAP reports 13:
+  // its screen there suggests 18 title rows. The count measured for the list (17) was kept only with the screen before
+  // the scroll, so the view of the screen scrolled to numbered with the guess, and the next action on a row was refused.
+  test("FBL5N, scrolled to its last page by the server: the view numbers with the count measured, a row of it runs", async () => {
+    const { d, h } = await listSurface(FBL5N, { f2: "Choose" });
+    await d.look({ id: "usr", rows: { from: 0, to: 80 }, compact: true });
+    const moved = await run(d, { do: "scroll", id: "usr", to: "last" });
+    expect(moved.text).toContain("rows 60 to 72");
+    const view = await d.look({ compact: true });
+    expect(rowOf(view, 60)).toStartWith("  row 60: TelephoneNumber");
+    expect(rowOf(view, 17)).toBeUndefined();
+    expect(head(await d.look({ compact: false }))).not.toContain("title rows ~");
+    h.scrolls.length = 0;
+    const r = await run(d, { do: "select", id: "usr", row: 62 });
+    expect(r.ran).toBe(true);
+    expect(h.scrolls).toEqual([]);
+    expect(h.acts.at(-1)).toEqual({ do: "focus", id: "wnd[0]/usr/lbl[0,19]" });
+    expect(r.text).toContain('row 62 of the list: "Company Code"');
+  });
+
+  test("FBL5N, an action that scrolled to a row on the last page: the next action on a row of that page runs", async () => {
+    const { d, h } = await listSurface(FBL5N, { f2: "Choose" });
+    await d.look({ id: "usr", rows: { from: 0, to: 80 }, compact: true });
+    const first = await run(d, { do: "select", id: "usr", row: 72 });
+    expect(first.ran).toBe(true);
+    expect(first.text).toContain("scrolled to it");
+    const view = await d.look({ compact: true });
+    expect(rowOf(view, 60)).toStartWith("  row 60: TelephoneNumber");
+    const r = await run(d, { do: "select", id: "usr", row: 70 });
+    expect(r.ran).toBe(true);
+    expect(h.acts.at(-1)).toEqual({ do: "focus", id: "wnd[0]/usr/lbl[6,27]" });
+    expect(r.text).toContain('row 70 of the list: "Stat"');
+  });
+
+  test("back at the top after the last page: the count measured there holds too", async () => {
+    const { d } = await listSurface(FBL5N, { f2: "Choose" });
+    await d.look({ id: "usr", rows: { from: 0, to: 80 }, compact: true });
+    await run(d, { do: "scroll", id: "usr", to: "last" });
+    await d.look({ compact: true });
+    await run(d, { do: "scroll", id: "usr", to: 20 });
+    const view = await d.look({ compact: true });
+    expect(head(await d.look({ compact: false }))).not.toContain("title rows ~");
+    expect(rowOf(view, 20)).toBeDefined();
+    const r = await run(d, { do: "select", id: "usr", row: 21 });
+    expect(r.ran).toBe(true);
+  });
+});
+
+describe("SAP-253: a recording made when \"row\" counted the rows on the screen (review of #354)", () => {
+  // Up to 0.9.0 "row" on a scrolled list was the row on the screen; a recording keeps the number as it was sent. Replayed
+  // as a row of the whole list it reached another line, and with writes on a double-click where F2 posts posted it.
+  const recording = (by: string | undefined, steps: Record<string, unknown>[]): SapTest =>
+    ({
+      format: FORMAT,
+      name: "post one PO",
+      recorded: { at: "2026-12-20T10:00:00.000Z", surface: "sapgui", ...(by ? { by } : {}), actor: "agent" },
+      start: { transaction: "ME2L", program: "SAPMSSY0", screen: "0120" },
+      variables: {},
+      steps: steps.map((action) => ({ action })),
+    }) as SapTest;
+  const scrolledThenRow = [{ do: "scroll", id: "wnd[0]/usr", to: 21 }, { do: "dblclick", id: "wnd[0]/usr", row: 5 }];
+
+  test("by 0.9.0, on a scrolled list: the step fails and nothing is sent", async () => {
+    const { d, h } = await listSurface(ME2L, { f2: "Post" });
+    const r = await replay(d, ON, recording("sap-ui-automation 0.9.0", scrolledThenRow), { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(h.acts.filter((a) => a.do !== "okcode")).toEqual([]);
+    const failed = r.steps.find((s) => s.outcome !== "pass");
+    expect(failed?.n).toBe(2);
+    expect(failed?.failures.join(" ")).toContain("0.9.0");
+    expect(failed?.failures.join(" ")).toContain("Nothing was sent");
+  });
+
+  test("by 0.9.0, the list at its top: the numbers are the same, the step runs", async () => {
+    const { d, h } = await listSurface(ME2L, { f2: "Choose" });
+    const r = await replay(d, ON, recording("sap-ui-automation 0.9.0 (cli)", [{ do: "dblclick", id: "wnd[0]/usr", row: 5 }]), { pollMs: 5 });
+    expect(r.passed).toBe(true);
+    expect(h.acts.at(-1)).toEqual({ do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" });
+  });
+
+  test("by 0.9.1, on a scrolled list: the row of the whole list, as recorded", async () => {
+    const { d, h } = await listSurface(ME2L, { f2: "Choose" });
+    const r = await replay(d, ON, recording("sap-ui-automation 0.9.1", [{ do: "scroll", id: "wnd[0]/usr", to: 21 }, { do: "dblclick", id: "wnd[0]/usr", row: 21 }]), { pollMs: 5 });
+    expect(r.passed).toBe(true);
+    expect(h.acts.at(-1)).toEqual({ do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" });
+    expect(h.pos).toBe(16);
+  });
+
+  test("a cell id of the list, by 0.9.0 on a scrolled list: a screen row then and now, the step runs", async () => {
+    const { d, h } = await listSurface(ME2L, { f2: "Choose" });
+    const r = await replay(d, ON, recording("sap-ui-automation 0.9.0", [{ do: "scroll", id: "wnd[0]/usr", to: 21 }, { do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" }]), { pollMs: 5 });
+    expect(r.passed).toBe(true);
+    expect(h.acts.at(-1)).toEqual({ do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" });
   });
 });
