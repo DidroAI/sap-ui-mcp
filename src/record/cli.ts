@@ -30,6 +30,7 @@ import type { Ledger } from "../ledger.js";
 import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
 import { clearErrorContext, replayFailureContext, writeErrorContext } from "../runner/error-context.js";
 import { privateDir } from "../cli/local.js";
+import type { SaveBefore } from "./odata-proof.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
 export const LIBRARY_HELP = `  sap-ui-automation library [--open] [--dir <folder>]
@@ -106,12 +107,17 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
     if (!Number.isInteger(from) || from < 1) throw new Error(`--from takes a step number, from 1 (got "${fromFlag}")`);
   }
   if ((verify || from !== undefined) && files.length !== 1) throw new Error(`${verify ? "--verify" : "--from"} takes one recorded test file`);
-  if (verify && from === undefined) {
+  // What SAP had before the person's Save, as the PREPARED run read it on Fiori (SAP-245): --verify compares with it.
+  let saveBefore: SaveBefore | undefined;
+  if (verify) {
     // The step the last run of this file stopped at, PREPARED.
     const r = state ? await readReceipt(state, files[0] as string, tests[0] as SapTest) : undefined;
-    if (r?.latest.status !== "prepared" || r.latest.prepared === undefined)
-      throw new Error(`${files[0]} has no PREPARED run to verify${r ? ` (its last run ${r.latest.status})` : ""}: replay it first with writes off, let the person save, then run --verify. Or name the step the person did: --verify --from <step>`);
-    from = r.latest.prepared;
+    if (from === undefined) {
+      if (r?.latest.status !== "prepared" || r.latest.prepared === undefined)
+        throw new Error(`${files[0]} has no PREPARED run to verify${r ? ` (its last run ${r.latest.status})` : ""}: replay it first with writes off, let the person save, then run --verify. Or name the step the person did: --verify --from <step>`);
+      from = r.latest.prepared;
+    }
+    if (r?.latest.status === "prepared" && r.latest.prepared === from) saveBefore = r.latest.before;
   }
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
@@ -130,8 +136,10 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       // A verify or resumed run is on the screen as it is: a failure there leaves it so (the PREPARED input is the person's).
       leaveOnFailure: !flags.has("--stay") && !verify && from === undefined,
       ...(from !== undefined ? { from } : {}),
-      // On Fiori, once the save's toast has gone, the saved object is read back by OData (a GET through the guard, SAP-245).
-      ...(verify ? { verify, odata: true } : {}),
+      // On Fiori, the person's save is read by OData (GETs through the guard, SAP-245): before it at a PREPARED stop, and
+      // after it by --verify once its toast has gone.
+      odata: true,
+      ...(verify ? { verify, ...(saveBefore ? { saveBefore } : {}) } : {}),
     });
     // The setting on the session replayed: off on a system SAP_WRITE_SYSTEMS does not name.
     const receipt = receiptWriter(state, writesOn(policy, driver.info));

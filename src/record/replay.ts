@@ -34,7 +34,7 @@ import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from ".
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled, savedMessage } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
-import { odataProof, type SaveProof } from "./odata-proof.js";
+import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
 
 /** @experimental */
 export interface ReplayOptions {
@@ -62,11 +62,14 @@ export interface ReplayOptions {
    */
   verify?: boolean;
   /**
-   * With `verify`, on Fiori once the save's toast has gone: read the object the page shows back by OData (a GET through
-   * the guard, record/odata-proof.ts) and compare the values the steps before it set. The CLI's --verify sets it;
-   * sap_replay does not (OData reads are never an MCP tool's).
+   * Fiori, the person's save read by OData (GETs through the guard, record/odata-proof.ts): at a PREPARED stop, what SAP
+   * has of the values the steps before it set (`ReplayResult.prepared.before`); with `verify`, once the save's toast has
+   * gone, the same values again, compared with `saveBefore`. The CLI's replay sets it; sap_replay does not (OData reads
+   * are never an MCP tool's).
    */
   odata?: boolean;
+  /** With `odata` and `verify`: what the PREPARED run read before the Save (its `prepared.before`, kept in its receipt). */
+  saveBefore?: SaveBefore;
   /** After a failure, leave the transaction with /n (default true; the CLI's --verify and --from do not). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
@@ -116,9 +119,9 @@ export interface ReplayResult {
   /**
    * PREPARED (SAP-224): with writes off the run reached a step that writes, sent every step before it and stopped
    * there, on that screen. `press`: what the person does. Not a pass: once they have saved, a run with
-   * `from: step, verify: true` judges the rest.
+   * `from: step, verify: true` judges the rest. `before`: with `odata` on Fiori, what SAP had before the Save (hashes).
    */
-  prepared?: { step: number; press: string };
+  prepared?: { step: number; press: string; before?: SaveBefore };
   /** Where it ran. */
   system: string;
   surface: string;
@@ -921,7 +924,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         // Fiori, the toast gone: the object the page shows, as SAP has it now, holds what the steps before set, or not.
         // A GET only, through the guard (odata-proof.ts); asked for by the CLI's --verify, never by sap_replay.
         if (byHand && options.odata === true && screen.surface === "fiori" && !screen.status?.text && !r.failures.length) {
-          proof = await odataProof(driver, policy, test, i, screen, vars);
+          proof = await odataProof(driver, policy, test, i, screen, vars, options.saveBefore);
           if (proof.kind === "differs") {
             r.failures.push(...proof.failures);
             (r.missed ??= []).push(...proof.missed);
@@ -1006,6 +1009,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         r.outcome = "prepared";
         r.prepared = e.prepared;
         result.prepared = { step: i + 1, press: e.prepared };
+        // The CLI, on Fiori: what SAP has, before the person's Save, of the values the steps set (GETs, SAP-245).
+        if (options.odata === true && screen.surface === "fiori") {
+          const before = await odataBefore(driver, policy, test, i, screen, vars).catch(() => undefined);
+          if (before) result.prepared.before = before;
+        }
       } else if (e instanceof RepairRefused) {
         if (r.repair) r.repair.outcome = "refused";
         r.failures.push(`the repair was refused: ${e.message}`);

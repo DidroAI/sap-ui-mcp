@@ -57,6 +57,23 @@ describe("a value set on the page against the one OData gives (SAP-245)", () => 
     expect(sameValue("31.12.2026 10:00", "2026-12-31T10:00:00Z")).toEqual({ skip: "a time stamp" });
   });
 
+  test("a dropdown's entry, recorded as its text, against the key SAP keeps: the same where a form shows the key, else not compared (review of #350)", () => {
+    expect(sameValue("Open", "Open", undefined, true)).toBe("same");
+    expect(sameValue("Standard PO (NB)", "NB", undefined, true)).toBe("same");
+    expect(sameValue("NB (Standard PO)", "NB", undefined, true)).toBe("same");
+    expect(sameValue("NB (Standard PO)", "NB")).toBe("same");
+    expect(sameValue("Open", "O", undefined, true)).toEqual({ skip: "a dropdown entry's text, where SAP may keep its key" });
+    expect(sameValue("Standard PO", "NB", undefined, true)).toEqual({ skip: "a dropdown entry's text, where SAP may keep its key" });
+    // A checkbox's pick stays compared.
+    expect(sameValue(true, "", undefined, true)).toBe("differs");
+  });
+
+  test("a time of day (V2's Edm.Time, V4's TimeOfDay) is not compared unless written alike (review of #350)", () => {
+    expect(sameValue("10:30:00", "PT10H30M00S")).toEqual({ skip: "a time of day" });
+    expect(sameValue("10:30 AM", "10:30:00")).toEqual({ skip: "a time of day" });
+    expect(sameValue("10:30:00", "10:30:00")).toBe("same");
+  });
+
   test("what cannot be told is never the same: a masked value, a structure, a property OData does not give", () => {
     expect(sameValue("urgent", MASKED)).toEqual({ skip: "masked" });
     expect(sameValue("urgent", { a: 1 })).toEqual({ skip: "a structured value" });

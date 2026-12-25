@@ -145,26 +145,35 @@ What differs from Web GUI:
 
 The replay is the same as for any recording: with `SAP_WRITE=off` it stops at
 your Save as [PREPARED](record-replay.md), for you to save. Then run
-`replay <file> --verify`. While the save's toast shows (UI5 shows it for a
-few seconds), the toast is the proof. Once it is gone, the command reads the
-object the page shows by OData and compares the values the steps before the
-Save set on that page:
+`replay <file> --verify`, with the same `--var` values. While the save's
+toast shows (UI5 shows it for a few seconds), the toast is the proof. Once
+it is gone, OData is:
 
-- **Read:** one GET of the object per object, through the same guard as
-  [`sap.odata`](../reference/sdk.md#odata) (GET only, writes on or off),
-  each in the ledger. The object and its service come from the page's UI5
-  bindings, never from the recording.
-- **Passes** when every value it compares is the one the step set: `saved,
-  as OData reads it now: Note = "urgent" (step 10)`. The toast's checks and
-  its capture are not read then (a note says so). A later step that uses
-  that capture fails, as it would act on the recorded document.
+- **Read twice:** when the replay stops at your Save, it reads what SAP has
+  of each value the steps before the Save set on that page (for a draft,
+  the object the draft edits). Its receipt keeps, per value, whether SAP
+  had it already, as hashes, not values. `--verify` reads the object the
+  page shows again. Each read is a GET through the same guard as
+  [`sap.odata`](../reference/sdk.md#odata) (writes on or off), in the
+  ledger. The object and its service come from the page's UI5 bindings,
+  never from the recording.
+- **Passes** when values SAP did not have before the Save hold what the
+  steps set: `saved, as OData reads it now: Note = "urgent" (step 10)`. The
+  toast's checks and its capture are not read then (a note says so). A
+  later step that uses that capture fails, as it would act on the recorded
+  document.
 - **Fails** when SAP holds another value: `OData has Note = "later", step 10
   set "urgent"`.
-- **Not shown, never a pass:** the page shows a draft (`IsActiveEntity=false`:
-  not saved yet), SAP or the guard refused the read, or no value could be
-  compared. Fields in `SAP_MASK_FIELDS` are not compared and their values
-  are in no answer. A value the object already had before the Save shows
-  nothing new.
+- **Not shown, never a pass:** SAP had the value before the Save (`SAP had
+  Note = "urgent" before the Save already`: a save, a Cancel and a
+  discarded draft look alike), the page shows a draft
+  (`IsActiveEntity=false`: not saved yet), the stop at the Save read
+  nothing (a `sap_replay` run, or `--from` another step), a step's value
+  differs from the PREPARED run's (other `--var` values), SAP or the guard
+  refused a read, or no value could be compared. Fields in
+  `SAP_MASK_FIELDS` are not compared, and their values are in no answer. A
+  dropdown's entry is compared only where its text shows the key SAP keeps
+  (`Standard PO (NB)`), and a time of day not at all.
 
 `sap_replay` with `"verify"` does not read OData (no MCP tool does): there,
 once the toast is gone, it says it cannot see the save.

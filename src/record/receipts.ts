@@ -5,7 +5,9 @@
  *
  * Like the workflow receipts of code-tools.ts: `latest` is the last run,
  * `lastPass` the last run that passed, kept when a later run fails. Only how
- * the run ended is kept: no screens, values or messages.
+ * the run ended is kept: no screens, values or messages. A Fiori run that
+ * stopped PREPARED also keeps what SAP had before the Save (SAP-245,
+ * record/odata-proof.ts), for its --verify: hashes and words, no values.
  *
  * A receipt holds the revision (a hash) of the recording it ran: a recording
  * recorded again or edited at the same path has no last replay until it is
@@ -46,7 +48,12 @@ const receiptSchema = z.object({
   /** revisionOf the recording that ran. */
   revision: z.string(),
   name: z.string(),
-  latest: run.extend({ status: z.enum(["passed", "failed", "prepared"]), prepared: z.number().int().positive().optional() }),
+  latest: run.extend({
+    status: z.enum(["passed", "failed", "prepared"]),
+    prepared: z.number().int().positive().optional(),
+    /** With prepared, on Fiori: what SAP had of each value set, before the Save (SaveBefore). */
+    before: z.record(z.string().regex(/^\d+$/), z.object({ was: z.enum(["held", "other", "new"]), set: z.string().max(64), object: z.string().max(64) })).optional(),
+  }),
   lastPass: run.optional(),
 });
 
@@ -127,7 +134,7 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
     async () => {
       // A pass of another revision is not a pass of this one.
       const lastPass = passed ? context : (await readAt(path, full, revision))?.lastPass;
-      const latest = { ...context, status, ...(status === "prepared" && result.prepared ? { prepared: result.prepared.step } : {}) } as const;
+      const latest = { ...context, status, ...(status === "prepared" && result.prepared ? { prepared: result.prepared.step, ...(result.prepared.before ? { before: result.prepared.before } : {}) } : {}) } as const;
       const receipt: ReplayReceipt = { file: full, revision, name: masker().text(result.name), latest, ...(lastPass ? { lastPass } : {}) };
       return `${JSON.stringify(receipt, null, 2)}\n`;
     },
@@ -137,7 +144,7 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
 
 async function readAt(path: string, full: string, revision: string): Promise<ReplayReceipt | undefined> {
   try {
-    const raw = await readRegular(path, 8192);
+    const raw = await readRegular(path, 16_384);
     if (raw === undefined) return undefined;
     const r = receiptSchema.parse(JSON.parse(raw));
     return r.file === full && r.revision === revision ? r : undefined;

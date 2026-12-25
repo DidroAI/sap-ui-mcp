@@ -1,20 +1,25 @@
 /**
  * A person's save on a Fiori page, read back by OData (SAP-245). UI5 shows a save's toast for some seconds only, and
- * nothing else on the page tells a save from a cancel. Once the toast has gone, replay --verify reads the object the
- * page shows as SAP has it now, and compares the values the steps before the save set:
+ * nothing else on the page tells a save from a cancel. So the CLI reads twice:
  *
- *   - which values: the last one each step set (set, combo, check) on the page the save was done on, not in a popup,
- *     back to the step that led to that page;
- *   - where: the control on the page now (by id, else the one field or text of its label: a draft app shows a saved
- *     object as texts), and where its value comes from (Driver `odataBinding`: the service, the object, the property);
- *   - how: one GET of that object per object, through the SDK's OData path (sdk/odata.ts: normalise, assess by the
- *     service's $metadata, the guard's decideOData, the tab's fetch with its method fixed to GET), each in the ledger,
- *     its answer masked. No other method exists here. The object's path is the page's: never the agent's or a file's.
+ *   - before the Save, when a replay with writes off stops there (PREPARED): what SAP has of each value the steps set
+ *     (`odataBefore`), kept in the run's receipt as hashes and words, no values;
+ *   - after it, in `replay --verify` once the toast has gone (`odataProof`): the same values again. A value shows the
+ *     save only when SAP did not have it before and has it now. A value SAP had already shows nothing.
  *
- * Never a pass when it cannot be told: a draft (IsActiveEntity=false) or an object SAP does not have yet, a read the
- * guard or SAP refused, a field in SAP_MASK_FIELDS (not compared, its value in no answer), or no value to compare. Only
- * the CLI's replay --verify asks for it (ReplayOptions.odata): OData reads are never an MCP tool's.
+ * Which values: the last one each step set (set, combo, check) on the page the save was done on, not in a popup, back
+ * to the step that led to that page. Where: the control on the page (by id, else the one field or text of its label:
+ * a draft app shows a saved object as texts), and where its value comes from (Driver `odataBinding`: the service, the
+ * object, the property). How: GETs of the object through the SDK's OData path (sdk/odata.ts: normalise, assess by the
+ * service's $metadata, the guard's decideOData, the tab's fetch with its method fixed to GET), each in the ledger, its
+ * answer masked. No other method exists here. The object's path is the page's: never the agent's or a file's.
+ *
+ * Never a pass when it cannot be told: no read before the Save, a draft (IsActiveEntity=false) or an object SAP does
+ * not have yet, a read the guard or SAP refused, a field in SAP_MASK_FIELDS (not compared, its value in no answer), a
+ * value set with other variables than before the Save, or no value that changed. Only the CLI's replay asks for it
+ * (ReplayOptions.odata): OData reads are never an MCP tool's.
  */
+import { createHash } from "node:crypto";
 import type { Policy } from "../core/guard.js";
 import { MASKED, masker } from "../core/mask.js";
 import type { Driver } from "../core/types.js";
@@ -26,12 +31,41 @@ import type { Control, ParsedScreen } from "./screen.js";
 
 /** What the read shows. */
 export type SaveProof =
-  /** Each value compared is the one its step set. `text`: which, for the result; `skipped`: values not compared, and why. */
+  /** Values SAP did not have before the Save hold what their steps set. `text`: which, for the result; `skipped`: values not compared, and why. */
   | { kind: "saved"; text: string; skipped: string[] }
   /** SAP has another value: the step fails with these. */
   | { kind: "differs"; failures: string[]; missed: { expected: string; actual: string }[] }
   /** Neither can be told: why. Never a pass. */
   | { kind: "unproven"; why: string };
+
+/**
+ * What the read before the Save found, by step (1-based) whose value it compared. Kept in the PREPARED run's receipt:
+ * hashes and words, no values.
+ * @experimental
+ */
+export type SaveBefore = Record<string, ValueBefore>;
+
+/** @experimental */
+export interface ValueBefore {
+  /** "held": SAP had the value the step sets, so it shows no save; "other": SAP had another one; "new": the object was not in SAP yet. */
+  was: "held" | "other" | "new";
+  /** A hash of the value the step set: a verify run that sets another one (other --var values) does not compare it. */
+  set: string;
+  /** A hash of where SAP keeps it: the service, the object (a draft's keys aside; none for a new one) and the property. */
+  object: string;
+}
+
+/** At most this many values are read before the Save, the nearest first: the receipt stays small. */
+const MAX_BEFORE = 24;
+
+/** A value as the answer shows it. */
+const shown = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : v === null || v === undefined ? '""' : String(v));
+const hash = (s: string): string => createHash("sha256").update(s).digest("hex").slice(0, 16);
+const valueHash = (v: unknown): string => hash(JSON.stringify(v ?? null));
+/** A draft's own keys aside: the draft a person edits and the object it saves to are one ("/Orders(ID=1,IsActiveEntity=false)" is "/Orders(ID=1)"). */
+const objectOf = (path: string): string => path.replace(/,?\s*(?:IsActiveEntity=(?:true|false)|DraftUUID=guid'[^']*')/gi, "").replace(/\(\s*,\s*/g, "(");
+const whereHash = (service: string, path: string | undefined, property: string): string => hash(`${service}\n${path === undefined ? "" : objectOf(path)}\n${property}`);
+const DRAFT = /\bIsActiveEntity=false\b/i;
 
 /** A value a step set, as the step's action had it. */
 interface Entered {
@@ -42,6 +76,8 @@ interface Entered {
   value: unknown;
   /** How the answer names the field: its label, else its id. */
   name: string;
+  /** Picked from a dropdown: the entry's text, where SAP may keep its key. */
+  picked: boolean;
 }
 
 const INPUT = /^(?:set|combo|check)$/;
@@ -88,7 +124,7 @@ function valuesSet(test: SapTest, at: number, vars: Record<string, string>): { s
       skipped.push(`${name}: a variable of its step has no value`);
       continue;
     }
-    set.push({ n: j + 1, step: s, id: String(filled.id ?? key), value: filled.value, name });
+    set.push({ n: j + 1, step: s, id: String(filled.id ?? key), value: filled.value, name, picked: kind === "combo" });
   }
   return { set, skipped };
 }
@@ -109,27 +145,22 @@ function onPage(screen: ParsedScreen, v: Entered): Control | string {
   return hits.length ? `${hits.length} fields are labelled ${label}` : `${v.name} is not on the page`;
 }
 
-/** A value as the answer shows it. */
-const shown = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : v === null || v === undefined ? '""' : String(v));
+interface Bound {
+  service: string;
+  path: string;
+  fields: { v: Entered; property: string }[];
+}
 
-/**
- * Reads back what the steps before step `at` (0-based, the save the person did) set, and compares. `screen`: the page
- * now, the toast gone.
- */
-export async function odataProof(driver: Driver, policy: Policy, test: SapTest, at: number, screen: ParsedScreen, vars: Record<string, string>): Promise<SaveProof> {
-  const unproven = (why: string): SaveProof => ({ kind: "unproven", why });
-  if (!driver.odataBinding || !driver.odataGet) return unproven("this session cannot read OData");
-  const { set, skipped } = valuesSet(test, at, vars);
-  if (!set.length) return unproven(skipped.length ? skipped.join("; ") : "no step before it set a value on this page");
-  // Each value's field now, and where its value comes from; grouped by the object, one read each.
-  const objects = new Map<string, { service: string; path: string; fields: { v: Entered; property: string }[] }>();
+/** Each value's field on the page, and where its value comes from; grouped by the object, to read each once. */
+async function bindings(driver: Driver, screen: ParsedScreen, set: Entered[], skipped: string[]): Promise<Map<string, Bound>> {
+  const objects = new Map<string, Bound>();
   for (const v of set) {
     const c = onPage(screen, v);
     if (typeof c === "string") {
       skipped.push(c);
       continue;
     }
-    const b = await driver.odataBinding(c.id).catch((e: unknown): { why: string } => ({ why: e instanceof Error ? e.message : String(e) }));
+    const b = await (driver.odataBinding as NonNullable<Driver["odataBinding"]>)(c.id).catch((e: unknown): { why: string } => ({ why: e instanceof Error ? e.message : String(e) }));
     if ("why" in b) {
       skipped.push(`${v.name}: ${b.why}`);
       continue;
@@ -143,38 +174,110 @@ export async function odataProof(driver: Driver, policy: Policy, test: SapTest, 
     o.fields.push({ v, property: b.property });
     objects.set(key, o);
   }
+  return objects;
+}
+
+/** The SDK's reads, with their guard, ledger and masking: GET only. One OData object per service: its $metadata is read once. */
+function reader(driver: Driver, policy: Policy): (service: string, path: string) => Promise<Record<string, unknown>> {
+  const services = new Map<string, OData>();
+  return async (service, path) => {
+    const odata = services.get(service) ?? new OData({ session: async () => ({ driver, info: await driver.refresh() }), policy, refuse: (message) => new Error(message) }, service);
+    services.set(service, odata);
+    const data: unknown = await odata.get(path.replace(/^\/+/, ""));
+    // Not its path: a key value there may be one SAP_MASK_FIELDS lists (the read's own errors mask it).
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("OData gave no single object for the page");
+    return data as Record<string, unknown>;
+  };
+}
+
+/**
+ * Before the person's Save (a replay with writes off stopped at step `at`, 0-based, PREPARED): what SAP has of each
+ * value the steps before it set, on the page now. A draft is not what SAP keeps: its object is read through the
+ * draft's SiblingEntity, and a draft of an object SAP does not have yet (HasActiveEntity false) is new. Undefined when
+ * nothing could be read.
+ */
+export async function odataBefore(driver: Driver, policy: Policy, test: SapTest, at: number, screen: ParsedScreen, vars: Record<string, string>): Promise<SaveBefore | undefined> {
+  if (!driver.odataBinding || !driver.odataGet) return undefined;
+  const set = valuesSet(test, at, vars).set.slice(0, MAX_BEFORE);
+  if (!set.length) return undefined;
+  const objects = await bindings(driver, screen, set, []);
+  const sign = (await driver.notation?.().catch(() => undefined))?.sign;
+  const read = reader(driver, policy);
+  const out: SaveBefore = {};
+  for (const o of objects.values()) {
+    let isNew = o.path.includes("$uid=");
+    let data: Record<string, unknown> | undefined;
+    try {
+      if (!isNew && DRAFT.test(o.path)) {
+        if ((await read(o.service, o.path)).HasActiveEntity === false) isNew = true;
+        else data = await read(o.service, `${o.path}/SiblingEntity`);
+      } else if (!isNew) data = await read(o.service, o.path);
+    } catch {
+      // Not read: its values show no save after it either.
+      continue;
+    }
+    for (const { v, property } of o.fields) {
+      const keep = (was: ValueBefore["was"]) => void (out[String(v.n)] = { was, set: valueHash(v.value), object: whereHash(o.service, was === "new" ? undefined : o.path, property) });
+      if (isNew) keep("new");
+      else {
+        const r = sameValue(v.value, data?.[property], sign, v.picked);
+        if (r === "same") keep("held");
+        else if (r === "differs") keep("other");
+      }
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Reads back what the steps before step `at` (0-based, the save the person did) set, and compares with SAP before the
+ * Save (`before`, the PREPARED run's read). `screen`: the page now, the toast gone.
+ */
+export async function odataProof(driver: Driver, policy: Policy, test: SapTest, at: number, screen: ParsedScreen, vars: Record<string, string>, before?: SaveBefore): Promise<SaveProof> {
+  const unproven = (why: string): SaveProof => ({ kind: "unproven", why });
+  if (!driver.odataBinding || !driver.odataGet) return unproven("this session cannot read OData");
+  if (!before) return unproven("nothing was read when the run stopped before the Save, to compare with: replay it with the CLI and writes off to PREPARED, save, then --verify");
+  const all = valuesSet(test, at, vars);
+  const skipped = all.skipped;
+  // Only values read before the Save, set alike now: with other variables, what SAP has would be judged against another value.
+  const set = all.set.filter((v) => {
+    const b = before[String(v.n)];
+    if (!b) skipped.push(`${v.name}: not read before the Save`);
+    else if (b.set !== valueHash(v.value)) skipped.push(`${v.name}: the PREPARED run set another value: give it the same --var values`);
+    return b !== undefined && b.set === valueHash(v.value);
+  });
+  if (!set.length) return unproven(skipped.length ? skipped.join("; ") : "no step before it set a value on this page");
+  const objects = await bindings(driver, screen, set, skipped);
   if (!objects.size) return unproven(skipped.join("; "));
   // A draft, or an object the page has not sent: what SAP keeps is not what was typed, whatever it holds.
   for (const o of objects.values()) {
-    if (/\bIsActiveEntity=false\b/i.test(o.path)) return unproven("the page shows a draft (IsActiveEntity=false): not saved yet");
+    if (DRAFT.test(o.path)) return unproven("the page shows a draft (IsActiveEntity=false): not saved yet");
     if (o.path.includes("$uid=")) return unproven("the page shows a new object SAP does not have yet: not saved yet");
   }
   const sign = (await driver.notation?.().catch(() => undefined))?.sign;
+  const read = reader(driver, policy);
   const same: string[] = [];
   const failures: string[] = [];
   const missed: { expected: string; actual: string }[] = [];
   let unread: string | undefined;
-  // The SDK's reads, with their guard, ledger and masking: GET only. One per service: its $metadata is read once.
-  const services = new Map<string, OData>();
   for (const o of objects.values()) {
-    const odata = services.get(o.service) ?? new OData({ session: async () => ({ driver, info: await driver.refresh() }), policy, refuse: (message) => new Error(message) }, o.service);
-    services.set(o.service, odata);
-    let data: unknown;
+    let data: Record<string, unknown>;
     try {
-      data = await odata.get(o.path.replace(/^\/+/, ""));
+      data = await read(o.service, o.path);
     } catch (e) {
       unread ??= e instanceof Error ? e.message : String(e);
       continue;
     }
-    // Not its path: a key value there may be one SAP_MASK_FIELDS lists (the read's own errors mask it).
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      unread ??= "OData gave no single object for the page";
-      continue;
-    }
     for (const { v, property } of o.fields) {
-      const got = (data as Record<string, unknown>)[property];
-      const r = sameValue(v.value, got, sign);
-      if (r === "same") same.push(`${v.name} = ${shown(v.value)} (step ${v.n})`);
+      const b = before[String(v.n)] as ValueBefore;
+      if (whereHash(o.service, b.was === "new" ? undefined : o.path, property) !== b.object) {
+        skipped.push(`${v.name}: the page shows another object than before the Save`);
+        continue;
+      }
+      const got = data[property];
+      const r = sameValue(v.value, got, sign, v.picked);
+      if (r === "same" && b.was === "held") skipped.push(`SAP had ${v.name} = ${shown(v.value)} before the Save already`);
+      else if (r === "same") same.push(`${v.name} = ${shown(v.value)} (step ${v.n})`);
       else if (r === "differs") {
         failures.push(`OData has ${v.name} = ${shown(got)}, step ${v.n} set ${shown(v.value)}: not saved as recorded`);
         missed.push({ expected: `${v.name} = ${shown(v.value)}`, actual: `${v.name} = ${shown(got)}` });
@@ -184,6 +287,7 @@ export async function odataProof(driver: Driver, policy: Policy, test: SapTest, 
   if (failures.length) return { kind: "differs", failures, missed };
   // An object that could not be read: what it holds is not known, so the save is not shown.
   if (unread) return unproven(unread);
+  // No value that changed: a Save, a Cancel and a discarded draft all leave SAP so.
   if (!same.length) return unproven(skipped.join("; "));
   return { kind: "saved", text: `saved, as OData reads it now: ${same.join("; ")}`, skipped };
 }
@@ -250,9 +354,10 @@ function typedNumbers(s: string, sign?: "," | "."): number[] {
 /**
  * Is the value a step set (`set`: typed text, a picked entry's text, a checkbox's true or false) the one OData gives
  * (`got`)? A date or a number is read in the forms it can be typed in; one that reads two ways, a masked value, a
- * structure, a time stamp, or a property OData does not give is not compared (`skip`), never "same".
+ * structure, a time, a property OData does not give, or a dropdown entry's text (`picked`) that is not its key, is not
+ * compared (`skip`): "differs" only where both are in forms compared here.
  */
-export function sameValue(set: unknown, got: unknown, sign?: "," | "."): "same" | "differs" | { skip: string } {
+export function sameValue(set: unknown, got: unknown, sign?: "," | ".", picked = false): "same" | "differs" | { skip: string } {
   if (got === undefined) return { skip: "OData gives no such property" };
   if (got === MASKED) return { skip: "masked" };
   if (got !== null && typeof got === "object") return { skip: "a structured value" };
@@ -279,7 +384,11 @@ export function sameValue(set: unknown, got: unknown, sign?: "," | "."): "same" 
     }
   }
   if (s.toLowerCase() === g.toLowerCase()) return "same";
-  // "Standard PO (NB)": an entry shown with its code, the code what SAP keeps.
-  if (g && s.toLowerCase().endsWith(`(${g.toLowerCase()})`)) return "same";
+  // "Standard PO (NB)", "NB (Standard PO)": an entry shown with its code, the code what SAP keeps.
+  if (g && (s.toLowerCase().endsWith(`(${g.toLowerCase()})`) || s.toLowerCase().startsWith(`${g.toLowerCase()} (`))) return "same";
+  // A dropdown's entry is recorded as its text ("Open"); SAP may keep its key ("O").
+  if (picked && typeof set !== "boolean") return { skip: "a dropdown entry's text, where SAP may keep its key" };
+  // A time of day: V2's Edm.Time ("PT10H30M00S"), V4's TimeOfDay ("10:30:00"), typed in the user's form.
+  if (/^PT(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?$/.test(g) || /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(g)) return { skip: "a time of day" };
   return "differs";
 }

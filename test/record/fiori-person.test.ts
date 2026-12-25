@@ -17,6 +17,8 @@ import { assessAction } from "../../src/fiori/risk.js";
 import { fioriHandle } from "../../src/record/fiori-screen.js";
 import { Ledger, type LedgerEntry, ledgerLine, mayHaveWritten } from "../../src/ledger.js";
 import { replayCommand } from "../../src/record/cli.js";
+import type { SaveBefore } from "../../src/record/odata-proof.js";
+import { readReceipt } from "../../src/record/receipts.js";
 import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
 import { fioriSuccess } from "../../src/record/propose.js";
 import { hints, Recorder, stepLine } from "../../src/record/recorder.js";
@@ -77,7 +79,9 @@ class OrdersFiori implements Surface {
   backend: Record<string, { Note: string; Customer: string }> = { "4500001": { Note: "", Customer: "C1" }, "4500002": { Note: "", Customer: "C2" } };
   /** A draft app: while an order is edited, the page shows its draft (IsActiveEntity=false), the order itself after a Save. */
   drafts = false;
-  private inDraft = false;
+  inDraft = false;
+  /** A draft of an order SAP does not have yet (its HasActiveEntity false), in a draft app. */
+  newDraft = false;
   /** After a Save the page shows the note as a text, not as a field (a draft app's display mode). */
   displayAfterSave = false;
   private displaying = false;
@@ -201,6 +205,13 @@ class OrdersFiori implements Surface {
     if (u.origin !== ORIGIN || u.searchParams.get("sap-client") !== "100") return json(400, { error: { message: { value: "wrong origin or client" } } });
     const path = decodeURIComponent(u.pathname);
     if (path === `${SERVICE}/$metadata`) return { status: 200, statusText: "OK", type: "application/xml", body: ORDERS_METADATA };
+    // The draft being edited (V2 and V4 draft services): its values as typed, whether SAP has the order itself.
+    const draft = /^\/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\(OrderId='(\d+)',IsActiveEntity=false\)(\/SiblingEntity)?$/.exec(path);
+    if (draft && this.inDraft && draft[1] === this.opened) {
+      if (!draft[2]) return json(200, { d: { OrderId: draft[1], Note: this.note, Customer: this.backend[draft[1] as string]?.Customer ?? "", IsActiveEntity: false, HasActiveEntity: !this.newDraft } });
+      const kept = this.newDraft ? undefined : this.backend[draft[1] as string];
+      if (kept) return json(200, { d: { OrderId: draft[1], ...kept, IsActiveEntity: true, HasActiveEntity: false } });
+    }
     const key = /^\/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\((?:'(\d+)'|OrderId='(\d+)',IsActiveEntity=true)\)$/.exec(path);
     const o = key?.[1] ?? key?.[2];
     const kept = o ? this.backend[o] : undefined;
@@ -676,29 +687,42 @@ describe("a person recording in Fiori", () => {
 });
 
 describe("replay --verify reads a person's Fiori save back by OData once its toast is gone (SAP-245)", () => {
-  /** The recording accepted, replayed with writes off to PREPARED at the Save, then the person's Save; `after` runs then. */
-  async function savedByHand(setup: (s: OrdersFiori) => void = () => {}, after: (s: OrdersFiori) => void = (s) => s.run({ do: "press", id: "__button307" })) {
+  /**
+   * The recording accepted, replayed with writes off to PREPARED at the Save, as the CLI does (it reads by OData what SAP
+   * has of the values set, before the Save), then the person's Save; `after` runs then.
+   */
+  async function savedByHand(setup: (s: OrdersFiori) => void = () => {}, after: (s: OrdersFiori) => void = (s) => s.run({ do: "press", id: "__button307" }), change: (t: SapTest) => void = () => {}, variables?: Record<string, string>) {
     const { t, r } = await recorded();
     await r.accept(t.name, "all");
     const accepted = await r.load(t.name);
+    change(accepted);
     const fresh = new OrdersFiori();
     fresh.base = 300;
     setup(fresh);
-    expect((await replay(fresh.driver(), off, accepted, { pollMs: 1 })).prepared?.step).toBe(11);
+    const run = await replay(fresh.driver(), off, accepted, { pollMs: 1, odata: true, ...(variables ? { variables } : {}) });
+    const prepared = run.prepared;
+    expect(prepared?.step, JSON.stringify(run.aborted ?? run.steps.flatMap((x) => x.failures))).toBe(11);
+    const readBefore = paths(fresh);
     after(fresh);
     // Minutes later: the toast is gone.
     fresh.toastMs = 0;
     fresh.acts = [];
     fresh.odata = [];
-    return { accepted, fresh };
+    return { accepted, fresh, before: prepared?.before, readBefore };
   }
   const paths = (s: OrdersFiori) => s.odata.map((u) => decodeURIComponent(new URL(u).pathname));
-  const verify = (s: OrdersFiori, t: SapTest, policy = off) => replay(s.driver(), policy, t, { pollMs: 1, from: 11, verify: true, odata: true });
+  const verify = (s: OrdersFiori, t: SapTest, before: SaveBefore | undefined, policy = off, variables?: Record<string, string>) =>
+    // As the CLI's --verify: a failure leaves the page as it is.
+    replay(s.driver(), policy, t, { pollMs: 1, from: 11, verify: true, odata: true, leaveOnFailure: false, ...(before ? { saveBefore: before } : {}), ...(variables ? { variables } : {}) });
 
   test("passes once the toast is gone, with writes off and on: GETs of $metadata and the order, nothing sent to the page", async () => {
     for (const policy of [off, on]) {
-      const { accepted, fresh } = await savedByHand();
-      const res = await verify(fresh, accepted, policy);
+      const { accepted, fresh, before, readBefore } = await savedByHand();
+      // At the PREPARED stop: the order as SAP has it, before the Save.
+      expect(readBefore).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders('4500001')`]);
+      expect(before).toEqual({ "10": { was: "other", set: expect.stringMatching(/^[0-9a-f]{16}$/), object: expect.stringMatching(/^[0-9a-f]{16}$/) } });
+      expect(JSON.stringify(before)).not.toContain("urgent");
+      const res = await verify(fresh, accepted, before, policy);
       const last = res.steps.at(-1);
       expect(last?.failures).toEqual([]);
       expect(res.passed).toBe(true);
@@ -712,10 +736,10 @@ describe("replay --verify reads a person's Fiori save back by OData once its toa
   });
 
   test("a value SAP holds otherwise fails the step and says what OData has", async () => {
-    const { accepted, fresh } = await savedByHand();
+    const { accepted, fresh, before } = await savedByHand();
     // Changed again after the person's save (by someone else, or the app): SAP has another note now.
     (fresh.backend["4500001"] as { Note: string }).Note = "later";
-    const res = await verify(fresh, accepted);
+    const res = await verify(fresh, accepted, before);
     expect(res.passed).toBe(false);
     const last = res.steps.at(-1);
     expect(last?.outcome).toBe("fail");
@@ -725,16 +749,17 @@ describe("replay --verify reads a person's Fiori save back by OData once its toa
   });
 
   test("not saved: the order as SAP has it does not hold the value, so the step fails", async () => {
-    const { accepted, fresh } = await savedByHand(undefined, () => {});
-    const res = await verify(fresh, accepted);
+    const { accepted, fresh, before } = await savedByHand(undefined, () => {});
+    const res = await verify(fresh, accepted, before);
     expect(res.passed).toBe(false);
     expect(res.steps.at(-1)?.failures.join("\n")).toContain('OData has Note = "", step 10 set "urgent"');
     expect(fresh.saved).toBe(0);
   });
 
   test("a draft app before the save: the page shows the draft, nothing is read, never a pass", async () => {
-    const { accepted, fresh } = await savedByHand((s) => (s.drafts = true), () => {});
-    const res = await verify(fresh, accepted);
+    const { accepted, fresh, before } = await savedByHand((s) => (s.drafts = true), () => {});
+    expect(before?.["10"]?.was).toBe("other");
+    const res = await verify(fresh, accepted, before);
     expect(res.passed).toBe(false);
     const said = res.steps.at(-1)?.failures.join("\n") ?? "";
     expect(said).toContain("--verify cannot see a save on Fiori once its toast is gone");
@@ -743,13 +768,17 @@ describe("replay --verify reads a person's Fiori save back by OData once its toa
   });
 
   test("a draft app after the save: the order itself is read, the field found by its label on the display page", async () => {
-    const { accepted, fresh } = await savedByHand((s) => Object.assign(s, { drafts: true, displayAfterSave: true }));
+    const { accepted, fresh, before, readBefore } = await savedByHand((s) => Object.assign(s, { drafts: true, displayAfterSave: true }));
+    // Before the Save: the draft (does SAP have the order itself?), then the order itself, through the draft's SiblingEntity.
+    const draft = `${SERVICE}/Orders(OrderId='4500001',IsActiveEntity=false)`;
+    expect(readBefore).toEqual([`${SERVICE}/$metadata`, draft, `${draft}/SiblingEntity`]);
+    expect(before?.["10"]?.was).toBe("other");
     expect(fresh.view()).toContain(`${O}NoteText "Note"`);
     // This page shows the note under another id than its field had (a SmartField keeps its own): the accepted check of
     // the field is left out here, the OData read finds the text by its label.
     const save = accepted.steps[10] as SapTest["steps"][number];
     save.expect = (save.expect ?? []).filter((c) => c.check !== "field");
-    const res = await verify(fresh, accepted);
+    const res = await verify(fresh, accepted, before);
     expect(res.steps.at(-1)?.failures).toEqual([]);
     expect(res.passed).toBe(true);
     expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders(OrderId='4500001',IsActiveEntity=true)`]);
@@ -768,9 +797,9 @@ describe("replay --verify reads a person's Fiori save back by OData once its toa
       ["a system SAP_ALLOW_SYSTEMS leaves out", () => {}, /OData could not show it: .*SAP_ALLOW_SYSTEMS/, policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_SYSTEMS: "PRD" })],
     ];
     for (const [what, change, why, policy] of cases) {
-      const { accepted, fresh } = await savedByHand();
+      const { accepted, fresh, before } = await savedByHand();
       change(fresh);
-      const res = await replay(fresh.driver(), policy, accepted, { pollMs: 1, from: 11, verify: true, odata: true });
+      const res = await verify(fresh, accepted, before, policy);
       const said = res.steps.at(-1)?.failures.join("\n") ?? "";
       expect([what, res.passed]).toEqual([what, false]);
       expect([what, said]).toEqual([what, expect.stringContaining("--verify cannot see a save on Fiori once its toast is gone")]);
@@ -781,42 +810,129 @@ describe("replay --verify reads a person's Fiori save back by OData once its toa
   });
 
   test("SAP_MASK_FIELDS: a listed field is not compared, and the value SAP has is in no answer", async () => {
-    const { accepted, fresh } = await savedByHand();
+    const { accepted, fresh, before } = await savedByHand();
     (fresh.backend["4500001"] as { Note: string }).Note = "classified 4711";
     useMasker({ SAP_MASK_FIELDS: "Note" });
-    const res = await verify(fresh, accepted);
+    const res = await verify(fresh, accepted, before);
     expect(res.passed).toBe(false);
     const said = JSON.stringify(res);
     expect(said).not.toContain("classified 4711");
     expect(res.steps.at(-1)?.failures.join("\n")).toContain("OData could not show it: Note is in SAP_MASK_FIELDS, so it is not compared");
+    // Listed at the PREPARED stop too (the replay asks for its value, a secret): nothing is read for it, and the run keeps nothing of it.
+    const masked = await savedByHand(() => useMasker({ SAP_MASK_FIELDS: "Note" }), undefined, undefined, { masked: "urgent" });
+    expect(masked.readBefore).toEqual([]);
+    expect(masked.before).toBeUndefined();
   });
 
   test("a capture from the toast that later steps use: the save is shown, but the steps after it cannot go on", async () => {
-    const { accepted, fresh } = await savedByHand();
+    const { accepted, fresh, before } = await savedByHand();
     accepted.steps.push({ action: { do: "set", id: "Note", value: "see ${order}" } });
-    const res = await verify(fresh, accepted);
+    const res = await verify(fresh, accepted, before);
     expect(res.passed).toBe(false);
     expect(res.steps[0]?.failures.join("\n")).toContain("${order} comes from the toast, which is gone, and a step after this one uses it");
   });
 
-  test("the CLI's --verify reads by OData: each GET in the ledger as a read, nothing else sent", async () => {
-    const { accepted, fresh } = await savedByHand();
+  test("the CLI: the PREPARED run reads before the Save and keeps hashes in its receipt; --verify compares; each GET in the ledger as a read", async () => {
+    const { t, r } = await recorded();
+    await r.accept(t.name, "all");
+    const accepted = await r.load(t.name);
+    const fresh = new OrdersFiori();
+    fresh.base = 300;
     const dir = await mkdtemp(join(tmpdir(), "fiori-verify-"));
     dirs.push(dir);
     const file = join(dir, "orders.saptest.json");
     await writeFile(file, serializeTest(accepted));
-    const out: string[] = [];
+    const state = join(dir, "state");
     const ledger = new Ledger(join(dir, "ledger"), "replay");
-    const code = await replayCommand([file, "--verify", "--from", "11"], [fresh], off, (x) => void out.push(x), ledger);
+    const out: string[] = [];
+    expect(await replayCommand([file], [fresh], off, (x) => void out.push(x), ledger, state)).toBe(1);
+    expect(out.join("\n")).toContain("PREPARED");
+    const receipt = await readReceipt(state, file, accepted);
+    expect(receipt?.latest).toMatchObject({ status: "prepared", prepared: 11, before: { "10": { was: "other" } } });
+    // Hashes, no values: the receipt holds neither the note typed nor the one SAP had.
+    expect(JSON.stringify(receipt)).not.toContain("urgent");
+    // The person saves; minutes later the toast is gone.
+    fresh.run({ do: "press", id: "__button307" });
+    fresh.toastMs = 0;
+    fresh.acts = [];
+    out.length = 0;
+    const code = await replayCommand([file, "--verify"], [fresh], off, (x) => void out.push(x), ledger, state);
     expect(out.join("\n")).toContain('saved, as OData reads it now: Note = "urgent" (step 10)');
     expect(code).toBe(0);
-    expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, `${SERVICE}/Orders('4500001')`]);
+    const order = `${SERVICE}/Orders('4500001')`;
+    expect(paths(fresh)).toEqual([`${SERVICE}/$metadata`, order, `${SERVICE}/$metadata`, order]);
     const entries = (await readFile(ledger.file(), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as LedgerEntry);
-    expect(entries.map(ledgerLine)).toEqual([
+    const reads = entries.filter((e) => e.action.do === "odata");
+    expect(reads.map(ledgerLine)).toEqual([
+      expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/\$metadata\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
+      expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\('4500001'\)\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
       expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/\$metadata\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
       expect.stringMatching(/ ran .*odata GET \/sap\/opu\/odata\/sap\/ZORDERS_SRV\/Orders\('4500001'\)\?sap-client=100 {2}→ 200 OK {2}· replay, writes off$/),
     ]);
-    expect(entries.every((e) => e.risk === "read" && !mayHaveWritten(e))).toBe(true);
+    expect(reads.every((e) => e.risk === "read" && !mayHaveWritten(e))).toBe(true);
     expect(fresh.acts).toEqual([]);
+    expect(fresh.saved).toBe(1);
+  });
+
+  test("a value SAP had before the Save shows no save: never a pass, saved or not, draft discarded or not (review of #350)", async () => {
+    const cases: [string, (s: OrdersFiori) => void, (s: OrdersFiori) => void][] = [
+      ["not saved", () => {}, () => {}],
+      ["saved", () => {}, (s) => s.run({ do: "press", id: "__button307" })],
+      ["a draft discarded", (s) => (s.drafts = true), (s) => (s.inDraft = false)],
+      ["a draft saved", (s) => (s.drafts = true), (s) => s.run({ do: "press", id: "__button307" })],
+    ];
+    for (const [what, setup, after] of cases) {
+      // A run before stored that note (the recording's own Save): SAP has it already.
+      const { accepted, fresh, before } = await savedByHand((s) => {
+        (s.backend["4500001"] as { Note: string }).Note = "urgent";
+        setup(s);
+      }, after);
+      expect([what, before?.["10"]?.was]).toEqual([what, "held"]);
+      const res = await verify(fresh, accepted, before);
+      const last = res.steps.at(-1);
+      const said = last?.failures.join("\n") ?? "";
+      expect([what, res.passed]).toEqual([what, false]);
+      expect([what, said]).toEqual([what, expect.stringContaining('OData could not show it: SAP had Note = "urgent" before the Save already')]);
+      expect([what, last?.passed.join("\n")]).toEqual([what, expect.not.stringContaining("saved, as OData reads it now")]);
+    }
+  });
+
+  test("a new order in a draft app: nothing in SAP before the Save, so the value read after it shows the save", async () => {
+    const { accepted, fresh, before } = await savedByHand((s) => Object.assign(s, { drafts: true, newDraft: true }));
+    expect(before?.["10"]?.was).toBe("new");
+    const res = await verify(fresh, accepted, before);
+    expect(res.steps.at(-1)?.failures).toEqual([]);
+    expect(res.passed).toBe(true);
+  });
+
+  test("no read before the Save (no PREPARED run of the CLI): never a pass, and nothing is read", async () => {
+    const { accepted, fresh } = await savedByHand();
+    const res = await verify(fresh, accepted, undefined);
+    expect(res.passed).toBe(false);
+    expect(res.steps.at(-1)?.failures.join("\n")).toContain("OData could not show it: nothing was read when the run stopped before the Save");
+    expect(fresh.odata).toEqual([]);
+  });
+
+  test("a variable the PREPARED run had another value for: not compared, and the answer asks for its --var (review of #350)", async () => {
+    // Step 10 types ${note}, and the Save's accepted check of the field expects it.
+    const change = (t: SapTest) => {
+      t.variables.note = { value: "urgent" };
+      const steps = JSON.parse(JSON.stringify(t.steps).replaceAll('"urgent"', '"${note}"')) as SapTest["steps"];
+      t.steps.splice(0, t.steps.length, ...steps);
+    };
+    const { accepted, fresh, before } = await savedByHand(undefined, undefined, change, { note: "call back" });
+    expect(fresh.backend["4500001"]?.Note).toBe("call back");
+    // Without the --var of the PREPARED run: its default "urgent" is not what was set, so it is not compared.
+    const without = await verify(fresh, accepted, before);
+    const said = without.steps.at(-1)?.failures.join("\n") ?? "";
+    expect(without.passed).toBe(false);
+    expect(said).not.toContain("OData has Note");
+    expect(said).toContain("Note: the PREPARED run set another value: give it the same --var values");
+    // With it: compared, and the save is shown.
+    fresh.odata = [];
+    const res = await verify(fresh, accepted, before, off, { note: "call back" });
+    expect(res.steps.at(-1)?.failures).toEqual([]);
+    expect(res.passed).toBe(true);
+    expect(res.steps.at(-1)?.passed.join("\n")).toContain('saved, as OData reads it now: Note = "call back" (step 10)');
   });
 });

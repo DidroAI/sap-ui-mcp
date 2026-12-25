@@ -228,8 +228,9 @@ and pressing Enter would pass none of the rules above.
 
 SDK scripts can read OData from a Web GUI or Fiori tab
 ([`sap.odata`](../reference/sdk.md#odata), experimental), and so does
-`replay --verify` on Fiori to read a person's save back once its toast is
-gone (the object the page's bindings name). No MCP tool
+the CLI's `replay` on Fiori, to read a person's save back once its toast is
+gone: the object the page's bindings name, when the replay stops before the
+Save and again in `--verify`. No MCP tool
 offers it, `sap_replay` included, and a workflow the server runs may not call it. A request runs
 only when it reads, with writes on or off and on any system: a GET of a SAP
 Gateway service root (`/sap/opu/odata/<namespace>/<service>`, or a V4 root
