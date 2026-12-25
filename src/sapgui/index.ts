@@ -42,7 +42,7 @@ import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debug
 import { masker } from "../core/mask.js";
 import { policyFromEnv, unlistedWriteSystem } from "../core/guard.js";
 import { watchSapGui } from "./person.js";
-import { boxSapGui, maskAsk, type SapGuiMask, screenKey, SHOT_MOVING_REFUSAL } from "./mask.js";
+import { boxSapGui, maskAsk, maskedControls, type SapGuiMask, screenKey, SHOT_MOVING_REFUSAL } from "./mask.js";
 
 const PREFIX = "sapgui:";
 /** How soon after an action returned a read that finds the classic debugger takes the stop as that action's. */
@@ -1525,9 +1525,14 @@ class SapguiDriver implements Driver {
     };
     let before = await read();
     for (let i = 0; i < 2; i++) {
+      // The host says where the fields are right before it takes the picture (host-lib.ps1 Op-Screenshot). A person who
+      // scrolls the screen, drags a splitter or resizes the window in between moves a field away from its box, and no
+      // read says so. A second picture's places, said right after the first picture, must be the first's: the boxes
+      // then hold for it. Without a box to draw, a field that moves shows nothing listed (a scroll adds no field).
       const r = await shot();
+      const next = r.mask && maskedControls(r.mask, m, before.screen).length ? await shot() : r;
       const after = await read();
-      if (after.as === before.as) return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, after.screen);
+      if (after.as === before.as && screenKey(r.mask) === screenKey(next.mask)) return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m, after.screen);
       before = after;
     }
     throw new ActionError(SHOT_MOVING_REFUSAL);

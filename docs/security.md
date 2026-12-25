@@ -297,7 +297,11 @@ gets no box, if the area scrolls and its place fits the window's menu bar,
 toolbars and status bar; otherwise each field is boxed where SAP GUI says.
 With a list, the screen is read before and after the picture (in SAP GUI for
 Windows: its fields, grid rows and tree nodes): when it changed meanwhile, as
-when you scroll a grid, the picture is taken once more.
+when you scroll a grid, the picture is taken once more. In SAP GUI for
+Windows, when the screen has a field to box, a second picture is taken right
+after the first, and where SAP GUI says the fields are must be the same for
+both: a field you move meanwhile (you scroll the screen, drag a splitter,
+resize the window) is not left outside its box.
 There is no screenshot, and the answer says why, when a list is set and
 
 - the session is read by the DIAG method, which knows no positions;

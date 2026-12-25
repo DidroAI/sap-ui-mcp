@@ -46,6 +46,15 @@ export function stillRunning(session: WebGuiSession, locked: boolean | undefined
   return `SAP is still working on the step sent ${seconds(r, now)} s ago (${r.what}), so nothing was done. ${NO_CANCEL} Look again in a moment (sap_look): the screen of that step comes when it ends. To give the step up, the SAP session has to be ended (logged off and on again by whoever logs this session on); unsaved input is then lost.`;
 }
 
+/**
+ * For an answer or a view of a tab whose SAP session has ended: the step sent before that, and that whether SAP ran it
+ * is not known (SAP-246: SAP's page of a session that is gone came while a step's wait ran). "" when none is known.
+ */
+export function sentBeforeEnd(session: WebGuiSession, now = Date.now()): string {
+  const r = running.get(session.page);
+  return r ? ` The step (${r.what}) was sent ${seconds(r, now)} s ago, before the session ended: whether SAP ran it is not known. After the new logon, check whether it took effect before sending it again.` : "";
+}
+
 /** For a view read while that step runs: how long it has been running, and which step it is. "" when none is known. */
 export function runningSince(session: WebGuiSession, now = Date.now()): string {
   const r = running.get(session.page);

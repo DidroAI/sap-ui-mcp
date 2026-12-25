@@ -35,14 +35,14 @@ import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.
 import { assessAction, meantAction, noKeyOrButton, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
-import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
+import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
 import { showChildren, treeNode, walkPath } from "./trees.js";
 import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, closestTo, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
-import { frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
+import { endedText, frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, SessionEnded, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -591,6 +591,13 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       // The step may still be running when the tab answers again: the next action is told so (running.ts).
       if (given) gaveUpOn(session, label, w0);
       throw new SentAnswer(frozenText(label, since, given, requested));
+    }
+    // The session ended while the step was waited for (SAP's page of a session that is gone), after its request had
+    // left: SAP may have run it. Said here, in every look and in the next actions, so that it is checked after the new
+    // logon before it is sent again (review of #349).
+    if (given && session.posts > steps && e instanceof SessionEnded) {
+      gaveUpOn(session, label, w0);
+      throw new SentAnswer(`${endedText(e.said)}${sentBeforeEnd(session)}`);
     }
     // A failure that would say nothing happened ("did not go through", "Nothing was chosen"), while a step request of
     // Web GUI's own left once the action began to act: the page took the input late (it held its script for a while),

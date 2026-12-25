@@ -15,7 +15,7 @@ import { cssId, evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
 import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
-import { endedText, extractEnded, unlessFrozen, type WebGuiSession } from "./session.js";
+import { extractEnded, SessionEnded, unlessFrozen, type WebGuiSession } from "./session.js";
 
 /** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
 const MAX_GRID_ROWS = ROW_CAP;
@@ -122,7 +122,7 @@ export async function checkBeforeAct(session: WebGuiSession): Promise<void> {
     .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string; connection?: string }>(BEFORE_ACT)
     .catch(unlessFrozen({ ended: "", logon: false, screen: false, program: "", title: "", connection: "" }));
   // A session that has ended takes nothing more: said at once, not after a wait.
-  if (before.ended) throw new ActionError(endedText(before.ended));
+  if (before.ended) throw new SessionEnded(before.ended, session);
   // The connection to SAP dropped: no click goes through until the tab is reloaded. Said at once, not after a 10 s timeout.
   const lost = before.connection || (await outerConnectionLost(session));
   if (lost) throw new ActionError(connectionText(lost));
@@ -174,6 +174,31 @@ function outerConnectionLost(session: WebGuiSession): Promise<string> {
 /** The connection message the page shows, in the session's frame or the page around it; "" when none. */
 export async function connectionLost(session: WebGuiSession): Promise<string> {
   return (await lostIn(session.frame)) || (await outerConnectionLost(session));
+}
+
+/** Runs in a frame: `ended` as extractEnded says it, and `text`, what the frame shows as text (at most 160 characters). */
+const PAGE_SHOWS = `(() => {
+  const out = { ended: "", text: "" };
+  try { out.ended = (${extractEnded})(); } catch {}
+  try { out.text = (document.body ? document.body.innerText : "").replace(/\\s+/g, " ").replace(/^ | $/g, "").slice(0, 160); } catch {}
+  return out;
+})()`;
+
+/**
+ * What the page shows where no SAP screen is: the end of the session when the session's frame says so (`ended`), else
+ * its text, or the text of a frame in it ("" for a blank page). A frame that does not answer in 2 s counts as blank.
+ * Only the session's frame says the session ended: the step's wait and the checks before an action read that frame
+ * alone, and the look says what they say (review of #349).
+ */
+export async function pageShows(session: WebGuiSession): Promise<{ ended: string; text: string }> {
+  const none = { ended: "", text: "" };
+  let text = "";
+  for (const f of [session.frame, ...session.frame.childFrames()]) {
+    const s = await Promise.race([f.evaluate<{ ended: string; text: string }>(PAGE_SHOWS).catch(() => none), new Promise<typeof none>((r) => setTimeout(() => r(none), 2000))]);
+    if (s.ended && f === session.frame) return { ended: s.ended, text: s.text };
+    text ||= s.text;
+  }
+  return { ended: "", text };
 }
 
 export const LOGGED_OFF =
