@@ -378,6 +378,35 @@ function listCell(windows: ViewWindow[], c: ViewControl): boolean {
   return windows.some((w) => w.controls.some((x) => x.id === area && x.kind === "list"));
 }
 
+/**
+ * The cells of a classic list's line, written as `id` writes its cell (`usr/lbl[0,4]`), when `id` names a cell the
+ * view does not list (SAP-247, field test 090f: after an f4 left SE38's personal value list open, the agent chose a line
+ * by `usr/lbl[0,4]` and `usr/lbl[1,8]`, where the lines have cells in columns 2 and 35; both runs looked again, then
+ * chose `usr/lbl[2,…]`). The cells of the topmost window's list, at most four; [] when the id names no list cell.
+ * A cell's text goes whole or not at all (its id alone): SAP_MASK_FIELDS hides a learned value only where it stands
+ * whole, so a cut one would let its start out (core/mask.ts).
+ */
+export function lineCells(windows: ViewWindow[], id: string): string[] {
+  const m = /^(.*?)(lbl|chk)\[(\d+),(\d+)\]$/.exec(id.trim());
+  if (!m) return [];
+  const [, prefix = "", , , line = ""] = m;
+  const own = new RegExp(`\\[\\d+,${line}\\]$`);
+  const cells = windows.flatMap((w) => w.controls).filter((c) => own.test(c.id) && listCell(windows, c) && c.id.replace(/[a-z]+\[\d+,\d+\]$/, "").endsWith(prefix.replace(/^\/+/, "")));
+  const top = Math.max(-1, ...cells.map((c) => c.window));
+  return cells
+    .filter((c) => c.window === top)
+    .slice(0, 4)
+    .map((c) => {
+      const cell = /[a-z]+\[\d+,\d+\]$/.exec(c.id)?.[0] ?? "";
+      const text = c.text.trim();
+      return `${prefix}${cell}${text && text.length <= 30 ? ` "${text}"` : ""}`;
+    });
+}
+const lineCellsText = (windows: ViewWindow[], id: string): string => {
+  const cells = lineCells(windows, id);
+  return cells.length ? ` (row ${/,(\d+)\]$/.exec(id.trim())?.[1]} has ${cells.join(", ")})` : "";
+};
+
 /** The answer for a key written as a text that is no key and that no one button of the window in front has. */
 export const noKeyOrButton = (text: string): string =>
   `"${text}" is no key, and no one button of the window in front has that text, so nothing was sent. Press a button by its id ({"do":"press","id":"<id>"}), or send a key by its name (Enter, F8, Shift+F3).`;
@@ -1711,7 +1740,7 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       if (!control) {
         // Typing, ticking and value help fail on their own when the control is not a field (reader.ts checks the control itself).
         if (!acts) return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
-        return commit(`${action.do} on ${quote(id)}, which is not on the screen the server read, so what it does is unknown`);
+        return commit(`${action.do} on ${quote(id)}, which is not on the screen the server read, so what it does is unknown${lineCellsText(windows, id)}`);
       }
       // A line of a classic list by its number: the reader ticks that line's checkbox or puts the cursor on
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.

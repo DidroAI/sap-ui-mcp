@@ -149,6 +149,19 @@ describe("F6: a table's row and column are the ones acted on, and the answer nam
     expect(note).not.toContain("s3cret");
   });
 
+  // PR #352 review: a cell cut at 40 characters let the start of a masked value out (the masker hides a learned value
+  // only where it stands whole). A long cell is left out of the row's tag; the others name the row. Synthetic values.
+  test("a cell longer than 40 characters is left out of the row in the answer, not cut", () => {
+    const items: FakeControl[] = [];
+    const table = new FakeControl({ type: "sap.m.Table", id: "app::Customers--table", isA: ["sap.m.Table", "sap.m.ListBase"], methods: { getItems: () => items } });
+    const cells = [textCell("__id0", "100042"), textCell("__name0", "Becker Berlin Distribution Center Ltd, Berlin-Mitte"), textCell("__city0", "Berlin")];
+    items.push(new FakeControl({ type: "sap.m.ColumnListItem", id: "app::Customers--table-__clone0", isA: ["sap.m.ListItemBase", "sap.m.ColumnListItem"], parent: table, methods: { getCells: () => cells, getType: () => "Navigation" } }));
+    installPage([table, ...items]);
+    const note = String(ui5Control({ handle: "Customers--table-__clone0", op: "click" }).note);
+    expect(note).toContain("(row 0: 100042 | Berlin)");
+    expect(note).not.toContain("Becker");
+  });
+
   test("a click on a table as a whole is refused with the row to name: it would open whatever row is in its middle", () => {
     const { controls } = materialDocuments();
     installPage(controls);

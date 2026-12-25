@@ -403,7 +403,8 @@ Web GUI, the answer to the `f4` names the call that closes it
 (`{"do":"press","id":"btn[12]"}`, `btnCLOSE` in a Web GUI value help), and
 says so when the value help only shows values and takes no row. On Fiori,
 the answer shows the dialog with its Cancel, and one line for the page
-behind it. The server does not close a value help by itself.
+behind it. The server does not close a value help by itself. A cell of a
+list that its row does not have is refused with the row's cells.
 
 On a Web Dynpro dropdown, `f4` is its `combo` without an entry (it lists
 the entries), and `select` with `value` or `key` is its `combo` with that

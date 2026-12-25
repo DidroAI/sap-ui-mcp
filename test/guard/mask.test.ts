@@ -16,7 +16,8 @@ import { Masker, parseMaskFields, resetMasker } from "../../src/core/mask.js";
 import type { Action, Surface } from "../../src/core/types.js";
 import { Ledger } from "../../src/ledger.js";
 import { createServer } from "../../src/server.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { assessAction, lineCells, parseView } from "../../src/webgui/assess.js";
+import { noControlLook } from "../../src/webgui/controls.js";
 import { FakeDiagSap } from "../helpers/diag-record-fakes.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -154,5 +155,44 @@ describe("the masker and the driver", () => {
     expect(m.text("the salary is Save now")).toBe("the salary is [masked] now");
     // assess is not wrapped.
     expect(Object.hasOwn(d, "assess") ? String(d.assess).includes("learnView") : false).toBe(false);
+  });
+});
+
+// PR #352 review: the cells a Web GUI list line has, named in the refusal of a cell it does not have (SAP-247), were cut
+// at 30 characters. The masker hides a learned value only where it stands whole, so the start of a long masked value
+// went out in the refusal, the "No control" answer and the ledger's note, where a look hid it. Synthetic value.
+describe("a list line's cells in an answer: whole or not at all", () => {
+  const NAME = "Becker Berlin Distribution Center Ltd";
+  const SHORT = "Becker GmbH";
+  const VIEW = [
+    "TRANSACTION ZLIST  PROGRAM ZLIST  SCREEN 100  SYSTEM XYZ (100)",
+    'WINDOW wnd[0]  "List"',
+    "wnd[0]/usr  list  6 rows (visible 6)",
+    "wnd[0]/usr/lbl[2,4]  label  0000100042",
+    `wnd[0]/usr/lbl[14,4]  label  ${NAME}`,
+    "wnd[0]/usr/lbl[2,5]  label  0000100043",
+    `wnd[0]/usr/lbl[14,5]  label  ${SHORT}`,
+  ].join("\n");
+  function learned(): Masker {
+    const m = new Masker(parseMaskFields("KNA1-NAME1"));
+    for (const v of [NAME, SHORT]) m.text(['WINDOW wnd[0]  "Display Customer"', `wnd[0]/usr/txtKNA1-NAME1  field  Name = "${v}"  (read-only)`].join("\n"));
+    return m;
+  }
+  test("a look hides both values; the refusal, the No control answer and the ledger's note hold no part of either", () => {
+    const m = learned();
+    expect(m.text(VIEW)).not.toContain("Becker");
+    for (const row of [4, 5]) {
+      const v = assessAction({ do: "select", id: `usr/lbl[0,${row}]` } as Action, VIEW, [], { language: "EN" });
+      // Not vacuous: the refusal names the line's cells.
+      expect(v.reason).toContain(`row ${row} has usr/lbl[2,${row}]`);
+      expect(v.reason).toContain(`usr/lbl[14,${row}]`);
+      const no = noControlLook(`usr/lbl[0,${row}]`, lineCells(parseView(VIEW), `usr/lbl[0,${row}]`)).message;
+      for (const out of [m.text(v.reason), m.text(no), JSON.stringify(m.json({ outcome: "refused", note: v.reason }))]) expect(out).not.toContain("Becker");
+    }
+    // A short text goes whole, so the masker finds it; a long one is not written at all (its id alone).
+    const short = assessAction({ do: "select", id: "usr/lbl[0,5]" } as Action, VIEW, [], { language: "EN" }).reason;
+    expect(short).toContain(`usr/lbl[14,5] "${SHORT}"`);
+    expect(m.text(short)).toContain('usr/lbl[14,5] "[masked]"');
+    expect(assessAction({ do: "select", id: "usr/lbl[0,4]" } as Action, VIEW, [], { language: "EN" }).reason).toContain("usr/lbl[14,4])");
   });
 });
