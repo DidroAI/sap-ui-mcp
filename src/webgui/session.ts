@@ -281,6 +281,13 @@ export interface PageState {
 }
 
 /**
+ * Is a round trip under way? Web GUI locks its page for the whole round trip; its loading sign stands in only where
+ * the page does not say. The sign on an unlocked page is no request: after a fresh logon Web GUI showed it while the
+ * step still waited in its event queue (live 2026-12-25, ECC with Personas), and the answer came before the request.
+ */
+const underWay = (st: Pick<PageState, "busy" | "locked">): boolean => st.locked === true || (st.locked === undefined && st.busy);
+
+/**
  * Runs in the page: Web GUI's loading sign (BUSY) is shown, its lock
  * (`oLS.bLocked()`, undefined when this Web GUI does not say), and its event
  * queue. One round trip for what the waits look at on every poll. "Shown" is
@@ -601,7 +608,7 @@ export class WebGuiSession {
         break;
       }
       const st = await this.state();
-      if (st.busy || st.locked === true) {
+      if (underWay(st)) {
         sent = true;
         break;
       }
@@ -671,12 +678,12 @@ export class WebGuiSession {
       sent = this.traffic.posts > before || others();
       if (!sent && !requirePost) {
         const st = await this.state();
-        sent = this.traffic.inflight > 0 || st.busy || st.locked === true;
+        sent = this.traffic.inflight > 0 || underWay(st);
       }
     }
     if (!sent && requirePost) {
       const st = await this.state();
-      sent = this.traffic.posts > before || others() || this.traffic.inflight > 0 || st.busy || st.locked === true;
+      sent = this.traffic.posts > before || others() || this.traffic.inflight > 0 || underWay(st);
     }
     if (!sent) return false;
     await this.waitIdle(this.quietMs, false, 0, "answer");
