@@ -12,7 +12,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { deadView } from "../../src/core/stuck.js";
 import { stillWorking } from "../../src/record/screen.js";
-import { STILL_WORKING, webguiView } from "../../src/webgui/index.js";
+import { refuseIfEnded, STILL_WORKING, webguiView } from "../../src/webgui/index.js";
 import { act } from "../../src/webgui/reader.js";
 import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "../helpers/shared-chrome.js";
@@ -45,7 +45,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
     window.stuck = true;
     window.posted++;
     fetch('/sap/bc/gui/sap/its/webgui/post', { method: 'POST', body: JSON.stringify([{ post: 'vkey/0/ses[0]' }]) });
-    if (window.answer !== undefined) setTimeout(function () { document.body.innerHTML = window.answer; }, 100);
+    if (window.answer !== undefined) setTimeout(function () { document.body.innerHTML = window.answer; }, window.answerAfter || 100);
   });
 </script>
 </body></html>`;
@@ -56,14 +56,18 @@ describe.skipIf(!exe)("a Web GUI page that holds no SAP screen while its lock st
     await Promise.all(contexts.map((c) => c.close()));
   });
 
-  /** The page, its session with short waits, and what its Enter leaves on the page (undefined: the screen stays). */
-  async function open(answer?: string): Promise<{ page: Page; session: WebGuiSession }> {
+  /**
+   * The page, its session with short waits, and what its Enter leaves on the page (undefined: the screen stays), `after`
+   * ms after Enter. The step's request is answered with SAP's 400 page, or `ok`: answered 200 (the step reached SAP).
+   */
+  async function open(answer?: string, { after = 100, ok = false } = {}): Promise<{ page: Page; session: WebGuiSession }> {
     const context = await (await sharedChrome()).newContext();
     contexts.push(context);
     const page = await context.newPage();
-    await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 400, contentType: "text/html", body: TIMED_OUT }) : r.fulfill({ contentType: "text/html", body: PAGE })));
+    const step = ok ? { status: 200, contentType: "text/plain", body: "" } : { status: 400, contentType: "text/html", body: TIMED_OUT };
+    await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill(step) : r.fulfill({ contentType: "text/html", body: PAGE })));
     await page.goto(URL_);
-    if (answer !== undefined) await page.evaluate((a) => ((window as unknown as { answer: string }).answer = a), answer);
+    if (answer !== undefined) await page.evaluate(([a, ms]) => Object.assign(window, { answer: a, answerAfter: ms }), [answer, after] as const);
     return { page, session: fastWebGuiSession(new WebGuiSession(page.mainFrame())) };
   }
   const failed = (p: Promise<unknown>) => p.then(
@@ -83,6 +87,50 @@ describe.skipIf(!exe)("a Web GUI page that holds no SAP screen while its lock st
     expect(await webguiView(session, { compact: true })).toContain('NOTE The SAP session in this tab has ended: the page says "400 Session Timed Out or Not Found');
     expect(await failed(act(session, { do: "key", key: "Enter" }))).toContain("has ended");
     expect(await page.evaluate(() => (window as unknown as { posted: number }).posted)).toBe(1);
+  }, 20_000);
+
+  // Review of #349: the step's request reached SAP (answered 200), then the page became SAP's 400 page while the step's
+  // wait ran. The step may have run (a Save): the answer, every look and the next action say it was sent, and that it is
+  // to be checked after the new logon before it is sent again.
+  test("the session ends while a step that reached SAP is waited for: the answer, a look and the next action say the step was sent", async () => {
+    const { page, session } = await open(TIMED_OUT, { after: 600, ok: true });
+    const said = await failed(act(session, { do: "key", key: "Enter", timeout: 6 }));
+    expect(said).toStartWith('The SAP session in this tab has ended: the page says "400 Session Timed Out or Not Found');
+    const sent = /The step \(key Enter\) was sent \d+ s ago, before the session ended: whether SAP ran it is not known\. After the new logon, check whether it took effect before sending it again\./;
+    expect(said).toMatch(sent);
+    expect(await webguiView(session, { compact: true })).toMatch(sent);
+    expect(await webguiView(session, { compact: false })).toMatch(sent);
+    const next = await failed(act(session, { do: "key", key: "Enter" }));
+    expect(next).toContain("has ended");
+    expect(next).toMatch(sent);
+    // The check before an action is judged (WebGuiDriver.assess) says the same.
+    expect(await failed(refuseIfEnded(session))).toMatch(sent);
+    expect(await page.evaluate(() => (window as unknown as { posted: number }).posted)).toBe(1);
+  }, 20_000);
+
+  test("the session ends before the step's request leaves: nothing was sent, and the answer says no step", async () => {
+    const { page, session } = await open(TIMED_OUT);
+    await page.evaluate(() => (document.body.innerHTML = "<h1>400 Session Timed Out or Not Found</h1><p>Session no longer exists</p>"));
+    const said = await failed(act(session, { do: "key", key: "Enter" }));
+    expect(said).toStartWith("The SAP session in this tab has ended");
+    expect(said).not.toContain("was sent");
+    expect(await webguiView(session, { compact: true })).not.toContain("was sent");
+    expect(await page.evaluate(() => (window as unknown as { posted: number }).posted)).toBe(0);
+  }, 20_000);
+
+  // Review of #349: SAP's 400 page in a frame inside the page while the session's frame keeps the lock and holds no
+  // screen. The step's wait and the checks before an action read the session's frame only; the look reads it the same
+  // way, so all of them say SAP is still working, and the look quotes what the page shows.
+  test("SAP's 400 page in a frame inside the page: the look and the actions say the same", async () => {
+    const frame = `<iframe srcdoc="${TIMED_OUT.replace(/"/g, "&quot;")}"></iframe>`;
+    const { session } = await open(frame);
+    expect(await failed(act(session, { do: "key", key: "Enter", timeout: 1 }))).toContain("SAP was still working after 1 s");
+    const view = await webguiView(session, { compact: false });
+    expect(view).not.toContain("has ended");
+    expect(view).toContain('no SAP screen is on the page, only: "400 Session Timed Out or Not Found Session no longer exists');
+    expect(stillWorking(view)).toBe(true);
+    expect(await failed(act(session, { do: "key", key: "Enter" }))).toStartWith("SAP is still working on the step sent");
+    expect(await failed(refuseIfEnded(session))).toBe("");
   }, 20_000);
 
   test("a blank page: the look says no SAP screen is on it and what to do, and still counts as SAP working", async () => {

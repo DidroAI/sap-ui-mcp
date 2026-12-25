@@ -13,6 +13,7 @@ import { isWebguiUrl } from "../browser/classify.js";
 import { keepFocused, within } from "../browser/tab.js";
 import { answerWithin, frozenAt, MIN_ANSWER_MS, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { macKey, macPage } from "./keys.js";
+import { sentBeforeEnd } from "./running.js";
 
 /**
  * Web GUI shows a "Loading data ..." message bar (#progressText, lsdata state
@@ -210,6 +211,16 @@ export function extractEnded(): string {
 /** The answer when the session has ended, with what the page says. */
 export function endedText(said: string): string {
   return `The SAP session in this tab has ended: the page says "${said}". Nothing more can be done in it: the user has to log on again (this server never logs on), then call sap_sessions.`;
+}
+
+/** The session has ended: what the page says (`said`), and the step sent before, when one is known (running.ts). */
+export class SessionEnded extends ActionError {
+  constructor(
+    readonly said: string,
+    session: WebGuiSession,
+  ) {
+    super(`${endedText(said)}${sentBeforeEnd(session)}`);
+  }
 }
 
 // The tab that does not answer (SAP-235) is the browser's, for every surface: browser/frozen.ts.
@@ -807,7 +818,7 @@ export class WebGuiSession {
       if (Date.now() - checked > 1000) {
         checked = Date.now();
         const gone = await this.ended();
-        if (gone) throw new ActionError(endedText(gone));
+        if (gone) throw new SessionEnded(gone, this);
       }
       const quiet = this.traffic.inflight === 0 && Date.now() - this.traffic.lastChange >= quietMs;
       if (!quiet && this.traffic.inflight > 0 && Date.now() - this.traffic.lastChange >= this.staleMs && (await this.lingering())) {
@@ -900,7 +911,7 @@ export class WebGuiSession {
       }
       if (busy) {
         const gone = await this.ended();
-        if (gone) throw new ActionError(endedText(gone));
+        if (gone) throw new SessionEnded(gone, this);
         throw new ActionError(
           "SAP is still working on the step before this one, so nothing was done. Look at the screen again in a moment (sap_look). If it stays like this, the page has lost its connection to SAP: ask the user to reload the tab.",
         );

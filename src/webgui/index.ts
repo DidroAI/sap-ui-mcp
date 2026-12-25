@@ -20,9 +20,9 @@ import { PersonWatch } from "./observe.js";
 import { extractFacts, focusedControl, type PageFacts } from "./page.js";
 import { evalLs } from "./controls.js";
 import { act, assess, look, view } from "./reader.js";
-import { runningSince } from "./running.js";
+import { runningSince, sentBeforeEnd } from "./running.js";
 import { cookieIdentity, lookRead, pageShows } from "./screen.js";
-import { endedText, fromWebGui, frozenAt, tabAnswers, WebGuiSession } from "./session.js";
+import { endedText, fromWebGui, frozenAt, SessionEnded, tabAnswers, WebGuiSession } from "./session.js";
 import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
 
 type Env = Record<string, string | undefined>;
@@ -152,9 +152,15 @@ const NO_SCREEN_NEXT = "Look once more in a minute; if there is still no screen,
 /** A view with a screen on it: a window, or the page's own message that the connection dropped (which says what to do). */
 const HAS_SCREEN = /^(?:WINDOW |NOTE Web GUI shows )/m;
 
-/** The view of a tab whose SAP session has ended. */
-export function endedView(said: string): string {
-  return ["TRANSACTION   PROGRAM   SCREEN ", `WINDOW wnd[0]  "${said.slice(0, 60).replace(/"/g, "'")}"`, `NOTE ${endedText(said)}`].join("\n");
+/** Before an action is judged: refused when the SAP session in the tab has ended (with the step sent before, if any). */
+export async function refuseIfEnded(session: WebGuiSession): Promise<void> {
+  const gone = await session.ended();
+  if (gone) throw new SessionEnded(gone, session);
+}
+
+/** The view of a tab whose SAP session has ended; `sent`: the step sent before, when one is known (running.ts). */
+export function endedView(said: string, sent = ""): string {
+  return ["TRANSACTION   PROGRAM   SCREEN ", `WINDOW wnd[0]  "${said.slice(0, 60).replace(/"/g, "'")}"`, `NOTE ${endedText(said)}${sent}`].join("\n");
 }
 
 /**
@@ -168,17 +174,17 @@ export async function webguiView(session: WebGuiSession, options: LookOptions): 
   if (!options.id) {
     // The whole screen: the end of the session, the screen and the lock come from one read of the page.
     const r = await lookRead(session, true);
-    if (r.ended) return endedView(r.ended);
+    if (r.ended) return endedView(r.ended, sentBeforeEnd(session));
     // Locked with no screen on the page: what the page shows in its place (SAP's page of a session that is gone, an
     // error page, nothing) is said, not a screen from before the step that will change.
     const shows = r.locked === true && !HAS_SCREEN.test(r.text) ? await pageShows(session) : undefined;
-    if (shows?.ended) return endedView(shows.ended);
+    if (shows?.ended) return endedView(shows.ended, sentBeforeEnd(session));
     const text = options.compact ? compact(r.text, { identity: session.identity, shown: session.shown }) : r.text;
     if (shows) return `${text}\n${noScreenNote(shows.text)}${runningSince(session)} ${NO_SCREEN_NEXT}`;
     return r.locked === true ? `${text}\n${STILL_WORKING}${runningSince(session)}` : text;
   }
   const gone = await session.ended();
-  if (gone) return endedView(gone);
+  if (gone) return endedView(gone, sentBeforeEnd(session));
   const text = await view(session, options);
   if ((await session.locked()) === true) return `${text}\n${STILL_WORKING}${runningSince(session)}`;
   return text;
@@ -289,8 +295,7 @@ class WebGuiDriver implements Driver {
 
   async assess(action: Action): Promise<Assessment> {
     await sessionOf(this.frame).answering();
-    const gone = await sessionOf(this.frame).ended();
-    if (gone) throw new ActionError(endedText(gone));
+    await refuseIfEnded(sessionOf(this.frame));
     if (action.do === "open") {
       const { app } = this.wdaApp(action);
       return { risk: "navigate", reason: `open the Web Dynpro application ${app} at its first screen, in a new tab` };
