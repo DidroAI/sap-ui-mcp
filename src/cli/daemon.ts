@@ -20,6 +20,12 @@
  * mouse for scripting and DIAG), take turns in the order they came. A call
  * that names no session waits for the calls before it: a use or a new session
  * among them moves the active session.
+ *
+ * SAP_CLI_AGENT names an agent (SAP-244): it has an active session and list
+ * numbers of its own (Registry `target` with the agent), so its bare calls wait
+ * only for its own, its calls are placed in an order of their own (one waiting
+ * holds none of another agent's), and a recording it starts holds only its
+ * actions.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -33,7 +39,8 @@ import { waitedLine } from "../core/queue.js";
 import { messageOf, type SessionInfo, type Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
-import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
+import { AGENT_META, createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
+import { namesNoSession } from "../core/registry.js";
 import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../ledger.js";
@@ -75,11 +82,18 @@ export function daemonAddress(env: Env, cwd: string, platform: NodeJS.Platform =
 
 /** What a CLI call sends: one line of JSON. */
 export type Request =
-  | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown> }
+  /** `agent`: SAP_CLI_AGENT, the agent whose active session a call that names none works in. */
+  | { token: string; op: "call"; settings: Record<string, string>; tool: string; args: Record<string, unknown>; agent?: string }
   | { token: string; op: "status" }
   | { token: string; op: "stop" }
   /** `pick`: the full view, masked, and the id of the control with the cursor (Driver `focused`). A read. */
-  | { token: string; op: "pick"; settings: Record<string, string>; session?: string };
+  | { token: string; op: "pick"; settings: Record<string, string>; session?: string; agent?: string };
+
+/** An agent's name (SAP_CLI_AGENT). */
+export const AGENT_NAME = /^[A-Za-z0-9._-]{1,40}$/;
+
+/** DaemonStatus `features`: the daemon takes a request's `agent`. One from before drops it, and the call runs in the shared active session. */
+export const AGENT_FEATURE = "agent";
 
 /** What the daemon answers: one line of JSON. */
 export type Response =
@@ -92,6 +106,8 @@ export type Response =
 export interface DaemonStatus {
   pid: number;
   version: string;
+  /** What this daemon knows that an older one, still running after an upgrade, does not: "agent" (SAP_CLI_AGENT). */
+  features?: string[];
   cwd: string;
   startedAt: string;
   lastCallAt: string;
@@ -106,6 +122,8 @@ const IN_SESSION = new Set(["sap_look", "sap_act", "sap_screenshot", "sap_use", 
 const RECORD_IN_SESSION = new Set(["start", "watch", "assert", "capture", "history"]);
 /** sap_record's ops that start or change the recording that is on. */
 const RECORDING_OPS = new Set(["start", "watch", "stop", "note", "undo", "variable", "assert", "capture"]);
+/** The tools that act in their session: while another caller's recording is on there, refused. */
+const ACTS = new Set(["sap_act", "sap_replay", "sap_workflow_run"]);
 /** The lane every SAP GUI session shares. */
 const DESKTOP = "sapgui";
 
@@ -175,6 +193,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     // sap-ui-automation record and replay call sap_record and sap_replay; no model reads this tools/list.
     recordTools: true,
     mask: masked,
+    // SAP_CLI_AGENT: each agent's use, new sessions and list are its own.
+    agents: true,
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
   if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);
@@ -185,8 +205,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const startedAt = new Date();
   let lastCallAt = startedAt;
   let calls = 0;
-  /** The calls under way: close() waits for them. */
-  const inFlight = new Set<Promise<unknown>>();
+  /** The calls under way, and the agent of each: close() waits for them. */
+  const inFlight = new Map<Promise<unknown>, string | undefined>();
   let idle: ReturnType<typeof setTimeout> | undefined;
   let closing: Promise<void> | undefined;
   let markClosed!: () => void;
@@ -195,11 +215,27 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
 
   /** The session the recording that is on records: stop, note... take their turn there. */
   let recording: string | undefined;
-  recorder.onChange((n) => (recording = n.state === "on" ? n.session : undefined));
+  /** Who started it through this daemon: an agent, or "" for a call without SAP_CLI_AGENT; undefined: none, or the side panel. */
+  let recordedBy: string | undefined;
+  recorder.onChange((n) => {
+    recording = n.state === "on" ? n.session : undefined;
+    if (n.state !== "on") recordedBy = undefined;
+  });
+  const who = (by: string) => (by ? `agent "${by}"` : "a command without SAP_CLI_AGENT");
+  /** Why a call may not run while another caller's recording is on: it would put its action in it, or change it. */
+  function notYours(tool: string, args: Record<string, unknown>, info: SessionInfo | undefined, agent: string | undefined): string | undefined {
+    if (recordedBy === undefined || recordedBy === (agent ?? "")) return undefined;
+    if (tool === "sap_record" && RECORDING_OPS.has(String(args.op ?? "")) && args.accept === undefined)
+      return `Not run: the recording that is on was started by ${who(recordedBy)}: only its commands add to it or stop it.`;
+    if (ACTS.has(tool) && info?.id === recording)
+      return `Not run: session ${recording} is being recorded by ${who(recordedBy)}, and a recording holds only the actions of whoever started it. Act in another session, or after that recording stops.`;
+    return undefined;
+  }
 
   const status = (): DaemonStatus => ({
     pid: process.pid,
     version: SERVER_VERSION,
+    features: [AGENT_FEATURE],
     cwd: o.cwd,
     startedAt: startedAt.toISOString(),
     lastCallAt: lastCallAt.toISOString(),
@@ -245,9 +281,9 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const inSession = (tool: string, args: Record<string, unknown>) =>
     IN_SESSION.has(tool) || (tool === "sap_record" && RECORD_IN_SESSION.has(String(args.op ?? "")) && args.accept === undefined);
 
-  /** The session a call works in, found before it runs; undefined for a call that works in none. */
-  async function sessionOf(tool: string, args: Record<string, unknown>): Promise<SessionInfo | undefined> {
-    if (inSession(tool, args)) return registry.target(typeof args.session === "string" ? args.session : undefined);
+  /** The session a call works in, found before it runs; undefined for a call that works in none. `agent`: whose active session and list. */
+  async function sessionOf(tool: string, args: Record<string, unknown>, agent: string | undefined): Promise<SessionInfo | undefined> {
+    if (inSession(tool, args)) return registry.target(typeof args.session === "string" ? args.session : undefined, agent);
     // stop, note...: the recording's session, after the calls already there.
     if (tool === "sap_record" && recording && RECORDING_OPS.has(String(args.op ?? ""))) return registry.resolve(recording);
     return undefined;
@@ -267,21 +303,50 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     }
   }
 
-  /** The last call's placing: each call finds its session after the call before it found its own. */
-  let placing: Promise<unknown> = Promise.resolve();
+  /**
+   * Each caller's last placing, by agent ("" for the calls without SAP_CLI_AGENT): a call finds its session after the
+   * caller's call before it found its own. One caller's call waiting there holds none of another's.
+   */
+  const placings = new Map<string, Promise<unknown>>();
+  function place<T>(agent: string | undefined, f: () => Promise<T>): Promise<T> {
+    const key = agent ?? "";
+    const placed = (placings.get(key) ?? Promise.resolve()).then(f);
+    const tail = placed.catch(() => {});
+    placings.set(key, tail);
+    void tail.then(() => {
+      if (placings.get(key) === tail) placings.delete(key);
+    });
+    return placed;
+  }
 
-  /** One call: its session found in the order the calls came, then its turn in that session's lane. `before`: the calls under way when it came. */
-  async function callIn(tool: string, given: Record<string, unknown>, before: Promise<unknown>[]): Promise<CallToolResult> {
+  /**
+   * The calls under way a call that does not pin its session waits for: an agent's bare call, only its own (nothing
+   * else moves its active session); any other, all of them.
+   */
+  function before(ref: unknown, agent: string | undefined): Promise<unknown>[] {
+    const own = agent !== undefined && (typeof ref !== "string" || namesNoSession(ref));
+    return [...inFlight].filter(([, by]) => !own || by === agent).map(([job]) => job);
+  }
+
+  /** One call: its session found in the order the calls came, then its turn in that session's lane. `earlier`: the calls under way it waits for. */
+  async function callIn(tool: string, given: Record<string, unknown>, earlier: Promise<unknown>[], agent: string | undefined): Promise<CallToolResult> {
     const args = { ...given };
-    const placed = placing.then(async () => {
+    const placed = place(agent, async () => {
       // A call that does not pin its session finds it once the calls before it have ended, as one queue did.
-      if (inSession(tool, args) && !pinned(args)) await Promise.allSettled(before);
-      const info = await sessionOf(tool, args);
+      if (inSession(tool, args) && !pinned(args)) await Promise.allSettled(earlier);
+      const info = await sessionOf(tool, args, agent);
       // The session as found now: it does not move while the call waits for its turn.
       if (info && inSession(tool, args)) args.session = info.id;
-      return { result: inLane(info, () => client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS }) as Promise<CallToolResult>, withLine) };
+      const run = async () => {
+        // Judged at its turn: a recording started by a call before it on the session is on by then.
+        const no = notYours(tool, args, info, agent);
+        if (no) throw new Error(no);
+        const r = (await client.callTool({ name: tool, arguments: args, ...(agent !== undefined ? { _meta: { [AGENT_META]: agent } } : {}) }, undefined, { timeout: CALL_TIMEOUT_MS })) as CallToolResult;
+        if (tool === "sap_record" && (args.op === "start" || args.op === "watch") && !r.isError && recording !== undefined) recordedBy = agent ?? "";
+        return r;
+      };
+      return { result: inLane(info, run, withLine) };
     });
-    placing = placed.catch(() => {});
     try {
       const { result } = await placed;
       return await result;
@@ -301,10 +366,10 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
    * `pick`: the session's full view, masked, and the id of the control with the cursor (Driver `focused`). A read, placed
    * as a look is: its session found in the order the calls came, then its turn in that session's lane.
    */
-  async function pickIn(ref: string | undefined, before: Promise<unknown>[]): Promise<Response> {
-    const placed = placing.then(async () => {
-      if (!pinned(ref === undefined ? {} : { session: ref })) await Promise.allSettled(before);
-      const info = await registry.target(ref);
+  async function pickIn(ref: string | undefined, earlier: Promise<unknown>[], agent: string | undefined): Promise<Response> {
+    const placed = place(agent, async () => {
+      if (!pinned(ref === undefined ? {} : { session: ref })) await Promise.allSettled(earlier);
+      const info = await registry.target(ref, agent);
       const read = inLane(info, async () => {
         const { driver } = await registry.session(info.id);
         const view = await driver.look({ compact: false });
@@ -313,7 +378,6 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       });
       return { read };
     });
-    placing = placed.catch(() => {});
     try {
       const { read } = await placed;
       return { ok: true, pick: await read };
@@ -333,6 +397,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     }
     if (req.op !== "call" && req.op !== "pick") return { ok: false, code: "bad-request", error: "Unknown request." };
     if (req.op === "call" && typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
+    const agent = req.agent;
+    if (agent !== undefined && (typeof agent !== "string" || !AGENT_NAME.test(agent))) return { ok: false, code: "bad-request", error: "SAP_CLI_AGENT names an agent: letters, digits, '.', '_' or '-', up to 40." };
     // The settings a call was made under must be the daemon's, exactly.
     //
     // The daemon's guard (SAP_WRITE, the system and transaction lists, the
@@ -356,8 +422,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     calls++;
     lastCallAt = new Date();
     if (req.op === "pick") {
-      const job = pickIn(req.session, [...inFlight]);
-      inFlight.add(job);
+      const job = pickIn(req.session, before(req.session, agent), agent);
+      inFlight.set(job, agent);
       try {
         return await job;
       } finally {
@@ -365,8 +431,9 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
         lastCallAt = new Date();
       }
     }
-    const job = callIn(req.tool, req.args ?? {}, [...inFlight]);
-    inFlight.add(job);
+    const args = req.args ?? {};
+    const job = callIn(req.tool, args, before(args.session, agent), agent);
+    inFlight.set(job, agent);
     try {
       return { ok: true, result: await job };
     } finally {
@@ -446,7 +513,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       await new Promise<void>((r) => net.close(() => r()));
       for (const s of sockets) s.destroy();
       // The calls still running end first: their answers are lost, but SAP is not left halfway.
-      await Promise.allSettled([...inFlight]);
+      await Promise.allSettled([...inFlight.keys()]);
       // A recording still on is saved as it is, marked incomplete.
       await recorder.close().catch(() => {});
       await client.close().catch(() => {});

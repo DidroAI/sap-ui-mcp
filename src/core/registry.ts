@@ -82,6 +82,12 @@ export interface Attached {
   info: SessionInfo;
 }
 
+/** What an agent of the CLI daemon has of its own (SAP_CLI_AGENT, cli/daemon.ts): its active session, its list's ids in order. */
+interface Own {
+  active?: string;
+  listed?: string[];
+}
+
 /** @experimental */
 export class Registry {
   private drivers = new Map<string, Driver>();
@@ -100,7 +106,38 @@ export class Registry {
   /** The surface of every session id seen since the server started: a session that closed is still known by it. */
   /** Session id (lower case) to its reader, as readerOf names it. */
   private surfaces_ = new Map<string, string>();
+  /** The active session of the calls that name no agent: the MCP server's, and the CLI's without SAP_CLI_AGENT. */
   active: string | undefined;
+  /** Each CLI agent's own (SAP_CLI_AGENT): passed in by name, never read from the call's context. */
+  private own = new Map<string, Own>();
+
+  /**
+   * The active session of `agent`, or the shared one. An agent without one takes the shared one as its own the first
+   * time it needs one: from then on, only its own use and new sessions move it.
+   */
+  activeOf(agent?: string): string | undefined {
+    if (agent === undefined) return this.active;
+    const o = this.ownOf(agent);
+    if (o.active === undefined && this.active !== undefined) o.active = this.active;
+    return o.active;
+  }
+
+  /** Makes `id` the active session of `agent`, or the shared one. */
+  use(id: string, agent?: string): void {
+    if (agent === undefined) this.active = id;
+    else this.ownOf(agent).active = id;
+  }
+
+  /** The sessions an agent's list showed, in order: its list numbers name them until its next list. */
+  listed(sessions: SessionInfo[], agent?: string): void {
+    if (agent !== undefined) this.ownOf(agent).listed = sessions.map((s) => s.id);
+  }
+
+  private ownOf(agent: string): Own {
+    let o = this.own.get(agent);
+    if (!o) this.own.set(agent, (o = {}));
+    return o;
+  }
 
   constructor(
     readonly surfaces: Surface[],
@@ -170,47 +207,54 @@ export class Registry {
       }
     // The active session moves only when it is gone, never because its surface failed once: the next action
     // without a session named would run in another session, maybe on another system.
+    const gone = (id: string) => !unread.has(this.surfaces_.get(id.toLowerCase()) ?? "") && !sessions.some((s) => s.id === id);
     const activeUnread = !!this.active && unread.has(this.surfaces_.get(this.active.toLowerCase()) ?? "");
     if (!activeUnread && (!this.active || !sessions.some((s) => s.id === this.active))) this.active = sessions[0]?.id;
+    // An agent's session that is gone goes too: the agent is back on the shared one.
+    for (const o of this.own.values()) if (o.active && gone(o.active)) delete o.active;
     return discovery;
   }
 
   /**
    * Find a session by a list number from sap_sessions, its id, where it lives,
    * a surface name ("fiori": the active session if it is one, else the first),
-   * or a loose reference ("ABA", "VA03", part of a title).
+   * or a loose reference ("ABA", "VA03", part of a title). `agent`: a CLI agent's active session and list numbers.
    */
-  resolve(ref: string): SessionInfo | undefined {
-    if (namesNoSession(ref)) return this.last.find((s) => s.id === this.active);
+  resolve(ref: string, agent?: string): SessionInfo | undefined {
+    if (namesNoSession(ref)) return this.last.find((s) => s.id === this.activeOf(agent));
     const r = ref.trim().toLowerCase();
     const n = /^\d+$/.test(r) ? Number(r) : undefined;
+    // An agent's numbers are those of the list it was shown, whatever another agent listed since.
+    const listed = agent === undefined ? undefined : this.own.get(agent)?.listed;
+    if (n !== undefined && listed) return this.last.find((s) => s.id === listed[n - 1]);
     if (n !== undefined && this.last[n - 1]) return this.last[n - 1];
     const exact = this.last.find((s) => s.id.toLowerCase() === r);
     if (exact) return exact;
     if (n !== undefined || this.surfaces_.has(r) || /^(?:chrome|sapgui|webgui|webdynpro|fiori):/.test(r)) return undefined;
     if (SURFACE_NAMES.includes(r)) {
       const of = this.last.filter((s) => s.surface === r);
-      return of.find((s) => s.id === this.active) ?? of[0];
+      return of.find((s) => s.id === this.activeOf(agent)) ?? of[0];
     }
     const location = this.last.find((s) => s.where.toLowerCase() === r);
     if (location) return location;
     const hits = this.last.filter((s) => [s.system, s.transaction, s.title, s.where].some((x) => x?.toLowerCase().includes(r)));
     if (hits.length <= 1) return hits[0];
     // Several fit: the active one if it is among them, else the agent names one; never the first by chance.
-    const active = hits.find((s) => s.id === this.active);
+    const active = hits.find((s) => s.id === this.activeOf(agent));
     if (active) return active;
-    throw new AmbiguousRef(ref, hits.map((s) => `${this.last.indexOf(s) + 1}. ${s.id} (${[s.system && (s.client ? `${s.system}/${s.client}` : s.system), s.transaction, s.title].filter(Boolean).join(", ")})`));
+    const number = (s: SessionInfo) => (listed ? listed.indexOf(s.id) : this.last.indexOf(s)) + 1;
+    throw new AmbiguousRef(ref, hits.map((s) => `${number(s) ? `${number(s)}. ` : ""}${s.id} (${[s.system && (s.client ? `${s.system}/${s.client}` : s.system), s.transaction, s.title].filter(Boolean).join(", ")})`));
   }
 
-  private find(ref: string | undefined): SessionInfo | undefined {
-    return ref !== undefined && !namesNoSession(ref) ? this.resolve(ref) : this.last.find((s) => s.id === this.active);
+  private find(ref: string | undefined, agent?: string): SessionInfo | undefined {
+    return ref !== undefined && !namesNoSession(ref) ? this.resolve(ref, agent) : this.last.find((s) => s.id === this.activeOf(agent));
   }
 
-  /** Resolve once before queuing so an alias or list number cannot move while the call waits. */
-  async target(ref?: string): Promise<SessionInfo> {
-    if (!this.find(ref)) await this.discover();
-    const info = this.find(ref);
-    if (!info) throw this.notFound(ref !== undefined && namesNoSession(ref) ? undefined : ref);
+  /** Resolve once before queuing so an alias or list number cannot move while the call waits. `agent`: as in `resolve`. */
+  async target(ref?: string, agent?: string): Promise<SessionInfo> {
+    if (!this.find(ref, agent)) await this.discover();
+    const info = this.find(ref, agent);
+    if (!info) throw this.notFound(ref !== undefined && namesNoSession(ref) ? undefined : ref, agent);
     return info;
   }
 
@@ -222,10 +266,11 @@ export class Registry {
     await d?.close().catch(() => {});
   }
 
-  private notFound(ref: string | undefined): Error {
+  private notFound(ref: string | undefined, agent?: string): Error {
     const why = this.lastErrors.length ? ` Discovery failed: ${this.lastErrors.join(" | ")}` : "";
     if (ref !== undefined) return new Error(`No open SAP session matches "${ref}". Call sap_sessions to list them.${why}`);
-    if (this.active && this.last.length) return new Error(`The active session ${this.active} could not be read now; no other session is used in its place. Try again, or name a session (sap_sessions lists them).${why}`);
+    const active = this.activeOf(agent);
+    if (active && this.last.length) return new Error(`The active session ${active} could not be read now; no other session is used in its place. Try again, or name a session (sap_sessions lists them).${why}`);
     if (why) return new Error(`No open SAP session found.${why}`);
     if (this.lastHint) return new Error(`No open SAP session found. ${this.lastHint}`);
     return new Error("No open SAP session found. Open SAP GUI, or a Web GUI or Fiori tab in Chrome (see sap_sessions for how the server finds them).");

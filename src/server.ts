@@ -288,7 +288,16 @@ export interface ServerOptions {
    * of this process's environment, which then also masks the ledger, recordings, traces and reports.
    */
   mask?: Masker;
+  /**
+   * The CLI's daemon: a call's `_meta` may name its agent (SAP_CLI_AGENT, AGENT_META). The daemon finds each agent
+   * call's session itself (Registry `target` with the agent) and sends its id; here the agent's use, new sessions and
+   * list move and mark its own active session. Off: `_meta` names no agent.
+   */
+  agents?: boolean;
 }
+
+/** The `_meta` key of a call's agent (ServerOptions `agents`). */
+export const AGENT_META = "sap-ui-automation/agent";
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
 export interface SystemsAccess {
@@ -371,8 +380,13 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
 }
 
 /** @experimental */
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, clock = Date.now, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, clock = Date.now, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env), agents = false }: ServerOptions) {
   setMasker(masked);
+  /** The agent a call names (ServerOptions `agents`); undefined: the shared active session. */
+  const agentOf = (extra: { _meta?: Record<string, unknown> | undefined } | undefined): string | undefined => {
+    const name = agents ? extra?._meta?.[AGENT_META] : undefined;
+    return typeof name === "string" ? name : undefined;
+  };
   ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   /** Each session's facts as the last call read them (attach): the write setting the mode line says is the session's (SAP_WRITE_SYSTEMS). */
@@ -609,11 +623,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       ...(structured ? { outputSchema: sessionsOutput } : {}),
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    () =>
+    (_args, extra) =>
       answer(async () => {
         const found = await registry.discover();
         const { sessions, errors, hint } = found;
-        const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active, policy));
+        // A CLI agent's list: its own active session marked, and its numbers kept until its next list.
+        const agent = agentOf(extra);
+        registry.listed(sessions, agent);
+        const active = registry.activeOf(agent);
+        const lines = sessions.map((s, i) => sessionLine(s, i, s.id === active, policy));
         // Extension mode: tabs another copy of this server holds (another chat or agent panel) are not listed.
         const elsewhere = systems?.elsewhere?.(sessions.length > 0);
         if (!sessions.length) lines.push(systems ? `No SAP session found. ${elsewhere ? `${elsewhere} ` : ""}${await systemsHint()}` : hint ? `No SAP session found. ${hint}` : "No SAP session found.");
@@ -622,7 +640,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (sessions.length && elsewhere) lines.push(elsewhere);
         lines.push(...hiddenLines(found));
         for (const e of errors) lines.push(`(${e})`);
-        return withData(text(lines.join("\n")), data(() => sessionsData(sessions, registry.active)));
+        return withData(text(lines.join("\n")), data(() => sessionsData(sessions, active)));
       }).then(settingNotice),
   );
 
@@ -732,12 +750,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    ({ session: raw }) =>
+    ({ session: raw }, extra) =>
       watched(() =>
         answer(() =>
           serial(raw, "sap_use", async (at) => {
             const { driver, info } = await attach(at);
-            registry.active = info.id;
+            registry.use(info.id, agentOf(extra));
             actShown.delete(info.id);
             const v = await driver.look({ compact: true });
             return text(await said(driver, info.id, v, views.present(info.id, v, true)));
@@ -1070,7 +1088,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** The session a "/o" opened, by the session it was sent from: newSession's actions run there (openRequestedSession). */
   const openedFrom = new Map<string, string>();
 
-  async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
+  /** `agent`: the CLI agent whose active session the new one becomes (ServerOptions `agents`); undefined: the shared one. */
+  async function openSession(d: Driver, action: NormalizedAction, risk?: string, agent?: string): Promise<CallToolResult> {
     const source = d.info;
     const logon = desktopLogon(source);
     if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
@@ -1122,7 +1141,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
               }
             }
             const v = await driver.look({ compact: true });
-            registry.active = child.id;
+            registry.use(child.id, agent);
             openedFrom.set(source.id, child.id);
             actShown.set(child.id, fingerprint(v));
             const msg = `${done}\nA new session opened (${child.where}); it is now the active one. To work in both, pass its id, session "${child.id}" for this one and "${source.id}" for the one before.${line}\n\n${views.present(child.id, v, true)}`;
@@ -1202,14 +1221,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (!current || !sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
         if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
-        registry.active = child;
+        registry.use(child, agentOf(call));
         const opened = withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
           data(() => ({ ...result.structuredContent, sessionOpen: { source: source.id, child, outcome: "opened" } })));
         return steps ? thenActions(source.id, child, transaction, opened, steps, whole, call) : opened;
       }
     }
     openedFrom.delete(source.id);
-    const r = withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+    const r = withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true, undefined, agentOf(call)));
     const child = openedFrom.get(source.id);
     openedFrom.delete(source.id);
     if (!steps || r.isError) return r;
@@ -1304,14 +1323,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled, agent?: string): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
     const opens = action.do === "okcode" && typeof action.value === "string" && /^\/o\S/i.test(action.value) && (d.info.surface === "sapgui" || d.info.surface === "webgui");
     // It is sent with no check of the screen right before it: never on a read from before the call.
     if (opens && recalled) throw new JudgeAgain();
-    if (opens) return openSession(d, action, risk);
+    if (opens) return openSession(d, action, risk, agent);
     // While a recording is on, an action that works becomes a step of it.
     const execute = async () => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
@@ -1474,7 +1493,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
   }
 
-  async function run(ref: string | undefined, input: unknown, whole = false, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+  /** `agent`: a CLI agent's, whose active session a "/o" moves (openSession). */
+  async function run(ref: string | undefined, input: unknown, whole = false, expectedLogon?: SessionInfo, agent?: string): Promise<CallToolResult> {
     // "timing" asks for where the time went; it is not part of the action.
     let raw = input;
     let wanted = timingsOn;
@@ -1529,7 +1549,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           // An id written nearly right: the act goes to the control the guard judged (asJudged).
           const acting = asJudged(j.action, assessment);
           const label = labelOn(views.lastComplete(info.id), acting.id);
-          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled).catch((e: unknown) =>
+          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled, agent).catch((e: unknown) =>
             // The read from before is not the screen: judged again. The screen could not be read: said as when the judge's read fails.
             e instanceof JudgeAgain ? (e.failed === undefined ? undefined : failedOn(at, e.failed)) : e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
           );
@@ -1864,7 +1884,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
       return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args))));
     }
-    const r = await run(ref, single, full === true);
+    const r = await run(ref, single, full === true, undefined, agentOf(call));
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));
   }
 
@@ -1925,7 +1945,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return history.get(id)?.slice() ?? [];
     }, READS);
   }
-  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id), state, recordTools);
+  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id), state, recordTools, agentOf);
   registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server, recordTools ? [] : RECORD_TOOLS);
 
