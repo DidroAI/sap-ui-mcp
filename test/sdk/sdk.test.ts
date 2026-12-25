@@ -29,6 +29,11 @@ describe("connect", () => {
     }
     await bunExpect(connect({ surfaces: [new FakeSap("webgui", "ABA")], session: "active", system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD/);
   });
+  test("no session at all: what a surface says of it follows (extension mode: the copy that holds the tabs, SAP-48)", async () => {
+    const held = "2 SAP tabs are held by another copy of sap-ui-automation (port 47823): a tab belongs to one copy until that copy stops.";
+    const surface: Surface = { name: "webgui", discover: async () => [], open: async () => Promise.reject(new Error("none")), doctor: async () => [], whenEmpty: () => held };
+    await bunExpect(connect({ surfaces: [surface] })).rejects.toThrow(`No open SAP session. ${held}`);
+  });
   test("says what is open when nothing fits", async () => {
     const fake = new FakeSap("webgui", "ABA");
     await bunExpect(connect({ surfaces: [fake], session: "chrome:9" })).rejects.toThrow('session "chrome:9"');

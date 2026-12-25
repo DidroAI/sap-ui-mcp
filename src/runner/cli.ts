@@ -1,5 +1,5 @@
 /**
- *   sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit]
+ *   sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit] [--session s]
  *                           [--var name=value] [--grep re] [--retries n] [--trace mode] [--list] [--update-locks] [--until-write] [--debug]
  *   sap-ui-automation test --step <id> [next|skip|go|stop|retry]
  *
@@ -20,9 +20,10 @@ import { readRegular } from "../core/files.js";
 import type { Env } from "../cli/local.js";
 import { DebugRun, debugHost, spawnHost, startCommand, stepCommand, terminalAsk } from "./debug.js";
 
-export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
+export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html] [--session s]
                          [--var name=value] [--grep re] [--retries n] [--trace always|on-failure|off] [--list] [--update-locks] [--until-write]
                                 run *.sap.ts tests (sap.config.ts) on open sessions; exit code 1 on a failure.
+                                --session: every test on that session (an id or number from sessions), over use.session.
                                 A trace is kept for a run that failed (use.trace, --trace).
                                 With writes off a test that reaches a write stops there, PREPARED: exit code 1, 0 with --until-write.
                                 Passing runs write a lock beside the test, or in .workflows/ per workflow revision;
@@ -31,7 +32,7 @@ export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config 
                                 In a terminal it asks; without one (an agent) the run waits in the background, one step per call:
   sap-ui-automation test --step <id> [next|skip|go|stop|retry]`;
 
-const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var", "--trace", "--step", "--debug-host"]);
+const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var", "--trace", "--session", "--step", "--debug-host"]);
 const BOOL_FLAGS = new Set(["--list", "--update-locks", "--until-write", "--debug"]);
 
 export interface TestArgs {
@@ -49,6 +50,8 @@ export interface TestArgs {
   untilWrite?: boolean;
   /** --trace: when traces are kept, over every use.trace. */
   trace?: TraceMode;
+  /** --session: the session every test runs on, over every use.session. */
+  session?: string;
   /** --debug: step through the run (debug.ts). */
   debug?: boolean;
   /** --step <id>: one step of a debug run waiting in the background; the filter after it is the choice. */
@@ -83,6 +86,7 @@ export function parseTestArgs(argv: string[]): TestArgs {
       if (split <= 0) throw new Error("--var needs name=value");
       out.inputs = { ...out.inputs, [v.slice(0, split)]: v.slice(split + 1) };
     } else if (a === "--step") out.step = v;
+    else if (a === "--session") out.session = v;
     else if (a === "--debug-host") out.debugHost = v;
     else if (a === "--config") out.config = v;
     else if (a === "--project") out.projects.push(...v.split(",").filter(Boolean));
@@ -205,7 +209,7 @@ async function runCommand(args: TestArgs, o: TestCommandOptions, print: (l: stri
     ...(args.retries !== undefined ? { retries: args.retries } : {}),
     ...(args.updateLocks ? { lock: "write" as const } : debug ? { lock: "off" as const } : {}),
     ...(args.untilWrite ? { untilWrite: true } : {}),
-    ...(args.trace ? { clamp: { trace: args.trace } } : {}),
+    ...(args.trace || args.session !== undefined ? { clamp: { ...(args.trace ? { trace: args.trace } : {}), ...(args.session !== undefined ? { session: args.session } : {}) } } : {}),
     ...(o.surfaces ? { surfaces: o.surfaces } : {}),
     ...(debug ? { debug } : {}),
     onTestEnd: (r) => reps.forEach((x) => x.onTestEnd?.(r)),

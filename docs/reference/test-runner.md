@@ -273,6 +273,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--grep <re>` | keeps only tests whose title path, joined with spaces, matches this regular expression |
 | `--retries <n>` | how often a failing test runs again, instead of the config's `retries`. A whole number, 0 or more. A run that may have written is not run again |
 | `--trace <mode>` | `always`, `on-failure` or `off`: when traces are kept, over every `use.trace` |
+| `--session <ref>` | every test runs on this session (an id or number `sessions` lists), over every `use.session`. Without it, a test takes the first open session that fits its `use` |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
 | `--debug` | runs step by step: before each action it pauses on the step's SDK line, what the guard would decide and the screen ([Debugging a test](#debugging-a-test)). No retries, no timeout, no lock, no receipt |
@@ -338,7 +339,11 @@ npx sap-ui-automation test --step 3f9c2a go
 ```
 
 While it waits, `look` and `act` of the [agent CLI](../guides/cli-for-agents.md)
-reach the same SAP session. A `--step` call under other settings (`SAP_WRITE`,
+reach the same SAP session. Through the Chrome extension (`SAP_BROWSER=extension`)
+they do not: there a tab belongs to one process at a time. Run
+`sap-ui-automation daemon stop` before `test --debug` (else the run finds no
+session), and read the screen from each pause; `look` says the run holds the
+tab until it ends. A `--step` call under other settings (`SAP_WRITE`,
 `SAP_MASK_FIELDS`, ...) than the run started with is refused, as the daemon
 refuses one; `stop` is taken. A run with no call for `SAP_CLI_IDLE` minutes (30)
 stops. The id names files in the CLI's private state folder, as the daemon's.

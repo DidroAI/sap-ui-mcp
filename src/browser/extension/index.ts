@@ -408,6 +408,19 @@ export function elsewhereHint(info: ExtensionInfo | undefined = relay?.extension
   return `${tabs} held by another copy of sap-ui-automation${where}, such as another chat or agent panel: a tab belongs to one copy until that copy stops. sap_logon opens a tab of this chat's own.`;
 }
 
+/**
+ * Why no session was found (registry, sdk/session.ts connect): the tabs another copy holds, a tab of a chat's own (as
+ * elsewhereHint offers it: an MCP chat reads this too), and how each kind of copy lets go of them. The CLI daemon and a
+ * paused `test --debug` run are copies too: one holds the tabs the other needs (SAP-48 G6). undefined when no tab is
+ * held elsewhere.
+ */
+export function heldElsewhere(info: ExtensionInfo | undefined = relay?.extensionInfo()): string | undefined {
+  const e = info?.elsewhere;
+  if (!e?.tabs) return undefined;
+  const where = e.ports.length ? ` (port ${e.ports.join(", ")})` : "";
+  return `${e.tabs === 1 ? "1 SAP tab is" : `${e.tabs} SAP tabs are`} held by another copy of sap-ui-automation${where}: a tab belongs to one copy until that copy stops. In a chat, sap_logon opens a tab of the chat's own. Else that copy lets go: the CLI daemon with sap-ui-automation daemon stop, a paused test --debug run with sap-ui-automation test --step <id> stop, another chat or agent panel when it ends.`;
+}
+
 /** sap_systems and sap_logon's way to the extension (server.ts SystemsAccess), for one environment. */
 export function systemsAccess(env: Env) {
   return {

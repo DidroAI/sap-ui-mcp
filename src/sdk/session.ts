@@ -324,7 +324,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   ledger?.hide(ledgerSecrets.get(options) ?? {});
   ledger?.runsUnder(policy, SDK_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
-  const { sessions, errors } = await registry.discover();
+  const { sessions, errors, hint } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
   const fits = (s: SessionInfo) => wanted.includes(s.surface) && (!sys || (s.system ?? "").toUpperCase() === sys) && (!cl || (s.client ?? "") === cl);
@@ -338,7 +338,9 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
     await registry.closeAll();
     const what = [options.surface && `surface ${wanted.join("/")}`, options.system && `system ${options.system}`, options.session !== undefined && `session "${options.session}"`].filter(Boolean).join(", ");
     const found = sessions.length ? ` Open now: ${sessions.map((s) => `${s.surface} ${s.system ?? "?"}${s.client ? `/${s.client}` : ""} ${s.transaction ?? ""}`.trim()).join("; ")}.` : "";
-    throw new Error(`No open SAP session${what ? ` with ${what}` : ""}.${found}${errors.length ? ` Discovery: ${errors.join(" | ")}` : ""}`);
+    // Why there is none, when nothing was found: the tabs another copy holds (extension mode), the SAP window to log on in.
+    const why = !sessions.length && hint ? ` ${hint}` : "";
+    throw new Error(`No open SAP session${what ? ` with ${what}` : ""}.${found}${why}${errors.length ? ` Discovery: ${errors.join(" | ")}` : ""}`);
   }
   registry.active = info.id;
   const sap = new Sap(registry, info.id, policy, options, ours);

@@ -251,7 +251,9 @@ describe("writes: the CLI and the runner follow the shell, not the MCP server", 
     const fake = new FakeSap();
     const lines: string[] = [];
     try {
-      const code = await testCommand(["za01.sap.ts", ...run.argv.slice(2)], { cwd: dir, surfaces: [fake], print: (l) => lines.push(l) });
+      // The session it recorded on, where the skill says <id>.
+      const argv = run.argv.slice(2).map((a) => (a === "<id>" ? fake.info.id : a));
+      const code = await testCommand(["za01.sap.ts", ...argv], { cwd: dir, surfaces: [fake], print: (l) => lines.push(l) });
       return { code, out: lines.join("\n"), fake, run };
     } finally {
       for (const [k, v] of Object.entries(saved)) {

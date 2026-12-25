@@ -478,10 +478,16 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     }
   };
   // The screen once SAP is done; still busy after the wait, or its answer lost: stopped, never read as "no rows".
+  let last = "";
   const look = async () => {
     const v = await ctx.settled(driver);
     if (stillWorking(v) || lostAnswer(v)) throw new Stopped(`SAP is still working, or its answer was lost (waited 15 s): look again in a moment (sap_look) before anything else`);
-    return v;
+    return (last = v);
+  };
+  // An answer of rows, SAP left on SE16N (the screen read last): no screen the next action's answer calls unseen (views.ts left).
+  const done = (answer: string) => {
+    ctx.views.left(info.id, last);
+    return text(answer);
   };
   let rows: Map<string, { row: number; label: string }> | undefined;
   const listed = (f: Filter) => byName(f.field) || m.listedLabel(rows?.get(f.field)?.label);
@@ -586,11 +592,11 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       const st = statusOf(v);
       if (popupIn(v) || ((st?.type === "E" || st?.type === "A") && !NO_HIT.test(st.text))) throw new Stopped(`SE16N did not list ${args.table}${said(v)}`);
       took();
-      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}${mixed}.`);
+      return done(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}${mixed}.`);
     }
     took();
     const hits = hitsOf(v, grid);
-    if (hits === 0) return text(`${head}: 0 rows match${mixed}.`);
+    if (hits === 0) return done(`${head}: 0 rows match${mixed}.`);
     const n = Math.min(hits ?? TABLE_ROWS, TABLE_ROWS);
     const read = await ctx.part(driver, info.id, { id: grid, rows: `0-${n - 1}`, cols: args.cols });
     const cut = hits !== undefined && hits > TABLE_ROWS;
@@ -601,7 +607,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
         : `${hits} row${hits === 1 ? "" : "s"} match`;
     // Named columns of many rows are cut as every column is (part cuts a read of "*").
     const body = allColumns(readCols(args.cols)) ? read.text : capRows(read.text, grid, undefined, args.cols);
-    return text(`${head}: ${said_}.\n${body}`);
+    return done(`${head}: ${said_}.\n${body}`);
   } catch (e) {
     const why = e instanceof Stopped ? e.message : messageOf(e);
     const now = await driver.look({ compact: true }).catch(() => undefined);

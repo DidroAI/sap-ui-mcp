@@ -404,7 +404,8 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
   }
   // >>> SAP_BROWSER=extension: the extension's relay is the endpoint (src/browser/extension/); nothing else is tried (SAP_CHROME_CDP wins, as over the other modes).
   if (extensionMode(env)) {
-    const { extensionEndpoint } = await import("./extension/index.js");
+    const { extensionEndpoint, heldElsewhere } = await import("./extension/index.js");
+    heldByOther = () => heldElsewhere();
     relayStarted = true;
     const endpoint = await extensionEndpoint(env);
     const c = await attach(endpoint);
@@ -824,13 +825,18 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
 /** Is a browser connected now? Doctor reads tabs only then: it must not start the SAP window by asking for them. */
 export const chromeAttached = (): boolean => connection?.browser.isConnected() === true;
 
+/** SAP_BROWSER=extension: the tabs another copy holds (extension/index.ts heldElsewhere), once this process's relay runs. */
+let heldByOther: (() => string | undefined) | undefined;
+
 /**
  * What to tell the agent when no SAP session is found and the browser is the
- * SAP window: the user has to open SAP there and log on. undefined in attach
- * mode, with SAP_CHROME_CDP, and while no window is connected (the error of
- * the failed start says more then).
+ * SAP window: the user has to open SAP there and log on. Through the extension:
+ * the tabs another copy holds (`held`), if any. undefined in attach mode, with
+ * SAP_CHROME_CDP, and while no window is connected (the error of the failed
+ * start says more then).
  */
-export function noSessionHint(env: Record<string, string | undefined>): string | undefined {
+export function noSessionHint(env: Record<string, string | undefined>, held = heldByOther): string | undefined {
+  if (extensionMode(env)) return held?.();
   try {
     if (!usesSapWindow(env) || !connection?.sapWindow || !connection.browser.isConnected()) return undefined;
   } catch {

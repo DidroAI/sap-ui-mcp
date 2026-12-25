@@ -76,6 +76,8 @@ export class Views {
   private hints = new Map<string, HintMemory>();
   /** Per session: the fields' values as the agent saw them, to mark what SAP changed by itself (setbysap.ts). */
   private bySap = new SetBySap();
+  /** Per session: the screen a call of this server left SAP on without giving it (`left`), until a view is given. */
+  private leftOn = new Map<string, string>();
 
   /**
    * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
@@ -115,8 +117,23 @@ export class Views {
     this.readAt.set(session, { n: ++this.count, view: this.decorate(view, session) });
   }
 
+  /**
+   * A call left SAP on `view` and answered without giving it (readTable: the rows, after a line that names SE16N). The
+   * next action's answer gives its screen whole, as on any screen but the last given, and does not say SAP was elsewhere
+   * than the agent saw (batch.ts changedSinceSeen): the agent's own call left it there.
+   */
+  left(session: string, view: string): void {
+    this.leftOn.set(session, this.decorate(view, session));
+  }
+
+  /** The screen a call left SAP on since the last view given (`left`), if any. */
+  leftBy(session: string): string | undefined {
+    return this.leftOn.get(session);
+  }
+
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
+    this.leftOn.delete(session);
     this.readAt.set(session, { n: ++this.count, view: complete });
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
@@ -156,6 +173,7 @@ export class Views {
     this.hints.delete(session);
     this.bySap.forget(session);
     this.readAt.delete(session);
+    this.leftOn.delete(session);
   }
 
   /**

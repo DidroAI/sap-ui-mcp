@@ -18,6 +18,7 @@ import { withTestRegistry } from "../../src/runner/turn.js";
 import { SessionQueue } from "../../src/core/queue.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import type { Driver } from "../../src/core/types.js";
+import { FakeSurface } from "../helpers/fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();
@@ -585,6 +586,23 @@ describe("projects", () => {
     expect(ecc.code).toBe(0);
     expect(ecc.out).not.toContain("[s4]");
     await expect(cli(dir, ["--project", "bw"])).rejects.toThrow(/No project bw\. Projects: ecc, s4/);
+  });
+
+  test("--session runs every test on that session, over the config's (SAP-45: two tabs open, the runner took the first)", async () => {
+    const dir = await project({ "sap.config.json": JSON.stringify({ use: { reset: false } }), "a.sap.ts": `${head}test("system", async ({ sap }) => { expect(sap.info.system).toBe("S4H"); });` });
+    // Two Web GUI tabs of one browser: the first is ABA's.
+    const web = new FakeSurface("webgui");
+    web.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" });
+    web.add({ id: "chrome:2", system: "S4H", client: "100", transaction: "SMEN" });
+    const lines: string[] = [];
+    const run = (argv: string[]) => testCommand(argv, { cwd: dir, surfaces: [web], print: (l) => lines.push(l) });
+    expect(await run([])).toBe(1);
+    expect(lines.join("\n")).toContain('expect("ABA").toBe("S4H") failed');
+    lines.length = 0;
+    expect(await run(["--session", "chrome:2"])).toBe(0);
+    expect(lines.join("\n")).toContain("1 passed");
+    expect(await run(["--session=2", "--trace", "off"])).toBe(0);
+    expect(parseTestArgs(["--session", "chrome:2"]).session).toBe("chrome:2");
   });
 
   test("--list lists without running", async () => {
