@@ -710,7 +710,10 @@ when it applies).
    header line instead: `Ran N actions.` or
    `Ran K of N actions. Stopped: <why>. Actions J to N did not run.`, then `Action N: expected ...` when
    the last step's `expect` was not met, then one `n. <note>` line per
-   action that ran.
+   action that ran. When another program or person had moved the session
+   since your last view, `The screen had changed since your last view ...`
+   names the screen the action ran on (a batch: right after its header
+   line), and the screen below is whole.
 3. `STATUS E|W|A: <message>  (<what to do>)`: an error, warning or
    termination in the status bar, said before the screen.
 4. `code: await sap....;` (one action), or `code:` followed by one line per

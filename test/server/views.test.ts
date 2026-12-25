@@ -186,3 +186,65 @@ describe("an action that cannot run", () => {
     }
   });
 });
+
+/**
+ * SAP-258: another client acted on the same tab since the agent's last view (the test runner, a second daemon, the
+ * user). An action's answer is a diff against what the agent saw; counted from there, a /n that dropped another
+ * client's entries in VA01 read "NO CHANGE on SMEN". The answer says the screen had changed and gives it whole.
+ */
+describe("another client changed the screen since the agent's last view (SAP-258)", () => {
+  const SMEN = ["TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 100  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "SAP Easy Access"', "okcd  command-field", "btn[3]  button  Back (F3)"].join("\n");
+  const VA01 = ["TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "Create Standard Order: Overview"', "okcd  command-field", 'ctxtKUAGV-KUNNR  field  Sold-To Party = "1033"  (edit)'].join("\n");
+  const ERE = `The screen had changed since your last view (another program or person acted on it): this action ran on VA01, program SAPMV45A, screen 4001 ("Create Standard Order: Overview").`;
+  const tab = (surface: FakeSurface) => surface.add({ id: "chrome:1", system: "XYZ", transaction: "SMEN" }, { view: SMEN, onAct: (a, x) => void (x.view = a.value === "/n" ? SMEN : a.value === "/nVA01" ? VA01 : (x.view ?? SMEN)) });
+  /** A second server (another client: the CLI daemon beside the test runner) on the same surface and so the same tab. */
+  async function other(surface: FakeSurface) {
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], code: false });
+    const client = new Client({ name: "other", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    return async (name: string, args: Record<string, unknown> = {}) => ((await client.callTool({ name, arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+  }
+
+  test("two clients on one tab: the action that left VA01 says where it ran and gives the screen whole, not NO CHANGE", async () => {
+    const { surface, call } = await setup();
+    tab(surface);
+    expect((await call("sap_look")).text).toBe(SMEN);
+    // The other client opens VA01 on the same tab.
+    await (await other(surface))("sap_act", { do: "okcode", value: "/nVA01" });
+    const r = await call("sap_act", { do: "okcode", value: "/n" });
+    expect(r.text).not.toContain("NO CHANGE");
+    expect(r.text).toBe(`did okcode\n${ERE}\n\n${WHOLE_SCREEN}\n${SMEN}`);
+    // The next answer counts from that view again: nothing else changed.
+    expect((await call("sap_act", { do: "okcode", value: "/n" })).text).toBe('did okcode\n\nNO CHANGE on SMEN · "SAP Easy Access" (4 lines, exactly as in your last view).');
+  });
+
+  test("a batch says it too, once, and gives the screen whole", async () => {
+    const { surface, call } = await setup();
+    const s = tab(surface);
+    await call("sap_look");
+    // A test run left VA01 with its entries (another process: no server of this agent saw it).
+    s.view = VA01;
+    const r = await call("sap_act", { actions: [{ do: "okcode", value: "/n" }] });
+    expect(r.text).not.toContain("NO CHANGE");
+    expect(r.text).toContain(`Ran 1 action.\n${ERE.replace("this action ran", "the batch began")}\n1. did okcode\n`);
+    expect(r.text.endsWith(`${WHOLE_SCREEN}\n${SMEN}`)).toBe(true);
+  });
+
+  test("the screen as the agent last saw it: no such line, the answer counts from that view", async () => {
+    const { surface, call } = await setup();
+    tab(surface);
+    await call("sap_look");
+    // The other client only looks: nothing changed.
+    await (await other(surface))("sap_look");
+    expect((await call("sap_act", { do: "okcode", value: "/n" })).text).toBe('did okcode\n\nNO CHANGE on SMEN · "SAP Easy Access" (4 lines, exactly as in your last view).');
+    expect((await call("sap_act", { actions: [{ do: "okcode", value: "/n" }] })).text).not.toContain("The screen had changed");
+  });
+
+  test("no view given before: nothing to compare, the screen whole as always", async () => {
+    const { surface, call } = await setup();
+    const s = tab(surface);
+    s.view = VA01;
+    expect((await call("sap_act", { do: "okcode", value: "/n" })).text).toBe(`did okcode\n\n${WHOLE_SCREEN}\n${SMEN}`);
+  });
+});

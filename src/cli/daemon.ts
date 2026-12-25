@@ -99,7 +99,7 @@ export const AGENT_FEATURE = "agent";
 export type Response =
   | { ok: true; result: CallToolResult }
   | { ok: true; status: DaemonStatus }
-  | { ok: true; stopped: true }
+  | { ok: true; stopped: true; running?: number }
   | { ok: true; pick: { view: string; focus?: string } }
   | { ok: false; code: "token" | "settings" | "bad-request" | "failed"; error: string };
 
@@ -392,8 +392,10 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     if (req.token !== token) return { ok: false, code: "token", error: "Wrong daemon token." };
     if (req.op === "status") return { ok: true, status: status() };
     if (req.op === "stop") {
+      // The calls still running finish and answer before it exits (close): said, as their answers come later.
+      const running = inFlight.size;
       setImmediate(() => void close());
-      return { ok: true, stopped: true };
+      return { ok: true, stopped: true, ...(running ? { running } : {}) };
     }
     if (req.op !== "call" && req.op !== "pick") return { ok: false, code: "bad-request", error: "Unknown request." };
     if (req.op === "call" && typeof req.tool !== "string") return { ok: false, code: "bad-request", error: "Unknown request." };
@@ -512,7 +514,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       if (idle) clearTimeout(idle);
       await new Promise<void>((r) => net.close(() => r()));
       for (const s of sockets) s.destroy();
-      // The calls still running end first: their answers are lost, but SAP is not left halfway.
+      // The calls still running end first, and answer (net.close waits for their sockets): SAP is not left halfway.
       await Promise.allSettled([...inFlight.keys()]);
       // A recording still on is saved as it is, marked incomplete.
       await recorder.close().catch(() => {});

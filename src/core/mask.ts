@@ -441,9 +441,10 @@ export class Masker {
   /**
    * Any JSON value with every string masked (`text`) and every action-like object (an `id` and a `value`) as
    * `action` hides it. A step's `action`, a ledger entry, a lock entry, a test result. What only names a place (a
-   * transaction, a program, a system, a SAP GUI id) stays, and a label is a caption.
+   * transaction, a program, a system, a SAP GUI id) stays, and a label is a caption. `data`: SAP's data (an OData
+   * answer), which names no control or place: every string is a text there, an `id` too (`__metadata.id` holds the key).
    */
-  json<T>(value: T): T {
+  json<T>(value: T, data = false): T {
     if (!this.on) return value;
     // Actions first, anywhere: their typed values are learned before any text is masked.
     const seen = new WeakSet<object>();
@@ -458,6 +459,7 @@ export class Masker {
     learnActions(value);
     const walk = (v: unknown, name = ""): unknown => {
       if (typeof v === "string") {
+        if (data) return this.text(v);
         if (PLACE.has(name) && PLACE_VALUE.test(v)) return v;
         const id = name === "id" || name === "handle";
         return id && GUI_ID.test(v) ? v : id || name === "label" ? this.hideLearned(v, true) : this.text(v);
@@ -504,7 +506,7 @@ export class Masker {
       }
       return out;
     };
-    return this.json(walk(value) as T);
+    return this.json(walk(value) as T, true);
   }
 
   /**

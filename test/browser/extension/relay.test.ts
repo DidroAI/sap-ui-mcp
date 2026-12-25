@@ -13,7 +13,8 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { elsewhereHint, elsewhereStep, extensionDoctor, extensionEndpoint, extensionRelay, otherCopies, panelRecording, stopExtensionRelay, versionAtLeast } from "../../../src/browser/extension/index.js";
+import { noSessionHint } from "../../../src/browser/chrome.js";
+import { elsewhereHint, elsewhereStep, extensionDoctor, heldElsewhere, extensionEndpoint, extensionRelay, otherCopies, panelRecording, stopExtensionRelay, versionAtLeast } from "../../../src/browser/extension/index.js";
 import { installNativeHost } from "../../../src/browser/extension/native.js";
 import { FrameCipher, hmac, sessionKey } from "../../../src/browser/extension/pairing.js";
 import { ExtensionRelay, type ExtensionTab } from "../../../src/browser/extension/relay.js";
@@ -482,6 +483,13 @@ describe("several copies of the server (#314)", () => {
     );
     // Under sessions this copy lists, one line.
     expect(elsewhereHint(relay.extensionInfo(), true)).toBe("(1 more SAP tab is held by another copy of sap-ui-automation (port 47823).)");
+    // With no session to act on (look, act, a test's connect): which copy may hold it, and how each lets go (SAP-48 G6).
+    const freeIt =
+      "1 SAP tab is held by another copy of sap-ui-automation (port 47823): a tab belongs to one copy until that copy stops. The CLI daemon lets go with sap-ui-automation daemon stop, a paused test --debug run with sap-ui-automation test --step <id> stop; another chat or agent panel when it ends.";
+    expect(heldElsewhere(relay.extensionInfo())).toBe(freeIt);
+    // It is what the registry says after "No open SAP session found." in extension mode, and only there.
+    expect(noSessionHint({ SAP_BROWSER: "extension" }, () => heldElsewhere(relay.extensionInfo()))).toBe(freeIt);
+    expect(noSessionHint({ SAP_BROWSER: "attach" }, () => heldElsewhere(relay.extensionInfo()))).toBeUndefined();
     // Offered while the other copy still holds it: one try, no retry (a transient failure is tried again after 200 ms).
     ext.send({ type: "tabAdded", tab: TAB7 });
     await new Promise((r) => setTimeout(r, 400));

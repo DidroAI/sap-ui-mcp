@@ -75,6 +75,12 @@ class ODataSap extends FakeSap {
     if (path === `${HR}/Employees('1001')/AnnualSalary`) return json(200, { "@odata.context": "$metadata#Employees('1001')/AnnualSalary", value: 85000 });
     if (path === `${HR}/Employees('1001')/AnnualSalary_History`) return json(200, { "@odata.context": "$metadata#Employees('1001')/AnnualSalary_History", value: ["80000.00", "82500.00"] });
     if (path === `${HR}/Employees('1002')`) return json(200, { d: { PersonnelNumber: "1002", BankAccount: { Iban: "DE00 1234 5678 9012", Bank: "Example Bank" } } });
+    // As Gateway's catalog keys a service by its technical name: a property that is no key inside the entity's key.
+    if (path === `${HR}/Employees`) {
+      const at = `${ORIGIN}${HR}/Employees('ROE_JANE_0001')`;
+      return json(200, { d: { results: [{ __metadata: { id: at, uri: at, type: "ZHR_SRV.Employee" }, PersonnelNumber: "ROE_JANE_0001", UserName: "ROE_JANE" }] } });
+    }
+    if (path === `${HR}/Employees('ROE_JANE_0001')`) return json(200, { "@odata.id": `Employees('ROE_JANE_0001')`, id: "ROE_JANE_0001", PersonnelNumber: "ROE_JANE_0001", UserName: "ROE_JANE" });
     return json(404, { error: { code: "/IWBEP/CM_MGW_RT/020", message: { lang: "en", value: `Resource not found for segment '${path.split("/").pop()}'` } } });
   }
 }
@@ -415,6 +421,24 @@ describe("the ledger and masking (SAP-49)", () => {
     const sap = await connect({ surfaces: [new ODataSap()] });
     bunExpect(await sap.odata(HR).get("Employees", apply)).toEqual([{ PersonnelNumber: "1001", Pay: 85000 }]);
     await sap.close();
+  });
+
+  test("SAP_MASK_FIELDS listing a property that is no key: its value is hidden in __metadata's id as in its uri, and in a property called id", async () => {
+    let rows: Record<string, unknown>[] = [];
+    let one: Record<string, unknown> = {};
+    await withLedger(
+      new ODataSap(),
+      "off",
+      async (sap) => {
+        rows = await sap.odata(HR).get("Employees");
+        one = await sap.odata(HR).get("Employees('ROE_JANE_0001')");
+      },
+      { SAP_MASK_FIELDS: "UserName" },
+    );
+    const at = `${ORIGIN}${HR}/Employees('[masked]_0001')`;
+    bunExpect(rows).toEqual([{ __metadata: { id: at, uri: at, type: "ZHR_SRV.Employee" }, PersonnelNumber: "[masked]_0001", UserName: "[masked]" }]);
+    bunExpect(JSON.stringify(rows)).not.toContain("ROE_JANE");
+    bunExpect(one).toEqual({ "@odata.id": "Employees('[masked]_0001')", id: "[masked]_0001", PersonnelNumber: "[masked]_0001", UserName: "[masked]" });
   });
 
   test("without SAP_MASK_FIELDS the answer is as SAP gives it", async () => {

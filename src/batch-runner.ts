@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
+import { type BatchStep, changedSinceSeen, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -261,6 +261,9 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let before: ParsedScreen | undefined;
     /** The screen the agent saw when it sent the batch. */
     let start: ParsedScreen | undefined;
+    /** The first action was judged on another screen than the agent last saw (changedSinceSeen): said once an action ran. */
+    let changed: string | undefined;
+    let acted = false;
     /** The action after which the screen was last another one (unseenScreenStop). */
     let movedBy: number | undefined;
     let view: string | undefined;
@@ -423,6 +426,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         began.pop();
         before = undefined;
         start = undefined;
+        changed = undefined;
         view = undefined;
         tops.clear();
         i--;
@@ -433,6 +437,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       if (!start) {
         const seen = views.last(id);
         start = seen === undefined ? before : parseScreen(seen);
+        changed = changedSinceSeen(views.lastComplete(id), before, "the batch began");
         seenTops(start.text);
         seenTops(before.text);
       }
@@ -471,6 +476,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         if (e instanceof ObjectNotShown && n === total) {
           lines.push(`${n}. ${messageOf(e)}`);
           ran = n;
+          acted = true;
           view = undefined;
           break;
         }
@@ -519,6 +525,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         }
       }
       ran = n;
+      acted = true;
       help = undefined;
       if (isEnter(acting)) inError = undefined;
       tell(j.info, acting, "ran", label);
@@ -679,6 +686,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       : `Ran ${lead}${count} action${count === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
     const stopped = end ? { why: end.why, text: end.text } : undefined;
     const answering = Date.now();
+    // Counted from a view the screen had left before the batch began, the answer would mix another's changes with the batch's: whole (SAP-258).
+    const away = acted ? changed : undefined;
     let screen = "";
     let seen: string | undefined;
     if (driver && id && !driver.closed?.()) {
@@ -686,7 +695,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         const first = view ?? (await settled(driver));
         seen = first;
         // Printed by look steps on this very screen: not again (after-look.ts). Not with full: the agent asked for the screen whole.
-        const present = (x: string) => withStatus(sinceLooks(views.acted(id, x, whole), whole ? [] : looks.filter((l) => l.view === x)), x, submitted);
+        const present = (x: string) => withStatus(sinceLooks(views.acted(id, x, whole || !!away), whole ? [] : looks.filter((l) => l.view === x)), x, submitted);
         // Every action ran, and the last one ran a report: its list whole, in place of the rows on show. `v`: the screen
         // the answer is of, another one when that read failed and left the list scrolled.
         const { shown, view: v, note: unread } = await reportRows(driver, first, led && !end && view !== undefined, present);
@@ -706,7 +715,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
       }
     }
     const timing = ctx.timings ? batchTiming(t0, began, answering, driver?.timing?.(t0)) : undefined;
-    const body = [head, ...(note ? [note] : []), ...lines, ...(timing ? [timing] : []), ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
+    const body = [head, ...(away ? [away] : []), ...(note ? [note] : []), ...lines, ...(timing ? [timing] : []), ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
     const out = data((): ActOutput => ({ ran: Math.max(ran, 0), total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
     const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
     return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);

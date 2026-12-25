@@ -524,6 +524,17 @@ export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | unde
   return `it may write, and SAP is not on the screen you last saw: it is now ${where(now)}. Read the screen below; send the action again only if it is still what you want here`;
 }
 
+/**
+ * Why an action's answer must not count from the agent's last view (`seen`, as the driver read it): SAP was elsewhere when the
+ * action was judged (`judged`), another program or person had acted on the session since (the test runner, a second
+ * daemon, the user). Counted from `seen`, a /n that dropped VA01's entries read "NO CHANGE on SMEN" (SAP-258). The
+ * answer then says so and gives the screen whole. Undefined with no view given before, or on the same screen.
+ */
+export function changedSinceSeen(seen: string | undefined, judged: ParsedScreen, what: string): string | undefined {
+  if (seen === undefined || samePlace(parseScreen(seen), judged)) return undefined;
+  return `The screen had changed since your last view (another program or person acted on it): ${what} on ${where(judged)}.`;
+}
+
 /** A view as compared right before the act: toasts (Fiori) go away on a timer, and blanks at line ends are no part of the screen. */
 const steady = (view: string) =>
   view

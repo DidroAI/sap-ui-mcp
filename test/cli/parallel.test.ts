@@ -235,7 +235,8 @@ describe("recording and stopping while calls run", () => {
     expect((await a(["record", "start", "open", "--session", "chrome:1"])).code).toBe(0);
     const inFlight = [a(["act", "key", "0", "--session", "chrome:1"]), b(["act", "key", "0", "--session", "chrome:2"])];
     await sleep(80);
-    expect((await b(["daemon", "stop"])).out).toBe("sap-ui-automation daemon stopped.");
+    // It says the calls still run, and that they answer (M5 P7: "stopped" came at once, the answers 8-34 s later).
+    expect((await b(["daemon", "stop"])).out).toBe("sap-ui-automation daemon stopping: 2 calls still run; they finish and answer first.");
     await daemons[0]!.closed;
     await Promise.allSettled(inFlight);
     // Both actions ran to their end before the daemon closed: SAP is not left halfway.

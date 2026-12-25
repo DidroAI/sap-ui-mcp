@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
@@ -1370,8 +1370,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // step may not be over.
     const [was, now] = judged === "" ? [undefined, undefined] : [parseScreen(judged), parseScreen(first)];
     const led = sent && risk !== undefined && risk !== "commit" && !!was && !!now && !mayGoOn(note) && !samePlace(was, now) && !savedMessage(was.status, now.status);
+    // Another program or person moved the session since the agent's last view: the answer says so, and is whole (SAP-258).
+    const away = was && changedSinceSeen(views.lastComplete(session), was, "this action ran");
     // `v`: the screen the answer is of, which is another one when a read of the list's rows failed and left it scrolled.
-    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole), view, sent));
+    const { shown, view: v, note: unread } = await reportRows(d, first, led, (view) => withStatus(views.acted(session, view, whole || !!away), view, sent));
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
@@ -1380,7 +1382,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // A tab that did not open, what a popup an okcode raised says, how to close the value help an f4 left open (core/reads.ts).
     const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v) || valueHelpNote(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
-    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${unread ? `\n${unread}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
+    return withData(text(await said(d, session, v, `${n}${more}${away ? `\n${away}` : ""}${top ? `\n${top}` : ""}${unread ? `\n${unread}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
   /**

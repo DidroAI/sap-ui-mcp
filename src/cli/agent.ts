@@ -603,7 +603,8 @@ async function daemonCommand(argv: string[], ctx: AgentContext): Promise<number>
     const r = await request(address, (token) => ({ token, op: "stop" }), ctx, false);
     if (!r) return ctx.out("No sap-ui-automation daemon runs for this directory."), 0;
     if (!r.ok) return ctx.err(r.error), 1;
-    ctx.out("sap-ui-automation daemon stopped.");
+    const running = "running" in r ? (r.running ?? 0) : 0;
+    ctx.out(running ? `sap-ui-automation daemon stopping: ${running === 1 ? "1 call still runs; it finishes" : `${running} calls still run; they finish`} and answer first.` : "sap-ui-automation daemon stopped.");
     return 0;
   }
   if (sub === "run") return runDaemon(address, ctx);
