@@ -340,7 +340,7 @@ describe("SDK and replay: the same press", () => {
     const d2 = await tree.open(tree.sessions[0]!.info);
     const r = await replay(d2, off, recorded({ do: "press", id: BAR, button: "btnDELETE" }), { pollMs: 5 });
     expect(r.passed).toBe(false);
-    expect(r.steps[0]?.failures?.[0]).toContain("refused: this action may write to SAP (toolbar button DELETE)");
+    expect(r.steps[0]?.failures?.[0]).toContain("refused: this action may write to SAP (toolbar button \"Delete\" {DELETE})");
     expect(tree.log.find((x) => x.op === "assess")?.action).toEqual({ do: "toolbar", id: BAR, button: "btnDELETE" });
     // Nothing of the toolbar was sent (replay goes to its start with "/n" on its own).
     expect(tree.log.filter((x) => x.op === "act" && (x.action?.do === "toolbar" || x.action?.do === "press")).map((x) => x.action)).toEqual([]);

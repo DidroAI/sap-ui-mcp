@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { compact } from "../../src/core/compact.js";
+import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton, toolbarButtonIn } from "../../src/webgui/assess.js";
 import type { MenuEntry } from "../../src/webgui/page.js";
@@ -1287,5 +1289,76 @@ describe("assess: combined write+logoff controls and updating popup selection sc
     const testRun = withButtons.replace('WINDOW wnd[1]  "Update Material Prices"', 'WINDOW wnd[1]  "Find Materials"').replace("[ ] Test run", "[x] Test run");
     expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[8]" }, testRun)).toBe("navigate");
     expect(risk({ do: "key", key: "F8" }, testRun)).toBe("navigate");
+  });
+});
+
+// Field test of the 0.9.0 check (SAP-219): SM59 on S/4 Web GUI, a tree's toolbar under a container in a container.
+// The compact view names that toolbar by a handle that drops the middle of its id ("cntlZRFC_AREA/shellcont[1]/shell"
+// for ".../cntlZRFC_AREA/shellcont/shell/shellcont[1]/shell"); {"do":"toolbar","id":<that handle>,"button":"Display"}
+// found no button and was refused as "toolbar button Display, which the view does not show". Synthetic screen.
+describe("assess: a toolbar named by the handle the compact view writes for it (SAP-219)", () => {
+  const BOX = "wnd[0]/usr/cntlZRFC_AREA/shellcont/shell/shellcont[1]/shell";
+  const TREE = [
+    "TRANSACTION ZRFC  PROGRAM ZRFCPROG  SCREEN 100  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "Synthetic Connections"',
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    "wnd[0]/tbar[0]/okcd  command-field",
+    "wnd[0]/tbar[1]/btn[6]  button  Activate All  (Activate all lists (F6))",
+    `${BOX}/btnUPDATE  button  Refresh`,
+    `${BOX}/btnSEARCH  button  Search`,
+    `${BOX}/btnCREATE  button  Create`,
+    `${BOX}/btnCHANGE  button  Change`,
+    `${BOX}/btnDISPLAY  button  Display`,
+    `${BOX}/btnDELETE  button  Delete`,
+    "wnd[0]/usr/cntlZRFC_AREA/shellcont/shell/shellcont[1]/shell[1]  tree  2 nodes shown; columns: Connections | Type",
+    "  [+] Group A | 3  {node 1}",
+    "  [+] Group B | G  {node 2}",
+  ].join("\n");
+  const HANDLE = "cntlZRFC_AREA/shellcont[1]/shell";
+  test("the compact view names the toolbar by that handle", () => {
+    expect(compact(TREE)).toContain(`${HANDLE}  toolbar  Refresh {btnUPDATE}, Search {btnSEARCH}, Create {btnCREATE}, Change {btnCHANGE}, Display {btnDISPLAY}, Delete {btnDELETE}`);
+  });
+  test("Display and Search by their text or their code: judged as that button, which the reader presses; run with writes off", () => {
+    for (const button of ["Display", "DISPLAY", "btnDISPLAY", "Search"]) {
+      const a = { do: "toolbar", id: HANDLE, button };
+      const judged = assessAction(a, TREE, [], EN);
+      expect([button, judged.risk, decide(policyFromEnv({ SAP_WRITE: "off" }), a, judged).run]).toEqual([button, "navigate", true]);
+    }
+    expect(toolbarButtonIn(TREE, HANDLE, "Display")).toBe(`${BOX}/btnDISPLAY`);
+    expect(toolbarButtonIn(TREE, HANDLE, "Refresh")).toBe(`${BOX}/btnUPDATE`);
+  });
+  test("Create, Change and Delete of the same toolbar stay refused, judged as those buttons; the hand-over names the button, not the toolbar", () => {
+    // PR #353 review: the 0.9.0 field test's refusal said "ask the user to press cntlSM59CNTL_AREA/shellcont[1]/shell".
+    for (const [button, text, code] of [
+      ["Create", "Create", "CREATE"],
+      ["Change", "Change", "CHANGE"],
+      ["Delete", "Delete", "DELETE"],
+      ["btnDELETE", "Delete", "DELETE"],
+    ] as const) {
+      for (const id of [HANDLE, BOX]) {
+        const a = { do: "toolbar", id, button };
+        const judged = assessAction(a, TREE, [], EN);
+        const v = decide(policyFromEnv({ SAP_WRITE: "off" }), a, judged, false, false, "tab");
+        expect([button, id, judged.risk, v.run]).toEqual([button, id, "commit", false]);
+        expect(judged.reason).not.toContain("which the view does not show");
+        expect([button, id, "refused" in v ? v.refused : ""]).toEqual([button, id, expect.stringContaining(`ask the user to press "${text}" (${BOX}/btn${code}) in their SAP tab`)]);
+      }
+    }
+    expect(toolbarButtonIn(TREE, HANDLE, "Delete")).toBe(`${BOX}/btnDELETE`);
+  });
+  test("the hand-over's id is text only: the call the guard judged keeps the toolbar's id and the button the agent wrote", () => {
+    const a = { do: "toolbar", id: HANDLE, button: "Delete" };
+    const judged = assessAction(a, TREE, [], EN);
+    expect(asJudged(a, judged)).toEqual(a);
+    // A read keeps its verdict and its call.
+    const d = { do: "toolbar", id: HANDLE, button: "Display" };
+    const read = assessAction(d, TREE, [], EN);
+    expect([read.risk, asJudged(d, read)]).toEqual(["navigate", d]);
+  });
+  test("a handle that names two toolbars with that text: none is chosen, refused as before", () => {
+    const two = `${TREE}\nwnd[0]/usr/cntlZRFC_AREA/shellcont/shell/shellcont[2]/shellcont[1]/shell/btnDISPLAY  button  Display`;
+    const a = { do: "toolbar", id: HANDLE, button: "Display" };
+    expect(toolbarButtonIn(two, HANDLE, "Display")).toBeUndefined();
+    expect(assessAction(a, two, [], EN).risk).toBe("commit");
   });
 });

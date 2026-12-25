@@ -420,7 +420,9 @@ draft the user opens when the agent hands Edit or Create over to them is the ses
 the agent itself moved on before the user opened it. Opening an app is
 navigation; an intent that
 carries a function code for a transaction (`DYNP_OKCODE`; not VA03's own
-Enter, `ENT2`, which opens the order for display), or that opens
+Enter, `ENT2`, which opens the order for display, nor a display
+transaction's first screen skipped with `DYNP_NO1ST=1`, as FB03 opens a
+journal entry), or that opens
 edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
 does an intent the launchpad starts in edit or create mode by its target
 mapping's default parameters: the URL it resolves to is judged too, and an
@@ -440,12 +442,14 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   text and that text only shows ("Manage Queries", `onManageQueriesPress`;
   not "Report Time");
 - a smart link (`sap.ui.comp.navpopover.SmartLink`, UI5 1.122 or later)
-  pressed by its id opens its popover of apps: it runs only when its press
+  pressed or double-clicked by its id (a double click on a link is one
+  press) opens its popover of apps: it runs only when its press
   handler is UI5's own, its own address (if any) is a display app, and every
   handler and callback of the popover is named for navigation or is a
   template handler of SAP Fiori elements. Should it go
   straight to its one app, the server holds that navigation and the popover
-  opens instead; each link of the popover is judged by the app it opens;
+  opens instead; each link of the popover is judged by the app it opens.
+  A refused smart link says what decided (its popover's handlers, its own);
 - a page's own message button (a count with a message icon, its handler
   named for the messages) only shows the messages;
 - the Select or OK of a SelectDialog runs the dialog's confirm: it is a

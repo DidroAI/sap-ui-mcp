@@ -355,9 +355,10 @@ describe("keys by the names an agent writes: F13 to F24, and a button's text", (
 
 // Campaign REP-01 on SAP GUI, in the 0.8.4, M5 and 0.9.0 checks (SAP-219): {"do":"toolbar","id":"cntlGRID1/shell",
 // "button":"Total"} on a full-screen list. Its grid has no toolbar: the list's functions are the screen's buttons, and
-// "Total" is btn[30]. The answer was a refusal ("not known to be safe, so it is treated as a write", ask the user to
-// press "Total" in the grid) for a button that is not there. Now the answer gives the press of the screen's button, and
-// that press is judged as any press: nothing new runs, with writes off or on.
+// "Total" is btn[30]. 0.8.4 and M5 refused it as a write ("not known to be safe"); 0.9.0 answered with the press to send
+// (#337), a failed call. Now the call is the press of that screen button when that press is a read or a move: judged as
+// that press, and sent as it. A screen button that may write keeps #337's answer with writes off and on: the server does
+// not send a write to another control than the one the agent named (PR #353 review).
 
 /** A full-screen list as REP-01's: a grid with no toolbar of its own (or `own`), under the screen's buttons. */
 function fullScreenList(own?: Control["buttons"], more: Control[] = []): Screen {
@@ -365,46 +366,65 @@ function fullScreenList(own?: Control["buttons"], more: Control[] = []): Screen 
     ctl("wnd[0]/tbar[0]/btn[11]", "GuiButton", "", { tip: "Save   (Ctrl+S)" }),
     ctl("wnd[0]/tbar[1]/btn[28]", "GuiButton", "Sort in Ascending...", { tip: "Sort in Ascending Order   (Ctrl+F4)" }),
     ctl("wnd[0]/tbar[1]/btn[30]", "GuiButton", "Total", { tip: "Total   (Ctrl+F6)" }),
+    ctl("wnd[0]/tbar[1]/btn[14]", "GuiButton", "Delete", { tip: "Delete   (Shift+F2)" }),
     ...more,
     ctl("wnd[0]/usr/cntlGRID1/shellcont/shell", "GuiShell", "", { sub: "GridView", ...(own ? { buttons: own } : {}) }),
   ]);
 }
 
-describe("a button of the screen named as a button of a grid's toolbar: the answer gives its press, no write is refused", () => {
+describe("a button of the screen named as a button of a grid's toolbar: the press of that button, judged as that press", () => {
   const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
-  const total = (id: string) => `"Total" is a button of the screen, not of the toolbar of "${id}". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[30]"}.`;
+  const TOTAL = "wnd[0]/tbar[1]/btn[30]";
 
-  test('REP-01: "Total" on the grid of a full-screen list gets the screen\'s button, and that press runs with writes off', async () => {
+  test('REP-01: "Total" on the grid of a full-screen list is the press of the screen\'s btn[30], and runs with writes off', async () => {
     const r = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
-    expect(r.error).toBe(total("cntlGRID1/shell"));
-    expect(r.acts).toEqual([]);
-    const press = await serve(fullScreenList(), { do: "press", id: "wnd[0]/tbar[1]/btn[30]" });
-    expect(press.verdict?.run).toBe(true);
-    expect(press.acts).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[30]" }]);
+    expect(r.error).toBeUndefined();
+    expect([r.assessment?.risk, r.verdict?.run]).toEqual(["navigate", true]);
+    expect(r.acts).toEqual([{ do: "press", id: TOTAL }]);
+    expect(r.answer).toContain(TOTAL);
+    expect(r.answer).toContain('the screen\'s button "Total"');
   });
 
   test("by its text in any case, with its key, by its tooltip without \"...\", or by its id; the grid by its full id", async () => {
-    for (const button of ["total", "Total (Ctrl+F6)", "btn[30]", "wnd[0]/tbar[1]/btn[30]"]) {
+    for (const button of ["total", "Total (Ctrl+F6)", "btn[30]", TOTAL]) {
       const r = await serve(fullScreenList(), { do: "toolbar", id: GRID, button });
-      expect([button, r.error]).toEqual([button, total(GRID).replace('"Total" is', `"${button}" is`)]);
-      expect(r.acts).toEqual([]);
+      expect([button, r.error, r.verdict?.run, r.acts]).toEqual([button, undefined, true, [{ do: "press", id: TOTAL }]]);
     }
     const sort = await serve(fullScreenList(), { do: "toolbar", id: GRID, button: "Sort in Ascending Order" });
-    expect(sort.error).toBe(`"Sort in Ascending Order" is a button of the screen, not of the toolbar of "${GRID}". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[28]"}.`);
+    expect([sort.verdict?.run, sort.acts]).toEqual([true, [{ do: "press", id: "wnd[0]/tbar[1]/btn[28]" }]]);
   });
 
-  test("a screen button that writes: the same answer with writes off and on, nothing is sent, and its press stays refused", async () => {
-    const r = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Save" });
-    expect(r.error).toBe('"Save" is a button of the screen, not of the toolbar of "cntlGRID1/shell". Press it: {"do":"press","id":"wnd[0]/tbar[0]/btn[11]"}.');
+  test("a screen button that writes is never pressed in the grid's place: the answer gives its press, nothing is sent, with writes off and on", async () => {
+    // PR #353 review: an editable grid's own row delete is tipped "Delete Row" (&LOCAL&DELETE_ROW); "Delete" on it named
+    // the screen's Delete, which may delete the whole document. Only a press judged a read stands in for the call.
+    const editable = [{ id: "&LOCAL&DELETE_ROW", text: "", tip: "Delete Row", type: "Button" }];
+    for (const [button, id, own] of [
+      ["Save", "wnd[0]/tbar[0]/btn[11]", undefined],
+      ["Delete", "wnd[0]/tbar[1]/btn[14]", undefined],
+      ["Delete", "wnd[0]/tbar[1]/btn[14]", editable],
+    ] as const) {
+      const answer = `"${button}" is a button of the screen, not of the toolbar of "cntlGRID1/shell". Press it: {"do":"press","id":"${id}"}.`;
+      const r = await serve(fullScreenList(own ? [...own] : undefined), { do: "toolbar", id: "cntlGRID1/shell", button });
+      expect([button, r.error, r.acts]).toEqual([button, answer, []]);
+      // With writes on, the same answer: the server does not pick the write in the agent's place.
+      const { d, acts } = await on(fullScreenList(own ? [...own] : undefined));
+      const a = normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button });
+      await expect(d.assess(a)).rejects.toThrow(answer);
+      expect(acts).toEqual([]);
+      // The press the answer gives is judged as a write, and with writes on it is sent as the agent wrote it.
+      const press = await serve(fullScreenList(), { do: "press", id });
+      expect([press.assessment?.risk, press.verdict?.run, press.acts]).toEqual(["commit", false, []]);
+      // The judged form of the call (the button's id, named by itself) is no way around it either.
+      const named = normalizeAction({ do: "toolbar", id, button });
+      await expect(d.assess(named)).rejects.toThrow(`"${id}" is a button of the screen, not a grid's or a tree's toolbar. Press it: {"do":"press","id":"${id}"}.`);
+      expect(acts).toEqual([]);
+    }
+  });
+
+  test("an entry of a menu (\"value\") on a screen button that has none: the answer gives the press, nothing is sent", async () => {
+    const r = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Total", value: "Subtotals" });
+    expect(r.error).toBe('"Total" is a button of the screen, not of the toolbar of "cntlGRID1/shell". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[30]"}.');
     expect(r.acts).toEqual([]);
-    // The answer is given before the policy is asked: with writes on the call sends nothing either.
-    const { d, acts } = await on(fullScreenList());
-    await expect(d.assess(normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "Save" }))).rejects.toThrow('"Save" is a button of the screen');
-    expect(acts).toEqual([]);
-    const press = await serve(fullScreenList(), { do: "press", id: "wnd[0]/tbar[0]/btn[11]" });
-    expect(press.assessment?.risk).toBe("commit");
-    expect(press.verdict?.run).toBe(false);
-    expect(press.acts).toEqual([]);
   });
 
   test("the grid's own toolbar has a button of that text: judged and pressed as the grid's, as before", async () => {
@@ -449,6 +469,14 @@ describe("a button of the screen named as a button of a grid's toolbar: the answ
     s.activeWindow = "wnd[0]";
     const r = await serve(s, { do: "toolbar", id: GRID, button: "Total" });
     expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
+  });
+
+  test("the judged call as the server acts on it (the screen button's id with its name) presses that button; another name on it gets the answer", async () => {
+    const r = await serve(fullScreenList(), { do: "toolbar", id: TOTAL, button: "Total" });
+    expect([r.error, r.verdict?.run, r.acts]).toEqual([undefined, true, [{ do: "press", id: TOTAL }]]);
+    const other = await serve(fullScreenList(), { do: "toolbar", id: TOTAL, button: "Save" });
+    expect(other.error).toContain("is a button of the screen, not a grid's or a tree's toolbar");
+    expect(other.acts).toEqual([]);
   });
 });
 

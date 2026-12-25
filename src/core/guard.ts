@@ -634,7 +634,7 @@ export function stepOf(action: Action, assessment: Assessment, at = true): strin
   const label =
     /"(.{1,80}?)"(?=$|[:\s,])/.exec(reason)?.[1] ?? (action.do === "key" ? /^key \S+(?::| is) (?!not )(?:the \w+ )?([^:"]{1,60}?)(?:: |$)/.exec(reason)?.[1] : undefined);
   const quoted = label ? `"${label.length > 60 ? `${label.slice(0, 57)}...` : label}"` : "";
-  const raw = assessment.named ? action.id : (assessment.resolved ?? action.id);
+  const raw = assessment.userPresses ?? (assessment.named ? action.id : (assessment.resolved ?? action.id));
   const id = action.do === "key" ? key : at && typeof raw === "string" ? raw : "";
   const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (action.value === false ? "untick" : "tick") : "press";
   const value = action.do === "set" ? ` with ${JSON.stringify(String(action.value ?? "").slice(0, 40))}` : "";

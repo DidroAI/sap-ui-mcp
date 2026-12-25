@@ -27,7 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { buttonText, normalizeKey } from "../core/action.js";
-import { endsWithId, isTableCell, lastSegment, menuSid, parentId, resolveId, writtenLast } from "../core/ids.js";
+import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
@@ -231,7 +231,9 @@ const buttonName = (id: string) => lastSegment(id).replace(/^d?btn/, "");
  * The buttons of a toolbar that a "toolbar" action may name, as the reader presses them (reader.ts): `button` as an id
  * under the toolbar `id`; else, of that toolbar's own buttons, those whose function code it is, with or without "btn"
  * and "&" (DETAIL, &DETAIL, btn&DETAIL), or those whose text it is (Find); else `button` as an id anywhere. One hit
- * names a button; several name none (toolbarButton).
+ * names a button; several name none (toolbarButton). The toolbar `id` may be the handle the compact view writes for it,
+ * which can leave out the middle of its id (core/ids.ts names: SM59's "cntlSM59CNTL_AREA/shellcont[1]/shell" for
+ * ".../cntlSM59CNTL_AREA/shellcont/shell/shellcont[1]/shell", field test of the 0.9.0 check, SAP-219).
  */
 function toolbarHits(windows: ViewWindow[], id: string, button: string): ViewControl[] {
   const direct = findControl(windows, `${id}/${button}`);
@@ -246,7 +248,7 @@ function toolbarHits(windows: ViewWindow[], id: string, button: string): ViewCon
       if (c.kind !== "button") return false;
       for (let p = c.id; p.includes("/"); ) {
         p = p.slice(0, p.lastIndexOf("/"));
-        if (p === full || p === owner || endsWithId(p, owner)) return true;
+        if (p === full || p === owner || endsWithId(p, owner) || names(p, owner)) return true;
       }
       return false;
     };
@@ -1710,11 +1712,17 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
         return notSafe(`toolbar button ${button}, which the view does not show,`);
       }
       // The code of the button pressed decides (POST names an application's btnPOST: a commit, whatever its text);
-      // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one, not a delete.
+      // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one, not a delete. A write is handed over as the
+      // button the user presses: its text and its own id, not the toolbar's (SM59's Delete, PR #353 review).
       const named = buttonName(control.id);
-      if ((commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))) return commit(`toolbar button ${named}`);
-      if (safeCode(code) && safeCode(named)) return NAVIGATE;
-      return assessFunction("toolbar button", control.text, control, scene, ctx);
+      const text = control.text.split("  ")[0]?.trim();
+      const judged =
+        (commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))
+          ? commit(`toolbar button ${text && text !== named ? `"${text}" {${named}}` : named}`)
+          : safeCode(code) && safeCode(named)
+            ? NAVIGATE
+            : assessFunction("toolbar button", control.text, control, scene, ctx);
+      return judged.risk === "commit" ? { ...judged, userPresses: control.id } : judged;
     }
     case "press":
     case "select":
