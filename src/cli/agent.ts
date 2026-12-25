@@ -161,17 +161,37 @@ export function actionsOf(words: string[]): Record<string, unknown>[] | undefine
   return v as Record<string, unknown>[];
 }
 
-export function actionOf(words: string[]): Record<string, unknown> {
+/**
+ * The answer to sap_act's {"actions":[...]} sent to act (0.9.0 after-fixes check, N5): the CLI's form of that call. It
+ * gives these actions ready to run only when that is the whole call, its session (in the JSON or `--session`) and "full"
+ * as flags: a command that left one out would run them on another session (review of #348). Two sessions named,
+ * newSession, an action's fields beside them or what the shell cannot quote: the form to fill.
+ */
+function listForm(action: Record<string, unknown>, flags: { session?: string | undefined; full?: boolean }): string {
+  const { actions, session, full, newSession, ...other } = action;
+  const form = '[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]';
+  const word = (s: string) => (/^[\w:./@+-]+$/.test(s) ? s : s.includes("'") ? undefined : `'${s}'`);
+  const own = typeof session === "string" || typeof session === "number" ? String(session) : undefined;
+  const named = [...new Set([flags.session, own].filter((x): x is string => x !== undefined))];
+  const ref = named.length === 1 ? word(named[0] as string) : undefined;
+  const on = ref ? ` --session ${ref}` : "";
+  if (newSession !== undefined) {
+    const tx = typeof newSession === "string" ? word(newSession) : undefined;
+    return `act opens no session: new-session ${tx ?? "<transaction>"}${on}, then act '${form}' --session and the id it gives.`;
+  }
+  if (named.length > 1) return `act takes several actions as a JSON list, on one session: act '${form}' --session and one of ${named.map((x) => `"${x}"`).join(", ")}.`;
+  const list = Array.isArray(actions) ? JSON.stringify(actions) : "";
+  const whole = list.startsWith("[{") && !list.includes("'") && !Object.keys(other).length && (session === undefined || own !== undefined) && (full === undefined || typeof full === "boolean") && (named.length === 0 || ref !== undefined);
+  return `act takes several actions as a JSON list: act '${whole ? list : form}'${on}${whole && (full === true || flags.full) ? " --full" : ""}.`;
+}
+
+export function actionOf(words: string[], flags: { session?: string | undefined; full?: boolean } = {}): Record<string, unknown> {
   const [first, ...rest] = words;
   if (first === undefined) throw new Usage(`act needs an action: '{"do":"key","key":0}' or a shorthand such as: act set <id> <value>.`);
   if (first.trimStart().startsWith("{")) {
     if (rest.length) throw new Usage("act takes one JSON action; quote it as one argument.");
     const action = json(first, "The action");
-    // sap_act's {"actions":[...]} (0.9.0 after-fixes check): the CLI's form of it, with these actions when the shell can quote them.
-    if ("actions" in action) {
-      const list = Array.isArray(action.actions) ? JSON.stringify(action.actions) : "";
-      throw new Usage(`act takes several actions as a JSON list: act '${list.startsWith("[{") && !list.includes("'") ? list : '[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]'}'.`);
-    }
+    if ("actions" in action) throw new Usage(listForm(action, flags));
     return action;
   }
   const names = SHORTHAND[first];
@@ -229,7 +249,7 @@ function callOf(cmd: string, p: Parsed): Call {
     case "act": {
       only(p, ["session", "full", "print"], cmd);
       const actions = actionsOf(p.positional);
-      const args: Record<string, unknown> = actions ? { actions } : { action: actionOf(p.positional) };
+      const args: Record<string, unknown> = actions ? { actions } : { action: actionOf(p.positional, { session, full: p.flags.get("full") === true }) };
       if (p.flags.get("full")) args.full = true;
       return { tool: "sap_act", args: withSession(args), kind: "screen", print, tag: cmd };
     }

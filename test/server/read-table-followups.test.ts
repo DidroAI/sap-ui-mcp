@@ -333,14 +333,70 @@ describe("N1: a bare 8-digit date of 2001 to 2012 on a DD.MM.YYYY logon (2002120
     expect(sap.f8s).toHaveLength(1);
   });
 
-  test("two such numbers (either could be the date): neither is guessed, the answer is as typed", async () => {
+  test("two such dates (PLAF PSTTR and PEDTR, review of #348: 0 rows): once more with both as days, also as ranges and with the format known", async () => {
     const sap = new FakeSe16n();
     sap.tables.AFKO = orders();
+    // Planned orders: start and finish, neither named as a date; one on 03.01.2012 to 08.01.2012.
+    sap.tables.PLAF = {
+      fields: ["MANDT", "PLNUM", "PSTTR", "PEDTR"],
+      texts: ["Client", "Planned order", "Order start", "Order finish"],
+      dates: ["PSTTR", "PEDTR"],
+      rows: [
+        { MANDT: "100", PLNUM: "P1", PSTTR: "20120103", PEDTR: "20120108" },
+        { MANDT: "100", PLNUM: "P2", PSTTR: "20120103", PEDTR: "20120109" },
+      ],
+    };
+    sap.dateFormat = "DD.MM.YYYY";
+    const { call } = await setup({}, sap);
+    const pair = await call({ do: "readTable", table: "PLAF", where: { PSTTR: "20120103", PEDTR: "20120108" }, cols: "PLNUM" });
+    expect([pair.error, first(pair.text)]).toEqual([false, "readTable PLAF (SE16N, where PSTTR=03.01.2012, PEDTR=08.01.2012): 1 row match."]);
+    expect(sap.f8s.map((f) => f.map((c) => c.slice(0, 2)))).toEqual([
+      [
+        ["PSTTR", "20120103"],
+        ["PEDTR", "20120108"],
+      ],
+      [
+        ["PSTTR", "03.01.2012"],
+        ["PEDTR", "08.01.2012"],
+      ],
+    ]);
+    // The format known: as typed first all the same (either could be a number), then as days.
+    const known = await call({ do: "readTable", table: "PLAF", where: { PSTTR: "20120101..20120131", PEDTR: "20120101..20120131" }, cols: "PLNUM" });
+    expect(first(known.text)).toBe("readTable PLAF (SE16N, where PSTTR=01.01.2012..31.01.2012, PEDTR=01.01.2012..31.01.2012): 2 rows match.");
+    expect(sap.f8s).toHaveLength(4);
+    // On a fresh logon, as ranges.
+    const fresh = new FakeSe16n();
+    fresh.tables.PLAF = sap.tables.PLAF;
+    fresh.dateFormat = "DD.MM.YYYY";
+    const ranges = await (await setup({}, fresh)).call({ do: "readTable", table: "PLAF", where: { PSTTR: "20120101..20120131", PEDTR: "20120101..20120131" }, cols: "PLNUM" });
+    expect(first(ranges.text)).toBe("readTable PLAF (SE16N, where PSTTR=01.01.2012..31.01.2012, PEDTR=01.01.2012..31.01.2012): 2 rows match.");
+    expect(fresh.f8s).toHaveLength(2);
+  });
+
+  test("an order number beside a date, both 8 digits: 0 rows as typed and as days, and the answer says how to send the date; sent so, the row", async () => {
+    const sap = new FakeSe16n();
+    sap.tables.AFKO = orders();
+    sap.tables.AFKO.rows.push({ MANDT: "100", AUFNR: "20021205", ERDAT: "20021204", GLTRP: "20021204" });
     sap.dateFormat = "DD.MM.YYYY";
     const { call } = await setup({}, sap);
     const r = await call({ do: "readTable", table: "AFKO", where: { AUFNR: "20021205", GLTRP: "20021204" }, cols: "AUFNR" });
+    expect([r.error, r.text]).toEqual([false, "readTable AFKO (SE16N, where AUFNR=20021205, GLTRP=20021204): 0 rows match, also with AUFNR and GLTRP as days. SAP may read 8 digits as DDMMYYYY: send each date among them as YYYY-MM-DD."]);
+    expect(sap.f8s).toHaveLength(2);
+    const sent = await call({ do: "readTable", table: "AFKO", where: { AUFNR: "20021205", GLTRP: "2002-12-04" }, cols: "AUFNR" });
+    expect([sent.error, first(sent.text)]).toEqual([false, "readTable AFKO (SE16N, where AUFNR=20021205, GLTRP=04.12.2002): 1 row match."]);
+  });
+
+  test("two such numbers on a logon that reads 8 digits as YYYYMMDD (format not known yet): SAP refuses DD.MM.YYYY, the answer as typed is true and has no hint", async () => {
+    const sap = new FakeSe16n();
+    sap.tables.AFKO = orders();
+    sap.dateFormat = "YYYY-MM-DD";
+    const { call } = await setup({}, sap);
+    const r = await call({ do: "readTable", table: "AFKO", where: { AUFNR: "20021205", GLTRP: "20021204" }, cols: "AUFNR" });
     expect([r.error, r.text]).toEqual([false, "readTable AFKO (SE16N, where AUFNR=20021205, GLTRP=20021204): 0 rows match."]);
-    expect(sap.f8s).toHaveLength(1);
+    // The format SAP named is known now: no second run.
+    const again = await call({ do: "readTable", table: "AFKO", where: { AUFNR: "20021205", GLTRP: "20021204" }, cols: "AUFNR" });
+    expect(again.text).toBe(r.text);
+    expect(sap.f8s).toHaveLength(3);
   });
 
   test("on a logon that reads 8 digits as YYYYMMDD (YYYY-MM-DD, known): no second run", async () => {
@@ -372,17 +428,20 @@ describe("N1: a bare 8-digit date of 2001 to 2012 on a DD.MM.YYYY logon (2002120
   });
 
   test("the guard both ways: the second run's steps are judged, and its F8 is not run when rated a write, even with SAP_WRITE=on", async () => {
-    const sap = new FakeSe16n();
-    sap.tables.AFKO = orders();
-    sap.dateFormat = "DD.MM.YYYY";
-    const { call } = await setup({ SAP_WRITE: "on" }, sap);
-    let f8 = 0;
-    sap.rate = (a) => (a.do === "key" && ["8", "F8"].includes(String(a.key)) && ++f8 === 2 ? { risk: "commit", reason: 'button "Post (F8)"' } : undefined);
-    const r = await call({ do: "readTable", table: "AFKO", where: { GLTRP: "20021204" }, cols: "AUFNR" });
-    expect(r.error).toBe(true);
-    expect(r.text).toContain('readTable AFKO stopped at key F8: Not run: readTable only reads, and this step may write (button "Post (F8)")');
-    expect(sap.f8s).toHaveLength(1);
-    expect(sap.assessed).toHaveLength(sap.acts.length + 1);
+    // One such value, and two (review of #348).
+    for (const where of [{ GLTRP: "20021204" }, { AUFNR: "20021205", GLTRP: "20021204" }]) {
+      const sap = new FakeSe16n();
+      sap.tables.AFKO = orders();
+      sap.dateFormat = "DD.MM.YYYY";
+      const { call } = await setup({ SAP_WRITE: "on" }, sap);
+      let f8 = 0;
+      sap.rate = (a) => (a.do === "key" && ["8", "F8"].includes(String(a.key)) && ++f8 === 2 ? { risk: "commit", reason: 'button "Post (F8)"' } : undefined);
+      const r = await call({ do: "readTable", table: "AFKO", where, cols: "AUFNR" });
+      expect(r.error).toBe(true);
+      expect(r.text).toContain('readTable AFKO stopped at key F8: Not run: readTable only reads, and this step may write (button "Post (F8)")');
+      expect(sap.f8s).toHaveLength(1);
+      expect(sap.assessed).toHaveLength(sap.acts.length + 1);
+    }
   });
 
   test("the guard both ways: SE16N not allowed, nothing reaches SAP", async () => {

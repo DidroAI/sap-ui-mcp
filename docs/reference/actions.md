@@ -135,9 +135,11 @@ the dates in it (each step judged again). A value written as a date
 (`"20240601"`, a year `"2024"` in a field named as a date) only when it is
 the only value that can be one, as `"1000"` or `"80000112"` may be a plant or
 a document. A logon in DD.MM.YYYY reads a bare `"20021204"` as 20.02.1204 and
-finds nothing: when such a number is the only one, and its field's name does
-not say it holds dates, the run starts once more with it as the day
-(04.12.2002), and the answer is that run's when it finds rows. A date SAP still does not take,
+finds nothing: when such numbers find nothing, in fields whose names do not
+say they hold dates, the run starts once more with each as the day
+(04.12.2002), and the answer is that run's when it finds rows. With two or
+more of them, one may be a date and another a number: when neither run finds
+rows, the answer says to send each date among them as `YYYY-MM-DD`. A date SAP still does not take,
 a field SE16N does not list, a table it does not take, SAP still working
 after the wait, or a step that did not run stops the run: the answer says
 why and shows the screen. The session stays on SE16N's list.

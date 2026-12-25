@@ -266,6 +266,50 @@ describe("act", () => {
     expect([quoted.code, quoted.err]).toEqual([2, expect.stringContaining(`act takes several actions as a JSON list: act '[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]'`)]);
     expect(surface.acts()).toEqual([]);
   });
+  test("act '{\"session\":...,\"actions\":[...]}': the command it gives runs on that session, never the active one (review of #348)", async () => {
+    // Writes on, Save rated a write: a step sent to the wrong session would save the other session's object.
+    const { surface, run } = setup({ SAP_WRITE: "on" });
+    const ran: string[] = [];
+    for (const id of ["chrome:1", "chrome:2"]) surface.add({ id, system: "XYZ" }, { view: SCREEN, assess, onAct: (a) => ran.push(`${id} ${a.do}`) });
+    await run(["look", "--session", "chrome:1"]);
+    const steps = [{ do: "set", id: "ctxtZHDR-CUST", value: "x" }, { do: "key", key: 11 }];
+    const form = `'[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]'`;
+    // The command the answer gives, as the shell splits it.
+    const given = (err: string) => [...(/: (act '.*)\.$/m.exec(err)?.[1] ?? "").matchAll(/'([^']*)'|(\S+)/g)].map((m) => (m[1] ?? m[2]) as string);
+    const answer = async (argv: string[]) => {
+      const r = await run(argv);
+      expect([argv, r.code]).toEqual([argv, 2]);
+      return r.err;
+    };
+    // The session named in the JSON, or with --session, or both the same: --session in the command given.
+    for (const argv of [
+      ["act", JSON.stringify({ session: "chrome:2", actions: steps })],
+      ["act", JSON.stringify({ actions: steps }), "--session", "chrome:2"],
+      ["act", JSON.stringify({ session: "chrome:2", actions: steps }), "--session", "chrome:2"],
+    ]) expect(given(await answer(argv))).toEqual(["act", JSON.stringify(steps), "--session", "chrome:2"]);
+    expect(ran).toEqual([]);
+    const r = await run(given(await answer(["act", JSON.stringify({ session: "chrome:2", actions: steps, full: true })])));
+    expect(r.code).toBe(0);
+    expect(ran).toEqual(["chrome:2 set", "chrome:2 key"]);
+    // "full" goes with it; a session the shell would split or glob is quoted.
+    expect(given(await answer(["act", JSON.stringify({ actions: steps, full: true })]))).toEqual(["act", JSON.stringify(steps), "--full"]);
+    expect(await answer(["act", JSON.stringify({ session: "/app/con[0]/ses[1]", actions: steps })])).toContain(`act '${JSON.stringify(steps)}' --session '/app/con[0]/ses[1]'.`);
+    // Two sessions named, a new session, or an action's fields beside "actions": the form to fill, never these steps ready to run.
+    const two = await answer(["act", JSON.stringify({ session: "chrome:2", actions: steps }), "--session", "chrome:1"]);
+    expect(two).toContain(`act ${form}`);
+    expect(two).toContain('"chrome:1"');
+    expect(two).toContain('"chrome:2"');
+    const opened = await answer(["act", JSON.stringify({ newSession: "VA02", actions: [{ do: "readTable", table: "VBAK", where: { VBELN: "4711" } }] })]);
+    expect(opened).toContain("new-session VA02, then act");
+    expect(opened).not.toContain("readTable");
+    expect(await answer(["act", JSON.stringify({ newSession: "VA02", session: "chrome:2", actions: steps })])).toContain("new-session VA02 --session chrome:2, then act");
+    for (const top of [{ do: "set", id: "ctxtZHDR-CUST", value: "y" }, { timeout: 60 }]) {
+      const err = await answer(["act", JSON.stringify({ ...top, actions: steps })]);
+      expect(err).toContain(`act ${form}`);
+      expect(err).not.toContain(JSON.stringify(steps));
+    }
+    expect(ran).toEqual(["chrome:2 set", "chrome:2 key"]);
+  });
   test("an error in the status bar comes first, as STATUS", async () => {
     const { surface, run } = setup();
     const error = SCREEN.replace("S: Ready", "E: Customer 4799 does not exist").replace("SCREEN 100", "SCREEN 200");

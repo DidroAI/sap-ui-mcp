@@ -550,16 +550,18 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       wanted = asked();
       if (wanted) throw new Stopped(noDate(where, typed, wanted));
     }
-    // No row for a bare 8-digit day typed as sent, its field's name not saying it holds dates (GLTRP "20021204"): a
-    // DD.MM.YYYY logon reads it as 20.02.1204, with no error to start again on (0.9.0 after-fixes check, N1). Once more
-    // as the day, in the logon's format (DD.MM.YYYY when not known: the one of SAP's that reads such a number as another
-    // day). Rows prove it was the date; else the answer as typed stands, true either way.
+    // No row for bare 8-digit days typed as sent, their fields' names not saying they hold dates (GLTRP "20021204"): a
+    // DD.MM.YYYY logon reads one as 20.02.1204, with no error to start again on (0.9.0 after-fixes check, N1). Once more
+    // with each as the day, in the logon's format (DD.MM.YYYY when not known: the one of SAP's that reads such a number as
+    // another day). Rows prove they were dates. Else the answer as typed stands: true either way for one; for several
+    // (PSTTR and PEDTR, review of #348), one may be a date and another a number, which neither run typed: said.
     const none = (view: string, g: string | undefined) => {
       const st = statusOf(view);
       return g ? hitsOf(view, g) === 0 : !popupIn(view) && (!st || !/^[EA]$/.test(st.type) || NO_HIT.test(st.text));
     };
     const day = formats.get(logon) ?? DAY_FIRST;
     const again = none(v, grid) ? misread(where, typed, day) : undefined;
+    let mixed = "";
     if (again) {
       const retyped = typedIn(again, day);
       const v2 = await run(again, retyped);
@@ -569,6 +571,9 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
         formats.set(logon, day);
         [where, format, typed, v, grid] = [again, day, retyped, v2, g2];
       } else if (named) formats.set(logon, named);
+      const read = again.filter((f, i) => f !== where[i]).map((f) => f.field);
+      if (read.length > 1 && !named && where !== again)
+        mixed = `, also with ${read.slice(0, -1).join(", ")} and ${read.at(-1)} as days. SAP may read 8 digits as ${day.replace(/[^YMD]/g, "")}: send each date among them as YYYY-MM-DD`;
     }
     const filters = where.map((f, i) => `${f.field}=${(typed[i] as string[]).join("..")}`).join(", ");
     const head = `${name} (SE16N${filters ? `, where ${filters}` : ""})`;
@@ -581,11 +586,11 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       const st = statusOf(v);
       if (popupIn(v) || ((st?.type === "E" || st?.type === "A") && !NO_HIT.test(st.text))) throw new Stopped(`SE16N did not list ${args.table}${said(v)}`);
       took();
-      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}.`);
+      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}${mixed}.`);
     }
     took();
     const hits = hitsOf(v, grid);
-    if (hits === 0) return text(`${head}: 0 rows match.`);
+    if (hits === 0) return text(`${head}: 0 rows match${mixed}.`);
     const n = Math.min(hits ?? TABLE_ROWS, TABLE_ROWS);
     const read = await ctx.part(driver, info.id, { id: grid, rows: `0-${n - 1}`, cols: args.cols });
     const cut = hits !== undefined && hits > TABLE_ROWS;
@@ -655,9 +660,9 @@ const hasDay = (f: Filter): boolean => isDay(f.low) || isDay(f.high);
 const DAY_FIRST = "DD.MM.YYYY";
 
 /**
- * The filters with the one bare 8-digit day SAP may have read as another day typed as the day, or undefined: its every
- * value typed as sent is 8 digits, a day as YYYYMMDD that `format` reads (in its order, without separators) as another
- * day. Two such values could each be the date, or a document's number: neither is guessed (as in retaken).
+ * The filters with each bare 8-digit day SAP may have read as another day typed as the day, or undefined when there is
+ * none: its every value typed as sent is 8 digits, a day as YYYYMMDD that `format` reads (in its order, without
+ * separators) as another day. Each may be a document's number too: SAP's rows say (runReadTable).
  */
 function misread(where: Filter[], typed: string[][], format: string): Filter[] | undefined {
   const other = (t: string) => {
@@ -675,7 +680,7 @@ function misread(where: Filter[], typed: string[][], format: string): Filter[] |
       return undefined;
     }
   });
-  return read.filter(Boolean).length === 1 ? where.map((f, i) => read[i] ?? f) : undefined;
+  return read.some(Boolean) ? where.map((f, i) => read[i] ?? f) : undefined;
 }
 
 /**
