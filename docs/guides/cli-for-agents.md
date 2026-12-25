@@ -59,6 +59,7 @@ answer.
 | `SAP_CLI_DIR` | `.sap-gui/screens` | where answers and screens are written |
 | `SAP_CLI_IDLE` | `30` | minutes without a command before the daemon exits |
 | `SAP_CLI_SESSION` | one daemon per directory | a name: one daemon for every directory that sets it |
+| `SAP_CLI_AGENT` | none: one shared active session | a name for one agent: its own active session and list numbers ([below](#several-agents-in-one-directory)) |
 
 ### Several actions in one call
 
@@ -101,9 +102,45 @@ DIAG alike: they share one keyboard and mouse.
 
 A command that names its session by id or list number (`--session chrome:2`)
 starts at once. One that names none waits for the commands before it,
-because a `use` or `new-session` among them moves the active session. Two
-agents in one directory share one active session: give each its sessions
-with `--session` on every command.
+because a `use` or `new-session` among them moves the active session.
+
+### Several agents in one directory
+
+Agents in one directory share one daemon, and without a name they share one
+active session: a `use` sent by one moves where the other's bare `look` and
+`act` go. Give each agent a name where it starts, so that every command it
+runs carries it:
+
+```sh
+SAP_CLI_AGENT=orders claude     # first terminal
+SAP_CLI_AGENT=billing codex     # second terminal
+```
+
+A subagent shares its parent's environment: put its own name before each of
+its commands instead (`SAP_CLI_AGENT=check sap-ui-automation look`).
+
+- Each agent has its own active session. Its `use` and `new-session` move
+  only that one, and its commands that name no session go there. An agent
+  that has not chosen one starts on the shared active session and keeps it.
+- Its list numbers are those of its own last `sessions` list.
+- Its commands that name no session wait only for its own commands before
+  them, so two agents' bare commands run at the same time (SAP GUI sessions
+  still take turns).
+- A recording holds only the actions of whoever started it: one agent, or
+  the commands without a name. Anyone else's action in the recorded session
+  is refused, and so is their `record stop` or `note`; they may still look
+  there. If the agent that started it is gone, `sap-ui-automation daemon
+  stop` ends the recording (saved, marked incomplete).
+- Apart from a recording, nothing is held for an agent: another agent can
+  work in the same session by naming it, and their calls there take turns.
+  An agent that stops sending commands keeps nothing but the name of its
+  active session, until the daemon exits (`SAP_CLI_IDLE` minutes after the
+  last command of anyone, or `daemon stop`). When that session closes, the
+  agent is back on the shared active session.
+
+When no command sets `SAP_CLI_AGENT`, everything works as before. The name
+is for agents that cooperate, not a security boundary: every command runs
+under the same settings and guard.
 
 ## Teaching the agent
 

@@ -121,7 +121,7 @@ export const recordToolsOn = (env: Record<string, string | undefined> = process.
  * `state`: the state folder where sap_replay writes each recording's receipt (receipts.ts); none: no receipts.
  * `listed`: register the tools; the controls (the CLI's and the panel's watch and stop) work either way.
  */
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string, listed = true): RecordControls {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string, listed = true, agentOf: (extra: { _meta?: Record<string, unknown> | undefined }) => string | undefined = () => undefined): RecordControls {
   const receipt = receiptWriter(state, policy.write);
   /**
    * Each recording's last replay on each session in this server: the variables it ended with, for a resume ("from")
@@ -213,7 +213,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
       ...(structured ? { outputSchema: recordOutput } : {}),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    async (a) =>
+    async (a, extra) =>
       withData(
         await answer(async () => {
           switch (a.op) {
@@ -247,7 +247,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               }
               if (t) return code(exportSapTs(t));
               // No recording: what this server ran on the session, as a draft.
-              const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.active;
+              const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.activeOf(agentOf(extra));
               const done = id ? await history(id) : [];
               if (a.lastSteps) {
                 if (!id) return fail("Choose a session with recent actions before drafting a workflow.");

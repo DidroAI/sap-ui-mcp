@@ -8,11 +8,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
 import { type Daemon, type Env, startDaemon } from "../../src/cli/daemon.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../../src/core/types.js";
 import type { Transport } from "../../src/sapgui/facts.js";
+import { policyFromEnv } from "../../src/core/guard.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
+import { AGENT_META, createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { fakeHost } from "../sapgui/fixtures.js";
 
@@ -320,6 +324,9 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
     const acts = await Promise.all([a(["act", "key", "0"]), b(["act", "key", "3"])]);
     expect(acts.map((r) => r.code)).toEqual([0, 0]);
     expect(did.sort()).toEqual(["chrome:1 0", "chrome:2 3"]);
+    // A draft from what ran (record code, no recording on): the agent's session's actions.
+    expect((await a(["record", "code", "--print"])).out).toContain("await sap.key(0);");
+    expect((await b(["record", "code", "--print"])).out).toContain("await sap.key(3);");
     // A bare pick reads the agent's session.
     expect((await a(["pick"])).out).toContain('"s1"');
     expect((await b(["pick"])).out).toContain('"s2"');
@@ -386,14 +393,42 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
       { view: screen(1), onAct: (x) => (x.do === "okcode" && x.value === "/oVA03" ? void web.add({ id: "chrome:4", openerSession: "chrome:1", system: "XYZ", client: "100", transaction: "VA03" }, { view: screen(4) }) : undefined) },
     );
     web.add({ id: "chrome:2", system: "XYZ", client: "100" }, { view: screen(2) });
+    // A Web GUI tab the driver opens itself (openWebGuiTab), then sends the transaction to.
+    web.add(
+      { id: "chrome:5", system: "XYZ", client: "100", transaction: "SMEN" },
+      {
+        view: screen(5),
+        openWebGuiTab: async () => {
+          web.add({ id: "chrome:6", system: "XYZ", client: "100", transaction: "SMEN" }, { view: screen(6), onAct: (_x, t) => void (t.info.transaction = "VA03") });
+          return { id: "chrome:6", verified: true };
+        },
+      },
+    );
     const a = agent(call, "a");
+    const b = agent(call, "b");
     expect((await a(["use", "1"])).code).toBe(0);
+    expect((await b(["use", "chrome:5"])).code).toBe(0);
     expect((await call(["use", "2"])).code).toBe(0);
     const opened = await a(["new-session", "VA03"]);
     expect(opened.code).toBe(0);
     expect(opened.out).toContain("A new session opened");
+    const tab = await b(["new-session", "VA03"]);
+    expect(tab.code).toBe(0);
+    expect(tab.out).toContain('New session: "chrome:6"');
     expect((await a(["look", "--print"])).out).toContain("ZT04");
+    expect((await b(["look", "--print"])).out).toContain("ZT06");
     expect((await call(["look", "--print"])).out).toContain("ZT02");
+  });
+
+  test("an agent that has chosen no session starts on the shared active session, and keeps it when that one moves", async () => {
+    const { web, call } = setup();
+    for (const n of [1, 2]) web.add({ id: `chrome:${n}`, system: "XYZ" }, { view: screen(n) });
+    const a = agent(call, "a");
+    expect((await call(["use", "2"])).code).toBe(0);
+    expect((await a(["look", "--print"])).out).toContain("ZT02");
+    expect((await call(["use", "1"])).code).toBe(0);
+    expect((await a(["look", "--print"])).out).toContain("ZT02");
+    expect((await call(["look", "--print"])).out).toContain("ZT01");
   });
 
   test("an agent whose session closed is back on the shared active session", async () => {
@@ -435,12 +470,15 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
     expect((await a(["use", s1])).code).toBe(0);
     expect((await b(["use", "diag:1"])).code).toBe(0);
     events.length = 0;
-    const [ra, rb] = await Promise.all([a(["look", "--print"]), b(["look", "--print"])]);
+    // Actions: a look right after the use could answer from the screen the use read, and send SAP GUI nothing.
+    const [ra, rb] = await Promise.all([a(["act", "key", "0"]), b(["act", "key", "0"])]);
     expect([ra.code, rb.code]).toEqual([0, 0]);
-    expect(ra.out).toContain("TRANSACTION VA01");
+    expect(ra.out).toContain("VA01");
     expect(ra.out).not.toContain("ZT03");
     expect(rb.out).toContain("ZT03");
-    // One keyboard and mouse: one session's reads, then the other's; the second says why it waited.
+    expect(events).toContain(`${s1} act`);
+    expect(events).toContain("diag:1 act");
+    // One keyboard and mouse: one session's requests, then the other's; the second says why it waited.
     expect(turns(events)).toHaveLength(2);
     expect(new Set(turns(events))).toEqual(new Set([s1, "diag:1"]));
     expect([ra.out, rb.out].filter((o) => o.includes("for a call on another SAP GUI session"))).toHaveLength(1);
@@ -477,6 +515,13 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
     expect(saved.steps.filter((s) => s.action).map((s) => [s.action?.do, s.action?.key])).toEqual([["key", 0]]);
     // Once it is stopped, b acts there again.
     expect((await b(["act", "key", "0"])).code).toBe(0);
+    // A recording a command without SAP_CLI_AGENT starts: an agent's action there is refused, the commands without a name run.
+    expect((await call(["record", "start", "theirs", "--session", "chrome:2"])).code).toBe(0);
+    const agentThere = await b(["act", "key", "0", "--session", "chrome:2"]);
+    expect(agentThere.code).toBe(1);
+    expect(agentThere.err).toContain("a command without SAP_CLI_AGENT");
+    expect((await call(["act", "key", "0", "--session", "chrome:2"])).code).toBe(0);
+    expect((await call(["record", "stop"])).code).toBe(0);
   });
 
   test("the guard holds: SAP_WRITE=off refuses an agent's bare Save while another agent's bare step runs; with writes on, each runs on its agent's session", async () => {
@@ -498,6 +543,32 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
         expect(did.sort()).toEqual(["chrome:1 11", "chrome:2 0"]);
       }
       for (const c of cleanups.splice(0).reverse()) await c();
+    }
+  });
+
+  test("the agent comes only from the call itself: the MCP server ignores it, and the daemon's server keeps the shared session for whatever names no agent (the side panel)", async () => {
+    for (const agents of [false, true]) {
+      const web = new FakeSurface("webgui");
+      for (const n of [1, 2]) web.add({ id: `chrome:${n}`, system: "XYZ" }, { view: screen(n) });
+      const { server, registry } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [web], agents });
+      const client = new Client({ name: "test", version: "0" });
+      const [x, y] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(x), client.connect(y)]);
+      const look = async () => ((await client.callTool({ name: "sap_look", arguments: {} })) as { content: { text?: string }[] }).content[0]?.text ?? "";
+      expect(((await client.callTool({ name: "sap_use", arguments: { session: "chrome:1" } })) as { isError?: boolean }).isError).not.toBe(true);
+      await client.callTool({ name: "sap_use", arguments: { session: "chrome:2" }, _meta: { [AGENT_META]: "a" } });
+      if (agents) {
+        // The agent's use moved its own session only; a call or a side-panel recording that names none finds the shared one.
+        expect(registry.activeOf("a")).toBe("chrome:2");
+        expect((await registry.target()).id).toBe("chrome:1");
+        expect(await look()).toContain("ZT01");
+      } else {
+        // An MCP client's _meta names no agent: its use moved the one active session.
+        expect((await registry.target()).id).toBe("chrome:2");
+        expect(await look()).toContain("ZT02");
+      }
+      await client.close();
+      await server.close();
     }
   });
 

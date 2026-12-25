@@ -29,6 +29,7 @@ import { pickLines } from "./pick.js";
 import { surfacesFromEnv } from "../surfaces.js";
 import { ledgerFromEnv, stateHome } from "../ledger.js";
 import {
+  AGENT_NAME,
   type DaemonAddress,
   daemonAddress,
   DaemonUnreachable,
@@ -61,7 +62,8 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   look, act, okcode, open, new-session, screenshot, pick and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off (with SAP_WRITE_SYSTEMS set, only on those systems); your own command approval is the only question before one.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
-  SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
+  SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)
+  SAP_CLI_AGENT=name    this agent's own active session and list numbers, for several agents in one directory`;
 
 export interface AgentContext {
   env: Env;
@@ -78,6 +80,13 @@ export interface AgentContext {
 export const AGENT_COMMANDS = new Set(["look", "act", "okcode", "open", "new-session", "use", "screenshot", "record", "daemon", "pick"]);
 
 class Usage extends Error {}
+
+/** SAP_CLI_AGENT: the agent these commands are of; unset or empty: none (the shared active session). */
+function agentOf(env: Env): string | undefined {
+  const name = env.SAP_CLI_AGENT || undefined;
+  if (name !== undefined && !AGENT_NAME.test(name)) throw new Usage(`SAP_CLI_AGENT names an agent: letters, digits, '.', '_' or '-', up to 40 (not "${name.slice(0, 40)}").`);
+  return name;
+}
 
 interface Parsed {
   positional: string[];
@@ -468,9 +477,10 @@ export async function agentCommand(argv: string[], ctx: AgentContext): Promise<n
     if (cmd === "daemon") return await daemonCommand(rest, ctx);
     if (cmd === "pick") return await pickCommand(parse(rest), ctx);
     const call = callOf(cmd, parse(rest));
+    const agent = agentOf(ctx.env);
     const address = daemonAddress(ctx.env, ctx.cwd);
     const settings = settingsOf(ctx.env);
-    const r = (await request(address, (token) => ({ token, op: "call", settings, tool: call.tool, args: call.args }), ctx, true)) as Response;
+    const r = (await request(address, (token) => ({ token, op: "call", settings, tool: call.tool, args: call.args, ...(agent ? { agent } : {}) }), ctx, true)) as Response;
     if (!r.ok) {
       ctx.err(r.error);
       return 1;
@@ -492,7 +502,8 @@ async function pickCommand(p: Parsed, ctx: AgentContext): Promise<number> {
   only(p, ["session"], "pick");
   if (p.positional.length > 1) throw new Usage("pick takes one label or id; quote one with spaces: pick 'Sold-to party'.");
   const session = p.flags.get("session") as string | undefined;
-  const r = (await request(daemonAddress(ctx.env, ctx.cwd), (token) => ({ token, op: "pick", settings: settingsOf(ctx.env), ...(session !== undefined ? { session } : {}) }), ctx, true)) as Response;
+  const agent = agentOf(ctx.env);
+  const r = (await request(daemonAddress(ctx.env, ctx.cwd), (token) => ({ token, op: "pick", settings: settingsOf(ctx.env), ...(session !== undefined ? { session } : {}), ...(agent ? { agent } : {}) }), ctx, true)) as Response;
   if (!r.ok) return ctx.err(r.error), 1;
   if (!("pick" in r)) throw new Error("The sap-ui-automation daemon answered something else than a screen.");
   const name = p.positional[0];
