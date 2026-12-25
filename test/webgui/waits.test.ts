@@ -36,6 +36,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <div id="ROW" ct="ALT" lsdata="{2:${sid("wnd[1]/usr/lbl[4,5]", "ABAPLISTTEXT", 1)}}">1000 Example Trading</div></div>
 <table id="CTX" style="position:absolute;top:-9999px;left:20px"><tr ct="POMN" id="u1"><td>Copy text</td></tr><tr ct="POMN" id="u2"><td>Paste</td></tr></table>
 <div id="LIST" ct="LIB" class="lsListbox" style="display:none;position:absolute;top:120px;left:20px;width:80px;height:40px">A B</div>
+<div id="progressText" style="display:none">Processing...</div>
 <script>
   window.posted = [];
   // A tab that takes no typed key (live 2026-11-23, a fresh ECC tab): deaf to keys from the browser, or to all keys.
@@ -62,6 +63,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
     fetch('/sap/bc/gui/sap/its/webgui/post', { method: 'POST', body: JSON.stringify([{ post: what + '/ses[0]' }]) })
       .then(function () {
         window.oLS.n--;
+        if (window.signWhileQueued) document.getElementById('progressText').style.display = 'none';
         // The answer makes the page ask for more (a grid's rows): a second round trip, through the queue.
         if (then) window.UCF_System.oLS.oSemanticEventHandlerObject.enqueueEvent({ sEvName: 'RequestData', post: then });
       });
@@ -73,10 +75,14 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
       enqueueEvent: function (ev) {
         if (window.oLS.bLocked() && ev.sEvName !== 'RequestData') return;
         if (ev.sEvName === 'FocusChange') return;
+        // A fresh logon (live 2026-12-25, ECC with Personas): Web GUI shows its loading sign while the step waits in
+        // the queue, its page not locked yet. The sign goes when SAP's answer is in.
+        if (window.signWhileQueued) document.getElementById('progressText').style.display = 'block';
         q.push(ev);
         if (!timer) timer = setTimeout(function () { owner.processEventQueue(true); }, 300);
       },
-      processEventQueue: function () { timer = null; var ev; while ((ev = q.shift())) if (ev.post) post(ev.post, ev.then); }
+      // dropQueued: the queue is emptied and nothing leaves (a step that never reaches SAP).
+      processEventQueue: function () { timer = null; var ev; while ((ev = q.shift())) if (ev.post && !window.dropQueued) post(ev.post, ev.then); }
     };
     window.UCF_System = { oLS: { oSemanticEventHandlerObject: owner } };
     window.UCF_JsUtil = { mDelayedCalls: {} };
@@ -546,6 +552,55 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     }
     expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0"]);
   });
+
+  // Live 2026-12-25 (ECC with SAP Screen Personas, the first command after a fresh logon): Web GUI showed its loading
+  // sign while the command waited 300 ms in its queue, the page not locked. The sign was taken for the request: the
+  // answer was "okcode /nSE16N" on SAP Easy Access, and the request left after it (5 of 9 fresh logons).
+  const freshSign = async (drop = false) => {
+    const { page, session } = await open();
+    await page.evaluate((drop) => {
+      (window as unknown as { makeQueue: () => void }).makeQueue();
+      Object.assign(window, { signWhileQueued: true, dropQueued: drop });
+    }, drop);
+    // The page was loaded seconds before the agent's first call, as after a logon: no traffic of its own is left.
+    await page.waitForTimeout(400);
+    return { page, session };
+  };
+
+  test("the loading sign on an unlocked page, the command still in the queue, is no request: the command's request is waited for", async () => {
+    const { session } = await freshSign();
+    const note = await act(session, { do: "okcode", value: "/nSE16N" });
+    expect(note).toBe("okcode /nSE16N");
+    // Answered once the request has left and SAP has answered, never before it.
+    expect(await posted()).toEqual(["vkey/0"]);
+    expect(session.started).toBe(true);
+  });
+
+  test("a key held in the queue under the loading sign is waited for, with the request its answer asks for", async () => {
+    const { session } = await freshSign();
+    expect(await act(session, { do: "key", key: 8 })).toBe("key F8");
+    expect(await posted()).toEqual(["vkey/8", "action/rows"]);
+    expect(session.started).toBe(true);
+  });
+
+  test("a command that never leaves the page is answered as not sent, also while the loading sign shows", async () => {
+    const { session } = await freshSign(true);
+    const note = await act(session, { do: "okcode", value: "/nSE16N" });
+    expect(note).toStartWith("okcode /nSE16N\nNothing was sent to SAP");
+    expect(await posted()).toEqual([]);
+    expect(session.started).toBe(false);
+  }, 20000);
+
+  test("a command's late watch waits for a request, as Enter's does: only a request says it was sent", async () => {
+    const { page, session } = await open();
+    await page.evaluate(() => {
+      (window as unknown as { makeQueue: () => void }).makeQueue();
+      Object.assign(window, { dropQueued: true });
+    });
+    const late = lateWatches(session);
+    expect(await act(session, { do: "okcode", value: "/nSE16N" })).toStartWith("okcode /nSE16N\nNothing was sent to SAP");
+    expect(late).toEqual([true]);
+  }, 20000);
 
   test("with the queue watched, the step is over when the page is unlocked and the queue is empty: no 300 ms of quiet", async () => {
     const { page, session } = await open();
