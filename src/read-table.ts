@@ -435,13 +435,21 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
-/** SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), or SAP still working after the wait. */
-const STILL_BUSY = /\bdid not answer within\b|\bSAP is still working\b|\bstill working on it\b/i;
+/**
+ * SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), Web GUI did (session.ts), or SAP still
+ * working after the server's wait. A read of the screen then waits as long again: not read for the answer.
+ */
+const STILL_BUSY = /\bdid not answer within\b|\bSAP (?:is|was) still working\b|\bstill working on it\b/i;
+/** A step the guard did not send (guarded): SAP never had it. */
+const NOT_SENT = /^(?:Not run|Refused):/;
 const SELECTION_RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";
 const MORE_KEYS = 'Read again with more of the table\'s key fields in "where": SE16N lists them first.';
 
 /** A read that stopped looking for its fields to answer in time (FIELD_SEARCH_MS): its answer, not an error. */
 class NotYet extends Error {}
+
+/** F8 sent, and SAP not done with it by the time the call answers (ANSWER_BY_MS). */
+class Unanswered extends Stopped {}
 
 /** The answer of a read that stopped to answer in time: the same call again reads on (runReadTables sends it with the rest). */
 export const NOT_YET = /^readTable \S+: not read yet\./m;
@@ -465,9 +473,11 @@ const logonOf = (info: { id: string; system?: string; client?: string; user?: st
  * /nSE16N with the dates in that format, once, each step judged again. So does a bare 8-digit day SAP may have read as
  * another day and found nothing for (misread).
  */
-export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable, then: ReadTable[] = []): Promise<CallToolResult> {
+export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable, then: ReadTable[] = [], since?: number): Promise<CallToolResult> {
   const now = ctx.now ?? Date.now;
-  const t0 = now();
+  // The call's start (several reads in one call: the first one's), which its time is counted from.
+  const t0 = since ?? now();
+  const deadline = t0 + ANSWER_BY_MS;
   const { driver, info } = await ctx.attach(at);
   if ((info.surface !== "sapgui" && info.surface !== "webgui") || info.method === "diag")
     return fail(`readTable runs in an SAP GUI or Web GUI session (SE16N); this one is ${info.method === "diag" ? "SAP GUI read by DIAG" : info.surface}. Nothing ran.`);
@@ -483,10 +493,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   const logon = logonOf(info);
   const formats = formatsOf(ctx);
   let at_ = "";
-  // F8 sent in this run: SE16N's selection is SAP's to finish now.
+  // F8 sent in this run (it ran, or its act failed on the way and may have reached SAP): SE16N's selection is SAP's to
+  // finish now. Not when the guard did not send it (SAP still busy with the step before, a refusal).
   let selecting = false;
-  const step = async (raw: Record<string, unknown>, field?: string) => {
+  const step = async (raw: Record<string, unknown>, field?: string, selects = false) => {
     const why = await guarded(ctx, at, args.timeout ? { ...raw, timeout: args.timeout } : raw);
+    if (selects) selecting = !why || !NOT_SENT.test(why);
     if (why) {
       at_ = ` at ${stepText(field ? { ...raw, field } : raw)}`;
       throw new Stopped(why);
@@ -503,6 +515,30 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   const done = (answer: string) => {
     ctx.views.left(info.id, last);
     return text(answer);
+  };
+  /**
+   * F8, and the screen after it: neither waited for past the call's time (ANSWER_BY_MS), unless the read has a
+   * "timeout" of its own. A read of the screen still running then is left to end by itself (SAP GUI's host stops it).
+   */
+  const f8 = async () => {
+    const sent = now();
+    const left = () => Math.max(F8_LEAST_MS, deadline - now());
+    await step({ do: "key", key: "F8", ...(args.timeout ? {} : { timeout: Math.ceil(left() / 1000) }) }, undefined, true);
+    if (args.timeout) return look();
+    const reading = look();
+    reading.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        at_ = " after key F8";
+        reject(new Unanswered(`SAP had not answered it after ${Math.round((now() - sent) / 1000)} s, and this call answers in time: look at the screen in a moment (sap_look)`));
+      }, left());
+    });
+    try {
+      return await Promise.race([reading, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
   let rows: Map<string, { row: number; label: string }> | undefined;
   const listed = (f: Filter) => byName(f.field) || m.listedLabel(rows?.get(f.field)?.label);
@@ -527,7 +563,10 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     if (max) await step({ do: "set", id: max, value: String(TABLE_ROWS + 1) });
     if (where.length) {
       if (!rows) {
-        const search = await rowsOfFields(driver, v, list, where.map((f) => f.field), listsOf(ctx), `${logon}|${args.table}`, () => now() - t0 > FIELD_SEARCH_MS);
+        // Past the call's search time, once this search read for a while of its own (FIELD_SEARCH_LEAST_MS).
+        const searching = now();
+        const late = () => now() - t0 > FIELD_SEARCH_MS && now() - searching > FIELD_SEARCH_LEAST_MS;
+        const search = await rowsOfFields(driver, v, list, where.map((f) => f.field), listsOf(ctx), `${logon}|${args.table}`, late);
         rows = search.list.rows;
         // A field the mask list names by its label (SE16N's Fld name): its value is hidden too.
         const byLabel = unhidden((field) => m.listedLabel(rows?.get(field)?.label));
@@ -556,9 +595,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
         if (high !== undefined) await step({ do: "set", id: list, row, col: "HIGH", value: high }, f.field);
       }
     }
-    selecting = true;
-    await step({ do: "key", key: "F8" });
-    return look();
+    return f8();
   };
   try {
     let where = args.where;
@@ -639,8 +676,10 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     const why = e instanceof Stopped ? e.message : messageOf(e);
     // F8 that SAP has not answered: the selection runs on, and the session waits for it (ACDOCA by a field that is not
     // its key ran 13 min on S/4, M5 checks). Said with what the user and the agent can do.
-    const runs = selecting && STILL_BUSY.test(why) ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
-    const screen_ = await driver.look({ compact: true }).catch(() => undefined);
+    const busy = e instanceof Unanswered || STILL_BUSY.test(why);
+    const runs = selecting && busy ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
+    // SAP not done: a read of the screen would wait as long again (SAP GUI's host, 60 s), for a screen that says so.
+    const screen_ = busy ? undefined : await driver.look({ compact: true }).catch(() => undefined);
     const screen = screen_ === undefined ? "" : `\n\n${ctx.views.present(info.id, screen_, true)}`;
     return fail(`${name} stopped${at_}: ${why}${runs}${screen}`);
   }
@@ -679,7 +718,7 @@ export async function runReadTables(ctx: BatchContext, at: string | undefined, l
     }
     const start = now();
     const rest = list.slice(i + 1);
-    r = await runReadTable(ctx, at, args, rest);
+    r = await runReadTable(ctx, at, args, rest, t0);
     longest = Math.max(longest, now() - start);
     parts.push(r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
     // One that stopped to answer in time names itself and the reads after it as the call to send next.
@@ -793,6 +832,21 @@ const FIELD_LIST_READS = 20;
  */
 export const FIELD_SEARCH_MS = 30_000;
 
+/**
+ * The least time a search of the field list reads in a call, past FIELD_SEARCH_MS too: each call reads on, also where
+ * SE16N's start took the call's time (a slow system), and the same call again gets further (review of #359).
+ */
+const FIELD_SEARCH_LEAST_MS = 10_000;
+
+/**
+ * The time from the call's start by which a readTable stops waiting for SAP's answer to F8, unless the read has a
+ * "timeout" of its own: an MCP client waits 60 s (the SDK's default). Live, SAP GUI took F8, and its read of the screen
+ * after it waited 60 s, then the read for the answer 60 s more: the answer came 2 min 40 s after the call (ACDOCA, S/4,
+ * M5 checks). F8 waits at least F8_LEAST_MS.
+ */
+export const ANSWER_BY_MS = 50_000;
+const F8_LEAST_MS = 1_000;
+
 /** A field's row in SE16N's field list (from 0) and its label there (SCRTEXT_M). */
 type FieldRow = { row: number; label: string };
 
@@ -865,10 +919,12 @@ async function rowsOfFields(d: Driver, view: string, list: string, fields: strin
     }
   }
   const missing = () => fields.filter((f) => !found.has(f));
-  // The others, from where the list was read to.
+  // The others, from where the list was read to. Cut at its time only once this call read on (a page at least): else
+  // the same call again would stop where this one did (review of #359: rows 0 to -1, three times).
+  const begun = l.searched;
   let cut = false;
   for (let from = l.searched, reads = 0; missing().length && (total === undefined || from < total) && reads < FIELD_LIST_READS; reads++) {
-    if (late()) {
+    if (from > begun && late()) {
       cut = true;
       break;
     }
@@ -880,7 +936,7 @@ async function rowsOfFields(d: Driver, view: string, list: string, fields: strin
     from = last + 1;
     l.searched = Math.max(l.searched, from);
   }
-  if (missing().length && late() && (total === undefined || l.searched < total)) cut = true;
+  if (missing().length && l.searched > begun && late() && (total === undefined || l.searched < total)) cut = true;
   kept.delete(key);
   if (kept.size >= FIELD_LISTS_KEPT) kept.delete(kept.keys().next().value as string);
   kept.set(key, l);

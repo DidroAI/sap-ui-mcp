@@ -114,6 +114,14 @@ export class FakeSe16n implements Surface {
   pageMs = 0;
   /** How often the field list was moved to another page. */
   scrolls = 0;
+  /** Each okcode moves the clock on by this (a slow system: SE16N's start takes the call's time). */
+  okcodeMs = 0;
+  /** SAP busy from the act this says yes to: a step after it is not judged (the server's wait runs out). */
+  busyAfter?: (a: Action) => boolean;
+  /** A read of the screen while SAP is busy never answers (SAP GUI's host stuck in its call, a selection running on). */
+  hangWhileBusy = false;
+  /** Reads of the screen while SAP was busy. */
+  busyLooks = 0;
   private busy = false;
   /** A test's own rating, else the real one of Web GUI on the view. */
   rate?: (a: Action, view: string) => Assessment | undefined;
@@ -175,6 +183,8 @@ export class FakeSe16n implements Surface {
   }
 
   async look(o: LookOptions): Promise<string> {
+    if (this.busy) this.busyLooks++;
+    if (this.busy && this.hangWhileBusy) return new Promise<string>(() => {});
     const full = this.view();
     if (!o.id) return o.compact ? compact(full) : full;
     const id = [LIST, GRID].find((x) => x === o.id || x.endsWith(`/${o.id}`) || (o.id === "cntlRESULT_LIST/shell" && x === GRID));
@@ -206,6 +216,7 @@ export class FakeSe16n implements Surface {
       const t = /^\/n(\S*)$/i.exec(String(a.value))?.[1]?.toUpperCase() ?? "";
       this.status = "";
       this.closed = false;
+      this.ms += this.okcodeMs;
       if (t === "SE16N") {
         this.screen = "sel";
         this.transaction = "SE16N";
@@ -303,7 +314,11 @@ export class FakeSe16n implements Surface {
         const view = self.view();
         return self.rate?.(a, view) ?? webAssess(a, view, [], { language: "EN" });
       },
-      act: async (a) => self.run(a),
+      act: async (a) => {
+        const r = self.run(a);
+        if (self.busyAfter?.(a)) self.busy = true;
+        return r;
+      },
       screenshot: async () => Buffer.from(""),
       close: async () => {},
     };

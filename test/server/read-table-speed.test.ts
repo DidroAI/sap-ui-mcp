@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
+import { ANSWER_BY_MS } from "../../src/read-table.js";
 import { createServer } from "../../src/server.js";
 import { companies, type FakeTable, FakeSe16n } from "../helpers/se16n-fake.js";
 
@@ -156,6 +157,27 @@ describe("SAP-243: readTable finds a filter's field without reading the whole fi
     expect(f8s(sap)).toBe(1);
   });
 
+  test("a start of SE16N that takes the search's time (a slow system): each call still reads on, a good part of the list", async () => {
+    const sap = ecc();
+    // /nSE16N alone takes 31 s: past the 30 s a search may run from the call's start.
+    sap.okcodeMs = 31_000;
+    const call = await setup(sap);
+    const read = { do: "readTable", table: "BSEG", where: { PYMTKEY: "A" }, cols: "BELNR" };
+    let r = await call(read);
+    let from = 0;
+    let calls = 1;
+    while (r.text.startsWith("readTable BSEG: not read yet") && calls < 20) {
+      expect(head(r.text)).not.toContain("rows 0 to -1");
+      const on = Number(/reads on from row (\d+)/.exec(r.text)?.[1]);
+      // A search runs for some time of its own in each call: tens of rows, never none.
+      expect(on - from).toBeGreaterThanOrEqual(20);
+      from = on;
+      r = await call(read);
+      calls++;
+    }
+    expect(head(r.text)).toBe("readTable BSEG (SE16N, where PYMTKEY=A): 3 rows match.");
+  });
+
   test("several reads in one call: one that stopped to answer in time is sent next with the ones after it", async () => {
     const sap = ecc();
     const call = await setup(sap);
@@ -191,6 +213,62 @@ describe("SAP-243: a selection SAP does not answer in time (ACDOCA by a field th
     const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
     expect(r.error).toBe(true);
     expect(head(r.text)).toBe(`readTable T001 stopped at key F8: ${sap.f8Error} ${RUNS} The user can end it in SAP GUI with Stop Transaction. ${KEYS}`);
+  });
+
+  test("SAP GUI: F8's act stopped by the host: no read of the screen after it, which would wait as long again", async () => {
+    const sap = new FakeSe16n("sapgui");
+    sap.f8Error = "SAP GUI did not answer within 47 s and shows no dialog box: a step may still be running. Wait a little, or ask the user what SAP GUI shows; then look (sap_look) before you send the step again: it may have reached SAP.";
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(r.text).toContain(RUNS);
+    expect(sap.busyLooks).toBe(0);
+    // F8 waits no longer than what is left of the call's time: an MCP client waits 60 s.
+    const f8 = sap.acts.find((a) => a.do === "key" && String(a.key) === "F8");
+    expect(f8?.timeout).toBe(ANSWER_BY_MS / 1000);
+  });
+
+  test("SAP GUI: F8 answered, the screen after it not (live: ACDOCA, 2 min 40 s): the answer comes in the call's time, the busy screen read once", async () => {
+    const sap = new FakeSe16n("sapgui");
+    sap.busyAfterF8 = true;
+    sap.hangWhileBusy = true;
+    // F8's act took all but half a second of the time the call waits for it: the least wait, 1 s, is waited for the screen.
+    sap.f8Ms = ANSWER_BY_MS - 500;
+    const call = await setup(sap);
+    const t = Date.now();
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(Date.now() - t).toBeLessThan(5_000);
+    expect(r.error).toBe(true);
+    expect(head(r.text)).toBe(`readTable T001 stopped after key F8: SAP had not answered it after 50 s, and this call answers in time: look at the screen in a moment (sap_look). ${RUNS} The user can end it in SAP GUI with Stop Transaction. ${KEYS}`);
+    expect(sap.busyLooks).toBe(1);
+  });
+
+  test("a read given its own timeout: F8 is given that, as before", async () => {
+    const sap = new FakeSe16n("sapgui");
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS", timeout: 300 });
+    expect(head(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
+    expect(sap.acts.find((a) => a.do === "key" && String(a.key) === "F8")?.timeout).toBe(300);
+  });
+
+  test("Web GUI: F8's act waited out (SAP was still working after its time): the selection runs on, said", async () => {
+    const sap = new FakeSe16n();
+    sap.f8Error = 'SAP was still working after 47 s. The step may still finish: look at the screen again in a moment (sap_look), or give a long step more time with "timeout" (seconds, up to 600).';
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(head(r.text)).toBe(`readTable T001 stopped at key F8: ${sap.f8Error} ${RUNS} ${KEYS}`);
+  });
+
+  test("SAP still busy with the last filter, so F8 is not sent: no word of a selection, nor of key fields", async () => {
+    const sap = new FakeSe16n("sapgui");
+    sap.busyAfter = (a) => a.do === "set" && String(a.col).toUpperCase() === "LOW";
+    const call = await setup(sap, {}, 40);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(r.error).toBe(true);
+    expect(f8s(sap)).toBe(0);
+    expect(head(r.text)).toStartWith("readTable T001 stopped at key F8: Not run: SAP is still working on a step sent before this step");
+    expect(r.text).not.toContain("SE16N's selection may run on");
+    expect(r.text).not.toContain("Stop Transaction");
+    expect(r.text).not.toContain("key fields");
   });
 
   test("Web GUI: SAP still working after F8: the same, without SAP GUI's way to end it", async () => {

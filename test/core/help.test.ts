@@ -506,7 +506,9 @@ describe("help: SAP GUI's Performance Assistant outside the session", () => {
     return { ...s, closed, open, lists: () => lists };
   }
   const NAME = 'wnd[0]/usr/ctxtVBAK-AUART "Order Type"';
-  const WHAT = 'To read SAP\'s help here, the user sets Help > Settings > F1 Help to "in Modal Dialog Box"; or ask in a Web GUI session.';
+  // "in Modal Dialog Box" brings F1 into the session, but its text is HTML all the same: only the technical information.
+  const WHAT = 'With Help > Settings > F1 Help "in Modal Dialog Box", SAP GUI reads only the field\'s technical information; a Web GUI session reads the help text.';
+  const DOC = "A Web GUI session reads the documentation.";
 
   test("F1 opens it: named, closed again, and the answer says why nothing is read and what to do", async () => {
     const s = outside(MAIN, PA);
@@ -578,6 +580,8 @@ describe("help: SAP GUI's Performance Assistant outside the session", () => {
     const r = await screenHelp(s.io);
     expect(s.sent).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[25]" }]);
     expect(s.closed).toEqual([PA.id]);
-    expect(r).toEqual({ closed: true, keep: false, text: `The documentation button of F.13 showed its text in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). ${WHAT}` });
+    expect(r).toEqual({ closed: true, keep: false, text: `The documentation button of F.13 showed its text in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). ${DOC}` });
+    // The F1 setting gives nothing of a report's documentation that scripting can read: not offered.
+    expect(r.text).not.toContain("Modal Dialog Box");
   });
 });

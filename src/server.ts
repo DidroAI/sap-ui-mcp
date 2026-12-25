@@ -1888,7 +1888,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       } catch (e) {
         return said(fail(`${messageOf(e)} Nothing ran.`));
       }
-      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args))));
+      return said(withAnyData(await serial(ref, "readTable", (at) => runReadTable(batch, at, args, [], since))));
     }
     const r = await run(ref, single, full === true, undefined, agentOf(call));
     return said(withAnyData(orWda ? await wdaAfterOkcode(ref, orWda, seen.transaction, r) : r));

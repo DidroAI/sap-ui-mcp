@@ -397,7 +397,7 @@ describe("help through the server: SAP GUI's Performance Assistant (SAP's defaul
     const r = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
     expect(r.error).toBe(false);
     expect(r.text).toBe(
-      `F1 on ${FIELD} "Order Type" showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). To read SAP's help here, the user sets Help > Settings > F1 Help to "in Modal Dialog Box"; or ask in a Web GUI session.`,
+      `F1 on ${FIELD} "Order Type" showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). With Help > Settings > F1 Help "in Modal Dialog Box", SAP GUI reads only the field's technical information; a Web GUI session reads the help text.`,
     );
     // Through scripting, the cursor and F1 only; the window it opened closed by its handle, and no other.
     expect(s.acts).toEqual([

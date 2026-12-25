@@ -381,8 +381,15 @@ const ASSISTANT = /\bperformance[ -]?assist(?:ant|ent)\b/i;
 /** Polls for a window outside the session after the step: SAP GUI draws it a moment after the step's roundtrip. */
 const OUTSIDE_POLLS = 4;
 const OUTSIDE_POLL_MS = 250;
-/** What to do when SAP GUI shows help outside the session (live, M5 checks 2026-12-25: SAP's default F1 setting). */
-const OUTSIDE_WHAT = `To read SAP's help here, the user sets Help > Settings > F1 Help to "in Modal Dialog Box"; or ask in a Web GUI session.`;
+/**
+ * What to do when SAP GUI shows help outside the session (live, M5 checks 2026-12-25: SAP's default F1 setting). "in
+ * Modal Dialog Box" brings F1 into the session, but its text is HTML there too: a field's technical information is all
+ * scripting reads, and of a report's documentation nothing. Web GUI reads both.
+ */
+const OUTSIDE_WHAT = {
+  help: `With Help > Settings > F1 Help "in Modal Dialog Box", SAP GUI reads only the field's technical information; a Web GUI session reads the help text.`,
+  text: "A Web GUI session reads the documentation.",
+};
 
 /** SAP GUI's windows outside the session now, undefined where the surface has none or they cannot be read. */
 const outsideNow = (io: HelpSteps) => io.outside?.().catch(() => undefined) ?? Promise.resolve(undefined);
@@ -412,11 +419,11 @@ async function outsideShown(io: HelpSteps, before: OutsideWindow[] | undefined):
 }
 
 /** The answer for a step whose help SAP GUI showed outside the session (outsideShown), after `what` ("F1 on ..."). */
-function outsideText(found: { opened: OutsideWindow; closed: boolean } | { there: OutsideWindow }, what: string, shown: string, none: string): string {
+function outsideText(found: { opened: OutsideWindow; closed: boolean } | { there: OutsideWindow }, what: string, shown: "help" | "text", none: string): string {
   if ("there" in found)
-    return `${none} SAP GUI shows "${found.there.title}" outside it, which SAP GUI scripting cannot read: ${shown === "help" ? "F1 help" : "SAP's help"} goes there while Help > Settings > F1 Help is "in Performance Assistant". ${OUTSIDE_WHAT}`;
+    return `${none} SAP GUI shows "${found.there.title}" outside it, which SAP GUI scripting cannot read: ${shown === "help" ? "F1 help" : "SAP's help"} goes there while Help > Settings > F1 Help is "in Performance Assistant". ${OUTSIDE_WHAT[shown]}`;
   const state = found.closed ? "closed again" : "still open on the user's screen: it did not close";
-  return `${what} showed its ${shown} in SAP GUI's "${found.opened.title}", a window outside this session that SAP GUI scripting cannot read (${state}). ${OUTSIDE_WHAT}`;
+  return `${what} showed its ${shown} in SAP GUI's "${found.opened.title}", a window outside this session that SAP GUI scripting cannot read (${state}). ${OUTSIDE_WHAT[shown]}`;
 }
 
 /** A field's F1 help: the help window's text and its technical information, every window it opened closed again. */

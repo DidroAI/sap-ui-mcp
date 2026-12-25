@@ -120,10 +120,11 @@ its technical name in SE16N's field list), F8, then a read of the rows as
 list is read page by page from the top, and no further than the page that
 holds the last filter's field; the server keeps the rows it found per
 logon and table, and a later readTable reads such a row again to check it
-instead of the list. A search that would take more than 30 s (a field
-deep in a long list, in a window that shows few of its rows) stops there:
-the answer, not an error, says how far it read, that nothing was selected,
-and gives the same call to send next, which reads on from there. Each step is
+instead of the list. A search still on 30 s into the call (a field deep
+in a long list, in a window that shows few of its rows) stops there, once it
+has read for 10 s: the answer, not an error, says how far it read, that
+nothing was selected, and gives the same call to send next, which reads on
+from there. Each step is
 judged by the guard on the screen it acts on, and is kept in the history,
 the ledger and a recording that is on. readTable only reads: a step the
 guard rates as a possible write is not run, whatever `SAP_WRITE` says, and
@@ -149,10 +150,13 @@ more of them, one may be a date and another a number: when neither run finds
 rows, the answer says to send each date among them as `YYYY-MM-DD`. A date SAP still does not take,
 a field SE16N does not list, a table it does not take, SAP still working
 after the wait, or a step that did not run stops the run: the answer says
-why and shows the screen. After F8 SAP still working also means SE16N's
-selection may run on for minutes (a large table filtered by fields that are
-not its key), the session waiting for it: the answer says so, and to read
-again with more of the table's key fields. The session stays on SE16N's list.
+why and shows the screen (not when SAP is still working: a read would wait
+as long again). Without a `timeout` of its own, readTable waits for SAP's
+answer to F8 until 50 s into the call (an MCP client waits 60 s). SAP not
+done with an F8 it was sent also means SE16N's selection may run on for
+minutes (a large table filtered by fields that are not its key), the
+session waiting for it: the answer says so, and to read again with more of
+the table's key fields. The session stays on SE16N's list.
 
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
