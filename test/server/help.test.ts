@@ -25,8 +25,12 @@ const button = (id: string, tip: string, text = ""): Control => ({ id, type: "Gu
  * closes it). Every action the host gets is kept. `amodal`: the Performance Assistant is an amodal window and the main
  * window stays the active one, which gets every key (F12 there leaves the screen).
  */
-function sapgui({ amodal = false } = {}) {
+function sapgui({ amodal = false, assistant = false } = {}) {
   let open: "none" | "help" | "tech" = "none";
+  // `assistant`: SAP's default F1 setting. F1 opens the Performance Assistant as a window of SAP GUI's own, outside the
+  // session (live, M5 checks 2026-12-25): the session keeps wnd[0] alone, and the host lists it by its handle.
+  const outside: { handle: string; title: string }[] = [];
+  const asked: { op: string; params: Record<string, unknown> }[] = [];
   let left = false;
   let focus: string | undefined;
   const acts: Record<string, unknown>[] = [];
@@ -91,6 +95,13 @@ function sapgui({ amodal = false } = {}) {
       const now = screen();
       if (op === "screen") return now as T;
       if (op === "describe") return { found: false } as T;
+      if (op === "outside" || op === "closeOutside") asked.push({ op, params });
+      if (op === "outside") return { windows: outside.map((w) => ({ ...w })) } as T;
+      if (op === "closeOutside") {
+        const i = outside.findIndex((w) => w.handle === params.handle);
+        if (i >= 0) outside.splice(i, 1);
+        return { closed: i >= 0 } as T;
+      }
       if (op === "info") {
         const facts: SessionFacts = { id: "/app/con[0]/ses[0]", busy: false, system: "ABA", client: "800", user: "TESTER", transaction: "VA01", program: now.program, screen: now.screen, sessionNumber: 1, language: "EN", activeWindow: now.activeWindow ?? "wnd[0]", windows: now.windows.map((w) => ({ id: w.id, title: w.title })) };
         return facts as T;
@@ -99,6 +110,7 @@ function sapgui({ amodal = false } = {}) {
         const a = params.action as Record<string, unknown>;
         acts.push(a);
         if (a.do === "focus") focus = String(a.id);
+        else if (a.do === "key" && a.key === 1 && assistant && focus === FIELD) outside.push({ handle: "185205382", title: "Performance Assistant" });
         else if (a.do === "key" && a.key === 1 && open === "none" && focus === FIELD) open = "help";
         else if (a.do === "key" && a.key === 12 && now.activeWindow === "wnd[0]") left = true;
         else if (a.do === "key" && a.key === 12) throw new HostError("The virtual key is not enabled.");
@@ -115,7 +127,7 @@ function sapgui({ amodal = false } = {}) {
   const sap = sapguiSurface({}, { platform: "win32", transport: host });
   const info: SessionInfo = { id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "SAP GUI connection 0", system: "ABA", client: "800", user: "TESTER", transaction: "VA01" };
   const surface: Surface = { name: "sapgui", discover: async () => [info], open: (s) => sap.open(s), doctor: async () => [] };
-  return { surface, acts, open: () => open };
+  return { surface, acts, open: () => open, outside, asked };
 }
 
 async function serve(surfaces: Surface[], env: Record<string, string> = {}, busyWaitMs?: number) {
@@ -375,5 +387,38 @@ describe("help through the server: where it runs", () => {
     const r = await call("sap_act", { actions: [{ do: "look", id: "help:ctxtVBAK-AUART" }] });
     expect(r.text).toContain("help is read by sap_look");
     expect(surface.acts()).toEqual([]);
+  });
+});
+
+describe("help through the server: SAP GUI's Performance Assistant (SAP's default F1 setting)", () => {
+  test("F1 shows its help outside the session: the answer says why nothing is read and what to do, and the window it opened is closed", async () => {
+    const s = sapgui({ assistant: true });
+    const call = await serve([s.surface]);
+    const r = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(r.error).toBe(false);
+    expect(r.text).toBe(
+      `F1 on ${FIELD} "Order Type" showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). To read SAP's help here, the user sets Help > Settings > F1 Help to "in Modal Dialog Box"; or ask in a Web GUI session.`,
+    );
+    // Through scripting, the cursor and F1 only; the window it opened closed by its handle, and no other.
+    expect(s.acts).toEqual([
+      { do: "focus", id: FIELD },
+      { do: "key", key: 1 },
+    ]);
+    expect(s.asked.filter((x) => x.op === "closeOutside").map((x) => x.params.handle)).toEqual(["185205382"]);
+    expect(s.outside).toEqual([]);
+    // Not kept: asked again, F1 is sent again (the user may have changed the setting meanwhile).
+    await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    expect(s.acts.filter((a) => a.do === "key")).toHaveLength(2);
+  });
+
+  test("a Performance Assistant the person had open is named, and left open", async () => {
+    const s = sapgui({ assistant: true });
+    s.outside.push({ handle: "42", title: "Performance Assistant" });
+    const call = await serve([s.surface]);
+    const r = await call("sap_look", { id: "help:ctxtVBAK-AUART" });
+    // The fake's F1 opens a second one: that one, the help's own, is closed; the person's stays.
+    expect(s.asked.filter((x) => x.op === "closeOutside").map((x) => x.params.handle)).toEqual(["185205382"]);
+    expect(s.outside).toEqual([{ handle: "42", title: "Performance Assistant" }]);
+    expect(r.text).toContain("(closed again)");
   });
 });

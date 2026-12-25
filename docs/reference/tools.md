@@ -188,7 +188,11 @@ Returns: text.
   as an error; so is a main window that is not as it was before. SAP GUI
   scripting cannot read the help text (it is HTML): the answer says so and
   gives the technical information, or says that it found no Technical
-  Information button. `"help"` presses the documentation button
+  Information button. With SAP's default F1 setting (Help > Settings > F1
+  Help: "in Performance Assistant") SAP GUI shows the help in a window of its
+  own, outside the scripting session: the answer names it and the setting
+  that brings the help into the session ("in Modal Dialog Box"), and closes
+  the window its F1 opened, as a person's x does (one open before is left). `"help"` presses the documentation button
   of a report's selection screen, reads the documentation and closes it (or
   goes Back from it); a screen without one is said, and nothing is sent. F1
   that leads to another screen is said, with the screen, and not pressed away.

@@ -609,6 +609,101 @@ function Box-Facts($ses) {
   , $out
 }
 
+# SAP GUI's amodal windows (class "DialogBox Container Class": the Performance Assistant, where F1 help goes with
+# SAP's default setting) are top-level windows of its process that scripting does not reach: the session keeps wnd[0]
+# alone (live, ECC and S/4, M5 checks 2026-12-25). The help (src/core/help.ts) names the one its F1 opened and closes
+# it again, as a person's x does. Compiled apart from Box-Api: a failure here leaves the dialog boxes read.
+$script:amodalApi = $null
+$script:amodalError = ''
+function Amodal-Api {
+  if ($null -eq $script:amodalApi) {
+    $script:amodalApi = $false
+    try {
+      Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class SapUiAmodal {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint how);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint ms, out IntPtr r);
+  const string Amodal = "DialogBox Container Class";
+  static string Cls(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
+  static string Txt(IntPtr h) { var s = new StringBuilder(512); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)512, s, 2, 300, out r); return s.ToString(); }
+  static HashSet<uint> Pids(long[] mine) {
+    var pids = new HashSet<uint>(); uint p;
+    foreach (var m in mine) { GetWindowThreadProcessId(new IntPtr(m), out p); if (p != 0) pids.Add(p); }
+    return pids;
+  }
+  // The visible amodal windows of the process of `mine` (a session's window handles): handle, title, and owner
+  // ("session": one of `mine` owns it; "other": another window does; "": none).
+  public static List<string[]> List(long[] mine) {
+    var own = new HashSet<long>(mine); var pids = Pids(mine);
+    var found = new List<string[]>();
+    EnumWindows((h, l) => {
+      uint p;
+      if (!IsWindowVisible(h) || Cls(h) != Amodal) return true;
+      GetWindowThreadProcessId(h, out p);
+      if (!pids.Contains(p)) return true;
+      var root = GetAncestor(h, 3);
+      var owner = root == h || root == IntPtr.Zero ? "" : own.Contains(root.ToInt64()) ? "session" : "other";
+      found.Add(new[] { h.ToInt64().ToString(), Txt(h), owner });
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  // WM_CLOSE to one of them, by handle: only a visible amodal window in the process of `mine`, never another window.
+  public static bool Close(long handle, long[] mine) {
+    var h = new IntPtr(handle); uint p;
+    if (handle == 0 || !IsWindowVisible(h) || Cls(h) != Amodal) return false;
+    GetWindowThreadProcessId(h, out p);
+    if (!Pids(mine).Contains(p)) return false;
+    return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+  }
+}
+'@
+      $script:amodalApi = $true
+    }
+    catch { $script:amodalError = Error-Text $_ }
+  }
+  $script:amodalApi
+}
+
+# The window handles of a session's windows, for Windows' calls about its process.
+function Session-Handles($ses) {
+  $mine = New-Object System.Collections.Generic.List[long]
+  foreach ($w in (Items (T $ses 'Children'))) { $h = T $w 'Handle'; if ($h) { $mine.Add([long]$h) } }
+  , $mine
+}
+
+# SAP GUI's amodal windows of this session's process, as @{ handle; title }: not those another window owns (another
+# session's). Nothing sent to SAP. `error` when they cannot be read.
+function Op-Outside($req) {
+  $ses = Get-Session (Get-Engine) ([string]$req['session'])
+  $out = New-List
+  if (-not (Amodal-Api)) { return @{ windows = $out; error = $script:amodalError } }
+  $mine = Session-Handles $ses
+  if ($mine.Count -eq 0) { return @{ windows = $out } }
+  foreach ($w in [SapUiAmodal]::List($mine.ToArray())) {
+    if ([string]$w[2] -eq 'other') { continue }
+    [void]$out.Add(@{ handle = [string]$w[0]; title = [string]$w[1] })
+  }
+  @{ windows = $out }
+}
+
+# Closes one of them by its handle (WM_CLOSE, as a person's click on its x). SapUiAmodal.Close refuses any other window.
+function Op-CloseOutside($req) {
+  $ses = Get-Session (Get-Engine) ([string]$req['session'])
+  $handle = [long]0
+  if (-not [long]::TryParse([string]$req['handle'], [ref]$handle) -or -not (Amodal-Api)) { return @{ closed = $false } }
+  $mine = Session-Handles $ses
+  if ($mine.Count -eq 0) { return @{ closed = $false } }
+  @{ closed = [bool][SapUiAmodal]::Close($handle, $mine.ToArray()) }
+}
+
 # Adds the session's dialog boxes to $res, and its connection's string (whose partner a box may name), when there are any.
 function Add-Boxes($ses, $res) {
   $boxes = Box-Facts $ses
@@ -2157,6 +2252,8 @@ while ($true) {
     elseif ($op -eq 'info') { $res = Op-Info $req }
     elseif ($op -eq 'screen') { $res = Op-Screen $req }
     elseif ($op -eq 'describe') { $res = Op-Describe $req }
+    elseif ($op -eq 'outside') { $res = Op-Outside $req }
+    elseif ($op -eq 'closeOutside') { $res = Op-CloseOutside $req }
     elseif ($op -eq 'act') {
       $script:actSes = $null
       $res = Op-Act $req

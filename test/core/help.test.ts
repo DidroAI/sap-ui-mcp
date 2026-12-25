@@ -469,3 +469,115 @@ describe("help: a report's documentation", () => {
     expect(s.sent.filter((x) => x.do === "key")).toHaveLength(1);
   });
 });
+
+/**
+ * SAP GUI with SAP's default F1 setting (Help > Settings > F1 Help: "in Performance Assistant"): F1 and a report's
+ * documentation button open the Performance Assistant as an amodal window of SAP GUI's own, outside the scripting
+ * session, which stays on wnd[0] alone (live, ECC and S/4, M5 checks 2026-12-25). The session's view shows nothing new;
+ * SAP GUI's windows outside it are listed by `outside` and one is closed by `closeOutside`, as a person's x does.
+ */
+describe("help: SAP GUI's Performance Assistant outside the session", () => {
+  const PA = { id: "185205382", title: "Performance Assistant" };
+  /** A session whose F1 (or documentation button) opens `opens` outside it; `before`: windows outside it already. */
+  function outside(start: string, opens: { id: string; title: string } | undefined, before: { id: string; title: string }[] = [], { closes = true, late = 0 } = {}) {
+    const open = [...before];
+    let lists = 0;
+    let pending = 0;
+    const closed: string[] = [];
+    const s = scripted(start, (st) => {
+      if ((st.do === "key" && st.key === "F1") || (st.do === "press" && /tbar\[1\]\/btn\[\d+\]$/.test(String(st.id)))) {
+        if (opens && !open.some((w) => w.id === opens.id)) pending = late + 1;
+        return undefined;
+      }
+      return st.do === "focus" ? undefined : new Error(`unexpected ${JSON.stringify(st)}`);
+    });
+    s.io.outside = async () => {
+      lists++;
+      // The window comes `late` lists after the step (SAP GUI draws it a moment after the roundtrip).
+      if (pending && --pending === 0 && opens) open.push(opens);
+      return open.map((w) => ({ ...w }));
+    };
+    s.io.closeOutside = async (id) => {
+      closed.push(id);
+      const i = open.findIndex((w) => w.id === id);
+      if (closes && i >= 0) open.splice(i, 1);
+      return closes && i >= 0;
+    };
+    return { ...s, closed, open, lists: () => lists };
+  }
+  const NAME = 'wnd[0]/usr/ctxtVBAK-AUART "Order Type"';
+  const WHAT = 'To read SAP\'s help here, the user sets Help > Settings > F1 Help to "in Modal Dialog Box"; or ask in a Web GUI session.';
+
+  test("F1 opens it: named, closed again, and the answer says why nothing is read and what to do", async () => {
+    const s = outside(MAIN, PA);
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.sent).toEqual([{ do: "focus", id: "ctxtVBAK-AUART" }, { do: "key", key: "F1" }]);
+    expect(s.closed).toEqual([PA.id]);
+    expect(s.open).toEqual([]);
+    expect(r).toEqual({ closed: true, keep: false, text: `F1 on ${NAME} showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). ${WHAT}` });
+  });
+
+  test("the window comes a moment after F1: waited for, then closed", async () => {
+    const s = outside(MAIN, PA, [], { late: 2 });
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.closed).toEqual([PA.id]);
+    expect(r.text).toContain('"Performance Assistant", a window outside this session');
+  });
+
+  test("one that does not close: said to be open still, never said closed", async () => {
+    const s = outside(MAIN, PA, [], { closes: false });
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.open).toEqual([PA]);
+    expect(r.keep).toBe(false);
+    expect(r.text).toBe(`F1 on ${NAME} showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (still open on the user's screen: it did not close). ${WHAT}`);
+  });
+
+  test("one open before the F1 (the person's; SAP GUI shows the help in it again): named, and left open", async () => {
+    const s = outside(MAIN, undefined, [PA]);
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.closed).toEqual([]);
+    expect(s.open).toEqual([PA]);
+    expect(r).toEqual({ closed: true, keep: false, text: `F1 on ${NAME} showed no help window in this session. SAP GUI shows "Performance Assistant" outside it, which SAP GUI scripting cannot read: F1 help goes there while Help > Settings > F1 Help is "in Performance Assistant". ${WHAT}` });
+  });
+
+  test("only a window the help's own step opened is ever closed: another one outside, open before, is not touched", async () => {
+    const other = { id: "77", title: "Display Document" };
+    const s = outside(MAIN, PA, [other]);
+    await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.closed).toEqual([PA.id]);
+    expect(s.open).toEqual([other]);
+    // Nothing new, and the one there is no Performance Assistant: the answer is the one without it.
+    const t = outside(MAIN, undefined, [other]);
+    const r = await fieldHelp(t.io, "ctxtVBAK-AUART");
+    expect(t.closed).toEqual([]);
+    expect(r.text).toBe(`F1 on ${NAME} showed no help window in this session.`);
+  });
+
+  test("F1 refused or not sent: no window outside is looked for or closed", async () => {
+    const s = outside(MAIN, PA);
+    const step = s.io.step;
+    s.io.step = async (st) => (st.do === "key" ? { why: "Refused: this action may write to SAP (key F1)" } : step(st));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.closed).toEqual([]);
+    expect(r.text).toBe(`No F1 help of ${NAME}: Refused: this action may write to SAP (key F1)`);
+    const t = outside(MAIN, PA);
+    t.io.front = async () => "wnd[1]";
+    await fieldHelp(t.io, "ctxtVBAK-AUART");
+    expect([t.closed, t.lists()]).toEqual([[], 0]);
+  });
+
+  test("a surface without windows outside (Web GUI) answers as before", async () => {
+    const s = scripted(MAIN, (st) => (st.do === "key" ? lines(MAIN, "wnd[0]/sbar  status  I: No documentation available") : undefined));
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(r.text).toBe(`F1 on ${NAME} showed no help window in this session. Status bar: I: No documentation available`);
+  });
+
+  test("a report's documentation button that opens it: named, closed again, with what to do", async () => {
+    const REPORT = lines("TRANSACTION F.13  PROGRAM SAPF124  SCREEN 1000  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Automatic Clearing"', "wnd[0]/tbar[1]/btn[8]  button  Execute   (F8)", "wnd[0]/tbar[1]/btn[25]  button  Program Documentation");
+    const s = outside(REPORT, PA);
+    const r = await screenHelp(s.io);
+    expect(s.sent).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[25]" }]);
+    expect(s.closed).toEqual([PA.id]);
+    expect(r).toEqual({ closed: true, keep: false, text: `The documentation button of F.13 showed its text in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). ${WHAT}` });
+  });
+});

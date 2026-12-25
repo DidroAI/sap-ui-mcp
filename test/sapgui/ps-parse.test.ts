@@ -41,6 +41,15 @@ describe("PowerShell scripts parse", () => {
     expect(r.status).toBe(0);
   }, 60_000);
 
+  // SAP GUI's amodal windows (the Performance Assistant, outside the scripting session) are read and closed through C#
+  // of their own (host-lib.ps1 Amodal-Api). No window of the test's process is a session's: none is found, none closed.
+  test.skipIf(!onWindows)("host-lib.ps1 compiles its reader of SAP GUI's amodal windows", () => {
+    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }; $n = @([SapUiAmodal]::List([long[]]@(0))).Count; $c = [SapUiAmodal]::Close([long]0, [long[]]@(0)); "amodal=$n closed=$c"`;
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
+    expect(r.stdout.trim()).toBe("amodal=0 closed=False");
+    expect(r.status).toBe(0);
+  }, 60_000);
+
   // The same C# shares SAP GUI's engine with the read threads through COM's Global Interface Table (Share-Engine):
   // an object put in it on this thread is taken on a thread of a pool, as the host does, and answers there.
   test.skipIf(!onWindows)("host-lib.ps1 shares a COM object with its read threads through the Global Interface Table", () => {

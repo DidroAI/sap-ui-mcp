@@ -317,6 +317,13 @@ export interface Driver {
   /** SAP GUI: the window a key goes to now (the session's active window, which an amodal window may leave behind another). */
   activeWindow?(): Promise<string>;
   /**
+   * SAP GUI: its windows outside the session, which scripting does not reach (the Performance Assistant, where F1 help
+   * goes with SAP's default setting): an id for each, and its title. A read of Windows' own, nothing sent to SAP.
+   */
+  outsideWindows?(): Promise<{ id: string; title: string }[]>;
+  /** SAP GUI: closes one of those by its id, as a person's click on its x; true when it is gone. Help only (core/help.ts). */
+  closeOutside?(id: string): Promise<boolean>;
+  /**
    * The user's number and date notation from the user's settings, where the
    * surface can read them (Fiori: the launchpad passes them to UI5); undefined
    * when it cannot. The server asks once per session (core/notation.ts).

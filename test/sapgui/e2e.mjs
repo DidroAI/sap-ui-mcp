@@ -116,6 +116,12 @@ if (real) {
   // SAP-24: a field's F1 help goes through the shipped host (SetFocus, then SendVKey 1). The fake opens no help window: said, with its trace.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[0]", id: "help:ctxtVBAK-AUART" });
   check("help: the cursor on the field, then F1, through the host", !r.error && r.text.includes("showed no help window in this session") && r.text.includes("SendVKey 1") && r.text.includes("focus wnd[0]/usr/ctxtVBAK-AUART"), r.text.split("\n")[0]);
+  // Where SAP GUI shows F1 help with SAP's default setting (the Performance Assistant, outside the session): its windows
+  // are read with Windows' calls through the shipped host (Amodal-Api compiles); the fake's process has none to close.
+  const outside = await host.request("outside", { session: "/app/con[0]/ses[0]" }, 60_000).catch((x) => x);
+  check("help: SAP GUI's windows outside the session are read through the host", Array.isArray(outside?.windows) && outside.windows.length === 0 && !outside.error, JSON.stringify(outside?.message ?? outside));
+  const shut = await host.request("closeOutside", { session: "/app/con[0]/ses[0]", handle: "0" }, 60_000).catch((x) => x);
+  check("help: the host closes no window that is not one of them", shut?.closed === false, JSON.stringify(shut?.message ?? shut));
   r = await act({ do: "press", id: "tbar[1]/btn[8]" }, "sapgui:/app/con[0]/ses[0]");
   check("a button that is not known to be safe is refused", r.error && r.text.startsWith("Refused:"), r.text.split("\n")[0]);
   r = await act({ do: "set", id: "pwdDEMO-SECRET", value: "x" }, "sapgui:/app/con[0]/ses[0]");
