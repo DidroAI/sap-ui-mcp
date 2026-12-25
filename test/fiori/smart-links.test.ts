@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
-import type { SessionInfo } from "../../src/core/types.js";
+import type { Action, SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
@@ -338,12 +338,21 @@ describe("a refused smart link says what decided (SAP-219: the refusals of the 0
       removePage();
     }
   });
-  test("a key's press of it is said as such; a smart link that runs says nothing more", () => {
+  test("an action that is no press of its id (a key, select, set, check, combo) is refused, and the reason says a press of its id is held", () => {
+    // PR #353 review: select, set, check and combo were told "a key's navigation is not held", where no key was sent.
     installPage(feListReport().controls);
     const focused = factsOf("__link0-__clone1");
+    const held = "(its navigation is held only on a press of its id)";
     const enter = normalizeAction({ do: "key", key: "Enter" });
-    expect(assessAction(enter, undefined, { focused, language: "en-US" }).reason).toContain("a key's navigation is not held");
+    expect(assessAction(enter, undefined, { focused, language: "en-US" }).reason).toContain(held);
+    for (const how of ["select", "set", "check", "combo"]) {
+      const a = assessAction(normalizeAction({ do: how, id: "__link0-__clone1", value: "x" } as Action), focused, { language: "en-US" });
+      expect([how, a.risk, a.reason]).toEqual([how, "commit", expect.stringContaining(held)]);
+      expect(a.reason).not.toContain("key");
+    }
+    // The press it names runs; a smart link that runs says nothing more.
     expect(verdict("__link0-__clone1").a.reason).toBe(`smartlink "1000109 (ARP International Ltd)": ${SMART_LINK_RULE}`);
+    expect(verdict("__link0-__clone1").run).toBe(true);
   });
 });
 

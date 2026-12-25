@@ -137,6 +137,12 @@ export interface Assessment {
    */
   named?: boolean;
   /**
+   * The id of the control the user presses for this action, when it has one of its own that is not the action's id:
+   * a Web GUI toolbar's button (SM59's `.../btnDELETE` for a "toolbar" call on the tree's toolbar). Text only: the
+   * hand-over of a refused write names it (core/guard.ts stepOf); the act keeps the action's id.
+   */
+  userPresses?: string;
+  /**
    * The intent an open action named by an app's title or business object stands for, read from the user's
    * launchpad ("Manage Customer Master" -> "#Customer-manage"). The server opens it, and the transaction lists
    * judge it, as if the agent had written it (core/guard.ts `asJudged`, `decide`).

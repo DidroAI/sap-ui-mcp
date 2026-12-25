@@ -1253,8 +1253,9 @@ class SapguiDriver implements Driver {
     const button = action.do === "key" ? buttonOfKey(screen, action.key ?? action.value) : undefined;
     if (button) return assess(screen, { do: "press", id: button.id }, button);
     const target = await this.target(screen, action);
-    // A toolbar call that names a button of the screen (REP-01's "Total" on a grid with no toolbar): judged as the press
-    // of that button, which act sends; acted on by its id, which the hand-over names (screenButtonOfToolbar).
+    // A toolbar call that names a button of the screen (REP-01's "Total" on a grid with no toolbar), whose press is a read
+    // or a move: judged as that press, which act sends, and acted on by its id (screenButtonOfToolbar). One that may write
+    // gets judge's answer with its press, with writes on too.
     const screenButton = screenButtonOfToolbar(screen, action, target);
     if (screenButton) return { ...assess(screen, { do: "press", id: screenButton.id }, screenButton), resolved: screenButton.id };
     // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts);

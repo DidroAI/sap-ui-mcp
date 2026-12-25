@@ -476,7 +476,8 @@ function smartLinkDoubt(f: ControlFacts, ctx: RuleContext): string | undefined {
   if (to && !displayIntent(appOf(to))) return `it goes to ${appOf(to)?.replace(/\?.*$/, "").slice(0, 60) ?? "an address that is no launchpad app"}`;
   const runs = [...new Set((f.smartLink.handlers ?? []).filter((h) => !navMovesOnly(h)))];
   if (runs.length) return `its popover runs ${runs.slice(0, 4).join(", ")}${runs.length > 4 ? ", …" : ""}`;
-  if (ctx.clicks !== true) return "a key's navigation is not held";
+  // A key, select, set, check or combo on it: only a press of its id is clicked, with its navigation held (PR #353 review).
+  if (ctx.clicks !== true) return "its navigation is held only on a press of its id";
   return undefined;
 }
 /**

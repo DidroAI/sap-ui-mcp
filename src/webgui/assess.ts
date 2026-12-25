@@ -1712,11 +1712,17 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
         return notSafe(`toolbar button ${button}, which the view does not show,`);
       }
       // The code of the button pressed decides (POST names an application's btnPOST: a commit, whatever its text);
-      // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one, not a delete.
+      // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one, not a delete. A write is handed over as the
+      // button the user presses: its text and its own id, not the toolbar's (SM59's Delete, PR #353 review).
       const named = buttonName(control.id);
-      if ((commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))) return commit(`toolbar button ${named}`);
-      if (safeCode(code) && safeCode(named)) return NAVIGATE;
-      return assessFunction("toolbar button", control.text, control, scene, ctx);
+      const text = control.text.split("  ")[0]?.trim();
+      const judged =
+        (commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))
+          ? commit(`toolbar button ${text && text !== named ? `"${text}" {${named}}` : named}`)
+          : safeCode(code) && safeCode(named)
+            ? NAVIGATE
+            : assessFunction("toolbar button", control.text, control, scene, ctx);
+      return judged.risk === "commit" ? { ...judged, userPresses: control.id } : judged;
     }
     case "press":
     case "select":
