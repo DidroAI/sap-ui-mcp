@@ -173,9 +173,12 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   const text = esc(c.text);
   const tip = esc(c.tip);
   // A classic list that scrolls: its cells (lbl[col,row]) follow as their own lines.
-  if (t === "GuiUserArea" && c.scroll)
+  if (t === "GuiUserArea" && c.scroll) {
     // Live (ME2L, S/4, 2026-11-25): agents scrolled page by page; one sap_look with rows reads the whole list.
-    return [`${id}  list  ${c.scroll.maximum + c.scroll.pageSize} rows (visible ${c.scroll.pageSize}${c.scroll.position ? `, first ${c.scroll.position}` : ""}; scroll for the others, or read them in one call: sap_look with this id and "rows")`];
+    // Scrolled down, its title rows as the driver has them ("~" a guess): core/compact.ts numbers its rows with them.
+    const titles = c.scroll.position && c.titleRows !== undefined ? `, title rows ${c.titlesGuessed ? "~" : ""}${c.titleRows}` : "";
+    return [`${id}  list  ${c.scroll.maximum + c.scroll.pageSize} rows (visible ${c.scroll.pageSize}${c.scroll.position ? `, first ${c.scroll.position}` : ""}${titles}; scroll for the others, or read them in one call: sap_look with this id and "rows")`];
+  }
   if (t === "GuiMenubar") return [`${id}  menubar  ${(c.menus ?? []).map((m, i) => `${esc(m)} {menu[${i}]}`).join(", ")}`];
   if (SKIP.has(t)) return [];
   // A read-only field that shows an icon (FB50's balance light): its tooltip says what it shows, as for a label.

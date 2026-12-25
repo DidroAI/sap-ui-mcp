@@ -92,8 +92,8 @@ export function reportRead(shown: string): ReportRead | undefined {
   return { id: m[1] ?? "", from: Number(range[1]), to: Number(range[2]), total };
 }
 
-/** AT_TOP_NUMBERS (core/compact.ts) above rows that are not all on the screen: which of them "row" in actions takes. */
-const ON_SCREEN_NUMBERS = '"rows" takes these numbers, and so do "row" in actions and cell ids for the rows on the screen (the note after the rows says which)';
+/** AT_TOP_NUMBERS (core/compact.ts) above rows that are not all on the screen: a cell id counts the rows on the screen only. */
+const ON_SCREEN_NUMBERS = '"rows" and "row" in actions take these numbers, cell ids those of the rows on the screen (the note after the rows says which)';
 
 /** A list's line without its hints, and its hints (`  (rows numbered ...)`, as core/compact.ts and the readers write them; "" when it has none). */
 function headOf(line: string): [string, string] {
@@ -155,7 +155,7 @@ export function withReportRows(shown: string, id: string, read: string): string 
   if (was !== undefined && now !== undefined && was !== now) return undefined;
   // The read's own line still says "scroll for the others" (Web GUI): the rows that follow are the others.
   const counts = headOf(line)[0].replace("; scroll for the others)", ")");
-  // SAP GUI: the screen's hint is about the rows on the screen. With rows from further down under it, it says so.
+  // SAP GUI: the screen's hint names cell ids for every row. With rows from further down under it, it says which.
   const past = got.some((l) => l.startsWith("  (") && l.includes(PAST_THE_SCREEN));
   const hints = headOf(screen)[1] || headOf(line)[1];
   got[0] = `${counts}${past ? hints.replace(AT_TOP_NUMBERS, ON_SCREEN_NUMBERS) : hints}`;

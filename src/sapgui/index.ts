@@ -28,11 +28,12 @@ import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
 import { assess, buttonOfKey, kindRefusal, pressMeant, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
+import type { Risk } from "../core/types.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { vkeyName } from "../core/vkeys.js";
-import { listAction } from "./list.js";
+import { listAction, type ListPlace, ListTitles, type OffRow, screenRowOf, titleGuess } from "./list.js";
 import { HostError, HostTimeout, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
@@ -173,6 +174,20 @@ export interface MainScreen {
  * What a scroll of a classic list sends: a line of SAP's scrollbar (from 0, below the list's title rows). "to" is a row as
  * "rows" numbers it, title rows included (a title row is the top), or next, prev, first, last from where the list was.
  */
+/** The risks of an assessment in order: a judgement again after a scroll may not come out higher (listRowInView). */
+const RISK_RANK: Record<Risk, number> = { read: 0, navigate: 1, commit: 2 };
+
+/**
+ * An action on a list's row that is not on the screen, judged as that action on a cell of the list: a cursor on it
+ * reads, a tick changes input, a double-click is F2 on this screen (assess.ts judge: every cell of a classic list is
+ * a label, a checkbox or a field, and none of them is judged by its text). The cell is judged again once it is on
+ * the screen (listRowInView).
+ */
+function offRowJudged(screen: Screen, off: OffRow): Assessment {
+  const cell: Control = { id: `${off.area}/${off.doing === "check" ? "chk" : "lbl"}[0,0]`, type: off.doing === "check" ? "GuiCheckBox" : "GuiLabel", name: "", text: "" };
+  return assess(screen, { do: off.doing, id: cell.id }, cell);
+}
+
 export function listLine(to: number | string, bar: { position: number; maximum: number; pageSize: number }, titles: number): number | string {
   const n = typeof to === "number" ? to : /^\s*\d+\s*$/.test(to) ? Number(to) : undefined;
   const page = Math.max(1, bar.pageSize);
@@ -495,6 +510,11 @@ class SapguiDriver implements Driver {
   private blocked: Blocking | undefined;
   /** Where the last scroll left its control, as SAP GUI answered it: a read of rows reuses a page it took there. */
   private scrolled: { id: string; first?: number } | undefined;
+  /**
+   * The title rows of the classic lists this session measured (core/rows.ts: a read of "rows", a scroll, an action on
+   * a row off the screen): a scrolled list's view and "row" in its actions number its rows with them (SAP-253).
+   */
+  private readonly listTitles = new ListTitles();
 
   constructor(
     info: SessionInfo,
@@ -843,7 +863,7 @@ class SapguiDriver implements Driver {
 
   /** The compact view of a read: what SAP GUI adds around the transaction is left out (forAgent). */
   private agentView(screen: Screen): string {
-    const agent = forAgent(screen);
+    const agent = forAgent(this.numbered(screen));
     return compact(fullView(agent), { identity: sapguiIdentity(screen, this.info, mainScreen(screen, this.main)), shown: shownTexts(agent) });
   }
 
@@ -908,7 +928,7 @@ class SapguiDriver implements Driver {
       throw e;
     });
     if (typeof screen === "string") return screen;
-    const full = fullView(screen);
+    const full = fullView(this.numbered(screen));
     // The compact view leaves out what SAP GUI adds around the transaction (forAgent); the full view keeps all.
     if (!options.id) {
       const note = [this.blocked ? blockedLine(this.blocked) : "", this.stopNote ?? ""].filter(Boolean).join("\n") || undefined;
@@ -975,13 +995,20 @@ class SapguiDriver implements Driver {
     // A list's `scroll` says only that its vertical scrollbar moves: a short, wide list still scrolls sideways (the host answers when it cannot).
     const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
+    // The screen the scroll began on: a list's title rows measured below are kept with it.
+    const start = this.last?.screen;
     this.last = undefined;
     // A list: its title rows, measured as a read of "rows" measures them (a page one line on), so that "to" and the answer
     // take the numbers "rows" gives. "next" and the like are then made rows of SAP's scrollbar, from where the list was.
     const bar = target.type === "GuiUserArea" && !sideways && !lines ? target.scroll : undefined;
-    const titles = bar ? ((await listTitleRows(this.rowSource(target)).catch(() => undefined)) ?? 0) : 0;
+    const measured = bar ? await listTitleRows(this.rowSource(target)).catch(() => undefined) : undefined;
+    // Kept for the list's later views and actions (SAP-253), with the screen the scroll began on.
+    if (measured !== undefined && start) this.listTitles.set(start, target, measured);
+    const titles = measured ?? 0;
     const sent = bar && titles ? listLine(to, bar, titles) : to;
     const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to: sent }, timeoutMs);
+    // The measure's reads are from before this scroll: none of them is the screen now (a judge right after took one).
+    this.last = undefined;
     this.scrolled = { id, ...(typeof r.first === "number" ? { first: r.first } : {}) };
     if (bar && titles) r.from = bar.position;
     if (r.first === undefined) return `scrolled ${id}`;
@@ -1017,11 +1044,124 @@ class SapguiDriver implements Driver {
     return false;
   }
 
+  /**
+   * Where a scrolled classic list stands, for its view and for "row" in an action: its first line and its title rows,
+   * as measured (listTitles), else as its screen suggests (titleGuess: the view numbers with that, and an action
+   * measures them before it acts, listRowInView). Undefined at its top, where a row is the screen row.
+   */
+  private placeOf(screen: Screen, area: Control): (ListPlace & { measured: boolean }) | undefined {
+    const first = area.scroll?.position ?? 0;
+    if (area.type !== "GuiUserArea" || !first) return undefined;
+    const known = this.listTitles.get(screen, area);
+    const titles = known ?? titleGuess(screen, area);
+    return titles === undefined ? undefined : { first, titles, measured: known !== undefined };
+  }
+
+  /** The screen with each scrolled list's title rows on its user area (facts.ts titleRows), for its view. A copy. */
+  private numbered(screen: Screen): Screen {
+    let changed = false;
+    const windows = screen.windows.map((w) => ({
+      ...w,
+      controls: w.controls.map((c) => {
+        const at = c.type === "GuiUserArea" && c.scroll?.position ? this.placeOf(screen, c) : undefined;
+        if (!at) return c;
+        changed = true;
+        return { ...c, titleRows: at.titles, ...(at.measured ? {} : { titlesGuessed: true }) };
+      }),
+    }));
+    return changed ? { ...screen, windows } : screen;
+  }
+
+  /**
+   * How an action on a list's row is judged on `screen`: as the action on the cell `listAction` names, or, for a row
+   * that is not on the screen, as that action on a cell of the list (a cursor on it reads, a tick changes input, a
+   * double-click is F2 on this screen: none of it depends on the line). Undefined when it is no action on a list's row.
+   */
+  private async listJudged(screen: Screen, action: Action, target: Control | undefined): Promise<Assessment | undefined> {
+    const listed = listAction(screen, action, target, target ? this.placeOf(screen, target) : undefined);
+    if (!listed) return undefined;
+    if ("off" in listed) return offRowJudged(screen, listed.off);
+    return assess(screen, listed.action, await this.target(screen, listed.action));
+  }
+
+  /**
+   * An action on a list's row that needs the list moved or its title rows measured (SAP-253): the row is off the
+   * screen, or the list is scrolled and the view numbered its rows with a guess. Measures the title rows where none
+   * are known for this list (a page one line on: core/rows.ts listTitleRows), scrolls to the row when it is not on
+   * the screen, finds its cell there, judges that cell again and acts on it. The line acted on is the line the view
+   * or a read showed under that number: where the guess the view numbered with puts the row on another line than
+   * the measure, nothing is acted on and the list goes back where it stood.
+   */
+  private async listRowInView(screen: Screen, action: Action, target: Control, timeoutMs: number): Promise<string> {
+    const id = target.id;
+    const row = Number(action.row);
+    const bar = target.scroll;
+    if (!bar) throw new ActionError(`row ${row} of the list ${id} is not on the screen, and the list does not scroll. Nothing was done.`);
+    // What the guard judged: the same judgement on the same screen (server.ts actAsJudged read it right before).
+    const before = await this.listJudged(screen, action, target);
+    const place = this.placeOf(screen, target);
+    const source = this.rowSource(target);
+    const standing = () => this.last?.screen.windows.flatMap((w) => w.controls).find((c) => c.id === id)?.scroll?.position;
+    const back = async () => {
+      if (standing() !== bar.position) await source.scrollTo(bar.position).catch(() => undefined);
+    };
+    let titles = this.listTitles.get(screen, target);
+    if (titles === undefined) {
+      titles = await listTitleRows(source).catch(() => undefined);
+      if (titles === undefined) {
+        await back();
+        throw new ActionError(`row ${row} of the list ${id} is not on the screen, and the list's title rows could not be told from its lines (it did not move). Nothing was done; scroll the list to the row ({"do":"scroll","id":"${id}","to":${row}}) and act on the row the view shows.`);
+      }
+      this.listTitles.set(screen, target, titles);
+      // The view numbered with a guess: a row it put on another line than the measure is not acted on.
+      if (place && !place.measured && place.titles !== titles && screenRowOf(row, place) !== screenRowOf(row, { first: place.first, titles })) {
+        await back();
+        throw new ActionError(
+          `The view numbered the rows of the list ${id} with ${place.titles} title rows; it has ${titles} title rows, so row ${row} is another line than the view showed under it. Nothing was done; look at the list again (its rows are numbered anew), then act.`,
+        );
+      }
+    }
+    // SAP's scrollbar counts the lines below the title rows (its page size can be one off: one line of slack).
+    const lines = bar.maximum + bar.pageSize;
+    if (row >= titles + lines + 1) {
+      await back();
+      throw new ActionError(`row ${row} is past the end of the list ${id}: its rows are 0 to ${titles + lines - 1}. Nothing was done.`);
+    }
+    // Where the list stood, if the row is on the screen there; else the row at the top of the page (or as near as the
+    // list's end allows). A title row does not scroll.
+    const line = row - titles;
+    const visibleAt = (first: number) => row < titles || (row - first >= titles && row - first < titles + Math.max(1, bar.pageSize));
+    const want = visibleAt(bar.position) ? bar.position : Math.max(0, Math.min(line, bar.maximum));
+    if (standing() !== want) await source.scrollTo(want);
+    const now = await this.screen();
+    const area = now.windows.flatMap((w) => w.controls).find((c) => c.id === id);
+    if (!area || now.program !== screen.program || now.screen !== screen.screen)
+      throw new ActionError(`The list ${id} is not on the screen any more after the scroll to row ${row}. Nothing else was done; look at the screen.`);
+    const first = area.scroll?.position ?? 0;
+    const moved = first !== bar.position;
+    const listed = listAction(now, action, area, first ? { first, titles } : undefined, moved);
+    if (!listed || "off" in listed) {
+      await back();
+      throw new ActionError(`row ${row} of the list ${id} could not be brought onto the screen (SAP left the list at line ${first}). Nothing was done; look at the screen.`);
+    }
+    // The cell judged again, on the screen it is on now: nothing the first judgement did not let run is sent.
+    const after = assess(now, listed.action, await this.target(now, listed.action));
+    if (before && RISK_RANK[after.risk] > RISK_RANK[before.risk])
+      throw new ActionError(
+        `row ${row} of the list ${id} is on the screen now${moved ? " (scrolled to it)" : ""}, and ${listed.action.do} on its cell ${listed.action.id} is judged otherwise than before the scroll (${after.reason}). Nothing else was sent; look at the screen, then act again.`,
+      );
+    void timeoutMs;
+    return `${await this.acting(listed.action)}${listed.note}`;
+  }
+
   /** A list's rows for a read of "rows" or a measure of its title rows: moved by SAP's scrollbar, read from the screen. */
   private rowSource(target: Control): RowSource {
     // The last read serves the next block: the control already stood where scrollTo was asked to put it.
     let kept = false;
     let landed: number | undefined;
+    // The read of the list nearest its top: its title rows are kept with a count measured (titles).
+    let top: Screen | undefined;
+    const area = (s: Screen) => s.windows.flatMap((w) => w.controls).find((c) => c.id === target.id);
     return {
       scrollTo: async (row) => {
         kept = false;
@@ -1041,11 +1181,16 @@ class SapguiDriver implements Driver {
       block: async () => {
         const read = kept && this.last ? this.last.screen : await this.screen();
         kept = false;
+        if (!top || (area(read)?.scroll?.position ?? 0) < (area(top)?.scroll?.position ?? 0)) top = read;
         const now = fullView(read);
         const block = controlBlock(now, target.id);
         return block === undefined ? undefined : { block, screen: now };
       },
       landed: () => landed,
+      titles: (n) => {
+        const at = top && area(top);
+        if (top && at) this.listTitles.set(top, at, n);
+      },
     };
   }
 
@@ -1094,9 +1239,10 @@ class SapguiDriver implements Driver {
     const button = action.do === "key" ? buttonOfKey(screen, action.key ?? action.value) : undefined;
     if (button) return assess(screen, { do: "press", id: button.id }, button);
     const target = await this.target(screen, action);
-    // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts).
-    const listed = listAction(screen, action, target);
-    if (listed) return assess(screen, listed.action, await this.target(screen, listed.action));
+    // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts);
+    // a row off the screen as that action on a cell of the list, and its cell again once scrolled to (listRowInView).
+    const listed = await this.listJudged(screen, action, target);
+    if (listed) return listed;
     // A press on a radio button, a menu entry or a field, a click on a table's text cell: judged as what act sends (pressMeant).
     const meant = pressMeant(screen, action, target);
     if (meant) return assess(screen, meant.action, await this.target(screen, meant.action));
@@ -1225,7 +1371,10 @@ class SapguiDriver implements Driver {
       return "same" in placed ? this.acting({ ...rest, id: target.id }) : this.cellInRow(placed, rest, timeoutMs);
     }
     // A list's line by "row" (as the view shows it), or a click on a list's cell: the action on the cell (list.ts), as assess judged it.
-    const listed = listAction(screen, action, target);
+    // A row off the screen, or one of a scrolled list the view numbered with a guess: scrolled to, measured (SAP-253).
+    const place = this.placeOf(screen, target);
+    const listed = listAction(screen, action, target, place);
+    if (listed && ("off" in listed || (place && !place.measured))) return this.listRowInView(screen, action, target, timeoutMs);
     if (listed) return `${await this.acting(listed.action)}${listed.note}`;
     // A press on a radio button, a menu entry or a field, a click on a table's text cell: what the control takes, as assess judged it.
     const meant = pressMeant(screen, action, target);

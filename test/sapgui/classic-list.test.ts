@@ -193,12 +193,12 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect(r.acts).toEqual([{ do: "focus", id: "wnd[0]/usr/lbl[1,2]" }]);
   });
 
-  test("a row not on the screen is refused with the rows that are, and nothing is sent", async () => {
+  test("a row a list that does not scroll does not have is refused with the rows it has, and nothing is sent", async () => {
     const { text, acts } = await refusal(hitList(), { do: "dblclick", id: "usr", row: 40 });
-    expect(text).toBe(
-      'row 40 of the list wnd[1]/usr is not on the screen: "row" is the row the view shows ("row N:", the row of its cell ids lbl[col,row]), rows 1 to 6 now. Scroll the list ({"do":"scroll","id":"wnd[1]/usr","to":"next"}) and use the row the view shows then.',
-    );
+    expect(text).toBe("row 40 of the list wnd[1]/usr is not on the screen, and the list does not scroll: its rows are 1 to 6. Nothing was done.");
     expect(acts).toEqual([]);
+    // A blank line on the screen is no line to act on.
+    expect((await refusal(hitList(), { do: "dblclick", id: "usr", row: 2 })).text).toBe("row 2 of the list wnd[1]/usr has no cell on the screen (a blank line?). Nothing was done; look at the list for the row to act on.");
   });
 
   test("a column that is not a number, or names no cell, is refused", async () => {
@@ -238,7 +238,7 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect((await refusal(s, { do: "click", id: "txtZSHOWN" })).text).toBe('wnd[0]/usr/txtZSHOWN is a GuiTextField, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });
 
-  test("a scrolled list with title rows: a whole-list number used as \"row\" hits a screen row, and the answer names that cell's text", async () => {
+  test("a scrolled list with title rows: a whole-list number used as \"row\" reaches that line (SAP-253), and the answer names its text", async () => {
     // 60 lines, 10 on the screen at screen rows 3 to 12 under a title at row 1; scrolled to line 20.
     let pos = 20;
     const area = "wnd[0]/usr";
@@ -265,14 +265,15 @@ describe("SAP GUI: a classic list's line by row", () => {
     const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
     const read = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
     // Scrolled: the read numbers rows as with the list at its top, and says which screen row one is now (SAP-143).
-    expect(read).toContain('The list is scrolled 20 lines down now: "row" in actions and cell ids count rows on the screen, row 23 is screen row 3 (lbl[col,3])');
+    expect(read).toContain('The list is scrolled 20 lines down now: a cell id counts rows on the screen, row 23 is screen row 3 (lbl[col,3])');
     acts.length = 0;
     const a = normalizeAction({ do: "dblclick", id: "usr", row: 5 } as Action);
     const assessment = await d.assess(a);
     const answer = await d.act(asJudged(a, assessment));
-    // Screen row 5 is the list's third line on the screen, whatever the read numbered 5: the answer says which.
-    expect(acts).toEqual([{ do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" }]);
-    expect(answer).toBe(`double-click wnd[0]/usr/lbl[1,5] (row 5 of the list: "DOC${pos + 2}")`);
+    // Row 5 is line 2 (DOC2), above the page: scrolled to it, at screen row 3, whatever the screen row 5 shows.
+    expect(acts.filter((x) => (x as { do: string }).do !== "scroll")).toEqual([{ do: "dblclick", id: "wnd[0]/usr/lbl[1,3]" }]);
+    expect(pos).toBe(2);
+    expect(answer).toBe('double-click wnd[0]/usr/lbl[1,3] (row 5 of the list: "DOC2", scrolled to it)');
   });
 
   test("the view tells that \"rows\" and \"row\" in actions take the rows it shows", () => {
@@ -384,18 +385,18 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     expect(at()).toBe(0);
   });
 
-  test('a read with rows from below the page says that "row" in actions takes the rows on the screen, and names the scroll for the others', async () => {
+  test('a read with rows from below the page says that "row" in actions takes them too, and cell ids the rows on the screen', async () => {
     const { d } = await surface();
     const read = await d.look({ id: "usr", rows: { from: 0, to: 66 }, compact: true });
-    // Before, "row" in actions was named for every row of the read, and an action on one below the page failed
-    // ("row 353 of the list wnd[1]/usr is not on the screen", field test 0.9.0).
+    // Before 0.9.1 "row" in actions took the rows on the screen only, and an action on one below the page failed
+    // ("row 353 of the list wnd[1]/usr is not on the screen", field test 0.9.0); the driver scrolls to it now (SAP-253).
     expect(read.split("\n").at(-1)).toContain(
-      'Rows are numbered as the screen shows them with the list at its top (rows 0 to 4 are its title rows): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 20. A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.',
+      'Rows are numbered as the screen shows them with the list at its top (rows 0 to 4 are its title rows): the view and "row" in actions take these numbers (an action on a row off the screen scrolls to it); cell ids (lbl[col,row], col in braces) those of the rows on the screen, 0 to 20.',
     );
     // A read of rows that are all on the screen keeps its one sentence.
     const near = await d.look({ id: "usr", rows: { from: 5, to: 12 }, compact: true });
     expect(near.split("\n").at(-1)).toContain('(rows 0 to 4 are its title rows): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.');
-    expect(near).not.toContain("A row further down");
+    expect(near).not.toContain("off the screen");
   });
 
   test("a read that ends short of the list says which rows are left and the call that reads them", async () => {
@@ -440,9 +441,9 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), to, judged, false, false, "window").run).toBe(true);
     const answer = await d.act(asJudged(to, judged));
     expect(answer).toBe("moved wnd[0]/usr to rows 21 to 36 of 52");
-    // Line 16 is the first line on the screen: the first row below the title rows is that PO.
+    // Line 16 is the first line on the screen: the first row below the title rows is that PO, under its number (SAP-253).
     expect(at()).toBe(16);
-    expect(rowOf(await d.look({ compact: true }), 5)).toStartWith("  row 5: 4500001184");
+    expect(rowOf(await d.look({ compact: true }), 21)).toStartWith("  row 21: 4500001184");
     // Only scrolls were sent.
     expect(acts).toEqual([]);
   });
@@ -456,8 +457,8 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     const next = normalizeAction({ do: "scroll", id: "usr", to: "next" } as Action);
     const moved = await d.act(asJudged(next, await d.assess(next)));
     expect(moved).toBe("moved wnd[0]/usr to rows 21 to 36 of 52");
-    // The view numbers screen rows once scrolled: its rows are not listed under the answer's numbers.
-    expect(scrollAddition(moved, await d.look({ compact: true }), "")).toBe("");
+    // The view numbers its rows as the answer does, also once scrolled (SAP-253): the rows that came into view.
+    expect(scrollAddition(moved, await d.look({ compact: true }), "")).toStartWith("rows now in view:\n  row 21: 4500001184 {1}");
     const last = normalizeAction({ do: "scroll", id: "usr", to: "last" } as Action);
     expect(await d.act(asJudged(last, await d.assess(last)))).toBe("moved wnd[0]/usr to rows 36 to 51 of 52 (the end)");
   });

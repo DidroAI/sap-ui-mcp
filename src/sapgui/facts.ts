@@ -47,6 +47,12 @@ export interface Control {
   selectedRows?: number[];
   /** User area that scrolls (a classic list): its vertical scrollbar. */
   scroll?: { position: number; maximum: number; pageSize: number };
+  /**
+   * A classic list scrolled down: its title rows, set by the driver (not read from SAP GUI, which does not say
+   * them): measured, or `titlesGuessed` from the screen (sapgui/list.ts). The view numbers its rows with them.
+   */
+  titleRows?: number;
+  titlesGuessed?: boolean;
   /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
   selectedTab?: string;
   /** A button of a toolbar that SAP GUI put behind its "More (Alt+F12)": not drawn, still pressed by its id. */

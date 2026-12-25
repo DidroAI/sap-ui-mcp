@@ -184,33 +184,40 @@ describe("SAP GUI scripting: F8 on a selection screen answers the report's list 
     }
   });
 
-  test('the answer says which of its rows "row" in an action takes (those on the screen), and the way it names for the others works', async () => {
+  test('the answer says that "row" in an action takes every row of it (SAP-253): one below the page is scrolled to', async () => {
     const w = world(20);
     const { call, close } = await serverOn(w);
     await call("sap_look", {});
     const r = await call("sap_act", { do: "key", key: "F8" });
     const head = r.text.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
-    // The hint of the screen's view, with the action on a row; not "row" in actions for the 14 rows below the page.
+    // The hint of the screen's view, with the action on a row: "row" for every row, a cell id for those on the screen.
     expect(head).toStartWith("usr  list  20 lines below 2 title rows: rows 0 to 21 (visible 6)  (rows numbered as the screen shows them with the list at its top: ");
-    expect(head).toContain('"row" in actions and cell ids for the rows on the screen (the note after the rows says which), e.g. {"do":"dblclick","id":"usr","row":N}');
+    expect(head).toContain('"rows" and "row" in actions take these numbers, cell ids those of the rows on the screen (the note after the rows says which), e.g. {"do":"dblclick","id":"usr","row":N}');
     expect(r.text).toContain(
-      'the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 7. A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.)',
+      'the view and "row" in actions take these numbers (an action on a row off the screen scrolls to it); cell ids (lbl[col,row], col in braces) those of the rows on the screen, 0 to 7.',
     );
     // A row on the screen is acted on by its number in the answer.
     expect(items(r.text)[5]).toStartWith("  row 7: M-005 ");
     const near = await call("sap_act", { do: "dblclick", id: "usr", row: 7 });
     expect(near.error).toBe(false);
     expect(w.s.opened).toBe("M-005");
-    // A row further down, as the note says: scroll to it, then the row the view shows.
+    // A row further down, by the number the answer gave it: scrolled to, and that line opened.
     w.s.on = "list";
     expect(items(r.text)[13]).toStartWith("  row 15: M-013 ");
-    const moved = await call("sap_act", { do: "scroll", id: "usr", to: 15 });
-    expect(moved.error).toBe(false);
-    expect(moved.text).toContain("  row 2: M-013 | 140");
-    const far = await call("sap_act", { do: "dblclick", id: "usr", row: 2 });
+    const far = await call("sap_act", { do: "dblclick", id: "usr", row: 15 });
     expect(far.error).toBe(false);
-    expect(far.text).toContain('(row 2 of the list: "M-013")');
+    expect(far.text).toContain('(row 15 of the list: "M-013", scrolled to it)');
     expect(w.s.opened).toBe("M-013");
+    // Back on the list (scrolled there now): its view gives the same line the same number, and so does a scroll.
+    w.s.on = "list";
+    const view = await call("sap_look", {});
+    expect(view.text).toContain("  row 15: M-013 | 140");
+    const moved = await call("sap_act", { do: "scroll", id: "usr", to: 16 });
+    expect(moved.error).toBe(false);
+    expect(moved.text).toContain("  row 16: M-014 | 150");
+    const again = await call("sap_act", { do: "dblclick", id: "usr", row: 16 });
+    expect(again.text).toContain('(row 16 of the list: "M-014")');
+    expect(w.s.opened).toBe("M-014");
     await close();
   });
 
@@ -227,29 +234,28 @@ describe("SAP GUI scripting: F8 on a selection screen answers the report's list 
     expect(w.s.pos).toBe(13);
     expect(r.text).toContain("(The server's read of all rows of the list usr did not finish: ");
     expect(r.text).toContain("The screen below was read after it and is as it is now: act on the rows it shows.)");
-    // The screen as it is: the list 13 lines down, its rows under the numbers of the screen, the hint of a scrolled list whole.
+    // The screen as it is: the list 13 lines down, its rows under the numbers they have with the list at its top (SAP-253).
     expect(r.text).not.toContain("M-002");
     const head = r.text.split("\n").find((l) => l.startsWith("usr  list  ")) ?? "";
     expect(head).toContain("(visible 6, first 13; all rows in one read: sap_look {");
-    expect(head).toContain('rows here are screen rows, as cell ids count them: usr/lbl[col,row]');
-    expect(head).toContain("The list is scrolled 13 lines down");
-    expect(items(r.text).map((l) => l.trim())).toEqual(["row 2: M-013 | 140", "row 3: M-014 | 150", "row 4: M-015 | 160", "row 5: M-016 | 170", "row 6: M-017 | 180", "row 7: M-018 | 190"]);
-    // The line the answer names row 4 is the line a double-click on row 4 opens.
-    const open = await call("sap_act", { do: "dblclick", id: "usr", row: 4 });
+    expect(head).toContain("row N is usr/lbl[col,N-13] now");
+    expect(items(r.text).map((l) => l.trim())).toEqual(["row 15: M-013 | 140", "row 16: M-014 | 150", "row 17: M-015 | 160", "row 18: M-016 | 170", "row 19: M-017 | 180", "row 20: M-018 | 190"]);
+    // The line the answer names row 17 is the line a double-click on row 17 opens (its title rows measured first).
+    const open = await call("sap_act", { do: "dblclick", id: "usr", row: 17 });
     expect(open.error).toBe(false);
     expect(w.s.opened).toBe("M-015");
     await close();
   });
 
   for (const write of ["on", "off"])
-    test(`SAP_WRITE=${write}: after that read, [select row 4, Delete] acts on the line the answer named row 4`, async () => {
+    test(`SAP_WRITE=${write}: after that read, [select row 17, Delete] acts on the line the answer named row 17`, async () => {
       const w = world(40, { failAtScroll: 3, write });
       const { call, close } = await serverOn(w);
       await call("sap_look", {});
       const r = await call("sap_act", { do: "key", key: "F8" });
-      const named = /^ {2}row 4: (M-\d+) /m.exec(r.text)?.[1];
+      const named = /^ {2}row 17: (M-\d+) /m.exec(r.text)?.[1];
       expect(named).toBe("M-015");
-      const b = await call("sap_act", { actions: [{ do: "select", id: "usr", row: 4 }, { do: "press", id: "btn[14]" }] });
+      const b = await call("sap_act", { actions: [{ do: "select", id: "usr", row: 17 }, { do: "press", id: "btn[14]" }] });
       // The cursor is on the line the answer named, with writes on or off.
       expect(w.s.cursor).toBe("M-015");
       if (write === "on") {
