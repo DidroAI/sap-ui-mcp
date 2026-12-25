@@ -105,6 +105,8 @@ export class FakeSe16n implements Surface {
   assessed: Action[] = [];
   /** SAP stays busy after F8: every view says so (the server's wait runs out). */
   busyAfterF8 = false;
+  /** F8's act fails with this, SAP busy after it: SAP GUI's host waited its 60 s for the step (an ACDOCA selection, M5 checks). */
+  f8Error?: string;
   /** A clock in ms that each F8 moves on by `f8Ms` (the server's clock in tests of readTable's time budget). */
   ms = 0;
   f8Ms = 0;
@@ -240,6 +242,10 @@ export class FakeSe16n implements Surface {
       return "key Enter";
     }
     if (this.screen === "sel" && (key === "8" || key === "F8")) this.ms += this.f8Ms;
+    if (this.screen === "sel" && (key === "8" || key === "F8") && this.f8Error) {
+      this.busy = true;
+      throw new Error(this.f8Error);
+    }
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded && this.busyAfterF8) {
       this.busy = true;
       return "key F8";

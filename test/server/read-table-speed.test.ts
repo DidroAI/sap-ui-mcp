@@ -14,9 +14,9 @@ import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
 import { createServer } from "../../src/server.js";
 import { companies, type FakeTable, FakeSe16n } from "../helpers/se16n-fake.js";
 
-async function setup(sap: FakeSe16n, env: Record<string, string> = {}) {
+async function setup(sap: FakeSe16n, env: Record<string, string> = {}, busyWaitMs?: number) {
   resetMasker();
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], pollMs: 5, mask: maskerFromEnv(env), clock: () => sap.ms });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], pollMs: 5, mask: maskerFromEnv(env), clock: () => sap.ms, ...(busyWaitMs !== undefined ? { busyWaitMs } : {}) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -177,5 +177,36 @@ describe("SAP-243: readTable finds a filter's field without reading the whole fi
       const kinds = sap.acts.map((a) => (a.do === "okcode" ? `okcode ${String(a.value)}` : a.do === "key" ? `key ${String(a.key)}` : `set ${String(a.col ?? String(a.id).split("/").pop())}`));
       expect([...new Set(kinds)].sort()).toEqual(["key Enter", "key F8", "okcode /nSE16N", "set LOW", "set ctxtGD-TAB", "set txtGD-MAX_LINES"].sort());
     }
+  });
+});
+
+describe("SAP-243: a selection SAP does not answer in time (ACDOCA by a field that is not its key ran 13 min, M5 checks)", () => {
+  const RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";
+  const KEYS = 'Read again with more of the table\'s key fields in "where": SE16N lists them first.';
+
+  test("SAP GUI: F8 not answered within the host's wait: the answer says the selection runs on, and what the user and the agent can do", async () => {
+    const sap = new FakeSe16n("sapgui");
+    sap.f8Error = "SAP GUI did not answer within 60 s and shows no dialog box: a step may still be running. Wait a little, or ask the user what SAP GUI shows; then look (sap_look) before you send the step again: it may have reached SAP.";
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(r.error).toBe(true);
+    expect(head(r.text)).toBe(`readTable T001 stopped at key F8: ${sap.f8Error} ${RUNS} The user can end it in SAP GUI with Stop Transaction. ${KEYS}`);
+  });
+
+  test("Web GUI: SAP still working after F8: the same, without SAP GUI's way to end it", async () => {
+    const sap = new FakeSe16n();
+    sap.busyAfterF8 = true;
+    const call = await setup(sap, {}, 40);
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" }, cols: "BUKRS" });
+    expect(r.error).toBe(true);
+    expect(head(r.text)).toBe(`readTable T001 stopped: SAP is still working, or its answer was lost (waited 15 s): look again in a moment (sap_look) before anything else. ${RUNS} ${KEYS}`);
+  });
+
+  test("a step before F8 that SAP does not answer: no word of a selection", async () => {
+    const sap = new FakeSe16n("sapgui");
+    const call = await setup(sap);
+    const r = await call({ do: "readTable", table: "ZZNONE", where: { A: "1" } });
+    expect(r.error).toBe(true);
+    expect(r.text).not.toContain("SE16N's selection may run on");
   });
 });

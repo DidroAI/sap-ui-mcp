@@ -149,7 +149,10 @@ more of them, one may be a date and another a number: when neither run finds
 rows, the answer says to send each date among them as `YYYY-MM-DD`. A date SAP still does not take,
 a field SE16N does not list, a table it does not take, SAP still working
 after the wait, or a step that did not run stops the run: the answer says
-why and shows the screen. The session stays on SE16N's list.
+why and shows the screen. After F8 SAP still working also means SE16N's
+selection may run on for minutes (a large table filtered by fields that are
+not its key), the session waiting for it: the answer says so, and to read
+again with more of the table's key fields. The session stays on SE16N's list.
 
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or

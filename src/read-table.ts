@@ -435,6 +435,11 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
+/** SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), or SAP still working after the wait. */
+const SAP_BUSY = /\bdid not answer within\b|\bSAP is still working\b|\bstill working on it\b/i;
+const SELECTION_RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";
+const MORE_KEYS = 'Read again with more of the table\'s key fields in "where": SE16N lists them first.';
+
 /** A read that stopped looking for its fields to answer in time (FIELD_SEARCH_MS): its answer, not an error. */
 class NotYet extends Error {}
 
@@ -478,6 +483,8 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   const logon = logonOf(info);
   const formats = formatsOf(ctx);
   let at_ = "";
+  // F8 sent in this run: SE16N's selection is SAP's to finish now.
+  let selecting = false;
   const step = async (raw: Record<string, unknown>, field?: string) => {
     const why = await guarded(ctx, at, args.timeout ? { ...raw, timeout: args.timeout } : raw);
     if (why) {
@@ -503,6 +510,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   const typedIn = (where: Filter[], format: string) => where.map((f) => [f.low, ...(f.high === undefined ? [] : [f.high])].map((c) => cellText(c, format)));
   /** SE16N from the start: the table, its field list, the maximum of hits, the filters as typed, F8; the screen after. */
   const run = async (where: Filter[], typed: string[][]) => {
+    selecting = false;
     await step({ do: "okcode", value: "/nSE16N" });
     let v = await look();
     const tab = fieldId(v, "GD-TAB");
@@ -548,6 +556,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
         if (high !== undefined) await step({ do: "set", id: list, row, col: "HIGH", value: high }, f.field);
       }
     }
+    selecting = true;
     await step({ do: "key", key: "F8" });
     return look();
   };
@@ -628,9 +637,12 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   } catch (e) {
     if (e instanceof NotYet) return text(e.message);
     const why = e instanceof Stopped ? e.message : messageOf(e);
+    // F8 that SAP has not answered: the selection runs on, and the session waits for it (ACDOCA by a field that is not
+    // its key ran 13 min on S/4, M5 checks). Said with what the user and the agent can do.
+    const runs = selecting && SAP_BUSY.test(why) ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
     const screen_ = await driver.look({ compact: true }).catch(() => undefined);
     const screen = screen_ === undefined ? "" : `\n\n${ctx.views.present(info.id, screen_, true)}`;
-    return fail(`${name} stopped${at_}: ${why}${screen}`);
+    return fail(`${name} stopped${at_}: ${why}${runs}${screen}`);
   }
 }
 
