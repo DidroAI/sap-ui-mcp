@@ -176,6 +176,29 @@ export async function connectionLost(session: WebGuiSession): Promise<string> {
   return (await lostIn(session.frame)) || (await outerConnectionLost(session));
 }
 
+/** Runs in a frame: `ended` as extractEnded says it, and `text`, what the frame shows as text (at most 160 characters). */
+const PAGE_SHOWS = `(() => {
+  const out = { ended: "", text: "" };
+  try { out.ended = (${extractEnded})(); } catch {}
+  try { out.text = (document.body ? document.body.innerText : "").replace(/\\s+/g, " ").replace(/^ | $/g, "").slice(0, 160); } catch {}
+  return out;
+})()`;
+
+/**
+ * What the page shows where no SAP screen is: the end of the session when it says so (`ended`), else its text ("" for a
+ * blank page). The session's frame, then the frames in it; a frame that does not answer in 2 s counts as blank.
+ */
+export async function pageShows(session: WebGuiSession): Promise<{ ended: string; text: string }> {
+  const none = { ended: "", text: "" };
+  let text = "";
+  for (const f of [session.frame, ...session.frame.childFrames()]) {
+    const s = await Promise.race([f.evaluate<{ ended: string; text: string }>(PAGE_SHOWS).catch(() => none), new Promise<typeof none>((r) => setTimeout(() => r(none), 2000))]);
+    if (s.ended) return { ended: s.ended, text: s.text };
+    text ||= s.text;
+  }
+  return { ended: "", text };
+}
+
 export const LOGGED_OFF =
   "The SAP logon of this tab is closed: Web GUI shows its logoff page. Every session of this logon is gone, with its unsaved input, and nothing more can be done here until the user logs on again.";
 

@@ -200,7 +200,9 @@ export function extractEnded(): string {
   if (document.querySelector("[lsdata*='wnd['],[data-ls*='wnd['],#ToolbarOkCode")) return "";
   if (document.querySelector("input[type='password'],[name='sap-user'],#sap-user")) return "";
   const text = (document.body?.innerText ?? "").replace(/\s+/g, " ").replace(/^ | $/g, "");
-  const said = /logged off|logged out|log off|session (has )?(ended|terminated|expired)|abgemeldet|d[ée]connect[ée]|goodbye|auf wiedersehen/i;
+  // SAP's page for a session that is gone ("400 Session Timed Out or Not Found", "Session no longer exists"): seen in
+  // place of the screen after a step whose request was cut (0.9.0 check, S/4HANA, after net::ERR_NETWORK_CHANGED).
+  const said = /logged off|logged out|log off|session (has )?(ended|terminated|expired)|session timed out|session no longer exists|abgemeldet|d[ée]connect[ée]|goodbye|auf wiedersehen/i;
   if (said.test(text) || said.test(document.title)) return text.slice(0, 160) || document.title;
   return "";
 }
