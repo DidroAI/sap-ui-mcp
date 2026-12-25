@@ -45,12 +45,16 @@ export function inFormat(ymd: string, format: string): string {
   return format.replace("YYYY", ymd.slice(0, 4)).replace("MM", ymd.slice(4, 6)).replace("DD", ymd.slice(6, 8));
 }
 
-/** A date typed in `format`, as YYYYMMDD; undefined when it is none (a pattern, an operator, another format). */
+/**
+ * A date typed in `format`, as YYYYMMDD; undefined when it is none (a pattern, an operator, another format). As SAP
+ * does, 8 digits without separators are read in the format's order: "20021204" is 20.02.1204 on DD.MM.YYYY (0.9.0
+ * after-fixes check, N1), 2002-12-04 on YYYY-MM-DD, and no date on MM/DD/YYYY.
+ */
 function fromFormat(typed: string, format: string): string | undefined {
   // Every character of the format literal but its three parts, each a group.
   const parts: Record<string, string> = { YYYY: "(?<y>\\d{4})", MM: "(?<m>\\d{2})", DD: "(?<d>\\d{2})" };
-  const re = new RegExp(`^${format.split(/(YYYY|MM|DD)/).map((p) => parts[p] ?? p.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("")}$`);
-  const g = re.exec(typed.trim())?.groups;
+  const pattern = (f: string) => new RegExp(`^${f.split(/(YYYY|MM|DD)/).map((p) => parts[p] ?? p.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("")}$`);
+  const g = (pattern(format).exec(typed.trim()) ?? pattern(format.replace(/[^YMD]/g, "")).exec(typed.trim()))?.groups;
   if (!g) return undefined;
   const ymd = `${g.y}${g.m}${g.d}`;
   const t = new Date(0);
@@ -101,6 +105,9 @@ export class FakeSe16n implements Surface {
   assessed: Action[] = [];
   /** SAP stays busy after F8: every view says so (the server's wait runs out). */
   busyAfterF8 = false;
+  /** A clock in ms that each F8 moves on by `f8Ms` (the server's clock in tests of readTable's time budget). */
+  ms = 0;
+  f8Ms = 0;
   private busy = false;
   /** A test's own rating, else the real one of Web GUI on the view. */
   rate?: (a: Action, view: string) => Assessment | undefined;
@@ -222,6 +229,7 @@ export class FakeSe16n implements Surface {
       this.closed = !this.loaded;
       return "key Enter";
     }
+    if (this.screen === "sel" && (key === "8" || key === "F8")) this.ms += this.f8Ms;
     if (this.screen === "sel" && (key === "8" || key === "F8") && this.loaded && this.busyAfterF8) {
       this.busy = true;
       return "key F8";

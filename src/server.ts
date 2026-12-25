@@ -267,6 +267,8 @@ export interface ServerOptions {
   hints?: boolean;
   /** Poll pause for discovery and busy-screen waits, in ms (tests). Default: 500 ms / 250 ms. */
   pollMs?: number;
+  /** Milliseconds now, for the time a call of several readTables may take (read-table.ts; tests). Default: Date.now. */
+  clock?: () => number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
   /** The least time a session's answers say it does not answer before one starts with the line of core/stuck.ts, in ms (tests). Default: 15 s. */
@@ -369,7 +371,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
 }
 
 /** @experimental */
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, clock = Date.now, busyWaitMs = 15_000, stuckMinMs, state, recordTools = recordToolsOn(process.env), sayWrites = false, mask: masked = useMasker(process.env) }: ServerOptions) {
   setMasker(masked);
   ledger?.runsUnder(policy, SERVER_VERSION);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
@@ -1151,17 +1153,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * After a new session opened: the actions sent with newSession, run in it as a batch (judged and guarded as any).
    * The answer says which session it is, then what the batch answers.
    */
-  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[] | { tables: ReadTable[] }, whole: boolean, call?: CallContext): Promise<CallToolResult> {
+  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[] | { tables: ReadTable[]; since: number }, whole: boolean, call?: CallContext): Promise<CallToolResult> {
     // A readTable beside newSession (0.9.0 final check: 6 calls refused) reads in the new session, the agent's screen kept.
     const read = !Array.isArray(steps);
-    const b = read ? await serial(child, "readTable", (at) => runReadTables(batch, at, steps.tables)) : await runBatch(child, steps, whole, call);
+    const b = read ? await serial(child, "readTable", (at) => runReadTables(batch, at, steps.tables, steps.since)) : await runBatch(child, steps, whole, call);
     const head = `New session "${child}" opened at ${transaction}; the one before is "${source}". Pass the id on each call. ${read ? "readTable ran" : "The actions ran"} in the new session:`;
     const body = b.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
     const sessionOpen = (opened.structuredContent as { sessionOpen?: unknown } | undefined)?.sessionOpen;
     return { ...b, content: [{ type: "text", text: `${head}\n${body}` }], ...(b.structuredContent || sessionOpen ? { structuredContent: { ...b.structuredContent, ...(sessionOpen ? { sessionOpen } : {}) } } : {}) };
   }
 
-  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[] | { tables: ReadTable[] }, whole = false, call?: CallContext): Promise<CallToolResult> {
+  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[] | { tables: ReadTable[]; since: number }, whole = false, call?: CallContext): Promise<CallToolResult> {
     const source = await targetOf(ref);
     // A Fiori tab opens no second session (M5, 2026-12-22: 6 calls; after it an agent left a page with its input for
     // another app, twice). What works in this tab, said plainly.
@@ -1561,7 +1563,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /** What the batch runner (batch-runner.ts) reads and calls of this server. */
-  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, reportRows, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn };
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, reportRows, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint, timings: timingsOn, now: clock };
   const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
   const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext, first = 1) => runBatchIn(batch, ref, input, whole, call, first);
 
@@ -1590,6 +1592,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     (input, extra) =>
       watched(() => answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
+        // When the call came: several readTables start none that would take it past their time budget (read-table.ts).
+        const since = clock();
         if (input.newSession !== undefined) {
           // A readTable beside it, at the top level or alone in "actions": read in the new session (read-table.ts).
           const top = Object.fromEntries(Object.entries(input).filter(([k, v]) => !["newSession", "session", "full", "actions"].includes(k) && v !== undefined));
@@ -1598,7 +1602,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           if (rt) {
             const list = tablesOf(rt.reads);
             if (typeof list === "string") return fail(list);
-            return openRequestedSession(raw, input.newSession.toUpperCase(), { tables: list }, full === true, extra);
+            return openRequestedSession(raw, input.newSession.toUpperCase(), { tables: list, since }, full === true, extra);
           }
           const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
           if (others.length || (actions !== undefined && !Array.isArray(actions)))
@@ -1610,7 +1614,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           if (no) return fail(`${no.replace(/\nNothing ran\.$/, "")}\nNothing ran: no session was opened.`);
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
-        return act(raw, input, actions, action, full, extra);
+        return act(raw, input, actions, action, full, extra, since);
       })).then(settingNotice),
   );
 
@@ -1685,7 +1689,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** sap_act, once the session reference is settled. */
-  async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext): Promise<CallToolResult> {
+  async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext, since = clock()): Promise<CallToolResult> {
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
     // A readTable in "actions" (0.9.0 final check: 34 calls refused): alone, it runs as one sent at the top level, with
@@ -1695,7 +1699,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (rt && rt.reads.length > 1) {
       const list = tablesOf(rt.reads);
       if (typeof list === "string") return fail(list);
-      return withAnyData(await serial(ref, "readTable", (at) => runReadTables(batch, at, list)));
+      return withAnyData(await serial(ref, "readTable", (at) => runReadTables(batch, at, list, since)));
     }
     if (rt) {
       flat = rt.reads[0] as Record<string, unknown>;

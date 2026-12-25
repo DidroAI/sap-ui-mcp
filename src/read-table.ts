@@ -16,7 +16,8 @@
  * The answers to what agents send (0.9.0 final check, SAP-255): a search with no hit is "0 rows match", not an error;
  * a range "A..B" and, on a date, ">=", ">", "<=", "<" and a year go into SE16N's From and To, dates in the user's
  * format; "value" or "id" is taken for "table", "key" for "where", and readTable alone in "actions" or beside
- * newSession runs, up to 5 of them one after another (server.ts). What cannot be read so is refused with what to send.
+ * newSession runs, up to 5 of them one after another (server.ts), the rest named as the call to send next, as are the
+ * ones that would take the call past its time budget. What cannot be read so is refused with what to send.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { fail, text } from "./answers.js";
@@ -335,7 +336,7 @@ function stepCall(s: Record<string, unknown>): string {
   }
 }
 
-/** The most readTables one call runs, one after another: the most agents sent in one (0.9.0 final check: 5). */
+/** The most readTables one call runs, one after another (0.9.0 final check: 5); the others are the call to send next. */
 export const MAX_TABLES = 5;
 
 /**
@@ -344,7 +345,8 @@ export const MAX_TABLES = 5;
  * level, with what the top level adds to it ("do":"readTable", "timeout"; "value" naming its table, or with several
  * one of theirs: an echo); a bare {"do":"look"} beside them adds nothing. Several run one after another (runReadTables):
  * refused, agents sent them again as parallel calls, which the session runs one after another all the same (review of
- * #347). One among other steps is refused: the steps would act on SE16N's list, which no step was written for.
+ * #347); past MAX_TABLES the first run and the rest is the call to send next (0.9.0 after-fixes check: refused whole, Fable
+ * sent them again). One among other steps is refused: the steps would act on SE16N's list, which no step was written for.
  */
 export function readTableCall(top: Record<string, unknown>, actions: unknown): { reads: Record<string, unknown>[] } | { refuse: string } | undefined {
   if (!Array.isArray(actions)) return undefined;
@@ -354,7 +356,6 @@ export function readTableCall(top: Record<string, unknown>, actions: unknown): {
   const others = actions.filter((s) => !isReadTable(s) && !bareLook(s));
   const calls = reads.map(stepCall);
   if (others.length) return { refuse: `readTable runs as a call of its own, not among other steps: send ${calls.length === 1 ? calls[0] : `each of ${calls.join(" and ")}`} alone, and the other steps in a call before or after it. Nothing ran.` };
-  if (reads.length > MAX_TABLES) return { refuse: `readTable reads ${MAX_TABLES} tables a call at most: send the others in a call after it. Nothing ran.` };
   const { do: d, show: _show, expect: _expect, ...fields } = top;
   // Another action beside them ({"do":"set",...,"actions":[readTable]}) is said as before (act: "not both").
   if (d !== undefined && !isReadTable({ do: d }) && !isLook({ do: d })) return undefined;
@@ -450,7 +451,8 @@ const logonOf = (info: { id: string; system?: string; client?: string; user?: st
  * Dates are typed in the user's date format: known from an earlier readTable of this logon, else the one the agent
  * wrote its dates in, else ISO (which no standard format reads as another day). When F8 answers that a date is typed
  * wrong, SAP names the format; SE16N then keeps every field closed (an E message), so the run starts again from
- * /nSE16N with the dates in that format, once, each step judged again.
+ * /nSE16N with the dates in that format, once, each step judged again. So does a bare 8-digit day SAP may have read as
+ * another day and found nothing for (misread).
  */
 export async function runReadTable(ctx: BatchContext, at: string | undefined, args: ReadTable): Promise<CallToolResult> {
   const { driver, info } = await ctx.attach(at);
@@ -548,6 +550,31 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       wanted = asked();
       if (wanted) throw new Stopped(noDate(where, typed, wanted));
     }
+    // No row for bare 8-digit days typed as sent, their fields' names not saying they hold dates (GLTRP "20021204"): a
+    // DD.MM.YYYY logon reads one as 20.02.1204, with no error to start again on (0.9.0 after-fixes check, N1). Once more
+    // with each as the day, in the logon's format (DD.MM.YYYY when not known: the one of SAP's that reads such a number as
+    // another day). Rows prove they were dates. Else the answer as typed stands: true either way for one; for several
+    // (PSTTR and PEDTR, review of #348), one may be a date and another a number, which neither run typed: said.
+    const none = (view: string, g: string | undefined) => {
+      const st = statusOf(view);
+      return g ? hitsOf(view, g) === 0 : !popupIn(view) && (!st || !/^[EA]$/.test(st.type) || NO_HIT.test(st.text));
+    };
+    const day = formats.get(logon) ?? DAY_FIRST;
+    const again = none(v, grid) ? misread(where, typed, day) : undefined;
+    let mixed = "";
+    if (again) {
+      const retyped = typedIn(again, day);
+      const v2 = await run(again, retyped);
+      const g2 = resultGrid(v2);
+      const named = g2 || statusOf(v2)?.type !== "E" ? undefined : formatIn(statusOf(v2)?.text ?? "");
+      if (g2 && hitsOf(v2, g2) !== 0) {
+        formats.set(logon, day);
+        [where, format, typed, v, grid] = [again, day, retyped, v2, g2];
+      } else if (named) formats.set(logon, named);
+      const read = again.filter((f, i) => f !== where[i]).map((f) => f.field);
+      if (read.length > 1 && !named && where !== again)
+        mixed = `, also with ${read.slice(0, -1).join(", ")} and ${read.at(-1)} as days. SAP may read 8 digits as ${day.replace(/[^YMD]/g, "")}: send each date among them as YYYY-MM-DD`;
+    }
     const filters = where.map((f, i) => `${f.field}=${(typed[i] as string[]).join("..")}`).join(", ");
     const head = `${name} (SE16N${filters ? `, where ${filters}` : ""})`;
     // SAP took the dates as typed (it listed rows, or found none): that is the user's format when nothing else could
@@ -559,11 +586,11 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       const st = statusOf(v);
       if (popupIn(v) || ((st?.type === "E" || st?.type === "A") && !NO_HIT.test(st.text))) throw new Stopped(`SE16N did not list ${args.table}${said(v)}`);
       took();
-      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}.`);
+      return text(`${head}: 0 rows match${st && !NO_HIT.test(st.text) ? ` (SAP: "${st.text}")` : ""}${mixed}.`);
     }
     took();
     const hits = hitsOf(v, grid);
-    if (hits === 0) return text(`${head}: 0 rows match.`);
+    if (hits === 0) return text(`${head}: 0 rows match${mixed}.`);
     const n = Math.min(hits ?? TABLE_ROWS, TABLE_ROWS);
     const read = await ctx.part(driver, info.id, { id: grid, rows: `0-${n - 1}`, cols: args.cols });
     const cut = hits !== undefined && hits > TABLE_ROWS;
@@ -587,20 +614,40 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
 const READS_ON = /\breads on\b/;
 
 /**
+ * The time a call of several readTables may take: none starts that would take it past this, at the pace of the longest
+ * so far. An MCP client waits 60 s for an answer by default (the SDK's; progress does not extend it unless the client
+ * asks); five reads took 62 s on Web GUI, single reads 12 to 33 s (0.9.0 after-fixes check).
+ */
+export const READS_BUDGET_MS = 40_000;
+
+/**
  * Several readTables of one call (readTableCall), in order on the session `at` in its one turn: their answers one after
  * another. One that stops ends the call, and so does one whose rows go on, as its "reads on" read is of the screen it
- * left: the ones after it are not run, and given as the exact calls to send next. Each runs as runReadTable runs it,
- * every step judged by the guard.
+ * left; past MAX_TABLES, or when the next would take the call (since `since`) past READS_BUDGET_MS, the call ends too. The
+ * ones not run are given as the exact call to send next. Each runs as runReadTable runs it, every step judged by the
+ * guard; the first always runs.
  */
-export async function runReadTables(ctx: BatchContext, at: string | undefined, list: ReadTable[]): Promise<CallToolResult> {
+export async function runReadTables(ctx: BatchContext, at: string | undefined, list: ReadTable[], since?: number): Promise<CallToolResult> {
+  const now = ctx.now ?? Date.now;
+  const t0 = since ?? now();
   const parts: string[] = [];
   let r: CallToolResult = text("");
+  let longest = 0;
+  const next = (why: string, rest: ReadTable[]) => `Not run, ${why}; send next:\n${rest.length === 1 ? callText(rest[0] as ReadTable) : `{"actions":[${rest.map(callText).join(",")}]}`}`;
   for (const [i, args] of list.entries()) {
+    const spent = now() - t0;
+    const why = i >= MAX_TABLES ? `as a call reads ${MAX_TABLES} tables at most` : i > 0 && spent + longest > READS_BUDGET_MS ? `so that this call answers in time (${Math.round(spent / 1000)} s so far)` : undefined;
+    if (why) {
+      parts.push(next(why, list.slice(i)));
+      break;
+    }
+    const start = now();
     r = await runReadTable(ctx, at, args);
+    longest = Math.max(longest, now() - start);
     parts.push(r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
     const rest = list.slice(i + 1);
     if (rest.length && (r.isError || READS_ON.test(parts.at(-1) as string))) {
-      parts.push(`Not run, as ${r.isError ? "the one above stopped" : "the rows above go on from this screen"}; send ${rest.length === 1 ? "it" : "each"} next:\n${rest.map(callText).join("\n")}`);
+      parts.push(next(r.isError ? "as the one above stopped" : "as the rows above go on from this screen", rest));
       break;
     }
   }
@@ -608,6 +655,33 @@ export async function runReadTables(ctx: BatchContext, at: string | undefined, l
 }
 
 const hasDay = (f: Filter): boolean => isDay(f.low) || isDay(f.high);
+
+/** The one standard SAP date format that reads a bare 8-digit day of 2001 to 2012 as another day (20021204: 20.02.1204). */
+const DAY_FIRST = "DD.MM.YYYY";
+
+/**
+ * The filters with each bare 8-digit day SAP may have read as another day typed as the day, or undefined when there is
+ * none: its every value typed as sent is 8 digits, a day as YYYYMMDD that `format` reads (in its order, without
+ * separators) as another day. Each may be a document's number too: SAP's rows say (runReadTable).
+ */
+function misread(where: Filter[], typed: string[][], format: string): Filter[] | undefined {
+  const other = (t: string) => {
+    const ymd = dateOf(t, true);
+    const as = dayFrom(format.replace(/[^YMD]/g, ""), t);
+    return /^\d{8}$/.test(t) && isDay(ymd) && !!as && dayIn(ISO, as) !== dayIn(ISO, ymd);
+  };
+  const read = where.map((f, i): Filter | undefined => {
+    const cells = typed[i] as string[];
+    if (hasDay(f) || !cells.every((t) => /^\d{8}$/.test(t)) || !cells.some(other)) return undefined;
+    try {
+      const g = filterOf(f.field, f.sent, true);
+      return hasDay(g) ? { ...g, sent: f.sent } : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  return read.some(Boolean) ? where.map((f, i) => read[i] ?? f) : undefined;
+}
 
 /**
  * The filters to type again once SAP said a date was typed wrong, naming the user's format. A value written as a date

@@ -93,12 +93,15 @@ the screen after the step before it, and the guard does not judge it.
 `{"do":"readTable"}` is not one of the verbs either: the server runs the
 steps a person runs in SE16N, each as an action of its own, and answers
 with the rows. It is sent alone: alone in `actions` it runs the same, and
-beside `newSession` it reads in the new session. Up to 5 readTables in
-`actions` run one after another in the one call, each answer whole; one
-that stops, or whose rows go on (its call that reads on reads the screen it
-left), ends the call, and the others are given as the calls to send next.
-One among other steps is refused with the exact calls to send. SAP GUI for
-Windows (scripting) and Web GUI only.
+beside `newSession` it reads in the new session. Several readTables in
+`actions` run one after another in the one call, each answer whole. The
+call ends after 5 of them; before one that would take the call past 40 s
+at the pace of the longest so far (an MCP client waits 60 s for an answer
+by default); and after one that stops, or whose rows go on (its call that
+reads on reads the screen it left). The ones left are given as the call to
+send next. One among other steps, or one that is wrong, is refused before
+any runs, with the exact calls to send. SAP GUI for Windows (scripting) and
+Web GUI only.
 
 ```json
 {"do": "readTable", "table": "T001", "where": {"LAND1": "US"}, "cols": "BUKRS,BUTXT"}
@@ -131,7 +134,12 @@ the dates in it (each step judged again). A value written as a date
 (`"2024-06-01"`) is then typed as one in any field; a bare number
 (`"20240601"`, a year `"2024"` in a field named as a date) only when it is
 the only value that can be one, as `"1000"` or `"80000112"` may be a plant or
-a document. A date SAP still does not take,
+a document. A logon in DD.MM.YYYY reads a bare `"20021204"` as 20.02.1204 and
+finds nothing: when such numbers find nothing, in fields whose names do not
+say they hold dates, the run starts once more with each as the day
+(04.12.2002), and the answer is that run's when it finds rows. With two or
+more of them, one may be a date and another a number: when neither run finds
+rows, the answer says to send each date among them as `YYYY-MM-DD`. A date SAP still does not take,
 a field SE16N does not list, a table it does not take, SAP still working
 after the wait, or a step that did not run stops the run: the answer says
 why and shows the screen. The session stays on SE16N's list.

@@ -519,12 +519,12 @@ describe("review of #347: several readTables in one call run in order, in the se
     expect(sap.f8s).toHaveLength(5);
   });
 
-  test("more than five: refused with the reason, nothing ran", async () => {
+  test("more than five (0.9.0 after-fixes check: refused whole, sent again): the first five read, the sixth is the call to send next", async () => {
     const { sap, call } = await setup();
     const r = await call({ actions: Array.from({ length: 6 }, () => T001) });
-    expect(r.error).toBe(true);
-    expect(r.text).toBe("readTable reads 5 tables a call at most: send the others in a call after it. Nothing ran.");
-    expect(sap.acts).toEqual([]);
+    expect(r.error).toBe(false);
+    expect(r.text).toEndWith(`Not run, as a call reads 5 tables at most; send next:\n${JSON.stringify(T001)}`);
+    expect(sap.f8s).toHaveLength(5);
   });
 
   test("one that is wrong (an unknown key): refused before any runs, naming which, with its call", async () => {
@@ -541,7 +541,7 @@ describe("review of #347: several readTables in one call run in order, in the se
     expect(r.error).toBe(true);
     expect(first(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
     expect(r.text).toContain("readTable ZNOPE stopped: SE16N did not take table ZNOPE");
-    expect(r.text).toContain(`Not run, as the one above stopped; send it next:\n${JSON.stringify(LIKP)}`);
+    expect(r.text).toContain(`Not run, as the one above stopped; send next:\n${JSON.stringify(LIKP)}`);
     expect(steps(sap)).not.toContain("set ctxtGD-TAB=LIKP");
   });
 
@@ -551,7 +551,7 @@ describe("review of #347: several readTables in one call run in order, in the se
     const r = await call({ actions: [{ do: "readTable", table: "T001" }, LIKP] });
     expect(r.error).toBe(false);
     expect(r.text).toContain("reads on");
-    expect(r.text).toContain(`Not run, as the rows above go on from this screen; send it next:\n${JSON.stringify(LIKP)}`);
+    expect(r.text).toContain(`Not run, as the rows above go on from this screen; send next:\n${JSON.stringify(LIKP)}`);
     expect(steps(sap)).not.toContain("set ctxtGD-TAB=LIKP");
   });
 
@@ -575,7 +575,7 @@ describe("review of #347: several readTables in one call run in order, in the se
     expect(r.error).toBe(true);
     expect(first(r.text)).toBe("readTable T001 (SE16N, where LAND1=US): 3 rows match.");
     expect(r.text).toContain('readTable LIKP stopped at key F8: Not run: readTable only reads, and this step may write (button "Post (F8)")');
-    expect(r.text).toContain(`Not run, as the one above stopped; send it next:\n${JSON.stringify(T001)}`);
+    expect(r.text).toContain(`Not run, as the one above stopped; send next:\n${JSON.stringify(T001)}`);
     expect(steps(sap).filter((s) => s === "key F8")).toHaveLength(1);
     expect(sap.assessed).toHaveLength(sap.acts.length + 1);
   });
@@ -585,7 +585,7 @@ describe("review of #347: several readTables in one call run in order, in the se
     const r = await call({ actions: [T001, LIKP] });
     expect(r.error).toBe(true);
     expect(r.text).toContain("readTable T001 stopped at okcode /nSE16N: Refused:");
-    expect(r.text).toContain(`send it next:\n${JSON.stringify(LIKP)}`);
+    expect(r.text).toContain(`send next:\n${JSON.stringify(LIKP)}`);
     expect(sap.acts).toEqual([]);
   });
 
