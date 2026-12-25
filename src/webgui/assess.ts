@@ -1750,6 +1750,10 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
         if (!acts) return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
         return commit(`${action.do} on ${quote(id)}, which is not on the screen the server read, so what it does is unknown${lineCellsText(windows, id)}`);
       }
+      // The x in the title of the popup in front, which the view lists when it has no button: the reader clicks it, as it
+      // does for F12 there (reader.ts "key"). Judged as that F12, not by the words of its line ("Close (the x in …)").
+      if (action.do === "press" && control.window > 0 && control.window === topOf(windows)?.number && control.id === `wnd[${control.window}]/close`)
+        return assessKey("F12", scene, `press ${control.id} (the x in the popup's title, which is F12 there)`, ctx);
       // A line of a classic list by its number: the reader ticks that line's checkbox or puts the cursor on
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "check" || action.do === "focus"))
