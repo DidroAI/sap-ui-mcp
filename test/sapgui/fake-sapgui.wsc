@@ -133,6 +133,12 @@ function control(node, ses, index) {
         if (g.unshown[u] == r && !shown[r] && pos[c] >= 2) return ("000000000" + (r + 1)).slice(-10);
       return g.rows[r][pos[c]];
     };
+    // A column's sort, total and filter, a row's total level, as world.json gives them by column ("sort", "total",
+    // "filtered") and by row ("levels"), in SAP GUI's words: None, Ascending, Descending; None, Total, Subtotal.
+    o.GetColumnSortType = function (c) { return (g.sort && g.sort[c]) || "None"; };
+    o.GetColumnTotalType = function (c) { return (g.total && g.total[c]) || "None"; };
+    o.IsColumnFiltered = function (c) { return !!(g.filtered && g.filtered[c]); };
+    o.GetRowTotalLevel = function (r) { return g.levels && g.levels[r] !== undefined ? g.levels[r] : 0; };
     o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
     o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
     // As SAP GUI: SelectColumn adds the column to those selected, ClearSelection empties rows and columns. The

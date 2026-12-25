@@ -113,7 +113,7 @@ describe("withReportRows: the answer with every row of the list", () => {
     const brief = a.replace(/\)  \(rows numbered in the whole list[^\n]*\)$/m, ")  (rows numbered in the whole list; row N is usr/lbl[col,N+3]; as explained before)");
     expect((withReportRows(brief, "usr", await read(f, 0, 29)) ?? "").split("\n").find((l) => l.startsWith("usr  list  "))).toBe("usr  list  30 rows (visible 10, below 3 title rows)  (rows numbered in the whole list; row N is usr/lbl[col,N+3]; as explained before)");
   });
-  test('SAP GUI: the line and the note say which rows "row" in actions takes: those on the screen, the others after a scroll', async () => {
+  test('SAP GUI: the line and the note say that "row" in actions takes every row (SAP-253), a cell id the rows on the screen', async () => {
     const f = stock(30);
     const a = answer(f);
     const lines = (withReportRows(a, "usr", await read(f, 0, 41)) ?? "").split("\n");
@@ -121,12 +121,11 @@ describe("withReportRows: the answer with every row of the list", () => {
     // The read's counts (the title rows it measured, the rows it numbers), the screen's hints with the action's example.
     expect(head).toStartWith("usr  list  30 lines below 3 title rows: rows 0 to 32 (visible 10)  (rows numbered as the screen shows them with the list at its top: ");
     expect(head).toContain('e.g. {"do":"dblclick","id":"usr","row":N}');
-    // Not "row" in actions for every row below: SAP GUI acts on a line by its cell on the screen.
-    expect(head).toContain('"rows" takes these numbers, and so do "row" in actions and cell ids for the rows on the screen (the note after the rows says which)');
+    // "row" in actions for every row (the driver scrolls to one below the page); a cell id counts rows on the screen only.
+    expect(head).toContain('"rows" and "row" in actions take these numbers, cell ids those of the rows on the screen (the note after the rows says which)');
     expect(head).not.toContain('"rows", "row" in actions and cell ids take these numbers');
     const note = lines.find((l) => l.startsWith("  (rows 1 to 32 of 33;")) ?? "";
-    expect(note).toContain('the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to 12.');
-    expect(note).toContain('A row further down is not on the screen: scroll to it first ({"do":"scroll","id":"usr","to":<row>}); the view then shows it under another row number, the one to act on.');
+    expect(note).toContain('the view and "row" in actions take these numbers (an action on a row off the screen scrolls to it); cell ids (lbl[col,row], col in braces) those of the rows on the screen, 0 to 12.');
     // The screen's own view shows rows on the screen only: its hint is as it was.
     expect(a).toContain('"rows", "row" in actions and cell ids take these numbers, e.g. {"do":"dblclick","id":"usr","row":N}');
   });

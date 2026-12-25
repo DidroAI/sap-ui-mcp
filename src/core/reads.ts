@@ -422,7 +422,9 @@ function cellOf(view: string, c: RowControl, line: string, col: string): string 
   const [, label, body = ""] = m;
   const want = col.toLowerCase().replace(/^(?:ctxt|txt|chk|rad|cmb|pwd)/, "");
   if (c.kind === "grid") {
-    const colsAt = head.indexOf("columns: ");
+    // "; columns: ", not the "selected columns: " a grid's line says before it (Web GUI, SAP GUI: SAP-248).
+    const own = head.indexOf("; columns: ");
+    const colsAt = own < 0 ? head.search(/(?<!\bselected )columns: /) : own + 2;
     if (colsAt < 0) return undefined;
     const names = head
       .slice(colsAt + 9)

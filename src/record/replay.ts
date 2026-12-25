@@ -152,6 +152,17 @@ const first = (e: unknown) => (e instanceof Error ? e.message : String(e)).split
 const where = (r: { transaction?: string | undefined; program?: string | undefined; screen?: string | undefined }) => `${r.transaction ?? "?"} ${r.program ?? "?"}/${r.screen ?? "?"}`;
 
 /** The screen a step led to: read once the step is over (see readSettled). */
+/**
+ * Whether a recording's `recorded.by` ("sap-ui-automation 0.9.0", "... (cli)") names a version before 0.9.1, when
+ * "row" on a scrolled SAP GUI list was the row on the screen (SAP-253). A file that names none is taken as written now.
+ */
+export function screenRowsFrom(by: string | undefined): boolean {
+  const m = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(by ?? "");
+  if (!m) return false;
+  const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return major === 0 && (minor < 9 || (minor === 9 && patch < 1));
+}
+
 async function read(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
   return readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
 }
@@ -816,6 +827,19 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             throw undefined;
           }
           if (found && found.id !== action.id) action = normalizeAction({ ...action, id: found.id });
+        }
+        // A classic list's line by "row", recorded by SAP GUI scripting before 0.9.1: with the list scrolled, that was the
+        // row on the screen; it is the row of the whole list now (SAP-253), another line. Never sent to it: the step fails.
+        if (runs && action.row !== undefined && !diag && test.recorded.surface === "sapgui" && screenRowsFrom(test.recorded.by)) {
+          const list = typeof action.id === "string" ? locate(screen, action.id)?.control : undefined;
+          const first = list?.type === "list" ? Number(/\bfirst (\d+)/.exec(list.rest)?.[1] ?? 0) : 0;
+          if (first > 0) {
+            r.action = actionText(action);
+            r.failures.push(
+              `step ${i + 1} was recorded by ${test.recorded.by}, when "row" on a scrolled list counted the rows on the screen; it counts the list's rows from its top now, so row ${String(action.row)} is another line. Nothing was sent. Record the steps again, or set "row" in this step to the number the view gives that line now`,
+            );
+            throw undefined;
+          }
         }
         // A row by its recorded cells: the row they name now (sorted, new lines). None or several: nothing is sent.
         if (runs && step.row) {

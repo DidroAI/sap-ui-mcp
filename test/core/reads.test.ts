@@ -321,6 +321,11 @@ describe("scroll and set answers hold what the agent would look for", () => {
     expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), screen())).toBe("");
     expect(cellReadBack({ do: "set", id: "ctxtZHDR-TYPE" }, screen(), "")).toBe("");
   });
+
+  test("a grid whose line says its selected columns first: the cell read back is the column's own (SAP-248)", () => {
+    const view = "TRANSACTION ZT  PROGRAM Z  SCREEN 1\ncntlG/shell  grid  2 rows; selected columns: NETWR; columns: VBELN=Order | NETWR=Net value\n  row 0: 4711 | 5,00\n  row 1: 4712 | 6,00";
+    expect(cellReadBack({ do: "set", id: "cntlG/shell", row: 1, col: "NETWR" }, view, "")).toBe("read back: cntlG/shell row 1 NETWR=6,00");
+  });
   test("a set in a batch is not read back when the answer, read after a later step, shows its row", () => {
     // The view after the set has the typed value marked; the answer's row, after the Enter, does not.
     const after = "CHANGED 1 of 9 lines\n~ r11  table tblZPROGITEMS \"Items\"  13 rows\n    row 2 r13: Material=M-9; Qty=1";

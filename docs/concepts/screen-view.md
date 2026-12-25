@@ -272,18 +272,23 @@ cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date 
   a scroll the view says where they are scrolled to (`first 60`), and cell
   ids still count from the first row on screen.
 - A classic list numbers each row once, in the view, in `"rows"`, in
-  `row` of an action and in scroll `to` and its answer. On SAP GUI for Windows a row keeps the number the
-  screen gives it with the list at its top, title rows included: ME2L's
-  first order is row 5 in both. On Web GUI the rows count from the first
-  line below the title rows, which show as `title N`. The list's line
-  gives the call that reads all its rows. A list that fits on the screen
-  is read as it is shown.
-- On SAP GUI for Windows an action reaches a line of a classic list by
-  its cell on the screen: `row` in an action takes the rows on the
-  screen. For a row further down, scroll to it first
-  (`{"do":"scroll","id":"usr","to":<row>}`) and act on the row the view
-  shows then. A read of rows from below the page says so in its note. On
-  Web GUI an action on a row that is not on the screen scrolls to it.
+  `row` of an action and in scroll `to` and its answer, wherever the list
+  is scrolled. On SAP GUI for Windows a row keeps the number the screen
+  gives it with the list at its top, title rows included: ME2L's first
+  order is row 5 in the view and in a read, also once the list is
+  scrolled down (a cell id still counts rows on the screen; the list's
+  line says how: `row N is usr/lbl[col,N-16] now`). On Web GUI the rows count
+  from the first line below the title rows, which show as `title N`. The
+  list's line gives the call that reads all its rows. A list that fits on
+  the screen is read as it is shown.
+- An action on a row of a classic list that is not on the screen scrolls
+  to it first, on SAP GUI for Windows and on Web GUI; the answer names the
+  row's text and says it scrolled. SAP GUI does not say how many title rows
+  a list has: the server measures them (a read of rows does, and so does a
+  scroll or the first action on a row off the screen). A list someone else
+  scrolled is numbered with a count taken from the screen until then; an
+  action on a row that count put on another line than the measure does is
+  not sent, and the answer says to look at the list again.
 - A report's list of 60 rows or fewer comes whole in the answer of the
   action that led to it (F8 on a selection screen): the server reads it as
   `sap_look` with `rows` would, by scrolling, and puts the list back at its

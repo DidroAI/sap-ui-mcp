@@ -246,6 +246,13 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     !r.error && r.text.includes('selected column VBELN of cntlGRID1/shell (selected now: NETWR, VBELN; {"do":"select","id":"cntlGRID1/shell","row":0,"value":false} clears the selection)'),
     r.text.split("\n").slice(0, 3).join(" / "),
   );
+  // The grid's line says the columns selected and what SAP GUI says of each column (SAP-248): the shipped host asks it.
+  r = await call("sap_look", { session: "VA05" });
+  check(
+    "the grid's line says the columns selected, sorted, totalled and filtered",
+    !r.error && r.text.includes("; selected columns: NETWR, VBELN; VBELN filtered, AUDAT sorted ascending, NETWR totalled; columns: "),
+    r.text.split("\n").find((l) => l.includes("  grid  ")),
+  );
   // That call, with the grid scrolled away from row 0: ClearSelection, and the grid stays where it stands.
   await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
   r = await act({ do: "select", id: "cntlGRID1/shell", row: 0, value: false }, "VA05");

@@ -211,16 +211,22 @@ export const AT_TOP_NUMBERS = '"rows", "row" in actions and cell ids take these 
  * line in another form.
  */
 function screenList(text: string, id: string, lines: Map<number, unknown>): { text: string } | undefined {
-  const m = /^(\d+) rows \(visible (\d+)((?:, first \d+)?);/.exec(text);
+  const m = /^(\d+) rows \(visible (\d+)((?:, first \d+)?)(?:, title rows ~?(\d+))?;/.exec(text);
   if (!m || !lines.size) return undefined;
   const total = Number(m[1]);
   const visible = Number(m[2]);
-  const titles = Math.max(0, Math.max(...lines.keys()) + 1 - visible);
+  const titles = m[4] !== undefined ? Number(m[4]) : Math.max(0, Math.max(...lines.keys()) + 1 - visible);
   const last = titles + total - 1 + (visible - 1);
   if (!m[3] && visible >= total) return { text: `${total} lines below its title rows (visible ${visible}: all on the screen)` };
   const how = last < MAX_READ_ROWS ? `all rows in one read: ${lookCall(id, 0, last)}` : `read them from row 0, ${MAX_READ_ROWS} at a time: ${lookCall(id, 0, last)}`;
   return { text: `${total} lines below its title rows (visible ${visible}${m[3] ?? ""}; ${how})` };
 }
+
+/** The title rows the SAP GUI view's line of a scrolled list says the driver has (sapgui/format.ts: "title rows 5", "~5" a guess). */
+const sapTitleRows = (text: string): number | undefined => {
+  const n = /, title rows ~?(\d+);/.exec(text)?.[1];
+  return n === undefined ? undefined : Number(n);
+};
 
 /** A SAP GUI scripting line of a layout container: `<id>  splittershell  SAPGUI.SplitterCtrl.1`, `<id>  gosshell  ...`, `<id>  shell Picture`. */
 const LAYOUT_LINE = /^wnd\[\d+\]\/\S+ {2}(?:(?:splittershell|gosshell) {2}\S+|shell Picture)$/;
@@ -1397,6 +1403,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const below = /\bbelow (\d+) title rows/.exec(x.list.text)?.[1];
     const fixed = scrolls && below !== undefined && !opt.screenRows ? Number(below) : undefined;
     const first = Number(/\bfirst (\d+)/.exec(x.list.text)?.[1] ?? 0);
+    // SAP GUI, scrolled down: the driver's count of its title rows. A row below them keeps the number it has with the
+    // list at its top, first rows more than its screen row: one numbering for the view, "rows" and "row" (SAP-253).
+    const sapTitles = fixed === undefined && first && !opt.screenRows ? sapTitleRows(x.list.text) : undefined;
     if (x.r === undefined) {
       // Only a list with a cell that takes input says so: its braces hold the cell's id ("Test" {txt[0,4]}).
       const inputs = [...x.list.lines.values()].some((cs) => cs.some((c) => c.id)) ? "; a cell that takes input has its id in braces" : "";
@@ -1410,6 +1419,8 @@ export function compact(full: string, options: CompactOptions = {}): string {
           ? `rows numbered in the whole list below its ${fixed} title row${fixed === 1 ? "" : "s"}: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N,"col":<col>}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N${fixed - first >= 0 ? "+" : ""}${fixed - first}] now, col in braces${how}; a checkbox is chk[col,...]`
           : atTop && !first
             ? `rows numbered as the screen shows them with the list at its top: ${AT_TOP_NUMBERS}, e.g. {"do":"dblclick","id":"${h}","row":N}; cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`
+            : atTop && sapTitles !== undefined
+              ? `rows numbered as the screen shows them with the list at its top: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N-${first}] now, col in braces${how}; a checkbox is chk[col,...]`
             : atTop
               ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "row" in actions takes these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}. The list is scrolled ${first} lines down: "rows" numbers its rows as with the list at its top, where a row here below the title rows is ${first} more`
               : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
@@ -1426,7 +1437,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     // From a heading line: that line and the lines under it whose cells are all in its columns.
     const plain = plan?.rows ? plan.rows.has(x.r) : exact || most;
     const body = plain ? plainBody(cells, columns, plan?.rows ? plan : undefined, x.r) : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
-    if (fixed === undefined) return [`  row ${x.r}: ${body}`];
+    if (fixed === undefined) return [`  row ${sapTitles !== undefined && x.r >= sapTitles ? x.r + first : x.r}: ${body}`];
     if (x.r < fixed) return [`  title ${x.r}: ${body}`];
     return [`  row ${first + x.r - fixed}: ${body}`];
   }

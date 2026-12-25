@@ -875,7 +875,11 @@ export class Masker {
     const kind = kindOf?.[2] ?? kindOf?.[3] ?? "table";
     if (kind === "list") return undefined;
     const owner = kindOf ? (kindOf[1] ?? kindOf[4] ?? "") : (fiori?.[2] ?? "");
-    const at = line.indexOf(" columns: ");
+    // "; columns: ", never the "selected columns: " a grid's line says before it (Web GUI, SAP GUI: SAP-248), also in a
+    // diff's "selected columns: X; columns as before": taken for the columns, its ids put every cell under another
+    // column, and a masked column's cells went unmasked. DIAG and Fiori write " columns: " with no "; " before it.
+    const own = line.indexOf("; columns: ");
+    const at = own < 0 ? line.search(/(?<!\bselected) columns: /) : own + 1;
     const indent = indentOf(line);
     const known = () => this.tableOf(owner);
     if (at < 0 || /^as (?:listed )?before\b/.test(line.slice(at + 10))) {

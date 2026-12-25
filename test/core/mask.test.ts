@@ -352,6 +352,41 @@ describe("table columns that share a title (defect A)", () => {
     expect(k.text("cntlG/shell  grid  9 rows; columns: as listed before\n  row 4: 2 | 1")).toContain(`row 4: 2 | ${MASKED}`);
   });
 
+  test("a grid whose line says its selected columns and their state first: the cells are masked under their own columns (SAP-248)", () => {
+    // Web GUI and, since 0.9.1, SAP GUI say "selected columns: ..." before "; columns: ": taken for the columns, every
+    // cell went under another column, and NETWR's cells were not masked.
+    for (const line of ["cntlG/shell  grid  2 rows; selected columns: NETWR; columns: VBELN=Order | NETWR=Net value", "cntlG/shell  grid  2 rows; selected columns: VBELN, NETWR; NETWR totalled; columns: VBELN=Order | NETWR=Net value"]) {
+      const out = m("NETWR").text(`${line}\n  row 0: 4711 | 5,00\n  row 1 (total): | 5,00`);
+      expect(out).not.toContain("5,00");
+      expect(out).toContain("row 0: 4711 | ");
+      // The first column: its title was read as part of the selection.
+      const first = m("VBELN").text(`${line}\n  row 0: 4711 | 5,00`);
+      expect(first).not.toContain("4711");
+      expect(first).toContain(" | 5,00");
+    }
+  });
+
+  test("a diff of a grid whose line says its selected columns: 'columns as before' keeps the columns known (review of #354)", () => {
+    // The diff's context line keeps the selection and has no "; columns: ": " columns: " was found in "selected
+    // columns: ", "VBELN; columns as before" was kept as the grid's columns, and NETWR's changed cells went out.
+    const k = m("NETWR");
+    expect(k.text("cntlG/shell  grid  9 rows; selected columns: VBELN; columns: VBELN=Order | NETWR=Net value\n  row 0: 1 | 5,00")).not.toContain("5,00");
+    const out = k.text("= cntlG/shell  grid  9 rows; selected columns: VBELN; columns as before\n~   row 2: 3 | 7,00\n~   row 3 (selected): 4 | 8,00");
+    expect(out).not.toMatch(/7,00|8,00/);
+    expect(out).toContain(`row 2: 3 | ${MASKED}`);
+    expect(out).toContain("selected columns: VBELN; columns as before");
+    // Nothing wrong was kept for the grid: a later diff without the selection is masked too.
+    expect(k.text("= cntlG/shell  grid  9 rows; columns as before\n~   row 4: 5 | 9,00")).toContain(`row 4: 5 | ${MASKED}`);
+    // The first column, masked under its own title.
+    const v = m("VBELN");
+    v.text("cntlG/shell  grid  9 rows; selected columns: NETWR; NETWR totalled; columns: VBELN=Order | NETWR=Net value\n  row 0: 4711 | 5,00");
+    expect(v.text("= cntlG/shell  grid  9 rows; selected columns: NETWR; NETWR totalled; columns as before\n~   row 1: 4712 | 6,00")).toContain(`row 1: ${MASKED} | 6,00`);
+  });
+
+  test("DIAG's and Fiori's lines still say their columns after ' columns: ' (no '; ' before it)", () => {
+    expect(m("VBAP-ARKTX").text("tblSAPMV45ATC  table  rows 1 (1 with data on show), 2 columns: Item VBAP-POSNR | Text VBAP-ARKTX\n  row 0 r8: Item=10; Text=[Pump one]")).not.toContain("Pump one");
+  });
+
   test("a tree with columns, by place and by name", () => {
     expect(m("Stock").text("cntlT/shell  tree  2 nodes shown; columns: Plant | Stock\n  [-] 1000 | 31\n    Full | 44 (selected)  {node 5}\n  [+] 2000 | 12  {node 6}")).not.toMatch(/ 44| 12/);
     expect(m("Reserved").text("cntlT/shell  tree  2 nodes shown; columns: Plant | Stock | Reserved\n  Full | Stock=3 | Reserved=100,5  {5}")).toContain(`Stock=3 | Reserved=${MASKED}  {5}`);

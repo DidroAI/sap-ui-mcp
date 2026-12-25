@@ -53,6 +53,11 @@ export interface RowSource {
    * the first page that shows one of them. A read of columns left and right of one page reads them in more passes (SAP-155).
    */
   sideways?(names: string[]): Promise<Sideways>;
+  /**
+   * The title rows a read of a list measured, where its reader does not say them (SAP GUI): the driver numbers the
+   * list's later views and "row" in its actions with them (sapgui/list.ts ListTitles).
+   */
+  titles?(n: number): void;
 }
 
 /** One sideways scroll of a table control toward columns out of view (RowSource.sideways). */
@@ -637,10 +642,10 @@ export async function listTitleRows(source: RowSource): Promise<number | undefin
 export const LEFT_SCROLLED = "the control is now scrolled there.";
 
 /**
- * In the note of a read of a SAP GUI list that holds rows from below the page: SAP GUI acts on a line by its cell
- * on the screen, so "row" in an action reaches such a row only after a scroll to it.
+ * In the note of a read of a SAP GUI list that holds rows from below the page: "row" in an action takes them too
+ * (the driver scrolls to the row, SAP-253); a cell id only those on the screen.
  */
-export const PAST_THE_SCREEN = "A row further down is not on the screen";
+export const PAST_THE_SCREEN = "an action on a row off the screen scrolls to it";
 
 /** Reads lines `from` to `to` of a classic list: see the head of this file. */
 async function readList(source: RowSource, id: string, from: number, to: number, start: ReadPage, cols: string[] | undefined, skipped: string, prior: ReadPage | undefined): Promise<string> {
@@ -683,7 +688,9 @@ async function readList(source: RowSource, id: string, from: number, to: number,
     while (n < bottom && pages.some((p) => [...p.screen.keys()].some((r) => r >= n && p.first + r - n >= all))) n++;
     return n;
   };
-  let fixed = fits(titleRowsOf(pages, hint) ?? hint);
+  // Measured: two pages told the title rows apart (titleRowsOf), not the hint alone.
+  let measured = titleRowsOf(pages, hint);
+  let fixed = fits(measured ?? hint);
   const linesOf = (p: ReadPage) => [...p.screen.entries()].filter(([r]) => r >= fixed).map(([r, text]) => ({ n: p.first + r - fixed, r, text }));
   /**
    * Is line `n` read? A page has read the lines from its first one to the
@@ -707,8 +714,12 @@ async function readList(source: RowSource, id: string, from: number, to: number,
     const p = await read(next);
     // A list that does not move any more.
     if (before.includes(p.first) && !seen(next)) break;
-    fixed = fits(titleRowsOf(pages, hint) ?? fixed);
+    const again = titleRowsOf(pages, hint);
+    if (again !== undefined) measured = again;
+    fixed = fits(again ?? fixed);
   }
+  // SAP GUI does not say the title rows: the count measured goes to the driver, for the list's later views and actions.
+  if (!webgui && scrolls && measured !== undefined) source.titles?.(fixed);
   let last = pages[pages.length - 1]!;
   const lines = new Map<number, string>();
   for (const p of pages) for (const l of linesOf(p)) if (!lines.has(l.n)) lines.set(l.n, l.text);
@@ -772,9 +783,9 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   // Web GUI's view numbers a list's lines as this read does, and so does "row" in its actions. SAP GUI's view numbers them as this read does with the list at its top, and so do "row" in its actions and cell ids:
   // one number for the view and the read (SAP-143: a read of "20-46" after a view up to row 20 skipped 4 lines).
   const titled = fixed ? `rows 0 to ${fixed - 1} are its title rows` : "it has no title rows";
-  // SAP GUI acts on a line by its cell on the screen: a row this read gives from further down takes a scroll first.
-  // Said so: the note named "row" in actions for every row, and an action on one past the page failed ("row 353 of
-  // the list wnd[1]/usr is not on the screen", field test 0.9.0; review of #342, where an action's answer holds them).
+  // SAP GUI acts on a line by its cell on the screen: the driver scrolls to a row this read gives from further down
+  // (SAP-253; before, "row 353 of the list wnd[1]/usr is not on the screen", field test 0.9.0). A cell id counts rows
+  // on the screen only: said where the read holds others.
   const lastOn = Math.max(-1, ...onScreen.values());
   const past = !webgui && page.rows.some((r) => r.n > lastOn);
   const where = !firstOn
@@ -783,9 +794,9 @@ async function readList(source: RowSource, id: string, from: number, to: number,
       ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
       : last.first === 0
         ? past
-          ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view takes these numbers, and so do "row" in actions and cell ids (lbl[col,row], col in braces) for the rows on the screen, 0 to ${lastOn}. ${PAST_THE_SCREEN}: scroll to it first ({"do":"scroll","id":"${last.head.split("  ")[0]}","to":<row>}); the view then shows it under another row number, the one to act on.`
+          ? ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view and "row" in actions take these numbers (${PAST_THE_SCREEN}); cell ids (lbl[col,row], col in braces) those of the rows on the screen, 0 to ${lastOn}.`
           : ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view, "row" in actions and cell ids (lbl[col,row], col in braces) take these numbers.`
-        : ` Rows are numbered as the screen shows them with the list at its top (${titled}). The list is scrolled ${last.first} lines down now: "row" in actions and cell ids count rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
+        : ` Rows are numbered as the screen shows them with the list at its top (${titled}): the view and "row" in actions take these numbers. The list is scrolled ${last.first} lines down now: a cell id counts rows on the screen, row ${firstOn[0] + shift} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]), col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}${plain ? ` Rows without braces have their cells in columns ${plain.cols.join(",")}.` : ""}`;
   // A list that did not move (no scrollbar that counts, or one that could not be read, SAP-127): no word of a scroll.
   const still = last.first === (prior?.first ?? start.first) && pages.every((p) => p.first === start.first);

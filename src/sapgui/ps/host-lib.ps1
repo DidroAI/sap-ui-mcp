@@ -1121,6 +1121,54 @@ function Grid-Rows($o, [int]$from, [int]$end, $cols, $rows) {
   , $o
 }
 
+# What an ALV grid says of itself besides its cells (SAP-248): the columns selected, sorted, totalled and filtered,
+# the rows selected, and where a column is totalled each row's total level, as SAP GUI says them (format.ts words
+# what it knows). Each is asked apart; a call SAP GUI does not have is not asked again for the other columns, and
+# what it does not answer is left out: the rows already read stay.
+function Grid-State($o, $g, $cols, [int]$first, [int]$count) {
+  try {
+    $sel = G $o 'SelectedColumns'
+    if ($null -ne $sel) {
+      $picked = Strings $sel
+      if ($picked.Count -gt 0) { $g.selCols = $picked }
+    }
+  } catch { }
+  try {
+    $sr = [string](G $o 'SelectedRows')
+    if ($sr) { $g.selRows = $sr }
+  } catch { }
+  $marks = @{}
+  $askSort = $true
+  $askTotal = $true
+  $askFilter = $true
+  $totalled = $false
+  foreach ($c in $cols) {
+    $m = @{}
+    if ($askSort) {
+      try { $v = [string](G $o 'GetColumnSortType' @($c)); if ($v) { $m.sort = $v } } catch { $askSort = $false }
+    }
+    if ($askTotal) {
+      try {
+        $v = [string](G $o 'GetColumnTotalType' @($c))
+        if ($v) { $m.total = $v; if ($v -match '^(sub)?total') { $totalled = $true } }
+      } catch { $askTotal = $false }
+    }
+    if ($askFilter) {
+      try { if ((G $o 'IsColumnFiltered' @($c)) -eq $true) { $m.filtered = $true } } catch { $askFilter = $false }
+    }
+    if ($m.Count -gt 0) { $marks[$c] = $m }
+  }
+  if ($marks.Count -gt 0) { $g.marks = $marks }
+  # A row's total level only where a column is totalled: one call a row read.
+  if ($totalled -and $count -gt 0) {
+    $levels = New-List
+    try {
+      for ($r = $first; $r -lt $first + $count; $r++) { [void]$levels.Add([int](G $o 'GetRowTotalLevel' @($r))) }
+      $g.levels = $levels
+    } catch { }
+  }
+}
+
 function Shell-Facts($o, $n) {
   $sub = [string](T $o 'SubType')
   $n.sub = $sub
@@ -1142,6 +1190,7 @@ function Shell-Facts($o, $n) {
       $end = [Math]::Min($rc, $first + $script:maxGridRows)
       $o = Grid-Rows $o $first $end $cols $rows
       $n.grid = @{ cols = $cols; titles = $titles; rowCount = $rc; rows = $rows; first = $first }
+      Grid-State $o $n.grid $cols $first $rows.Count
       # The grid's own toolbar is methods on the grid, not a child control. A grid with none costs one call.
       Grid-Toolbar $o $n
     }

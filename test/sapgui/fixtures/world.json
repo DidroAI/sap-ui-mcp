@@ -1453,7 +1453,16 @@
                 ],
                 "unshown": [
                  48
-                ]
+                ],
+                "sort": {
+                 "AUDAT": "Ascending"
+                },
+                "total": {
+                 "NETWR": "Total"
+                },
+                "filtered": {
+                 "VBELN": true
+                }
                },
                "kids": [],
                "Id": "/app/con[0]/ses[3]/wnd[0]/usr/cntlGRID1/shellcont/shell",
