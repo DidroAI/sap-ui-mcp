@@ -94,18 +94,67 @@ function columnCells(text: string, items: string[]): string {
 /** A field's label, else its tooltip; " = " in it (SM59's "1: not secure = ...") is written ": ", so that the line's own ` = "value"` stays the only one. */
 const named = (label: string | undefined, tip: string): string => (esc(label) || tip).replace(/ = /g, ": ");
 
+/** "0,2-4" (SAP GUI's SelectedRows) as the row numbers it names. */
+function rowSet(s: string | undefined): Set<number> {
+  const out = new Set<number>();
+  for (const part of (s ?? "").split(",")) {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Math.min(Number(m[2] ?? m[1]), a + 10_000);
+    for (let n = a; n <= b; n++) out.add(n);
+  }
+  return out;
+}
+
+/**
+ * What an ALV grid says of its columns besides their titles, in the Web GUI reader's words (webgui/page.ts): the
+ * columns selected, then each column sorted, totalled or filtered, in the grid's order. Only the words SAP GUI's
+ * answers are known by (Ascending, Descending, Total, Subtotal): anything else it says is left out.
+ */
+function gridState(g: NonNullable<Control["grid"]>): string {
+  const picked = (g.selCols ?? []).map(esc).filter(Boolean);
+  const marks = g.cols.flatMap((col) => {
+    const m = g.marks?.[col];
+    if (!m) return [];
+    const sort = /^asc/i.test(m.sort ?? "") ? "sorted ascending" : /^desc/i.test(m.sort ?? "") ? "sorted descending" : "";
+    const total = /^total/i.test(m.total ?? "") ? "totalled" : /^subtotal/i.test(m.total ?? "") ? "subtotalled" : "";
+    const what = [sort, total, m.filtered === true ? "filtered" : ""].filter(Boolean);
+    return what.length ? [`${col} ${what.join(" and ")}`] : [];
+  });
+  return `${picked.length ? `; selected columns: ${picked.join(", ")}` : ""}${marks.length ? `; ${marks.join(", ")}` : ""}`;
+}
+
+/**
+ * The rows read that are totals: SAP GUI gives every row a total level (GetRowTotalLevel). Where a column is
+ * totalled, a row whose level is not the one most rows share (more than half of them) is a total or subtotal row;
+ * with no such level, or no column totalled, none is said. The host reads the levels where a column is totalled.
+ */
+function totalRows(g: NonNullable<Control["grid"]>): Set<number> {
+  const levels = g.levels ?? [];
+  const totalled = Object.values(g.marks ?? {}).some((m) => /^(sub)?total/i.test(m.total ?? ""));
+  if (!totalled || !levels.length) return new Set();
+  const count = new Map<number, number>();
+  for (const l of levels) count.set(l, (count.get(l) ?? 0) + 1);
+  const own = [...count].find(([, n]) => n * 2 > levels.length)?.[0];
+  return own === undefined ? new Set() : new Set(levels.flatMap((l, i) => (l === own ? [] : [i])));
+}
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
   if (c.sub === "GridView" && c.grid) {
     const g = c.grid;
     const first = g.first ?? 0;
-    out.push(`${c.id}  grid  ${g.rowCount} rows; columns: ${g.cols.map((col, i) => `${col}=${esc(g.titles[i])}`).join(" | ")}`);
+    // Its state as on Web GUI (SAP-248): the columns selected, sorted, totalled, filtered; the rows selected, the totals.
+    out.push(`${c.id}  grid  ${g.rowCount} rows${gridState(g)}; columns: ${g.cols.map((col, i) => `${col}=${esc(g.titles[i])}`).join(" | ")}`);
+    const picked = rowSet(g.selRows);
+    const totals = totalRows(g);
     // An ALV grid fetches its rows as they are scrolled to: SAP GUI gives the ones it has not loaded as blank (SE16N's
     // 25 hits, rows 13 to 24). Blank rows at the end of a grid with data were not read, and are said as such.
     let read = g.rows.length;
     if (g.rows.some((cells) => cells.some(Boolean))) while (read > 0 && (g.rows[read - 1] ?? []).every((x) => !x)) read--;
-    g.rows.slice(0, read).forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
+    g.rows.slice(0, read).forEach((cells, r) => out.push(`  row ${first + r}${picked.has(first + r) ? " (selected)" : ""}${totals.has(r) ? " (total)" : ""}: ${cells.map(esc).join(" | ")}`));
     if (g.rowCount > read) out.push(`  ... ${g.rowCount - read} more rows (shown: ${first} to ${first + read - 1}; scroll for the others)`);
     // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);

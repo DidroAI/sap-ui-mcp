@@ -352,6 +352,20 @@ describe("table columns that share a title (defect A)", () => {
     expect(k.text("cntlG/shell  grid  9 rows; columns: as listed before\n  row 4: 2 | 1")).toContain(`row 4: 2 | ${MASKED}`);
   });
 
+  test("a grid whose line says its selected columns and their state first: the cells are masked under their own columns (SAP-248)", () => {
+    // Web GUI and, since 0.9.1, SAP GUI say "selected columns: ..." before "; columns: ": taken for the columns, every
+    // cell went under another column, and NETWR's cells were not masked.
+    for (const line of ["cntlG/shell  grid  2 rows; selected columns: NETWR; columns: VBELN=Order | NETWR=Net value", "cntlG/shell  grid  2 rows; selected columns: VBELN, NETWR; NETWR totalled; columns: VBELN=Order | NETWR=Net value"]) {
+      const out = m("NETWR").text(`${line}\n  row 0: 4711 | 5,00\n  row 1 (total): | 5,00`);
+      expect(out).not.toContain("5,00");
+      expect(out).toContain("row 0: 4711 | ");
+      // The first column: its title was read as part of the selection.
+      const first = m("VBELN").text(`${line}\n  row 0: 4711 | 5,00`);
+      expect(first).not.toContain("4711");
+      expect(first).toContain(" | 5,00");
+    }
+  });
+
   test("a tree with columns, by place and by name", () => {
     expect(m("Stock").text("cntlT/shell  tree  2 nodes shown; columns: Plant | Stock\n  [-] 1000 | 31\n    Full | 44 (selected)  {node 5}\n  [+] 2000 | 12  {node 6}")).not.toMatch(/ 44| 12/);
     expect(m("Reserved").text("cntlT/shell  tree  2 nodes shown; columns: Plant | Stock | Reserved\n  Full | Stock=3 | Reserved=100,5  {5}")).toContain(`Stock=3 | Reserved=${MASKED}  {5}`);

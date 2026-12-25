@@ -62,7 +62,21 @@ export interface Control {
   /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */
   sub?: string;
   /** `rows` are the rows from `first` on (the first row the grid shows; 0 when absent). */
-  grid?: { cols: string[]; titles: string[]; rowCount: number; rows: string[][]; first?: number };
+  grid?: {
+    cols: string[];
+    titles: string[];
+    rowCount: number;
+    rows: string[][];
+    first?: number;
+    /** The columns selected (SelectedColumns), by the agent or by a person. */
+    selCols?: string[];
+    /** The rows selected, as SAP GUI writes them (SelectedRows: "0,2-4"). */
+    selRows?: string;
+    /** What SAP GUI says of a column, as it says it (GetColumnSortType, GetColumnTotalType, IsColumnFiltered); format.ts words what it knows. */
+    marks?: Record<string, { sort?: string; total?: string; filtered?: boolean }>;
+    /** Each row read's total level (GetRowTotalLevel, `levels[i]` of `rows[i]`), where a column is totalled. */
+    levels?: number[];
+  };
   /** `nodes` are the nodes on show from the `first` one on (0 when absent), up to the host's limit. */
   /**
    * `first`: the node the host read from (a long tree is read in parts). `top` and `visible`: where SAP GUI has

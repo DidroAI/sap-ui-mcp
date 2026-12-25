@@ -145,7 +145,9 @@ VA05 = chrome(
           grid={"cols": [["VBELN", "Sales Doc."], ["AUDAT", "Doc. Date"], ["NETWR", "Net value"]],
                 "rows": [[str(4700 + i), "01.02.2005", f"{100 * (i + 1)}.00"] for i in range(52)],
                 # Out of view at first: it reads as a stand-in until the grid has shown it (fake-sapgui.wsc).
-                "unshown": [48]}))),
+                "unshown": [48],
+                # Sorted by date, the net value totalled, the document column filtered (SAP-248).
+                "sort": {"AUDAT": "Ascending"}, "total": {"NETWR": "Total"}, "filtered": {"VBELN": True}}))),
     status=("", ""),
 )
 
