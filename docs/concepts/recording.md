@@ -303,7 +303,9 @@ or a new SAP GUI logon. Each Web GUI recording passed 3 of 3 steps and its
 8 checks, in all three modes, on ECC and on S/4HANA. Each SAP GUI recording
 passed 3 of 3 steps and its 4 checks. The recording that writes stopped at
 the Save, PREPARED, with no write in the ledger. It was not replayed with
-writes on. The Fiori recordings were not replayed on another day.
+writes on. The Fiori recordings, replayed with build `659c2d62`, stopped
+at their first step on an id UI5 generates, sent nothing and said to record
+the step again ([Fiori, 2026-12-21 to 2026-12-24](#fiori-2026-12-21-to-2026-12-24)).
 
 The person's input was scripted: keyboard and mouse input in the browser
 tab (Playwright), outside sap-ui-automation, stood in for a person.
@@ -356,8 +358,52 @@ tab (Playwright), outside sap-ui-automation, stood in for a person.
   app passed, because its generated row id happened to be the same. In the
   freestyle app, one generated id named another field, and that step was
   reported ok. A second run in another new browser and logon gave the same
-  results. With the generated ids replaced by hand, all three passed. Fiori
-  record and replay is in progress for 1.0.
+  results. With the generated ids replaced by hand, all three passed. The
+  fixes and their live runs: [below](#fiori-2026-12-21-to-2026-12-24).
+
+### Fiori, 2026-12-21 to 2026-12-24
+
+The fixes made after the live matrix were run on an S/4HANA lab system,
+writes off, each new session in a new browser profile with a new logon. All
+on builds before version 0.9.0. Fiori record and replay is in progress for
+1.0.
+
+- **Recorded again, 2026-12-21, build `cd6de660`.** A step on an id UI5
+  generates (`__input4`, `__clone12`) now keeps the control's UI5 class,
+  label and popup, and a replay acts on the one control of that class and
+  label in the app on screen, or fails and sends nothing. The three apps
+  were recorded again and replayed in the same tab and in a new session,
+  with no id changed by hand. The V2 and V4 apps passed. The freestyle app
+  passed without its tree-table toggle: the tree's toggles share one label,
+  so a replay refuses that step and sends nothing.
+- **With field checks, 2026-12-22, build `659c2d62`.** Recorded again with
+  field, title, state and text checks: the V2 app with 8 steps and 9
+  checks, the V4 app with 14 steps and 7 checks, the freestyle app with 10
+  steps and 5 checks. Each passed in the same tab and in a new session. A
+  value help's field and OK, whose ids UI5 numbers anew on each load, were
+  found by class, label and popup: the material went into Material, not
+  Batch. Rows of a V2 grid table and a V4 list were found by their cells.
+- **Another day, 2026-12-22, build `659c2d62`.** The three apps recorded on
+  2026-12-21 passed: 7 of 7 steps with 6 checks, 14 of 14 with 5, and 10 of
+  10 with 3. The copy with the tree-table toggle failed at that step, with
+  nothing sent. The recordings of the live matrix, made before the fix,
+  failed at their first step on an id UI5 generates, sent nothing, and said
+  to record the step again: record such files again.
+- **A check on such a control, and a tile, 2026-12-22, build `80225adb`.**
+  A checkbox check in a value help (`__box28`) passed in a new session on
+  the checkbox of that class and label (`__box0`). A launchpad tile was
+  recorded with its header as its label and replayed in a new session: the
+  app opened.
+- **A person's recording, 2026-12-24, build `c4813d18`.** Manage Purchase
+  Orders with `record start --person`; the person's input was scripted in
+  the tab (Playwright). The person typed an order number into the filter
+  and did not leave the field. The agent's Go then was not sent ("Not run:
+  the user acted in the tab after it was judged"), and the value became
+  the person's step before it. The person opened an order by its row,
+  pressed Edit, which makes a draft, then Discard Draft. The replay with
+  writes off stopped at Edit, PREPARED: refused, not sent, no draft made.
+  One value the person did not type, put into a field by the Edit page,
+  became a step.
 
 ### Earlier runs
 
@@ -397,24 +443,17 @@ Not run:
   ([SAP GUI for Windows](../guides/sap-gui-windows.md#limits)) and by the network
   reader ([Network reader](../guides/network-reader.md#limits)), but are not
   described step by step here.
-- **What changed on Fiori since the live matrix above.** Recordings with a
-  section select load again. Field, title and state checks work, a step
-  fails when it leaves an error dialog or a field in error, and a replay
-  starts clean. All of this is unit-tested and not run live yet. Only the
-  part of the page in view is read, so scroll to a field before you check
-  it. A field whose data has not come (a section the page has not loaded)
-  fails its check and its capture, whatever they expect, and `assert`
-  without a value refuses it. A step on an id UI5 generates (`__input4`, `__clone12`) acts on the
-  one control of its recorded class and label in the app on screen, or
-  fails and sends nothing; a row goes by its cells. Unit-tested, not run
-  live. Recordings made before this keep no class or label for such a
-  step: a replay refuses it and sends nothing, so record them again.
-  A check or a capture on such a control (`__box20`) reads the one of its
-  class and label too, and one recorded before keeps no class: its check
-  fails and says to record it again. A launchpad tile is recorded with its
-  header and subheader as its label. Unit-tested, not run live.
-- **A replay on another day of a Fiori recording**, and of a recording
-  with writes on ([above](#live-matrix-2026-12-21)).
+- **Parts of the Fiori fixes.** A step fails when it leaves an error
+  dialog or a field in error. A field whose data has not come (a section
+  the page has not loaded) fails its check and its capture, whatever they
+  expect, and `assert` without a value refuses it. Only the part of the
+  page in view is read, so scroll to a field before you check it.
+  Unit-tested, not run live. The rest ran live:
+  [above](#fiori-2026-12-21-to-2026-12-24).
+- **Fiori, a person's recording** replayed in a new session, a person's
+  Save and `--verify` after it.
+- **A replay on another day of a recording with writes on**
+  ([above](#live-matrix-2026-12-21)).
 - **A replay that writes** through SAP GUI scripting, the network reader,
   Fiori, or a person's recording.
 - **An ECC recording replayed on S/4HANA**, and so the claim that

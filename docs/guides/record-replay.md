@@ -28,12 +28,16 @@ CLI's `record` and `replay` work without it.
 To record what a person does by hand in Web GUI or SAP GUI for Windows
 instead of an agent: [Record a person](record-a-person.md).
 
-Record and replay have been run against real systems on Web GUI and on
-SAP GUI for Windows, by scripting and by the [network
-reader](network-reader.md#record-and-replay), read-only. Of those runs only
-the network reader's and a person's recording in Web GUI are dated; the
-others are unverified. On Fiori, record and replay are in progress for
-1.0: the live run of 2026-12-21 failed for 2 of 3 apps, and the fixes since are unit-tested, not run live. Exports other than `sap-ts` and
+Record and replay have been run against real systems, read-only, on Web
+GUI and on SAP GUI for Windows, by scripting and by the [network
+reader](network-reader.md#record-and-replay); a replay that writes, on Web
+GUI only ([What was checked](../concepts/recording.md#what-was-checked)).
+On Fiori, record and replay are in progress for 1.0: the live run of
+2026-12-21 failed for 2 of 3 apps. Recorded again after the fixes, the
+three apps passed in a new session and on another day (2026-12-22), the
+freestyle one without its tree-table toggle, and a person's recording
+stopped at its write (2026-12-24), read-only, on builds before 0.9.0
+([Fiori runs](../concepts/recording.md#fiori-2026-12-21-to-2026-12-24)). Exports other than `sap-ts` and
 `playwright` are format only, not run. The dated status by method and
 export: [Capabilities by method](../reference/capabilities.md#recording-and-replay). For a first
 recording step by step, read-only, follow the [tutorial](../getting-started/tutorial.md).
