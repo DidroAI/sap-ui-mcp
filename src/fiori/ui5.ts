@@ -257,9 +257,40 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       return sq.get(h) ?? [];
     };
+    /**
+     * The page a control sits on when its app keeps that page behind the page on show (SAP-220): a page of a
+     * NavContainer other than its current one (the list behind its object page, the page before a drill-down, an app
+     * the launchpad keeps among its pages). null for a control of the page on show. A control there is not on show,
+     * whatever its size: a handle names the control of the page on show, and the look leaves the page out.
+     */
+    const keptMemo = new Map<C, C>();
+    const keptPage = (x: C): C => {
+      const chain: C[] = [];
+      let out: C = null;
+      for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+        const known = keptMemo.get(k);
+        if (known !== undefined) {
+          out = known;
+          break;
+        }
+        chain.push(k);
+        try {
+          const p = k.getParent?.();
+          const cur = p?.isA?.("sap.m.NavContainer") ? p.getCurrentPage?.() : null;
+          if (cur && cur !== k && (k.sParentAggregationName === "pages" || (p.getPages?.() ?? []).includes(k))) {
+            out = k;
+            break;
+          }
+        } catch {
+          /* a container that cannot say */
+        }
+      }
+      for (const k of chain) keptMemo.set(k, out);
+      return out;
+    };
     const shown = (x: C) => {
       try {
-        return !!seen(x);
+        return !!seen(x) && !keptPage(x);
       } catch {
         return false;
       }
@@ -363,7 +394,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id) };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
   };
   // ---- end of ids
   const ids = idsOf(allControls, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
@@ -1155,6 +1186,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (!visible(el) && !keptRow(el)) return;
       const c = byId(el.id);
       if (!c) return;
+      // A page the app keeps behind the one on show (SAP-220: its rows were listed "off screen", and a press on one
+      // found nothing): not part of the screen. A control read by its id is read as it is.
+      if (!whole && ids.keptPage(c)) return;
       const t = typeName(c);
       // The launchpad's shell bar is a web component: its search, notification and other buttons are drawn
       // inside it, not as controls. They get a line each, under an id of their own ("shellbar:<name>").
@@ -1940,7 +1974,8 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "columns" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse";
+  /** why: after an act that did not land, why the control does not show, and what works instead (ControlResult why). */
+  op: "facts" | "columns" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll" | "grow" | "expand" | "collapse" | "why";
   value?: unknown;
   how?: string;
 }
@@ -1977,8 +2012,16 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT" | "NOMORE";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT" | "NOMORE" | "HIDDEN" | "UNDRAWN";
   note: string;
+  /**
+   * HIDDEN (nothing done), and op "why": why the control does not show, with the call that works instead (its page
+   * is kept behind the one on show, its page header is collapsed). UNDRAWN (nothing done, brought into view): a smart
+   * field that has drawn no input, and what to do if it draws none. Absent: not known.
+   */
+  why?: string;
+  /** op "why": the control holds other controls (a look at it lists them). */
+  holds?: boolean;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
   dialogDefault?: ControlFacts;
@@ -2766,9 +2809,40 @@ export function ui5Control(a: ControlRequest): ControlResult {
       }
       return sq.get(h) ?? [];
     };
+    /**
+     * The page a control sits on when its app keeps that page behind the page on show (SAP-220): a page of a
+     * NavContainer other than its current one (the list behind its object page, the page before a drill-down, an app
+     * the launchpad keeps among its pages). null for a control of the page on show. A control there is not on show,
+     * whatever its size: a handle names the control of the page on show, and the look leaves the page out.
+     */
+    const keptMemo = new Map<C, C>();
+    const keptPage = (x: C): C => {
+      const chain: C[] = [];
+      let out: C = null;
+      for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+        const known = keptMemo.get(k);
+        if (known !== undefined) {
+          out = known;
+          break;
+        }
+        chain.push(k);
+        try {
+          const p = k.getParent?.();
+          const cur = p?.isA?.("sap.m.NavContainer") ? p.getCurrentPage?.() : null;
+          if (cur && cur !== k && (k.sParentAggregationName === "pages" || (p.getPages?.() ?? []).includes(k))) {
+            out = k;
+            break;
+          }
+        } catch {
+          /* a container that cannot say */
+        }
+      }
+      for (const k of chain) keptMemo.set(k, out);
+      return out;
+    };
     const shown = (x: C) => {
       try {
-        return !!seen(x);
+        return !!seen(x) && !keptPage(x);
       } catch {
         return false;
       }
@@ -2872,10 +2946,134 @@ export function ui5Control(a: ControlRequest): ControlResult {
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id) };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
   };
   // ---- end of ids
   const ids = idsOf(all, shownNow);
+
+  // ---- a control that does not show: why, and the call that works instead (SAP-220). Before, a click waited 8 s for
+  // it and said "hidden or not ready ... act on a control it holds", which named no call that works.
+  /** Drawn where the user sees it: a size, not hidden, not pushed out of the window sideways (a page slid away). */
+  const onShow = (el: Element | null | undefined): boolean => {
+    if (!el) return false;
+    try {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && (el as C).checkVisibility?.() !== false;
+    } catch {
+      return false;
+    }
+  };
+  /** The action that takes `op` (press for a click), as an answer writes it. */
+  const verbOf = (op: string): string => ({ click: "press", fill: "set" })[op] ?? op;
+  /**
+   * The control of the page on show with the name of `x`'s id (the same type, a tail of the same id): the one the
+   * agent meant, when an id read before a navigation named the kept page's (field test 090f: the list's Settings on
+   * the item's page).
+   */
+  const twinOf = (x: C, op: string): string => {
+    const id = String(x.getId());
+    for (let i = 1; i < id.length; i++) {
+      if (!/[-:.]/.test(id.charAt(i - 1))) continue;
+      const t = id.slice(i);
+      if (t.length < 4 || /^[-:.]/.test(t) || /^\d+$/.test(t)) continue;
+      const hit = ids.find(t).one;
+      if (!hit || hit === x || name(hit) !== name(x) || !onShow(hit.getDomRef?.()) || ids.keptPage(hit)) continue;
+      const handle = ids.handle(hit);
+      return `${name(hit).split(".").pop()} #${handle}: {"do":"${verbOf(op)}","id":${JSON.stringify(handle)}${op === "fill" ? ',"value":"..."' : ""}}`;
+    }
+    return "";
+  };
+  /**
+   * The launchpad app a control belongs to ("PurchaseOrderItem-monitorPurDocItems"): the launchpad names each app's
+   * component "application-<Object>-<action>-component". A freestyle app's ids begin with it; a Fiori elements app's
+   * ids do not (rel084 live, SAP-220: "ui.s2p.mm.poitem.monitors1::sap.suite.ui.generic.template...--template::
+   * SmartFilterBar-filterItemControl_BASIC-Supplier"), so its owner component is asked, and that one's owner, up to the
+   * app's. "" when it is none of the launchpad's apps.
+   */
+  const launchpadApp = (x: C): string => {
+    const named = (s: unknown) => /^application-([A-Za-z0-9_]+-[A-Za-z0-9_]+)-component(?:---|$)/.exec(String(s ?? ""))?.[1] ?? "";
+    const own = named(x.getId?.());
+    if (own) return own;
+    try {
+      const Component = sap?.ui?.require?.("sap/ui/core/Component");
+      let owner = Component?.getOwnerIdFor?.(x);
+      for (let i = 0; owner && i < 8; i++) {
+        const app = named(owner);
+        if (app) return app;
+        const comp = Component.get?.(owner) ?? Component.registry?.get?.(owner) ?? sap.ui.getCore?.()?.getComponent?.(owner);
+        owner = comp ? Component.getOwnerIdFor(comp) : undefined;
+      }
+    } catch {
+      /* no owner to ask */
+    }
+    return "";
+  };
+  /**
+   * A control that does not show because its page is kept behind the page on show: another app the launchpad keeps
+   * (launchpadApp), or a page of a NavContainer that is not its current one. The answer, with Back when Back shows that
+   * page and the page on show's control of the same name; "" when it is on the page on show. Nothing is tried on such a
+   * control: the click waited for a page that does not come.
+   */
+  const keptWhy = (x: C, op: string): string => {
+    if (onShow(x.getDomRef?.())) return "";
+    const app = launchpadApp(x);
+    let showing = "";
+    try {
+      showing = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(String(location.hash ?? ""))?.[1] ?? "";
+    } catch {
+      showing = "";
+    }
+    if (app && showing && app !== showing && (window.top ?? window) === window) {
+      // The app's own top control (its root view) does not show either: the app is the one kept, not a part of it.
+      let top: C = x;
+      for (let p = x.getParent?.(), i = 0; p && i < 80; p = p.getParent?.(), i++) if (typeof p.getDomRef === "function") top = p;
+      if (!onShow(top.getDomRef?.())) return `it belongs to #${app}, an app the launchpad keeps in the background; this tab shows #${showing}, whose ids are in sap_look`;
+    }
+    const page = ids.keptPage(x);
+    if (!page) return "";
+    let back = false;
+    try {
+      back = page.getParent?.()?.getPreviousPage?.() === page;
+    } catch {
+      back = false;
+    }
+    const twin = twinOf(x, op);
+    return `it is on a page the app keeps behind the one on show${back ? ': {"do":"key","key":"Back"} shows that page again (then send this step)' : ""}; ${twin ? `this page has ${twin}` : "this page's own ids are in sap_look"}`;
+  };
+  /**
+   * A control in the header of a dynamic page (a list report's filter bar and its Go) that is collapsed, as a scroll
+   * of the page collapses it (field tests rel083, rel084: both next calls were [press expandBtn, the step]). The call
+   * that opens it, by the header's expand button; "" when it is not that.
+   */
+  const headerWhy = (x: C): string => {
+    for (let p = x.getParent?.(), i = 0; p && i < 40; p = p.getParent?.(), i++) {
+      if (!isA(p, "sap.f.DynamicPageHeader")) continue;
+      const page = p.getParent?.();
+      if (!isA(page, "sap.f.DynamicPage") || page.getHeaderExpanded?.() !== false) return "";
+      const inPage = (y: C) => {
+        for (let q = y, j = 0; q && j < 20; q = q.getParent?.(), j++) if (q === page) return true;
+        return false;
+      };
+      const open = all.find((b) => isA(b, "sap.m.Button") && /-expandBtn$/.test(String(b.getId?.() ?? "")) && onShow(b.getDomRef?.()) && inPage(b));
+      return open ? `the page's header is collapsed: {"do":"press","id":${JSON.stringify(ids.handle(open))}} opens it (then send this step, in the same call)` : "";
+    }
+    return "";
+  };
+  /** Does the control hold other controls (a look at it lists them)? */
+  const holdsControls = (x: C): boolean => {
+    try {
+      const aggs = x.getMetadata?.().getAllAggregations?.() ?? {};
+      for (const n of Object.keys(aggs)) {
+        if (/^(tooltip|customData|layoutData|dependents|dragDropConfig)$/.test(n)) continue;
+        const v = x.getAggregation?.(n);
+        if ((Array.isArray(v) ? v : v ? [v] : []).some((y: C) => isA(y, "sap.ui.core.Control"))) return true;
+      }
+      for (const k of [x.getContent?.(), x.getItems?.(), x.getPages?.()]) if (Array.isArray(k) && k.length) return true;
+    } catch {
+      /* a control that cannot say */
+    }
+    return false;
+  };
   /** The object page layout a control sits in. */
   const layoutOf = (x: C): C => {
     let p: C = x;
@@ -3112,6 +3310,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);
   for (const bar of shellBars()) for (const old of Array.from((bar as C).shadowRoot.querySelectorAll(`[${ATTR}]`)) as Element[]) old.removeAttribute(ATTR);
   const mark = (dom: Element | null | undefined, note: string, status: ControlResult["status"] = "TARGET"): ControlResult => {
+    // In a page header that is collapsed: the call that opens it, at once (a click waits for a header that does not open).
+    const header = onShow(dom) ? "" : headerWhy(c);
+    if (header) return { status: "HIDDEN", note, why: header };
     if (!dom) return { status: "NODOM", note: `${name(c)} ${c.getId()} is not on screen` };
     // A table greyed out after a filter change takes no click until Go is pressed: said at once, not after a click that waits.
     const grey = dom.closest(".sapUiMdcTable, .sapUiCompSmartTable, .sapMList, .sapUiTable")?.querySelector(".sapUiOverlay");
@@ -3217,9 +3418,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (!r) return "";
       const n = isA(r, "sap.ui.table.Row") ? Number(r.getIndex?.()) : (r.getParent?.()?.getItems?.() ?? []).filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem")).indexOf(r);
       const cells = ((r.getCells?.() ?? []) as C[])
-        // A password cell is "***", as the look writes it: its value never goes into an answer.
-        .map((x) => (x && isPassword(x) ? "***" : text(x?.getText?.() ?? x?.getTitle?.() ?? x?.getValue?.() ?? x?.getDomRef?.()?.innerText ?? "").slice(0, 40)))
-        .filter(Boolean)
+        // A password cell is "***", as the look writes it: its value never goes into an answer. A text longer than 40
+        // characters is left out, not cut: SAP_MASK_FIELDS hides a learned value only where it stands whole (PR #352 review).
+        .map((x) => (x && isPassword(x) ? "***" : text(x?.getText?.() ?? x?.getTitle?.() ?? x?.getValue?.() ?? x?.getDomRef?.()?.innerText ?? "")))
+        .filter((t) => t && t.length <= 40)
         .slice(0, 3);
       return Number.isInteger(n) && n >= 0 ? `row ${n}${cells.length ? `: ${cells.join(" | ")}` : ""}` : "";
     } catch {
@@ -3227,6 +3429,27 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
   })();
   const what = `${name(c).split(".").pop()} #${shortId(c)}${rowTag ? ` (${rowTag})` : ""}`;
+  // After an act that did not land (the driver asks): why the control does not show, and the call that works.
+  if (a.op === "why") {
+    const why = keptWhy(c, "click") || headerWhy(c);
+    return { status: "FACTS", note: what, ...(why ? { why } : {}), holds: holdsControls(c) };
+  }
+  // A control of a page kept behind the one on show: nothing is tried there, not even through the control's API (a tab
+  // chosen on a page nobody sees), and the answer names what works instead (SAP-220).
+  const kept = keptWhy(c, a.op);
+  if (kept) return { status: "HIDDEN", note: what, why: kept };
+  // An editable smart field that has drawn no input (rel084 MD-05 r2, SAP-220: set said "not an input field", a click
+  // waited 8 s, and seven looks in a row showed no input). Brought into view; the driver gives it a moment to draw its
+  // input and asks again, then gives `why`. Without data (no binding context) its page did not load it.
+  if (!["facts", "columns", "scroll", "grow", "expand", "collapse"].includes(a.op) && isA(c, "sap.ui.comp.smartfield.SmartField") && typeof c.getInnerControls === "function" && !(c.getInnerControls() ?? []).length && prop(c, "editable") !== false && c.getContextEditable?.() !== false) {
+    try {
+      c.getDomRef?.()?.scrollIntoView?.({ block: "center" });
+    } catch {
+      /* not drawn at all */
+    }
+    const noData = !c.getBindingContext?.();
+    return { status: "UNDRAWN", note: what, why: `it has drawn no input${noData ? " (its page has not loaded its data)" : ""}, and a look does not draw it: open the page again ({"do":"key","key":"Back"}, then its row), or ask the user` };
+  }
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
 
   // ---- a tree's node opened or closed (SAP-194): the row or item named, or the one the control sits in

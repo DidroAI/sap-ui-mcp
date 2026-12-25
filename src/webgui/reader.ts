@@ -32,7 +32,7 @@ import { ActionError, type Action, type Assessment, type LookOptions } from "../
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
-import { assessAction, meantAction, noKeyOrButton, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
+import { assessAction, lineCells, meantAction, noKeyOrButton, parseView, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
@@ -116,7 +116,9 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.evaluate(markControl, String(action.id)).catch(unlessFrozen("unreadable"));
-      if (typeof found === "string" && !(await session.evaluate(menuRowOpen, String(action.id)).catch(unlessFrozen("")))) throw noControlLook(String(action.id), closestTo(view, String(action.id)));
+      // A list cell the line does not have: the line's cells are the closest (SAP-247, SE38's personal value list).
+      const cells = lineCells(parseView(view), String(action.id));
+      if (typeof found === "string" && !(await session.evaluate(menuRowOpen, String(action.id)).catch(unlessFrozen("")))) throw noControlLook(String(action.id), cells.length ? cells : closestTo(view, String(action.id)));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
     if (tab) return { ...verdict, resolved: tab };

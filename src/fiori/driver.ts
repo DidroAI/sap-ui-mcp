@@ -68,6 +68,9 @@ const SETTLE_FIXED_MS = 300;
 /** Actions that may name a table and a row of it ("row"): they act on the row (`onRow`). */
 /** How long a look waits for tables on screen that are still loading or not bound yet (ui5TablesLoading), at most. */
 const TABLE_WAIT_MS = 3000;
+/** A smart field that has drawn no input, brought into view: asked again this often, up to 3 s (SAP-220, rel084 MD-05). */
+const UNDRAWN_STEP_MS = 300;
+const UNDRAWN_TRIES = 10;
 const ROW_VERBS = new Set(["select", "press", "click", "dblclick", "check", "tree"]);
 /** Shared action names -> what the UI5 reader does with the control. */
 const OPS: Record<string, ControlRequest["op"]> = {
@@ -365,9 +368,40 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
       }
       return sq.get(h) ?? [];
     };
+    /**
+     * The page a control sits on when its app keeps that page behind the page on show (SAP-220): a page of a
+     * NavContainer other than its current one (the list behind its object page, the page before a drill-down, an app
+     * the launchpad keeps among its pages). null for a control of the page on show. A control there is not on show,
+     * whatever its size: a handle names the control of the page on show, and the look leaves the page out.
+     */
+    const keptMemo = new Map<C, C>();
+    const keptPage = (x: C): C => {
+      const chain: C[] = [];
+      let out: C = null;
+      for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+        const known = keptMemo.get(k);
+        if (known !== undefined) {
+          out = known;
+          break;
+        }
+        chain.push(k);
+        try {
+          const p = k.getParent?.();
+          const cur = p?.isA?.("sap.m.NavContainer") ? p.getCurrentPage?.() : null;
+          if (cur && cur !== k && (k.sParentAggregationName === "pages" || (p.getPages?.() ?? []).includes(k))) {
+            out = k;
+            break;
+          }
+        } catch {
+          /* a container that cannot say */
+        }
+      }
+      for (const k of chain) keptMemo.set(k, out);
+      return out;
+    };
     const shown = (x: C) => {
       try {
-        return !!seen(x);
+        return !!seen(x) && !keptPage(x);
       } catch {
         return false;
       }
@@ -471,7 +505,7 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id) };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
   };
   // ---- end of ids
   // The id, or a handle that names one control: ui5Control's rule (idsOf), so the row judged is the row acted on.
@@ -2723,10 +2757,19 @@ export class FioriDriver implements Driver {
       if (!hit) throw await this.noControl(id, ui5);
       if (hit.result.status === "SHOWN") throw new ActionError(`Could not ${action.do} "${id}": it was put in the filter bar, but is not drawn there yet. Look at the screen, then set it again.`);
     }
+    // A smart field that has drawn no input yet (UNDRAWN, brought into view): a moment to draw it, then asked again
+    // (SAP-220, rel084 MD-05 r2). Nothing is done to it meanwhile.
+    for (let i = 0; hit.result.status === "UNDRAWN" && i < UNDRAWN_TRIES; i++) {
+      await this.page.waitForTimeout(UNDRAWN_STEP_MS);
+      hit = (await this.control(req, ui5)) ?? hit;
+    }
+    if (hit.result.status === "UNDRAWN") throw new ActionError(`Could not ${action.do} "${id}" (${hit.result.note}): ${hit.result.why ?? "it has drawn no input"}.`);
     const { frame: f, result: r } = hit;
     // A smart link judged with writes off (assessHere): its navigation straight to its one app held before the press.
     const required = this.holdDirect.get(id);
     this.holdDirect.delete(id);
+    // Its page is kept behind the one on show, or its header is collapsed: nothing tried, the call that works said (SAP-220).
+    if (r.status === "HIDDEN") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${r.why ?? "it does not show"}.`);
     const hold = required !== undefined && op === "click" ? { id, required } : undefined;
     if (hold) {
       const armed = r.status === "TARGET" ? await this.ev(f)(ui5HoldDirect, { id: hold.id, on: true }).catch(unlessFrozen({ ok: false })) : { ok: false };
@@ -2844,15 +2887,22 @@ export class FioriDriver implements Driver {
       // itself was said to be covered by that value help).
       const covered = popup && !(await this.read(f, () => target.evaluate(ui5InTopPopup, undefined, { timeout: 1000 })).catch(unlessFrozen(false)));
       const named = covered ? popupInTheWay(await this.look({ compact: true }).catch(() => "")) : undefined;
+      // Why it does not show, asked of the page now (SAP-220): its page kept behind the one on show, its header
+      // collapsed; and whether it holds controls ("act on a control it holds"
+      // named no call that works for a button: field tests 2026-12-12/13, ten presses of search results).
+      const asked = covered ? null : await this.ev(f)(ui5Control, { handle: id, op: "why" } as ControlRequest).catch(unlessFrozen(null));
+      const inside = asked?.holds === false ? `look at it again (sap_look {"id":"${id}"}): it may be in a part of the page that is closed or not drawn yet` : `act on a control it holds (sap_look {"id":"${id}"} lists them)`;
       const why = covered
         ? named
           ? `a popup covers it: ${named}; answer or close it first`
           : "a popup covers it; answer or close the popup first"
-        : /Table|List|Tree/.test(r.note) && typeof action.row !== "number"
-          ? `${popup ? "it is in the popup on top, but" : "no popup is open;"} name a row: {"do":"${action.do}","id":"${id}","row":0}`
-          : popup
-            ? `it is in the popup on top, but hidden or not ready: act on a control it holds (sap_look {"id":"${id}"} lists them)`
-            : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`;
+        : asked?.why
+          ? asked.why
+          : /Table|List|Tree/.test(r.note) && typeof action.row !== "number"
+            ? `${popup ? "it is in the popup on top, but" : "no popup is open;"} name a row: {"do":"${action.do}","id":"${id}","row":0}`
+            : popup
+              ? `it is in the popup on top, but hidden or not ready: ${inside}`
+              : `it is hidden or not ready, and no popup is open: ${inside}`;
       throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${why}.${hint ? ` ${hint}` : ""}`);
     } finally {
       await unmark();

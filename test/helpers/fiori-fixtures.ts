@@ -143,14 +143,20 @@ export const item = (key: string, text: string) => ({ getKey: () => key, getText
 const KEYS = ["window", "sap", "document", "innerWidth", "innerHeight", "location", "getComputedStyle", "NodeFilter"] as const;
 let saved: Record<string, unknown> | undefined;
 
-/** Installs the fake page (controls in reading order) as the globals the in-page functions use. */
-export function installPage(controls: FakeControl[], page: { title?: string; hash?: string } = {}): void {
+/**
+ * Installs the fake page (controls in reading order) as the globals the in-page functions use. `owners`: the owner
+ * component's id of a control or a component, by its id, as sap/ui/core/Component.getOwnerIdFor answers it.
+ */
+export function installPage(controls: FakeControl[], page: { title?: string; hash?: string; owners?: Record<string, string> } = {}): void {
   const g = globalThis as Record<string, unknown>;
   saved ??= Object.fromEntries(KEYS.map((k) => [k, g[k]]));
   const all = Object.fromEntries(controls.map((c) => [c.getId(), c]));
   const els = controls.map((c) => c.dom).filter((e): e is FakeEl => !!e);
   const Element = { registry: { all: () => all }, getElementById: (id: string) => all[id] };
-  g.sap = { ui: { getCore: () => ({ byId: (id: string) => all[id] }), require: (n: unknown) => (n === "sap/ui/core/Element" ? Element : undefined), version: "0.0.0" } };
+  const owners = page.owners ?? {};
+  const Component = { getOwnerIdFor: (o: { getId?: () => string }) => owners[o?.getId?.() ?? ""], get: (id: string) => (id in owners || Object.values(owners).includes(id) ? { getId: () => id } : undefined) };
+  const modules: Record<string, unknown> = { "sap/ui/core/Element": Element, ...(page.owners ? { "sap/ui/core/Component": Component } : {}) };
+  g.sap = { ui: { getCore: () => ({ byId: (id: string) => all[id] }), require: (n: unknown) => modules[String(n)], version: "0.0.0" } };
   g.document = {
     title: page.title ?? "Fixture",
     activeElement: null,
