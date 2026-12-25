@@ -331,7 +331,9 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
     const s = sapguiSurface({}, { platform: "win32", transport: host });
     const d = await s.open((await s.discover())[0]!);
     const out = decodePng(await d.screenshot());
-    expect(asked).toEqual([{ session: d.info.id.replace(/^sapgui:/, ""), mask: "all" }]);
+    // Two pictures, each with every field (the second says where they were right after the first).
+    const one = { session: d.info.id.replace(/^sapgui:/, ""), mask: "all" };
+    expect(asked).toEqual([one, one]);
     expect(pixel(out, 20, 35)).toEqual(BLACK);
     expect(pixel(out, 70, 35)).toEqual(WHITE);
   });
@@ -363,17 +365,21 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
         },
       ],
     });
-    /** A host whose n-th read of the screen shows `cells[n]` in the grid (the last one from then on). */
-    async function driverOn(cells: string[]) {
+    /**
+     * A host whose n-th read of the screen shows `cells[n]` in the grid, and whose n-th picture comes with `masks[n]`, where
+     * SAP GUI says its fields are right before it (each the last one from then on).
+     */
+    async function driverOn(cells: string[], masks: SapGuiMask[] = [SHOT]) {
       const asked: string[] = [];
       let reads = 0;
+      let shots = 0;
       const sessions = fixtureSessions();
       const host: Transport = {
         async request<T>(op: string): Promise<T> {
           if (op === "sessions") return sessions as T;
           asked.push(op);
           if (op === "screen") return screenOf(cells[Math.min(reads++, cells.length - 1)]!) as T;
-          if (op === "screenshot") return { png: white(200, 120).toString("base64"), mask: SHOT } as T;
+          if (op === "screenshot") return { png: white(200, 120).toString("base64"), mask: masks[Math.min(shots++, masks.length - 1)] } as T;
           throw new Error(`UNKNOWN_OP: ${op}`);
         },
         close() {},
@@ -389,7 +395,8 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
       setMasker(by("KNA1-NAME1"));
       const { d, asked } = await driverOn(["Exampletown"]);
       const out = await d.screenshot();
-      expect(asked).toEqual(["screen", "screenshot", "screen"]);
+      // Read, two pictures (the second says where the fields were right after the first), read.
+      expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen"]);
       expect(gridPixel(out)).toEqual(WHITE);
       // The listed field itself is boxed.
       expect(pixel(decodePng(out), 20, 35)).toEqual(BLACK);
@@ -399,8 +406,8 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
       setMasker(by("KNA1-NAME1"));
       const { d, asked } = await driverOn(["Exampletown", "Example Supplies 7"]);
       const out = await d.screenshot();
-      // Read, picture, read (the grid changed), picture, read (the same): boxed from the rows the last picture shows.
-      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      // Read, pictures, read (the grid changed), pictures, read (the same): boxed from the rows the last pictures show.
+      expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen", "screenshot", "screenshot", "screen"]);
       expect(gridPixel(out)).toEqual(BLACK);
     });
 
@@ -408,7 +415,7 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
       setMasker(by("KNA1-NAME1"));
       const { d, asked } = await driverOn(["Example Supplies 7", "Exampletown"]);
       const out = await d.screenshot();
-      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen", "screenshot", "screenshot", "screen"]);
       expect(gridPixel(out)).toEqual(WHITE);
     });
 
@@ -416,7 +423,40 @@ describe("SAP GUI by scripting: boxes from the controls' positions", () => {
       setMasker(by("KNA1-NAME1"));
       const { d, asked } = await driverOn(["a", "b", "Example Supplies 7", "d"]);
       await expect(d.screenshot()).rejects.toThrow("No screenshot: the screen changed while the picture was taken, twice");
-      expect(asked).toEqual(["screen", "screenshot", "screen", "screenshot", "screen"]);
+      expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen", "screenshot", "screenshot", "screen"]);
+    });
+
+    // 0.9.1 (SAP-246): SAP GUI says where its fields are right before it takes the picture (host-lib.ps1 Op-Screenshot:
+    // Shot-Mask, then HardCopy). A person who scrolls the screen, drags a splitter or resizes the window in between moves
+    // a listed field away from its box, and no read of the screen says so (a form's scroll position is not even kept).
+    describe("a field that moves between where SAP GUI says it is and the picture", () => {
+      const at = (top: number): SapGuiMask => ({ ...SHOT, controls: [ctl(NAME, "GuiTextField", 10, top, { text: "Example Supplies 7" }), ...SHOT.controls.slice(1)] });
+      const field = (png: Buffer, top: number) => pixel(decodePng(png), 20, top + 5);
+
+      test("moved once: taken again, and boxed where the picture shows it", async () => {
+        setMasker(by("KNA1-NAME1"));
+        // Where SAP GUI said the field was before the first picture, and where it was right after it.
+        const { d, asked } = await driverOn(["Exampletown"], [at(30), at(60), at(60)]);
+        const out = await d.screenshot();
+        expect(field(out, 60)).toEqual(BLACK);
+        expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen", "screenshot", "screenshot", "screen"]);
+        expect(field(out, 30)).toEqual(WHITE);
+      });
+
+      test("nothing on the screen to box: one picture, as a move shows nothing listed", async () => {
+        setMasker(by("KNA1-ORT01"));
+        const { d, asked } = await driverOn(["Exampletown"], [at(30), at(60)]);
+        const out = await d.screenshot();
+        expect(asked).toEqual(["screen", "screenshot", "screen"]);
+        expect(field(out, 30)).toEqual(WHITE);
+      });
+
+      test("moving on: no picture, and why", async () => {
+        setMasker(by("KNA1-NAME1"));
+        const { d, asked } = await driverOn(["Exampletown"], [at(30), at(60), at(30), at(60)]);
+        await expect(d.screenshot()).rejects.toThrow("No screenshot: the screen changed while the picture was taken, twice");
+        expect(asked).toEqual(["screen", "screenshot", "screenshot", "screen", "screenshot", "screenshot", "screen"]);
+      });
     });
 
     test("two reads of one screen are the same whatever order the host wrote their keys in", () => {
