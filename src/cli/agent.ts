@@ -166,7 +166,13 @@ export function actionOf(words: string[]): Record<string, unknown> {
   if (first === undefined) throw new Usage(`act needs an action: '{"do":"key","key":0}' or a shorthand such as: act set <id> <value>.`);
   if (first.trimStart().startsWith("{")) {
     if (rest.length) throw new Usage("act takes one JSON action; quote it as one argument.");
-    return json(first, "The action");
+    const action = json(first, "The action");
+    // sap_act's {"actions":[...]} (0.9.0 after-fixes check): the CLI's form of it, with these actions when the shell can quote them.
+    if ("actions" in action) {
+      const list = Array.isArray(action.actions) ? JSON.stringify(action.actions) : "";
+      throw new Usage(`act takes several actions as a JSON list: act '${list.startsWith("[{") && !list.includes("'") ? list : '[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]'}'.`);
+    }
+    return action;
   }
   const names = SHORTHAND[first];
   if (!names) throw new Usage(`"${first}" has no shorthand: write the action as JSON, e.g. act '{"do":"${first}",...}'. Shorthands: ${Object.keys(SHORTHAND).join(", ")}.`);

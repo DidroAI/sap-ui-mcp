@@ -253,6 +253,19 @@ describe("act", () => {
     ]);
     for (const bad of ["[]", "[1]", '[{"do":"key","key":0}', '[{"do":"key","key":0}] extra']) expect((await run(["act", ...bad.split(" ")])).code).toBe(2);
   });
+  test("act '{\"actions\":[...]}' (sap_act's shape, 0.9.0 after-fixes check N5): exit 2, the answer gives the list form act '[...]'", async () => {
+    const { surface, run } = setup();
+    surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN });
+    const steps = [{ do: "set", id: "ctxtZHDR-CUST", value: "4711" }, { do: "key", key: 0 }];
+    const r = await run(["act", JSON.stringify({ actions: steps })]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(`act takes several actions as a JSON list: act '${JSON.stringify(steps)}'`);
+    expect(r.err).not.toContain('An action needs "do"');
+    // A value with a quote the shell would end the list at: the form, not the call.
+    const quoted = await run(["act", JSON.stringify({ actions: [{ do: "set", id: "txtA", value: "O'Neil" }] })]);
+    expect([quoted.code, quoted.err]).toEqual([2, expect.stringContaining(`act takes several actions as a JSON list: act '[{"do":"set","id":"...","value":"..."},{"do":"key","key":0}]'`)]);
+    expect(surface.acts()).toEqual([]);
+  });
   test("an error in the status bar comes first, as STATUS", async () => {
     const { surface, run } = setup();
     const error = SCREEN.replace("S: Ready", "E: Customer 4799 does not exist").replace("SCREEN 100", "SCREEN 200");

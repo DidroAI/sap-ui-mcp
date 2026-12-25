@@ -76,6 +76,8 @@ export interface BatchContext {
   fingerprint(view: string): string;
   /** SAP_TIMINGS=on: the answer adds where the time went, step by step, and the driver's phases. */
   timings?: boolean;
+  /** Milliseconds now (ServerOptions.clock): the time a call of several readTables has taken (read-table.ts). */
+  now?: () => number;
 }
 
 /**
