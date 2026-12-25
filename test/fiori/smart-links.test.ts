@@ -121,7 +121,7 @@ function feListReport(o: SmartOpts = {}) {
 const FE_NAMES = ["fe:onBeforeSemanticObjectLinkPopoverOpens", "fe:onSemanticObjectLinkNavigationTargetObtained", "fe:onBeforeSemanticObjectLinkNavigationCallback"];
 
 const factsOf = (id: string) => ui5Control({ handle: id, op: "facts" }).facts;
-const verdict = (id: string, policy = off, how: "press" | "click" = "press") => {
+const verdict = (id: string, policy = off, how: "press" | "click" | "dblclick" = "press") => {
   const facts = factsOf(id);
   const action = normalizeAction({ do: how, id });
   const a = assessAction(action, facts, { language: "en-US" });
@@ -290,6 +290,63 @@ describe("a press of a smart link with writes off", () => {
   });
 });
 
+// Field test of the 0.8.4 check (SAP-219): {"do":"dblclick","id":<table>,"row":0,"col":"Journal Entry"} on a cell that
+// holds a smart link was refused where a press of the same link is judged by its rule: a double click is no click to the
+// rule, and the driver held no navigation for it. A link opens with one press; a second would press it again. Now a
+// double click on a link is its press, once: judged, held and clicked as the press.
+
+describe("a double click on a smart link is its press, once (SAP-219)", () => {
+  test("judged as its press: runs where the press runs", () => {
+    installPage(feListReport().controls);
+    const v = verdict("__link0-__clone1", off, "dblclick");
+    expect([v.a.risk, (v.a as { rule?: string }).rule, v.run]).toEqual(["navigate", SMART_LINK_RULE, true]);
+  });
+  test("refused where the press is refused: an app's press handler, a create app, a popover handler not known to only move, an older or disabled smart link", () => {
+    const cases: SmartOpts[] = [
+      { press: [{ fFunction: named("onPostPayment") }] },
+      { press: [{ fFunction: named("") }] },
+      { href: "#Supplier-create?Supplier=1000109" },
+      { controller: { navigationTargetsObtained: [{ fFunction: named("") }] } },
+      { own: { beforePopoverOpens: [{ fFunction: named("onBeforeNavigation") }] } },
+      { fieldInfo: false },
+      { enabled: false },
+    ];
+    for (const [i, o] of cases.entries()) {
+      installPage(feListReport(o).controls);
+      expect([i, verdict("__link0-__clone1", off, "dblclick").run, verdict("__link0-__clone1", off, "press").run]).toEqual([i, false, false]);
+      removePage();
+    }
+  });
+  test("the reader clicks a link once for a double click", () => {
+    installPage(feListReport().controls);
+    const r = ui5Control({ handle: "__link0-__clone1", op: "dblclick" });
+    expect([r.status, r.single]).toEqual(["TARGET", true]);
+  });
+});
+
+describe("a refused smart link says what decided (SAP-219: the refusals of the 0.8.4 to 0.9.0 checks did not)", () => {
+  test("its popover's handlers not known to only move, its press handlers of the app's, an older smart link, an address", () => {
+    for (const [o, said] of [
+      [{ own: { beforePopoverOpens: [{ fFunction: named("onBeforePopoverOpens") }], navigationTargetsObtained: [{ fFunction: named("") }] } }, "its popover runs onBeforePopoverOpens, (anonymous)"],
+      [{ press: [{ fFunction: named("onPostPayment") }] }, "its press runs onPostPayment"],
+      [{ fieldInfo: false }, "an older smart link: its navigation is not held"],
+      [{ href: "#Supplier-create?Supplier=1000109" }, "it goes to #Supplier-create"],
+    ] as [SmartOpts, string][]) {
+      installPage(feListReport(o).controls);
+      const v = verdict("__link0-__clone1");
+      expect([said, v.run, v.a.reason]).toEqual([said, false, expect.stringContaining(`(${said})`)]);
+      removePage();
+    }
+  });
+  test("a key's press of it is said as such; a smart link that runs says nothing more", () => {
+    installPage(feListReport().controls);
+    const focused = factsOf("__link0-__clone1");
+    const enter = normalizeAction({ do: "key", key: "Enter" });
+    expect(assessAction(enter, undefined, { focused, language: "en-US" }).reason).toContain("a key's navigation is not held");
+    expect(verdict("__link0-__clone1").a.reason).not.toContain("(");
+  });
+});
+
 describe("a link of a smart link's popover, with what SAP Fiori elements (V2) and a freestyle app listen with", () => {
   /** The popover of a smart link, its links made by UI5 (as in test/fiori/quickview-links.test.ts). */
   function popoverPage(base: ReturnType<typeof smartPage>) {
@@ -423,6 +480,24 @@ describe("the driver: a press of a smart link with writes off holds its navigati
     const said = await d.act(PRESS);
     expect(went).toEqual([]);
     expect(said).toContain("it would have gone straight to #Supplier-create, its one app: its popover shows it instead");
+  });
+  test("a double click: judged as the press, the navigation held, the link clicked once (SAP-219)", async () => {
+    const DBL = normalizeAction({ do: "dblclick", id: "__link0-__clone1" });
+    const { d, went } = driver(feListReport());
+    const a = await d.assess(DBL, { writes: "off" });
+    expect([a.risk, decide(off, DBL, a).run]).toEqual(["navigate", true]);
+    const said = await d.act(DBL);
+    expect(went).toEqual([]);
+    expect(said).toContain("it would have gone straight to #Supplier-create, its one app: its popover shows it instead");
+  });
+  test("a double click whose verdict counts on the hold is not clicked when the hold cannot take it", async () => {
+    const DBL = normalizeAction({ do: "dblclick", id: "__link0-__clone1" });
+    const page = feListReport();
+    const { d, went } = driver(page);
+    expect((await d.assess(DBL, { writes: "off" })).risk).toBe("navigate");
+    page.smart.getFieldInfo = () => null;
+    await expect(d.act(DBL)).rejects.toThrow('The smart link "__link0-__clone1" was not pressed');
+    expect(went).toEqual([]);
   });
   test("with writes on nothing is held: the user allowed it", async () => {
     const { d, went } = driver(feListReport());

@@ -43,7 +43,7 @@ describe("SAP-200: a display transaction started with * and screen fields, no fu
     for (const app of [
       "#Shell-startGUI?sap-ui2-tcode=*ME23N%20UITYPE=x;DYNP_OKCODE=SICH",
       "#Shell-startGUI?sap-ui2-tcode=*ME23N%20UITYPE=x;BDC_OKCODE=SAVE",
-      "#Shell-startGUI?sap-ui2-tcode=*ME23N%20DYNP_NO1ST=1;",
+      "#Shell-startGUI?sap-ui2-tcode=*ME23N%20DYNP_NO1ST=1;DYNP_OKCODE=SICH",
       "#Shell-startGUI?sap-ui2-tcode=*ME23N%20UITYPE=x;%26DYNP_OKCODE=SICH",
       "#Shell-startGUI?sap-ui2-tcode=*ME23N%20UITYPE=a*b;",
       "#Shell-startGUI?sap-ui2-tcode=*ME22N%20UITYPE=advancedNoPar;",
@@ -131,12 +131,58 @@ describe("Fiori: the launchpad's start of VA03 with Enter on its skipped first s
       "*VA01 DYNP_NO1ST=1;DYNP_OKCODE=ENT2",
       "*ME23N DYNP_NO1ST=1;DYNP_OKCODE=ENT2",
       "*MMPURPAMEPO DYNP_NO1ST=1;DYNP_OKCODE=ONLI;UITYPE=advanced;",
-      "*VA03 DYNP_NO1ST=1;",
+      "*VA03 DYNP_NO1ST=1;DYNP_OKCODE=/00;",
     ]) {
       const url = `/sap/bc/gui/sap/its/webgui?~transaction=${t}`;
       expect([t, targetWrites(url)]).toEqual([t, expect.stringContaining("function code")]);
     }
     expect(open("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_NO1ST=1;DYNP_OKCODE=ENT2;VBAK-VBELN=5636")).toEqual(["commit", false]);
+  });
+});
+
+// Release checks of 0.8.4 and 0.9.0 (SAP-219): #AccountingDocument-displayDocument?AccountingDocument=<n>&CompanyCode=<c>
+// &FiscalYear=<y> (Fable, a journal entry's display): the launchpad starts "*FB03 DYNP_NO1ST=1;RF05L-BELNR=<n>;
+// RF05L-BUKRS=<c>;RF05L-GJAHR=<y>". DYNP_NO1ST=1 only skips the first screen, as "*" does: with no function code it is
+// skipped with its Enter, which in a display transaction opens the document for display ("*FB03 RF05L-BELNR=<n>" ran).
+
+describe("SAP-219: a display transaction with its first screen skipped (DYNP_NO1ST=1) and no function code", () => {
+  test("the launchpad's target for #AccountingDocument-displayDocument runs (refused on 0.8.4 and 0.9.0)", () => {
+    for (const url of [
+      "/sap/bc/gui/sap/its/webgui;~sysid=XYZ;~service=3200?~transaction=*FB03 DYNP_NO1ST=1;RF05L-BELNR=9400000018;RF05L-BUKRS=1710;RF05L-GJAHR=2024",
+      "/sap/bc/gui/sap/its/webgui?%7etransaction=*FB03%20DYNP_NO1ST%3d1%3bRF05L-BELNR%3d9400000018%3bRF05L-BUKRS%3d1710%3bRF05L-GJAHR%3d2024&sap-client=300",
+      "/sap/bc/gui/sap/its/webgui?~transaction=%2aFB03%2520DYNP_NO1ST%253d1%253bRF05L-BELNR%253d9400000018%253bRF05L-BUKRS%253d1710%253b",
+      "/sap/bc/gui/sap/its/webgui?~transaction=*FB03 RF05L-BELNR=9400000018;RF05L-BUKRS=1710;DYNP_NO1ST=1;",
+      // The same for any display transaction: VA03 with its key, ME23N alone (pinned refused before SAP-219).
+      "/sap/bc/gui/sap/its/webgui?~transaction=*VA03 DYNP_NO1ST=1;VBAK-VBELN=5636",
+      "/sap/bc/gui/sap/its/webgui?~transaction=*ME23N DYNP_NO1ST=1;",
+    ])
+      expect([url, targetWrites(url)]).toEqual([url, undefined]);
+    expect(open("#Shell-startGUI?sap-ui2-tcode=*FB03%20DYNP_NO1ST=1;RF05L-BELNR=9400000018;RF05L-BUKRS=1710;RF05L-GJAHR=2024")).toEqual(["navigate", true]);
+    expect(open("#Shell-startGUI?sap-ui2-tcode=*ME23N%20DYNP_NO1ST=1;")).toEqual(["navigate", true]);
+  });
+  test("still refused: a function code, a transaction that changes or reverses, an OK-code field, DYNP_NO1ST other than 1, a report", () => {
+    for (const t of [
+      "*FB03 DYNP_NO1ST=1;RF05L-BELNR=9400000018;DYNP_OKCODE=SICH",
+      "*FB03 DYNP_NO1ST=1;DYNP_OKCODE=AEND;RF05L-BELNR=9400000018",
+      "*FB03 DYNP_NO1ST=1;DYNP_OKCODE=/00;RF05L-BELNR=9400000018",
+      "*FB03 DYNP_NO1ST=1;RF05L-BELNR=9400000018;BDC_OKCODE=SICH",
+      "*FB03 DYNP_NO1ST=1;OK_CODE=SICH;",
+      "*FB03 DYNP_NO1ST=1;SY-UCOMM=SICH;",
+      "*FB03 DYNP_NO1ST=2;RF05L-BELNR=9400000018",
+      "*FB03 DYNP_NO1ST=1;RF05L-BELNR=94*18",
+      "*FB03 DYNP_NO1ST=1;RF05L-BELNR=9400000018%26DYNP_OKCODE=SICH",
+      "*FB03 DYNP_NO1ST=1;RF05L-BELNR=9400000018&DYNP_OKCODE=SICH",
+      "*FB02 DYNP_NO1ST=1;RF05L-BELNR=9400000018;RF05L-BUKRS=1710",
+      "*FB08 DYNP_NO1ST=1;RF05L-BELNR=9400000018;RF05L-BUKRS=1710",
+      "*VA02 DYNP_NO1ST=1;VBAK-VBELN=5636",
+      "*SE38 DYNP_NO1ST=1;RS38M-PROGRAMM=ZREPORT",
+      "*MMPURPAMEPO DYNP_NO1ST=1;UITYPE=advanced;",
+    ]) {
+      const url = `/sap/bc/gui/sap/its/webgui?~transaction=${t}`;
+      expect([t, targetWrites(url)]).toEqual([t, expect.stringContaining("function code")]);
+    }
+    for (const app of ["#Shell-startGUI?sap-ui2-tcode=*FB02%20DYNP_NO1ST=1;RF05L-BELNR=9400000018", "#Shell-startGUI?sap-ui2-tcode=*FB03%20DYNP_NO1ST=1;DYNP_OKCODE=SICH"])
+      expect([app, ...open(app)]).toEqual([app, "commit", false]);
   });
 });
 
