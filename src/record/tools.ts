@@ -246,8 +246,8 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 return { content: [...code(tidyCode).content, ...text(notes).content] };
               }
               if (t) return code(exportSapTs(t));
-              // No recording: what this server ran on the session, as a draft.
-              const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.activeOf(agentOf(extra));
+              // No recording: what this server ran on the session, as a draft. A CLI agent's list numbers are its own.
+              const id = a.session !== undefined ? (await registry.target(a.session, agentOf(extra))).id : registry.activeOf(agentOf(extra));
               const done = id ? await history(id) : [];
               if (a.lastSteps) {
                 if (!id) return fail("Choose a session with recent actions before drafting a workflow.");

@@ -79,6 +79,8 @@ failed or was refused exits 1.
 
 The daemon keeps the `SAP_*` settings it started with. A later command with
 different settings is refused: run `sap-ui-automation daemon stop` first.
+It also keeps the version it started with: after an upgrade, run
+`sap-ui-automation daemon stop`.
 
 The same settings apply as for the MCP server, read from the shell the
 command runs in, not from the server's entry (`setup --read-only` leaves
@@ -100,9 +102,10 @@ sessions. Commands on one session run one after the other, in the order
 they came. Commands on SAP GUI sessions take turns, by scripting and by
 DIAG alike: they share one keyboard and mouse.
 
-A command that names its session by id or list number (`--session chrome:2`)
-starts at once. One that names none waits for the commands before it,
-because a `use` or `new-session` among them moves the active session.
+A command that names no session waits for the commands before it, because
+a `use` or `new-session` among them moves the active session; the commands
+sent after it wait with it. Otherwise a command that names its session by
+id or list number (`--session chrome:2`) starts at once.
 
 ### Several agents in one directory
 
@@ -124,8 +127,8 @@ its commands instead (`SAP_CLI_AGENT=check sap-ui-automation look`).
   that has not chosen one starts on the shared active session and keeps it.
 - Its list numbers are those of its own last `sessions` list.
 - Its commands that name no session wait only for its own commands before
-  them, so two agents' bare commands run at the same time (SAP GUI sessions
-  still take turns).
+  them, and the commands after them that wait too are its own: two agents'
+  commands run at the same time (SAP GUI sessions still take turns).
 - A recording holds only the actions of whoever started it: one agent, or
   the commands without a name. Anyone else's action in the recorded session
   is refused, and so is their `record stop` or `note`; they may still look
@@ -140,7 +143,9 @@ its commands instead (`SAP_CLI_AGENT=check sap-ui-automation look`).
 
 When no command sets `SAP_CLI_AGENT`, everything works as before. The name
 is for agents that cooperate, not a security boundary: every command runs
-under the same settings and guard.
+under the same settings and guard. A daemon started by an older version
+does not know the name: an agent's command is refused until you run
+`sap-ui-automation daemon stop`.
 
 ## Teaching the agent
 

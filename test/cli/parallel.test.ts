@@ -5,13 +5,14 @@
  * Chrome are faked (FakeSurface, the fake SAP GUI host).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
-import { type Daemon, type Env, startDaemon } from "../../src/cli/daemon.js";
+import { type Daemon, daemonAddress, type Env, startDaemon } from "../../src/cli/daemon.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../../src/core/types.js";
 import type { Transport } from "../../src/sapgui/facts.js";
 import { policyFromEnv } from "../../src/core/guard.js";
@@ -579,6 +580,93 @@ describe("an active session per agent (SAP_CLI_AGENT, SAP-244)", () => {
     expect(r.code).toBe(2);
     expect(r.err).toContain("SAP_CLI_AGENT");
     expect(web.log).toHaveLength(0);
+  });
+
+  test("an agent's commands, bare or pinned, do not wait for another agent's commands queued behind its slow one, nor for a bare command without SAP_CLI_AGENT (review finding 3 of #351)", async () => {
+    const { web, call } = setup();
+    web.add({ id: "chrome:1", system: "XYZ" }, { view: screen(1) });
+    web.add({ id: "chrome:2", system: "XYZ" }, { view: screen(2), actMs: 900 });
+    const a = agent(call, "a");
+    const b = agent(call, "b");
+    expect((await a(["use", "1"])).code).toBe(0);
+    expect((await b(["use", "2"])).code).toBe(0);
+    let bDone = false;
+    const slow = b(["act", "key", "0"]).then((r) => ((bDone = true), r));
+    await sleep(60);
+    // b's bare look waits for b's act; a bare command without SAP_CLI_AGENT waits for every command under way.
+    const bLook = b(["look", "--print"]);
+    const shared = call(["look", "--print"]);
+    await sleep(60);
+    // a's commands answer meanwhile, from a's session.
+    const [bare, pinned] = await Promise.all([a(["look", "--print"]), a(["look", "--print", "--session", "chrome:1"])]);
+    expect(bare.out).toContain("ZT01");
+    expect(pinned.out).toContain("ZT01");
+    expect(bDone).toBe(false);
+    expect((await slow).code).toBe(0);
+    expect((await bLook).out).toContain("ZT02");
+    expect((await shared).code).toBe(0);
+  });
+
+  test("record code --session <number> drafts from the session the agent's own list numbered (review finding 2 of #351)", async () => {
+    const { web, call } = setup();
+    web.add({ id: "chrome:1", system: "XYZ" }, { view: screen(1) });
+    web.add({ id: "chrome:2", system: "XYZ" }, { view: screen(2) });
+    const a = agent(call, "a");
+    const b = agent(call, "b");
+    expect((await a(["sessions"])).out).toMatch(/^2\. .*id=chrome:2/m);
+    expect((await a(["act", "key", "5", "--session", "2"])).code).toBe(0);
+    // Session 1 closes and a third opens: b's list shows 1. chrome:2, 2. chrome:3.
+    web.sessions.splice(0, 1);
+    web.add({ id: "chrome:3", system: "XYZ" }, { view: screen(3) });
+    expect((await b(["act", "key", "7", "--session", "chrome:3"])).code).toBe(0);
+    expect((await b(["sessions"])).out).toMatch(/^2\. .*id=chrome:3/m);
+    const draft = await a(["record", "code", "--print", "--session", "2"]);
+    expect(draft.out).toContain("await sap.key(5);");
+    expect(draft.out).not.toContain("sap.key(7)");
+    expect((await b(["record", "code", "--print", "--session", "2"])).out).toContain("await sap.key(7);");
+  });
+
+  test("a daemon from before SAP_CLI_AGENT, still running after an upgrade, gets no agent's command: refused, with what to do (review finding 1 of #351)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sapold-"));
+    const env: Env = { SAP_CLI_STATE_DIR: join(dir, "state") };
+    const address = daemonAddress(env, dir);
+    mkdirSync(address.stateDir, { recursive: true });
+    // A 0.9.0 daemon: its status says no features; it runs every call it gets.
+    const got: string[] = [];
+    const old = createNetServer((s) => {
+      let buf = "";
+      s.setEncoding("utf8");
+      s.on("data", (c: string) => {
+        buf += c;
+        const nl = buf.indexOf("\n");
+        if (nl < 0) return;
+        const req = JSON.parse(buf.slice(0, nl)) as { op: string };
+        got.push(req.op);
+        const status = { pid: 1, version: "0.9.0", cwd: dir, startedAt: "", lastCallAt: "", idleExitMinutes: 30, calls: 0, settings: {} };
+        s.end(`${JSON.stringify(req.op === "status" ? { ok: true, status } : req.op === "pick" ? { ok: true, pick: { view: "" } } : { ok: true, result: { content: [{ type: "text", text: "ran" }] } })}\n`);
+      });
+    });
+    await new Promise<void>((r) => old.listen(address.path, r));
+    writeFileSync(address.tokenFile, "token");
+    cleanups.push(async () => {
+      await new Promise<void>((r) => old.close(() => r()));
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    });
+    const run = async (argv: string[], more: Env) => {
+      const err: string[] = [];
+      const ctx: AgentContext = { env: { ...env, ...more }, cwd: dir, out: () => {}, err: (l) => err.push(l), start: async () => {}, startTimeoutMs: 500 };
+      return { code: await agentCommand(argv, ctx), err: err.join("\n") };
+    };
+    for (const argv of [["act", "key", "11"], ["pick"]]) {
+      const r = await run(argv, { SAP_CLI_AGENT: "a" });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("SAP_CLI_AGENT");
+      expect(r.err).toContain("sap-ui-automation daemon stop");
+    }
+    expect(got.filter((op) => op !== "status")).toEqual([]);
+    // Without SAP_CLI_AGENT: as before.
+    await run(["act", "key", "0"], {});
+    expect(got).toContain("call");
   });
 });
 

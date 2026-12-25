@@ -23,7 +23,9 @@
  *
  * SAP_CLI_AGENT names an agent (SAP-244): it has an active session and list
  * numbers of its own (Registry `target` with the agent), so its bare calls wait
- * only for its own, and a recording it starts holds only its actions.
+ * only for its own, its calls are placed in an order of their own (one waiting
+ * holds none of another agent's), and a recording it starts holds only its
+ * actions.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -90,6 +92,9 @@ export type Request =
 /** An agent's name (SAP_CLI_AGENT). */
 export const AGENT_NAME = /^[A-Za-z0-9._-]{1,40}$/;
 
+/** DaemonStatus `features`: the daemon takes a request's `agent`. One from before drops it, and the call runs in the shared active session. */
+export const AGENT_FEATURE = "agent";
+
 /** What the daemon answers: one line of JSON. */
 export type Response =
   | { ok: true; result: CallToolResult }
@@ -101,6 +106,8 @@ export type Response =
 export interface DaemonStatus {
   pid: number;
   version: string;
+  /** What this daemon knows that an older one, still running after an upgrade, does not: "agent" (SAP_CLI_AGENT). */
+  features?: string[];
   cwd: string;
   startedAt: string;
   lastCallAt: string;
@@ -228,6 +235,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const status = (): DaemonStatus => ({
     pid: process.pid,
     version: SERVER_VERSION,
+    features: [AGENT_FEATURE],
     cwd: o.cwd,
     startedAt: startedAt.toISOString(),
     lastCallAt: lastCallAt.toISOString(),
@@ -295,8 +303,21 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     }
   }
 
-  /** The last call's placing: each call finds its session after the call before it found its own. */
-  let placing: Promise<unknown> = Promise.resolve();
+  /**
+   * Each caller's last placing, by agent ("" for the calls without SAP_CLI_AGENT): a call finds its session after the
+   * caller's call before it found its own. One caller's call waiting there holds none of another's.
+   */
+  const placings = new Map<string, Promise<unknown>>();
+  function place<T>(agent: string | undefined, f: () => Promise<T>): Promise<T> {
+    const key = agent ?? "";
+    const placed = (placings.get(key) ?? Promise.resolve()).then(f);
+    const tail = placed.catch(() => {});
+    placings.set(key, tail);
+    void tail.then(() => {
+      if (placings.get(key) === tail) placings.delete(key);
+    });
+    return placed;
+  }
 
   /**
    * The calls under way a call that does not pin its session waits for: an agent's bare call, only its own (nothing
@@ -310,7 +331,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   /** One call: its session found in the order the calls came, then its turn in that session's lane. `earlier`: the calls under way it waits for. */
   async function callIn(tool: string, given: Record<string, unknown>, earlier: Promise<unknown>[], agent: string | undefined): Promise<CallToolResult> {
     const args = { ...given };
-    const placed = placing.then(async () => {
+    const placed = place(agent, async () => {
       // A call that does not pin its session finds it once the calls before it have ended, as one queue did.
       if (inSession(tool, args) && !pinned(args)) await Promise.allSettled(earlier);
       const info = await sessionOf(tool, args, agent);
@@ -326,7 +347,6 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       };
       return { result: inLane(info, run, withLine) };
     });
-    placing = placed.catch(() => {});
     try {
       const { result } = await placed;
       return await result;
@@ -347,7 +367,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
    * as a look is: its session found in the order the calls came, then its turn in that session's lane.
    */
   async function pickIn(ref: string | undefined, earlier: Promise<unknown>[], agent: string | undefined): Promise<Response> {
-    const placed = placing.then(async () => {
+    const placed = place(agent, async () => {
       if (!pinned(ref === undefined ? {} : { session: ref })) await Promise.allSettled(earlier);
       const info = await registry.target(ref, agent);
       const read = inLane(info, async () => {
@@ -358,7 +378,6 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       });
       return { read };
     });
-    placing = placed.catch(() => {});
     try {
       const { read } = await placed;
       return { ok: true, pick: await read };

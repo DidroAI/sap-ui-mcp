@@ -29,6 +29,7 @@ import { pickLines } from "./pick.js";
 import { surfacesFromEnv } from "../surfaces.js";
 import { ledgerFromEnv, stateHome } from "../ledger.js";
 import {
+  AGENT_FEATURE,
   AGENT_NAME,
   type DaemonAddress,
   daemonAddress,
@@ -86,6 +87,18 @@ function agentOf(env: Env): string | undefined {
   const name = env.SAP_CLI_AGENT || undefined;
   if (name !== undefined && !AGENT_NAME.test(name)) throw new Usage(`SAP_CLI_AGENT names an agent: letters, digits, '.', '_' or '-', up to 40 (not "${name.slice(0, 40)}").`);
   return name;
+}
+
+/**
+ * Asked before an agent's command is sent: a daemon an older sap-ui-automation started (still running after an
+ * upgrade) drops SAP_CLI_AGENT, and would run the command in the shared active session.
+ */
+async function takesAgents(address: DaemonAddress, ctx: AgentContext): Promise<void> {
+  const r = (await request(address, (token) => ({ token, op: "status" }), ctx, true)) as Response;
+  if (!r.ok) throw new Error(r.error);
+  if ("status" in r && r.status.features?.includes(AGENT_FEATURE)) return;
+  const version = "status" in r ? ` ${r.status.version}` : "";
+  throw new Error(`Not run: the sap-ui-automation daemon${version} for this directory is older than this CLI and does not know SAP_CLI_AGENT: the command would run in the shared active session. Run "sap-ui-automation daemon stop", then repeat the command.`);
 }
 
 interface Parsed {
@@ -480,6 +493,7 @@ export async function agentCommand(argv: string[], ctx: AgentContext): Promise<n
     const agent = agentOf(ctx.env);
     const address = daemonAddress(ctx.env, ctx.cwd);
     const settings = settingsOf(ctx.env);
+    if (agent) await takesAgents(address, ctx);
     const r = (await request(address, (token) => ({ token, op: "call", settings, tool: call.tool, args: call.args, ...(agent ? { agent } : {}) }), ctx, true)) as Response;
     if (!r.ok) {
       ctx.err(r.error);
@@ -503,7 +517,9 @@ async function pickCommand(p: Parsed, ctx: AgentContext): Promise<number> {
   if (p.positional.length > 1) throw new Usage("pick takes one label or id; quote one with spaces: pick 'Sold-to party'.");
   const session = p.flags.get("session") as string | undefined;
   const agent = agentOf(ctx.env);
-  const r = (await request(daemonAddress(ctx.env, ctx.cwd), (token) => ({ token, op: "pick", settings: settingsOf(ctx.env), ...(session !== undefined ? { session } : {}), ...(agent ? { agent } : {}) }), ctx, true)) as Response;
+  const address = daemonAddress(ctx.env, ctx.cwd);
+  if (agent) await takesAgents(address, ctx);
+  const r = (await request(address, (token) => ({ token, op: "pick", settings: settingsOf(ctx.env), ...(session !== undefined ? { session } : {}), ...(agent ? { agent } : {}) }), ctx, true)) as Response;
   if (!r.ok) return ctx.err(r.error), 1;
   if (!("pick" in r)) throw new Error("The sap-ui-automation daemon answered something else than a screen.");
   const name = p.positional[0];
