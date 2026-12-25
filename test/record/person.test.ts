@@ -1124,6 +1124,51 @@ describe("checks proposed at Stop (SAP-225)", () => {
     expect(named("wnd[0]/usr/ctxtP_WERKS", "P_WERKS")).toBe('field "P_WERKS" is "x" after step 2');
   });
 
+  test("a field that shows the label of another field on its screen gets no proposal: SAP GUI's currency reads \"Net value\" (SAP-67)", async () => {
+    const { propose, proposalText } = await import("../../src/record/propose.js");
+    const { parseScreen } = await import("../../src/record/screen.js");
+    // As SAP GUI scripting shows VA03's header: each label is a control named after the field it belongs to, and a
+    // field with no label of its own (and no tooltip) takes the one left of it on its row.
+    const S = "wnd[0]/usr/sub:SAPMZA03:4021";
+    const view = [
+      "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4001",
+      'WINDOW wnd[0]  "Display Order 4711: Overview"',
+      `${S}/lblZORD-VBELN  label  Order`,
+      `${S}/ctxtZORD-VBELN  field  Order = "4711"  (read-only)`,
+      `${S}/lblZORD-NETWR  label  Net value`,
+      `${S}/txtZORD-NETWR  field  Net value = "250,00"  (read-only)`,
+      `${S}/ctxtZORD-WAERK  field  Net value = "EUR"  (read-only)  (f4)`,
+      `${S}/lblZPART-KUNNR  label  Sold-To Party`,
+      `${S}/ctxtZPART-KUNNR  field  Sold-To Party = "CUST-01"  (read-only)`,
+      `${S}/txtZPART-NAME  field  Sold-To Party = "Example Trading Ltd"  (read-only)`,
+      // A label named after no field on the screen is the caption of the field right of it.
+      `${S}/lblZORD-NOTE_T  label  Note`,
+      `${S}/txtZORD-NOTE  field  Note = "rush"  (read-only)`,
+      `${S}/lblZORD-BSTKD  label  Purch. Order No.`,
+      `${S}/txtZORD-BSTKD  field  Purch. Order No. = "PO-1"  (read-only)`,
+    ].join("\n");
+    const fields = propose(oneStep(), parseScreen(view)).filter((p) => p.expect?.check === "field");
+    expect(fields.map((p) => proposalText(p))).toEqual([
+      'field "Order" (ZORD-VBELN) is "4711" after step 1',
+      'field "Net value" (ZORD-NETWR) is "250,00" after step 1',
+      'field "Sold-To Party" (ZPART-KUNNR) is "CUST-01" after step 1',
+      'field "Note" (ZORD-NOTE) is "rush" after step 1',
+      'field "Purch. Order No." (ZORD-BSTKD) is "PO-1" after step 1',
+    ]);
+    // A label of the screen around a subscreen still names a field there (sapgui/format.ts ownLabels): an item's plant.
+    const around = [
+      "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4003",
+      'WINDOW wnd[0]  "Display Order 4711: Item"',
+      "wnd[0]/usr/lblZORD-WERKS  label  Plant",
+      'wnd[0]/usr/ctxtZORD-WERKS  field  Plant = "1000"  (read-only)',
+      `${S}/ctxtZITEM-WERKS  field  Plant = "1100"  (read-only)`,
+    ].join("\n");
+    expect(propose(oneStep(), parseScreen(around)).filter((p) => p.expect?.check === "field").map((p) => proposalText(p))).toEqual([
+      'field "Plant" (ZORD-WERKS) is "1000" after step 1',
+      'field "Plant" (ZITEM-WERKS) is "1100" after step 1',
+    ]);
+  });
+
   test("a date or time SAP fills from the day is proposed by its shape and says why; one typed or far from the day stays as it is (defect R)", async () => {
     const { propose, proposalText, acceptProposals } = await import("../../src/record/propose.js");
     const { parseScreen } = await import("../../src/record/screen.js");

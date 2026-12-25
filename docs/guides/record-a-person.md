@@ -185,8 +185,16 @@ into a field of tokens, a search field's magnifier, Space on a checkbox
 and a grid table's row selector. Each was recorded by hand, then replayed
 in the page loaded again, where UI5 numbers its ids anew: writes off
 (PREPARED at the Save) and on (saved once). The OData read of a save was
-tested on synthetic pages and a synthetic OData service. Not yet run on a
-SAP system.
+tested on synthetic pages and a synthetic OData service.
+
+Checked live on 2026-12-24 on S/4HANA, writes off, build `c4813d18`: a
+recording on Manage Purchase Orders (a row opened by its cells, Edit, Discard
+Draft) replayed up to Edit and stopped there, PREPARED; an agent's action
+while the person was typing was not sent. One value the page put into a
+field became a step
+([What was checked](../concepts/recording.md#fiori-2026-12-21-to-2026-12-24)).
+Not yet run live: the replay in a new session, a Save done by hand and
+`--verify` after it.
 
 ## In SAP GUI for Windows
 
@@ -263,10 +271,13 @@ writes off, builds `cd6de660`, `659c2d62` and `80225adb`: `record start
 and the replay in a new logon; an agent's okcode during the recording was
 refused; a VA01 ended with Ctrl+S stopped the replay as PREPARED; with the
 host killed, `stop` said the recording was lost; SAP GUI's recorder
-stopped by hand; `SAP_MASK_FIELDS`; a window opened with `/o`. Not yet run
+stopped by hand; `SAP_MASK_FIELDS`; a window opened with `/o`. On
+2026-12-23 (build `1ee78fef`) a step another process of this package sent
+was refused. On 2026-12-25, with version 0.9.0, the VA03 replay in a new
+logon passed again, and the VA01 stopped as PREPARED again. Not yet run
 live: SAP GUI's notice "a script is attaching" and read-only scripting on
-the SAP system (settings the lab does not change), the recording's host of
-its own, and the refusal of a step another server sends.
+the SAP system (settings the lab does not change), and a step in another
+session that times out during a recording, which its own host keeps on.
 
 ## Checks proposed at Stop
 
@@ -279,7 +290,9 @@ checks from what the recording saw:
 - that success message (a long number in it matches any number);
 - the last screen's title and transaction;
 - up to five labelled fields with a value on the last screen, read-only
-  ones first.
+  ones first. A field that shows another field's label gets none: in SAP
+  GUI, VA03's currency (VBAK-WAERK) shows "Net value", the label of
+  VBAK-NETWR.
 
 A date near the day of the recording that no step typed into that field,
 and a time of day, are proposed by their shape, not as recorded: SAP may set

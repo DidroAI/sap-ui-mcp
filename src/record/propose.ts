@@ -17,13 +17,13 @@
  * and a replay still sends every action, with its values filled in, through the guard.
  */
 import { sapName } from "../core/assess-helpers.js";
-import { lastSegment } from "../core/ids.js";
+import { lastSegment, parentId } from "../core/ids.js";
 import { SECRET_NAME } from "../ledger.js";
 import { isVariable, MASKED, masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
 import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "./format.js";
 import { fioriHandle, generatedId } from "./fiori-screen.js";
-import { handleOn, type ParsedScreen } from "./screen.js";
+import { type Control, handleOn, type ParsedScreen } from "./screen.js";
 
 const MAX_FIELDS = 5;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
@@ -102,14 +102,31 @@ const varFrom = (word: string | undefined): string => {
 };
 
 /**
- * `"Net value" (VBAK-WAERK)`: a field as a proposal names it, as the exports do (export/words.ts). SAP GUI and Web GUI
- * give a field with no label of its own the label left of it on its row (VA03's currency reads "Net value"): its SAP
- * name says which field it is. The check keeps the label the screen shows, which SAP_MASK_FIELDS matches (maskTest).
+ * `"Net value" (VBAK-NETWR)`: a field as a proposal names it, as the exports do (export/words.ts). SAP GUI and Web GUI
+ * give a field with no label of its own the label left of it on its row: when the screen does not show whose label
+ * that is (borrowsLabel), the SAP name says which field it is. The check keeps the label the screen shows, which
+ * SAP_MASK_FIELDS matches (maskTest).
  */
 function fieldName(c: Check): string {
   const tech = sapName(c.id ?? "");
   const named = /[A-Z]/.test(tech) && !/[.:]/.test(tech) && tech !== c.label;
   return c.label ? `"${c.label}"${named ? ` (${tech})` : ""}` : `"${c.id ?? ""}"`;
+}
+
+/**
+ * Does `f` show the label of another field on its screen? SAP GUI scripting names a field with no label of its own
+ * (and no tooltip) by the label left of it on its row: VA03's currency VBAK-WAERK reads "Net value", the text of
+ * lblVBAK-NETWR, and VBAK-NETWR is on the screen (SAP-67). The label, the field it is named after and `f` are in one
+ * container: a label of the screen around a subscreen may name a field there (sapgui/format.ts ownLabels).
+ */
+function borrowsLabel(controls: readonly Control[], f: Control): boolean {
+  const home = parentId(f.id);
+  const own = sapName(f.id);
+  return controls.some((l) => {
+    if (l.type !== "label" || l.label !== f.label || parentId(l.id) !== home || !lastSegment(l.id).startsWith("lbl")) return false;
+    const of = lastSegment(l.id).slice(3);
+    return of !== own && controls.some((c) => c.type !== "label" && c.type !== "icon" && parentId(c.id) === home && /^[a-z]/.test(lastSegment(c.id)) && sapName(c.id) === of);
+  });
 }
 
 /**
@@ -170,8 +187,10 @@ export function propose(test: SapTest, last: ParsedScreen | undefined, holdsSecr
   if (last) {
     // Fiori: the page's fields by the handle a replay finds them by; one whose id UI5 numbers on each load is left out.
     const idOf = (id: string) => (last.surface === "fiori" ? fioriHandle(last.controls, id) : id);
+    // A field named by another field's label gets none: its check would say "Net value" is "EUR".
     const fields = last.controls.filter((c) => {
       if (c.type !== "field" || c.window !== (last.surface === "fiori" ? "main" : "wnd[0]") || !c.label.trim() || !safe(c.value) || (last.surface === "fiori" && generatedId(idOf(c.id)))) return false;
+      if (borrowsLabel(last.controls, c)) return false;
       const seg = lastSegment(c.id);
       return !/^pwd/i.test(seg) && !SECRET_NAME.test(seg) && !SECRET_NAME.test(c.label) && !masker().listed(c.id, c.label);
     });
