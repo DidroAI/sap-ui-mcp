@@ -2424,7 +2424,7 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
-    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
+    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? [], hit.result.kept);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
     const judged = await this.foreignDraft(
       await this.quickViewTarget(assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language }), hit?.result.facts),
@@ -2926,7 +2926,7 @@ export class FioriDriver implements Driver {
           await this.give(f, () => this.page.keyboard.press("Enter"));
           break;
         case "SEVERAL":
-          throw severalControls(id, r.several ?? []);
+          throw severalControls(id, r.several ?? [], r.kept);
         case "NOITEM":
         case "DISABLED":
         case "NOTFIT":
@@ -3081,7 +3081,7 @@ export class FioriDriver implements Driver {
   /** A table's own column settings (ui5Control "columns"), with the table's whole id: undefined when the id names no table here. */
   private async columnSettings(id: string, ui5: Frame[]): Promise<{ id: string; s: ColumnSettings } | undefined> {
     const hit = await this.control({ handle: id, op: "columns" }, ui5);
-    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? []);
+    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? [], hit.result.kept);
     return hit?.result.columns && hit.result.id ? { id: hit.result.id, s: hit.result.columns } : undefined;
   }
 

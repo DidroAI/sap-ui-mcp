@@ -1240,8 +1240,15 @@ export function noControl(id: string, close: string[] = []): ActionError {
   return new ActionError(`No control "${want}" on this screen${closestText(close)}.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
 }
 
-/** The refusal of an id several controls answer to: nothing is guessed, each is named with its handle. */
-export function severalControls(id: string, several: string[]): ActionError {
+/**
+ * The refusal of an id several controls answer to: nothing is guessed, each is named with its handle. `kept`: each is
+ * of an app the launchpad keeps in the background, where an action on it is refused too: no id is given, the look is.
+ */
+export function severalControls(id: string, several: string[], kept?: { showing: string; apps: string[] }): ActionError {
+  if (kept)
+    return new ActionError(
+      `"${id.trim()}" names no control of #${kept.showing}, the app this tab shows: only controls of ${kept.apps.length === 1 ? "an app" : "apps"} the launchpad keeps in the background (${kept.apps.map((a) => `#${a}`).join(", ")}). Nothing was done. The ids of #${kept.showing} are in sap_look.`,
+    );
   return new ActionError(`"${id.trim()}" names several controls${several.length ? `: ${several.join(", ")}` : ""}. Nothing was done. Use the id of the one you mean (the text after #).`);
 }
 

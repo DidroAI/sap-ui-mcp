@@ -299,18 +299,35 @@ describe("F2: a short id that controls of apps the launchpad keeps share names t
     expect(r.several?.join(" ")).toContain("#other.SmartFilterBar-btnGo");
   });
 
-  test("none of the app on show's: several, each said to be of an app kept in the background", () => {
+  // PR #362 review: the list of the kept apps' Gos said "use the id of the one you mean", and each id it gave was
+  // refused next as of a kept app. None is the app on show's: the answer says so, gives no id, and names the look.
+  test("none of the app on show's: no id to try, the apps kept named, and the look", async () => {
     const { controls } = threeGos();
-    installPage(
-      controls.filter((c) => !c.getId().startsWith(LINE_ITEMS)),
-      LINE_ITEMS_HASH,
-    );
-    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; several?: string[] };
+    const keptOnly = controls.filter((c) => !c.getId().startsWith(LINE_ITEMS));
+    installPage(keptOnly, LINE_ITEMS_HASH);
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; kept?: unknown };
     expect(r.status).toBe("SEVERAL");
-    expect(r.several).toEqual([
-      'Button #SmartFilterBar-btnGo "Go" (#PurchaseOrderItem-monitorPurDocItems, kept in the background)',
-      'Button #listReportFilter-btnGo "Go" (#Material-manage, kept in the background)',
-    ]);
+    expect(r.kept).toEqual({ showing: "Customer-manageLineItems", apps: ["PurchaseOrderItem-monitorPurDocItems", "Material-manage"] });
+    const w = world(keptOnly, { page: LINE_ITEMS_HASH });
+    const press = normalizeAction({ do: "press", id: "btnGo" });
+    for (const err of [await w.driver.assess(press).then(() => "", (e: Error) => e.message), await w.driver.act(press).catch((e: Error) => e.message)]) {
+      expect(err).toBe(
+        '"btnGo" names no control of #Customer-manageLineItems, the app this tab shows: only controls of apps the launchpad keeps in the background (#PurchaseOrderItem-monitorPurDocItems, #Material-manage). Nothing was done. The ids of #Customer-manageLineItems are in sap_look.',
+      );
+    }
+    expect(w.clicked).toEqual([]);
+  });
+
+  test("a kept app's control and one of a page the app on show keeps: both listed, the kept app's named without a #", () => {
+    const { controls, keptGo } = threeGos();
+    const { container, pages } = nav(`${LINE_ITEMS}--app`, [`${LINE_ITEMS}--list`, `${LINE_ITEMS}--detail`], 1, 0);
+    hide(pages[0] as FakeControl);
+    const listGo = hide(button(`${LINE_ITEMS}--list--filterBar-btnGo`, "Go", pages[0] as FakeControl));
+    installPage([keptGo, ...controls.filter((c) => c.getId().startsWith(MONITOR)), container, ...pages, listGo], LINE_ITEMS_HASH);
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; several?: string[]; kept?: unknown };
+    expect(r.status).toBe("SEVERAL");
+    expect(r.kept).toBeUndefined();
+    expect(r.several).toEqual(['Button #SmartFilterBar-btnGo "Go" (of PurchaseOrderItem-monitorPurDocItems, an app kept in the background)', 'Button #filterBar-btnGo "Go"']);
   });
 
   test("two-way: a kept app's control alone is found as before, and says whose it is", () => {
@@ -335,6 +352,22 @@ describe("F2: a short id that controls of apps the launchpad keeps share names t
     expect(decide(off, save, judged)).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
     installPage([...controls, keptSave, ownSave], LINE_ITEMS_HASH);
     expect(ui5Control({ handle: "save", op: "facts" }).id).toBe(ownSave.getId());
+  });
+
+  test("guard two-way: a Save that only kept apps have is judged by no one, and pressed by no one, writes off or on", async () => {
+    const { controls, view } = threeGos();
+    const keptSave = hide(button(`${MONITOR}--template::save`, "Save", view, { handlers: ["onSave"] }));
+    const otherSave = hide(button(`${PRODUCTS}--save`, "Save", controls.find((c) => c.getId() === PRODUCTS) as FakeControl, { handlers: ["onSave"] }));
+    const w = world([...controls, keptSave, otherSave], { page: LINE_ITEMS_HASH });
+    const save = normalizeAction({ do: "press", id: "save" });
+    const err = await w.driver.assess(save).then(() => "", (e: Error) => e.message);
+    expect(err).toStartWith('"save" names no control of #Customer-manageLineItems, the app this tab shows');
+    expect(await w.driver.act(save).catch((e: Error) => e.message)).toBe(err);
+    expect(w.clicked).toEqual([]);
+    // Two-way: the app on show's own Save, hidden too, is the one named, and writes off refuse it.
+    const ownSave = hide(button(`${LINE_ITEMS}--save`, "Save", controls.find((c) => c.getId() === `${LINE_ITEMS}--page`) as FakeControl, { handlers: ["onSave"] }));
+    const w2 = world([...controls, keptSave, otherSave, ownSave], { page: LINE_ITEMS_HASH });
+    expect(decide(off, save, await w2.driver.assess(save))).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
   });
 });
 

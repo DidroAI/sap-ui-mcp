@@ -2112,6 +2112,8 @@ export interface ControlResult {
   id?: string;
   /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
   several?: string[];
+  /** SEVERAL, each of an app the launchpad keeps in the background: the app this tab shows, and those apps. */
+  kept?: { showing: string; apps: string[] };
   /** "columns" on a table: its own column settings. Absent with FACTS: the control is no table. */
   columns?: ColumnSettings;
 }
@@ -3339,6 +3341,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return {
       status: "SEVERAL",
       note: h,
+      // Each of an app the launchpad keeps: none is the one meant, and each would be refused as kept (PR #362 review).
+      ...(ids.showing && several.every((x) => ids.elsewhere(x)) ? { kept: { showing: ids.showing, apps: [...new Set(several.map((x) => ids.appOf(x)))] } } : {}),
       several: several.slice(0, 6).map((x) => {
         let said = "";
         try {
@@ -3347,7 +3351,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
           /* no text */
         }
         // One of an app the launchpad keeps says so: it is not the one the agent means (0.9.1 check, F2).
-        const kept = ids.elsewhere(x) ? ` (#${ids.appOf(x)}, kept in the background)` : "";
+        const kept = ids.elsewhere(x) ? ` (of ${ids.appOf(x)}, an app kept in the background)` : "";
         return `${name(x).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${ids.handle(x)}${said ? ` "${said}"` : ""}${kept}`;
       }),
     };
