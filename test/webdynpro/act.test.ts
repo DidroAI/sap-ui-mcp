@@ -37,6 +37,13 @@ interface Ev {
   key?: string;
 }
 
+/** Controls without a stable id, each labelled as Web Dynpro labels it: by an element beside it, or not at all (the unit). */
+const NO_IDS = `<label id="WD70-l" ct="L" lsdata="{1:'WD70',3:'Quantity:'}" for="WD70">Quantity:</label><input id="WD70" ct="I" lsdata="{}" type="text" value="">
+<input id="WD71" ct="I" lsdata="{}" type="text" value="">
+<label id="WD72-l" ct="L" lsdata="{1:'WD72',3:'Urgent'}" for="WD72">Urgent</label><span id="WD72" ct="C" role="checkbox" aria-checked="false" style="display:inline-block;width:16px;height:16px"></span>
+<label id="WD73-l" ct="L" lsdata="{1:'WD73',3:'Status'}" for="WD73">Status</label><input id="WD73" ct="CB" lsdata='{"3":"WD74"}' role="combobox" type="text" readonly value="Open">
+<div id="WD74" ct="LIB_P" style="display:none"><div id="WD75" ct="LIB_I" role="option" data-itemvalue1="Open" data-itemkey="O">Open</div><div id="WD76" ct="LIB_I" role="option" data-itemvalue1="Done" data-itemkey="D">Done</div></div>`;
+
 describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
   let server: ReturnType<typeof Bun.serve>;
   let base = "";
@@ -51,6 +58,8 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/token-loses": wdaTokenPage({ losesInput: true }),
     "/sap/bc/webdynpro/ztest/token-covered": wdaTokenPage({ coveredAfter: true }),
     "/sap/bc/webdynpro/ztest/token-locked": wdaTokenPage({ lockedOnClick: true }),
+    "/sap/bc/webdynpro/ztest/no-ids": wdaTokenPage({ noIds: true, lifts: true }).replace("</body>", `${NO_IDS}</body>`),
+    "/sap/bc/webdynpro/ztest/single": wdaTokenPage({ noIds: true, lifts: true, single: true, tokens: ["0L (Ledger 0L)"] }),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -493,6 +502,61 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await look()).not.toContain("ERROR PAGE");
       expect(await act({ do: "set", id: "tk_attr_3", value: "ACME*" })).toBe('set "Supplier Name" = "ACME*"; idle');
       expect(await act({ do: "key", key: "Enter" })).toStartWith("key Enter; ");
+    });
+  });
+
+  describe("controls without a stable id (#366)", () => {
+    const test = on("/sap/bc/webdynpro/ztest/no-ids");
+    const fields = async () => ((await webdynproLookInFrame(pg().mainFrame())) ?? "").split("\n").filter((l) => / {2}(field|dropdown|checkbox) {2}/.test(l));
+
+    test("a field, a checkbox and a dropdown labelled by an element beside them are acted on", async () => {
+      expect(await act({ do: "set", id: "main/fld[1]", value: "Miller" })).toBe('set "Supplier Name" = "Miller"; idle');
+      expect(await act({ do: "set", id: "main/fld[2]", value: "5" })).toBe('set "Quantity" = "5"; idle');
+      expect(await act({ do: "set", id: "main/fld[3]", value: "PC" })).toBe('set "Quantity (2)" = "PC"; idle');
+      expect(await act({ do: "f4", id: "main/fld[1]" })).toBe('f4 on "Supplier Name"; idle');
+      expect(await act({ do: "check", id: "main/chk[0]", value: true })).toBe('check "Urgent" on; idle');
+      expect(await act({ do: "combo", id: "main/cmb[0]", key: "Done" })).toContain("Done");
+      expect(await fields()).toEqual([
+        'main/fld[0]  field  Purchase Order ID = "*"  (edit, f4)',
+        'main/fld[1]  field  Supplier Name = "Miller"  (edit, f4)',
+        'main/fld[2]  field  Quantity = "5"  (edit)',
+        'main/fld[3]  field  Quantity (2) = "PC"  (edit)',
+        "main/chk[0]  checkbox  [x] Urgent",
+        expect.stringMatching(/^main\/cmb\[0\] {2}dropdown {2}Status = "Done"/),
+      ]);
+    });
+
+    test("a field in focus lies at the end of the page: it keeps its place id, and so do the fields after it", async () => {
+      await act({ do: "set", id: "main/fld[0]", value: "4711" });
+      expect(await pg().locator("#WD46-ph").count()).toBe(1);
+      expect((await fields()).slice(0, 2)).toEqual(['main/fld[0]  field  Purchase Order ID = "4711"  (edit, f4)', 'main/fld[1]  field  Supplier Name = ""  (edit, f4)']);
+      await act({ do: "set", id: "main/fld[1]", value: "Miller" });
+      expect(await pg().inputValue("#WD53-input")).toBe("Miller");
+      expect(await pg().inputValue("#WD46-input")).toBe("4711");
+    });
+
+    test("another label beside the field now: refused, even when the field's value holds the label it had", async () => {
+      const req: MarkRequest = { dom: "WD46", sid: "", kind: "field", label: "Purchase Order ID", part: "input", attr: ACT_ATTR };
+      expect(await pg().evaluate(markWda, req)).toEqual({ readOnly: false });
+      await pg().evaluate(() => {
+        (document.getElementById("WD46-l") as HTMLElement).setAttribute("lsdata", '{"1":"WD46","3":"Payment Block"}');
+        (document.querySelector("#WD46 [ct=TOKEN]") as HTMLElement).textContent = "Purchase Order ID";
+      });
+      expect(await pg().evaluate(markWda, req)).toBe("the screen changed under it: look again");
+      // A borrowed label, when the field before it is another now.
+      const unit: MarkRequest = { ...req, dom: "WD71", label: "Quantity (2)" };
+      expect(await pg().evaluate(markWda, unit)).toEqual({ readOnly: false });
+      await pg().evaluate(() => (document.getElementById("WD70-l") as HTMLElement).setAttribute("lsdata", "{1:'WD70',3:'Price'}"));
+      expect(await pg().evaluate(markWda, unit)).toBe("the screen changed under it: look again");
+      expect(await pg().locator(`[${ACT_ATTR}]`).count()).toBe(0);
+    });
+
+    own("a field its one token fills: set replaces the token, f4 keeps it", async () => {
+      await open("/sap/bc/webdynpro/ztest/single");
+      expect(await act({ do: "f4", id: "main/fld[0]" })).toBe('f4 on "Purchase Order ID"; idle');
+      expect((await fields())[0]).toBe('main/fld[0]  field  Purchase Order ID = "0L (Ledger 0L)"  (edit, f4)');
+      expect(await act({ do: "set", id: "main/fld[0]", value: "2L" })).toBe('set "Purchase Order ID" = "2L" (its token "0L (Ledger 0L)" removed); idle');
+      expect((await fields())[0]).toBe('main/fld[0]  field  Purchase Order ID = "2L"  (edit, f4)');
     });
   });
 

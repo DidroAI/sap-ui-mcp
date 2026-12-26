@@ -7,7 +7,7 @@
  * The control was found by its stable id or its place in the view
  * (view.ts `wdaFind`), which gives its DOM id of this rendering. The page
  * function checks the element with that DOM id is still the same control
- * (its stable id, else its kind and text) before it marks anything: the
+ * (its stable id, else its label) before it marks anything: the
  * control acted on is the one the view named.
  */
 import type { WdaKind } from "./page.js";
@@ -55,6 +55,8 @@ export interface Marked {
   checked?: boolean;
   /** The input cannot be typed into. */
   readOnly?: boolean;
+  /** A token field that holds its one value and has no input until that is gone: its token was marked. */
+  token?: boolean;
   /** The entries, tabs or steps there are, when `name` matched none. */
   names?: string[];
   /** A tree row's node: true open, false closed, null a leaf. */
@@ -103,20 +105,75 @@ export function markWda(req: MarkRequest): Marked | string {
   };
   const mark = (e: Element) => e.setAttribute(req.attr, "");
 
+  /** Where a control belongs: a field in focus may lie at the end of the page, a placeholder in its place (page.ts placeOf). */
+  const placeOf = (e: Element): Element => (e.id && document.getElementById(`${e.id}-ph`)) || e;
+  const inputOf = (e: Element): Element => (e.matches("input, textarea, [role=textbox], [role=combobox]") ? e : (e.querySelector("input, textarea, [role=textbox], [role=combobox]") ?? e));
+  /** A label element's text and the DOM id of its control, as the reader takes them (page.ts labels). */
+  const labelText = (l: Element): string => {
+    const c = l.cloneNode(true) as Element;
+    for (const x of Array.from(c.querySelectorAll(".lsControl--pseudoHidden, .lsSapTable--pseudoHidden, [id$='-ariadescribedby'], [id$='-ariatutor'], [id$='-arialabel'], [role=tooltip], .lsControl--invisible"))) x.remove();
+    return (norm(String(lsv(l, "3") ?? "")) || norm(c.textContent)).replace(/\s*:$/, "");
+  };
+  /**
+   * Is a control without a stable id still the one the view named? By its label, found where the reader finds it
+   * (page.ts labelOf): mostly a label element beside the control, not in it (#366). A label element decides alone: a
+   * field whose label is another now is another field, whatever its value says.
+   */
+  const sameLabel = (e: Element): boolean => {
+    const want = norm(req.label).toLowerCase();
+    const is = (s: string) => s.toLowerCase() === want;
+    const within = norm(`${e.textContent} ${e.getAttribute("aria-label") ?? ""} ${e.getAttribute("title") ?? ""} ${e.getAttribute("lsdata") ?? ""}`).toLowerCase().includes(want);
+    if (!/^(field|dropdown|checkbox|radio)$/.test(req.kind)) return within;
+    // A variant management is named "View" by the reader, whatever is in it.
+    if (e.getAttribute("ct") === "VM") return is("View");
+    const labels = new Map<string, string>();
+    for (const l of Array.from(document.querySelectorAll("[ct=L], label[for]"))) {
+      const to = String(lsv(l, "1") ?? "") || l.getAttribute("for") || "";
+      const text = to && !labels.has(to) ? labelText(l) : "";
+      if (text) labels.set(to, text);
+    }
+    const input = inputOf(e);
+    const own = labels.get(e.id) ?? labels.get(input.id);
+    if (own) return is(own);
+    if (req.kind === "checkbox" || req.kind === "radio") return within;
+    const by = (input.getAttribute("aria-labelledby") ?? e.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter((x) => x && !/-ROOTCNT$/.test(x))
+      .map((x) => norm(document.getElementById(x)?.textContent))
+      .filter(Boolean)
+      .join(" ");
+    if (by) return is(by);
+    const tip = norm(input.getAttribute("title")) || norm(e.getAttribute("title"));
+    if (tip) return is(tip) || within;
+    // No label of its own: the reader calls it after the labelled field before it, "Quantity (2)".
+    let before: Element | undefined;
+    let lent = "";
+    for (const [id, text] of labels) {
+      const c = document.getElementById(id);
+      const t = c && placeOf(c);
+      if (!c || !t || !shown(c) || c.matches("[role=checkbox], [role=radio]") || t.closest("td[lsmatrixrowindex], th[lsmatrixrowindex], td[subct], th[subct]")) continue;
+      if (!(t.compareDocumentPosition(placeOf(e)) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (before && !(before.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      before = t;
+      lent = text;
+    }
+    if (lent && is(`${lent} (${/ \((\d+)\)$/.exec(req.label)?.[1] ?? ""})`)) return true;
+    return within;
+  };
+
   const el = document.getElementById(req.dom);
   if (!el) return "it is no longer on the screen (the screen changed): look again";
-  if (req.sid ? sidOf(el) !== req.sid : sidOf(el) !== "" || !norm(`${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${el.getAttribute("lsdata") ?? ""}`).toLowerCase().includes(req.label.toLowerCase()))
+  if (req.sid ? sidOf(el) !== req.sid : sidOf(el) !== "" || !sameLabel(el))
     return "the screen changed under it: look again";
   if (!shown(el)) return "it is not on show (a closed tab or panel, or scrolled away): look again";
   // A popup takes every input: a control behind the top popup cannot be used until the popup is closed.
   const dialogs = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog]), [ct=QV][role=dialog]")).filter(shown);
   const top = dialogs[dialogs.length - 1];
-  if (top && !top.contains(el)) {
+  if (top && !top.contains(placeOf(el))) {
     const t = norm(top.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(top.getAttribute("aria-label"));
     return `it is behind the popup "${t}": close the popup first (or use a control in it)`;
   }
 
-  const inputOf = (e: Element): Element => (e.matches("input, textarea, [role=textbox], [role=combobox]") ? e : (e.querySelector("input, textarea, [role=textbox], [role=combobox]") ?? e));
   // A menu entry by its whole text only: the judge rated the entry by the text the action gives.
   const pick = (items: { e: Element; texts: string[] }[], want: string, exact = false): Marked | string => {
     const w = norm(want).toLowerCase();
@@ -197,9 +254,11 @@ export function markWda(req: MarkRequest): Marked | string {
     case "input": {
       const input = inputOf(el);
       const i = input as HTMLInputElement;
-      mark(input);
+      // Its one value fills a token field: a click there hits the token's delete icon (S/4, FPM_BICS_OVP), so the token is marked.
+      const token = el.getAttribute("ct") === "TOKENIZER" && input === el ? Array.from(el.querySelectorAll("[ct=TOKEN]")).at(-1) : undefined;
+      mark(token ?? input);
       const ro = i.disabled || el.getAttribute("aria-disabled") === "true" || (el.getAttribute("ct") !== "CB" && (i.readOnly || input.getAttribute("aria-readonly") === "true")) || (el.getAttribute("ct") === "CB" && input.getAttribute("aria-readonly") === "true");
-      return { readOnly: ro };
+      return { readOnly: ro, ...(token ? { token: true } : {}) };
     }
     case "tab": {
       const tabs = Array.from(el.querySelectorAll("[role=tab], [ct^=HCNPI]"))

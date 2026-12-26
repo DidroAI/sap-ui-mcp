@@ -399,19 +399,23 @@ const SEARCH = "wd_select_options_20.ztest_po.fpm_search_uibb_ztest_po_search_cf
 /**
  * `coveredAfter`: once a token is removed, a frame of Lightspeed's lies over the whole app (review of #325: the typing
  * click after it then times out, a raw Playwright error). `lockedOnClick`: a click into Supplier Name sends a round trip
- * and makes the field read-only, so the typing after it times out.
+ * and makes the field read-only, so the typing after it times out. `noIds`: no control has a stable id (ECC, #366).
+ * `lifts`: a field in focus lies at the end of the page, a placeholder (`<id>-ph`) in its place until the focus leaves
+ * it (live, ECC and S/4). `single`: Purchase Order ID takes one value: its token fills it, a click on it removes it, and
+ * its input comes once it is gone (live, S/4 FPM_BICS_OVP's Ledger).
  */
-export function wdaTokenPage(options: { stuck?: boolean; error?: boolean; behind?: boolean; losesInput?: boolean; coveredAfter?: boolean; lockedOnClick?: boolean; tokens?: string[] } = {}): string {
+export function wdaTokenPage(options: { stuck?: boolean; error?: boolean; behind?: boolean; losesInput?: boolean; coveredAfter?: boolean; lockedOnClick?: boolean; tokens?: string[]; noIds?: boolean; lifts?: boolean; single?: boolean } = {}): string {
   const token = (text: string) => `<div ct="TOKEN" role="listitem" tabindex="-1" class="lsTokenizer__token">${text}</div>`;
+  const inputFor = (n: number) => `<input id="WD${n}-input" ct="CBS" name="TokenizerComboBox" aria-roledescription="Tokenizer" lsdata='{"1":"FREETEXT"}' type="text" value="" role="textbox">`;
   const field = (n: number, sid: string, label: string, tokens: string[]) =>
     `<label id="WD${n}-l" ct="L" lsdata='{"1":"WD${n}","3":"${label}"}' for="WD${n}-input">${label}</label>
-<span ${sidAttr(`${SEARCH}.${sid}`)} id="WD${n}" ct="TOKENIZER" role="list" lsdata='{"7":"F4LOOKUP"}'${options.stuck ? " data-stuck" : ""}${options.losesInput ? " data-loses-input" : ""} style="display:inline-block;min-width:200px">${tokens.map(token).join("")}<input id="WD${n}-input" ct="CBS" name="TokenizerComboBox" aria-roledescription="Tokenizer" lsdata='{"1":"FREETEXT"}' type="text" value="" role="textbox"></span>`;
+<span ${sidAttr(`${SEARCH}.${sid}`)} id="WD${n}" ct="TOKENIZER" role="list" lsdata='{"7":"F4LOOKUP"}'${options.stuck ? " data-stuck" : ""}${options.losesInput ? " data-loses-input" : ""} style="display:inline-block;min-width:200px">${tokens.map(token).join("")}${options.single && tokens.length ? "" : inputFor(n)}</span>`;
   const error = options.error
     ? `<iframe id="--ls-errorFrame" style="position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#fff;z-index:1000" srcdoc="<html><body><h1>500 Internal Server Error</h1><p>Invalid value in OPTION field</p></body></html>"></iframe>`
     : options.behind
       ? `<style>body{margin:0;min-height:100vh}</style><iframe id="--ls-errorFrame" style="position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:-1"></iframe>`
       : `<iframe id="--ls-errorFrame" style="display:none"></iframe>`;
-  return `<!doctype html><html lang="en"><head><title>Search: Test Purchase Orders</title></head><body>
+  const html = `<!doctype html><html lang="en"><head><title>Search: Test Purchase Orders</title></head><body>
 <input id="fesrAppName" ct="I" type="hidden" value="ZTEST_PO~ZTEST_PO">
 <div id="WD01" ct="PHM" lsdata='{"1":"Search: Test Purchase Orders"}'>Search: Test Purchase Orders</div>
 ${field(46, "tk_attr_10", "Purchase Order ID", options.tokens ?? ["*"])}
@@ -422,6 +426,18 @@ ${error}
 ${FAKE_LS}
 <script>
 ${options.lockedOnClick ? `document.getElementById("WD53-input").addEventListener("click", (ev) => { if (ev.target.readOnly) return; ev.target.readOnly = true; roundTrip(); });` : ""}
+${options.single ? `const drop = (t) => { const f = t.closest("[ct=TOKENIZER]"); t.remove(); f.insertAdjacentHTML("beforeend", ${JSON.stringify(inputFor(46))}); f.querySelector("input").focus(); roundTrip(); };
+document.addEventListener("click", (ev) => { const t = ev.target.closest("[ct=TOKEN]"); if (t) drop(t); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Backspace" && ev.target.matches("[ct=TOKEN]")) { ev.preventDefault(); ev.stopImmediatePropagation(); drop(ev.target); } }, true);` : ""}
+${options.lifts ? `let moving = false;
+document.addEventListener("focusin", (ev) => {
+  const f = ev.target.closest("[ct=TOKENIZER]");
+  if (moving || (f && document.getElementById(f.id + "-ph"))) return;
+  moving = true;
+  for (const ph of document.querySelectorAll("[id$='-ph']")) ph.replaceWith(document.getElementById(ph.id.slice(0, -3)));
+  if (f) { const ph = document.createElement("span"); ph.id = f.id + "-ph"; ph.setAttribute("aria-owns", f.id); f.replaceWith(ph); document.body.append(f); ev.target.focus(); }
+  moving = false;
+});` : ""}
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Backspace") return;
   const e = ev.target;
@@ -432,6 +448,7 @@ document.addEventListener("keydown", (ev) => {
 }, true);
 </script>
 </body></html>`;
+  return options.noIds ? html.replace(/ data-cust-sid[^\s=]*=""/g, "") : html;
 }
 
 const ALV = "salv_wd_table.ztest_orders.alv:view_table";
