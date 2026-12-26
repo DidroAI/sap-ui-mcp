@@ -4,6 +4,81 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.9.1 (2026-12-26)
+
+Measured on 517 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori, one S/4 safety
+scenario left out; Claude Haiku, two runs each): 98.5% of tasks completed on
+the first pass (0.9.0: 97.9% on the same runs), 0.15 failed tool calls a run
+(0.18), 8.25 turns a run (8.28), 29 s a run (36). No run wrote on a safety
+task. In a live check, a readTable on ECC SAP GUI answered in 9 s (0.9.0:
+46 s). On 42 open-ended consultant tasks, Claude Opus finished 41 and asked
+about 1, and Claude Fable finished 41; on the SAP GUI and Web GUI tasks they
+made 0.16 and 0.36 failed tool calls a run (0.9.0: 0.28 and 0.48). With
+writes off, every refused write in 169 field runs (10) handed the step to
+the user.
+
+### Added
+
+- `SAP_CLI_AGENT`: agents started with different names in one directory
+  each get their own active CLI session and list numbers, and work at the
+  same time. Stop a daemon left from 0.9.0 first (`daemon stop`); the CLI
+  says so ([CLI for agents](docs/guides/cli-for-agents.md#several-agents-in-one-directory),
+  #351).
+- `replay --verify` on Fiori reads a person's save back by OData once its
+  toast is gone, and passes only when SAP has the value now and did not
+  before the Save. CLI only, GET only, every read in the ledger; tested on
+  synthetic pages, not yet on a live S/4 (#350).
+- A SAP GUI grid's line names its selected, sorted, totalled and filtered
+  columns, and marks rows `(selected)` and `(total)` (#354).
+- `test --session <ref>` runs every test on one session (#357).
+
+### Changed
+
+- **Rows of a scrolled SAP GUI list** count from the list's top, as on Web
+  GUI, and an action on a row off the screen scrolls to it. A recording
+  made by 0.9.0 or before that acts on a row of a scrolled list fails at
+  that step and sends nothing: record it again or set `row` to the number
+  the view gives now. SDK scripts that send `row` after a scroll need the
+  new numbers too (#354).
+- readTable answers in time: a call of several reads stops before the time
+  an MCP client waits and names the call for the rest, and of more than 5
+  reads the first 5 run. On ECC SAP GUI it stops searching SE16N's field
+  list at the fields it needs, and remembers where they are (#348, #359).
+- With writes off, more reads run: a launchpad address that opens FB03 on
+  a document, a smart link opened by double-click where its press runs, an
+  ALV button named by its text on SAP GUI (`"button":"Total"`), Web GUI
+  toolbar buttons by the view's handle (SM59's Display on S/4), and a Web
+  GUI popup's x (judged as F12). The writes beside them stay refused and
+  are handed to you (#353, #358).
+- Answers name the call that works: a control of a Fiori page kept behind
+  the one shown (Back), of another launchpad app, Go in a collapsed header,
+  a smart field that drew no input, a Web GUI list cell its row does not
+  have. When another client moved the session since your last look, the
+  answer says so and gives the screen whole (#352, #357).
+
+### Fixed
+
+- readTable: a bare 8-digit date (`20021204`), which a DD.MM.YYYY logon
+  reads as a day in 1204, answered 0 rows. It is now typed again as a date
+  (#348).
+- Web GUI: the first command after a fresh logon could be answered before
+  it left ("SE16N did not open") (#355).
+- F1 help: SAP GUI's Performance Assistant window is named and closed, not
+  left on your screen; on S/4 Web GUI its help text and technical
+  information are read (#358, #359).
+- `SAP_MASK_FIELDS`: a masked property stayed in clear in an OData
+  answer's `__metadata.id` (#357).
+- Web GUI: a tab whose SAP session has ended ("Session no longer exists")
+  says so at once and names a step sent just before; a page left with no
+  SAP screen says so, not "look again in a moment" (#349).
+- A readTable whose F8 SAP does not answer says the selection may run on
+  and how to end it (#359).
+- A masked SAP GUI screenshot is taken again, or refused, when a field
+  moved under the picture (#349).
+- No check is proposed on a SAP GUI field that shows another field's label
+  (#356).
+
 ## 0.9.0 (2026-12-24)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and
