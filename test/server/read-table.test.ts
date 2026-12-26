@@ -148,6 +148,30 @@ describe("readTable: a table's rows in one action, through SE16N", () => {
     expect(steps(lacking)).not.toContain("key F8");
   });
 
+  // 0.9.1 check, live (F3): PLAF where PEDTR (row 13) and PSTTR (row 12), in that order, on ECC's Web GUI. PEDTR's set
+  // scrolled the field list to row 13; PSTTR's then did not bring row 12 back: "row 12 ... could not be scrolled into
+  // view (the table shows rows 13 to 20)". The other order ran. Synthetic planned orders, 30 fields.
+  test('filters are set from the top of the field list down, whatever their order in "where"', async () => {
+    const sap = new FakeSe16n();
+    sap.stuckOneUp = true;
+    sap.dateFormat = "YYYY-MM-DD";
+    const fields = ["MANDT", "PLNUM", ...Array.from({ length: 10 }, (_, i) => `ZF${i}`), "PSTTR", "PEDTR", ...Array.from({ length: 16 }, (_, i) => `ZG${i}`)];
+    const day = (i: number) => `200${i}0828`;
+    sap.tables.PLAF = { fields, texts: fields.map((f) => `Text ${f}`), dates: ["PSTTR", "PEDTR"], rows: Array.from({ length: 4 }, (_, i) => ({ MANDT: "100", PLNUM: String(36219 + i), PSTTR: day(i + 4), PEDTR: day(i + 4) })) };
+    const { call } = await setup({}, [sap]);
+    const where = { PEDTR: "2005-01-01..2006-12-31", PSTTR: "2005-01-01..2006-12-31" };
+    const r = await call("sap_act", { do: "readTable", table: "PLAF", where, cols: "PLNUM,PSTTR,PEDTR" });
+    expect(r.text.split("\n")[0]).not.toContain("could not be scrolled into view");
+    expect(r.error).toBe(false);
+    // The answer names the filters as sent.
+    expect(r.text.split("\n")[0]).toBe("readTable PLAF (SE16N, where PEDTR=2005-01-01..2006-12-31, PSTTR=2005-01-01..2006-12-31): 2 rows match.");
+    expect(steps(sap).filter((s) => /^set \d+=/.test(s))).toEqual(["set 12=2005-01-01", "set 12=2006-12-31", "set 13=2005-01-01", "set 13=2006-12-31"]);
+    // The same call again (the rows kept, the list read again only where they are): the same order.
+    sap.acts = [];
+    expect((await call("sap_act", { do: "readTable", table: "PLAF", where, cols: "PLNUM" })).error).toBe(false);
+    expect(steps(sap).filter((s) => /^set \d+=/.test(s))).toEqual(["set 12=2005-01-01", "set 12=2006-12-31", "set 13=2005-01-01", "set 13=2006-12-31"]);
+  });
+
   test("a table SE16N does not know: stopped with SAP's message and the screen", async () => {
     const { sap, call } = await setup();
     const r = await call("sap_act", { do: "readTable", table: "ZNOPE" });

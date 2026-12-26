@@ -61,13 +61,13 @@ export class Box extends FakeEl {
  * `click`: what the page does when a click lands on a control (its id, and the element clicked); `controls` and
  * `popups` are read anew on every call, so it may change them (a dialog that opens).
  */
-export function launchpadWorld(controls: FakeControl[], o: { timeout?: boolean; popups?: FakeControl[]; url?: string; client?: string; apps?: unknown; click?: (id: string, el: FakeEl | undefined) => void } = {}) {
+export function launchpadWorld(controls: FakeControl[], o: { timeout?: boolean; popups?: FakeControl[]; url?: string; client?: string; apps?: unknown; click?: (id: string, el: FakeEl | undefined) => void; page?: Parameters<typeof installPage>[1] } = {}) {
   const ran: { fn: string; arg?: unknown }[] = [];
   const clicked: string[] = [];
   const opened: string[] = [];
   const url = o.url ?? "https://flp.test/sap/bc/ui2/flp?sap-client=100#Shell-home";
   const install = () => {
-    installPage(controls);
+    installPage(controls, o.page);
     const g = globalThis as Record<string, unknown>;
     const ui = (g.sap as { ui: { require: (n: string) => unknown } }).ui;
     const base = ui.require;

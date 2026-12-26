@@ -406,13 +406,84 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
         return false;
       }
     };
+    /**
+     * The launchpad app a control belongs to ("PurchaseOrderItem-monitorPurDocItems"): the launchpad names each app's
+     * component "application-<Object>-<action>-component". A freestyle app's ids begin with it; a Fiori elements app's
+     * do not (rel084 live, SAP-220), so its owner component is asked, and that one's owner, up to the app's; a filter a
+     * smart filter bar made has no owner (0.9.1 check), so its parents are asked the same. "" for none of the apps.
+     */
+    const named = (s: unknown) => /^application-([A-Za-z0-9_]+-[A-Za-z0-9_]+)-component(?:---|$)/.exec(String(s ?? ""))?.[1] ?? "";
+    let Component: C = null;
+    try {
+      Component = sap?.ui?.require?.("sap/ui/core/Component") ?? null;
+    } catch {
+      Component = null;
+    }
+    const ownerApp = (x: C): string => {
+      try {
+        let owner = Component?.getOwnerIdFor?.(x);
+        for (let i = 0; owner && i < 8; i++) {
+          const app = named(owner);
+          if (app) return app;
+          const comp = Component.get?.(owner) ?? Component.registry?.get?.(owner) ?? sap.ui.getCore?.()?.getComponent?.(owner);
+          owner = comp ? Component.getOwnerIdFor(comp) : undefined;
+        }
+      } catch {
+        /* no owner to ask */
+      }
+      return "";
+    };
+    const appMemo = new Map<C, string>();
+    const appOf = (x: C): string => {
+      const chain: C[] = [];
+      let out = "";
+      try {
+        for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+          const known = appMemo.get(k);
+          if (known !== undefined) {
+            out = known;
+            break;
+          }
+          chain.push(k);
+          out = named(k.getId?.()) || ownerApp(k);
+          if (out) break;
+        }
+      } catch {
+        /* a parent that cannot say */
+      }
+      for (const k of chain) appMemo.set(k, out);
+      return out;
+    };
+    /** The launchpad app this tab shows; "" in an app's own frame or an address that names none. */
+    let showing = "";
+    try {
+      if ((window.top ?? window) === window) showing = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(String(location.hash ?? ""))?.[1] ?? "";
+    } catch {
+      showing = "";
+    }
+    /** A control of another app the launchpad keeps in the background: not the app this tab shows, its top not on show. */
+    const elsewhere = (x: C): boolean => {
+      const app = showing ? appOf(x) : "";
+      if (!app || app === showing) return false;
+      try {
+        let top: C = x;
+        for (let p = x.getParent?.(), i = 0; p && i < 80; p = p.getParent?.(), i++) if (typeof p.getDomRef === "function") top = p;
+        return !seen(top);
+      } catch {
+        return false;
+      }
+    };
     const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
       const u = Array.from(new Set(hits));
       if (!u.length) return null;
       const vis = u.filter(shown);
       if (vis.length === 1) return { one: vis[0] };
       if (!vis.length && u.length === 1) return { one: u[0] };
-      const many = vis.length ? vis : u;
+      // None on show: the one of the page and the app on show, not of a page or an app kept behind them (0.9.1 check:
+      // "btnGo" named the Go in the collapsed header of the app on show and the Go of each of two apps the launchpad kept).
+      const here = vis.length ? vis : u.filter((x) => !keptPage(x) && !elsewhere(x));
+      if (!vis.length && here.length === 1) return { one: here[0] };
+      const many = vis.length ? vis : here.length ? here : u;
       // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
       const rows = many.filter((x) => {
         try {
@@ -505,7 +576,7 @@ export function ui5RowOf(a: { handle: string; row: number; col?: string }): RowO
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage, appOf, elsewhere, showing };
   };
   // ---- end of ids
   // The id, or a handle that names one control: ui5Control's rule (idsOf), so the row judged is the row acted on.
@@ -2353,7 +2424,7 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
-    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
+    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? [], hit.result.kept);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
     const judged = await this.foreignDraft(
       await this.quickViewTarget(assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language }), hit?.result.facts),
@@ -2855,7 +2926,7 @@ export class FioriDriver implements Driver {
           await this.give(f, () => this.page.keyboard.press("Enter"));
           break;
         case "SEVERAL":
-          throw severalControls(id, r.several ?? []);
+          throw severalControls(id, r.several ?? [], r.kept);
         case "NOITEM":
         case "DISABLED":
         case "NOTFIT":
@@ -3010,7 +3081,7 @@ export class FioriDriver implements Driver {
   /** A table's own column settings (ui5Control "columns"), with the table's whole id: undefined when the id names no table here. */
   private async columnSettings(id: string, ui5: Frame[]): Promise<{ id: string; s: ColumnSettings } | undefined> {
     const hit = await this.control({ handle: id, op: "columns" }, ui5);
-    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? []);
+    if (hit?.result.status === "SEVERAL") throw severalControls(id, hit.result.several ?? [], hit.result.kept);
     return hit?.result.columns && hit.result.id ? { id: hit.result.id, s: hit.result.columns } : undefined;
   }
 

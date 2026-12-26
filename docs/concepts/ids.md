@@ -85,7 +85,9 @@ its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI a
 The launchpad and its apps keep pages behind the one on show: the list
 behind an object page, the app opened before. Their controls are not part
 of the screen: the view leaves them out, and a handle names the control
-of the page on show. An action on an id of a kept page is not tried; its
+of the page on show, also one in a collapsed header. A handle that names
+only controls of kept apps is refused with those apps and a look, not a
+list of ids. An action on an id of a kept page is not tried; its
 answer says where that control is and names what works instead
 (`{"do":"key","key":"Back"}`, the page on show's control of that name, or
 a look). A control in a page header that is collapsed is answered with
