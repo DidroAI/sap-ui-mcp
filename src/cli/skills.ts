@@ -1,5 +1,5 @@
 /**
- * `install --skills`: copies the skills shipped in this package (`skills/<name>/SKILL.md`
+ * `install --skills`: copies the skills shipped in this package (`plugin/skills/<name>/SKILL.md`
  * and whatever else is in that folder) to where agents read them:
  *
  * - Claude Code: `.claude/skills/<name>/` in the project, or `~/.claude/skills/<name>/` (--global);
@@ -9,7 +9,7 @@
  *   so --global skips it); the SKILL.md frontmatter becomes a rule's
  *   `description` with `alwaysApply: false`, so Cursor picks it by description.
  *
- * The test agents (`agents/<name>.md`, SAP-45) go to Codex and Cursor as skills made from those files; Claude Code
+ * The test agents (`plugin/agents/<name>.md`, SAP-45) go to Codex and Cursor as skills made from those files; Claude Code
  * gets them as subagents only (src/cli/subagents.ts), so each is listed once.
  *
  * It is idempotent: a file with the same content is left alone and reported unchanged.
@@ -44,13 +44,20 @@ export function packageRoot(from: string = import.meta.url): string {
   return join(dirname(fileURLToPath(from)), "..", "..");
 }
 
+/**
+ * The skills and the test agents sit in the Claude Code plugin's folder, `plugin/` (SAP-36): Claude Code copies only
+ * that folder when it installs the plugin, and finds no package.json there to install packages for.
+ */
+export const shippedSkillsDir = (root: string = packageRoot()): string => join(root, "plugin", "skills");
+export const shippedAgentsDir = (root: string = packageRoot()): string => join(root, "plugin", "agents");
+
 export interface Skill {
   name: string;
   /** Its folder; for a skill made from a test agent, the agent's file. */
   dir: string;
   /** Paths relative to `dir`, SKILL.md included. */
   files: string[];
-  /** A test agent's skill: its SKILL.md, made from `agents/<name>.md` (its only file). */
+  /** A test agent's skill: its SKILL.md, made from `plugin/agents/<name>.md` (its only file). */
   text?: string;
 }
 
@@ -63,9 +70,9 @@ function walk(dir: string, base = dir): string[] {
     });
 }
 
-/** Every `skills/<name>/` folder that has a SKILL.md. */
+/** Every `plugin/skills/<name>/` folder that has a SKILL.md. */
 export function shippedSkills(root: string = packageRoot()): Skill[] {
-  const dir = join(root, "skills");
+  const dir = shippedSkillsDir(root);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .sort()
@@ -78,18 +85,19 @@ export interface ShippedAgent {
   path: string;
 }
 
-/** Every `agents/<name>.md` of the package (the test agents, as Claude Code subagents), by name. */
+/** Every `plugin/agents/<name>.md` of the package (the test agents, as Claude Code subagents), by name. */
 export function shippedAgents(root: string = packageRoot()): ShippedAgent[] {
+  const dir = shippedAgentsDir(root);
   let files: string[];
   try {
-    files = readdirSync(join(root, "agents"));
+    files = readdirSync(dir);
   } catch {
     return [];
   }
   return files
     .filter((f) => f.endsWith(".md"))
     .sort()
-    .map((f) => ({ name: f.slice(0, -3), path: join(root, "agents", f) }));
+    .map((f) => ({ name: f.slice(0, -3), path: join(dir, f) }));
 }
 
 /** A subagent's file as a skill's SKILL.md: its name, description and text, without its tool list and marker line. */
@@ -186,7 +194,7 @@ export function installSkills(opts: InstallOptions): InstallResult {
   const overwrite = opts.overwrite ?? true;
   const lines: string[] = [];
   const files: InstallResult["files"] = [];
-  if (!shippedSkills(opts.root).length) return { lines: [`✗ Skills: none found in ${join(opts.root ?? packageRoot(), "skills")}.`], files };
+  if (!shippedSkills(opts.root).length) return { lines: [`✗ Skills: none found in ${shippedSkillsDir(opts.root)}.`], files };
   const show = (p: string) => (p.startsWith(cwd + sep) ? relative(cwd, p) : p.startsWith(home + sep) ? join("~", relative(home, p)) : p);
   const verb = (s: FileState) => (s === "kept" ? "differs, kept (--force replaces it)" : dryRun && s !== "unchanged" ? `would be ${s}` : s);
 

@@ -1,6 +1,6 @@
 /**
- * SAP-45: the test agents (planner, generator, healer). Each is one file, agents/<name>.md. Claude Code gets it as a
- * subagent only, so each is listed once: the plugin reads agents/, `install --skills` copies it into a project's
+ * SAP-45: the test agents (planner, generator, healer). Each is one file, plugin/agents/<name>.md. Claude Code gets it
+ * as a subagent only, so each is listed once: the plugin reads its agents/, `install --skills` copies it into a project's
  * .claude/agents and setup into ~/.claude/agents. Every other agent gets a skill made from the same file. No model
  * runs here: the files are checked, their names, tools and commands against the server and the CLI, and where they
  * are installed.
@@ -26,6 +26,8 @@ import { FakeSurface } from "../helpers/fakes.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 
 const ROOT = packageRoot();
+/** The Claude Code plugin's folder: the skills and the test agents are there (SAP-36). */
+const PLUGIN_DIR = join(ROOT, "plugin");
 const NAMES = ["sap-ui-test-generator", "sap-ui-test-healer", "sap-ui-test-planner"];
 /** The server's tools in Claude Code: as setup adds it, and as the plugin does. */
 const SERVER = "mcp__sap-ui-automation__";
@@ -49,9 +51,9 @@ function parse(text: string): { front: Record<string, string>; comments: string[
   }
   return { front, comments, body: text.slice(m[0].length) };
 }
-const agent = (name: string) => parse(read(join(ROOT, "agents", `${name}.md`)));
+const agent = (name: string) => parse(read(join(PLUGIN_DIR, "agents", `${name}.md`)));
 /** The skill the other agents get: made from the subagent's file. */
-const skill = (name: string) => parse(skillOfAgent(read(join(ROOT, "agents", `${name}.md`))));
+const skill = (name: string) => parse(skillOfAgent(read(join(PLUGIN_DIR, "agents", `${name}.md`))));
 const tools = (name: string) => (agent(name).front.tools ?? "").split(",").map((t) => t.trim()).filter(Boolean);
 
 /** The server's tools, every one registered, with whether it is marked read-only. */
@@ -76,7 +78,7 @@ describe("the files", () => {
   test("three subagents, and for the other agents three skills made from them: the subagent's name, description and text, without its tool list", () => {
     expect(shippedAgents().map((a) => a.name)).toEqual(NAMES);
     expect(agentSkills().map((s) => s.name)).toEqual(NAMES);
-    // Not in skills/, which the Claude Code plugin reads: there each would be listed twice.
+    // Not in plugin/skills/, which the Claude Code plugin reads: there each would be listed twice.
     expect(shippedSkills().map((s) => s.name).filter((n) => NAMES.includes(n))).toEqual([]);
     // What every other agent gets: the subagent's name and description, then its text; no tool list, no marker line.
     for (const made of agentSkills()) {
@@ -157,22 +159,22 @@ describe("the files", () => {
     }
   });
 
-  test("the plugin gives Claude Code each test agent once: a subagent from agents/, no skill from skills/; the npm package ships agents/", () => {
+  test("the plugin gives Claude Code each test agent once: a subagent from plugin/agents/, no skill from plugin/skills/; the npm package ships both", () => {
     const market = JSON.parse(read(join(ROOT, ".claude-plugin", "marketplace.json"))) as { plugins: Record<string, unknown>[] };
-    const plugin = JSON.parse(read(join(ROOT, ".claude-plugin", "plugin.json"))) as Record<string, unknown>;
-    expect(market.plugins[0]?.source).toBe("./");
+    const plugin = JSON.parse(read(join(PLUGIN_DIR, ".claude-plugin", "plugin.json"))) as Record<string, unknown>;
+    expect(market.plugins[0]?.source).toBe("./plugin");
     // No component path in either manifest: Claude Code scans its default folders, skills/ and agents/ (with subfolders).
     for (const key of ["skills", "agents", "commands"]) expect([key, key in plugin, key in (market.plugins[0] ?? {})]).toEqual([key, false, false]);
-    const skillsHere = readdirSync(join(ROOT, "skills")).filter((n) => existsSync(join(ROOT, "skills", n, "SKILL.md")));
-    const agentsHere = readdirSync(join(ROOT, "agents"), { recursive: true }).map(String);
+    const skillsHere = readdirSync(join(PLUGIN_DIR, "skills")).filter((n) => existsSync(join(PLUGIN_DIR, "skills", n, "SKILL.md")));
+    const agentsHere = readdirSync(join(PLUGIN_DIR, "agents"), { recursive: true }).map(String);
     for (const name of NAMES) {
       const entries = [skillsHere.includes(name) ? "skill" : "", agentsHere.includes(`${name}.md`) ? "subagent" : ""].filter(Boolean);
       expect([name, entries]).toEqual([name, ["subagent"]]);
     }
     expect(agentsHere.sort()).toEqual(NAMES.map((n) => `${n}.md`));
     const pkg = JSON.parse(read(join(ROOT, "package.json"))) as { files: string[] };
-    expect(pkg.files).toContain("agents");
-    expect(pkg.files).toContain("skills");
+    expect(pkg.files).toContain("plugin/agents");
+    expect(pkg.files).toContain("plugin/skills");
   });
 });
 
@@ -189,7 +191,7 @@ beforeEach(() => {
   mkdirSync(cwd, { recursive: true });
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
-const shipped = (name: string) => read(join(ROOT, "agents", `${name}.md`));
+const shipped = (name: string) => read(join(PLUGIN_DIR, "agents", `${name}.md`));
 
 /**
  * Review of #326: the CLI and `sap-ui-automation test` do not follow the MCP server's settings. They take SAP_WRITE
@@ -552,9 +554,9 @@ describe("setup", () => {
     expect(i.lines.every((l) => l.startsWith("✗ Claude Code subagent ") && l.includes("could not be written"))).toBe(true);
   });
 
-  test("a package without agents/ says so, as install --skills does without skills", () => {
+  test("a package without plugin/agents/ says so, as install --skills does without skills", () => {
     const r = installAgents({ cwd, home, env: {}, root: tmp });
-    expect(r.lines).toEqual([`✗ Claude Code subagents: none found in ${join(tmp, "agents")}.`]);
+    expect(r.lines).toEqual([`✗ Claude Code subagents: none found in ${join(tmp, "plugin", "agents")}.`]);
     expect(r.states).toEqual({});
   });
 

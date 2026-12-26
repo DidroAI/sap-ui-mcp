@@ -95,8 +95,9 @@ in `surfacesFromEnv`.
 | `src/server.ts`, `src/stdio.ts`, `src/http.ts`, `src/surfaces.ts`, `src/ledger.ts` | the MCP tools, stdio and local Streamable HTTP transports, which surfaces run on this machine, and the action ledger |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
-| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
-| `agents/` | the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`: Claude Code subagents (the planner's with a tool list); setup makes each a skill for the other agents |
+| `plugin/` | the Claude Code plugin, listed by `.claude-plugin/marketplace.json`: its manifest, `.mcp.json`, and the skills and test agents that setup and the npm package ship too. A plugin install copies only this folder, so keep a `package.json` out of it |
+| `plugin/skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
+| `plugin/agents/` | the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`: Claude Code subagents (the planner's with a tool list); setup makes each a skill for the other agents |
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 
@@ -405,7 +406,7 @@ environment `npm`. A maintainer can check it with
 
 1. Set the version in `package.json`, `server.json` (three places: top-level
    `version`, npm package `version`, and OCI `identifier` tag),
-   `mcpb/manifest.json`, `.claude-plugin/plugin.json`, and `SERVER_VERSION`
+   `mcpb/manifest.json`, `plugin/.claude-plugin/plugin.json`, and `SERVER_VERSION`
    (`src/server.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
    they agree. Move the "Unreleased" changelog entries under it.
 2. Merge that to `main`, then tag it there: `git tag v0.2.0 && git push origin v0.2.0`.

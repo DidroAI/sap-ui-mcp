@@ -141,7 +141,7 @@ describe("SAP-95: pnpm dlx and bunx write a command that is still there afterwar
 
 // Found on fresh machines (setup 0.7.1, 2026-12-12): Windows PowerShell blocks npx; the docs say npx.cmd there.
 describe("SAP-91: Windows PowerShell blocks npx", () => {
-  const docs = ["README.md", "docs/getting-started/installation.md", "docs/getting-started/setup-prompt.md", "docs/agent-setup.md", "skills/sap-ui-automation-setup/SKILL.md", "docs/faq.md"];
+  const docs = ["README.md", "docs/getting-started/installation.md", "docs/getting-started/setup-prompt.md", "docs/agent-setup.md", "plugin/skills/sap-ui-automation-setup/SKILL.md", "docs/faq.md"];
   const repo = join(import.meta.dir, "../..");
   test("each page that gives the setup command says npx.cmd for PowerShell", () => {
     for (const p of docs) expect([p, read(join(repo, p)).includes("npx.cmd -y sap-ui-automation")]).toEqual([p, true]);

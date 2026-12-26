@@ -4,8 +4,9 @@ name: install-smoke
 # Linux, macOS and Windows runners: npx -y sap-ui-automation (and bunx, pnpm dlx), --version,
 # doctor, setup, an MCP stdio handshake, serve --http and the browser start. Then every other
 # package a release publishes, each with an MCP handshake: the Claude Desktop bundle (.mcpb) on
-# the three, the Docker image on Linux; and the Claude Code plugin by its manifest
-# (claude plugin validate). No SAP system, no secret. The checks are in scripts/install-smoke.mjs.
+# the three, the Docker image on Linux; and the Claude Code plugin, validated and installed from a
+# git copy of its marketplace (only its folder, no packages). No SAP system, no secret. The checks
+# are in scripts/install-smoke.mjs.
 #
 # - After each release (the Release workflow ended green): the version it published, from npm.
 # - Every Monday: the latest version on npm.
@@ -46,7 +47,7 @@ on:
       - scripts/build-mcpb.mjs
       - scripts/check-packed-workflow.mjs
       - .claude-plugin/**
-      - .mcp.json
+      - plugin/**
       - docs/getting-started/installation.md
 
 permissions:
@@ -150,7 +151,7 @@ jobs:
       run:
         shell: bash
     steps:
-      # The check script and the Claude Code plugin's files (users install the plugin from main):
+      # The check script and the Claude Code plugin's marketplace and folder (users install the plugin from main):
       # the package comes from npm, or packed from the branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,8 +159,7 @@ jobs:
           sparse-checkout: |
             /scripts/install-smoke.mjs
             /.claude-plugin/
-            /.mcp.json
-            /skills/
+            /plugin/
           sparse-checkout-cone-mode: false
       # Node.js 22, the oldest the docs name.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

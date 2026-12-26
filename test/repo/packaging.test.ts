@@ -6,13 +6,14 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { allowedOrigins } from "../../src/browser/classify.js";
 import { browserMode } from "../../src/browser/launch.js";
+import { shippedAgents, shippedSkills } from "../../src/cli/skills.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { createServer } from "../../src/server.js";
@@ -55,7 +56,8 @@ describe("Claude Desktop extension manifest", () => {
     const { SDK_VERSION } = await import("../../src/sdk/session.js");
     expect(SERVER_VERSION).toBe(pkg.version);
     expect(SDK_VERSION).toBe(pkg.version);
-    const plugin = JSON.parse(readFileSync(join(import.meta.dir, "../..", ".claude-plugin", "plugin.json"), "utf8"));
+    // The plugin's version: a new one is what makes /plugin update fetch it.
+    const plugin = JSON.parse(readFileSync(join(import.meta.dir, "../..", "plugin", ".claude-plugin", "plugin.json"), "utf8"));
     expect(plugin.version).toBe(pkg.version);
   });
 
@@ -134,14 +136,37 @@ describe("Claude Desktop extension manifest", () => {
   });
 });
 
-// SAP-231, SAP-36: install-smoke runs `claude plugin validate` on these files; this checks what the validator does not.
-describe("the Claude Code plugin (.claude-plugin/, .mcp.json, skills/)", () => {
-  const plugin = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf8"));
-  const market = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8"));
-  const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
+// SAP-231, SAP-36: install-smoke validates and installs the plugin with Claude Code; this checks what it does not.
+describe("the Claude Code plugin (plugin/, listed in .claude-plugin/marketplace.json)", () => {
+  const dir = join(root, "plugin");
+  const json = (...p: string[]) => JSON.parse(readFileSync(join(...p), "utf8"));
+  const market = json(root, ".claude-plugin", "marketplace.json");
+
+  test("the marketplace's plugin is plugin/, which holds only what the plugin uses: no package.json, so an install adds no node_modules (SAP-36)", () => {
+    // Claude Code copies the plugin's folder at install, and installs the packages of a package.json it finds there
+    // (the repository root's: 109 MB of node_modules the plugin never used; without bun, a warning instead).
+    expect(market.plugins).toEqual([expect.objectContaining({ name: pkg.name, source: "./plugin" })]);
+    expect(readdirSync(dir).sort()).toEqual([".claude-plugin", ".mcp.json", "agents", "skills"]);
+    expect(readdirSync(join(dir, ".claude-plugin"))).toEqual(["plugin.json"]);
+    // The repository root is the marketplace only, not a plugin too.
+    expect(readdirSync(join(root, ".claude-plugin"))).toEqual(["marketplace.json"]);
+    // No link: a Windows clone (core.symlinks off) makes each a small text file, and the plugin would lose what it links to.
+    const links = readdirSync(dir, { recursive: true }).map(String).filter((p) => lstatSync(join(dir, p)).isSymbolicLink());
+    expect(links).toEqual([]);
+  });
+
+  test("the npm package ships the plugin's skills and test agents, which setup and install --skills copy", () => {
+    expect(pkg.files).toContain("plugin/skills");
+    expect(pkg.files).toContain("plugin/agents");
+    expect(pkg.files).not.toContain("skills");
+    expect(pkg.files).not.toContain("agents");
+    expect(shippedSkills().map((s) => s.dir)).toEqual(readdirSync(join(dir, "skills")).sort().map((n) => join(dir, "skills", n)));
+    expect(shippedAgents().map((a) => a.path)).toEqual(readdirSync(join(dir, "agents")).sort().map((f) => join(dir, "agents", f)));
+  });
 
   test("it starts the server as setup writes it: npx from the cache first (--prefer-offline), SAP_WRITE from the environment", async () => {
     const { launchCommand } = await import("../../src/cli/setup.js");
+    const mcp = json(dir, ".mcp.json");
     const entry = mcp.mcpServers[pkg.name];
     expect([entry.command, ...entry.args]).toEqual(launchCommand("/home/u/.npm/_npx/abc/node_modules/sap-ui-automation/dist/cli.js", "linux", false, "/usr/bin/node"));
     expect(entry.args).toContain("--prefer-offline");
@@ -156,12 +181,11 @@ describe("the Claude Code plugin (.claude-plugin/, .mcp.json, skills/)", () => {
     expect(plugin).toContain("It runs the copy npx keeps, and `/plugin update` does not change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it.");
   });
 
-  test("the marketplace lists this folder as the plugin, under the package's name, with every shipped skill", () => {
-    expect(plugin.name).toBe(pkg.name);
-    expect(market.plugins).toEqual([expect.objectContaining({ name: pkg.name, source: "./" })]);
-    const skills = readdirSync(join(root, "skills")).filter((d) => existsSync(join(root, "skills", d, "SKILL.md")));
+  test("the plugin has the package's name, and every skill in it is named as its folder", () => {
+    expect(json(dir, ".claude-plugin", "plugin.json").name).toBe(pkg.name);
+    const skills = readdirSync(join(dir, "skills")).filter((d) => existsSync(join(dir, "skills", d, "SKILL.md")));
     expect(skills.length).toBeGreaterThanOrEqual(4);
-    for (const s of skills) expect(readFileSync(join(root, "skills", s, "SKILL.md"), "utf8")).toMatch(new RegExp(`^---\\r?\\nname: ${s}\\r?\\n`));
+    for (const s of skills) expect(readFileSync(join(dir, "skills", s, "SKILL.md"), "utf8")).toMatch(new RegExp(`^---\\r?\\nname: ${s}\\r?\\n`));
   });
 });
 

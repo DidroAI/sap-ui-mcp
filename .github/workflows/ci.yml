@@ -105,7 +105,7 @@ jobs:
           # shellcheck disable=SC2016
           node -e '
             const files = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files.map((f) => f.path);
-            const allowed = /^(dist\/|skills\/|agents\/|extension\/|native-host\/|docs\/.+\.md$|README\.md$|CHANGELOG\.md$|LICENSE$|package\.json$)/;
+            const allowed = /^(dist\/|plugin\/(skills|agents)\/|extension\/|native-host\/|docs\/.+\.md$|README\.md$|CHANGELOG\.md$|LICENSE$|package\.json$)/;
             // Never shipped, wherever they sit: VitePress config and
             // cache, source maps, env files, recorded tests and screen captures (they hold business data).
             const forbidden = [
@@ -123,7 +123,8 @@ jobs:
               "dist/index.js",
               "dist/runner/index.js",
               "dist/sapgui/ps/host.ps1",
-              "agents/sap-ui-test-planner.md",
+              "plugin/agents/sap-ui-test-planner.md",
+              "plugin/skills/sap-ui-automation/SKILL.md",
               "docs/getting-started/installation.md",
               "LICENSE",
               "README.md",
