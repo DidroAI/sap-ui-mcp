@@ -253,9 +253,9 @@ Presses a button.
   tree's `value` that names one node selects it; a click on a cell of a
   classic list is a press there; on a value help, `wnd[N]/tbar[0]/btn[12]` is
   its Cancel.
-- On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
-  (the x in its title); `press` on the status bar opens the message's long
-  text.
+- On Web GUI, `press` (or `click`) on `wnd[N]/close` closes a popup that has
+  no button (the x in its title), judged as F12 there; `press` on the status
+  bar opens the message's long text.
 
 ### key
 

@@ -536,10 +536,27 @@ describe("assess: popups", () => {
     // The x of a popup behind another one: the reader clicks the x of the one in front, so it is judged by its words, as before.
     const behind = [...X_POPUP.split("\n"), 'WINDOW wnd[2]  "Exit Order Processing"', "wnd[2]/usr/btnSPOP-OPTION1  button  Yes", "wnd[2]/usr/btnSPOP-OPTION2  button  No"].join("\n");
     expect(runs({ do: "press", id: "wnd[1]/close" }, behind)).toBe(false);
-    // A click or a double-click on it is not the reader's x: judged as before.
+    // A double-click is F2 to SAP, and a select no click of the x: judged as before.
     expect(runs({ do: "dblclick", id: "wnd[1]/close" }, X_POPUP)).toBe(false);
+    expect(runs({ do: "select", id: "wnd[1]/close" }, X_POPUP)).toBe(false);
     // On the main window there is no such x.
     expect(runs({ do: "press", id: "wnd[0]/close" }, EDIT)).toBe(false);
+  });
+  // After 0.9.1 (SAP-24, M5 D8): a click on the x, which the reader runs as its press as for any button, was still judged
+  // by the words of the line the server writes for it ("Close (the x in the title of this window: ...)").
+  test("a click on that x is its press: judged as F12 there, it runs with writes off; every other close with more words stays refused", () => {
+    for (const id of ["wnd[1]/close", "close"]) expect(runs({ do: "click", id }, X_POPUP)).toBe(true);
+    expect(reason({ do: "click", id: "wnd[1]/close" }, X_POPUP)).not.toContain("with another word");
+    for (const id of ["wnd[0]/close", "wnd[2]/close"]) expect(runs({ do: "click", id }, X_POPUP)).toBe(false);
+    const behind = [...X_POPUP.split("\n"), 'WINDOW wnd[2]  "Exit Order Processing"', "wnd[2]/usr/btnSPOP-OPTION1  button  Yes", "wnd[2]/usr/btnSPOP-OPTION2  button  No"].join("\n");
+    expect(runs({ do: "click", id: "wnd[1]/close" }, behind)).toBe(false);
+    // The same words on a button of the popup, pressed or clicked: refused as before.
+    const own = [...EDIT.split("\n"), 'WINDOW wnd[1]  "Periods"', "wnd[1]/usr/btnCLOSE  button  Close  (the x in the title of this window: it has no other button)"].join("\n");
+    for (const verb of ["press", "click"]) expect(runs({ do: verb, id: "wnd[1]/usr/btnCLOSE" }, own)).toBe(false);
+    for (const text of ["Close Period", "Close Posting Period"]) {
+      const period = [...EDIT.split("\n"), 'WINDOW wnd[1]  "Periods"', `wnd[1]/usr/btnCLOSE  button  ${text}`].join("\n");
+      for (const verb of ["press", "click"]) expect(runs({ do: verb, id: "wnd[1]/usr/btnCLOSE" }, period)).toBe(false);
+    }
   });
   // PR #358 review: the x of a window that is not in front, or of no window, fits the listed x only by its tail; the
   // reader would close the popup in front and answer with the id written. Not that x: judged as before, refused.

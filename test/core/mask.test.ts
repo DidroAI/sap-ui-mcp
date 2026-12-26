@@ -383,6 +383,27 @@ describe("table columns that share a title (defect A)", () => {
     expect(v.text("= cntlG/shell  grid  9 rows; selected columns: NETWR; NETWR totalled; columns as before\n~   row 1: 4712 | 6,00")).toContain(`row 1: ${MASKED} | 6,00`);
   });
 
+  test("a row whose first cell is empty (a total row, an order with no reference): only the listed column's cells go (0.9.1 check, F7)", () => {
+    // SAP GUI and Web GUI write an empty first cell as nothing before its " | ": "row 35 (total):  |  | 59 | ...". The
+    // space before it was taken for a mark of the row, the cells were one short of the columns, and all were masked.
+    const head = "cntlG/shell  grid  3 rows; KWMENG totalled, NETWR totalled; columns: BSTKD=Customer Reference | VBELN=Order | KWMENG=Quantity | NETWR=Net value | WAERK=Currency";
+    const k = m("NETWR");
+    const out = k.text(`${head}\n  row 0:  | 4711 | 2 | 5,00 | EUR\n  row 1 (total):  |  | 2 | 5,00 | EUR`);
+    expect(out).toContain(`row 0:  | 4711 | 2 | ${MASKED} | EUR`);
+    expect(out).toContain(`row 1 (total):  |  | 2 | ${MASKED} | EUR`);
+    // The live case: a diff that drops the total row, under the grid's line with its columns again.
+    const diff = k.text(`~ ${head.replace("; KWMENG totalled, NETWR totalled", "")}\n-   row 1 (total):  |  | 59 | 82.352,20 | EUR`);
+    expect(diff).toContain(`-   row 1 (total):  |  | 59 | ${MASKED} | EUR`);
+    // Never less: the value hidden is learned (gone elsewhere too); an empty first column listed shows nothing to hide;
+    // a row whose cells do not fit the columns still loses every value.
+    expect(k.text("Net value 82.352,20 EUR")).toBe(`Net value ${MASKED} EUR`);
+    expect(m("BSTKD").text(`${head}\n  row 0:  | 4711 | 2 | 5,00 | EUR\n  row 1: 9900 | 4712 | 3 | 6,00 | EUR`)).toContain(`row 0:  | 4711 | 2 | 5,00 | EUR\n  row 1: ${MASKED} | 4712 |`);
+    const unfit = k.text(`${head}\n  row 2:  | a | b | 4712 | 2 | 7,00 | EUR`);
+    expect(unfit).not.toMatch(/4712|7,00/);
+    // A row with marks before its cells keeps them out of the cells, as before.
+    expect(k.text(`${head}\n  row 3: [x] 9900 | 4713 | 4 | 8,00 | EUR`)).toContain(`row 3: [x] 9900 | 4713 | 4 | ${MASKED} | EUR`);
+  });
+
   test("DIAG's and Fiori's lines still say their columns after ' columns: ' (no '; ' before it)", () => {
     expect(m("VBAP-ARKTX").text("tblSAPMV45ATC  table  rows 1 (1 with data on show), 2 columns: Item VBAP-POSNR | Text VBAP-ARKTX\n  row 0 r8: Item=10; Text=[Pump one]")).not.toContain("Pump one");
   });

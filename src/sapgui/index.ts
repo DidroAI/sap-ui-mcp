@@ -27,7 +27,7 @@ import { type Action, ActionError, type AssessOptions, type Assessment, type Doc
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { ValueHelpTrail } from "../core/value-help.js";
-import { assess, buttonOfKey, kindRefusal, pressMeant, screenButtonOfToolbar, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
+import { assess, buttonOfKey, kindRefusal, pressMeant, refusedToolbarPress, SAPGUI_REFUSED, screenButtonOfToolbar, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
 import type { Risk } from "../core/types.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
@@ -385,7 +385,7 @@ function explain(e: unknown): Error {
       // (field test WE02, after a tab select). Not a refusal, but the step itself may have changed the screen (a press
       // that posts, the second COM call of a grid or a cell): looked at before it is sent again (host.ts timeoutText).
       if (/disconnected from its clients/i.test(e.message)) return new ActionError("SAP GUI lost the control when the screen changed, and the step may have reached SAP: look (sap_look) before you send it again.");
-      return new ActionError(`SAP GUI refused: ${e.message}`);
+      return new ActionError(`${SAPGUI_REFUSED} ${e.message}`);
   }
 }
 
@@ -1601,7 +1601,10 @@ class SapguiDriver implements Driver {
         this.treeFrom = {};
         // The button the guard judged: by its id, or by its text when the agent wrote that (assess.ts toolbarButton).
         const button = toolbarButton(target, action.button)?.id ?? action.button;
-        const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
+        // A button the control was not read with, which SAP GUI refuses with no word: said with the buttons there are.
+        const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button, ...(entry ? { menu: entry } : {}) }, timeoutMs).catch((e: unknown) => {
+          throw refusedToolbarPress(e, screen, target, String(button).trim(), id) ?? e;
+        });
         if (r?.menu)
           return r.menu.length
             ? `${button} in ${id} is a menu: ${r.menu.map(([, t]) => t).join(", ")}. Choose one with "value", e.g. {"do":"toolbar","id":"${id}","button":"${button}","value":"${r.menu[0]?.[1]}"}.`

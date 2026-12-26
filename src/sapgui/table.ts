@@ -106,7 +106,13 @@ export function gridColumn(grid: Control, col: unknown): string {
   if (byId) return byId;
   const i = g.titles.findIndex((t) => norm(t) === norm(want));
   if (want && i >= 0) return g.cols[i] as string;
-  throw new ActionError(`${grid.id} has no column "${want}". Give "col" as a column id: ${g.cols.map((c, j) => `${c}=${g.titles[j] ?? ""}`).join(" | ")}`);
+  throw new ActionError(`${grid.id} has no column "${want}". Give "col" as a column id: ${gridColumnList(grid)}`);
+}
+
+/** An ALV grid's columns as the answers name them: "id=title", one after the other. */
+export function gridColumnList(grid: Control): string {
+  const g = grid.grid;
+  return g ? g.cols.map((c, j) => `${c}=${g.titles[j] ?? ""}`).join(" | ") : "";
 }
 
 /** Keys SAP GUI scripting has no virtual key for, and what each does here instead. */
