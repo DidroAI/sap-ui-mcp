@@ -555,6 +555,44 @@ describe("help: SAP GUI's Performance Assistant outside the session", () => {
     expect(r.text).toBe(`F1 on ${NAME} showed no help window in this session.`);
   });
 
+  // Its x raises the window's close event, which the ABAP program that owns it handles: of the Performance Assistant
+  // that is SAP's help, of any other window the application's own code (a custom POH's, another session's), outside the
+  // guard. Such a window is named and left open, whatever step opened it.
+  test("a new window outside that is not the Performance Assistant: named and left open, never closed", async () => {
+    const other = { id: "77", title: "Display Document" };
+    const LEFT = 'SAP GUI opened "Display Document" outside this session meanwhile, which SAP GUI scripting cannot read: not the Performance Assistant, so left open.';
+    const s = outside(MAIN, other);
+    const r = await fieldHelp(s.io, "ctxtVBAK-AUART");
+    expect(s.closed).toEqual([]);
+    expect(s.open).toEqual([other]);
+    expect(r).toEqual({ closed: true, keep: false, text: `F1 on ${NAME} showed no help window in this session. ${LEFT}` });
+    // With the Performance Assistant, which comes later: waited for, and it alone is closed.
+    const t = outside(MAIN, PA, [], { late: 2 });
+    const step = t.io.step;
+    t.io.step = async (st) => {
+      const stopped = await step(st);
+      if (st.do === "key") t.open.push(other);
+      return stopped;
+    };
+    const u = await fieldHelp(t.io, "ctxtVBAK-AUART");
+    expect(t.closed).toEqual([PA.id]);
+    expect(t.open).toEqual([other]);
+    expect(u.text).toBe(`F1 on ${NAME} showed its help in SAP GUI's "Performance Assistant", a window outside this session that SAP GUI scripting cannot read (closed again). ${WHAT} ${LEFT}`);
+    // With the person's Performance Assistant, open before: neither is closed.
+    const v = outside(MAIN, other, [PA]);
+    const w = await fieldHelp(v.io, "ctxtVBAK-AUART");
+    expect(v.closed).toEqual([]);
+    expect(w.text).toBe(
+      `F1 on ${NAME} showed no help window in this session. SAP GUI shows "Performance Assistant" outside it, which SAP GUI scripting cannot read: F1 help goes there while Help > Settings > F1 Help is "in Performance Assistant". ${WHAT} ${LEFT}`,
+    );
+    // The documentation button the same: a report's own window is not the help's to close.
+    const REPORT = lines("TRANSACTION ZREP  PROGRAM ZREP  SCREEN 1000  SYSTEM ABA (800)", 'WINDOW wnd[0]  "Own Report"', "wnd[0]/tbar[1]/btn[25]  button  Program Documentation");
+    const x = outside(REPORT, { id: "78", title: "" });
+    const y = await screenHelp(x.io);
+    expect(x.closed).toEqual([]);
+    expect(y.text).toBe("The documentation button of ZREP opened nothing in this session. SAP GUI opened a window with no title outside this session meanwhile, which SAP GUI scripting cannot read: not the Performance Assistant, so left open.");
+  });
+
   test("F1 refused or not sent: no window outside is looked for or closed", async () => {
     const s = outside(MAIN, PA);
     const step = s.io.step;

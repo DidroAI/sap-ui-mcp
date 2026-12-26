@@ -892,9 +892,9 @@ class SapguiDriver implements Driver {
   }
 
   /**
-   * Closes one of those (WM_SYSCOMMAND SC_CLOSE, a person's click on its x): the host closes only a visible amodal
-   * window of SAP GUI's in this session's process (Op-CloseOutside). True once it is no longer shown; SAP GUI hides it a
-   * moment after, and shows it again at the next F1.
+   * Closes the Performance Assistant (WM_SYSCOMMAND SC_CLOSE, a person's click on its x): the host closes only a visible
+   * amodal window of SAP GUI's with its title in this session's process (Op-CloseOutside). True once it is no longer
+   * shown; SAP GUI hides it a moment after, and shows it again at the next F1.
    */
   async closeOutside(id: string): Promise<boolean> {
     const r = await this.ask<{ closed?: boolean }>("closeOutside", { handle: id }).catch(() => undefined);

@@ -983,8 +983,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // SAP GUI sends a key to the session's active window, which need not be the one in front (an amodal window).
       ...(driver.activeWindow ? { front: driver.activeWindow.bind(driver) } : {}),
       // SAP GUI's windows outside the session (the Performance Assistant): the help names the one its step opened, and
-      // closes it again as a person's x does. Not an SAP step: SAP's help window, which writes nothing, gets the x's own
-      // Windows message (WM_SYSCOMMAND SC_CLOSE), and SAP GUI hides it.
+      // closes it again with its x's Windows message (WM_SYSCOMMAND SC_CLOSE), not a step through the guard. The x
+      // raises the window's close event in the ABAP program that owns it: of the Performance Assistant SAP's help, which
+      // writes nothing and hides it. Only a window with its title is closed (core/help.ts, and the host checks it too);
+      // any other, whose program is the application's, is named and left open.
       ...(driver.outsideWindows ? { outside: driver.outsideWindows.bind(driver) } : {}),
       ...(driver.closeOutside ? { closeOutside: driver.closeOutside.bind(driver) } : {}),
     };

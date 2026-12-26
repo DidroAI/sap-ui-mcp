@@ -326,7 +326,10 @@ export interface Driver {
    * goes with SAP's default setting): an id for each, and its title. A read of Windows' own, nothing sent to SAP.
    */
   outsideWindows?(): Promise<{ id: string; title: string }[]>;
-  /** SAP GUI: closes one of those by its id, as a person's click on its x; true when it is gone. Help only (core/help.ts). */
+  /**
+   * SAP GUI: closes the Performance Assistant by its id, as a person's click on its x; true when it is gone. Any other
+   * window is refused. Help only (core/help.ts).
+   */
   closeOutside?(id: string): Promise<boolean>;
   /**
    * The user's number and date notation from the user's settings, where the

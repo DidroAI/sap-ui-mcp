@@ -98,6 +98,8 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
   const close = api.slice(at, api.indexOf("\n  }\n", at));
   const opAt = lib.indexOf("function Op-CloseOutside(");
   const op = lib.slice(opAt, lib.indexOf("\n}\n", opAt));
+  // The help's own test of the title (src/core/help.ts ASSISTANT), which the host repeats.
+  const assistant = /^const ASSISTANT = \/(.+)\/i;$/m.exec(readFileSync(join(import.meta.dir, "../../src/core/help.ts"), "utf8"))?.[1];
 
   // The C# runs on Windows only: its text is read here, on every system.
   test("a window is closed as a person's x does: WM_SYSCOMMAND SC_CLOSE posted, never WM_CLOSE", () => {
@@ -107,9 +109,13 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
     expect(api).not.toMatch(/\bSendMessage\(/);
   });
 
-  test("only a visible amodal window of the session's process; one caller, with the session's own windows", () => {
+  // Its x raises the window's close event in the ABAP program that owns it: SAP's help for the Performance Assistant,
+  // the application's own code, outside the guard, for any other amodal window. Only the Performance Assistant's title.
+  test("only a visible amodal window of the session's process with the Performance Assistant's title; one caller, with the session's own windows", () => {
+    expect(assistant).toBeTruthy();
+    expect(api).toContain(`static readonly Regex Assistant = new Regex(@"${assistant}", RegexOptions.IgnoreCase);`);
     const post = close.indexOf("PostMessage(");
-    for (const check of ["handle == 0", "!IsWindowVisible(h)", "Cls(h) != Amodal", "!Pids(mine).Contains(p)"]) {
+    for (const check of ["handle == 0", "!IsWindowVisible(h)", "Cls(h) != Amodal", "!Pids(mine).Contains(p)", "!Assistant.IsMatch(Txt(h))"]) {
       expect(close.indexOf(check)).toBeGreaterThan(0);
       expect(close.indexOf(check)).toBeLessThan(post);
     }
@@ -120,7 +126,7 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
   });
 
   // Windows of the test's own process stand in for SAP GUI's: what Close posts is read back from the window's queue.
-  test.skipIf(!onWindows)("Close posts WM_SYSCOMMAND SC_CLOSE to a visible amodal window of the process, nothing to any other", () => {
+  test.skipIf(!onWindows)("Close posts WM_SYSCOMMAND SC_CLOSE to a visible Performance Assistant of the process, nothing to any other", () => {
     const cs = [
       "using System; using System.Collections.Generic; using System.Runtime.InteropServices;",
       "public static class SapUiTestWindows {",
@@ -134,9 +140,9 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
       '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);',
       "static IntPtr Def(IntPtr h, uint m, IntPtr w, IntPtr l) { return DefWindowProcW(h, m, w, l); }",
       "static readonly Proc proc = new Proc(Def);",
-      "public static long Make(string cls, bool visible) {",
+      "public static long Make(string cls, string title, bool visible) {",
       "var c = new WNDCLASS(); c.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(proc); c.hInstance = GetModuleHandleW(null); c.lpszClassName = cls; RegisterClassW(ref c);",
-      'var h = CreateWindowExW(0x08000080, cls, "Performance Assistant", visible ? 0x90000000 : 0x80000000, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, c.hInstance, IntPtr.Zero);',
+      "var h = CreateWindowExW(0x08000080, cls, title, visible ? 0x90000000 : 0x80000000, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, c.hInstance, IntPtr.Zero);",
       'if (h == IntPtr.Zero) throw new Exception("CreateWindowEx: " + Marshal.GetLastWin32Error()); return h.ToInt64(); }',
       "public static string Posted(long handle) {",
       "var got = new List<string>(); MSG m;",
@@ -148,18 +154,20 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
       ". (Resolve-Path 'src/sapgui/ps/host-lib.ps1')",
       'if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }',
       `Add-Type -TypeDefinition '${cs}'`,
-      "$pa = [SapUiTestWindows]::Make('DialogBox Container Class', $true)",
-      "$hidden = [SapUiTestWindows]::Make('DialogBox Container Class', $false)",
-      "$other = [SapUiTestWindows]::Make('SapUiTestOther', $true)",
+      "$pa = [SapUiTestWindows]::Make('DialogBox Container Class', 'Performance Assistant', $true)",
+      "$hidden = [SapUiTestWindows]::Make('DialogBox Container Class', 'Performance Assistant', $false)",
+      "$other = [SapUiTestWindows]::Make('SapUiTestOther', 'Performance Assistant', $true)",
+      "$doc = [SapUiTestWindows]::Make('DialogBox Container Class', 'Display Document', $true)",
       "$mine = [long[]]@($pa); $out = @()",
-      'foreach ($w in @($hidden, $other)) { $c = [SapUiAmodal]::Close($w, $mine); $out += "$c $([SapUiTestWindows]::Posted($w))" }',
+      'foreach ($w in @($hidden, $other, $doc)) { $c = [SapUiAmodal]::Close($w, $mine); $out += "$c $([SapUiTestWindows]::Posted($w))" }',
       '$c = [SapUiAmodal]::Close($pa, [long[]]@(0)); $out += "$c $([SapUiTestWindows]::Posted($pa))"',
       '$c = [SapUiAmodal]::Close($pa, $mine); $out += "$c $([SapUiTestWindows]::Posted($pa))"',
       "$out -join '|'",
     ].join("; ");
     const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
-    // A hidden one, one of another class, and one outside the session's process: refused, nothing posted.
-    expect(r.stdout.trim()).toBe("False -|False -|False -|True 0112/F060");
+    // A hidden one, one of another class, an amodal one with another title, and one outside the session's process:
+    // refused, nothing posted.
+    expect(r.stdout.trim()).toBe("False -|False -|False -|False -|True 0112/F060");
     expect(r.status).toBe(0);
   }, 60_000);
 });

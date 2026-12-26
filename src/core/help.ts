@@ -44,7 +44,7 @@ export interface HelpSteps {
    * Assistant, where F1 help goes with SAP's default setting).
    */
   outside?(): Promise<OutsideWindow[]>;
-  /** Closes one of them, as a person's click on its x: true when it is gone. */
+  /** Closes the Performance Assistant, as a person's click on its x: true when it is gone. Refuses any other window. */
   closeOutside?(id: string): Promise<boolean>;
 }
 
@@ -376,7 +376,12 @@ const notClosed = (w: HelpWindow, why: string) => `NOT CLOSED: ${windowName(w)} 
 /** A step that may have reached SAP and opened nothing yet: what it opens may still come. */
 const mayOpen = (what: string, why: string) => `${what} did not finish: ${why}. A window may still open: look at the screen before anything else.`;
 
-/** The Performance Assistant's title (SAP keeps the English name in its other languages). */
+/**
+ * The Performance Assistant's title (SAP keeps the English name in its other languages): the one window outside the
+ * session the help closes. Its x raises the window's close event, which the ABAP program that owns it handles: of the
+ * Performance Assistant that is SAP's help, which writes nothing; of any other window, the application's code, outside
+ * the guard. The host checks the title too (ps/host-lib.ps1 SapUiAmodal.Close).
+ */
 const ASSISTANT = /\bperformance[ -]?assist(?:ant|ent)\b/i;
 /** Polls for a window outside the session after the step: SAP GUI draws it a moment after the step's roundtrip. */
 const OUTSIDE_POLLS = 4;
@@ -394,36 +399,48 @@ const OUTSIDE_WHAT = {
 /** SAP GUI's windows outside the session now, undefined where the surface has none or they cannot be read. */
 const outsideNow = (io: HelpSteps) => io.outside?.().catch(() => undefined) ?? Promise.resolve(undefined);
 
+/** What SAP GUI shows outside the session after a help step; `left`: new windows there that are not the help's. */
+type Outside = ({ opened: OutsideWindow; closed: boolean } | { there: OutsideWindow } | {}) & { left: OutsideWindow[] };
+
 /**
  * Where a step that opened no window in the session showed SAP's help: in a window of SAP GUI's outside it (the
  * Performance Assistant). One that came after the step is the help's own and is closed again (closeOutside, a person's
- * x); one open before it (the person's, which SAP GUI shows the help in again) is named and left as it is. Undefined
- * when nothing outside tells: no such window, or a surface without windows outside (`before` undefined).
+ * x); one open before it (the person's, which SAP GUI shows the help in again) is named and left as it is. Any other
+ * window that came meanwhile (the application's own, or another session's) is named and left open. Undefined when
+ * nothing outside tells: no such window, or a surface without windows outside (`before` undefined).
  */
-async function outsideShown(io: HelpSteps, before: OutsideWindow[] | undefined): Promise<{ opened: OutsideWindow; closed: boolean } | { there: OutsideWindow } | undefined> {
+async function outsideShown(io: HelpSteps, before: OutsideWindow[] | undefined): Promise<Outside | undefined> {
   if (!before) return undefined;
   const had = new Set(before.map((w) => w.id));
+  const help = (w: OutsideWindow) => !had.has(w.id) && ASSISTANT.test(w.title);
   let now = await outsideNow(io);
-  for (let i = 0; now && !now.some((w) => !had.has(w.id)) && i < OUTSIDE_POLLS; i++) {
+  for (let i = 0; now && !now.some(help) && i < OUTSIDE_POLLS; i++) {
     await io.wait(OUTSIDE_POLL_MS);
     now = await outsideNow(io);
   }
-  const fresh = (now ?? []).filter((w) => !had.has(w.id));
-  if (fresh.length) {
+  const left = (now ?? []).filter((w) => !had.has(w.id) && !ASSISTANT.test(w.title));
+  const mine = (now ?? []).filter(help);
+  if (mine.length) {
     let closed = true;
-    for (const w of fresh) if (!(await io.closeOutside?.(w.id).catch(() => false))) closed = false;
-    return { opened: fresh[0] as OutsideWindow, closed };
+    for (const w of mine) if (!(await io.closeOutside?.(w.id).catch(() => false))) closed = false;
+    return { opened: mine[0] as OutsideWindow, closed, left };
   }
   const there = (now ?? before).find((w) => ASSISTANT.test(w.title));
-  return there ? { there } : undefined;
+  return there ? { there, left } : left.length ? { left } : undefined;
 }
 
+/** New windows outside the session that are not the Performance Assistant: named, never closed. */
+const leftOpen = (ws: OutsideWindow[]) =>
+  `SAP GUI opened ${ws.map((w) => (w.title ? `"${w.title}"` : "a window with no title")).join(", ")} outside this session meanwhile, which SAP GUI scripting cannot read: not the Performance Assistant, so left open.`;
+
 /** The answer for a step whose help SAP GUI showed outside the session (outsideShown), after `what` ("F1 on ..."). */
-function outsideText(found: { opened: OutsideWindow; closed: boolean } | { there: OutsideWindow }, what: string, shown: "help" | "text", none: string): string {
+function outsideText(found: Outside, what: string, shown: "help" | "text", none: string): string {
+  const left = found.left.length ? ` ${leftOpen(found.left)}` : "";
   if ("there" in found)
-    return `${none} SAP GUI shows "${found.there.title}" outside it, which SAP GUI scripting cannot read: ${shown === "help" ? "F1 help" : "SAP's help"} goes there while Help > Settings > F1 Help is "in Performance Assistant". ${OUTSIDE_WHAT[shown]}`;
+    return `${none} SAP GUI shows "${found.there.title}" outside it, which SAP GUI scripting cannot read: ${shown === "help" ? "F1 help" : "SAP's help"} goes there while Help > Settings > F1 Help is "in Performance Assistant". ${OUTSIDE_WHAT[shown]}${left}`;
+  if (!("opened" in found)) return `${none}${left}`;
   const state = found.closed ? "closed again" : "still open on the user's screen: it did not close";
-  return `${what} showed its ${shown} in SAP GUI's "${found.opened.title}", a window outside this session that SAP GUI scripting cannot read (${state}). ${OUTSIDE_WHAT[shown]}`;
+  return `${what} showed its ${shown} in SAP GUI's "${found.opened.title}", a window outside this session that SAP GUI scripting cannot read (${state}). ${OUTSIDE_WHAT[shown]}${left}`;
 }
 
 /** A field's F1 help: the help window's text and its technical information, every window it opened closed again. */
