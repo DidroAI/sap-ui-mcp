@@ -193,8 +193,20 @@ Draft) replayed up to Edit and stopped there, PREPARED; an agent's action
 while the person was typing was not sent. One value the page put into a
 field became a step
 ([What was checked](../concepts/recording.md#fiori-2026-12-21-to-2026-12-24)).
-Not yet run live: the replay in a new session, a Save done by hand and
-`--verify` after it.
+
+Checked live on 2026-12-26 on S/4HANA, build `e7104298`
+([Fiori, 2026-12-26](../concepts/recording.md#fiori-2026-12-26)):
+recordings made in the app and from its tile passed in a new session,
+with their checks; a value listed in `SAP_MASK_FIELDS` was in no file,
+answer or ledger line; a Save by hand was recorded as a write, and the
+replay with writes off stopped PREPARED at its first step, the list's
+Create, since in a draft app every draft step counts as a write. Not
+recorded yet, so a replay passes without that step: a section picked in a
+V2 object page's anchor bar, and a date picked from a calendar. Recorded in
+a form a replay fails on, with nothing sent: a grid table's row action and
+a suggestion picked in a filter. Click the next control only once the page
+has loaded: a tile pressed while the launchpad page still loads is not
+recorded as the app's open.
 
 ## In SAP GUI for Windows
 
