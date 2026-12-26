@@ -43,6 +43,29 @@ function nav(id: string, pageIds: string[], current: number, previous?: number) 
 const button = (id: string, text: string, parent: FakeControl, o: { tooltip?: string; handlers?: string[] } = {}) =>
   new FakeControl({ type: "sap.m.Button", id, isA: ["sap.m.Button"], parent, props: { text, enabled: true }, handlers: { press: o.handlers ?? ["onPress"] }, ...(o.tooltip ? { tooltip: o.tooltip } : {}) });
 
+// Fiori elements views of two apps (ids of the live ones' shape, 0.9.1 check): the monitor app the launchpad keeps,
+// and Manage Product Master Data on show.
+const MONITOR = "ui.s2p.mm.poitem.monitors1::sap.suite.ui.generic.template.AnalyticalListPage.view.AnalyticalListPage::C_PurchaseOrderItemMoniResults";
+const PRODUCTS = "mdm.cmd.product.maintain::sap.suite.ui.generic.template.ListReport.view.ListReport::C_Product";
+
+/** An app's component: the parent of its root view, no control (not in the registry, nothing drawn). */
+const component = (id: string, type: string) => ({ getId: () => id, getParent: () => null, getMetadata: () => ({ getName: () => type }), isA: (t: string) => t === type }) as unknown as FakeControl;
+
+/**
+ * The live case of SAP-220 (0.9.1 check, F1): each app's smart filter bar, its filters made by the bar. `owned`: the
+ * views have owners (installPage's owners) and no component as their parent; else the components are their parents.
+ */
+function monitorKept(o: { owned: boolean }) {
+  const parentOf = (app: string) => (o.owned ? {} : { parent: component(`application-${app}-component---template::root`, "sap.suite.ui.generic.template.lib.TemplateComponent") });
+  const view = hide(new FakeControl({ type: "sap.ui.core.mvc.XMLView", id: MONITOR, ...parentOf("PurchaseOrderItem-monitorPurDocItems") }));
+  const bar = hide(new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: `${MONITOR}--template::SmartFilterBar`, isA: ["sap.ui.comp.filterbar.FilterBar"], parent: view }));
+  const field = hide(new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: `${MONITOR}--template::SmartFilterBar-filterItemControl_BASIC-Supplier`, isA: ["sap.m.InputBase", "sap.m.MultiInput"], parent: bar, props: { value: "", editable: true } }));
+  const ownView = new FakeControl({ type: "sap.ui.core.mvc.XMLView", id: PRODUCTS, ...parentOf("Material-manage") });
+  const ownBar = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: `${PRODUCTS}--listReportFilter`, isA: ["sap.ui.comp.filterbar.FilterBar"], parent: ownView });
+  const ownField = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: `${PRODUCTS}--listReportFilter-filterItemControl_BASIC-ProductForEdit`, isA: ["sap.m.InputBase", "sap.m.MultiInput"], parent: ownBar, props: { value: "", editable: true } });
+  return { controls: [view, bar, field, ownView, ownBar, ownField], field, ownField, view, ownView, bar, ownBar };
+}
+
 // field-test-rel084 (Sonnet, EX-A-fiori-tech-kpi-reports): after a row's press opened "Group Details", the agent
 // clicked the list page's "Reports" tab: "Could not click ... (IconTabFilter #REPORT): it is hidden or not ready ...".
 // Its next call, [press backBtn, click #REPORT], worked.
@@ -141,6 +164,29 @@ describe("SAP-220: an action on a control of a page the app keeps behind the one
     expect((ui5Control({ handle: "filterItemControl_BASIC-ProductForEdit", op: "fill", value: "RM15" }) as { why?: string }).why ?? "").not.toContain("belongs to");
   });
 
+  // 0.9.1 check, live (F1): the same set waited 10 s and said "hidden or not ready". The smart filter bar makes its
+  // filters, and Component.getOwnerIdFor gives nothing for them; their parents reach the app's component.
+  test("a kept Fiori elements app's filter that has no owner: its app is found by its parents, at once", () => {
+    const { controls, field, ownField } = monitorKept({ owned: false });
+    installPage(controls, { hash: "#Material-manage&/", owners: {} });
+    const r = ui5Control({ handle: "filterItemControl_BASIC-Supplier", op: "fill", value: "17300001" }) as { status: string; why?: string };
+    expect(r.status).toBe("HIDDEN");
+    expect(r.why).toContain("it belongs to #PurchaseOrderItem-monitorPurDocItems, an app the launchpad keeps in the background; this tab shows #Material-manage");
+    expect(field.props.value).toBe("");
+    // Two-way: the app on show's own filter, whose parents reach its own component, is filled as before.
+    expect(ui5Control({ handle: "filterItemControl_BASIC-ProductForEdit", op: "fill", value: "RM15" }).status).toBe("TARGET");
+    hide(ownField);
+    expect((ui5Control({ handle: "filterItemControl_BASIC-ProductForEdit", op: "fill", value: "RM15" }) as { why?: string }).why ?? "").not.toContain("belongs to");
+  });
+
+  test("the same when only the filter's view has an owner, and no component is among its parents", () => {
+    const { controls } = monitorKept({ owned: true });
+    installPage(controls, { hash: "#Material-manage&/", owners: { [MONITOR]: "application-PurchaseOrderItem-monitorPurDocItems-component", [PRODUCTS]: "application-Material-manage-component" } });
+    const r = ui5Control({ handle: "filterItemControl_BASIC-Supplier", op: "fill", value: "17300001" }) as { status: string; why?: string };
+    expect(r.status).toBe("HIDDEN");
+    expect(r.why).toContain("it belongs to #PurchaseOrderItem-monitorPurDocItems");
+  });
+
   test("two-way: a control of the page on show is acted on as before, also beside a kept page", () => {
     const { controls } = kpiApp();
     const detail = controls[2] as FakeControl;
@@ -175,19 +221,19 @@ describe("SAP-220: an action on a control of a page the app keeps behind the one
 // field-test-rel083 (EX-A-fiori-fs-reset-cleared-items) and field-test-rel084 (EX-A-fiori-tech-intelligent-scenarios):
 // after a scroll the page's header had collapsed; Go and a filter field answered "hidden or not ready ... act on a
 // control it holds". Both next calls were [press expandBtn, the same step], and both ran.
-function collapsedHeader(expanded: boolean) {
-  const page = new FakeControl({ type: "sap.f.DynamicPage", id: "lr--page", isA: ["sap.f.DynamicPage"], methods: { getHeaderExpanded: () => expanded } });
-  const title = new FakeControl({ type: "sap.f.DynamicPageTitle", id: "lr--page-title", isA: ["sap.f.DynamicPageTitle"], parent: page });
-  const expand = button("lr--page-title-expandBtn", "", title, { tooltip: "Expand Header", handlers: ["_onExpandButtonPress"] });
-  const header = new FakeControl({ type: "sap.f.DynamicPageHeader", id: "lr--page-header", isA: ["sap.f.DynamicPageHeader"], parent: page });
-  const bar = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: "lr--listReportFilter", isA: ["sap.ui.comp.filterbar.FilterBar"], parent: header });
-  const go = button("lr--listReportFilter-btnGo", "Go", bar, { handlers: ["_onGo"] });
+function collapsedHeader(expanded: boolean, view = "lr", barName = "listReportFilter") {
+  const page = new FakeControl({ type: "sap.f.DynamicPage", id: `${view}--page`, isA: ["sap.f.DynamicPage"], methods: { getHeaderExpanded: () => expanded } });
+  const title = new FakeControl({ type: "sap.f.DynamicPageTitle", id: `${view}--page-title`, isA: ["sap.f.DynamicPageTitle"], parent: page });
+  const expand = button(`${view}--page-title-expandBtn`, "", title, { tooltip: "Expand Header", handlers: ["_onExpandButtonPress"] });
+  const header = new FakeControl({ type: "sap.f.DynamicPageHeader", id: `${view}--page-header`, isA: ["sap.f.DynamicPageHeader"], parent: page });
+  const bar = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SmartFilterBar", id: `${view}--${barName}`, isA: ["sap.ui.comp.filterbar.FilterBar"], parent: header });
+  const go = button(`${view}--${barName}-btnGo`, "Go", bar, { handlers: ["_onGo"] });
   if (!expanded) {
     hide(header);
     hide(bar);
     hide(go);
   } else hide(expand);
-  return { controls: [page, title, expand, header, bar, go], go };
+  return { controls: [page, title, expand, header, bar, go], go, bar };
 }
 
 describe("a control in a collapsed page header: the call that opens it", () => {
@@ -211,6 +257,84 @@ describe("a control in a collapsed page header: the call that opens it", () => {
     expect(decide(off, expand, await w.driver.assess(expand))).toEqual({ run: true });
     const back = normalizeAction({ do: "key", key: "Back" });
     expect(decide(off, back, await w.driver.assess(back))).toEqual({ run: true });
+  });
+});
+
+// 0.9.1 check, live (F2): with two apps kept, "btnGo" named 3 controls (Manage Customer Line Items' Go, in its collapsed
+// header, and the Go of each kept app); the agent pressed a kept app's next, and only its third call worked.
+const LINE_ITEMS = "application-Customer-manageLineItems-component---fin.ar.lineitems.display.s1View";
+function threeGos() {
+  const { controls: kept, bar, ownBar, view, ownView } = monitorKept({ owned: false });
+  // Both kept apps are hidden now, the one on show before too.
+  hide(ownView);
+  hide(ownBar);
+  const keptGo = hide(button(`${MONITOR}--template::SmartFilterBar-btnGo`, "Go", bar, { handlers: ["_onGo"] }));
+  const productsGo = hide(button(`${PRODUCTS}--listReportFilter-btnGo`, "Go", ownBar, { handlers: ["_onGo"] }));
+  const { controls: shown, go, bar: shownBar } = collapsedHeader(false, LINE_ITEMS, "fin.ar.lineitems.display.SmartFilterBar");
+  return { controls: [...kept.filter((c) => !c.getId().endsWith("ProductForEdit")), keptGo, productsGo, ...shown], go, keptGo, productsGo, view, shownBar };
+}
+const LINE_ITEMS_HASH = { hash: "#Customer-manageLineItems&/" };
+
+describe("F2: a short id that controls of apps the launchpad keeps share names the app on show's control", () => {
+  test('"btnGo" names the Go of the app on show, whose header is collapsed: the answer is the call that opens it', () => {
+    const { controls, go } = threeGos();
+    installPage(controls, LINE_ITEMS_HASH);
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; why?: string; several?: string[] };
+    expect(r.several).toBeUndefined();
+    expect(r.status).toBe("HIDDEN");
+    expect(r.why).toContain('the page\'s header is collapsed: {"do":"press","id":"expandBtn"} opens it');
+    expect(ui5Control({ handle: "btnGo", op: "facts" }).id).toBe(go.getId());
+    expect(marked(controls)).toBeUndefined();
+  });
+
+  test("two of the app on show's own: still several, and only those two are listed", () => {
+    const { controls, shownBar } = threeGos();
+    const second = hide(button(`${LINE_ITEMS}--other.SmartFilterBar-btnGo`, "Go", shownBar));
+    installPage([...controls, second], LINE_ITEMS_HASH);
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; several?: string[] };
+    expect(r.status).toBe("SEVERAL");
+    expect(r.several).toHaveLength(2);
+    expect(r.several?.join(" ")).not.toContain("SmartFilterBar-btnGo\" ");
+    expect(r.several?.join(" ")).toContain("#display.SmartFilterBar-btnGo");
+    expect(r.several?.join(" ")).toContain("#other.SmartFilterBar-btnGo");
+  });
+
+  test("none of the app on show's: several, each said to be of an app kept in the background", () => {
+    const { controls } = threeGos();
+    installPage(
+      controls.filter((c) => !c.getId().startsWith(LINE_ITEMS)),
+      LINE_ITEMS_HASH,
+    );
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; several?: string[] };
+    expect(r.status).toBe("SEVERAL");
+    expect(r.several).toEqual([
+      'Button #SmartFilterBar-btnGo "Go" (#PurchaseOrderItem-monitorPurDocItems, kept in the background)',
+      'Button #listReportFilter-btnGo "Go" (#Material-manage, kept in the background)',
+    ]);
+  });
+
+  test("two-way: a kept app's control alone is found as before, and says whose it is", () => {
+    const { controls, keptGo } = threeGos();
+    installPage([keptGo, ...controls.filter((c) => c.getId().startsWith(MONITOR))], LINE_ITEMS_HASH);
+    const r = ui5Control({ handle: "btnGo", op: "click" }) as { status: string; why?: string };
+    expect(r.status).toBe("HIDDEN");
+    expect(r.why).toContain("it belongs to #PurchaseOrderItem-monitorPurDocItems");
+  });
+
+  test("guard two-way, writes off: the Go it names and the expand button run; a Save it names is the app on show's, refused", async () => {
+    const { controls, view, shownBar } = threeGos();
+    const w = world(controls, { page: LINE_ITEMS_HASH });
+    for (const a of [normalizeAction({ do: "press", id: "expandBtn" }), normalizeAction({ do: "press", id: "btnGo" })]) expect(decide(off, a, await w.driver.assess(a))).toEqual({ run: true });
+    // Both named "save" after "--" or "::", neither on show.
+    const keptSave = hide(button(`${MONITOR}--template::save`, "Save", view, { handlers: ["onSave"] }));
+    const ownSave = hide(button(`${LINE_ITEMS}--save`, "Save", shownBar, { handlers: ["onSave"] }));
+    const w2 = world([...controls, keptSave, ownSave], { page: LINE_ITEMS_HASH });
+    const save = normalizeAction({ do: "press", id: "save" });
+    const judged = await w2.driver.assess(save);
+    expect(judged.risk).toBe("commit");
+    expect(decide(off, save, judged)).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
+    installPage([...controls, keptSave, ownSave], LINE_ITEMS_HASH);
+    expect(ui5Control({ handle: "save", op: "facts" }).id).toBe(ownSave.getId());
   });
 });
 

@@ -295,13 +295,84 @@ export function ui5Look(opts: Ui5LookOptions): string {
         return false;
       }
     };
+    /**
+     * The launchpad app a control belongs to ("PurchaseOrderItem-monitorPurDocItems"): the launchpad names each app's
+     * component "application-<Object>-<action>-component". A freestyle app's ids begin with it; a Fiori elements app's
+     * do not (rel084 live, SAP-220), so its owner component is asked, and that one's owner, up to the app's; a filter a
+     * smart filter bar made has no owner (0.9.1 check), so its parents are asked the same. "" for none of the apps.
+     */
+    const named = (s: unknown) => /^application-([A-Za-z0-9_]+-[A-Za-z0-9_]+)-component(?:---|$)/.exec(String(s ?? ""))?.[1] ?? "";
+    let Component: C = null;
+    try {
+      Component = sap?.ui?.require?.("sap/ui/core/Component") ?? null;
+    } catch {
+      Component = null;
+    }
+    const ownerApp = (x: C): string => {
+      try {
+        let owner = Component?.getOwnerIdFor?.(x);
+        for (let i = 0; owner && i < 8; i++) {
+          const app = named(owner);
+          if (app) return app;
+          const comp = Component.get?.(owner) ?? Component.registry?.get?.(owner) ?? sap.ui.getCore?.()?.getComponent?.(owner);
+          owner = comp ? Component.getOwnerIdFor(comp) : undefined;
+        }
+      } catch {
+        /* no owner to ask */
+      }
+      return "";
+    };
+    const appMemo = new Map<C, string>();
+    const appOf = (x: C): string => {
+      const chain: C[] = [];
+      let out = "";
+      try {
+        for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+          const known = appMemo.get(k);
+          if (known !== undefined) {
+            out = known;
+            break;
+          }
+          chain.push(k);
+          out = named(k.getId?.()) || ownerApp(k);
+          if (out) break;
+        }
+      } catch {
+        /* a parent that cannot say */
+      }
+      for (const k of chain) appMemo.set(k, out);
+      return out;
+    };
+    /** The launchpad app this tab shows; "" in an app's own frame or an address that names none. */
+    let showing = "";
+    try {
+      if ((window.top ?? window) === window) showing = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(String(location.hash ?? ""))?.[1] ?? "";
+    } catch {
+      showing = "";
+    }
+    /** A control of another app the launchpad keeps in the background: not the app this tab shows, its top not on show. */
+    const elsewhere = (x: C): boolean => {
+      const app = showing ? appOf(x) : "";
+      if (!app || app === showing) return false;
+      try {
+        let top: C = x;
+        for (let p = x.getParent?.(), i = 0; p && i < 80; p = p.getParent?.(), i++) if (typeof p.getDomRef === "function") top = p;
+        return !seen(top);
+      } catch {
+        return false;
+      }
+    };
     const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
       const u = Array.from(new Set(hits));
       if (!u.length) return null;
       const vis = u.filter(shown);
       if (vis.length === 1) return { one: vis[0] };
       if (!vis.length && u.length === 1) return { one: u[0] };
-      const many = vis.length ? vis : u;
+      // None on show: the one of the page and the app on show, not of a page or an app kept behind them (0.9.1 check:
+      // "btnGo" named the Go in the collapsed header of the app on show and the Go of each of two apps the launchpad kept).
+      const here = vis.length ? vis : u.filter((x) => !keptPage(x) && !elsewhere(x));
+      if (!vis.length && here.length === 1) return { one: here[0] };
+      const many = vis.length ? vis : here.length ? here : u;
       // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
       const rows = many.filter((x) => {
         try {
@@ -394,7 +465,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage, appOf, elsewhere, showing };
   };
   // ---- end of ids
   const ids = idsOf(allControls, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
@@ -2847,13 +2918,84 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return false;
       }
     };
+    /**
+     * The launchpad app a control belongs to ("PurchaseOrderItem-monitorPurDocItems"): the launchpad names each app's
+     * component "application-<Object>-<action>-component". A freestyle app's ids begin with it; a Fiori elements app's
+     * do not (rel084 live, SAP-220), so its owner component is asked, and that one's owner, up to the app's; a filter a
+     * smart filter bar made has no owner (0.9.1 check), so its parents are asked the same. "" for none of the apps.
+     */
+    const named = (s: unknown) => /^application-([A-Za-z0-9_]+-[A-Za-z0-9_]+)-component(?:---|$)/.exec(String(s ?? ""))?.[1] ?? "";
+    let Component: C = null;
+    try {
+      Component = sap?.ui?.require?.("sap/ui/core/Component") ?? null;
+    } catch {
+      Component = null;
+    }
+    const ownerApp = (x: C): string => {
+      try {
+        let owner = Component?.getOwnerIdFor?.(x);
+        for (let i = 0; owner && i < 8; i++) {
+          const app = named(owner);
+          if (app) return app;
+          const comp = Component.get?.(owner) ?? Component.registry?.get?.(owner) ?? sap.ui.getCore?.()?.getComponent?.(owner);
+          owner = comp ? Component.getOwnerIdFor(comp) : undefined;
+        }
+      } catch {
+        /* no owner to ask */
+      }
+      return "";
+    };
+    const appMemo = new Map<C, string>();
+    const appOf = (x: C): string => {
+      const chain: C[] = [];
+      let out = "";
+      try {
+        for (let k = x, i = 0; k && i < 80; k = k.getParent?.(), i++) {
+          const known = appMemo.get(k);
+          if (known !== undefined) {
+            out = known;
+            break;
+          }
+          chain.push(k);
+          out = named(k.getId?.()) || ownerApp(k);
+          if (out) break;
+        }
+      } catch {
+        /* a parent that cannot say */
+      }
+      for (const k of chain) appMemo.set(k, out);
+      return out;
+    };
+    /** The launchpad app this tab shows; "" in an app's own frame or an address that names none. */
+    let showing = "";
+    try {
+      if ((window.top ?? window) === window) showing = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(String(location.hash ?? ""))?.[1] ?? "";
+    } catch {
+      showing = "";
+    }
+    /** A control of another app the launchpad keeps in the background: not the app this tab shows, its top not on show. */
+    const elsewhere = (x: C): boolean => {
+      const app = showing ? appOf(x) : "";
+      if (!app || app === showing) return false;
+      try {
+        let top: C = x;
+        for (let p = x.getParent?.(), i = 0; p && i < 80; p = p.getParent?.(), i++) if (typeof p.getDomRef === "function") top = p;
+        return !seen(top);
+      } catch {
+        return false;
+      }
+    };
     const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
       const u = Array.from(new Set(hits));
       if (!u.length) return null;
       const vis = u.filter(shown);
       if (vis.length === 1) return { one: vis[0] };
       if (!vis.length && u.length === 1) return { one: u[0] };
-      const many = vis.length ? vis : u;
+      // None on show: the one of the page and the app on show, not of a page or an app kept behind them (0.9.1 check:
+      // "btnGo" named the Go in the collapsed header of the app on show and the Go of each of two apps the launchpad kept).
+      const here = vis.length ? vis : u.filter((x) => !keptPage(x) && !elsewhere(x));
+      if (!vis.length && here.length === 1) return { one: here[0] };
+      const many = vis.length ? vis : here.length ? here : u;
       // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
       const rows = many.filter((x) => {
         try {
@@ -2946,7 +3088,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         }
       return id;
     };
-    return { find, handle, control: (id: string): C => byId.get(id), keptPage };
+    return { find, handle, control: (id: string): C => byId.get(id), keptPage, appOf, elsewhere, showing };
   };
   // ---- end of ids
   const ids = idsOf(all, shownNow);
@@ -2984,46 +3126,16 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return "";
   };
   /**
-   * The launchpad app a control belongs to ("PurchaseOrderItem-monitorPurDocItems"): the launchpad names each app's
-   * component "application-<Object>-<action>-component". A freestyle app's ids begin with it; a Fiori elements app's
-   * ids do not (rel084 live, SAP-220: "ui.s2p.mm.poitem.monitors1::sap.suite.ui.generic.template...--template::
-   * SmartFilterBar-filterItemControl_BASIC-Supplier"), so its owner component is asked, and that one's owner, up to the
-   * app's. "" when it is none of the launchpad's apps.
-   */
-  const launchpadApp = (x: C): string => {
-    const named = (s: unknown) => /^application-([A-Za-z0-9_]+-[A-Za-z0-9_]+)-component(?:---|$)/.exec(String(s ?? ""))?.[1] ?? "";
-    const own = named(x.getId?.());
-    if (own) return own;
-    try {
-      const Component = sap?.ui?.require?.("sap/ui/core/Component");
-      let owner = Component?.getOwnerIdFor?.(x);
-      for (let i = 0; owner && i < 8; i++) {
-        const app = named(owner);
-        if (app) return app;
-        const comp = Component.get?.(owner) ?? Component.registry?.get?.(owner) ?? sap.ui.getCore?.()?.getComponent?.(owner);
-        owner = comp ? Component.getOwnerIdFor(comp) : undefined;
-      }
-    } catch {
-      /* no owner to ask */
-    }
-    return "";
-  };
-  /**
    * A control that does not show because its page is kept behind the page on show: another app the launchpad keeps
-   * (launchpadApp), or a page of a NavContainer that is not its current one. The answer, with Back when Back shows that
+   * (ids.appOf), or a page of a NavContainer that is not its current one. The answer, with Back when Back shows that
    * page and the page on show's control of the same name; "" when it is on the page on show. Nothing is tried on such a
    * control: the click waited for a page that does not come.
    */
   const keptWhy = (x: C, op: string): string => {
     if (onShow(x.getDomRef?.())) return "";
-    const app = launchpadApp(x);
-    let showing = "";
-    try {
-      showing = /^#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(String(location.hash ?? ""))?.[1] ?? "";
-    } catch {
-      showing = "";
-    }
-    if (app && showing && app !== showing && (window.top ?? window) === window) {
+    const app = ids.appOf(x);
+    const showing = ids.showing;
+    if (app && showing && app !== showing) {
       // The app's own top control (its root view) does not show either: the app is the one kept, not a part of it.
       let top: C = x;
       for (let p = x.getParent?.(), i = 0; p && i < 80; p = p.getParent?.(), i++) if (typeof p.getDomRef === "function") top = p;
@@ -3234,7 +3346,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
         } catch {
           /* no text */
         }
-        return `${name(x).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${ids.handle(x)}${said ? ` "${said}"` : ""}`;
+        // One of an app the launchpad keeps says so: it is not the one the agent means (0.9.1 check, F2).
+        const kept = ids.elsewhere(x) ? ` (#${ids.appOf(x)}, kept in the background)` : "";
+        return `${name(x).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${ids.handle(x)}${said ? ` "${said}"` : ""}${kept}`;
       }),
     };
   if (a.op === "facts") {

@@ -585,7 +585,11 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
           throw new Stopped(`${args.table} has no field ${missing.join(", ")} in SE16N's field list; ${known.length ? `its fields: ${known.slice(0, 40).join(", ")}${known.length > 40 ? ", ..." : ""}` : "it lists none"}. Nothing was selected.`);
         }
       }
-      for (const [i, f] of where.entries()) {
+      // From the top of the field list down: ECC's Web GUI did not scroll the list back up one row after a filter was
+      // typed (0.9.1 check: PLAF PEDTR on row 13, then PSTTR on row 12, stopped; PSTTR first ran).
+      const inList = rows;
+      const down = [...where.entries()].sort(([, a], [, b]) => (inList.get(a.field)?.row ?? 0) - (inList.get(b.field)?.row ?? 0));
+      for (const [i, f] of down) {
         const [low, high] = typed[i] as string[];
         const row = rows.get(f.field)?.row;
         // A listed field's date, as typed in the user's format, is hidden before its step is kept anywhere. A bound

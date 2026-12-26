@@ -93,9 +93,10 @@ describe("dates as the agents wrote them, typed in the user's format", () => {
     const rows = rowLines(r.text);
     expect(rows).toHaveLength(10);
     expect(rows.every((l) => /\| 06\/\d\d\/2024/.test(l))).toBe(true);
+    // Typed from the top of the field list down (ERDAT is row 2, KUNAG row 3).
     expect(sap.f8s.at(-1)).toEqual([
-      ["KUNAG", "CUST01", ""],
       ["ERDAT", "06/01/2024", "12/31/9999"],
+      ["KUNAG", "CUST01", ""],
     ]);
     // Every step judged before it ran, the second F8 too.
     expect(sap.assessed).toHaveLength(sap.acts.length);

@@ -97,6 +97,12 @@ export class FakeSe16n implements Surface {
   /** The field list's first row on the screen, and the rows it shows. */
   first = 0;
   visible = 8;
+  /**
+   * As ECC's Web GUI did live (0.9.1 check, F3: PLAF PEDTR on row 13, then PSTTR on row 12): a set on a row of the field
+   * list scrolls the list to that row, and once a filter is typed, a row just above the first one on screen is not
+   * scrolled to; the set fails as Web GUI's did. Off: a set takes any row, the list stays where it is.
+   */
+  stuckOneUp = false;
   /** The field list's head says how many rows it has; else "rows ?", as Web GUI writes it when it cannot read the scrollbar. */
   counted = true;
   /** The rows of the last selection (the result grid), and how many matched in all before the maximum. */
@@ -243,6 +249,11 @@ export class FakeSe16n implements Surface {
     if (this.screen === "sel" && a.do === "set" && /SE16NSELFIELDS_TC$/.test(String(a.id)) && typeof a.row === "number" && ["LOW", "HIGH"].includes(String(a.col).toUpperCase())) {
       const f = this.def()?.fields[a.row];
       if (!f) throw new ActionError(`row ${a.row}: no such row`);
+      if (this.stuckOneUp && (a.row < this.first || a.row >= this.first + this.visible)) {
+        if (a.row === this.first - 1 && this.low.size + this.high.size > 0)
+          throw new ActionError(`row ${a.row} of ${LIST} could not be scrolled into view (the table shows rows ${this.first} to ${this.first + this.visible - 1}).`);
+        this.first = Math.max(0, Math.min(a.row, (this.def()?.fields.length ?? 0) - this.visible));
+      }
       (String(a.col).toUpperCase() === "LOW" ? this.low : this.high).set(f, String(a.value ?? ""));
       return `set row ${a.row}`;
     }
