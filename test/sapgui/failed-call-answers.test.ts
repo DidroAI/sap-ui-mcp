@@ -555,6 +555,32 @@ describe("a toolbar button no button of the grid and none of the screen has: not
     const b = normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "&DELETE" });
     await expect(has.d.act(asJudged(b, await has.d.assess(b)))).rejects.toThrow(/^SAP GUI refused: $/);
   });
+
+  // PR #363 review: a tree named in place of the toolbar control beside it (CJ20N, SE80) was told the button was
+  // nowhere on the screen. The other toolbar's call is given; nothing is sent, with writes off and on.
+  test("a button of another toolbar control: its call, and nothing is sent; with none, the other toolbars are named", async () => {
+    const TOOLBAR = "wnd[0]/usr/cntlTOOLBAR/shellcont/shell";
+    const tools = [{ id: "FIND", text: "Find", tip: "Find", type: "Button" }, { id: "EXPAND_ALL", text: "", tip: "Expand All", type: "Button" }];
+    const tree = () => screen([ctl("wnd[0]/tbar[0]/btn[3]", "GuiButton", "", { tip: "Back   (F3)" }), ctl(TOOLBAR, "GuiShell", "", { sub: "Toolbar", buttons: tools }), ctl("wnd[0]/usr/cntlTREE/shellcont/shell", "GuiShell", "", { sub: "Tree" })]);
+    for (const [button, id] of [["Find", "FIND"], ["Expand All", "EXPAND_ALL"]]) {
+      const answer = `No button "${button}" on cntlTREE/shellcont/shell: nothing was sent. Another toolbar has it: {"do":"toolbar","id":"${TOOLBAR}","button":"${id}"}.`;
+      const off = await serve(tree(), { do: "toolbar", id: "cntlTREE/shellcont/shell", button });
+      expect([off.error, off.acts]).toEqual([answer, []]);
+      const { d, acts } = await on(tree());
+      await expect(d.assess(normalizeAction({ do: "toolbar", id: "cntlTREE/shellcont/shell", button }))).rejects.toThrow(answer);
+      expect(acts).toEqual([]);
+      // The call given is judged as that toolbar's button, as before.
+      const given = await serve(tree(), { do: "toolbar", id: TOOLBAR, button: id });
+      expect([given.error, given.verdict?.run, given.acts]).toEqual([undefined, true, [{ do: "toolbar", id: TOOLBAR, button: id }]]);
+    }
+    // An entry of a menu goes with the call.
+    expect((await serve(tree(), { do: "toolbar", id: "cntlTREE/shellcont/shell", button: "Find", value: "Next" })).error).toContain(`{"do":"toolbar","id":"${TOOLBAR}","button":"FIND","value":"Next"}`);
+    // A name no control has: the answer names the other toolbars, whose buttons the view lists.
+    const none = await serve(tree(), { do: "toolbar", id: "cntlTREE/shellcont/shell", button: "Delete" });
+    expect([none.error, none.acts]).toEqual([`No button "Delete" on cntlTREE/shellcont/shell or on the screen: nothing was sent. Its toolbar: none. The screen's: Back {btn[3]} ({"do":"press","id":"<id>"}). Other toolbars: ${TOOLBAR} (sap_look shows their buttons).`, []]);
+    // The toolbar control's own button, named on it: judged and sent as before.
+    expect((await serve(tree(), { do: "toolbar", id: TOOLBAR, button: "Find" })).acts).toEqual([{ do: "toolbar", id: TOOLBAR, button: "FIND" }]);
+  });
 });
 
 describe("a tree's item by \"how\" item, click or cell with \"col\"; a wrong \"how\" gives the call", () => {

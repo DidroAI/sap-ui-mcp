@@ -20,6 +20,7 @@ import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
+import { kindRefusal } from "../../src/sapgui/assess.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { createServer } from "../../src/server.js";
 
@@ -133,12 +134,25 @@ describe('"col" without "row" selects the column', () => {
     const one = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG" });
     expect(one.acts).toEqual([]);
     expect(one.error).toBe(`${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"} (each call adds one column); "select" takes a row, with "row".`);
-    // Two columns in one "col", by id and by title: a call for each, by its id; a name that is no column, as written.
-    const two = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG, Net Value (Item); NETWR" });
+    // Two columns in one "col", by id and by title: a call for each, by its id.
+    const two = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG; Net Value (Item)" });
     expect(two.acts).toEqual([]);
-    expect(two.error).toContain(`{"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"}, {"do":"grid","id":"${GRID}","col":"VBAP_NETWR","how":"select"}, {"do":"grid","id":"${GRID}","col":"NETWR","how":"select"} (each call adds one column)`);
-    // The call it gives runs with writes off; "select" with a row selects that row, as before.
-    expect((await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" })).acts).toEqual([{ do: "gridcol", id: GRID, col: "KWMENG" }]);
+    expect(two.error).toContain(`{"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"}, {"do":"grid","id":"${GRID}","col":"VBAP_NETWR","how":"select"} (each call adds one column)`);
+    // The check's own call (PR #363 review): NETWR is the field of the one column VBAP_NETWR, and each call given runs.
+    const check = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG, NETWR" });
+    expect(check.error).toBe(`${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"}, {"do":"grid","id":"${GRID}","col":"VBAP_NETWR","how":"select"} (each call adds one column); "select" takes a row, with "row".`);
+    for (const col of ["KWMENG", "VBAP_NETWR"]) expect((await serve({ do: "grid", id: "cntlGRID1/shell", col, how: "select" })).acts).toEqual([{ do: "gridcol", id: GRID, col }]);
+    // A name that is no column: said, with the grid's columns, and no call for it.
+    const COLS = "BSTKD=Customer Reference | VBELN=Sales Document | KWMENG=Order Quantity (Item) | VBAP_NETWR=Net Value (Item)";
+    const odd = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG, PRICE" });
+    expect([odd.error, odd.acts]).toEqual([`${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"} (each call adds one column); "select" takes a row, with "row". It has no column "PRICE": ${COLS}.`, []]);
+    const nothing = await serve({ do: "select", id: "cntlGRID1/shell", col: "PRICE" });
+    expect(nothing.error).toBe(`${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"<column id>","how":"select"} (each call adds one column); "select" takes a row, with "row". It has no column "PRICE": ${COLS}.`);
+    // "_NETWR" of two columns: neither is guessed.
+    expect(kindRefusal({ do: "select", id: GRID, col: "NETWR" }, { ...list().windows[0]!.controls.find((c) => c.id === GRID)!, grid: { cols: ["VBAK_NETWR", "VBAP_NETWR"], titles: ["Net Value", "Net Value (Item)"], rowCount: 0, rows: [] } })).toBe(
+      `${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"<column id>","how":"select"} (each call adds one column); "select" takes a row, with "row". It has no column "NETWR": VBAK_NETWR=Net Value | VBAP_NETWR=Net Value (Item).`,
+    );
+    // "select" with a row selects that row, as before.
     const row = await serve({ do: "select", id: "cntlGRID1/shell", row: 1 });
     expect([row.error, row.verdict?.run]).toEqual([undefined, true]);
     // No "col" either: the answer stays the one for a row.
