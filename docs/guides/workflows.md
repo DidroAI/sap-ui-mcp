@@ -25,7 +25,7 @@ The path:
 
 Steps 2, 4 and 5 through MCP need `SAP_CODE_TOOLS=on` (it lists
 `sap_history` too). The
-[`sap-ui-workflow-authoring`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-workflow-authoring/SKILL.md)
+[`sap-ui-workflow-authoring`](https://github.com/DidroAI/sap-ui-mcp/blob/main/plugin/skills/sap-ui-workflow-authoring/SKILL.md)
 skill walks an agent through them.
 
 ::: danger The agent writes code that runs on your machine

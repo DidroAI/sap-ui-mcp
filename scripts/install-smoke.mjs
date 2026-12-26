@@ -5,7 +5,7 @@
 //   node scripts/install-smoke.mjs [--spec sap-ui-automation@latest | ./sap-ui-automation-x.y.z.tgz]
 //                                  [--runner npx|bunx|pnpm] [--version x.y.z] [--chrome <path>]
 //                                  [--steps version,doctor,setup,mcp,http,browser]
-//                                  [--mcpb <file.mcpb>] [--docker <image>] [--plugin <folder>]
+//                                  [--mcpb <file.mcpb>] [--docker <image>] [--plugin <marketplace folder>]
 //
 // Every step runs in a new temporary home folder (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_*),
 // with its own npm cache, so nothing of this machine's own setup is used.
@@ -31,11 +31,14 @@
 //    bundle's version, tools/list gives the five tools and only tools the manifest lists.
 // 8. docker:  the image, as a client starts it (docker run -i --rm --init -e SAP_WRITE=off): initialize
 //    names the version, tools/list gives the five tools.
-// 9. plugin:  the Claude Code plugin's folder (.claude-plugin/, .mcp.json, skills/): `claude plugin
-//    validate` passes, and .mcp.json starts the server as setup does (npx -y --prefer-offline).
-// Uses only Node (and the docker, claude and npx commands for 7 to 9).
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+// 9. plugin:  the Claude Code plugin, from the marketplace --plugin names (this repository's root, with
+//    .claude-plugin/marketplace.json and the plugin's folder, plugin/): `claude plugin validate` passes on both,
+//    .mcp.json starts the server as setup does (npx -y --prefer-offline), and `claude plugin marketplace add` +
+//    `claude plugin install` from a git copy served here install the plugin's folder and nothing else: no
+//    package.json, so no node_modules, and no note on packages it could not install.
+// Uses only Node (and the docker, claude, git and npx commands for 7 to 9).
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -81,6 +84,8 @@ function freshHome() {
   const env = { ...process.env, HOME: home, USERPROFILE: home, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false", XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_CACHE_HOME: join(home, ".cache"), XDG_STATE_HOME: join(home, ".local", "state") };
   if (win) Object.assign(env, { APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
   for (const k of ["SAP_WRITE", "SAP_BROWSER", "SAP_CHROME_PATH", "SAP_CHROME_CDP", "SAP_CHROME_ARGS", "SAP_CHROME_HEADLESS", "SAP_START_URL", "BUN_INSTALL_CACHE_DIR"]) delete env[k];
+  // Claude Code's own settings (CLAUDE_CONFIG_DIR, a session this runs in): its folder is the home's .claude.
+  for (const k of Object.keys(env)) if (/^CLAUDE/.test(k)) delete env[k];
   for (const d of [home, env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_CACHE_HOME, ...(win ? [env.APPDATA, env.LOCALAPPDATA] : [])]) mkdirSync(d, { recursive: true });
   return { root, home, env };
 }
@@ -487,19 +492,130 @@ async function stepDocker() {
   }
 }
 
-async function stepPlugin() {
-  const { env } = freshHome();
-  if (!(await onPath("claude", env))) return console.log("     plugin: skipped (no claude command on PATH)");
-  const r = await new Promise((done) => {
-    const c = spawnIt(win ? "claude.cmd" : "claude", ["plugin", "validate", resolve(pluginDir)], env);
+/** Runs claude with these arguments; resolves with its exit code and output. */
+function claude(args, env, timeoutMs = 120_000) {
+  return new Promise((done) => {
+    const c = spawnIt(win ? "claude.cmd" : "claude", args, env);
     let out = "";
     c.stdout.on("data", (d) => (out += d));
     c.stderr.on("data", (d) => (out += d));
-    c.on("close", (code) => done({ code, out }));
+    const timer = setTimeout(() => {
+      out += `\n[install-smoke: killed after ${timeoutMs / 1000} s]`;
+      killTree(c);
+    }, timeoutMs);
+    c.on("close", (code) => {
+      clearTimeout(timer);
+      done({ code, out });
+    });
   });
-  check("claude plugin validate passes on the plugin's folder", r.code === 0, r.out.slice(-1500));
-  const entry = JSON.parse(readFileSync(join(pluginDir, ".mcp.json"), "utf8")).mcpServers?.[NAME];
-  check("the plugin starts the server as setup does (npx -y --prefer-offline)", JSON.stringify([entry?.command, ...(entry?.args ?? [])]) === JSON.stringify(["npx", "-y", "--prefer-offline", NAME]), JSON.stringify(entry));
+}
+
+/** Runs git; throws with its output when it fails. */
+function git(args, cwd) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.error ?? ""}${r.stdout}${r.stderr}`);
+}
+
+/** Serves the bare repositories in a folder over git's smart HTTP (git http-backend), as a git host does. */
+function serveGit(dir) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const env = { ...process.env, GIT_PROJECT_ROOT: dir, GIT_HTTP_EXPORT_ALL: "1", PATH_INFO: decodeURIComponent(url.pathname), QUERY_STRING: url.search.slice(1), REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers["content-type"] ?? "", REMOTE_ADDR: "127.0.0.1", GIT_PROTOCOL: req.headers["git-protocol"] ?? "" };
+    if (req.headers["content-length"]) env.CONTENT_LENGTH = req.headers["content-length"];
+    if (req.headers["content-encoding"]) env.HTTP_CONTENT_ENCODING = req.headers["content-encoding"];
+    const cgi = spawn("git", ["http-backend"], { env, windowsHide: true });
+    req.pipe(cgi.stdin);
+    let head = Buffer.alloc(0);
+    let body = false;
+    cgi.stdout.on("data", (d) => {
+      if (body) return res.write(d);
+      head = Buffer.concat([head, d]);
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      let status = 200;
+      for (const line of head.subarray(0, end).toString().split("\r\n")) {
+        const i = line.indexOf(":");
+        const [key, value] = [line.slice(0, i).trim(), line.slice(i + 1).trim()];
+        if (key.toLowerCase() === "status") status = Number.parseInt(value, 10);
+        else res.setHeader(key, value);
+      }
+      res.writeHead(status);
+      res.write(head.subarray(end + 4));
+      body = true;
+    });
+    cgi.stdout.on("end", () => res.end());
+    cgi.on("error", (e) => {
+      if (!res.headersSent) res.writeHead(500);
+      res.end(String(e));
+    });
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+/** Every file under a folder (paths with /), with its text; Claude Code's own markers (.in_use, .orphaned_at) left out. */
+function filesOf(dir) {
+  const files = {};
+  for (const p of readdirSync(dir, { recursive: true }).map(String)) {
+    const rel = p.split("\\").join("/");
+    if (/^\.(in_use|orphaned_at)(\/|$)/.test(rel) || statSync(join(dir, p)).isDirectory()) continue;
+    files[rel] = readFileSync(join(dir, p), "utf8").replace(/\r\n/g, "\n");
+  }
+  return files;
+}
+
+async function stepPlugin() {
+  const { root, env } = freshHome();
+  if (!(await onPath("claude", env))) return console.log("     plugin: skipped (no claude command on PATH)");
+  // --plugin names the marketplace (this repository's root); its entry names the plugin's folder.
+  const market = JSON.parse(readFileSync(join(pluginDir, ".claude-plugin", "marketplace.json"), "utf8"));
+  const source = market.plugins?.find((p) => p.name === NAME)?.source;
+  check("the marketplace lists the plugin in a folder of its own (not the repository root, whose package.json Claude Code would install)", typeof source === "string" && /^\.\/[^./]/.test(source), JSON.stringify(market.plugins));
+  if (typeof source !== "string") return;
+  const folder = resolve(pluginDir, source);
+  for (const [what, dir] of [["the marketplace", pluginDir], ["the plugin's folder", folder]]) {
+    const r = await claude(["plugin", "validate", resolve(dir)], env);
+    check(`claude plugin validate passes on ${what}`, r.code === 0, r.out.slice(-1500));
+  }
+  const npx = ["npx", "-y", "--prefer-offline", NAME];
+  const entry = JSON.parse(readFileSync(join(folder, ".mcp.json"), "utf8")).mcpServers?.[NAME];
+  check("the plugin starts the server as setup does (npx -y --prefer-offline)", JSON.stringify([entry?.command, ...(entry?.args ?? [])]) === JSON.stringify(npx), JSON.stringify(entry));
+
+  // Installed as a user installs it: Claude Code clones the marketplace from git, then copies the plugin's folder and
+  // installs the packages of a package.json it finds there. A copy of the marketplace and the plugin's folder, served
+  // over HTTP from a local git repository.
+  const work = join(root, "marketplace");
+  cpSync(join(pluginDir, ".claude-plugin"), join(work, ".claude-plugin"), { recursive: true });
+  cpSync(folder, join(work, source), { recursive: true });
+  git(["init", "-q"], work);
+  git(["add", "-A"], work);
+  git(["-c", "user.name=install-smoke", "-c", "user.email=install-smoke@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "plugin"], work);
+  const served = join(root, "served");
+  mkdirSync(served);
+  git(["clone", "-q", "--bare", work, join(served, "marketplace.git")], root);
+  const server = await serveGit(served);
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/marketplace.git`;
+    const add = await claude(["plugin", "marketplace", "add", url], env);
+    check("claude plugin marketplace add takes the marketplace", add.code === 0, add.out.slice(-1500));
+    const id = `${NAME}@${market.name}`;
+    const install = await claude(["plugin", "install", id], env);
+    check("claude plugin install installs the plugin", install.code === 0, install.out.slice(-1500));
+    const list = await claude(["plugin", "list", "--json"], env);
+    let it;
+    try {
+      it = JSON.parse(list.out.slice(list.out.indexOf("["))).find((p) => p.id === id);
+    } catch {}
+    check("claude plugin list shows it enabled, with no note (none on packages it could not install)", it?.enabled === true && !it.notes?.length, list.out.slice(-1500));
+    check("its MCP server is the plugin's: npx -y --prefer-offline", JSON.stringify([it?.mcpServers?.[NAME]?.command, ...(it?.mcpServers?.[NAME]?.args ?? [])]) === JSON.stringify(npx), JSON.stringify(it?.mcpServers));
+    if (it?.installPath && existsSync(it.installPath)) {
+      const [want, got] = [filesOf(folder), filesOf(it.installPath)];
+      const extra = Object.keys(got).filter((f) => !(f in want));
+      const missing = Object.keys(want).filter((f) => got[f] !== want[f]);
+      check("the installed copy is the plugin's folder, file for file: no package.json, no node_modules, nothing else of the repository", !extra.length && !missing.length, `not in the plugin's folder: ${extra.slice(0, 20).join(", ") || "none"}; missing or changed: ${missing.join(", ") || "none"}`);
+    } else check("claude plugin list names the installed copy's folder", false, JSON.stringify(it));
+  } finally {
+    server.close();
+  }
 }
 
 /** A local page for the browser to open. */

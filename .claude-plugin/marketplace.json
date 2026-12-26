@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "sap-ui-automation",
-      "source": "./",
+      "source": "./plugin",
       "description": "See and drive SAP screens you have open (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro): the sap-ui-automation MCP server and skills for MCP screen work, terminal work, connection setup and TypeScript workflow authoring, and test subagents (planner, generator, healer)"
     }
   ]

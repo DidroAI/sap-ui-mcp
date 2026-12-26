@@ -1,15 +1,15 @@
 /**
- * The Claude Code subagents shipped in `agents/<name>.md` (SAP-45): the test planner, generator and healer. Claude
+ * The Claude Code subagents shipped in `plugin/agents/<name>.md` (SAP-45): the test planner, generator and healer. Claude
  * Code gets them as subagents only, so each is listed once; every other agent gets each as a skill made from the same
  * file (`agentSkills` in skills.ts). The planner's file has a tool list with no tool that sends SAP an action; the
- * generator and the healer have none: they get every tool. The Claude Code plugin reads `agents/` itself;
+ * generator and the healer have none: they get every tool. The Claude Code plugin reads them from its folder itself;
  * `install --skills` (target claude) copies them into the project's `.claude/agents/` (`--global`: the user's), and
  * setup into the user's for Claude Code.
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { type FileState, packageRoot, put, readIfThere, shippedAgents } from "./skills.js";
+import { type FileState, put, readIfThere, shippedAgents, shippedAgentsDir } from "./skills.js";
 
 export { type ShippedAgent, shippedAgents } from "./skills.js";
 
@@ -32,7 +32,7 @@ export interface AgentsOptions {
   cwd?: string | undefined;
   home?: string | undefined;
   env?: Record<string, string | undefined> | undefined;
-  /** Where the files come from (tests): the folder that holds `agents/`. Default: this package. */
+  /** Where the files come from (tests): the package folder that holds `plugin/agents/`. Default: this package. */
   root?: string | undefined;
   /**
    * A file there that differs: true replaces it (init --force), false keeps it (init), "ours" replaces it only when
@@ -69,7 +69,7 @@ export function installAgents(opts: AgentsOptions = {}): AgentsResult {
   const errors: Record<string, string> = {};
   const lines: string[] = [];
   const shipped = shippedAgents(opts.root);
-  if (!shipped.length) return { dir, states, errors, lines: [`✗ Claude Code subagents: none found in ${join(opts.root ?? packageRoot(), "agents")}.`] };
+  if (!shipped.length) return { dir, states, errors, lines: [`✗ Claude Code subagents: none found in ${shippedAgentsDir(opts.root)}.`] };
   for (const a of shipped) {
     const path = join(dir, `${a.name}.md`);
     let state: AgentState;

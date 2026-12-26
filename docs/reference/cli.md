@@ -231,7 +231,7 @@ the skills' old names (`sap-gui-drive`, `sap-gui-cli`) are removed only when
 they are this package's.
 
 For an agent setup does not know, `npx skills add DidroAI/sap-ui-mcp`
-installs the same skills, without the test agents (`agents/<name>.md`).
+installs the same skills, without the test agents (`plugin/agents/<name>.md`).
 
 Claude Code's subagents are files, `~/.claude/agents/<name>.md`
 (`$CLAUDE_CONFIG_DIR/agents`), installed with its skills. Setup replaces a

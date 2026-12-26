@@ -16,7 +16,7 @@ passing tests, as Playwright's test agents do for web apps:
 
 ## Install
 
-Each agent is one file, `agents/<name>.md`. Claude Code gets it as a
+Each agent is one file, `plugin/agents/<name>.md`. Claude Code gets it as a
 subagent only, so each agent is listed once; the other agents get it as a
 skill made from the same file (its name, description and text, without the
 planner's tool list).
@@ -34,8 +34,8 @@ planner's tool list).
   or a link, is left as it is); `--target codex|cursor|all` puts the
   skills where other agents read them.
 - Any other agent: the files are plain Markdown. Give it the text of
-  `agents/<name>.md`, from the npm package or
-  [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents).
+  `plugin/agents/<name>.md`, from the npm package or
+  [GitHub](https://github.com/DidroAI/sap-ui-mcp/tree/main/plugin/agents).
 
 The planner's tool list names the server's tools as setup adds the server
 (`sap-ui-automation`) and as the plugin does. If you added it under another

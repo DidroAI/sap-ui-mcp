@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AGENTS, type Ctx, detectAgents } from "../../src/cli/agents.js";
 import { configFile, exampleTest, init } from "../../src/cli/init.js";
 import { codexTable, detectClients, setup } from "../../src/cli/setup.js";
-import { cursorRule, installSkills, packageRoot, readIfThere, shippedAgents, shippedSkills } from "../../src/cli/skills.js";
+import { cursorRule, installSkills, packageRoot, readIfThere, shippedAgents, shippedAgentsDir, shippedSkills, shippedSkillsDir } from "../../src/cli/skills.js";
 import { viaNpx } from "../helpers/via-npx.js";
 
 // Every test gets its own HOME and project folder, and sees no command on PATH:
@@ -52,7 +52,7 @@ describe("init", () => {
   test("Claude Code's project: the test agents as subagents in .claude/agents, none as skills; a file that differs is kept, replaced with --force", async () => {
     const names = shippedAgents().map((a) => a.name);
     const r = await init({ ...base(), yes: true });
-    for (const n of names) expect(read(join(cwd, ".claude", "agents", `${n}.md`))).toBe(read(join(packageRoot(), "agents", `${n}.md`)));
+    for (const n of names) expect(read(join(cwd, ".claude", "agents", `${n}.md`))).toBe(read(join(shippedAgentsDir(), `${n}.md`)));
     expect(readdirSync(join(cwd, ".claude", "skills")).filter((n) => names.includes(n))).toEqual([]);
     expect(r.lines).toContain(`• Claude Code subagent sap-ui-test-planner: created (${join(".claude", "agents", "sap-ui-test-planner.md")})`);
     const file = join(cwd, ".claude", "agents", "sap-ui-test-planner.md");
@@ -60,7 +60,7 @@ describe("init", () => {
     await init({ ...base(), yes: true });
     expect(read(file)).toBe("mine");
     await init({ ...base(), yes: true, force: true });
-    expect(read(file)).toBe(read(join(packageRoot(), "agents", "sap-ui-test-planner.md")));
+    expect(read(file)).toBe(read(join(shippedAgentsDir(), "sap-ui-test-planner.md")));
   });
 
   test("a git project without a .gitignore gets one; a folder that is not a repository does not", async () => {
@@ -96,7 +96,7 @@ describe("init", () => {
     expect(read(skill)).toBe("mine");
     expect(r.lines).toContain(`– Claude Code skill sap-ui-automation: differs, kept (--force replaces it) (${join(".claude", "skills", "sap-ui-automation")})`);
     const f = await init({ ...base(), yes: true, force: true });
-    expect(read(skill)).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
+    expect(read(skill)).toBe(read(join(shippedSkillsDir(), "sap-ui-automation", "SKILL.md")));
     expect(f.lines.some((l) => l.startsWith("• Claude Code skill sap-ui-automation: updated"))).toBe(true);
     // Cursor found: its rule.
     mkdirSync(join(home, ".cursor"));
@@ -177,7 +177,7 @@ describe("install --skills", () => {
   test("Claude Code: project and --global, idempotent", () => {
     const first = installSkills({ targets: ["claude"], cwd, home, env: {} });
     const file = join(cwd, ".claude", "skills", "sap-ui-automation", "SKILL.md");
-    expect(read(file)).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
+    expect(read(file)).toBe(read(join(shippedSkillsDir(), "sap-ui-automation", "SKILL.md")));
     expect(first.lines.find((l) => l.includes("sap-ui-automation"))).toContain(`created (${join(".claude", "skills", "sap-ui-automation")})`);
     expect(installSkills({ targets: ["claude"], cwd, home, env: {} }).lines.find((l) => l.includes("sap-ui-automation"))).toContain("unchanged");
     writeFileSync(file, "old");
@@ -196,7 +196,7 @@ describe("install --skills", () => {
   test("Cursor: a .mdc rule picked by description; no user-level rules", () => {
     installSkills({ targets: ["cursor"], cwd, home, env: {} });
     const rule = read(join(cwd, ".cursor", "rules", "sap-ui-automation.mdc"));
-    const source = read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md"));
+    const source = read(join(shippedSkillsDir(), "sap-ui-automation", "SKILL.md"));
     expect(rule).toStartWith("---\n" + source.split("\n")[2]);
     expect(rule).toContain("\nalwaysApply: false\n---\n");
     expect(rule).not.toContain("name: sap-ui-automation");
@@ -286,7 +286,7 @@ describe("setup: the skills too", () => {
     const dir = shared();
     expect(skillsIn(dir)).toEqual(["sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-test-generator", "sap-ui-test-healer", "sap-ui-test-planner", "sap-ui-workflow-authoring"]);
     expect(existsSync(join(dir, "sap-ui-automation", ".sap-ui-automation"))).toBe(true);
-    expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
+    expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(shippedSkillsDir(), "sap-ui-automation", "SKILL.md")));
     expect(r.lines).toContain(`✓ Codex: server added to ${join("~", ".codex", "config.toml")}; skills installed in ${join("~", ".agents", "skills")}.`);
     expect(r.lines).toContain(`✓ Cursor: server added to ${join("~", ".cursor", "mcp.json")}; skills installed in ${join("~", ".agents", "skills")}.`);
     expect(existsSync(join(home, ".cursor", "skills"))).toBe(false);
@@ -304,7 +304,7 @@ describe("setup: the skills too", () => {
     mkdirSync(join(dir, "sap-ui-automation-cli"));
     writeFileSync(join(dir, "sap-ui-automation-cli", "SKILL.md"), "---\nname: sap-ui-automation-cli\n---\nmine");
     const r = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
-    expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
+    expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(shippedSkillsDir(), "sap-ui-automation", "SKILL.md")));
     expect(read(join(dir, "sap-ui-automation-cli", "SKILL.md"))).toBe("---\nname: sap-ui-automation-cli\n---\nmine");
     const sk = join("~", ".agents", "skills");
     expect(r.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skill sap-ui-automation updated in ${sk}; skill sap-ui-automation-cli in ${sk} not from this package, left as it is; skills sap-ui-automation-setup, sap-ui-test-generator, sap-ui-test-healer, sap-ui-test-planner, sap-ui-workflow-authoring up to date in ${sk}.`);

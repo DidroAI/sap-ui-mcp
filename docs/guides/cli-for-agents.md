@@ -150,7 +150,7 @@ does not know the name: an agent's command is refused until you run
 ## Teaching the agent
 
 `sap-ui-automation install --skills` copies the bundled skills, among them
-[`sap-ui-automation`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation/SKILL.md)
+[`sap-ui-automation`](https://github.com/DidroAI/sap-ui-mcp/blob/main/plugin/skills/sap-ui-automation/SKILL.md)
 and a `sap-ui-automation-cli` skill on driving SAP through these commands, into the
 agent's folder: `.claude/skills` (Claude), `.agents/skills` (Codex) or
 `.cursor/rules/<name>.mdc` (Cursor), chosen with

@@ -56,11 +56,15 @@ describe("install-smoke starts what a release publishes", () => {
     expect(job("smoke")).toContain("--steps version,setup,mcp");
   });
 
-  test("the plugin: its folder checked out and validated by Claude Code", () => {
+  test("the plugin: the marketplace and its plugin folder checked out, validated, and installed by Claude Code from a git copy (SAP-36)", () => {
     const smoke = job("smoke");
-    for (const p of [".claude-plugin/", ".mcp.json", "skills/"]) expect(smoke).toContain(p);
-    expect(smoke).toContain("--plugin");
+    for (const p of ["/.claude-plugin/", "/plugin/"]) expect(smoke).toContain(p);
+    expect(smoke).toContain('--plugin "$GITHUB_WORKSPACE"');
     expect(script).toContain('"plugin", "validate"');
+    // Installed as a user installs it (marketplace add, plugin install), the copy holds only the plugin's folder.
+    expect(script).toContain('"marketplace", "add"');
+    expect(script).toContain('"plugin", "install"');
+    expect(script).toMatch(/async function stepPlugin\(/);
   });
 
   test("the mcpb CLI that unpacks the bundle is the version build-mcpb.mjs packs it with", () => {
@@ -72,6 +76,6 @@ describe("install-smoke starts what a release publishes", () => {
 
   test("a change to what the new cells start runs the workflow on the pull request", () => {
     const paths = /pull_request:\n\s+paths:\n((?:\s+- .+\n)+)/.exec(workflow)?.[1] ?? "";
-    for (const p of ["Dockerfile", "docker/**", "mcpb/**", "scripts/build-mcpb.mjs", "src/http.ts", ".claude-plugin/**", ".mcp.json"]) expect(paths).toContain(`- ${p}\n`);
+    for (const p of ["Dockerfile", "docker/**", "mcpb/**", "scripts/build-mcpb.mjs", "src/http.ts", ".claude-plugin/**", "plugin/**"]) expect(paths).toContain(`- ${p}\n`);
   });
 });

@@ -125,14 +125,9 @@ The **plugin** includes the server, four skills and three subagents. Use `sap-ui
 `claude plugin install sap-ui-automation@sap-ui-automation`. The plugin starts the
 server with `npx -y --prefer-offline sap-ui-automation` and `SAP_WRITE` from your
 environment (default `on`). It runs the copy npx keeps, and `/plugin update` does not
-change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it. Its files:
-[`.claude-plugin/plugin.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.claude-plugin/plugin.json),
-[`.mcp.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.mcp.json),
-[`skills/sap-ui-automation`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation/SKILL.md),
-[`skills/sap-ui-automation-cli`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-cli/SKILL.md),
-[`skills/sap-ui-automation-setup`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-setup/SKILL.md),
-[`skills/sap-ui-workflow-authoring`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-workflow-authoring/SKILL.md),
-and [`agents/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/agents) for the test agents.
+change that copy: `npx -y sap-ui-automation doctor` (or `setup`) updates it. An install copies only the
+plugin's folder, [`plugin/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/plugin): its manifest,
+`.mcp.json`, the skills in `skills/` and the test agents in `agents/`. It installs no packages.
 
 ## Claude Desktop
 

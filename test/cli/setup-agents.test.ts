@@ -7,7 +7,7 @@ import { AGENT_IDS, AGENTS, type Ctx, detectAgents, selectAgents } from "../../s
 import { addToGoose, addToJson, jsonEntry, setGooseEnv, setJsonEnv } from "../../src/cli/mcp-config.js";
 import { type Choice, pickKey, renderPick } from "../../src/cli/prompt.js";
 import { claudeEntry, codexHas, codexSetEnv, codexTable, fitNames, parseSetupArgs, setup, setupCommand } from "../../src/cli/setup.js";
-import { packageRoot, real, setupSharedSkills, skillTargetsOf } from "../../src/cli/skills.js";
+import { real, setupSharedSkills, shippedSkillsDir, skillTargetsOf } from "../../src/cli/skills.js";
 import { useColor } from "../../src/cli/style.js";
 import { viaNpx } from "../helpers/via-npx.js";
 
@@ -548,7 +548,7 @@ describe("the skills: one copy, links elsewhere", () => {
   });
 
   const canonical = () => join(home, ".agents", "skills");
-  const shipped = (name: string) => read(join(packageRoot(), "skills", name, "SKILL.md"));
+  const shipped = (name: string) => read(join(shippedSkillsDir(), name, "SKILL.md"));
 
   test("Claude Code, Gemini CLI, Codex: a copy in ~/.agents/skills, links in the others; a rerun keeps them", () => {
     mk(".codex");

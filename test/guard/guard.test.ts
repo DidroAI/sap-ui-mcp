@@ -325,7 +325,7 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     expect(on).toContain(`${ask} ${proposed}`);
     expect(on.length).toBeLessThan(320);
     // The CLI agent never reads the server instructions: both skills carry the same rule under "on".
-    for (const skill of ["skills/sap-ui-automation/SKILL.md", "skills/sap-ui-automation-cli/SKILL.md"]) {
+    for (const skill of ["plugin/skills/sap-ui-automation/SKILL.md", "plugin/skills/sap-ui-automation-cli/SKILL.md"]) {
       const text = readFileSync(join(import.meta.dir, "../..", skill), "utf8").replace(/\s+/g, " ");
       expect(text).toContain(ask);
       expect(text).toContain(proposed);

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doctorReport, setupSkillDirs } from "../../src/cli/doctor.js";
 import { setup } from "../../src/cli/setup.js";
-import { packageRoot, setupSharedSkills, skillDrift } from "../../src/cli/skills.js";
+import { setupSharedSkills, shippedSkillsDir, skillDrift } from "../../src/cli/skills.js";
 import type { Surface } from "../../src/core/types.js";
 
 let root: string;
@@ -27,12 +27,12 @@ beforeEach(() => {
   home = join(root, "home");
   pkg = join(root, "pkg");
   mkdirSync(home, { recursive: true });
-  cpSync(join(packageRoot(), "skills"), join(pkg, "skills"), { recursive: true });
+  cpSync(shippedSkillsDir(), shippedSkillsDir(pkg), { recursive: true });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** The next version of the package: its main skill says something new. */
-const release = () => writeFileSync(join(pkg, "skills", "sap-ui-automation", "SKILL.md"), `${readFileSync(join(pkg, "skills", "sap-ui-automation", "SKILL.md"), "utf8")}\nNew in this version.\n`);
+const release = () => writeFileSync(join(shippedSkillsDir(pkg), "sap-ui-automation", "SKILL.md"), `${readFileSync(join(shippedSkillsDir(pkg), "sap-ui-automation", "SKILL.md"), "utf8")}\nNew in this version.\n`);
 const install = (dirs: string[] = []) => setupSharedSkills(dirs, { canonical: shared(), dryRun: false, platform: "linux", root: pkg });
 
 describe("skillDrift", () => {
@@ -82,7 +82,7 @@ describe("skillDrift", () => {
   });
 
   test("a link of someone else's (to a checkout, say) is named where it sits, never at its target", () => {
-    const checkout = join(root, "src", "sap-ui-mcp", "skills", "sap-ui-automation");
+    const checkout = join(root, "src", "sap-ui-mcp", "plugin", "skills", "sap-ui-automation");
     mkdirSync(checkout, { recursive: true });
     writeFileSync(join(checkout, "SKILL.md"), "being edited\n");
     mkdirSync(claude(), { recursive: true });

@@ -59,8 +59,8 @@
   "files": [
     "dist",
     "!dist/**/*.map",
-    "skills",
-    "agents",
+    "plugin/skills",
+    "plugin/agents",
     "docs/**/*.md",
     "!docs/node_modules/**",
     "!docs/.vitepress/**",
