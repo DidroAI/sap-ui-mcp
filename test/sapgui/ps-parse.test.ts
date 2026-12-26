@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const dirs = ["src/sapgui/ps", "src/sapgui-diag/ps"];
@@ -82,4 +82,84 @@ describe("PowerShell scripts parse", () => {
   test("the list of scripts is not empty", () => {
     expect(scripts.length).toBeGreaterThan(0);
   });
+});
+
+/**
+ * SAP GUI's amodal windows (host-lib.ps1 SapUiAmodal): the help closes the Performance Assistant its F1 opened. Live
+ * (M5 checks 2026-12-26, ECC and S/4), WM_CLOSE destroyed it behind SAP's control framework: an F1 a second later ended
+ * the transaction with a short dump, and a person's F1 after it showed no help. A person's x sends WM_SYSCOMMAND
+ * SC_CLOSE, which SAP GUI answers by hiding the window and showing it again at the next F1.
+ */
+describe("host-lib.ps1: SAP GUI's amodal windows", () => {
+  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const from = lib.indexOf("public static class SapUiAmodal");
+  const api = lib.slice(from, lib.indexOf("\n'@", from));
+  const at = api.indexOf("public static bool Close(");
+  const close = api.slice(at, api.indexOf("\n  }\n", at));
+  const opAt = lib.indexOf("function Op-CloseOutside(");
+  const op = lib.slice(opAt, lib.indexOf("\n}\n", opAt));
+
+  // The C# runs on Windows only: its text is read here, on every system.
+  test("a window is closed as a person's x does: WM_SYSCOMMAND SC_CLOSE posted, never WM_CLOSE", () => {
+    expect(close).toContain("return PostMessage(h, 0x0112, (IntPtr)0xF060, IntPtr.Zero);");
+    expect(api.match(/\bPostMessage\(h,/g)).toHaveLength(1);
+    expect(api).not.toMatch(/\b0x0*10\b/);
+    expect(api).not.toMatch(/\bSendMessage\(/);
+  });
+
+  test("only a visible amodal window of the session's process; one caller, with the session's own windows", () => {
+    const post = close.indexOf("PostMessage(");
+    for (const check of ["handle == 0", "!IsWindowVisible(h)", "Cls(h) != Amodal", "!Pids(mine).Contains(p)"]) {
+      expect(close.indexOf(check)).toBeGreaterThan(0);
+      expect(close.indexOf(check)).toBeLessThan(post);
+    }
+    expect(close.match(/\breturn\b[^;]*;/g)).toEqual(["return false;", "return false;", "return PostMessage(h, 0x0112, (IntPtr)0xF060, IntPtr.Zero);"]);
+    expect(lib.match(/\[SapUiAmodal\]::Close\(/g)).toHaveLength(1);
+    expect(op).toContain("$mine = Session-Handles $ses");
+    expect(op).toContain("[SapUiAmodal]::Close($handle, $mine.ToArray())");
+  });
+
+  // Windows of the test's own process stand in for SAP GUI's: what Close posts is read back from the window's queue.
+  test.skipIf(!onWindows)("Close posts WM_SYSCOMMAND SC_CLOSE to a visible amodal window of the process, nothing to any other", () => {
+    const cs = [
+      "using System; using System.Collections.Generic; using System.Runtime.InteropServices;",
+      "public static class SapUiTestWindows {",
+      "[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct WNDCLASS { public uint style; public IntPtr lpfnWndProc; public int cbClsExtra; public int cbWndExtra; public IntPtr hInstance; public IntPtr hIcon; public IntPtr hCursor; public IntPtr hbrBackground; public string lpszMenuName; public string lpszClassName; }",
+      "[StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }",
+      "delegate IntPtr Proc(IntPtr h, uint m, IntPtr w, IntPtr l);",
+      '[DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);',
+      '[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref WNDCLASS c);',
+      '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateWindowExW(uint ex, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);',
+      '[DllImport("user32.dll")] static extern bool PeekMessageW(out MSG m, IntPtr h, uint min, uint max, uint remove);',
+      '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);',
+      "static IntPtr Def(IntPtr h, uint m, IntPtr w, IntPtr l) { return DefWindowProcW(h, m, w, l); }",
+      "static readonly Proc proc = new Proc(Def);",
+      "public static long Make(string cls, bool visible) {",
+      "var c = new WNDCLASS(); c.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(proc); c.hInstance = GetModuleHandleW(null); c.lpszClassName = cls; RegisterClassW(ref c);",
+      'var h = CreateWindowExW(0x08000080, cls, "Performance Assistant", visible ? 0x90000000 : 0x80000000, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, c.hInstance, IntPtr.Zero);',
+      'if (h == IntPtr.Zero) throw new Exception("CreateWindowEx: " + Marshal.GetLastWin32Error()); return h.ToInt64(); }',
+      "public static string Posted(long handle) {",
+      "var got = new List<string>(); MSG m;",
+      'foreach (var kind in new uint[] { 0x0010, 0x0112 }) while (PeekMessageW(out m, new IntPtr(handle), kind, kind, 1)) got.Add(m.message.ToString("X4") + "/" + m.wParam.ToInt64().ToString("X4"));',
+      'return got.Count == 0 ? "-" : string.Join(",", got); }',
+      "}",
+    ].join(" ");
+    const ps = [
+      ". (Resolve-Path 'src/sapgui/ps/host-lib.ps1')",
+      'if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }',
+      `Add-Type -TypeDefinition '${cs}'`,
+      "$pa = [SapUiTestWindows]::Make('DialogBox Container Class', $true)",
+      "$hidden = [SapUiTestWindows]::Make('DialogBox Container Class', $false)",
+      "$other = [SapUiTestWindows]::Make('SapUiTestOther', $true)",
+      "$mine = [long[]]@($pa); $out = @()",
+      'foreach ($w in @($hidden, $other)) { $c = [SapUiAmodal]::Close($w, $mine); $out += "$c $([SapUiTestWindows]::Posted($w))" }',
+      '$c = [SapUiAmodal]::Close($pa, [long[]]@(0)); $out += "$c $([SapUiTestWindows]::Posted($pa))"',
+      '$c = [SapUiAmodal]::Close($pa, $mine); $out += "$c $([SapUiTestWindows]::Posted($pa))"',
+      "$out -join '|'",
+    ].join("; ");
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
+    // A hidden one, one of another class, and one outside the session's process: refused, nothing posted.
+    expect(r.stdout.trim()).toBe("False -|False -|False -|True 0112/F060");
+    expect(r.status).toBe(0);
+  }, 60_000);
 });

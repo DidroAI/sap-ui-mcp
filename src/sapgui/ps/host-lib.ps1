@@ -655,13 +655,16 @@ public static class SapUiAmodal {
     }, IntPtr.Zero);
     return found;
   }
-  // WM_CLOSE to one of them, by handle: only a visible amodal window in the process of `mine`, never another window.
+  // Closes one of them as a person's x does, by handle: only a visible amodal window in the process of `mine`, never
+  // another window. The x sends WM_SYSCOMMAND SC_CLOSE, and SAP GUI hides the window, to show it again at the next F1.
+  // WM_CLOSE destroyed it behind SAP's control framework: the next F1 ended the transaction with a short dump (live, M5
+  // checks 2026-12-26, ECC and S/4).
   public static bool Close(long handle, long[] mine) {
     var h = new IntPtr(handle); uint p;
     if (handle == 0 || !IsWindowVisible(h) || Cls(h) != Amodal) return false;
     GetWindowThreadProcessId(h, out p);
     if (!Pids(mine).Contains(p)) return false;
-    return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    return PostMessage(h, 0x0112, (IntPtr)0xF060, IntPtr.Zero);
   }
 }
 '@
@@ -694,7 +697,8 @@ function Op-Outside($req) {
   @{ windows = $out }
 }
 
-# Closes one of them by its handle (WM_CLOSE, as a person's click on its x). SapUiAmodal.Close refuses any other window.
+# Closes one of them by its handle (WM_SYSCOMMAND SC_CLOSE, as a person's click on its x). SapUiAmodal.Close refuses
+# any other window.
 function Op-CloseOutside($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   $handle = [long]0
