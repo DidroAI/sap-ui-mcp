@@ -39,8 +39,9 @@ freestyle one without its tree-table toggle, and a person's recording
 stopped at its write (2026-12-24), read-only, on builds before 0.9.0
 ([Fiori runs](../concepts/recording.md#fiori-2026-12-21-to-2026-12-24)). On
 2026-12-26, build `e7104298`, those files passed again, three of four more
-apps passed in a new session, and a person's recordings passed in a new
-session; what a person's recording does not hold yet is listed there
+apps passed in a new session, and a person's recordings made in the app
+and from its tile passed in a new session; what a person's recording does
+not hold yet is listed there
 ([Fiori, 2026-12-26](../concepts/recording.md#fiori-2026-12-26)). Exports other than `sap-ts` and
 `playwright` are format only, not run. The dated status by method and
 export: [Capabilities by method](../reference/capabilities.md#recording-and-replay). For a first

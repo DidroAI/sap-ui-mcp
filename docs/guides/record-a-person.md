@@ -199,12 +199,14 @@ Checked live on 2026-12-26 on S/4HANA, build `e7104298`
 recordings made in the app and from its tile passed in a new session,
 with their checks; a value listed in `SAP_MASK_FIELDS` was in no file,
 answer or ledger line; a Save by hand was recorded as a write, and the
-replay with writes off stopped PREPARED at the first step that makes a
-draft. Not recorded yet, so such a replay fails and sends nothing: a
-section picked in a V2 object page's anchor bar, a grid table's row action,
-a suggestion picked in a filter, and a date picked from a calendar. Click
-the next control only once the page has loaded: a tile pressed while the
-launchpad page still loads is not recorded as the app's open.
+replay with writes off stopped PREPARED at its first step, the list's
+Create, since in a draft app every draft step counts as a write. Not
+recorded yet, so a replay passes without that step: a section picked in a
+V2 object page's anchor bar, and a date picked from a calendar. Recorded in
+a form a replay fails on, with nothing sent: a grid table's row action and
+a suggestion picked in a filter. Click the next control only once the page
+has loaded: a tile pressed while the launchpad page still loads is not
+recorded as the app's open.
 
 ## In SAP GUI for Windows
 

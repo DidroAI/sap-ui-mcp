@@ -409,46 +409,51 @@ on builds before version 0.9.0. Fiori record and replay is in progress for
 
 Build `e7104298`, after version 0.9.0, on the same S/4HANA lab system. Each
 replay ran in a new browser profile with a new logon. Writes off, except
-one sales order a person saved on bench data.
+for one sales order a person saved and an OData read also run with writes
+on.
 
 - **Another day.** The recordings of 2026-12-22 passed again: the V2 app 8
   of 8 steps with 9 checks, the V4 app 14 of 14, the freestyle app without
   its tree-table toggle 10 of 10, the checkbox check in a value help 6 of 6,
   and the tile twice, 3 of 3, landing on its app. The copy with the toggle
-  and a file made before the fix failed at that step, nothing sent.
+  failed at the toggle, and a file recorded by an earlier build at an id
+  UI5 numbers anew; neither sent anything.
 - **Four more apps, an agent.** Recorded and replayed in a new session:
-  Monitor Purchase Order Items (an analytical table whose row opens another
-  app) 4 of 4, Manage Billing Documents 5 of 5 with a section, Manage
-  Product Master Data 5 of 5 with a section. Material Documents Overview
-  failed at its row: the list held 1,362 rows, a replay reads at most 1,000
-  of them to find a row by its cells, and it stopped after 64 s with
-  nothing sent.
+  Monitor Purchase Order Items (an analytical list page whose row opens
+  another app) 4 of 4, Manage Billing Documents 5 of 5 with a section,
+  Manage Product Master Data 5 of 5 with a section. Material Documents
+  Overview failed at its row: the list held 1,362 rows, a replay reads at
+  most 1,000 of them to find a row by its cells, so it could not tell the
+  row was the only one. It stopped after 64 s with nothing sent.
 - **A person, replayed in a new session.** Manage Purchase Orders started
   in the app passed 3 of 3 steps with 7 checks. Started from its tile it
   passed 5 of 5, the tile recorded as the app's open, when the person
   waited for the launchpad page; when the person clicked the tile while
   the page was still loading, the step before took the app's screen and
-  the replay failed at once. Stock - Single Material by hand passed 9 of
-  10 steps: the tree-table toggle was refused, as for an agent. With
+  the replay failed at once. Stock - Single Material by hand ran 9 of 10
+  steps, then the tree-table toggle was refused, as for an agent. With
   `SAP_MASK_FIELDS`, the value the person typed was in no file, answer or
   ledger line.
-- **What a person's recording does not hold yet.** Each of these failed its
-  replay with nothing sent: a section picked in a V2 object page's anchor
-  bar was not recorded; a grid table's row action was recorded as an icon
-  with no label; a suggestion picked in a V2 filter was recorded as its
-  display text, which SAP refused, and in a V4 filter as the typed text,
-  the suggestion's row and the display text; a date picked from a
-  calendar was not recorded; a link that opens a contact card was refused
-  by the guard with writes off.
+- **What a person's recording does not hold yet.** Not recorded, so the
+  replay passed without that step: a section picked in a V2 object page's
+  anchor bar, and a date picked from a calendar. Recorded in a form the
+  replay fails on: a grid table's row action, as an icon with no label; a
+  suggestion picked in a V2 filter, as its display text, which SAP
+  refused; in a V4 filter, as the typed text, the suggestion's row and the
+  display text. A link that opens a contact card was recorded, and the
+  replay's guard refused it with writes off.
 - **A Save by hand, writes on for the person.** A sales order made in
   Manage Sales Orders - Version 2: the Save was recorded as a write, with
-  the save observed. The replay with writes off stopped PREPARED at the
-  list's Create, the first step that makes a draft, with no write in the
-  ledger. `--verify` then said it could not see a save there. A field the
-  person typed in the Create dialog was missing from the recording.
+  the save observed. The replay with writes off stopped PREPARED at its
+  first step, the list's Create, with nothing sent: in a draft app every
+  draft step counts as a write. `--verify` then said it could not see a
+  save there. A field the person typed in the Create dialog was missing
+  from the recording.
 - **OData after the UI.** A test read that sales order by OData from the
-  logged-on tab (`sap.odata`, GET only), with writes off and on; every
-  request that was not a GET was refused before it was sent.
+  logged-on tab (`sap.odata`, GET only), with writes off and on. With
+  either, every request that could write was refused before it was sent:
+  DELETE, POST, PATCH, a GET with `X-HTTP-Method`, `$batch` and a V4
+  action.
 
 ### Earlier runs
 
