@@ -38,7 +38,7 @@ import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
-import { cellHint, cellParts } from "./table.js";
+import { cellHint, cellParts, gridColumn } from "./table.js";
 
 export { commitCode, commitWord } from "../core/words.js";
 
@@ -784,6 +784,15 @@ function screenCode(screen: Screen, how: string, a: Assessment): Assessment {
   return screenFunctionCode(how.slice("okcode ".length), screen.program) ? { ...a, functionCode: true } : a;
 }
 
+/** A grid's column as the grid call takes it: its id, found by id or title (table.ts gridColumn); else as written. */
+function columnId(grid: Control, col: string): string {
+  try {
+    return gridColumn(grid, col);
+  } catch {
+    return col;
+  }
+}
+
 /** What "select" acts on (index.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */
 export const SELECT_TYPES: ReadonlySet<string> = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
 
@@ -810,6 +819,13 @@ export function kindRefusal(action: Action, target: Control): string | undefined
             ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
             : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
   if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;
+  // A grid's column named with no row (0.9.1 check F6: "col":"KWMENG, NETWR"): the grid call that selects a column,
+  // one for each column named, by its id where the grid has it.
+  const cols = target.type === "GuiShell" && target.sub === "GridView" && typeof action.col === "string" ? action.col.split(/[,;]/).map((c) => c.trim()).filter(Boolean) : [];
+  if (cols.length) {
+    const calls = cols.map((c) => `{"do":"grid","id":"${id}","col":"${columnId(target, c)}","how":"select"}`);
+    return `${id} is a grid: a column is selected with ${calls.join(", ")} (each call adds one column); "select" takes a row, with "row".`;
+  }
   if (listed) return `${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`;
   return `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`;
 }
@@ -869,6 +885,60 @@ export function buttonBesideToolbar(screen: Screen, target: Control | undefined,
   const window = screen.windows.find((w) => target.id.startsWith(`${w.id}/`));
   const hits = (window?.controls ?? []).filter((c) => c.type === "GuiButton" && (c.id === id || tail(c.id) === id || text(c)));
   return hits.length === 1 ? hits[0] : undefined;
+}
+
+/**
+ * Why a "toolbar" action can press nothing (0.9.1 check F4: "Delete" on VA05's grid, which has no toolbar, and no
+ * button of the screen has that name; with writes on SAP GUI refused it with no text, with writes off it was handed to
+ * the user as a write to press): a name written as a text that no button of the control and none of the screen's
+ * windows has, by id or by text. Not a function code (entryCode): a grid may take one its toolbar does not list (a
+ * recording's "&FIND"), and SAP GUI's refusal of it is said in act (refusedToolbarPress). Undefined when a button has
+ * the name.
+ */
+export function noToolbarButton(screen: Screen, target: Control | undefined, button: unknown, written: string): string | undefined {
+  if (target?.type !== "GuiShell" || typeof button !== "string") return undefined;
+  const id = button.trim();
+  const want = bareLabel(button);
+  if (!want || entryCode(id)) return undefined;
+  const named = (x: { id: string; text?: string; tip?: string }) => x.id === id || tail(x.id) === id || [x.text, x.tip].some((t) => bareLabel(t) === want);
+  // Any window's button of that name: not "no button" (a popup's is not pressed in the grid's place either: judged as before).
+  if ((target.buttons ?? []).some(named) || allControls(screen).some((c) => c.type === "GuiButton" && named(c))) return undefined;
+  return `No button "${id}" on ${written} or on the screen: nothing was sent. ${buttonsThere(screen, target, written)}`;
+}
+
+/**
+ * SAP GUI's refusal of a toolbar press whose button the control was not read with (a function code, sent as written):
+ * COM says no word, and the answer was "SAP GUI refused: " (0.9.1 check F4). Said with the buttons there are.
+ * Undefined for a button the control has, and for any other failure: those keep their own words.
+ */
+export function refusedToolbarPress(e: unknown, screen: Screen, target: Control, button: string, written: string): ActionError | undefined {
+  if (!(e instanceof ActionError) || !e.message.startsWith(SAPGUI_REFUSED) || (target.buttons ?? []).some((x) => x.id === button)) return undefined;
+  const why = e.message.slice(SAPGUI_REFUSED.length).trim();
+  return new ActionError(`No button "${button}" on ${written}: SAP GUI refused the press${why ? ` (${why})` : ""}, so nothing was pressed. ${buttonsThere(screen, target, written)}`);
+}
+
+/** How index.ts says a failure of SAP GUI it has no words of its own for (explain). */
+export const SAPGUI_REFUSED = "SAP GUI refused:";
+
+/** SAP GUI's own buttons in the system toolbar (a new window, a shortcut, its settings): nothing of the transaction (format.ts). */
+const GUI_BUTTONS = /^wnd\[\d+\]\/tbar\[0\]\/btn\[(418|419|446)\]$/;
+/** The most buttons of a screen an answer names; the view has them all. */
+const NAMED_MAX = 20;
+
+/**
+ * The buttons a toolbar call could have meant: the control's own toolbar, and the buttons SAP offers on its window
+ * (the transaction's first, then the standard toolbar's), each with the call.
+ */
+function buttonsThere(screen: Screen, target: Control, written: string): string {
+  const name = (text: string | undefined, tip: string | undefined) => clean(withoutShortcut(text) || withoutShortcut(tip));
+  const own = (target.buttons ?? []).map((b) => `${name(b.text, b.tip) || b.id} {${b.id}}`);
+  const window = screen.windows.find((w) => target.id.startsWith(`${w.id}/`));
+  const standard = (c: Control) => /\/tbar\[0\]\//.test(c.id);
+  const buttons = (window?.controls ?? []).filter((c) => c.type === "GuiButton" && c.changeable !== false && !GUI_BUTTONS.test(c.id) && name(c.text, c.tip));
+  const offered = [...buttons.filter((c) => !standard(c)), ...buttons.filter(standard)].map((c) => `${name(c.text, c.tip)} {${tail(c.id)}}`);
+  const more = offered.length > NAMED_MAX ? `, and ${offered.length - NAMED_MAX} more (sap_look shows them)` : "";
+  const toolbar = own.length ? `${own.join(", ")} ({"do":"toolbar","id":"${written}","button":"<id>"})` : "none";
+  return `Its toolbar: ${toolbar}. The screen's: ${offered.length ? `${offered.slice(0, NAMED_MAX).join(", ")}${more} ({"do":"press","id":"<id>"})` : "none"}.`;
 }
 
 /**
@@ -1060,6 +1130,10 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       // that press (screenButtonOfToolbar).
       const beside = b ? undefined : buttonBesideToolbar(screen, target, action.button);
       if (beside) throw new ActionError(`"${String(action.button).trim()}" is a button of the screen, not of the toolbar of "${String(action.id ?? "").trim()}". Press it: {"do":"press","id":"${beside.id}"}.`);
+      // A text no button of the control and none of the screen has: nothing to press, with writes off or on. Said with
+      // the buttons there are, not handed to the user as a write to press (noToolbarButton).
+      const none = b ? undefined : noToolbarButton(screen, target, action.button, String(action.id ?? "").trim());
+      if (none) throw new ActionError(none);
       const id = b?.id ?? String(action.button ?? "");
       const label = b ? [b.text, b.tip].map((s) => s.trim()).find(Boolean) ?? id : id;
       // Trimmed as the host reads it (ps/host-lib.ps1 Toolbar-Act), so the value judged is the value chosen.

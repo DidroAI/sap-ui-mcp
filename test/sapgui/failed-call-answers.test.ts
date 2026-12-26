@@ -446,10 +446,7 @@ describe("a button of the screen named as a button of a grid's toolbar: the pres
     expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
   });
 
-  test("a text no button of the screen has, or two have: refused as before, nothing is sent", async () => {
-    const none = await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Subtotals" });
-    expect([none.error, none.assessment?.risk, none.verdict?.run, none.acts]).toEqual([undefined, "commit", false, []]);
-    expect(none.assessment?.reason).toContain('toolbar button "Subtotals" {Subtotals} is not known to be safe');
+  test("a text two buttons of the screen have: refused as before, nothing is sent", async () => {
     const two = fullScreenList(undefined, [ctl("wnd[0]/usr/btnZTOTAL", "GuiButton", "Total")]);
     const r = await serve(two, { do: "toolbar", id: "cntlGRID1/shell", button: "Total" });
     expect([r.error, r.assessment?.risk, r.verdict?.run, r.acts]).toEqual([undefined, "commit", false, []]);
@@ -477,6 +474,86 @@ describe("a button of the screen named as a button of a grid's toolbar: the pres
     const other = await serve(fullScreenList(), { do: "toolbar", id: TOTAL, button: "Save" });
     expect(other.error).toContain("is a button of the screen, not a grid's or a tree's toolbar");
     expect(other.acts).toEqual([]);
+  });
+});
+
+// 0.9.1 check, F4: with writes on, {"do":"toolbar","id":"cntlGRID1/shell","button":"Delete"} on VA05's list (no button
+// "Delete" on its grid, which has no toolbar, nor on the screen) went to SAP GUI, which refused it with no text: the
+// answer was "SAP GUI refused: ". With writes off it was refused as a write, and the user was asked to press "Delete".
+
+/** VA05's list as the check saw it: a grid with no toolbar of its own (or `own`), under the screen's buttons. */
+function va05(own?: Control["buttons"]): Screen {
+  return screen([
+    ctl("wnd[0]/tbar[0]/btn[3]", "GuiButton", "", { tip: "Back   (F3)" }),
+    ctl("wnd[0]/tbar[0]/btn[11]", "GuiButton", "", { tip: "Save   (Ctrl+S)", changeable: false }),
+    ctl("wnd[0]/tbar[0]/btn[86]", "GuiButton", "", { tip: "Print   (Ctrl+P)" }),
+    ctl("wnd[0]/tbar[0]/btn[418]", "GuiButton", "", { tip: "Create New Session" }),
+    ctl("wnd[0]/tbar[1]/btn[30]", "GuiButton", "Total", { tip: "Total   (Ctrl+F6)" }),
+    ctl("wnd[0]/usr/cntlGRID1/shellcont/shell", "GuiShell", "", { sub: "GridView", ...(own ? { buttons: own } : {}) }),
+  ]);
+}
+
+describe("a toolbar button no button of the grid and none of the screen has: nothing is sent, and the answer names the buttons", () => {
+  const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+  const SCREEN = "The screen's: Total {btn[30]}, Back {btn[3]}, Print {btn[86]} ({\"do\":\"press\",\"id\":\"<id>\"}).";
+
+  test("a name written as a text: the same answer with writes off and on, and nothing reaches SAP GUI", async () => {
+    const answer = `No button "Delete" on cntlGRID1/shell or on the screen: nothing was sent. Its toolbar: none. ${SCREEN}`;
+    const off = await serve(va05(), { do: "toolbar", id: "cntlGRID1/shell", button: "Delete" });
+    expect([off.error, off.acts]).toEqual([answer, []]);
+    const { d, acts } = await on(va05());
+    await expect(d.assess(normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "Delete" }))).rejects.toThrow(answer);
+    expect(acts).toEqual([]);
+    // With an entry of a menu too, and on a grid whose own toolbar has other buttons: those are named with their call.
+    const own = [{ id: "&DETAIL", text: "", tip: "Details", type: "Button" }, { id: "&MB_EXPORT", text: "Export", tip: "Export", type: "Menu" }];
+    const r = await serve(va05(own), { do: "toolbar", id: GRID, button: "Delete", value: "Row" });
+    expect([r.error, r.acts]).toEqual([`No button "Delete" on ${GRID} or on the screen: nothing was sent. Its toolbar: Details {&DETAIL}, Export {&MB_EXPORT} ({"do":"toolbar","id":"${GRID}","button":"<id>"}). ${SCREEN}`, []]);
+    // A long toolbar: the first 20 buttons the transaction offers, and how many more the view shows.
+    const many = va05();
+    many.windows[0]?.controls.push(...Array.from({ length: 24 }, (_, i) => ctl(`wnd[0]/tbar[1]/btn[${40 + i}]`, "GuiButton", `Function ${i}`)));
+    const long = await serve(many, { do: "toolbar", id: "cntlGRID1/shell", button: "Delete" });
+    expect(long.error).toContain("Total {btn[30]}, Function 0 {btn[40]}, ");
+    expect(long.error).toContain("Function 18 {btn[58]}, and 7 more (sap_look shows them)");
+    expect(long.error).not.toContain("Function 19");
+  });
+
+  test("other ways, as before: the grid's own button and the screen's button by that name, a code, two buttons with the name", async () => {
+    // The grid's own "Delete Row": judged as that button, a write, refused with writes off and sent with writes on.
+    const rows = [{ id: "&LOCAL&DELETE_ROW", text: "", tip: "Delete Row", type: "Button" }];
+    const own = await serve(va05(rows), { do: "toolbar", id: "cntlGRID1/shell", button: "Delete Row" });
+    expect([own.error, own.assessment?.risk, own.verdict?.run, own.acts]).toEqual([undefined, "commit", false, []]);
+    const { d, acts } = await on(va05(rows));
+    const a = normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "Delete Row" });
+    const judged = await d.assess(a);
+    expect(decide(ON, a, judged, false, false, "window").run).toBe(true);
+    await d.act(asJudged(a, judged));
+    expect(acts).toEqual([{ do: "toolbar", id: GRID, button: "&LOCAL&DELETE_ROW" }]);
+    // A screen button "Delete": #337's answer with its press (fullScreenList has one).
+    expect((await serve(fullScreenList(), { do: "toolbar", id: "cntlGRID1/shell", button: "Delete" })).error).toBe('"Delete" is a button of the screen, not of the toolbar of "cntlGRID1/shell". Press it: {"do":"press","id":"wnd[0]/tbar[1]/btn[14]"}.');
+    // A name written as a function code: judged by the code as before (a grid takes a code its toolbar does not list).
+    const code = await serve(va05(), { do: "toolbar", id: "cntlGRID1/shell", button: "DELETE" });
+    expect([code.error, code.assessment?.risk, code.verdict?.run, code.acts]).toEqual([undefined, "commit", false, []]);
+    // A greyed-out screen button still has its name: no answer that it is not there.
+    const save = await serve(va05(), { do: "toolbar", id: "cntlGRID1/shell", button: "Save" });
+    expect(save.error ?? "").not.toContain("No button");
+    expect(save.acts).toEqual([]);
+  });
+
+  test("with writes on, a code SAP GUI refuses with no text: the answer says the grid has no such button, and names the buttons", async () => {
+    const { d, acts } = await on(va05(), {}, () => {
+      throw new HostError("");
+    });
+    const a = normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "&DELETE" });
+    const judged = await d.assess(a);
+    expect(decide(ON, a, judged, false, false, "window").run).toBe(true);
+    await expect(d.act(asJudged(a, judged))).rejects.toThrow(`No button "&DELETE" on ${GRID}: SAP GUI refused the press, so nothing was pressed. Its toolbar: none. ${SCREEN}`);
+    expect(acts).toEqual([{ do: "toolbar", id: GRID, button: "&DELETE" }]);
+    // A button the grid has, refused by SAP GUI: SAP GUI's words, as before.
+    const has = await on(va05([{ id: "&DELETE", text: "Delete", tip: "", type: "Button" }]), {}, () => {
+      throw new HostError("");
+    });
+    const b = normalizeAction({ do: "toolbar", id: "cntlGRID1/shell", button: "&DELETE" });
+    await expect(has.d.act(asJudged(b, await has.d.assess(b)))).rejects.toThrow(/^SAP GUI refused: $/);
   });
 });
 

@@ -1758,8 +1758,9 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       }
       // The x in the title of the popup in front, which the view lists when it has no button: the reader clicks it, as it
       // does for F12 there (reader.ts "key"). Judged as that F12, not by the words of its line ("Close (the x in …)").
-      // Only an id the reader resolves to that x (screen.ts resolveIn): wnd[0]/close fits it here by its tail alone.
-      if (action.do === "press" && control.window > 0 && control.window === topOf(windows)?.number && control.id === `wnd[${control.window}]/close` && namesExactly(windows, id, control.id))
+      // A click on it is its press, as on any button (reader.ts). Only an id the reader resolves to that x (screen.ts
+      // resolveIn): wnd[0]/close fits it here by its tail alone.
+      if ((action.do === "press" || action.do === "click") && control.window > 0 && control.window === topOf(windows)?.number && control.id === `wnd[${control.window}]/close` && namesExactly(windows, id, control.id))
         return assessKey("F12", scene, `press ${control.id} (the x in the popup's title, which is F12 there)`, ctx);
       // A line of a classic list by its number: the reader ticks that line's checkbox or puts the cursor on
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.

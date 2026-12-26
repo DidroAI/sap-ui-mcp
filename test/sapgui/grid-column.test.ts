@@ -127,6 +127,23 @@ describe('"col" without "row" selects the column', () => {
       expect(r.error).toContain(`${GRID} is a grid: {"do":"grid","id":"${GRID}","how":"cell","row":0,"col":"<column id>"} puts the cursor on a cell`);
       expect(r.error).toContain('"how":"select" selects the row, or the column with no "row"');
     });
+  // 0.9.1 check, F6: {"do":"select","id":<grid>,"col":"KWMENG, NETWR"} answered that "select" needs "row", and named
+  // no call that selects a column.
+  test('"select" with "col" and no "row": nothing is sent, and the answer gives the grid call, one a column', async () => {
+    const one = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG" });
+    expect(one.acts).toEqual([]);
+    expect(one.error).toBe(`${GRID} is a grid: a column is selected with {"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"} (each call adds one column); "select" takes a row, with "row".`);
+    // Two columns in one "col", by id and by title: a call for each, by its id; a name that is no column, as written.
+    const two = await serve({ do: "select", id: "cntlGRID1/shell", col: "KWMENG, Net Value (Item); NETWR" });
+    expect(two.acts).toEqual([]);
+    expect(two.error).toContain(`{"do":"grid","id":"${GRID}","col":"KWMENG","how":"select"}, {"do":"grid","id":"${GRID}","col":"VBAP_NETWR","how":"select"}, {"do":"grid","id":"${GRID}","col":"NETWR","how":"select"} (each call adds one column)`);
+    // The call it gives runs with writes off; "select" with a row selects that row, as before.
+    expect((await serve({ do: "grid", id: "cntlGRID1/shell", col: "KWMENG", how: "select" })).acts).toEqual([{ do: "gridcol", id: GRID, col: "KWMENG" }]);
+    const row = await serve({ do: "select", id: "cntlGRID1/shell", row: 1 });
+    expect([row.error, row.verdict?.run]).toEqual([undefined, true]);
+    // No "col" either: the answer stays the one for a row.
+    expect((await serve({ do: "select", id: "cntlGRID1/shell" })).error).toBe(`${GRID} is a grid: "select" needs "row", e.g. {"do":"select","id":"${GRID}","row":0}.`);
+  });
   test("a column the grid does not have: nothing is sent, and the answer lists its columns", async () => {
     const r = await serve({ do: "grid", id: "cntlGRID1/shell", col: "NETWR", how: "select" });
     expect(r.acts).toEqual([]);

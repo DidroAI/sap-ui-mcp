@@ -377,4 +377,14 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await webguiActInFrame(f, { do: "press", id: "wnd[1]/close" })).toContain("pressed wnd[1]/close (the x in the window's title)");
     expect(await full()).not.toContain("WINDOW wnd[1]");
   });
+
+  test("a click on that x is its press (after 0.9.1, SAP-24): judged as F12 there with writes off, and the reader clicks the x", async () => {
+    const f = await show(SHELL);
+    const x = { do: "click", id: "wnd[1]/close" };
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), x, await webguiAssessInFrame(f, x)).run).toBe(true);
+    expect(await webguiActInFrame(f, x)).toContain("pressed wnd[1]/close (the x in the window's title)");
+    expect(await full()).not.toContain("WINDOW wnd[1]");
+    // No popup in front any more: no x to click, and nothing is clicked.
+    await expect(webguiActInFrame(f, x)).rejects.toThrow('No control "wnd[1]/close" on this screen');
+  });
 });

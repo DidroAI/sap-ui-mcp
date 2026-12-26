@@ -231,7 +231,7 @@ export function techButton(w: HelpWindow): Step | undefined {
  * The ways to close a window the help opened, in order: a button of it that only closes it (Cancel, Close), by its id,
  * never one in its body, where a question's answers are; then F12 (SAP GUI sends it to the window in front, Web GUI
  * presses that window's Cancel or the x in its title); then its Continue, for a window that has F12 off. Web GUI's x
- * itself is not pressed: F12 is that x, and the guard reads the x's name as "close" with more words.
+ * itself is not pressed: F12 is that x (the guard judges a press of it as that F12).
  */
 export function closeSteps(w: HelpWindow): Step[] {
   const buttons: Step[] = [];

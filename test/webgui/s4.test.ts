@@ -247,6 +247,12 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(await pressed()).toEqual(["X"]);
     await load(help);
     expect(await act({ do: "press", id: "close" })).toContain("pressed wnd[1]/close");
+    // A click on it is its press (after 0.9.1, SAP-24), by its id or its tail.
+    for (const id of ["wnd[1]/close", "close"]) {
+      await load(help);
+      expect(await act({ do: "click", id })).toContain("pressed wnd[1]/close (the x in the window's title)");
+      expect(await pressed()).toEqual(["X"]);
+    }
   });
 
   test("FIORI-07: without the system information area, the transaction is the one Web GUI's own state names, not the start one", async () => {

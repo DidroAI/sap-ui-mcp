@@ -924,8 +924,10 @@ export class Masker {
     const named = first !== undefined && !table?.fiori && table?.kind === "pipe" && table.cols.some((c) => c?.title === bareTitle(first));
     if (table ? table.kind === "titled" || named : first !== undefined) return [lead, ...this.titledCells(body, table)];
     if (!table) return undefined;
-    // What is no cell: a tree's or a Fiori row's marks, its state, its context and the hint after it.
-    const marks = /^\s*(?:\[[-+x ]\] )*/.exec(body)?.[0] ?? "";
+    // What is no cell: a tree's or a Fiori row's marks, its state, its context and the hint after it. A space with no
+    // mark after it is an empty first cell's (" | 59 | ..."): taken as a mark, the cells were one short of the columns
+    // and every cell of the row was hidden (a grid's total row, 0.9.1 check F7).
+    const marks = /^(?:\s*\[[-+x ]\] )*/.exec(body)?.[0] ?? "";
     const tail = / \{ctx:| {2}\((?:press |selected\))/.exec(body.slice(marks.length));
     const end = tail ? marks.length + tail.index : body.length;
     return [lead, val(marks), ...this.pipeCells(body.slice(marks.length, end), table), val(body.slice(end))];
