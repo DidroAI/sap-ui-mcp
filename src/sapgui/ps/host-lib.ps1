@@ -612,7 +612,8 @@ function Box-Facts($ses) {
 # SAP GUI's amodal windows (class "DialogBox Container Class": the Performance Assistant, where F1 help goes with
 # SAP's default setting) are top-level windows of its process that scripting does not reach: the session keeps wnd[0]
 # alone (live, ECC and S/4, M5 checks 2026-12-25). The help (src/core/help.ts) names the one its F1 opened and closes
-# it again, as a person's x does. Compiled apart from Box-Api: a failure here leaves the dialog boxes read.
+# it again, as a person's x does; any other is left open. Compiled apart from Box-Api: a failure here leaves the dialog
+# boxes read.
 $script:amodalApi = $null
 $script:amodalError = ''
 function Amodal-Api {
@@ -620,7 +621,7 @@ function Amodal-Api {
     $script:amodalApi = $false
     try {
       Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions;
 public static class SapUiAmodal {
   delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
@@ -631,6 +632,8 @@ public static class SapUiAmodal {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint ms, out IntPtr r);
   const string Amodal = "DialogBox Container Class";
+  // The Performance Assistant's title, as src/core/help.ts ASSISTANT: the only one of them Close sends the x to.
+  static readonly Regex Assistant = new Regex(@"\bperformance[ -]?assist(?:ant|ent)\b", RegexOptions.IgnoreCase);
   static string Cls(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
   static string Txt(IntPtr h) { var s = new StringBuilder(512); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)512, s, 2, 300, out r); return s.ToString(); }
   static HashSet<uint> Pids(long[] mine) {
@@ -655,13 +658,18 @@ public static class SapUiAmodal {
     }, IntPtr.Zero);
     return found;
   }
-  // WM_CLOSE to one of them, by handle: only a visible amodal window in the process of `mine`, never another window.
+  // Closes the Performance Assistant as a person's x does, by handle: only a visible amodal window with its title in
+  // the process of `mine`, never another window. The x sends WM_SYSCOMMAND SC_CLOSE, and SAP GUI hides the window, to
+  // show it again at the next F1. WM_CLOSE destroyed it behind SAP's control framework: the next F1 ended the
+  // transaction with a short dump (live, M5 checks 2026-12-26, ECC and S/4). The x raises the window's close event,
+  // which the ABAP program that owns it handles: of the Performance Assistant SAP's help, which writes nothing; of any
+  // other amodal window the application's code, outside the guard, so no other title.
   public static bool Close(long handle, long[] mine) {
     var h = new IntPtr(handle); uint p;
     if (handle == 0 || !IsWindowVisible(h) || Cls(h) != Amodal) return false;
     GetWindowThreadProcessId(h, out p);
-    if (!Pids(mine).Contains(p)) return false;
-    return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    if (!Pids(mine).Contains(p) || !Assistant.IsMatch(Txt(h))) return false;
+    return PostMessage(h, 0x0112, (IntPtr)0xF060, IntPtr.Zero);
   }
 }
 '@
@@ -694,7 +702,8 @@ function Op-Outside($req) {
   @{ windows = $out }
 }
 
-# Closes one of them by its handle (WM_CLOSE, as a person's click on its x). SapUiAmodal.Close refuses any other window.
+# Closes the Performance Assistant by its handle (WM_SYSCOMMAND SC_CLOSE, as a person's click on its x).
+# SapUiAmodal.Close refuses any other window.
 function Op-CloseOutside($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   $handle = [long]0

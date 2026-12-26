@@ -193,7 +193,8 @@ Returns: text.
   own, outside the scripting session: the answer names it, says that a Web
   GUI session reads the text ("in Modal Dialog Box" brings a field's
   technical information only), and closes the window its F1 opened, as a
-  person's x does (one open before is left). `"help"` presses the documentation button
+  person's x does (one open before is left). Any other window that opens
+  outside the session meanwhile is named and left open. `"help"` presses the documentation button
   of a report's selection screen, reads the documentation and closes it (or
   goes Back from it); a screen without one is said, and nothing is sent. F1
   that leads to another screen is said, with the screen, and not pressed away.
