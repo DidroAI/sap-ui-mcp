@@ -259,8 +259,13 @@ export function extractWda(limits: WdaLimits): WdaPage {
     const title = norm(d.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(d.getAttribute("aria-label"));
     windows.push({ name: `popup${i + 1}`, title, controls: [], ...(d.getAttribute("ct") === "QV" ? { kind: "popover" as const } : {}) });
   });
+  /**
+   * Where a control belongs: a field in focus may lie over the page, at its end, with a placeholder (`<id>-ph`) in its
+   * place until the focus leaves it. It is read at its placeholder, so the place ids of the fields stay theirs (#366).
+   */
+  const placeOf = (e: Element): Element => (e.id && document.getElementById(`${e.id}-ph`)) || e;
   const windowOf = (e: Element): WdaWindow => {
-    const d = e.closest(DIALOG);
+    const d = placeOf(e).closest(DIALOG);
     const i = d ? dialogs.indexOf(d) : -1;
     return (i >= 0 ? windows[i + 1] : windows[0]) as WdaWindow;
   };
@@ -442,10 +447,19 @@ export function extractWda(limits: WdaLimits): WdaPage {
 
   // ---- the controls, in the order of the page
   const done = new Set<Element>();
-  for (const e of Array.from(document.querySelectorAll("[ct]"))) {
+  const inPlace: Element[] = [];
+  const lifted = Array.from(document.querySelectorAll("[id$='-ph']"))
+    .map((ph) => document.getElementById(ph.id.slice(0, -3)))
+    .filter((e): e is HTMLElement => !!e?.hasAttribute("ct"));
+  for (const e of Array.from(document.querySelectorAll("[ct], [id$='-ph']"))) {
+    const own = lifted.find((x) => `${x.id}-ph` === e.id);
+    if (own) inPlace.push(own, ...Array.from(own.querySelectorAll("[ct]")));
+    else if (e.hasAttribute("ct") && !lifted.some((x) => x.contains(e))) inPlace.push(e);
+  }
+  for (const e of inPlace) {
     const ct = e.getAttribute("ct") ?? "";
     if (SKIP.test(ct)) continue;
-    if (e.closest(IN_CELL)) continue;
+    if (placeOf(e).closest(IN_CELL)) continue;
     if (e.closest(UNDER_SKIPPED)) continue;
     if (done.has(e)) continue;
     if (!shown(e)) continue;

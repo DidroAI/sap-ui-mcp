@@ -216,7 +216,7 @@ const tokenWord = (n: number) => (n > 1 ? "tokens" : "token");
 
 /**
  * Removes the tokens of a token field as a person does: Backspace in its empty input selects the last token, a second
- * Backspace removes it. Each removal is a round trip; it stops when no token is left or one did not go. Returns the
+ * Backspace removes it (one on the token itself, when the field has no input beside it). Each removal is a round trip; it stops when no token is left or one did not go. Returns the
  * tokens left. A step that fails after a token went says that it went (`afterFirst`).
  */
 async function dropTokens(frame: Frame, t: WdaTarget, tokens: string[]): Promise<string[]> {
@@ -227,13 +227,18 @@ async function dropTokens(frame: Frame, t: WdaTarget, tokens: string[]): Promise
   };
   for (let i = 0; i < tokens.length + 2 && left.length > 0; i++) {
     const now = await step(async () => {
-      await markPart(frame, t, "input");
+      const m = await markPart(frame, t, "input");
       const mark = wdaMark(frame);
       const loc = marked(frame);
-      await input(frame, () => loc.click(clickOptions(frame)));
-      await input(frame, () => loc.fill("", { timeout: clickMs(frame) }));
-      await input(frame, () => frame.page().keyboard.press("Backspace"));
-      await input(frame, () => frame.page().keyboard.press("Backspace"));
+      if (m.token) {
+        // No input to start from: the token itself takes the Backspace, and the input comes once it is gone.
+        await input(frame, () => loc.press("Backspace", { timeout: clickMs(frame) }));
+      } else {
+        await input(frame, () => loc.click(clickOptions(frame)));
+        await input(frame, () => loc.fill("", { timeout: clickMs(frame) }));
+        await input(frame, () => frame.page().keyboard.press("Backspace"));
+        await input(frame, () => frame.page().keyboard.press("Backspace"));
+      }
       await wdaIdle(frame, mark);
       return tokensOf(frame, t);
     });
@@ -360,9 +365,10 @@ export async function wdaActOn(frame: Frame, page: WdaPage, sent: Action): Promi
     case "f4": {
       if (c.kind !== "field") break;
       if (!c.states.includes("f4")) throw new ActionError(`${what} has no value help.`);
-      await markPart(frame, t, "input");
+      const m = await markPart(frame, t, "input");
       const mark = wdaMark(frame);
-      await input(frame, () => marked(frame).click(clickOptions(frame)));
+      // A token without an input beside it is focused, not clicked: the click would hit its delete icon and clear the field.
+      await input(frame, () => (m.token ? marked(frame).focus({ timeout: clickMs(frame) }) : marked(frame).click(clickOptions(frame))));
       await input(frame, () => frame.page().keyboard.press("F4"));
       return `f4 on ${quote(c.label)}; ${await wdaIdle(frame, mark)}`;
     }
