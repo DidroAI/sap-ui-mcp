@@ -4,6 +4,43 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.9.2 (2026-12-28)
+
+### Added
+
+- `sap_look` names a frame in a launchpad it cannot read, such as an SAP
+  Analytics Cloud story: its site, why, and what to do. The content of such
+  a frame is still not read ([Chrome](docs/guides/chrome.md#limits), #371).
+
+### Changed
+
+- The Claude Code plugin is its own folder, `plugin/`: an install copies
+  about 100 KB and no `node_modules` (before: up to 127 MB). Existing
+  installs move to it with `/plugin update` (#361).
+- A SAP GUI toolbar button that is not there is not sent, and the answer
+  lists the buttons there are; `select` with several columns gives the call
+  for each (#363).
+- readTable on Web GUI types its filters in the order of SE16N's field
+  list; in another order, a read on ECC could stop (#362).
+
+### Fixed
+
+- Web Dynpro fields without a stable id take `set`, `f4` and `check`, by
+  the place the view gives them (`main/fld[1]`). An action on a place that
+  names another field than on your last view does not run, and the answer
+  shows the screen (#366, #367, #371).
+- Web Dynpro dropdowns open on ECC (#371).
+- With the Chrome extension, a frame from a site that is not shared made
+  one look take almost a minute, and the server could stop when that frame
+  went back to a shared site (#368, #371).
+- An action on a filter of an app the launchpad keeps in the background is
+  answered at once, and an id that several kept apps share names the
+  control of the app on show (#362).
+- With writes off, a click on the x of a Web GUI popup that has no button
+  runs, as a press on it did (#363).
+- `SAP_MASK_FIELDS`: a grid row with an empty first cell, such as a total
+  row, hides only the listed column, not every cell (#363).
+
 ## 0.9.1 (2026-12-26)
 
 Measured on 517 benchmark runs (57 business processes on SAP ECC and
