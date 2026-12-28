@@ -37,6 +37,10 @@ describe.skipIf(!exe)("the extension in Chromium: a frame from a site that is no
       },
       [src, then],
     );
+    return timed();
+  }
+
+  async function timed(): Promise<{ view: string; ms: number }> {
     const d = new FioriDriver({ id: "T1", title: "Launchpad", url: page.url(), page } as never, { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 1000 });
     const t0 = Date.now();
     return { view: await d.look({ compact: true }), ms: Date.now() - t0 };
@@ -51,6 +55,25 @@ describe.skipIf(!exe)("the extension in Chromium: a frame from a site that is no
   test("also a frame that showed a page of the shared site before", async () => {
     const { view, ms } = await look(`${sap.origins[0]}/start`, `${other}${WEBGUI}/app`);
     expect(view).toContain(unreadFrameNote(other, "apart"));
+    expect(ms).toBeLessThan(15_000);
+  }, 60_000);
+
+  test("also one a form was sent to, which has no address of its own", async () => {
+    await page.evaluate((to) => {
+      document.body.innerHTML = `<iframe name="story" style="width:800px;height:400px"></iframe><form method="post" target="story" action="${to}"></form>`;
+      const loaded = new Promise<void>((r) => (document.querySelector("iframe")!.onload = () => r()));
+      document.querySelector("form")!.submit();
+      return loaded;
+    }, `${other}${WEBGUI}/echo`);
+    const { view, ms } = await timed();
+    expect(view).toContain(unreadFrameNote(undefined, "apart"));
+    expect(ms).toBeLessThan(15_000);
+  }, 60_000);
+
+  test("also one a shared address sent on to a site that is not shared (a single sign-on)", async () => {
+    // The fake SAP site sends ?idp to its identity provider under the other name.
+    const { view, ms } = await look(`${sap.origins[0]}${WEBGUI}?idp=1`);
+    expect(view).toContain(unreadFrameNote(undefined, "apart"));
     expect(ms).toBeLessThan(15_000);
   }, 60_000);
 });

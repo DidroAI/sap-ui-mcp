@@ -15,7 +15,7 @@
  * - a look on a page that has not changed since the last read gives that read again, without waiting or reading the
  *   page anew (pageWatch: its DOM, fields, address, size and requests; checked right before it is given).
  */
-import type { Dialog, Frame, Page, Request } from "playwright-core";
+import type { ElementHandle, Dialog, Frame, Page, Request } from "playwright-core";
 import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { odataGetInTab } from "../browser/odata.js";
@@ -1093,15 +1093,15 @@ const REACH_AGAIN_MS = 100;
 
 /**
  * Can no answer come from this frame? A page of another site that the extension does not share runs apart, and the
- * extension keeps it from the server: Playwright lists the frame, without an address (or with the address it had
- * before, whose page the page around it could read), and a read of it never ends (#368: a look took 52 s). Asked only
- * of a frame that did not answer; a frame that is slow or holds its script is within reach, and waited for as before.
+ * extension keeps it from the server: Playwright lists the frame, without an address or with the address it had
+ * before, and a read of it never ends (#368: a look took 52 s). The page around it tells: it could read a frame that
+ * is still empty, or at that address, and cannot read this one. Asked only of a frame that did not answer; one that
+ * waits for its server, is slow or holds its script is within reach, and waited for as before.
  */
 export async function outOfReach(f: Pick<Frame, "url" | "parentFrame" | "frameElement">): Promise<boolean> {
   const around = f.parentFrame();
   if (!around) return false;
-  if (!f.url()) return true;
-  if (!f.url().startsWith("about:") && originOfUrl(f.url()) !== originOfUrl(around.url())) return false;
+  if (f.url() && !f.url().startsWith("about:") && originOfUrl(f.url()) !== originOfUrl(around.url())) return false;
   return within(
     Promise.resolve().then(async () => (await f.frameElement()).evaluate((e) => (e as HTMLIFrameElement).contentDocument === null && !(e as HTMLIFrameElement).hasAttribute("sandbox"))),
     1000,
@@ -1113,8 +1113,8 @@ export async function outOfReach(f: Pick<Frame, "url" | "parentFrame" | "frameEl
 const FRAME_MIN = { w: 100, h: 50 };
 
 /** The line of a view for a frame on screen that is not read (#368). `why`: what is known of it. */
-export function unreadFrameNote(origin: string, why: "page" | "loading" | "apart"): string {
-  const from = `NOTE a frame from ${origin} is on this screen and is not in this view`;
+export function unreadFrameNote(origin: string | undefined, why: "page" | "loading" | "apart"): string {
+  const from = `NOTE a frame from ${origin ?? "a site that is not known"} is on this screen and is not in this view`;
   if (why === "page") return `${from}: it is no SAPUI5, Web GUI or Web Dynpro page. sap_screenshot may show it; ask the user to do the steps in it.`;
   if (why === "loading") return `${from}: it is still loading, or does not answer. Look again in a few seconds.`;
   return `${from}: the browser gives no access to it. With the Chrome extension, its site is not shared: the user can add it as a system in the side panel and reload the tab. Else ask the user to do the steps in it.`;
@@ -1698,32 +1698,59 @@ export class FioriDriver implements Driver {
 
   /**
    * A line for each frame on screen that is not read, so the screen is not taken for all there is (#368: an SAP
-   * Analytics Cloud story in the launchpad). Its origin only: an address may carry a session or business data. A frame
-   * inside one that is not read is part of it.
+   * Analytics Cloud story in the launchpad). Its origin only: an address may carry a session or business data.
+   * `around`: the pages whose frames are named, the launchpad's, its UI5 and its Web Dynpro apps'. Web GUI's reader
+   * reads the frames of its own screen (an HTML viewer), and a frame inside one that is not read is part of it.
    */
-  private async unreadNotes(unread: Frame[]): Promise<string[]> {
+  private async unreadNotes(unread: Frame[], around: Frame[]): Promise<string[]> {
     const out = new Set<string>();
-    for (const f of unread) {
-      const around = f.parentFrame();
-      if (!around || unread.includes(around)) continue;
-      const el = await within(
-        Promise.resolve().then(async () =>
-          (await f.frameElement()).evaluate((e) => {
-            const r = (e as HTMLIFrameElement).getBoundingClientRect();
-            return { w: r.width, h: r.height, src: (e as HTMLIFrameElement).src ?? "" };
-          }),
-        ),
-        3000,
-        undefined,
-      ).catch(() => undefined);
-      if (!el || el.w < FRAME_MIN.w || el.h < FRAME_MIN.h) continue;
-      const apart = this.apart.has(f);
-      const origin = originOfUrl(apart ? el.src : f.url());
-      if (!/^https?:/.test(origin)) continue;
-      const why = apart ? "apart" : (await this.quickOf(f, () => f.evaluate(() => document.readyState === "complete").catch(() => false), 1000, false)) ? "page" : "loading";
-      out.add(unreadFrameNote(origin, why));
+    const place = (el: ElementHandle) =>
+      el.evaluate((e) => {
+        const f = e as HTMLIFrameElement;
+        const r = f.getBoundingClientRect();
+        // Web Dynpro's own error page is in its view.
+        return { w: f.id === "--ls-errorFrame" ? 0 : r.width, h: r.height, src: f.src ?? "" };
+      });
+    for (const parent of around) {
+      if (parent !== this.page.mainFrame() && !(await frameShown(parent))) continue;
+      for (const f of unread) {
+        if (f.parentFrame() !== parent) continue;
+        const el = await within(f.frameElement().then(place), 3000, undefined).catch(() => undefined);
+        if (!el || el.w < FRAME_MIN.w || el.h < FRAME_MIN.h) continue;
+        if (this.apart.has(f)) {
+          // Its own address is not known. The one it was given is the launchpad's or none when a script or a form took it on.
+          const given = originOfUrl(el.src);
+          out.add(unreadFrameNote(/^https?:/.test(given) && given !== originOfUrl(parent.url()) ? given : undefined, "apart"));
+          continue;
+        }
+        const origin = [f.url(), el.src].map(originOfUrl).find((o) => /^https?:/.test(o));
+        if (!origin) continue;
+        const loaded = await this.quickOf(f, () => f.evaluate(() => document.readyState === "complete").catch(() => false), 1000, false);
+        out.add(unreadFrameNote(origin, loaded ? "page" : "loading"));
+      }
+      if (await within(this.unlisted(parent), 3000, false).catch(() => false)) out.add(unreadFrameNote(undefined, "apart"));
     }
     return [...out];
+  }
+
+  /**
+   * Does this page draw a frame Playwright does not list? One whose shared address sent the browser on to a site that is
+   * not shared (a single sign-on): the extension let go of it before it had a page, and nothing else tells of it.
+   */
+  private async unlisted(parent: Frame): Promise<boolean> {
+    const drawn = "iframe";
+    const closed = await parent.evaluate(
+      ([q, w, h]) =>
+        [...document.querySelectorAll<HTMLIFrameElement>(q as string)].flatMap((e, i) => {
+          const r = e.getBoundingClientRect();
+          return e.contentDocument === null && r.width >= (w as number) && r.height >= (h as number) && getComputedStyle(e).visibility !== "hidden" ? [i] : [];
+        }),
+      [drawn, FRAME_MIN.w, FRAME_MIN.h],
+    );
+    if (!Array.isArray(closed) || !closed.length) return false;
+    const all = await parent.$$(drawn);
+    for (const i of closed) if (all[i] && !(await all[i].contentFrame())) return true;
+    return false;
   }
 
   private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
@@ -1967,7 +1994,14 @@ export class FioriDriver implements Driver {
 
   private async lookNow(options: LookOptions): Promise<string> {
     const info = await this.refresh();
-    const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
+    let found = await this.frames();
+    // A frame whose page had only just come has not run its scripts yet: asked once more when it has loaded.
+    const early = found.unread.filter((f) => !this.apart.has(f));
+    if (early.length) {
+      await Promise.all(early.map((f) => within(Promise.resolve().then(() => f.waitForLoadState("load", { timeout: 3000 })), 3000, undefined).catch(() => {})));
+      found = await this.frames();
+    }
+    const { ui5, webgui: wf, webdynpro: wd, unread } = found;
     await this.phases.time("tables", () => this.tablesLoaded(ui5));
     const head = [
       "FIORI",
@@ -2037,7 +2071,7 @@ export class FioriDriver implements Driver {
       const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
-    parts.push(...(await this.unreadNotes(unread)));
+    parts.push(...(await this.unreadNotes(unread, [...new Set([this.page.mainFrame(), ...ui5, ...wd])])));
     // A Web Dynpro app's line points to its frame's view only when that view is there.
     parts.splice(0, parts.length, ...framePointers(parts));
     const blank = blankPageNote(parts.slice(1));
