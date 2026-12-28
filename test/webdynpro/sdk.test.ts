@@ -3,6 +3,7 @@
  * locators, grids and the status, a flow recorded through the MCP server and replayed, the exports, and `open`
  * with its guard. A Web Dynpro app in memory (webdynpro-record-fakes.ts) with the real view and the real judge.
  */
+import { placeMoved } from "../../src/batch.js";
 import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -362,5 +363,69 @@ describe("a Web Dynpro tab in an app the lists refuse (SAP-61 stage 6)", () => {
     const out = await s.call("sap_act", { do: "open", app: "/ZTEST/OTHER" });
     bunExpect(out.text).not.toContain("may not work in");
     bunExpect(s.fake.acts.map((a) => a.do)).toEqual(["open"]);
+  });
+});
+
+/** An app whose controls have no stable ids: its fields, by label, in the order SAP draws them. */
+class Unnamed extends FakeWda {
+  fields = ["Order", "Employee", "Supplier"];
+  values: string[] = [];
+  override page() {
+    const controls = this.fields.map((label, i) => ({ sid: "", dom: `WD${i}`, kind: "field" as const, label, states: ["edit"], value: "" }));
+    return { windows: [{ name: "main", title: "", controls }], ms: 1 };
+  }
+  override driver() {
+    const d = super.driver();
+    d.act = async (a) => {
+      this.values.push(`${this.fields[Number(/\d+/.exec(String(a.id))?.[0])]}=${String(a.value)}`);
+      // The Order field goes once it is filled.
+      if (a.value === "hide") this.fields = this.fields.filter((f) => f !== "Order");
+      return "set";
+    };
+    return d;
+  }
+}
+
+describe("a place id whose field moved since the agent last saw the screen (0.9.2 check)", () => {
+  const SET = { do: "set", id: "main/fld[1]", value: "4711" };
+
+  test("one action: nothing is typed, the answer says so with the screen, and the same action then runs", async () => {
+    const fake = new Unnamed();
+    const { call } = await setup({}, fake);
+    await call("sap_look");
+    fake.fields = ["Employee", "Supplier"];
+    const r = await call("sap_act", SET);
+    bunExpect(r).toMatchObject({ error: true });
+    bunExpect(r.text).toStartWith("Not run: main/fld[1] was Employee on the screen you last saw and is Supplier now.");
+    bunExpect(r.text).toContain("main/fld[0]  field  Employee");
+    bunExpect(fake.values).toEqual([]);
+    await call("sap_act", SET);
+    bunExpect(fake.values).toEqual(["Supplier=4711"]);
+  });
+
+  test("in a batch: the step before it moved the field, so the batch stops there; \"unseen\" lets it run", async () => {
+    const fake = new Unnamed();
+    const { call } = await setup({}, fake);
+    await call("sap_look");
+    const hide = { do: "set", id: "main/fld[0]", value: "hide" };
+    const r = await call("sap_act", { actions: [hide, SET] });
+    bunExpect(r.text).toContain("did not run: main/fld[1] was Employee");
+    bunExpect(fake.values).toEqual(["Order=hide"]);
+    fake.fields = ["Order", "Employee", "Supplier"];
+    await call("sap_look");
+    await call("sap_act", { actions: [hide, { ...SET, unseen: true }] });
+    bunExpect(fake.values.at(-1)).toBe("Supplier=4711");
+  });
+
+  test("a value, a state or a field after it that changed: the same field, which is filled", async () => {
+    const fake = new Unnamed();
+    const { call } = await setup({}, fake);
+    await call("sap_look");
+    fake.fields = ["Order", "Employee", "Buyer"];
+    await call("sap_act", SET);
+    bunExpect(fake.values).toEqual(["Employee=4711"]);
+    bunExpect(placeMoved('main/fld[1]  field  Employee = "1"  (edit)', 'main/fld[1]  field  Employee = "2"  (read-only)', "main/fld[1]")).toBeUndefined();
+    bunExpect(placeMoved("main/chk[0]  checkbox  [ ] Urgent", "main/chk[0]  checkbox  [x] Urgent", "main/chk[0]")).toBeUndefined();
+    bunExpect(placeMoved("main/chk[0]  checkbox  [ ] Urgent", "main/chk[0]  checkbox  [ ] Blocked", "main/chk[0]")).toContain("was Urgent");
   });
 });

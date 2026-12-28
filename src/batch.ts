@@ -524,6 +524,32 @@ export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | unde
   return `it may write, and SAP is not on the screen you last saw: it is now ${where(now)}. Read the screen below; send the action again only if it is still what you want here`;
 }
 
+/** The id of a Web Dynpro control without a stable id: its place among its kind in its window (webdynpro/view.ts PLACE). */
+const PLACE_ID = /^(?:main|popup\d+)\/[a-z]+\[\d+\]$/i;
+
+/**
+ * Why an action must not run on `id`, a Web Dynpro place id: another control has that place than when the agent was last
+ * shown it (`seen`, `now`: compact views). A place counts the controls before it, so one that came or went, or another
+ * app in the tab, moves the id to another field, and a value would go there (0.9.2 check, live on ECC). A write or not:
+ * a value in the wrong field is wrong too. Undefined for any other id, for one the agent was not shown, or the same control.
+ */
+export function placeMoved(seen: string | undefined, now: string | undefined, id: unknown): string | undefined {
+  if (!seen || !now || typeof id !== "string" || !PLACE_ID.test(id.trim())) return undefined;
+  const want = id.trim().toLowerCase();
+  const name = (view: string): string | undefined => {
+    for (const l of view.split("\n")) {
+      const [at, , said] = l.trim().split("  ");
+      // Its name without its state ("[x] Urgent") and value ('Quantity = "3"').
+      if (at?.toLowerCase() === want) return (said ?? "").replace(/^\[.?\] /, "").replace(/ = ".*$/, "").trim();
+    }
+    return undefined;
+  };
+  const was = name(seen);
+  const is = name(now);
+  if (was === undefined || is === undefined || was === is) return undefined;
+  return `${id.trim()} was ${was || "a control without a name"} on the screen you last saw and is ${is || "a control without a name"} now. Read the screen below and take the id from it`;
+}
+
 /**
  * Whether an action's answer may count from the agent's last view (`seen`, as the driver read it): not when SAP was
  * elsewhere when the action was judged (`judged`). Counted from `seen`, a /n that dropped VA01's entries another client

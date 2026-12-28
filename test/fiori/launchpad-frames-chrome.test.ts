@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import { FioriDriver, outOfReach, unreadFrameNote } from "../../src/fiori/driver.js";
 import { webguiSessionOf } from "../../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
 
@@ -237,5 +237,87 @@ describe.skipIf(!exe)("Fiori: a frame drawn with Lightspeed that is not SAP GUI 
     const d = driver(await launchpad("/sap/bc/gui/sap/its/webgui", WEBGUI));
     const a = await d.assess(normalizeAction({ do: "key", key: "Enter" })).catch((e: Error) => ({ risk: "error", reason: e.message }));
     expect(a.reason).not.toContain("a frame this server does not read");
+  }, 30_000);
+});
+
+// ---- #368: a frame the server does not read was not in the view at all (an SAP Analytics Cloud story in the
+// launchpad), so the screen looked complete without it. A look names its site. The pages are made up.
+
+describe("Fiori: is a frame that does not answer out of reach (#368)", () => {
+  const frame = (url: string, around: string | null, readable = true, own = true) =>
+    ({ page: () => ({ context: () => ({ newCDPSession: async () => (own ? { detach: async () => {} } : Promise.reject(new Error("This frame does not have a separate CDP session"))) }) }), url: () => url, parentFrame: () => (around === null ? null : { url: () => around }), frameElement: async () => ({ evaluate: async () => ({ closed: !readable, sandbox: false }) }) }) as unknown as Parameters<typeof outOfReach>[0];
+  const FLP = "https://flp.test/sap/bc/ui2/flp";
+
+  test("no address, or its old one, while the page around it cannot read it: yes", async () => {
+    expect(await outOfReach(frame("", FLP, false))).toBe(true);
+    expect(await outOfReach(frame("https://flp.test/start", FLP, false))).toBe(true);
+    expect(await outOfReach(frame("about:blank", FLP, false))).toBe(true);
+    // Another site's, with no connection of its own any more.
+    expect(await outOfReach(frame("https://other.test/app", FLP, false, false))).toBe(true);
+  });
+
+  test("the top frame, a slow frame of the same site, and one of another site with its address: no, they are waited for", async () => {
+    expect(await outOfReach(frame("", null))).toBe(false);
+    // No address yet: its server has not answered.
+    expect(await outOfReach(frame("", FLP))).toBe(false);
+    expect(await outOfReach(frame("https://flp.test/app", FLP))).toBe(false);
+    expect(await outOfReach(frame("about:blank", FLP))).toBe(false);
+    expect(await outOfReach(frame("https://other.test/app", FLP, false))).toBe(false);
+  });
+});
+
+/** A Web GUI screen with a frame of its own, as an HTML viewer has. */
+const VIEWER_SCREEN = WEBGUI.replace("</body>", `<iframe srcdoc="<p>Help</p>" style="width:500px;height:300px"></iframe><iframe src="http://help.test/" style="width:500px;height:300px"></iframe></body>`);
+
+describe.skipIf(!exe)("Fiori: a frame that is not read is named in the view (#368)", () => {
+  const contexts: BrowserContext[] = [];
+  afterAll(async () => {
+    for (const c of contexts) await c.close().catch(() => {});
+  });
+
+  async function view(body: string, slowMs = 0): Promise<string> {
+    const { context, page } = await openTestPage();
+    contexts.push(context);
+    await page.route("**/*", async (r) => {
+      const u = new URL(r.request().url());
+      if (u.pathname === "/ui5") await new Promise((done) => setTimeout(done, slowMs));
+      if (u.pathname.includes("/its/webgui")) return r.fulfill({ contentType: "text/html", body: VIEWER_SCREEN });
+      const html = u.pathname === "/ui5" ? "<script>sap={ui:{getCore(){return {}}}}</script>" : u.host === "flp.test" ? body : `<button>Export</button><iframe src="http://inner.test/x" style="width:300px;height:200px"></iframe>`;
+      return r.fulfill({ contentType: "text/html", body: `<!doctype html><html><body>${html}</body></html>` });
+    });
+    await page.goto("http://flp.test/sap/bc/ui2/flp", { waitUntil: slowMs ? "commit" : "load" });
+    if (slowMs) await page.waitForSelector("iframe");
+    const d = new FioriDriver({ id: "T1", title: "Launchpad", url: page.url(), page } as never, { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+    return d.look({ compact: true });
+  }
+
+  test("its origin only, once, without the address or the frames inside it", async () => {
+    const out = await view(`<iframe src="http://story.test/s?token=secret" style="width:600px;height:300px"></iframe>`);
+    expect(out.split("\n").filter((l) => l.startsWith("NOTE a frame"))).toEqual([unreadFrameNote("http://story.test", "page")]);
+    expect(out).not.toContain("secret");
+  }, 30_000);
+
+  test("not SAP Companion's tour, a transparent frame, or one off the page", async () => {
+    const at = (style: string) => `<iframe src="http://a.test/" style="width:600px;height:300px;${style}"></iframe>`;
+    expect(await view(`<div class="help4-control-lightbox">${at("")}</div>${at("opacity:0")}${at("position:absolute;left:-9999px")}`)).not.toContain("NOTE a frame");
+  }, 30_000);
+
+  test("not a hidden frame, a tiny one, or one that runs SAPUI5", async () => {
+    const out = await view(`<iframe src="http://a.test/" style="display:none"></iframe><iframe src="http://b.test/" style="width:1px;height:1px"></iframe><iframe src="http://c.test/ui5" style="width:600px;height:300px"></iframe>`);
+    expect(out).not.toContain("NOTE a frame");
+  }, 30_000);
+
+  for (const site of ["http://flp.test", "http://c.test"])
+    test(`an app whose server takes 4 s to answer (${site}) is waited for, not called out of reach`, async () => {
+      const t0 = Date.now();
+      const out = await view(`<iframe src="${site}/ui5" style="width:600px;height:300px"></iframe>`, 4000);
+      expect(out).not.toContain("NOTE a frame");
+      expect(Date.now() - t0).toBeGreaterThan(3500);
+    }, 30_000);
+
+  test("not the HTML viewer of a Web GUI app: Web GUI's reader reads it", async () => {
+    const out = await view(`<iframe src="/sap/bc/gui/sap/its/webgui" style="width:900px;height:600px"></iframe>`);
+    expect(out).toContain("WEBGUI FRAME");
+    expect(out).not.toContain("NOTE a frame");
   }, 30_000);
 });

@@ -548,6 +548,8 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
   const frameAt = (url: string, how: Dom | "silent", focused: boolean, shown = true) => ({
     isDetached: () => false,
     url: () => url,
+    // Of another page than the one around it, with its address: within reach, however long it takes (outOfReach).
+    parentFrame: () => ({ url: () => "https://flp.host/" }),
     evaluate: async (fn: (...a: unknown[]) => unknown) => {
       if (fn === (ui5Logon as unknown)) return false;
       if (fn === (ui5Control as unknown)) return { status: "NOUI5", note: "" };

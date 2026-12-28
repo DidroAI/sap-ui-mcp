@@ -524,8 +524,9 @@ export function extractWda(limits: WdaLimits): WdaPage {
         // A dropdown's input is read-only to typing whatever the dropdown is: only aria-readonly says it cannot change.
         const grey = greyed(input) || greyed(e);
         const ro = ct === "VM" ? false : input.getAttribute("aria-readonly") === "true" || e.getAttribute("aria-readonly") === "true" || grey;
-        const box = document.getElementById(lstr(e, "3") || input.getAttribute("aria-controls") || "");
-        const options = ro ? [] : Array.from(box?.querySelectorAll("[ct=LIB_I], [role=option]") ?? []).map((o) => norm(o.getAttribute("data-itemvalue1")) || textOf(o)).filter(Boolean);
+        // As controls.ts "entry": S/4 names the list in 3, ECC in aria-controls and in 2.
+        const list = [lstr(e, "3"), input.getAttribute("aria-controls"), lstr(e, "2")].map((id) => Array.from(document.getElementById(id ?? "")?.querySelectorAll("[ct=LIB_I], [role=option]") ?? [])).find((l) => l.length);
+        const options = ro ? [] : (list ?? []).map((o) => norm(o.getAttribute("data-itemvalue1")) || textOf(o)).filter(Boolean);
         const states = [ro ? "read-only" : "edit"];
         if (!ro && lab.required) states.push("required");
         if (grey) states.push("greyed out");

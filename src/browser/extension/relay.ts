@@ -219,8 +219,10 @@ interface Extension {
 interface TabState {
   tab: ExtensionTab;
   attached: boolean;
-  /** Child session ids (OOPIFs, workers) learned from the tab's own Target.attachedToTarget events. */
-  children: Set<string>;
+  /** Child sessions (OOPIFs, workers) learned from the tab's own Target.attachedToTarget events, by id, with their target: a frame's is its frame id. */
+  children: Map<string, string>;
+  /** Frames that moved to a process of their own: with no child session of theirs, on a site that is not shared. */
+  away: Set<string>;
 }
 
 interface Alias {
@@ -574,6 +576,7 @@ export class ExtensionRelay {
       if (!state.attached) continue;
       state.attached = false;
       state.children.clear();
+    state.away.clear();
       this.request("detach", { tabId }).catch(() => {});
     }
   }
@@ -772,7 +775,7 @@ export class ExtensionRelay {
       state.tab = tab;
       return state;
     }
-    const fresh: TabState = { tab, attached: false, children: new Set() };
+    const fresh: TabState = { tab, attached: false, children: new Map(), away: new Set() };
     this.tabs.set(tab.tabId, fresh);
     return fresh;
   }
@@ -781,8 +784,15 @@ export class ExtensionRelay {
     const state = this.tabs.get(tabId);
     if (!state?.attached) return;
     const child = params.sessionId;
-    if (method === "Target.attachedToTarget" && typeof child === "string") state.children.add(child);
+    if (method === "Target.attachedToTarget" && typeof child === "string") state.children.set(child, isObject(params.targetInfo) ? String(params.targetInfo.targetId ?? "") : "");
     else if (method === "Target.detachedFromTarget" && typeof child === "string") state.children.delete(child);
+    if (typeof params.frameId === "string") {
+      if (method === "Page.frameDetached") params.reason === "swap" ? state.away.add(params.frameId) : state.away.delete(params.frameId);
+      // A frame back from a site that is not shared: Chrome tells of it as new, and Playwright, never told of a session
+      // of its own there, still holds the old one. It would throw, and take the server down with it.
+      if (method === "Page.frameAttached" && state.away.delete(params.frameId) && ![...state.children.values()].includes(params.frameId))
+        this.toCdp({ method: "Page.frameDetached", params: { frameId: params.frameId, reason: "remove" }, sessionId: sessionId ?? `tab-${tabId}` });
+    }
     if (!sessionId && method === "Page.frameNavigated" && isObject(params.frame) && !params.frame.parentId && typeof params.frame.url === "string") state.tab.url = params.frame.url;
     this.toCdp({ method, params, sessionId: sessionId ?? `tab-${tabId}` });
   }
@@ -842,6 +852,7 @@ export class ExtensionRelay {
     const wasAttached = state.attached;
     state.attached = false;
     state.children.clear();
+    state.away.clear();
     for (const [alias, a] of this.aliases) {
       if (a.tabId !== tabId) continue;
       this.aliases.delete(alias);

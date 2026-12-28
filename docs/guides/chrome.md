@@ -391,6 +391,15 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 
 ## Limits
 
+- **Pages inside a launchpad that are not SAPUI5, Web GUI or Web Dynpro**
+  (a BSP page, a page of another product) are not read or acted on.
+  `sap_look` names the site of such a frame in a `NOTE` line; the steps in it
+  are the user's. SAP Analytics Cloud stories are not tested. What an app
+  draws as a picture (a canvas) is not read either.
+- Through the extension, a frame from a site that is not shared cannot be
+  reached at all: `sap_look` says so, and `sap_screenshot` is refused while
+  it is on screen, since a password in it could not be boxed. To share the
+  site, add it as a system in the side panel, then reload the tab.
 - Chrome is supported. Microsoft Edge works in all three modes but is less
   tested; Chromium and Brave too. Firefox and Safari are not supported.
 - A new server process cannot connect to Chrome while one of its tabs does
