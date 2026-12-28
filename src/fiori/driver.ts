@@ -1093,20 +1093,33 @@ const REACH_AGAIN_MS = 100;
 
 /**
  * Can no answer come from this frame? A page of another site that the extension does not share runs apart, and the
- * extension keeps it from the server: Playwright lists the frame, without an address or with the address it had
- * before, and a read of it never ends (#368: a look took 52 s). The page around it tells: it could read a frame that
- * is still empty, or at that address, and cannot read this one. Asked only of a frame that did not answer; one that
- * waits for its server, is slow or holds its script is within reach, and waited for as before.
+ * extension keeps it from the server: Playwright lists the frame, without an address or with the one it had before,
+ * and a read of it never ends (#368: a look took 52 s). Asked only of a frame that did not answer. The page around it
+ * tells: it could read a frame that is still empty, or that is at an address of its own site, and cannot read this one.
+ * A frame of another site it can never read: that one is out of reach when it has no connection of its own, for then
+ * it runs with the page around it, which has just answered. Any other frame (it waits for its server, is slow, or
+ * holds its script) is within reach, and waited for as before.
  */
-export async function outOfReach(f: Pick<Frame, "url" | "parentFrame" | "frameElement">): Promise<boolean> {
+export async function outOfReach(f: Pick<Frame, "url" | "parentFrame" | "frameElement" | "page">): Promise<boolean> {
   const around = f.parentFrame();
   if (!around) return false;
-  if (f.url() && !f.url().startsWith("about:") && originOfUrl(f.url()) !== originOfUrl(around.url())) return false;
-  return within(
-    Promise.resolve().then(async () => (await f.frameElement()).evaluate((e) => (e as HTMLIFrameElement).contentDocument === null && !(e as HTMLIFrameElement).hasAttribute("sandbox"))),
+  const seen = await within(
+    Promise.resolve().then(async () => (await f.frameElement()).evaluate((e) => ({ closed: (e as HTMLIFrameElement).contentDocument === null, sandbox: (e as HTMLIFrameElement).hasAttribute("sandbox") }))),
     1000,
-    false,
-  ).catch(() => false);
+    undefined,
+  ).catch(() => undefined);
+  if (!seen?.closed) return false;
+  if (!f.url() || f.url().startsWith("about:") || originOfUrl(f.url()) === originOfUrl(around.url())) return !seen.sandbox;
+  const own = Promise.resolve()
+    .then(() => f.page().context().newCDPSession(f as Frame))
+    .then(
+      (s) => {
+        void s.detach().catch(() => {});
+        return true;
+      },
+      (e: unknown) => !/separate CDP session/.test(String(e)),
+    );
+  return !(await within(own, 1000, true));
 }
 
 /** A frame smaller than this (CSS pixels) is no part of the screen a user works in: a tracker, a keep-alive. */
@@ -1708,8 +1721,10 @@ export class FioriDriver implements Driver {
       el.evaluate((e) => {
         const f = e as HTMLIFrameElement;
         const r = f.getBoundingClientRect();
-        // Web Dynpro's own error page is in its view.
-        return { w: f.id === "--ls-errorFrame" ? 0 : r.width, h: r.height, src: f.src ?? "" };
+        // Web Dynpro's own error page is in its view, and SAP Companion's tour has a note of its own (ui5Look).
+        const known = f.id === "--ls-errorFrame" || !!f.closest("[class*='help4-']");
+        const drawn = f.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false && r.right + scrollX > 0 && r.bottom + scrollY > 0;
+        return { w: known || !drawn ? 0 : r.width, h: r.height, src: f.src ?? "" };
       });
     for (const parent of around) {
       if (parent !== this.page.mainFrame() && !(await frameShown(parent))) continue;
@@ -1785,6 +1800,11 @@ export class FioriDriver implements Driver {
         "silent" as string,
       );
       if (kind === "silent") silent++;
+      // Its address is the one it had before: what it was then says nothing.
+      if (!top && this.apart.has(f)) {
+        if (await frameShown(f)) unread.push(f);
+        continue;
+      }
       // Web Dynpro ABAP draws with Lightspeed too ([lsdata]), but it is no SAP GUI screen: the Web GUI reader would
       // find none in it and its judge would rate a key there blind (live 2026-12-05: Enter in the MDG inbox, navigate).
       if (!top && !isWebguiUrl(f.url()) && (isWebdynproUrl(f.url()) || kind === "webdynpro")) {

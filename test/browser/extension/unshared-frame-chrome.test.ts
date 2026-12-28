@@ -76,4 +76,25 @@ describe.skipIf(!exe)("the extension in Chromium: a frame from a site that is no
     expect(view).toContain(unreadFrameNote(undefined, "apart"));
     expect(ms).toBeLessThan(15_000);
   }, 60_000);
+
+  test("also one that showed a shared site of another origin, or Web GUI, before", async () => {
+    for (const first of [`${sap.origins[1]}/start`, `${sap.origins[0]}${WEBGUI}/app`]) {
+      const { view, ms } = await look(first, `${other}${WEBGUI}/app`);
+      expect(view).toContain(unreadFrameNote(other, "apart"));
+      expect(ms).toBeLessThan(15_000);
+    }
+  }, 60_000);
+
+  test("back on the shared site: the client keeps running, and reads the frame again", async () => {
+    // Playwright threw on Chrome's news of the frame, outside of any call: in Node the server ended.
+    await look(`${sap.origins[0]}/start`, `${other}${WEBGUI}/app`);
+    await page.evaluate((u) => new Promise<void>((r) => {
+      const f = document.querySelector("iframe")!;
+      f.onload = () => r();
+      f.src = u;
+    }), `${sap.origins[0]}/back`);
+    const inner = page.frames().find((f) => f.url().endsWith("/back"));
+    expect(await inner?.evaluate(() => location.pathname)).toBe("/back");
+    expect((await timed()).view).not.toContain("gives no access");
+  }, 60_000);
 });

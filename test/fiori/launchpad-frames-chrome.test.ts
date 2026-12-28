@@ -244,14 +244,16 @@ describe.skipIf(!exe)("Fiori: a frame drawn with Lightspeed that is not SAP GUI 
 // launchpad), so the screen looked complete without it. A look names its site. The pages are made up.
 
 describe("Fiori: is a frame that does not answer out of reach (#368)", () => {
-  const frame = (url: string, around: string | null, readable = true) =>
-    ({ url: () => url, parentFrame: () => (around === null ? null : { url: () => around }), frameElement: async () => ({ evaluate: async () => !readable }) }) as unknown as Parameters<typeof outOfReach>[0];
+  const frame = (url: string, around: string | null, readable = true, own = true) =>
+    ({ page: () => ({ context: () => ({ newCDPSession: async () => (own ? { detach: async () => {} } : Promise.reject(new Error("This frame does not have a separate CDP session"))) }) }), url: () => url, parentFrame: () => (around === null ? null : { url: () => around }), frameElement: async () => ({ evaluate: async () => ({ closed: !readable, sandbox: false }) }) }) as unknown as Parameters<typeof outOfReach>[0];
   const FLP = "https://flp.test/sap/bc/ui2/flp";
 
   test("no address, or its old one, while the page around it cannot read it: yes", async () => {
     expect(await outOfReach(frame("", FLP, false))).toBe(true);
     expect(await outOfReach(frame("https://flp.test/start", FLP, false))).toBe(true);
     expect(await outOfReach(frame("about:blank", FLP, false))).toBe(true);
+    // Another site's, with no connection of its own any more.
+    expect(await outOfReach(frame("https://other.test/app", FLP, false, false))).toBe(true);
   });
 
   test("the top frame, a slow frame of the same site, and one of another site with its address: no, they are waited for", async () => {
@@ -293,6 +295,11 @@ describe.skipIf(!exe)("Fiori: a frame that is not read is named in the view (#36
     const out = await view(`<iframe src="http://story.test/s?token=secret" style="width:600px;height:300px"></iframe>`);
     expect(out.split("\n").filter((l) => l.startsWith("NOTE a frame"))).toEqual([unreadFrameNote("http://story.test", "page")]);
     expect(out).not.toContain("secret");
+  }, 30_000);
+
+  test("not SAP Companion's tour, a transparent frame, or one off the page", async () => {
+    const at = (style: string) => `<iframe src="http://a.test/" style="width:600px;height:300px;${style}"></iframe>`;
+    expect(await view(`<div class="help4-control-lightbox">${at("")}</div>${at("opacity:0")}${at("position:absolute;left:-9999px")}`)).not.toContain("NOTE a frame");
   }, 30_000);
 
   test("not a hidden frame, a tiny one, or one that runs SAPUI5", async () => {
