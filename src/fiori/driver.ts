@@ -1086,6 +1086,40 @@ export async function focusIn(frames: Pick<Frame, "frameElement">[]): Promise<bo
   return false;
 }
 
+/** A frame that gave no answer in this time is checked for being out of reach (outOfReach), before the whole wait. */
+const REACH_MS = 1500;
+/** How long a frame known to be out of reach is asked again: it answers at once when it has come within reach. */
+const REACH_AGAIN_MS = 100;
+
+/**
+ * Can no answer come from this frame? A page of another site that the extension does not share runs apart, and the
+ * extension keeps it from the server: Playwright lists the frame, without an address (or with the address it had
+ * before, whose page the page around it could read), and a read of it never ends (#368: a look took 52 s). Asked only
+ * of a frame that did not answer; a frame that is slow or holds its script is within reach, and waited for as before.
+ */
+export async function outOfReach(f: Pick<Frame, "url" | "parentFrame" | "frameElement">): Promise<boolean> {
+  const around = f.parentFrame();
+  if (!around) return false;
+  if (!f.url()) return true;
+  if (!f.url().startsWith("about:") && originOfUrl(f.url()) !== originOfUrl(around.url())) return false;
+  return within(
+    Promise.resolve().then(async () => (await f.frameElement()).evaluate((e) => (e as HTMLIFrameElement).contentDocument === null && !(e as HTMLIFrameElement).hasAttribute("sandbox"))),
+    1000,
+    false,
+  ).catch(() => false);
+}
+
+/** A frame smaller than this (CSS pixels) is no part of the screen a user works in: a tracker, a keep-alive. */
+const FRAME_MIN = { w: 100, h: 50 };
+
+/** The line of a view for a frame on screen that is not read (#368). `why`: what is known of it. */
+export function unreadFrameNote(origin: string, why: "page" | "loading" | "apart"): string {
+  const from = `NOTE a frame from ${origin} is on this screen and is not in this view`;
+  if (why === "page") return `${from}: it is no SAPUI5, Web GUI or Web Dynpro page. sap_screenshot may show it; ask the user to do the steps in it.`;
+  if (why === "loading") return `${from}: it is still loading, or does not answer. Look again in a few seconds.`;
+  return `${from}: the browser gives no access to it. With the Chrome extension, its site is not shared: the user can add it as a system in the side panel and reload the tab. Else ask the user to do the steps in it.`;
+}
+
 /** What the top frame knows about itself; never throws, never waits long. */
 export async function pageInfo(page: Page): Promise<Ui5Info> {
   const none: Ui5Info = { ui5: false, launchpad: false, title: "", sources: {} };
@@ -1634,6 +1668,64 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
+  /** Frames no answer can come from (outOfReach), as last asked. */
+  private readonly apart = new WeakSet<Frame>();
+
+  /** An answer of frame `f` within `ms`, else `otherwise`; not waited for from a frame out of reach. */
+  private async fromFrame<T>(f: Frame, answer: Promise<T>, ms: number, otherwise: T): Promise<T> {
+    if (f === this.page.mainFrame()) return within(answer, ms, otherwise);
+    const none = Symbol("no answer");
+    const first = Math.min(ms, this.apart.has(f) ? REACH_AGAIN_MS : REACH_MS);
+    const r = await within<T | typeof none>(answer, first, none);
+    if (r !== none) {
+      this.apart.delete(f);
+      return r as T;
+    }
+    if (await outOfReach(f)) {
+      this.apart.add(f);
+      return otherwise;
+    }
+    this.apart.delete(f);
+    return ms > first ? within(answer, ms - first, otherwise) : otherwise;
+  }
+
+  /** quick, of one frame (fromFrame). */
+  private quickOf<T>(f: Frame, read: () => Promise<T>, ms: number, otherwise: T): Promise<T> {
+    const since = frozenAt(this.page);
+    if (since !== undefined) return Promise.reject(new TabFrozen(since));
+    return this.fromFrame(f, Promise.resolve().then(read), ms, otherwise);
+  }
+
+  /**
+   * A line for each frame on screen that is not read, so the screen is not taken for all there is (#368: an SAP
+   * Analytics Cloud story in the launchpad). Its origin only: an address may carry a session or business data. A frame
+   * inside one that is not read is part of it.
+   */
+  private async unreadNotes(unread: Frame[]): Promise<string[]> {
+    const out = new Set<string>();
+    for (const f of unread) {
+      const around = f.parentFrame();
+      if (!around || unread.includes(around)) continue;
+      const el = await within(
+        Promise.resolve().then(async () =>
+          (await f.frameElement()).evaluate((e) => {
+            const r = (e as HTMLIFrameElement).getBoundingClientRect();
+            return { w: r.width, h: r.height, src: (e as HTMLIFrameElement).src ?? "" };
+          }),
+        ),
+        3000,
+        undefined,
+      ).catch(() => undefined);
+      if (!el || el.w < FRAME_MIN.w || el.h < FRAME_MIN.h) continue;
+      const apart = this.apart.has(f);
+      const origin = originOfUrl(apart ? el.src : f.url());
+      if (!/^https?:/.test(origin)) continue;
+      const why = apart ? "apart" : (await this.quickOf(f, () => f.evaluate(() => document.readyState === "complete").catch(() => false), 1000, false)) ? "page" : "loading";
+      out.add(unreadFrameNote(origin, why));
+    }
+    return [...out];
+  }
+
   private frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[]; silent: number }> {
     return this.phases.time("frames", () => this.framesNow());
   }
@@ -1643,13 +1735,14 @@ export class FioriDriver implements Driver {
     const webguiFrames: Frame[] = [];
     /** Drawn frames of a Web Dynpro app in the launchpad: read and judged by the Web Dynpro driver. */
     const webdynpro: Frame[] = [];
-    /** Drawn frames that are none of these (a BSP or any other page in the launchpad) or did not answer. Nothing in them is read or acted on. */
+    /** Drawn frames that are none of these (a BSP or any other page in the launchpad) or did not answer. Nothing in them is read or acted on; a look names them (unreadNotes). */
     const unread: Frame[] = [];
     let silent = 0;
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
       const top = f === this.page.mainFrame();
-      const kind = await this.quick(
+      const kind = await this.quickOf(
+        f,
         () => f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
           // SAP GUI for HTML: Lightspeed ([lsdata]) with Web GUI's own system information or command field, as
@@ -1723,7 +1816,9 @@ export class FioriDriver implements Driver {
         // SAP-235). Given the action's wait at least: a page drawing SAP's answer is slow, not frozen.
         const asking = Date.now();
         const asked = f.evaluate(ui5Idle, { timeoutMs: left, recordReplay: this.recordReplay, sayHeld: true, ...(this.options.diagnose ? { diagnose: true } : {}), ...(atOnce ? { atOnce: true } : {}) }).catch((e: Error) => `frame changed (${e.message.split("\n")[0]?.slice(0, 60)})`);
-        const answer = await within(asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        const answer = await this.fromFrame(f, asked, Math.max(left + 5000, this.answerMs()), "the page did not answer");
+        // A frame no answer can come from is not waited for, nor said here: a look names it.
+        if (this.apart.has(f)) continue;
         // What the page says of its hold (sayHeld) is for a press's watch of the address, not for the note.
         const said = /^(idle \([^()]*\)) \[held (\d+) ms\]/.exec(answer);
         const r = said ? `${said[1]}${answer.slice(said[0].length)}` : answer;
@@ -1842,7 +1937,7 @@ export class FioriDriver implements Driver {
     return this.phases.time("watch", async () => {
       const frames = this.liveFrames();
       const out: string[] = [];
-      for (const f of frames) out.push(String((await this.quick(() => f.evaluate(pageWatch, { op, ignore: TARGET_ATTR }).catch(() => ""), 2000, "")) ?? ""));
+      for (const f of frames) out.push(String((await this.quickOf(f, () => f.evaluate(pageWatch, { op, ignore: TARGET_ATTR }).catch(() => ""), 2000, "")) ?? ""));
       const now = this.liveFrames();
       return now.length === frames.length && now.every((f, i) => f === frames[i]) ? out : undefined;
     });
@@ -1861,7 +1956,7 @@ export class FioriDriver implements Driver {
       const marks = await this.marks("check");
       if (!marks || !same(marks, seen.marks)) return false;
       for (const f of frames) {
-        const r = await this.quick(() => f.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: this.recordReplay, quick: true }).catch(() => "busy"), 2000, "busy");
+        const r = await this.quickOf(f, () => f.evaluate(ui5Idle, { timeoutMs: 0, recordReplay: this.recordReplay, quick: true }).catch(() => "busy"), 2000, "busy");
         if (r !== "idle" && r !== "no UI5") return false;
       }
       return true;
@@ -1872,7 +1967,7 @@ export class FioriDriver implements Driver {
 
   private async lookNow(options: LookOptions): Promise<string> {
     const info = await this.refresh();
-    const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
+    const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
     await this.phases.time("tables", () => this.tablesLoaded(ui5));
     const head = [
       "FIORI",
@@ -1942,6 +2037,7 @@ export class FioriDriver implements Driver {
       const r = await this.phases.time("read", () => webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`));
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
+    parts.push(...(await this.unreadNotes(unread)));
     // A Web Dynpro app's line points to its frame's view only when that view is there.
     parts.splice(0, parts.length, ...framePointers(parts));
     const blank = blankPageNote(parts.slice(1));
@@ -2235,7 +2331,7 @@ export class FioriDriver implements Driver {
   private async onLogon(): Promise<boolean> {
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
-      if (await this.quick(() => f.evaluate(ui5Logon), 3000, false)) return true;
+      if (await this.quickOf(f, () => f.evaluate(ui5Logon), 3000, false)) return true;
     }
     return false;
   }
