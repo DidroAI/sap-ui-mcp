@@ -271,8 +271,9 @@ export function markWda(req: MarkRequest): Marked | string {
       return pick(steps, req.name ?? "");
     }
     case "entry": {
-      const box = document.getElementById(String(lsv(el, "3") ?? "") || inputOf(el).getAttribute("aria-controls") || "");
-      const items = Array.from(box?.querySelectorAll("[ct=LIB_I], [role=option]") ?? []).map((e) => ({ e, texts: [norm(e.getAttribute("data-itemvalue1")) || norm(e.textContent), norm(e.getAttribute("data-itemkey"))].filter(Boolean) }));
+      // S/4 names the list in lsdata's 3; ECC has the chosen entry's key there, and the list in aria-controls and in 2 (live 2026-12).
+      const found = [lsv(el, "3"), inputOf(el).getAttribute("aria-controls"), lsv(el, "2")].map((id) => Array.from(document.getElementById(String(id ?? ""))?.querySelectorAll("[ct=LIB_I], [role=option]") ?? [])).find((l) => l.length);
+      const items = (found ?? []).map((e) => ({ e, texts: [norm(e.getAttribute("data-itemvalue1")) || norm(e.textContent), norm(e.getAttribute("data-itemkey"))].filter(Boolean) }));
       if (!items.length) return "its list of entries is not open";
       // A key first, then a text one entry has alone: entries may share a text (G2 and JGL, both "Credit Memo").
       const w = norm(req.name ?? "").toLowerCase();

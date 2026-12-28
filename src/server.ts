@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { namedToolbarButton } from "./core/toolbars.js";
 import { namedTree } from "./core/trees.js";
 import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "./core/action.js";
-import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
 import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
@@ -1554,6 +1554,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           if (stale && recalled) return undefined;
           if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
         }
+        const elsewhere = verdict.run ? placeMoved(views.lastComplete(info.id), screen, asJudged(j.action, assessment).id) : undefined;
+        if (elsewhere && recalled) return undefined;
+        if (elsewhere) return withTurn(fail(`Not run: ${elsewhere}.\n\n${views.present(info.id, screen ?? "", true)}`), turn);
         if (verdict.run) {
           // An id written nearly right: the act goes to the control the guard judged (asJudged).
           const acting = asJudged(j.action, assessment);

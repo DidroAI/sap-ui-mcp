@@ -5,7 +5,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, changedSinceSeen, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
+import { type BatchStep, changedSinceSeen, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, placeMoved, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "./batch.js";
 import { type LookStep, sinceLooks } from "./core/after-look.js";
 import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
@@ -440,6 +440,15 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         changed = changedSinceSeen(views.lastComplete(id), before, "the batch began", views.leftBy(id));
         seenTops(start.text);
         seenTops(before.text);
+      }
+      const elsewhere = s.unseen ? undefined : placeMoved(views.lastComplete(id), before.text, asJudged(j.action, j.assessment).id);
+      if (elsewhere && recalled) {
+        again();
+        continue;
+      }
+      if (elsewhere) {
+        end = { why: "unseen", text: `${what} did not run: ${elsewhere}`, error: false, next: n };
+        break;
       }
       const blind =
         j.assessment.risk === "commit"

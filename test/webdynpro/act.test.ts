@@ -526,6 +526,18 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       ]);
     });
 
+    test("a dropdown as ECC draws it: the chosen entry's key where S/4 names the list, which aria-controls or key 2 names", async () => {
+      for (const [ls, controls] of [['{"2":"WD74","3":"O"}', "WD74"], ['{"2":"WD74","3":"O"}', ""]] as const) {
+        await pg().evaluate(([l, c]) => {
+          const e = document.getElementById("WD73")!;
+          e.setAttribute("lsdata", l!);
+          if (c) e.setAttribute("aria-controls", c);
+          else e.removeAttribute("aria-controls");
+        }, [ls, controls]);
+        expect(await act({ do: "combo", id: "main/cmb[0]" })).toContain("Entries: Open | Done");
+      }
+    });
+
     test("a field in focus lies at the end of the page: it keeps its place id, and so do the fields after it", async () => {
       await act({ do: "set", id: "main/fld[0]", value: "4711" });
       expect(await pg().locator("#WD46-ph").count()).toBe(1);
