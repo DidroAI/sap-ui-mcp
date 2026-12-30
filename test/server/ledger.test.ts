@@ -21,6 +21,7 @@ import { createServer, SERVER_VERSION } from "../../src/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { type FioriPlace, openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { FakeSurface } from "../helpers/fakes.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -57,6 +58,26 @@ async function server(write: "on" | "off", env: Record<string, string> = {}) {
 }
 
 describe("the ledger, through the MCP server", () => {
+  test("a write whose screen could not be read after it: it ran and may have written, alone and in a batch", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const surface = new FakeSurface("webgui");
+    let gone = false;
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "ZA01" }, { assess: () => ({ risk: "commit", reason: "Save" }), onAct: () => void (gone = true), failLook: () => (gone ? new Error("the tab closed") : undefined) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], ledger, pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const save = { do: "key", key: 11 };
+    for (const args of [save, { actions: [save] }]) {
+      gone = false;
+      await client.callTool({ name: "sap_act", arguments: args });
+    }
+    // The entry waits for a status bar that does not come: written when the next screen is read.
+    gone = false;
+    await client.callTool({ name: "sap_look", arguments: {} });
+    const e = await entries();
+    expect(e.map((x) => [x.outcome, x.risk, mayHaveWritten(x)])).toEqual([["ran", "commit", true], ["ran", "commit", true]]);
+  });
   test("each action that ran is one line: who, where, what, and SAP's status bar after it", async () => {
     const s = await server("on");
     await s.act({ do: "okcode", value: "/nZA01" });

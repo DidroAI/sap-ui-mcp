@@ -21,7 +21,7 @@ import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlas
 import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
-import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
+import { fail, labelOn, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
@@ -1110,6 +1110,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const logon = desktopLogon(source);
     if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
     const release = logon ? await lockDesktopOpen() : undefined;
+    /** What the okcode did, once it was sent. */
+    let ran: string | undefined;
     const limitResult = (v: string, ran: number) => {
       const next = source.surface === "webgui"
         ? "Use a separate tab opened from the system’s normal Web GUI start URL, then list sap_sessions and verify its ID."
@@ -1126,6 +1128,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (sessionLimitShown(initialView)) return limitResult(initialView, 0);
       const { note, entry } = await runWithHistory(source.id, action, () => recorder.act(d, action, risk, () => d.act(action)));
       const done = shortNote(note);
+      ran = done;
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
       const afterCommand = await d.look({ compact: true });
       entry.outcome = screenOf(afterCommand);
@@ -1173,6 +1176,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         : "Could not verify a new session at the requested transaction within 5 s.";
       const msg = `${done}\n${why} This is still the previous session. Source: ${source.id}. List sap_sessions before retrying.${line}\n\n${views.present(source.id, v, true)}`;
       return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: ambiguous ? "ambiguous" : "timeout" } })));
+    } catch (e) {
+      if (ran === undefined) throw e;
+      // It was sent: another /o would open one more session.
+      return withData(
+        fail(`${ran}\nIt ran, but what it opened could not be read (${reasonOf(e)}). A new session may be open: list sap_sessions before you send it again. Source: ${source.id}.`),
+        data(() => ({ ran: 1, total: 1, screen: {}, sessionOpen: { source: source.id, outcome: "needs_attention" } })),
+      );
     } finally {
       await release?.();
     }
@@ -1379,7 +1389,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    const first = await d.look({ compact: true });
+    // Read once more when it fails: a page that was just being replaced reads the second time.
+    const read = await d.look({ compact: true }).catch(() => d.look({ compact: true })).then((view) => ({ view }), (error: unknown) => ({ error }));
+    if ("error" in read) {
+      // The action ran: no failure (failedOn), whose answer would have the agent send it again.
+      const why = unreadAfter(read.error, risk === "commit");
+      actShown.delete(session);
+      const msg = `${done}\n${why[0]?.toUpperCase()}${why.slice(1)}.${line}`;
+      // In a new tab the logon is checked on this screen (openRequestedSession): not opened as asked.
+      return withData(expectedLogon ? fail(msg) : text(msg), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "unread", text: why }, screen: {} })));
+    }
+    const first = read.view;
     const sent = submits(action, d.stayedInPage?.() === true);
     // A report's list the action led to, whole (reportRows): not after a write, nor after a step SAP says saved (its read
     // could hide that message, SAP-256), nor when the screen is the one judged, nor when the action's own note says its

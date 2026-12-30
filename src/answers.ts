@@ -4,6 +4,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { endsWithId, idSegments, names } from "./core/ids.js";
+import { messageOf } from "./core/types.js";
 import { WHOLE_SCREEN } from "./core/views.js";
 
 export function text(t: string): CallToolResult {
@@ -11,6 +12,19 @@ export function text(t: string): CallToolResult {
 }
 export function fail(t: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text: t }] };
+}
+
+/** The first line of an error, without its full stop: a reason inside a sentence. */
+export const reasonOf = (e: unknown): string => (messageOf(e).split("\n")[0] ?? "").replace(/[.\s]+$/, "");
+
+/**
+ * An action ran and the screen after it could not be read (`e`): said as an action that ran, never as one that failed,
+ * which an agent sends again. `commit`: the guard rated it a write.
+ */
+export function unreadAfter(e: unknown, commit: boolean): string {
+  return commit
+    ? `it ran and may have written, but the screen after it could not be read (${reasonOf(e)}), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice`
+    : `it ran, but the screen after it could not be read (${reasonOf(e)}). Look at the screen (sap_look) before you send anything`;
 }
 
 /** Actions that send the screen to SAP: after one, the status bar is SAP's answer to it. */

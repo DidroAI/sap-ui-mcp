@@ -164,6 +164,70 @@ for (const format of ["sapgui", "webgui", "fiori", "webdynpro"] as const) {
   });
 }
 
+describe("the screen after an action of a batch could not be read", () => {
+  const LOST = new Error("The tab closed while it was read");
+  /** FB50 whose reads fail once the action `after` ran. */
+  async function lost(after: (a: Action) => boolean, status = "") {
+    const surface = new FakeSurface("webgui");
+    let gone = false;
+    surface.add(
+      { id: "webgui:1", system: "ABA", client: "800", transaction: "FB50" },
+      {
+        view: view("webgui", {}, ""),
+        assess: (a) => (isSave(a) ? { risk: "commit", reason: "Post (Ctrl+S)" } : { risk: "navigate", reason: a.do }),
+        onAct: (a, s) => {
+          if (after(a)) gone = true;
+          if (isEnter(a) && status) s.view = view("webgui", {}, status);
+        },
+        failLook: () => (gone ? LOST : undefined),
+      },
+    );
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], pollMs: 5, busyWaitMs: 200, structured: true, code: false });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const batch = async (actions: unknown[]) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: { actions } })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: { ran?: number; total?: number; stopped?: { why: string }; screen?: unknown } };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n"), data: r.structuredContent };
+    };
+    return { batch, surface };
+  }
+  const AMOUNT = { do: "set", id: "txtWRBTR", value: "100" };
+  const SAVE = { do: "key", key: "Ctrl+S" };
+  const ENTER = { do: "key", key: "Enter" };
+
+  for (const [name, actions, rest] of [
+    ["with a step after it", [AMOUNT, SAVE, ENTER], " Action 3 did not run."],
+    ["as the last action", [AMOUNT, SAVE], ""],
+  ] as const)
+    test(`a write ${name}: the steps that ran, which one it was, and that it may have written`, async () => {
+      const { batch, surface } = await lost(isSave);
+      const r = await batch([...actions]);
+      expect(r.error).toBe(false);
+      expect(r.text).toBe(
+        `Ran 2 of ${actions.length} actions. Stopped: after action 2: it ran and may have written, but the screen after it could not be read (The tab closed while it was read), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice.${rest}\n1. did set\n2. did key`,
+      );
+      expect(r.data).toMatchObject({ ran: 2, total: actions.length, stopped: { why: "unread" }, screen: {} });
+      expect(surface.acts()).toHaveLength(2);
+    });
+  test("a step that is no write: it ran, and the batch ends there", async () => {
+    const { batch, surface } = await lost((a) => a.do === "set");
+    const r = await batch([AMOUNT, SAVE]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1: it ran, but the screen after it could not be read (The tab closed while it was read). Look at the screen (sap_look) before you send anything. Action 2 did not run.");
+    expect(surface.acts().map((a) => a.do)).toEqual(["set"]);
+  });
+  test("after the Enter that accepted a warning: said with the warning, and nothing after it runs", async () => {
+    let enters = 0;
+    const { batch, surface } = await lost((a) => isEnter(a) && ++enters === 2, "W: Check the date");
+    const r = await batch([AMOUNT, ENTER, SAVE]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toStartWith('Ran 2 of 3 actions. Stopped: after action 2, whose warning "W: Check the date" Enter accepted: it ran, but the screen after it could not be read');
+    expect(r.data).toMatchObject({ ran: 2, total: 3, stopped: { why: "unread" } });
+    expect(surface.acts().map((a) => a.do)).toEqual(["set", "key", "key"]);
+  });
+});
+
 describe("after a write the screen is not SAP's answer, or a popup holds it", () => {
   test("SAP still working after the write: the batch stops as busy, and does not say that nothing was saved", async () => {
     const { batch, sent } = await fb50("webgui", { SAP_WRITE: "on" }, false, "busy");

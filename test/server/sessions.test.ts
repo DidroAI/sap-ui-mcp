@@ -374,6 +374,14 @@ describe("SessionState", () => {
 });
 
 describe("parallel sessions", () => {
+  test('"/oVA03" sent, and the screen after it cannot be read: it ran, a session may be open, list before another', async () => {
+    const { surface, call } = await setup();
+    let gone = false;
+    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" }, { onAct: () => void (gone = true), failLook: () => (gone ? new Error("the tab closed.") : undefined) });
+    const r = await call("sap_act", { do: "okcode", value: "/oVA03" });
+    expect(r).toEqual({ error: true, text: "did okcode\nIt ran, but what it opened could not be read (the tab closed). A new session may be open: list sap_sessions before you send it again. Source: chrome:1." });
+    expect(surface.acts()).toHaveLength(1);
+  });
   test('"/oVA03" in Web GUI follows the new browser window SAP opened, as in SAP GUI', async () => {
     const { surface, call } = await setup();
     surface.add(
@@ -467,6 +475,20 @@ describe("parallel sessions", () => {
     expect(opened.text).toContain('Original session: "source". New session: "child".');
     expect((await call("sap_look", { session: "source" })).text).toContain("order A");
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("newSession whose new tab cannot be read after the transaction was sent: said so, and its actions do not run", async () => {
+    const { surface, call } = await setup();
+    let gone = false;
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_a, s) => { s.info.transaction = "MMBE"; gone = true; }, failLook: () => (gone ? new Error("the tab closed") : undefined) });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("It ran, but the screen after it could not be read (the tab closed).");
+    expect(r.text).toContain("Inspect this tab with sap_sessions and sap_look before opening another.");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
   });
 
   test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {

@@ -24,6 +24,8 @@ export interface FakeSession {
   lookId?: (o: LookOptions) => string;
   /** What `act` throws, to play an action that cannot run. */
   failAct?: Error;
+  /** What `look` throws now, to play a screen that cannot be read; undefined: it reads. */
+  failLook?: () => Error | undefined;
   /** How long `act` takes, in milliseconds. */
   actMs?: number;
   /** What `timing` answers. */
@@ -77,6 +79,8 @@ export class FakeSurface implements Surface {
       look: async (options) => {
         // The plain compact look is what every test before the look options counted: it stays without options.
         log.push(options.compact && !options.id && !options.page ? { op: "look" } : { op: "look", options });
+        const unread = s.failLook?.();
+        if (unread) throw unread;
         if (options.id && s.lookId) return s.lookId(options);
         if (options.id) return `ONE ${options.id}${options.rows ? ` rows ${options.rows.from}-${options.rows.to}` : ""}`;
         if (!options.compact) return s.fullView ?? `FULL ${s.view ?? s.info.transaction ?? ""}`;

@@ -8,7 +8,7 @@ import { type ViewMode, WHOLE_SCREEN } from "../../src/core/views.js";
 import { readRange as parseRows } from "../../src/core/reads.js";
 import { createServer } from "../../src/server.js";
 import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
-import { FakeSurface } from "../helpers/fakes.js";
+import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { FakeSe16n } from "../helpers/se16n-fake.js";
 
 // A synthetic compact view: no SAP data.
@@ -186,6 +186,65 @@ describe("an action that cannot run", () => {
         }
       });
     }
+  });
+});
+
+describe("an action that ran, and the screen after it could not be read", () => {
+  const LOST = new Error("The tab closed while it was read.\nCall log: ...");
+  const SAVE = { do: "key", key: 11 };
+  /** `reads`: how many reads after the act fail (all by default). Writes on, structured output on. */
+  async function lost(reads = Number.POSITIVE_INFINITY) {
+    const surface = new FakeSurface("webgui");
+    const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], code: false, structured: true, pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: unknown };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n"), data: r.structuredContent };
+    };
+    let left = 0;
+    const s: FakeSession = surface.add(
+      { id: "chrome:1", system: "XYZ", transaction: "ZT01" },
+      {
+        view: screen(),
+        assess: (x) => (x.do === "key" && x.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: x.do }),
+        onAct: () => void (left = reads),
+        failLook: () => (left-- > 0 ? LOST : undefined),
+      },
+    );
+    await call("sap_look");
+    return { surface, call, s };
+  }
+
+  test("a write: it ran and may have written, look before sending anything; no failure, and never the last screen as this one", async () => {
+    const { surface, call } = await lost();
+    const r = await call("sap_act", SAVE);
+    const why = "it ran and may have written, but the screen after it could not be read (The tab closed while it was read), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice";
+    expect(r).toEqual({ error: false, text: `did key\nI${why.slice(1)}.`, data: { ran: 1, total: 1, stopped: { why: "unread", text: why }, screen: {} } });
+    expect(surface.acts()).toHaveLength(1);
+  });
+  test("any other action: it ran", async () => {
+    const { surface, call } = await lost();
+    const r = await call("sap_act", { do: "key", key: 0 });
+    expect(r.error).toBe(false);
+    expect(r.text).toBe("did key\nIt ran, but the screen after it could not be read (The tab closed while it was read). Look at the screen (sap_look) before you send anything.");
+    expect(surface.acts()).toHaveLength(1);
+  });
+  test("a read that fails once is read again: the answer is the screen", async () => {
+    const { surface, call } = await lost(1);
+    const r = await call("sap_act", SAVE);
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("did key\n\nNO CHANGE on ZT01");
+    expect(surface.acts()).toHaveLength(1);
+  });
+  test("an action that failed is still a failure", async () => {
+    const { s, call } = await lost();
+    s.failAct = new ActionError("the step timed out");
+    const r = await call("sap_act", SAVE);
+    expect(r.error).toBe(true);
+    expect(r.text).toStartWith("the step timed out\n");
+    expect(r.text).not.toContain("It ran");
   });
 });
 
