@@ -351,7 +351,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
       }
     } catch (e) {
       const message = (e as Error).message;
-      // A launchpad whose logon expired says so (fiori/driver.ts FIORI_LOGGED_OFF): the user logs on again.
+      // A launchpad whose logon expired says so (fiori/session.ts FIORI_LOGGED_OFF): the user logs on again.
       if (/not logged on to SAP any more/.test(message)) logon ??= { info, ended: true };
       else unread ??= { info, why: firstSentence(message) };
       continue;

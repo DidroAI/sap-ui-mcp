@@ -699,7 +699,7 @@ export function fioriItems(input: { screen: string; raw: unknown; meta: Record<s
         action,
         () => {
           const a = fioriAssess(action, facts, { language });
-          // driver.ts refuseUnsureStart: a tab whose address starts more than one transaction (or one that does not decode).
+          // page-access.ts refuseUnsureStart: a tab whose address starts more than one transaction (or one that does not decode).
           if (a.risk !== "read" && hash) {
             const t = startGuiTcodes(hash);
             if (!t || new Set(t.map((x) => x.toUpperCase())).size > 1) throw new ActionError("the tab's address starts more than one transaction, or one that cannot be read");

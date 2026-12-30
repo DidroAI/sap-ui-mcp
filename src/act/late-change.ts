@@ -7,7 +7,7 @@ import type { NormalizedAction } from "../core/action.js";
 import type { Assessment, Driver, SessionInfo } from "../core/types.js";
 import { stillWorking } from "../screen/screen.js";
 
-/** A launchpad view with a Web GUI or Web Dynpro app in its frame (fiori/driver.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
+/** A launchpad view with a Web GUI or Web Dynpro app in its frame (fiori/frames.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
 const IN_FRAME = /^WEB(?:GUI|DYNPRO) FRAME\b/m;
 
 /**

@@ -35,7 +35,7 @@ async function getInPage(a: { url: string; origin: string; accept: string; ms: n
 
 /**
  * SAP answers an expired logon with 401 and a Basic challenge, and in the page Chrome holds that request for a password
- * prompt (fiori/driver.ts logonState): for this one address a DevTools session of its own cancels the challenge, so the
+ * prompt (fiori/session.ts logonState): for this one address a DevTools session of its own cancels the challenge, so the
  * fetch gets SAP's 401. Not through the extension, whose relay gives no session of its own: Chrome asks the user there.
  * Gives what ends the session.
  */
